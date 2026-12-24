@@ -76,10 +76,14 @@ fn panel_api_pages_and_cli_metadata_are_bounded_ordered_and_scope_checked() {
         },
         epoch,
         sequence: 2,
-        panels: vec![api::ApiPanel {
+        panels: vec![api::PanelRow {
             id: PanelId::new("p").unwrap(),
             kind: PanelKind::Terminal,
             title: "terminal".into(),
+            focused: true,
+            worktree: None,
+            file: None,
+            url: None,
         }],
         next: Some(PanelId::new("p").unwrap()),
     };
@@ -105,7 +109,7 @@ fn panel_api_pages_and_cli_metadata_are_bounded_ordered_and_scope_checked() {
     );
     assert_eq!(api::PANEL_LIST.method, api::Panels::SPEC);
     assert_eq!(api::PANEL_LIST.method.scope, MethodScope::ExternalApi);
-    assert_eq!(api::PANEL_LIST.words, ["panels", "list"]);
+    assert_eq!(api::PANEL_LIST.words, ["panel", "list"]);
     assert_eq!(api::PANEL_LIST.target, api::ApiTarget::None);
     assert_eq!(api::PANEL_LIST.access, ApiAccess::Read);
     assert!(

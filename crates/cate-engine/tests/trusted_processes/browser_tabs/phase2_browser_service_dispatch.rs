@@ -3,10 +3,8 @@ use cate_model::{
     Batch, BrowserTabOperation, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget,
 };
 use cate_protocol::{
-    DocumentRpcResult, Message, Reply, RpcErrorCode, RpcMethod,
-    browser_data_rpc::{PageAction, PageKeyName},
-    cli_rpc::CliPolicy,
-    external_api as api,
+    DocumentRpcResult, Message, Reply, RpcErrorCode, RpcMethod, browser_data_rpc::PageAction,
+    cli_rpc::CliPolicy, external_api as api,
 };
 use cate_transport::Frame;
 use serde_json::json;
@@ -113,7 +111,7 @@ fn an_authenticated_browser_caller_cannot_invoke_retired_standalone_methods() {
                 text: "hello".into(),
             },
             PageAction::Press {
-                key: PageKeyName::Enter,
+                press: "Meta+a".parse().unwrap(),
             },
         ] {
             let request = api::BrowserDriveRequest {

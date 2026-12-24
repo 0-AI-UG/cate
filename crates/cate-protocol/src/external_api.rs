@@ -7,11 +7,7 @@ use cate_model::{EpochId, PanelId, PanelKind};
 use serde::{Deserialize, Serialize};
 pub const MAX_PANELS: u16 = 128;
 pub const DEFAULT_LIMIT: u16 = 64;
-pub const AFTER_ARG: &str = "after";
-pub const LIMIT_ARG: &str = "limit";
-pub const TARGET_ARG: &str = "target";
-pub const KIND_ARG: &str = "kind";
-pub const CLEAR_ARG: &str = "clear";
+pub const TARGET_ARG: &str = "panel";
 /// The message of a refusal that gives no further reason.
 pub const UNAVAILABLE_MESSAGE: &str = "API operation unavailable";
 mod agent;
@@ -20,6 +16,8 @@ mod browser;
 pub use browser::*;
 mod editor;
 pub use editor::*;
+mod panel;
+pub use panel::*;
 mod targeting;
 pub use targeting::*;
 mod terminal;
@@ -28,6 +26,9 @@ crate::rpc::methods! {
     include [Version: crate::api::Version];
     Panels, PANELS, "api.panels", PanelsRequest => PanelsReply, ExternalApi, 5000;
     Panel, PANEL, "api.panel", PanelRequest => PanelReply, ExternalApi, 5000;
+    CreatePanel, CREATE_PANEL, "api.panel.create", PanelCreateRequest => PanelCreated, ExternalApi, 5000;
+    ClosePanel, CLOSE_PANEL, "api.panel.close", PanelCloseRequest => PanelsClosed, ExternalApi, 10000;
+    RenamePanel, RENAME_PANEL, "api.panel.title", PanelTitleRequest => PanelTitled, ExternalApi, 5000;
     Target, TARGET, "api.target", () => TargetState, ExternalApi, 5000;
     ChangeTarget, CHANGE_TARGET, "api.target.change", TargetChange => TargetChanged, ExternalApi, 5000;
     PrepareTerminal, PREPARE_TERMINAL, "api.terminal.prepare", TerminalResolve => SessionPreparation, ExternalApi, 5000;
@@ -41,6 +42,7 @@ crate::rpc::methods! {
     InspectTerminal, INSPECT_TERMINAL, "api.terminal.inspect", TerminalResolve => TerminalInspection, ExternalApi, 5000;
     ReadTerminal, READ_TERMINAL, "api.terminal.read", TerminalReadRequest => TerminalReadReply, ExternalApi, 5000;
     OpenEditorFile, OPEN_EDITOR_FILE, "api.editor.open", EditorOpenRequest => EditorOpened, ExternalApi, 5000;
+    ActiveEditor, ACTIVE_EDITOR, "api.editor.active", EditorActiveRequest => EditorActive, ExternalApi, 5000;
     TerminalCursor, TERMINAL_CURSOR, "api.terminal.cursor", () => ControlCursor, ExternalApi, 5000;
     ControlTerminal, CONTROL_TERMINAL, "api.terminal.control", ControlRequest => ControlReply, ExternalApi, 5000;
     ListAgents, LIST_AGENTS, "api.agent.list", () => Vec<AgentRun>, ExternalApi, 5000;
@@ -85,13 +87,28 @@ pub struct ApiPanel {
     pub kind: PanelKind,
     pub title: String,
 }
+/// A panel as `cate panel list` shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelRow {
+    pub id: PanelId,
+    pub kind: PanelKind,
+    pub title: String,
+    /// The panel the most recently active client has in focus.
+    pub focused: bool,
+    pub worktree: Option<cate_model::WorktreeId>,
+    /// The file an editor shows.
+    pub file: Option<String>,
+    /// The address of a browser's active tab.
+    pub url: Option<String>,
+}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PanelsReply {
     pub caller: SessionId,
     pub epoch: EpochId,
     pub sequence: u64,
-    pub panels: Vec<ApiPanel>,
+    pub panels: Vec<PanelRow>,
     pub next: Option<PanelId>,
 }
 impl PanelsReply {
@@ -120,10 +137,8 @@ pub enum ApiTarget {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApiFormat {
     Acknowledgement,
-    Panels,
-    Panel,
-    Target,
-    TargetChanged,
+    PanelList,
+    PanelTarget,
     Terminal,
     TerminalText,
     EditorOpened,
@@ -151,13 +166,16 @@ pub enum ApiFormat {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApiArguments {
-    Page,
-    Panel,
     None,
-    TargetChange,
+    PanelSet,
+    PanelClear,
+    PanelCreate,
+    PanelClose,
+    PanelTitle,
     TerminalResolve,
     TerminalRead,
     EditorOpen,
+    EditorActive,
     TerminalCursor,
     Prepare,
     ShellProfile,
@@ -167,7 +185,8 @@ pub enum ApiArguments {
     Continue,
     Launch,
     Stop,
-    Send,
+    TerminalType,
+    TerminalPress,
     Resize,
     AgentSend,
     AgentList,
@@ -218,45 +237,84 @@ pub struct ApiCommand {
     pub format: ApiFormat,
     pub arguments: ApiArguments,
 }
+impl ApiCommand {
+    /// The public name an error begins with (`cate.terminal.read`).
+    pub fn name(&self) -> String {
+        match self.words {
+            ["panel", "create"] => "cate.canvas.createPanel".into(),
+            ["panel", "title"] => "cate.panel.setTitle".into(),
+            ["panel", word @ ("set" | "current" | "clear")] => format!("cate.panel.target.{word}"),
+            [group, word] => format!("cate.{group}.{word}"),
+        }
+    }
+}
 pub const PANEL_LIST: ApiCommand = ApiCommand {
     method: Panels::SPEC,
-    words: ["panels", "list"],
-    help: "List one page of runtime panels",
+    words: ["panel", "list"],
+    help: "List the open panels",
     access: ApiAccess::Read,
     opt_in: None,
     target: ApiTarget::None,
-    format: ApiFormat::Panels,
-    arguments: ApiArguments::Page,
-};
-pub const PANEL_GET: ApiCommand = ApiCommand {
-    method: Panel::SPEC,
-    words: ["panels", "get"],
-    help: "Inspect one resolved panel",
-    access: ApiAccess::Read,
-    opt_in: None,
-    target: ApiTarget::Panel,
-    format: ApiFormat::Panel,
-    arguments: ApiArguments::Panel,
-};
-pub const TARGET_READ: ApiCommand = ApiCommand {
-    method: Target::SPEC,
-    words: ["panels", "current"],
-    help: "Show this caller's sticky panel selection",
-    access: ApiAccess::Read,
-    opt_in: None,
-    target: ApiTarget::None,
-    format: ApiFormat::Target,
+    format: ApiFormat::PanelList,
     arguments: ApiArguments::None,
+};
+pub const PANEL_CLOSE: ApiCommand = ApiCommand {
+    method: ClosePanel::SPEC,
+    words: ["panel", "close"],
+    help: "Close a panel",
+    access: ApiAccess::Control,
+    format: ApiFormat::Acknowledgement,
+    arguments: ApiArguments::PanelClose,
+    ..PANEL_LIST
+};
+pub const PANEL_TITLE: ApiCommand = ApiCommand {
+    method: RenamePanel::SPEC,
+    words: ["panel", "title"],
+    help: "Rename a panel (defaults to the calling panel)",
+    access: ApiAccess::Control,
+    format: ApiFormat::Acknowledgement,
+    arguments: ApiArguments::PanelTitle,
+    ..PANEL_LIST
 };
 pub const TARGET_CHANGE: ApiCommand = ApiCommand {
     method: ChangeTarget::SPEC,
-    words: ["panels", "target"],
-    help: "Set or clear this caller's sticky panel selection",
-    access: ApiAccess::Read,
-    opt_in: None,
-    target: ApiTarget::None,
-    format: ApiFormat::TargetChanged,
-    arguments: ApiArguments::TargetChange,
+    words: ["panel", "set"],
+    help: "Select the panel later commands target",
+    format: ApiFormat::PanelTarget,
+    arguments: ApiArguments::PanelSet,
+    ..PANEL_LIST
+};
+pub const TARGET_READ: ApiCommand = ApiCommand {
+    method: Target::SPEC,
+    words: ["panel", "current"],
+    help: "Print the selected panel",
+    format: ApiFormat::PanelTarget,
+    ..PANEL_LIST
+};
+pub const TARGET_CLEAR: ApiCommand = ApiCommand {
+    method: ChangeTarget::SPEC,
+    words: ["panel", "clear"],
+    help: "Clear the selected panel",
+    format: ApiFormat::Acknowledgement,
+    arguments: ApiArguments::PanelClear,
+    ..PANEL_LIST
+};
+pub const PANEL_CREATE: ApiCommand = ApiCommand {
+    method: CreatePanel::SPEC,
+    words: ["panel", "create"],
+    help: "Create a panel next to the calling panel",
+    access: ApiAccess::Control,
+    format: ApiFormat::Acknowledgement,
+    arguments: ApiArguments::PanelCreate,
+    ..PANEL_LIST
+};
+/// What reading one panel (`api.panel`) requires. The CLI has no command for it.
+pub const PANEL_GET: ApiCommand = ApiCommand {
+    method: Panel::SPEC,
+    words: ["panel", "get"],
+    help: "Inspect one resolved panel",
+    target: ApiTarget::Panel,
+    ..PANEL_LIST
 };
 pub const TERMINAL_INSPECT: ApiCommand = ApiCommand {
     method: InspectTerminal::SPEC,
@@ -288,6 +346,15 @@ pub const EDITOR_OPEN: ApiCommand = ApiCommand {
     format: ApiFormat::EditorOpened,
     arguments: ApiArguments::EditorOpen,
 };
+pub const EDITOR_ACTIVE: ApiCommand = ApiCommand {
+    method: ActiveEditor::SPEC,
+    words: ["editor", "active"],
+    help: "Print which file the target editor shows",
+    target: ApiTarget::Panel,
+    format: ApiFormat::Acknowledgement,
+    arguments: ApiArguments::EditorActive,
+    ..PANEL_LIST
+};
 pub const CONTROL_CURSOR: ApiCommand = ApiCommand {
     method: TerminalCursor::SPEC,
     words: ["terminal", "cursor"],
@@ -298,15 +365,21 @@ pub const CONTROL_CURSOR: ApiCommand = ApiCommand {
     format: ApiFormat::ControlCursor,
     arguments: ApiArguments::TerminalCursor,
 };
-pub const TERMINAL_SEND: ApiCommand = ApiCommand {
+pub const TERMINAL_TYPE: ApiCommand = ApiCommand {
     method: ControlTerminal::SPEC,
-    words: ["terminal", "send"],
-    help: "Send bounded text to a terminal with confirmed byte counts",
+    words: ["terminal", "type"],
+    help: "Type text into the terminal (no Enter is appended)",
     access: ApiAccess::Control,
     opt_in: None,
     target: ApiTarget::Terminal,
     format: ApiFormat::Control,
-    arguments: ApiArguments::Send,
+    arguments: ApiArguments::TerminalType,
+};
+pub const TERMINAL_PRESS: ApiCommand = ApiCommand {
+    words: ["terminal", "press"],
+    help: "Press keys: enter, tab, escape, backspace, space, arrows, pageup/pagedown, home, end, ctrl-<letter>",
+    arguments: ApiArguments::TerminalPress,
+    ..TERMINAL_TYPE
 };
 pub const TERMINAL_RESIZE: ApiCommand = ApiCommand {
     method: ControlTerminal::SPEC,
@@ -401,9 +474,12 @@ pub const TERMINAL_LOGIN_CAPTURE: ApiCommand = ApiCommand {
 };
 pub const COMMANDS: &[ApiCommand] = &[
     PANEL_LIST,
-    PANEL_GET,
-    TARGET_READ,
+    PANEL_CLOSE,
+    PANEL_TITLE,
     TARGET_CHANGE,
+    TARGET_READ,
+    TARGET_CLEAR,
+    PANEL_CREATE,
     TERMINAL_LOGIN_STATUS,
     TERMINAL_LOGIN_CAPTURE,
     TERMINAL_SHELL_PROFILE,
@@ -415,9 +491,11 @@ pub const COMMANDS: &[ApiCommand] = &[
     TERMINAL_INSPECT,
     TERMINAL_READ,
     CONTROL_CURSOR,
-    TERMINAL_SEND,
+    TERMINAL_TYPE,
+    TERMINAL_PRESS,
     TERMINAL_RESIZE,
     EDITOR_OPEN,
+    EDITOR_ACTIVE,
     AGENT_START,
     AGENT_TYPES,
     AGENT_SEND,
@@ -545,12 +623,12 @@ pub const BROWSER_TYPE: ApiCommand = browser_drive(
 );
 pub const BROWSER_PRESS: ApiCommand = browser_drive(
     ["browser", "press"],
-    "Press a named key in the active tab's page",
+    "Press a key or shortcut (Enter, Escape, Meta+a)",
     ApiArguments::BrowserPress,
 );
 pub const BROWSER_SCROLL: ApiCommand = browser_drive(
     ["browser", "scroll"],
-    "Scroll the active tab's page",
+    "Scroll the page or an element",
     ApiArguments::BrowserScroll,
 );
 /// A page operation that only reads the page.

@@ -7,6 +7,7 @@ mod agent_wait;
 mod browser_drive;
 mod browser_edit;
 mod editor_open;
+mod panels;
 mod terminal_read;
 
 #[derive(Clone)]
@@ -16,6 +17,7 @@ pub(crate) struct CallerAdmission {
     presence: crate::PresenceOwner,
     sessions: Option<crate::TerminalSessions>,
     pages: Option<crate::browser_data_rpc::PageOperationRouter>,
+    texts: crate::TextBuffers,
 }
 impl CallerAdmission {
     pub fn new(
@@ -24,6 +26,7 @@ impl CallerAdmission {
         presence: crate::PresenceOwner,
         sessions: Option<crate::TerminalSessions>,
         pages: Option<crate::browser_data_rpc::PageOperationRouter>,
+        texts: crate::TextBuffers,
     ) -> Self {
         Self {
             trust,
@@ -31,6 +34,7 @@ impl CallerAdmission {
             presence,
             sessions,
             pages,
+            texts,
         }
     }
     pub async fn admit(
@@ -72,6 +76,7 @@ impl CallerAdmission {
             presence: self.presence.clone(),
             sessions: self.sessions.clone(),
             pages: self.pages.clone(),
+            texts: self.texts.clone(),
             agent_wait: tokio::sync::Mutex::new(()),
         }))
     }
@@ -85,12 +90,24 @@ pub(crate) struct CallerService {
     presence: crate::PresenceOwner,
     sessions: Option<crate::TerminalSessions>,
     pages: Option<crate::browser_data_rpc::PageOperationRouter>,
+    texts: crate::TextBuffers,
     agent_wait: tokio::sync::Mutex<()>,
 }
 impl CallerService {
     async fn terminal_selection(
         &self,
         request: &api::TerminalResolve,
+        command: api::ApiCommand,
+    ) -> Result<(api::PanelReply, api::TargetCursor), Reply> {
+        let request = api::PanelRequest {
+            target: request.selector.clone(),
+            kind: Some(cate_model::PanelKind::Terminal),
+        };
+        self.panel_selection(&request, command).await
+    }
+    async fn panel_selection(
+        &self,
+        request: &api::PanelRequest,
         command: api::ApiCommand,
     ) -> Result<(api::PanelReply, api::TargetCursor), Reply> {
         let state = self
@@ -115,10 +132,8 @@ impl CallerService {
             &state.cursor.caller.panel,
             state.target.as_ref(),
             &focus,
-            &api::PanelRequest {
-                target: request.selector.clone(),
-                kind: Some(cate_model::PanelKind::Terminal),
-            },
+            request,
+            command.arguments == api::ApiArguments::TerminalType,
         )
         .map_err(|_| error(RpcErrorCode::Internal))?;
         Ok((
@@ -663,7 +678,12 @@ impl RpcService for CallerService {
                                 &api::TerminalResolve {
                                     selector: selector.clone(),
                                 },
-                                api::TERMINAL_SEND,
+                                match request.action {
+                                    cate_protocol::terminal_rpc::TerminalAction::Input {
+                                        ..
+                                    } => api::TERMINAL_TYPE,
+                                    _ => api::TERMINAL_RESIZE,
+                                },
                             )
                             .await
                         {
@@ -706,6 +726,9 @@ impl RpcService for CallerService {
             }
             api::Call::ReadTerminal(request) => self.read_terminal(request).await,
             api::Call::OpenEditorFile(request) => self.open_editor_file(request).await,
+            api::Call::ActiveEditor(request) => {
+                agent_reply::<api::ActiveEditor>(self.active_editor(request).await)
+            }
             api::Call::InspectTerminal(request) => {
                 if !request.valid() {
                     return error(RpcErrorCode::InvalidRequest);
@@ -771,7 +794,14 @@ impl RpcService for CallerService {
                 .caller_target(&self.token, api::TARGET_READ)
                 .await
             {
-                Ok(state) => {
+                Ok(mut state) => {
+                    let Ok(document) = self.document.snapshot().await else {
+                        return error(RpcErrorCode::Gone);
+                    };
+                    // A selected panel that closed since is no selection.
+                    state
+                        .target
+                        .take_if(|panel| !document.document.panels.contains_key(panel));
                     api::Target::reply(&state).unwrap_or_else(|_| error(RpcErrorCode::Internal))
                 }
                 Err(error) => auth_error(error),
@@ -803,6 +833,7 @@ impl RpcService for CallerService {
                     state.target.as_ref(),
                     &focus,
                     &request,
+                    false,
                 ) {
                     Ok(resolution) => resolution,
                     Err(_) => return error(RpcErrorCode::Internal),
@@ -856,6 +887,7 @@ impl RpcService for CallerService {
                     state.target.as_ref(),
                     &focus,
                     &request.panel_request(),
+                    false,
                 ) {
                     Ok(api::PanelResolution::Resolved { panel, source }) => {
                         let Ok(tabs) = cate_model::BrowserPanelState::from_panel(
@@ -892,6 +924,15 @@ impl RpcService for CallerService {
                     return error(RpcErrorCode::Internal);
                 }
                 api::BrowserTabs::reply(&reply).unwrap_or_else(|_| error(RpcErrorCode::Internal))
+            }
+            api::Call::CreatePanel(request) => {
+                agent_reply::<api::CreatePanel>(self.create_panel(request).await)
+            }
+            api::Call::ClosePanel(request) => {
+                agent_reply::<api::ClosePanel>(self.close_panel(request).await)
+            }
+            api::Call::RenamePanel(request) => {
+                agent_reply::<api::RenamePanel>(self.rename_panel(request).await)
             }
             api::Call::ChangeTarget(request) => {
                 if !request.valid() {
@@ -930,6 +971,7 @@ impl RpcService for CallerService {
                             target: Some(selector.clone()),
                             kind: None,
                         },
+                        false,
                     ) {
                         Ok(api::PanelResolution::Resolved { panel, .. }) => Ok(Some(panel.id)),
                         Ok(api::PanelResolution::Rejected { rejection }) => Err(rejection),
@@ -978,6 +1020,14 @@ impl RpcService for CallerService {
                     }
                     Err(_) => return error(RpcErrorCode::Gone),
                 };
+                let focused = match self.presence.target_focus() {
+                    Ok(focus) => focus
+                        .entries
+                        .into_iter()
+                        .max_by_key(|seen| seen.order)
+                        .map(|seen| seen.panel),
+                    Err(_) => return error(RpcErrorCode::Gone),
+                };
                 let mut panels = snapshot
                     .document
                     .panels
@@ -986,10 +1036,9 @@ impl RpcService for CallerService {
                 let page: Vec<_> = panels
                     .by_ref()
                     .take(usize::from(request.limit))
-                    .map(|(id, panel)| api::ApiPanel {
-                        id: id.clone(),
-                        kind: panel.kind,
-                        title: panel.title.clone(),
+                    .map(|(id, panel)| {
+                        let root = self.trust.workspace_root();
+                        panels::row(root, &snapshot.document, id, panel, focused.as_ref())
                     })
                     .collect();
                 let next = panels

@@ -1227,6 +1227,10 @@ fn bundled_skill_install_is_atomic_trust_gated_and_preserves_edits() {
             fs::read(directory.join("references/agents.md")).unwrap(),
             packaged.files["skills/cate-cli/references/agents.md"]
         );
+        assert_eq!(
+            fs::read(directory.join("references/browser.md")).unwrap(),
+            packaged.files["skills/cate-cli/references/browser.md"]
+        );
         let manifest: serde_json::Value =
             serde_json::from_slice(&fs::read(directory.join(".cate-skill.json")).unwrap()).unwrap();
         assert_eq!(manifest["id"], "cate/cate-cli");
@@ -1746,7 +1750,11 @@ fn bundled_skill_update_replaces_only_unedited_managed_files() {
             assert_eq!(result.reused, reused);
             assert_eq!(result.entry, ".codex/skills/cate-cli/SKILL.md");
         }
-        for path in ["SKILL.md", "references/agents.md"] {
+        for path in [
+            "SKILL.md",
+            "references/agents.md",
+            "references/browser.md",
+        ] {
             assert_eq!(
                 fs::read(bundle.join(path)).unwrap(),
                 packaged.files[&format!("skills/cate-cli/{path}")]
@@ -1754,7 +1762,7 @@ fn bundled_skill_update_replaces_only_unedited_managed_files() {
         }
         let record: serde_json::Value =
             serde_json::from_slice(&fs::read(&marker).unwrap()).unwrap();
-        assert_eq!(record["files"].as_object().unwrap().len(), 2);
+        assert_eq!(record["files"].as_object().unwrap().len(), 3);
         assert_eq!(
             record["files"]["SKILL.md"],
             cate_foundation::sha256_hex(&fs::read(entry).unwrap())
@@ -10970,6 +10978,7 @@ fn legacy_worktree_mirror_adopts_only_a_verified_unchanged_bundle() {
         let location = Path::new(".codex/skills/cate-cli");
         let source = workspace.join(location);
         fs::remove_file(source.join("references/agents.md")).unwrap();
+        fs::remove_file(source.join("references/browser.md")).unwrap();
         let legacy: &[(&str, &[u8])] = &[
             ("SKILL.md", b"legacy entry\n"),
             ("references/guide.md", b"legacy guide\n"),

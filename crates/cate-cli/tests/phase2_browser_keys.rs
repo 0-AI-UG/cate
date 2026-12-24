@@ -23,7 +23,6 @@ fn the_browser_press_command_names_unsupported_keys_before_contacting_the_runtim
 }
 
 #[test]
-#[ignore = "gap: browser-press-text-and-shortcut-grammar"]
 fn browser_press_admits_named_text_and_modified_keys() {
     for key in ["enter", "Enter", "Shift+1", "Ctrl+a"] {
         let output = browser_press(key);
@@ -34,7 +33,6 @@ fn browser_press_admits_named_text_and_modified_keys() {
 }
 
 #[test]
-#[ignore = "gap: browser-press-editing-and-page-keys"]
 fn browser_press_admits_editing_shortcuts_and_page_keys() {
     for key in ["enter", "cmd+a", "Meta+a", "PageDown", "Shift+PageUp"] {
         let output = browser_press(key);
@@ -45,7 +43,6 @@ fn browser_press_admits_editing_shortcuts_and_page_keys() {
 }
 
 #[test]
-#[ignore = "gap: browser-press-key-error-kinds"]
 fn browser_press_distinguishes_unsupported_modifiers_from_unsupported_keys() {
     for (key, reason) in [
         ("Hyper+a", "unsupported-key-modifier:Hyper"),

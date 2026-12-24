@@ -3,13 +3,18 @@
 //! arguments, the page actions they send and how their results print.
 use cate_protocol::{
     browser_data_rpc::{
-        MAX_PAGE_LOG_ENTRIES, MAX_PAGE_WAIT_MS, PageAction, PageConsoleLevel, PageElementState,
-        PageImageFormat, PageLocator, PagePoint, PageResult, PageTarget, PageWait,
+        MAX_PAGE_LOG_ENTRIES, MAX_PAGE_WAIT_MS, MAX_SCROLL_MILLIPAGES, PageAction,
+        PageConsoleLevel, PageElementState, PageImageFormat, PageLocator, PagePoint, PagePress,
+        PageResult, PageTarget, PageWait, ScrollDirection,
     },
     external_api::{self as api, ApiArguments},
 };
 use clap::{Arg, ArgAction, ArgMatches, Command};
 
+const DIRECTION: &str = "direction";
+const KEY: &str = "key";
+const PAGES: &str = "pages";
+const SCROLLED: &str = "target";
 const ROLE: &str = "role";
 const NAME: &str = "name";
 const EXACT: &str = "exact";
@@ -82,7 +87,6 @@ pub fn arguments(command: Command, arguments: ApiArguments) -> Command {
     let command = command.arg(
         Arg::new(api::TARGET_ARG)
             .long(api::TARGET_ARG)
-            .visible_alias("panel")
             .value_name("ID_OR_PREFIX")
             .help("Browser panel ID or unique prefix"),
     );
@@ -207,6 +211,35 @@ pub fn arguments(command: Command, arguments: ApiArguments) -> Command {
                 .value_name("VALUE")
                 .help("Element id, then option labels or values (or a JSON array); with --role/--name only the options"),
         ),
+        ApiArguments::BrowserPress => command.arg(
+            Arg::new(KEY)
+                .value_name("KEY")
+                .required(true)
+                .value_parser(|key: &str| key.parse::<PagePress>())
+                .help("Key to press, with modifiers in front (Enter, a, Shift+Tab, Meta+a)"),
+        ),
+        ApiArguments::BrowserScroll => command
+            .arg(
+                Arg::new(DIRECTION)
+                    .value_name("DIRECTION")
+                    .required(true)
+                    .value_parser(["up", "down", "left", "right"])
+                    .help("Direction to scroll"),
+            )
+            .arg(
+                Arg::new(SCROLLED)
+                    .long(SCROLLED)
+                    .value_name("ID")
+                    .help("Element (or [X,Y]) to scroll; default: the viewport"),
+            )
+            .arg(
+                Arg::new(PAGES)
+                    .long(PAGES)
+                    .value_name("N")
+                    .default_value("1")
+                    .value_parser(clap::value_parser!(f64))
+                    .help("Viewports to scroll"),
+            ),
         ApiArguments::BrowserDrag => command.arg(
             Arg::new(VALUES)
                 .num_args(2)
@@ -428,6 +461,35 @@ pub fn actions(args: &ArgMatches, arguments: ApiArguments) -> Result<Vec<PageAct
             } else {
                 vec![snapshot]
             });
+        }
+        ApiArguments::BrowserPress => PageAction::Press {
+            press: args
+                .get_one::<PagePress>(KEY)
+                .cloned()
+                .ok_or("give a key")?,
+        },
+        ApiArguments::BrowserScroll => {
+            let direction = match args.get_one::<String>(DIRECTION).map(String::as_str) {
+                Some("up") => ScrollDirection::Up,
+                Some("left") => ScrollDirection::Left,
+                Some("right") => ScrollDirection::Right,
+                _ => ScrollDirection::Down,
+            };
+            let millipages = args.get_one::<f64>(PAGES).copied().unwrap_or(1.0) * 1000.0;
+            if !(1.0..=f64::from(MAX_SCROLL_MILLIPAGES)).contains(&millipages) {
+                return Err("--pages takes more than 0 and at most 100 viewports".into());
+            }
+            PageAction::Scroll {
+                direction,
+                millipages: millipages.round() as u32,
+                target: match args.get_one::<String>(SCROLLED) {
+                    Some(word) => Some(
+                        target_word(word)
+                            .ok_or_else(|| format!("{word} is not an element id or [X,Y]"))?,
+                    ),
+                    None => None,
+                },
+            }
         }
         ApiArguments::BrowserFind => PageAction::Find {
             locator: locator(args).ok_or("give --role, --name or both")?,

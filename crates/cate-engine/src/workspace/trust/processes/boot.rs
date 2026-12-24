@@ -35,6 +35,8 @@ pub(super) struct Boot {
 
 enum Hooks {
     Off,
+    /// It runs outside the checkout that has them.
+    Outside,
     /// The CLI runs what is installed.
     Trusted,
     /// Codex runs them only once the person approved them.
@@ -73,6 +75,14 @@ impl Boot {
         }
     }
 
+    /// An agent outside its terminal's checkout.
+    pub(super) fn outside(provider: AgentProvider) -> Self {
+        Self {
+            hooks: Hooks::Outside,
+            ..Self::new(provider, false, None)
+        }
+    }
+
     pub(super) fn observe_cursor(&mut self, shown: bool, now: Instant) {
         self.input_shown |= shown && now.duration_since(self.started) >= BOOT;
     }
@@ -88,7 +98,7 @@ impl Boot {
 
     fn booted(&self) -> bool {
         let trusted = match &self.hooks {
-            Hooks::Off => false,
+            Hooks::Off | Hooks::Outside => false,
             Hooks::Trusted => true,
             Hooks::Asked { trust, .. } => *trust == Some(AgentHookTrust::Trusted),
         };
@@ -114,6 +124,7 @@ impl Boot {
         }
         match &self.hooks {
             Hooks::Off => Some(AgentHooksIssue::Off),
+            Hooks::Outside => Some(AgentHooksIssue::Outside),
             Hooks::Trusted => None,
             Hooks::Asked {
                 trust: Some(AgentHookTrust::ApprovalRequired),

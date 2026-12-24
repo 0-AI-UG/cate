@@ -24,7 +24,7 @@ wait_for_file() {
 run_browser() {
     step=$1
     shift
-    if "$cli" browser "$@" --json --target "$target" \
+    if "$cli" browser "$@" --json --panel "$target" \
         > "$root/browser-cli-$step.json" 2> "$root/browser-cli-$step.err"; then
         : > "$root/browser-cli-$step.ready"
     else
@@ -48,5 +48,5 @@ fi
 
 run_browser click click 48 36
 run_browser type type "hello cate"
-run_browser press press enter
+run_browser press press Enter
 run_browser after tabs

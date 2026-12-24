@@ -31,6 +31,7 @@ pub(crate) use closed_agents::{KEPT as KEPT_AGENT, ReturnedAgent};
 pub(crate) use conversation::ConversationFeeds;
 mod interrupt;
 mod links;
+mod outside_agents;
 mod programs;
 mod prompts;
 mod resume;
@@ -309,6 +310,8 @@ struct Entry {
     agent: Option<AgentEntry>,
     pty: Option<NativePty>,
     checkout: Option<fs::File>,
+    /// The checkout it started in, where Cate installs hooks.
+    launch_root: PathBuf,
     /// A document shell panel's launch root and its saved directory.
     directory: Option<directories::LaunchDirectory>,
     capture: Option<capture::Capture>,
@@ -674,6 +677,7 @@ pub(super) struct Processes {
     entries: BTreeMap<TrustedProcessId, Entry>,
     programs: programs::ForegroundNames,
     shell_directories: shell_directories::ShellDirectories,
+    outside_agents: outside_agents::OutsideAgents,
     closed_agents: closed_agents::ClosedAgents,
 }
 
@@ -907,6 +911,7 @@ impl Inner {
                     codex_hooks: None,
                 }),
                 pty: None,
+                launch_root: cwd.to_owned(),
                 checkout: checkout.map(|checkout| checkout.directory),
                 directory: None,
                 capture: None,
@@ -964,26 +969,58 @@ impl Inner {
     }
 
     fn update_agent_activity(&self, state: &State) -> bool {
+        use cate_model::AgentStatus;
         use cate_protocol::{
             agent_rpc::{ActivityEntry, AgentHooksNotice, AgentPermission, AgentTurnCompletion},
             external_api::TerminalResource,
         };
+        // Agents that wait while a prompt is being sent to them. One shown at
+        // work keeps showing so, however late the turn starts. The runtime
+        // itself (delivery, the `cate` API) reads the actual state.
+        let mut at_work: Vec<_> = state
+            .processes
+            .entries
+            .iter()
+            .filter(|(_, entry)| {
+                entry.agent.as_ref().is_some_and(|agent| {
+                    matches!(
+                        agent.status(),
+                        AgentStatus::Idle | AgentStatus::AwaitingApproval
+                    ) && agent.prompts.sending(agent.can_receive_prompt())
+                })
+            })
+            .map(|(id, _)| id.number())
+            .collect();
+        if !at_work.is_empty() {
+            let shown = self.agent_activity.borrow();
+            at_work.retain(|terminal| {
+                shown.iter().flat_map(|shown| &shown.entries).any(|entry| {
+                    entry.terminal == *terminal && entry.status == AgentStatus::Running
+                })
+            });
+        }
         let entries = || {
             state.processes.entries.iter().filter_map(|(id, entry)| {
                 let agent = entry.agent.as_ref()?;
-                let ProcessKind::Agent(provider) = entry.kind else {
-                    return None;
-                };
+                let provider = agent.activity.provider();
                 if !entry.leased.load(Ordering::Acquire) || entry.visible_screen().is_none() {
                     return None;
+                }
+                let mut status = agent.status();
+                let mut completion = agent.activity.waiting_completion();
+                let mut permission = agent.activity.permission();
+                if at_work.contains(&id.number()) {
+                    status = AgentStatus::Running;
+                    completion = None;
+                    permission = None;
                 }
                 Some((
                     &agent.session,
                     id.number(),
                     provider,
-                    agent.status(),
-                    agent.activity.waiting_completion(),
-                    agent.activity.permission(),
+                    status,
+                    completion,
+                    permission,
                     agent.hooks_issue(),
                 ))
             })
@@ -1398,7 +1435,7 @@ impl TrustHandle {
         self.process_work(move |inner, state| {
             {
                 let credential =
-                    authorize_caller(inner, state, digest, Some(Some(api::TERMINAL_SEND)))
+                    authorize_caller(inner, state, digest, Some(Some(api::TERMINAL_TYPE)))
                         .map_err(CallerTargetError::Native)?;
                 if let Some((last, reply)) = &credential.control_receipt
                     && last == &request
@@ -2734,6 +2771,7 @@ impl TrustHandle {
                         kind,
                         agent,
                         pty,
+                        launch_root: cwd.to_owned(),
                         checkout: checkout.map(|checkout| checkout.directory),
                         directory,
                         capture,
@@ -2857,7 +2895,9 @@ impl TrustHandle {
         guard: T,
     ) -> Result<(cate_protocol::terminal_screen::Frame, Option<ExitStatus>, T), TrustedProcessError>
     {
-        self.process_work(move |inner, state| {
+        // The change that woke this reader was made by a worker that may still
+        // be finishing.
+        self.process_work_with_capacity(true, move |inner, state| {
             let entry = state
                 .processes
                 .entries
@@ -3054,6 +3094,7 @@ impl TrustHandle {
             } else {
                 state.processes.stop_all()
             };
+            state.processes.observe_outside_agents();
             let now = Instant::now();
             for entry in state.processes.entries.values_mut() {
                 if let (Some(agent), Some(screen)) = (&mut entry.agent, &entry.screen) {

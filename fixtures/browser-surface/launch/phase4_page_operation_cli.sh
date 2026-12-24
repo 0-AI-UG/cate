@@ -5,7 +5,7 @@ if [ "${1:-}" != browser ] || [ "${2:-}" != snapshot ]; then
 fi
 root=${0%/*}
 export TMPDIR="$root"
-run_browser() { "$cli" browser "$@" --target browser-cli-fixture; }
+run_browser() { "$cli" browser "$@" --panel browser-cli-fixture; }
 run_steps() {
     run_browser goto "$origin" --tab 1
     wait_for_browser_navigation 'Save fixture'
@@ -51,4 +51,4 @@ run_steps() {
     fi
 }
 run_steps > "$root/page-operation.log" 2>&1
-exec "$cli" browser tabs --json --target browser-cli-fixture
+exec "$cli" browser tabs --json --panel browser-cli-fixture

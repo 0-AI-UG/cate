@@ -4,6 +4,8 @@ use cate_model::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+mod press_key;
+pub use press_key::PagePress;
 
 const MAX_URL_BYTES: usize = 8192;
 const MAX_TITLE_BYTES: usize = 1024;
@@ -370,21 +372,17 @@ impl DrivenPages {
     }
 }
 
-/// A named key `cate browser press` sends to the focused element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum PageKeyName {
-    Enter,
-    Backspace,
-    Delete,
-    Tab,
-    Left,
-    Right,
+pub enum ScrollDirection {
     Up,
     Down,
-    Home,
-    End,
+    Left,
+    Right,
 }
+
+/// The farthest one `cate browser scroll` goes: 100 viewports.
+pub const MAX_SCROLL_MILLIPAGES: u32 = 100_000;
 
 /// A viewport coordinate in page CSS pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -415,13 +413,14 @@ pub enum PageAction {
         text: String,
     },
     Press {
-        key: PageKeyName,
+        press: PagePress,
     },
-    /// A wheel scroll, at the viewport center unless `at` is given.
+    /// A wheel scroll by thousandths of the viewport, over `target` or the
+    /// viewport's center.
     Scroll {
-        at: Option<PagePoint>,
-        delta_x: i32,
-        delta_y: i32,
+        direction: ScrollDirection,
+        millipages: u32,
+        target: Option<PageTarget>,
     },
     /// The page's accessibility tree with element ids, or only `element` and
     /// what is inside it. With `baseline`, also the lines that changed since
@@ -624,25 +623,22 @@ fn bounded_text(text: &str, max: usize) -> bool {
 
 impl PageAction {
     pub fn valid(&self) -> bool {
-        let delta = -crate::browser_host::MAX_PAGE_SCROLL_DELTA
-            ..=crate::browser_host::MAX_PAGE_SCROLL_DELTA;
         match self {
             Self::Type { text } => {
                 (1..=MAX_PAGE_TYPE_BYTES).contains(&text.len())
                     && !text.chars().any(char::is_control)
             }
             Self::Scroll {
-                delta_x, delta_y, ..
+                millipages, target, ..
             } => {
-                (*delta_x != 0 || *delta_y != 0)
-                    && delta.contains(delta_x)
-                    && delta.contains(delta_y)
+                (1..=MAX_SCROLL_MILLIPAGES).contains(millipages)
+                    && target.as_ref().is_none_or(PageTarget::valid)
             }
+            Self::Press { press } => press.valid(),
             Self::Back
             | Self::Forward
             | Self::Reload
             | Self::Click { .. }
-            | Self::Press { .. }
             | Self::Screenshot
             | Self::Drag { .. } => true,
             Self::Hover { target } | Self::Check { target, .. } => target.valid(),

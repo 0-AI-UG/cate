@@ -80,6 +80,7 @@ mod page_presses;
 pub(super) use browser_data::BrowserChrome;
 use browser_data::{BROWSER_HISTORY_URL, BROWSER_PASSWORDS_URL};
 use page_presses::PageRoute;
+pub(in crate::native_ui) use page_presses::code as key_code;
 
 pub(in crate::native_ui) const KEYBOARD_CONTEXT: &str = "CateBrowserKeyboard";
 

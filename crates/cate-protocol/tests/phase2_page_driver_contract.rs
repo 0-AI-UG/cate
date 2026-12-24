@@ -1,6 +1,6 @@
 use cate_protocol::{
     RpcMethod,
-    browser_data_rpc::{PageAction, PageKeyName, PagePoint},
+    browser_data_rpc::{PageAction, PagePoint, PagePress},
     external_api::BrowserDrive,
 };
 use serde_json::json;
@@ -53,22 +53,24 @@ fn coordinate_driver_does_not_promote_selectors_or_observation_ids_to_viewport_p
 }
 
 #[test]
-fn page_driver_accepts_named_keys_and_excludes_unimplemented_semantic_operations() {
+fn page_driver_accepts_keys_with_modifiers_and_excludes_unimplemented_semantic_operations() {
     let target = "private-fixture-tab";
     let press = BrowserDrive::decode_params(json!({
         "target": target,
-        "action": { "kind": "press", "key": "enter" },
+        "action": { "kind": "press", "press": {
+            "key": "Enter", "shift": true, "control": false, "alt": false, "meta": false
+        } },
     }))
     .unwrap();
     assert!(press.valid());
     assert_eq!(
         press.action,
         PageAction::Press {
-            key: PageKeyName::Enter
+            press: "Shift+Enter".parse::<PagePress>().unwrap()
         }
     );
     for action in [
-        json!({ "kind": "press", "key": "Shift+1" }),
+        json!({ "kind": "press", "key": "Enter" }),
         json!({ "kind": "getAttribute", "target": 1, "attribute": "src" }),
         json!({ "kind": "getAXState" }),
         json!({ "kind": "upload", "files": ["private-fixture.txt"] }),

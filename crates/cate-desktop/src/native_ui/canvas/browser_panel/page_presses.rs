@@ -114,7 +114,7 @@ fn named_key(name: &str) -> Option<(String, String)> {
 
 /// The DOM `code` of a character on a US keyboard. GPUI does not report the
 /// physical key, so on another layout this is where the character would be.
-fn code(character: char) -> String {
+pub(in crate::native_ui) fn code(character: char) -> String {
     let character = character.to_ascii_lowercase();
     if character.is_ascii_lowercase() {
         return format!("Key{}", character.to_ascii_uppercase());

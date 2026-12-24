@@ -312,6 +312,9 @@ impl ActivitySnapshot {
 pub enum AgentHooksIssue {
     /// It runs without Cate's hooks.
     Off,
+    /// It runs outside the checkout its terminal opened in, where Cate
+    /// installs its hooks.
+    Outside,
     /// Its CLI has not approved Cate's hooks.
     NeedsApproval,
     /// Its CLI does not say whether it runs them: it may be showing a
@@ -324,6 +327,7 @@ impl AgentHooksIssue {
     pub const fn code(self) -> &'static str {
         match self {
             Self::Off => "agent-integration-off",
+            Self::Outside => "agent-outside-workspace",
             Self::NeedsApproval => "agent-integration-needs-approval",
             Self::Unconfirmed => "agent-integration-unconfirmed",
         }
@@ -334,6 +338,9 @@ impl AgentHooksIssue {
         match self {
             Self::Off => {
                 "turn on its Cate integration (Settings), or type into it with cate terminal type"
+            }
+            Self::Outside => {
+                "it runs outside the workspace, where Cate installs no hooks; start it inside the workspace, or type into it with cate terminal type"
             }
             Self::NeedsApproval => {
                 "approve Cate's hooks in the agent, or type into it with cate terminal type"

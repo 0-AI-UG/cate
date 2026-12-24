@@ -16,6 +16,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Search in the Rust desktop covers the whole workspace, shows up to 2,000 results with their count, and has files to include, files to exclude and Use ignore files.
 - Copy and Paste in the Rust desktop's file tree work within one workspace, for files and folders, from the menu and with Command-C and Command-V. A copy takes a free name such as "a copy.txt".
 - The file tree in the Rust desktop lists folders first, then files, by name. It hides `.git`, `node_modules`, `.DS_Store` and similar folders, and symlinks, as Electron does.
+- An agent started outside its terminal's checkout in the Rust desktop is marked "Outside the workspace", where Cate's integration is not installed. Nothing is typed into it, and `cate agent send` says why.
+
+- An agent in the Rust desktop no longer shows as waiting while its next prompt is being sent, however slowly its CLI starts the turn.
+
+- `cate panel list`, `set`, `current`, `clear`, `title` and `close` work in the Rust runtime with the arguments, output and messages of the released app. They replace `cate panels ...`, and every command takes its panel as `--panel` instead of `--target`. A command that finds no panel says why.
+
+- `cate panel create terminal|browser|review|canvas|surface|editor` opens a panel beside the calling one in the Rust runtime and starts the shell of a new terminal. It and `cate agent start` place the panel by the rule the desktop uses for a new panel.
+
+- `cate terminal type` and `cate terminal press` replace `cate terminal send` in the Rust runtime. They type text without Enter and press named keys, only in a terminal that is named or selected.
+
+- `cate editor active` prints the file an Editor of the Rust runtime shows and whether it has unsaved changes.
+
+- `cate browser press` takes any key with modifiers (`a`, `Shift+Tab`, `Meta+a`) and `cate browser scroll up|down|left|right` scrolls the page or an element by viewports in the Rust desktop. What an agent copies or cuts with a shortcut stays out of the system clipboard and is what its next paste inserts.
+
+- The Cate CLI skill of the Rust desktop names only commands that exist, and has a reference for the browser commands.
 
 - Settings › Shortcuts in the Rust desktop changes the canvas keys too: zoom, navigation, panning, arrangement, selection and tools. A changed zoom key also zooms a focused Browser's page. Command with the arrow keys and Control-Space now reach a focused terminal or text field. A shortcut that another action already has says "Also bound to" that action and offers to clear it there.
 

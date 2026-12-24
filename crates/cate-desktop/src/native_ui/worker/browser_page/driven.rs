@@ -1,13 +1,14 @@
 //! `cate browser` page operations the runtime routes to this client. Each
 //! operation runs as one input job against the page slot that shows the
 //! declared tab, and its host outcome goes back as the report.
+use super::driven_press::{AgentClipboard, press};
 use super::{BrowserCanvasDemand, BrowserPages, JobOutcome, PageWork, QueuedReload};
 use cate_desktop::{
     DesktopBrowserPageSource, DesktopWorkspaceConnection, FrameDemand, PageLaunch,
     PageScrollOutcome,
 };
 use cate_protocol::{
-    browser_data_rpc::{DrivenPage, DrivenPages, PageAction, PageKeyName, PageOperationOutcome},
+    browser_data_rpc::{DrivenPage, DrivenPages, PageAction, PageOperationOutcome},
     browser_host::{MAX_PAGE_KEY_TEXT_BYTES, PageHistoryDirection, PageKey},
 };
 use std::{io, sync::Arc, time::Duration};
@@ -22,6 +23,7 @@ pub(super) struct DrivenInput {
     pub url: String,
     pub action: PageAction,
     upload: Option<PreparedUpload>,
+    clipboard: AgentClipboard,
 }
 
 struct PreparedUpload {
@@ -73,6 +75,7 @@ impl BrowserPages {
                 continue;
             }
             let driven = work.driven.as_mut().expect("accepted page operation");
+            driven.clipboard = self.agent_clipboard.clone();
             let PageAction::Upload {
                 files, drop: false, ..
             } = &driven.action
@@ -168,9 +171,6 @@ impl PageWork {
             PageAction::Click { at } if !inside(at.x, at.y) => {
                 return Some(PageOperationOutcome::Refused);
             }
-            PageAction::Scroll { at: Some(at), .. } if !inside(at.x, at.y) => {
-                return Some(PageOperationOutcome::Refused);
-            }
             _ => {}
         }
         self.driven = Some(DrivenInput {
@@ -179,6 +179,7 @@ impl PageWork {
             url: url.to_owned(),
             action,
             upload: None,
+            clipboard: AgentClipboard::default(),
         });
         None
     }
@@ -248,10 +249,9 @@ impl PageWork {
             self.title = None;
         }
         let navigates = traversal.is_some();
-        let (width, height) = (driven.demand.width, driven.demand.height);
-        let action = driven.action;
+        let (action, clipboard) = (driven.action, driven.clipboard);
         let task = async move {
-            let outcome = run(&source, &launch, &frame, action, width, height).await?;
+            let outcome = run(&source, &launch, &frame, action, &clipboard).await?;
             Ok(JobOutcome::Driven(driven.id, outcome, navigates))
         };
         Some((driven.demand, driven.id, Box::pin(task)))
@@ -266,8 +266,7 @@ async fn run(
     launch: &PageLaunch,
     frame: &FrameDemand,
     action: PageAction,
-    width: u16,
-    height: u16,
+    clipboard: &AgentClipboard,
 ) -> io::Result<PageScrollOutcome> {
     match action {
         PageAction::Back => {
@@ -282,7 +281,7 @@ async fn run(
         }
         PageAction::Reload => source.reload(launch, frame).await,
         PageAction::Click { at } => source.click(launch, frame, at.x, at.y).await,
-        PageAction::Press { key } => source.key(launch, frame, named_key(key)).await,
+        PageAction::Press { press: key } => press(source, launch, frame, key, clipboard).await,
         PageAction::Type { text } => {
             for chunk in chunks(&text) {
                 let outcome = source
@@ -294,16 +293,9 @@ async fn run(
             }
             Ok(PageScrollOutcome::Applied)
         }
-        PageAction::Scroll {
-            at,
-            delta_x,
-            delta_y,
-        } => {
-            let (x, y) = at.map_or((width / 2, height / 2), |at| (at.x, at.y));
-            source.scroll(launch, frame, x, y, delta_x, delta_y).await
-        }
         // Semantic operations run through `semantic::run`.
         PageAction::Snapshot { .. }
+        | PageAction::Scroll { .. }
         | PageAction::Find { .. }
         | PageAction::ClickElement { .. }
         | PageAction::Fill { .. }
@@ -319,21 +311,6 @@ async fn run(
         | PageAction::Dialog { .. }
         | PageAction::Console { .. }
         | PageAction::Network { .. } => Ok(PageScrollOutcome::Busy),
-    }
-}
-
-fn named_key(key: PageKeyName) -> PageKey {
-    match key {
-        PageKeyName::Enter => PageKey::Enter,
-        PageKeyName::Backspace => PageKey::Backspace,
-        PageKeyName::Delete => PageKey::Delete,
-        PageKeyName::Tab => PageKey::Tab,
-        PageKeyName::Left => PageKey::Left,
-        PageKeyName::Right => PageKey::Right,
-        PageKeyName::Up => PageKey::Up,
-        PageKeyName::Down => PageKey::Down,
-        PageKeyName::Home => PageKey::Home,
-        PageKeyName::End => PageKey::End,
     }
 }
 
@@ -520,7 +497,7 @@ mod tests {
         work.observe(Some((&old, first)), now);
         work.refresh.finish(&old, PullOutcome::Frame, now);
         let key = PageAction::Press {
-            key: PageKeyName::Enter,
+            press: "Enter".parse().unwrap(),
         };
         assert_eq!(work.drive(1, &old, first, key.clone()), None);
         work.observe(Some((&replacement, second)), now);

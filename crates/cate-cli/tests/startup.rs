@@ -102,7 +102,7 @@ fn legacy_caller_cli_identifies_an_unreachable_workspace() {
         .unwrap();
     let token = cate_protocol::CallerToken::from_bytes([31; 32]);
     let output = Command::new(env!("CARGO_BIN_EXE_cate"))
-        .args(["panels", "list"])
+        .args(["panel", "list"])
         .env_clear()
         .env("CATE_SOCKET", directory.join("caller.sock"))
         .env("CATE_TOKEN", token.as_str())
@@ -132,11 +132,11 @@ fn continuation_cli_help_and_exact_request_validation_work_before_caller_io() {
     assert!(help.status.success());
     let text = String::from_utf8(help.stdout).unwrap();
     assert!(text.contains("--request-json"));
-    assert!(text.contains("--target"));
+    assert!(text.contains("--panel"));
     let conflict = run(&[
         "terminal",
         "continue",
-        "--target",
+        "--panel",
         "target",
         "--request-json",
         "{}",

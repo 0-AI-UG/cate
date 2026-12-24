@@ -6,7 +6,7 @@ fi
 
 root=${0%/*}
 run_browser() {
-    "$cli" browser "$@" --target browser-cli-fixture
+    "$cli" browser "$@" --panel browser-cli-fixture
 }
 await_text() {
     run_browser wait --text "$1" --timeout 8000
@@ -52,4 +52,4 @@ await_text() {
 } > "$root/actions.log" 2>&1
 
 # Give the outer fixture its normal authenticated snapshot-step receipt.
-exec "$cli" browser tabs --json --target browser-cli-fixture
+exec "$cli" browser tabs --json --panel browser-cli-fixture

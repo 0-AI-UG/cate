@@ -1,32 +1,19 @@
 use cate_protocol::{external_api as api, terminal_rpc as terminal};
-use clap::{Arg, ArgAction, ArgGroup, Command};
+use clap::{Arg, ArgAction, Command};
 use std::{collections::BTreeMap, process::ExitCode};
 
 mod browser_page;
+#[cfg(test)]
+mod named_commands;
+mod panel;
 #[cfg(unix)]
 mod serve;
+mod terminal_input;
 
 const AGENT_HOOK_COMMAND: &str = "agent-hook";
 const BROWSER_TAB_ARG: &str = "tab";
 const BROWSER_URL_ARG: &str = "url";
-const BROWSER_X_ARG: &str = "x";
-const BROWSER_Y_ARG: &str = "y";
 const BROWSER_TEXT_ARG: &str = "text";
-const BROWSER_KEY_ARG: &str = "key";
-const BROWSER_DELTA_X_ARG: &str = "dx";
-const BROWSER_DELTA_Y_ARG: &str = "dy";
-const BROWSER_KEYS: [&str; 10] = [
-    "enter",
-    "backspace",
-    "delete",
-    "tab",
-    "left",
-    "right",
-    "up",
-    "down",
-    "home",
-    "end",
-];
 
 struct LaunchInput {
     selector: Option<String>,
@@ -70,18 +57,22 @@ enum Input {
         selector: Option<String>,
         discard: bool,
     },
-    Page(api::PanelsRequest),
-    Panel(api::PanelRequest),
+    PanelList,
+    PanelCurrent,
+    /// The panel to select; absent clears the selection.
+    PanelSelect(Option<String>),
+    PanelCreate(api::PanelCreateRequest),
+    PanelClose(api::PanelCloseRequest),
+    PanelTitle(api::PanelTitleRequest),
     BrowserTabs(api::BrowserTabsRequest),
     BrowserEdit(api::BrowserEditRequest),
     BrowserDrive(api::BrowserDriveRequest),
     /// Page operations run in order until one does not complete.
     BrowserDrives(Vec<api::BrowserDriveRequest>),
-    Current,
-    Change(Option<String>),
     Inspect(api::TerminalResolve),
     Read(api::TerminalReadRequest),
     EditorOpen(api::EditorOpenRequest),
+    EditorActive(api::EditorActiveRequest),
     ControlCursor,
     Send {
         selector: Option<String>,
@@ -111,33 +102,23 @@ enum Output {
     Prepared(api::SessionPreparation),
     Launched(cate_protocol::terminal_rpc::LaunchReply),
     Stopped(cate_protocol::terminal_rpc::StopReply),
-    Page(api::PanelsReply),
-    Panel(api::PanelReply),
+    PanelList(Vec<api::PanelRow>),
+    PanelTarget(Option<cate_model::PanelId>),
+    PanelCleared,
+    PanelCreated(api::PanelCreated),
+    PanelsClosed(api::PanelsClosed),
+    PanelTitled(api::PanelTitled),
     BrowserTabs(api::BrowserTabsReply),
     BrowserEdit(api::BrowserEditReply),
     BrowserDrive(api::BrowserDriveReply),
     BrowserDrives(Vec<api::BrowserDriveReply>),
-    Current(api::TargetState),
-    Changed(api::TargetChanged),
     Terminal(api::TerminalInspection),
     TerminalText(api::TerminalReadReply),
     EditorOpened(api::EditorOpened),
+    EditorActive(api::EditorActive),
     ControlCursor(api::ControlCursor),
     Control(api::ControlReply),
-    Sent(SendResult),
-}
-struct SendResult {
-    cursor: api::ControlCursor,
-    resource: Option<api::TerminalResource>,
-    accepted: usize,
-    total: usize,
-    uncertain: bool,
-    error: Option<String>,
-}
-impl SendResult {
-    fn complete(&self) -> bool {
-        self.accepted == self.total && !self.uncertain && self.error.is_none()
-    }
+    Typed(cate_model::PanelId),
 }
 impl Output {
     fn success(&self) -> bool {
@@ -176,7 +157,6 @@ impl Output {
                     .iter()
                     .all(|r| Self::BrowserDrive(r.clone()).success());
             }
-            Self::Sent(r) => return r.complete(),
             Self::Control(r) => {
                 return matches!(
                     r.outcome,
@@ -196,13 +176,7 @@ impl Output {
         }
         !matches!(
             self,
-            Self::Panel(api::PanelReply {
-                resolution: api::PanelResolution::Rejected { .. },
-                ..
-            }) | Self::Changed(api::TargetChanged {
-                outcome: api::TargetOutcome::Rejected { .. },
-                ..
-            }) | Self::BrowserTabs(api::BrowserTabsReply {
+            Self::BrowserTabs(api::BrowserTabsReply {
                 outcome: api::BrowserTabsOutcome::Rejected { .. },
                 ..
             }) | Self::BrowserEdit(api::BrowserEditReply {
@@ -237,14 +211,26 @@ impl Output {
             Self::Prepared(r) => serde_json::to_string(r),
             Self::Launched(r) => serde_json::to_string(r),
             Self::Stopped(r) => serde_json::to_string(r),
-            Self::Page(r) => serde_json::to_string(r),
-            Self::Panel(r) => serde_json::to_string(r),
+            Self::PanelList(rows) => {
+                serde_json::to_string(&rows.iter().map(panel::json).collect::<Vec<_>>())
+            }
+            Self::PanelTarget(target) => {
+                serde_json::to_string(&serde_json::json!({ "panelId": target }))
+            }
+            Self::PanelCleared => serde_json::to_string(&()),
+            Self::PanelCreated(r) => {
+                serde_json::to_string(&serde_json::json!({ "panelId": r.panel }))
+            }
+            Self::PanelsClosed(r) => {
+                serde_json::to_string(&serde_json::json!({ "panelIds": r.panels }))
+            }
+            Self::PanelTitled(r) => {
+                serde_json::to_string(&serde_json::json!({ "panelId": r.panel, "title": r.title }))
+            }
             Self::BrowserTabs(r) => serde_json::to_string(r),
             Self::BrowserEdit(r) => serde_json::to_string(r),
             Self::BrowserDrive(r) => serde_json::to_string(r),
             Self::BrowserDrives(r) => serde_json::to_string(r),
-            Self::Current(r) => serde_json::to_string(r),
-            Self::Changed(r) => serde_json::to_string(r),
             Self::Terminal(r) => serde_json::to_string(r),
             // Legacy prints only the text; a reply without text keeps its
             // selection so the refusal stays visible.
@@ -253,9 +239,12 @@ impl Output {
             }) => serde_json::to_string(&serde_json::json!({ "text": text.text })),
             Self::TerminalText(r) => serde_json::to_string(r),
             Self::EditorOpened(r) => serde_json::to_string(r),
+            Self::EditorActive(r) => serde_json::to_string(
+                &serde_json::json!({ "panelId": r.panel, "filePath": r.file, "dirty": r.dirty }),
+            ),
             Self::ControlCursor(r) => serde_json::to_string(r),
             Self::Control(r) => serde_json::to_string(r),
-            Self::Sent(r) => serde_json::to_string(&serde_json::json!({"confirmed_cursor":r.cursor,"resource":r.resource,"accepted":r.accepted,"total":r.total,"complete":r.complete(),"uncertain":r.uncertain,"error":r.error})),
+            Self::Typed(panel) => serde_json::to_string(&serde_json::json!({ "panelId": panel })),
         }
         .expect("typed output encoding")
     }
@@ -270,22 +259,7 @@ impl Output {
             println!("{}\t{}\t{}", p.id.as_str(), kind.trim_matches('"'), title);
         }
         fn rejected(r: &api::TargetRejection) {
-            eprintln!("cate: target resolution failed ({:?})", r.reason);
-            for id in &r.candidates {
-                eprintln!("  {}", id.as_str());
-            }
-            if r.more {
-                eprintln!("  More matching panels; use a longer ID prefix");
-            }
-        }
-        fn current(r: &api::TargetState) {
-            println!(
-                "{}",
-                r.target
-                    .as_ref()
-                    .map(|p| p.as_str())
-                    .unwrap_or("No sticky target")
-            );
+            eprintln!("cate: {}", r.message);
         }
         fn agent_runs(runs: &[api::AgentRun]) {
             use cate_model::AgentStatus;
@@ -522,6 +496,12 @@ impl Output {
                 (_, None) => {}
             },
             Self::EditorOpened(r) => println!("{}", r.panel.as_str()),
+            Self::EditorActive(r) => println!(
+                "panelId   {}\nfilePath  {}\ndirty     {}",
+                r.panel.as_str(),
+                r.file.as_deref().unwrap_or("null"),
+                r.dirty
+            ),
             Self::ControlCursor(r) => println!("{}", r.sequence),
             Self::Control(r) => match &r.outcome {
                 api::ControlOutcome::Completed {
@@ -529,29 +509,23 @@ impl Output {
                 } => println!("Resized"),
                 _ => eprintln!("cate: terminal operation rejected"),
             },
-            Self::Sent(r) => {
-                println!("Accepted {} of {} bytes", r.accepted, r.total);
-                if let Some(error) = &r.error {
-                    eprintln!("cate: {error}");
-                }
-                if r.uncertain {
-                    eprintln!(
-                        "cate: current operation outcome is unknown; do not resend confirmed bytes"
-                    );
-                }
+            Self::Typed(panel) => println!("panelId  {}", panel.as_str()),
+            Self::PanelList(rows) => println!("{}", panel::table(rows)),
+            Self::PanelTarget(target) => println!(
+                "{}",
+                target
+                    .as_ref()
+                    .map_or("(no panel selected)", |panel| panel.as_str())
+            ),
+            Self::PanelCleared => println!("ok"),
+            Self::PanelCreated(r) => println!("{}", r.panel.as_str()),
+            Self::PanelsClosed(r) => {
+                let ids: Vec<_> = r.panels.iter().map(|panel| panel.as_str()).collect();
+                println!("panelIds  {}", ids.join(", "));
             }
-            Self::Page(r) => {
-                for p in &r.panels {
-                    panel(p);
-                }
-                if let Some(next) = &r.next {
-                    println!("More panels: --after {}", next.as_str());
-                }
+            Self::PanelTitled(r) => {
+                println!("panelId  {}\ntitle    {}", r.panel.as_str(), r.title);
             }
-            Self::Panel(r) => match &r.resolution {
-                api::PanelResolution::Resolved { panel: p, .. } => panel(p),
-                api::PanelResolution::Rejected { rejection } => rejected(rejection),
-            },
             Self::BrowserTabs(r) => match &r.outcome {
                 api::BrowserTabsOutcome::Listed {
                     panel: p,
@@ -662,11 +636,6 @@ impl Output {
                     Self::BrowserDrive(reply.clone()).text();
                 }
             }
-            Self::Current(r) => current(r),
-            Self::Changed(r) => match &r.outcome {
-                api::TargetOutcome::Rejected { rejection } => rejected(rejection),
-                _ => current(&r.state),
-            },
         }
     }
 }
@@ -734,6 +703,8 @@ fn commands() -> Command {
             | api::ApiArguments::BrowserHover
             | api::ApiArguments::BrowserCheck
             | api::ApiArguments::BrowserSelect
+            | api::ApiArguments::BrowserPress
+            | api::ApiArguments::BrowserScroll
             | api::ApiArguments::BrowserDrag
             | api::ApiArguments::BrowserUpload
             | api::ApiArguments::BrowserDialog
@@ -832,46 +803,12 @@ fn commands() -> Command {
                             .trailing_var_arg(true),
                     );
             }
-            api::ApiArguments::Page => {
-                command = command
-                    .arg(
-                        Arg::new(api::AFTER_ARG)
-                            .long(api::AFTER_ARG)
-                            .value_name("PANEL_ID"),
-                    )
-                    .arg(Arg::new(api::LIMIT_ARG).long(api::LIMIT_ARG).value_parser(
-                        clap::value_parser!(u16).range(1..=i64::from(api::MAX_PANELS)),
-                    ));
-            }
-            api::ApiArguments::Panel => {
-                command = command
-                    .arg(
-                        Arg::new(api::TARGET_ARG)
-                            .long(api::TARGET_ARG)
-                            .value_name("ID_OR_PREFIX"),
-                    )
-                    .arg(Arg::new(api::KIND_ARG).long(api::KIND_ARG).value_parser([
-                        "terminal", "editor", "browser", "review", "canvas", "surface",
-                    ]));
-            }
-            api::ApiArguments::TargetChange => {
-                command = command
-                    .arg(
-                        Arg::new(api::TARGET_ARG)
-                            .long(api::TARGET_ARG)
-                            .value_name("ID_OR_PREFIX"),
-                    )
-                    .arg(
-                        Arg::new(api::CLEAR_ARG)
-                            .long(api::CLEAR_ARG)
-                            .action(ArgAction::SetTrue),
-                    )
-                    .group(
-                        ArgGroup::new("selection")
-                            .args([api::TARGET_ARG, api::CLEAR_ARG])
-                            .required(true)
-                            .multiple(false),
-                    );
+            api::ApiArguments::PanelSet
+            | api::ApiArguments::PanelClear
+            | api::ApiArguments::PanelCreate
+            | api::ApiArguments::PanelClose
+            | api::ApiArguments::PanelTitle => {
+                command = panel::arguments(command, spec.arguments);
             }
             api::ApiArguments::BrowserGoto
             | api::ApiArguments::BrowserOpenTab
@@ -880,7 +817,6 @@ fn commands() -> Command {
                 command = command.arg(
                     Arg::new(api::TARGET_ARG)
                         .long(api::TARGET_ARG)
-                        .visible_alias("panel")
                         .value_name("ID_OR_PREFIX")
                         .help("Browser panel ID or unique prefix"),
                 );
@@ -907,31 +843,13 @@ fn commands() -> Command {
             api::ApiArguments::BrowserBack
             | api::ApiArguments::BrowserForward
             | api::ApiArguments::BrowserReload
-            | api::ApiArguments::BrowserType
-            | api::ApiArguments::BrowserPress
-            | api::ApiArguments::BrowserScroll => {
+            | api::ApiArguments::BrowserType => {
                 command = command.arg(
                     Arg::new(api::TARGET_ARG)
                         .long(api::TARGET_ARG)
-                        .visible_alias("panel")
                         .value_name("ID_OR_PREFIX")
                         .help("Browser panel ID or unique prefix"),
                 );
-                let coordinate = |name: &'static str| {
-                    Arg::new(name)
-                        .value_name(if name == BROWSER_X_ARG { "X" } else { "Y" })
-                        .value_parser(clap::value_parser!(u16))
-                };
-                let delta = |name: &'static str| {
-                    Arg::new(name)
-                        .long(name)
-                        .value_name("PIXELS")
-                        .allow_negative_numbers(true)
-                        .value_parser(clap::value_parser!(i32).range(
-                            i64::from(-cate_protocol::browser_host::MAX_PAGE_SCROLL_DELTA)
-                                ..=i64::from(cate_protocol::browser_host::MAX_PAGE_SCROLL_DELTA),
-                        ))
-                };
                 command = match spec.arguments {
                     api::ApiArguments::BrowserType => command.arg(
                         Arg::new(BROWSER_TEXT_ARG)
@@ -939,27 +857,6 @@ fn commands() -> Command {
                             .value_name("TEXT")
                             .help("Text for the focused element (use press for Enter or Tab)"),
                     ),
-                    api::ApiArguments::BrowserPress => command.arg(
-                        Arg::new(BROWSER_KEY_ARG)
-                            .required(true)
-                            .value_name("KEY")
-                            .value_parser(BROWSER_KEYS),
-                    ),
-                    api::ApiArguments::BrowserScroll => command
-                        .arg(delta(BROWSER_DELTA_Y_ARG).help("Vertical scroll (down is positive)"))
-                        .arg(delta(BROWSER_DELTA_X_ARG).help("Horizontal scroll"))
-                        .arg(
-                            coordinate(BROWSER_X_ARG)
-                                .long(BROWSER_X_ARG)
-                                .requires(BROWSER_Y_ARG)
-                                .help("Wheel X (default: the viewport center)"),
-                        )
-                        .arg(
-                            coordinate(BROWSER_Y_ARG)
-                                .long(BROWSER_Y_ARG)
-                                .requires(BROWSER_X_ARG)
-                                .help("Wheel Y (default: the viewport center)"),
-                        ),
                     _ => command,
                 };
             }
@@ -967,7 +864,6 @@ fn commands() -> Command {
                 command = command.arg(
                     Arg::new(api::TARGET_ARG)
                         .long(api::TARGET_ARG)
-                        .visible_alias("panel")
                         .value_name("ID_OR_PREFIX")
                         .help("Browser panel ID or unique prefix"),
                 );
@@ -1113,7 +1009,6 @@ fn commands() -> Command {
                     .arg(
                         Arg::new(api::TARGET_ARG)
                             .long(api::TARGET_ARG)
-                            .visible_alias("panel")
                             .value_name("ID_OR_PREFIX")
                             .help("Target terminal panel (id or unique prefix)"),
                     )
@@ -1124,6 +1019,17 @@ fn commands() -> Command {
                             .value_parser(clap::value_parser!(u32).range(1..))
                             .help("Print only the last <LINES> lines"),
                     );
+            }
+            api::ApiArguments::TerminalType | api::ApiArguments::TerminalPress => {
+                command = terminal_input::arguments(command, spec.arguments);
+            }
+            api::ApiArguments::EditorActive => {
+                command = command.arg(
+                    Arg::new(api::TARGET_ARG)
+                        .long(api::TARGET_ARG)
+                        .value_name("PANEL")
+                        .help("Editor panel: id or unique prefix"),
+                );
             }
             api::ApiArguments::EditorOpen => {
                 let position = |name: &'static str, help: &'static str| {
@@ -1149,18 +1055,12 @@ fn commands() -> Command {
             }
             api::ApiArguments::None | api::ApiArguments::AgentList => {}
             api::ApiArguments::TerminalCursor => {}
-            api::ApiArguments::TerminalResolve
-            | api::ApiArguments::Send
-            | api::ApiArguments::Resize => {
+            api::ApiArguments::TerminalResolve | api::ApiArguments::Resize => {
                 command = command.arg(
                     Arg::new(api::TARGET_ARG)
                         .long(api::TARGET_ARG)
                         .value_name("ID_OR_PREFIX"),
                 );
-                if spec.arguments == api::ApiArguments::Send {
-                    command =
-                        command.arg(Arg::new(api::TEXT_ARG).long(api::TEXT_ARG).required(true));
-                }
                 if spec.arguments == api::ApiArguments::Resize {
                     command = command
                         .arg(
@@ -1208,39 +1108,6 @@ fn grouped_browser_tab_arguments(mut argv: Vec<std::ffi::OsString>) -> Vec<std::
     argv
 }
 
-/// Legacy `cate panel create editor --file <path>` as `cate editor open
-/// <path>`. Other legacy panel types have no native command yet.
-fn panel_create_editor_arguments(mut argv: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
-    let word = |index: usize| argv.get(index).and_then(|word| word.to_str());
-    if word(1) != Some("panel") || word(2) != Some("create") || word(3) != Some("editor") {
-        return argv;
-    }
-    let Some(flag) = (4..argv.len()).find(|&index| {
-        argv[index].to_str().is_some_and(|word| {
-            ["--file", "--path"].contains(&word)
-                || word.starts_with("--file=")
-                || word.starts_with("--path=")
-        })
-    }) else {
-        return argv;
-    };
-    let file = match argv[flag].to_str().and_then(|word| word.split_once('=')) {
-        Some((_, value)) => {
-            let value = std::ffi::OsString::from(value);
-            argv.remove(flag);
-            value
-        }
-        None if flag + 1 < argv.len() => {
-            let value = argv.remove(flag + 1);
-            argv.remove(flag);
-            value
-        }
-        None => return argv,
-    };
-    argv.splice(1..4, ["editor".into(), "open".into(), file]);
-    argv
-}
-
 /// A tab as `tab list` prints it (`t2`) or its bare number.
 fn browser_tab_handle(value: &str) -> Result<u64, String> {
     value
@@ -1253,9 +1120,8 @@ fn browser_tab_handle(value: &str) -> Result<u64, String> {
 }
 
 fn main() -> ExitCode {
-    let args = commands().get_matches_from(panel_create_editor_arguments(
-        grouped_browser_tab_arguments(std::env::args_os().collect()),
-    ));
+    let args =
+        commands().get_matches_from(grouped_browser_tab_arguments(std::env::args_os().collect()));
     let (name, matches) = args.subcommand().expect("required command");
     if name == AGENT_HOOK_COMMAND {
         return match relay_agent_hook() {
@@ -1307,6 +1173,8 @@ fn main() -> ExitCode {
         | api::ApiArguments::BrowserHover
         | api::ApiArguments::BrowserCheck
         | api::ApiArguments::BrowserSelect
+        | api::ApiArguments::BrowserPress
+        | api::ApiArguments::BrowserScroll
         | api::ApiArguments::BrowserDrag
         | api::ApiArguments::BrowserUpload
         | api::ApiArguments::BrowserDialog
@@ -1477,38 +1345,6 @@ fn main() -> ExitCode {
             }
             Input::AgentSend(request)
         }
-        api::ApiArguments::Page => {
-            let after = match args.get_one::<String>(api::AFTER_ARG) {
-                Some(s) => match cate_model::PanelId::new(s.clone()) {
-                    Ok(id) => Some(id),
-                    Err(_) => {
-                        eprintln!("cate: invalid panel cursor");
-                        return ExitCode::FAILURE;
-                    }
-                },
-                None => None,
-            };
-            Input::Page(api::PanelsRequest {
-                after,
-                limit: args
-                    .get_one::<u16>(api::LIMIT_ARG)
-                    .copied()
-                    .unwrap_or(api::DEFAULT_LIMIT),
-            })
-        }
-        api::ApiArguments::Panel => {
-            let target = args.get_one::<String>(api::TARGET_ARG).cloned();
-            let kind = args.get_one::<String>(api::KIND_ARG).map(|kind| {
-                serde_json::from_value(serde_json::Value::String(kind.clone()))
-                    .expect("declared panel kind")
-            });
-            let request = api::PanelRequest { target, kind };
-            if !request.valid() {
-                eprintln!("cate: invalid target selector");
-                return ExitCode::FAILURE;
-            }
-            Input::Panel(request)
-        }
         api::ApiArguments::BrowserGoto
         | api::ApiArguments::BrowserOpenTab
         | api::ApiArguments::BrowserSelectTab
@@ -1556,44 +1392,17 @@ fn main() -> ExitCode {
         api::ApiArguments::BrowserBack
         | api::ApiArguments::BrowserForward
         | api::ApiArguments::BrowserReload
-        | api::ApiArguments::BrowserType
-        | api::ApiArguments::BrowserPress
-        | api::ApiArguments::BrowserScroll => {
-            use cate_protocol::browser_data_rpc::{PageAction, PageKeyName, PagePoint};
-            let point = || {
-                Some(PagePoint {
-                    x: *args.get_one::<u16>(BROWSER_X_ARG)?,
-                    y: *args.get_one::<u16>(BROWSER_Y_ARG)?,
-                })
-            };
+        | api::ApiArguments::BrowserType => {
+            use cate_protocol::browser_data_rpc::PageAction;
             let action = match spec.arguments {
                 api::ApiArguments::BrowserBack => PageAction::Back,
                 api::ApiArguments::BrowserForward => PageAction::Forward,
                 api::ApiArguments::BrowserReload => PageAction::Reload,
-                api::ApiArguments::BrowserType => PageAction::Type {
+                _ => PageAction::Type {
                     text: args
                         .get_one::<String>(BROWSER_TEXT_ARG)
                         .expect("required text")
                         .clone(),
-                },
-                api::ApiArguments::BrowserPress => PageAction::Press {
-                    key: serde_json::from_value::<PageKeyName>(serde_json::Value::String(
-                        args.get_one::<String>(BROWSER_KEY_ARG)
-                            .expect("required key")
-                            .clone(),
-                    ))
-                    .expect("declared key name"),
-                },
-                _ => PageAction::Scroll {
-                    at: point(),
-                    delta_x: args
-                        .get_one::<i32>(BROWSER_DELTA_X_ARG)
-                        .copied()
-                        .unwrap_or(0),
-                    delta_y: args
-                        .get_one::<i32>(BROWSER_DELTA_Y_ARG)
-                        .copied()
-                        .unwrap_or(0),
                 },
             };
             let request = api::BrowserDriveRequest {
@@ -1602,7 +1411,7 @@ fn main() -> ExitCode {
             };
             if !request.valid() {
                 eprintln!(
-                    "cate: invalid target selector, text (1 to 4096 bytes, no control characters) or scroll (give --dy or --dx)"
+                    "cate: invalid target selector or text (1 to 4096 bytes, no control characters)"
                 );
                 return ExitCode::FAILURE;
             }
@@ -1756,7 +1565,8 @@ fn main() -> ExitCode {
                 }
             }
         }
-        api::ApiArguments::None => Input::Current,
+        api::ApiArguments::None if spec.words == api::PANEL_LIST.words => Input::PanelList,
+        api::ApiArguments::None => Input::PanelCurrent,
         api::ApiArguments::TerminalRead => {
             let request = api::TerminalReadRequest {
                 selector: args.get_one::<String>(api::TARGET_ARG).cloned(),
@@ -1787,9 +1597,20 @@ fn main() -> ExitCode {
             };
             Input::EditorOpen(request)
         }
+        api::ApiArguments::EditorActive => {
+            let request = api::EditorActiveRequest {
+                target: args.get_one::<String>(api::TARGET_ARG).cloned(),
+            };
+            if !request.valid() {
+                eprintln!("cate: invalid target selector");
+                return ExitCode::FAILURE;
+            }
+            Input::EditorActive(request)
+        }
         api::ApiArguments::TerminalCursor => Input::ControlCursor,
         api::ApiArguments::TerminalResolve
-        | api::ApiArguments::Send
+        | api::ApiArguments::TerminalType
+        | api::ApiArguments::TerminalPress
         | api::ApiArguments::Resize => {
             let selector = args.get_one::<String>(api::TARGET_ARG).cloned();
             if selector.as_ref().is_some_and(|s| !api::valid_selector(s)) {
@@ -1800,12 +1621,14 @@ fn main() -> ExitCode {
                 api::ApiArguments::TerminalResolve => {
                     Input::Inspect(api::TerminalResolve { selector })
                 }
-                api::ApiArguments::Send => {
-                    let bytes = args
-                        .get_one::<String>(api::TEXT_ARG)
-                        .expect("required text")
-                        .as_bytes()
-                        .to_vec();
+                api::ApiArguments::TerminalType | api::ApiArguments::TerminalPress => {
+                    let bytes = match terminal_input::bytes(args, spec.arguments) {
+                        Ok(bytes) => bytes,
+                        Err(problem) => {
+                            eprintln!("cate: {}: {problem}", spec.name());
+                            return ExitCode::FAILURE;
+                        }
+                    };
                     if bytes.is_empty()
                         || bytes.len() > cate_protocol::terminal_rpc::MAX_INPUT_BYTES
                     {
@@ -1829,14 +1652,17 @@ fn main() -> ExitCode {
                 }
             }
         }
-        api::ApiArguments::TargetChange => {
-            let selector = args.get_one::<String>(api::TARGET_ARG).cloned();
-            if selector.as_ref().is_some_and(|s| !api::valid_selector(s)) {
-                eprintln!("cate: invalid target selector");
+        api::ApiArguments::PanelSet
+        | api::ApiArguments::PanelClear
+        | api::ApiArguments::PanelCreate
+        | api::ApiArguments::PanelClose
+        | api::ApiArguments::PanelTitle => match panel::input(args, spec.arguments) {
+            Some(input) => input,
+            None => {
+                eprintln!("cate: invalid target selector, title, address or file");
                 return ExitCode::FAILURE;
             }
-            Input::Change(selector)
-        }
+        },
     };
     let launch_viewport = match &input {
         Input::Launch(input) => Some((input.size, input.history_lines)),
@@ -1880,7 +1706,7 @@ fn main() -> ExitCode {
         Err(error) => {
             let inner = error.get_ref();
             if inner.is_some_and(|inner| inner.is::<RejectedWithReason>()) {
-                eprintln!("cate: cate.{}.{}: {error}", spec.words[0], spec.words[1]);
+                eprintln!("cate: {}: {error}", spec.name());
             } else if inner.is_some_and(|inner| inner.is::<Refused>()) {
                 // Legacy EXIT_ENV: the connection, not the request, failed.
                 let socket = std::env::var_os("CATE_SOCKET").unwrap_or_default();
@@ -2103,6 +1929,58 @@ mod native {
         )
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "API request deadline"))?
+    }
+    async fn panel_list(
+        read: &mut Reader,
+        write: &mut Writer,
+        next: &mut u64,
+    ) -> io::Result<Output> {
+        let mut rows = Vec::new();
+        let mut after = None;
+        loop {
+            let request = api::PanelsRequest {
+                after,
+                limit: api::MAX_PANELS,
+            };
+            let reply = call::<api::Panels>(read, write, next, &request).await?;
+            if !reply.matches(&request) {
+                return Err(invalid("invalid panel page"));
+            }
+            rows.extend(reply.panels);
+            after = reply.next;
+            if after.is_none() {
+                return Ok(Output::PanelList(rows));
+            }
+        }
+    }
+    async fn select_panel(
+        read: &mut Reader,
+        write: &mut Writer,
+        next: &mut u64,
+        selector: Option<String>,
+    ) -> io::Result<Output> {
+        let state = call::<api::Target>(read, write, next, &()).await?;
+        if !state.valid() {
+            return Err(invalid("invalid caller target state"));
+        }
+        let request = api::TargetChange {
+            expected: state.cursor,
+            selector,
+        };
+        let reply = call::<api::ChangeTarget>(read, write, next, &request).await?;
+        if !reply.matches(&request) {
+            return Err(invalid(
+                "invalid target change receipt; inspect cate panel current",
+            ));
+        }
+        match reply.outcome {
+            api::TargetOutcome::Rejected { rejection } => Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                RejectedWithReason(rejection.message),
+            )),
+            _ if request.selector.is_none() => Ok(Output::PanelCleared),
+            _ => Ok(Output::PanelTarget(reply.state.target)),
+        }
     }
     async fn prepare(
         read: &mut Reader,
@@ -2397,6 +2275,7 @@ mod native {
         }
         unreachable!("bounded stop attempts")
     }
+    /// Types `bytes` into the terminal, in as many parts as it takes them.
     async fn send(
         read: &mut Reader,
         write: &mut Writer,
@@ -2404,93 +2283,69 @@ mod native {
         selector: Option<String>,
         bytes: Vec<u8>,
     ) -> io::Result<Output> {
-        let cursor = call::<api::TerminalCursor>(read, write, next, &()).await?;
+        let mut cursor = call::<api::TerminalCursor>(read, write, next, &()).await?;
         if !cursor.valid() {
             return Err(invalid("invalid terminal cursor"));
         }
-        let mut result = SendResult {
-            cursor,
-            resource: None,
-            accepted: 0,
-            total: bytes.len(),
-            uncertain: false,
-            error: None,
-        };
         let mut target = api::TerminalTarget::Resolve { selector };
+        let mut accepted = 0;
         let mut zeros = 0;
         let deadline = Instant::now() + Duration::from_secs(10);
-        for _ in 0..32 {
-            if Instant::now() >= deadline {
-                result.error = Some("terminal send deadline".into());
-                break;
-            }
+        let problem = loop {
             let request = api::ControlRequest {
-                expected: result.cursor.clone(),
-                target: target.clone(),
+                expected: cursor,
+                target,
                 action: cate_protocol::terminal_rpc::TerminalAction::Input {
-                    bytes: bytes[result.accepted..].to_vec(),
+                    bytes: bytes[accepted..].to_vec(),
                 },
             };
-            let reply = match timeout_at(
+            let answer = timeout_at(
                 deadline,
                 call::<api::ControlTerminal>(read, write, next, &request),
             )
-            .await
-            {
-                Ok(Ok(reply)) => reply,
-                _ => {
-                    result.uncertain = true;
-                    result.error = Some("terminal result unavailable".into());
-                    break;
-                }
+            .await;
+            let reply = match answer {
+                Ok(Ok(reply)) if reply.matches(&request) => reply,
+                // A refusal of the first part says why nothing was typed.
+                Ok(Err(error)) if accepted == 0 => return Err(error),
+                _ => break "the runtime did not confirm the rest".to_owned(),
             };
-            if !reply.matches(&request) {
-                result.uncertain = true;
-                result.error = Some("invalid terminal receipt".into());
-                break;
-            }
-            result.cursor = reply.cursor;
-            result.resource = reply.resource;
+            cursor = reply.cursor;
             match reply.outcome {
                 api::ControlOutcome::Completed {
-                    outcome: cate_protocol::terminal_rpc::TerminalOutcome::Input { accepted },
+                    outcome: cate_protocol::terminal_rpc::TerminalOutcome::Input { accepted: taken },
                 } => {
-                    result.accepted += accepted as usize;
-                    if result.accepted == result.total {
-                        return Ok(Output::Sent(result));
+                    let resource = reply.resource.expect("validated input resource");
+                    accepted += taken as usize;
+                    if accepted == bytes.len() {
+                        return Ok(Output::Typed(resource.session.panel));
                     }
-                    target = api::TerminalTarget::Bound {
-                        resource: result.resource.clone().expect("validated input resource"),
-                    };
-                    if accepted == 0 {
-                        zeros += 1;
-                        if zeros >= 8 {
-                            result.error = Some("terminal input backpressure".into());
-                            break;
-                        }
-                        tokio::time::sleep(Duration::from_millis(100)).await;
-                    } else {
+                    target = api::TerminalTarget::Bound { resource };
+                    if taken > 0 {
                         zeros = 0;
+                        continue;
                     }
+                    zeros += 1;
+                    if zeros >= 8 {
+                        break "the program in the terminal does not read its input".to_owned();
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
                 }
-                api::ControlOutcome::Completed {
-                    outcome: cate_protocol::terminal_rpc::TerminalOutcome::Rejected { reason },
-                } => {
-                    result.uncertain =
-                        reason == cate_protocol::terminal_rpc::TerminalRejection::Internal;
-                    result.error = Some(format!("terminal input rejected ({reason:?})"));
-                    break;
-                }
-                _ => {
-                    result.error = Some("terminal target unavailable or ambiguous".into());
-                    break;
-                }
+                api::ControlOutcome::Rejected {
+                    reason: api::ControlRejection::Target { rejection },
+                } => break rejection.message,
+                _ => break "terminal-not-ready".to_owned(),
             }
-        }
-        if result.error.is_none() {
-            result.error = Some("terminal send attempt limit".into());
-        }
-        Ok(Output::Sent(result))
+        };
+        let typed = if accepted == 0 {
+            problem
+        } else {
+            format!(
+                "{problem}; {accepted} of {} bytes arrived, do not type those again",
+                bytes.len()
+            )
+        };
+        Err(io::Error::other(RejectedWithReason(typed)))
     }
     pub(super) fn query(input: Input) -> io::Result<Output> {
         let endpoint = PathBuf::from(std::env::var_os("CATE_SOCKET").ok_or_else(|| {
@@ -2500,106 +2355,325 @@ mod native {
             .ok()
             .and_then(CallerToken::parse)
             .ok_or_else(|| invalid("CATE_TOKEN is missing or invalid"))?;
-        tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
-            let deadline = Instant::now()+Duration::from_secs(5);
-            let unreachable = |error: io::Error| io::Error::new(error.kind(), Unreachable(format!("cannot reach the workspace runtime at {}: {error}", endpoint.display())));
-            let connection = timeout_at(deadline,async { NegotiatedConnection::connect_caller(connect_local(&endpoint).await.map_err(unreachable)?,VersionInfo::default(),token,deadline).await.map_err(unreachable) }).await.map_err(|_|io::Error::new(io::ErrorKind::TimedOut,"caller connection deadline"))??;
-            if connection.compatibility() != Compatibility::Compatible { return Err(invalid("runtime compatibility requires update")); }
-            let (mut read,mut write) = connection.into_parts(); let mut next = 0;
-            read.restrict_limits(FrameLimits::new(cate_protocol::MAX_CONTROL_BYTES,1).map_err(|_|invalid("invalid control limits"))?)?;
-            match input {
-                Input::AgentHook(report) => {
-                    let reply = call::<api::ReportAgentHook>(&mut read, &mut write, &mut next, &report).await?;
-                    Ok(Output::AgentHook(reply))
-                },
-                Input::AgentSend(request) => {
-                    let receipt = call::<api::SendAgentPrompt>(&mut read, &mut write, &mut next, &request).await?;
-                    Ok(Output::AgentSent(receipt))
-                },
-                Input::AgentStart(request) => {
-                    let started = call::<api::StartAgent>(&mut read, &mut write, &mut next, &request).await?;
-                    Ok(Output::AgentStarted(started))
-                },
-                Input::AgentTypes => {
-                    let types = call::<api::ListAgentTypes>(&mut read, &mut write, &mut next, &()).await?;
-                    Ok(Output::AgentTypes(types))
-                },
-                Input::AgentList => {
-                    let agents = call::<api::ListAgents>(&mut read, &mut write, &mut next, &()).await?;
-                    Ok(Output::Agents(agents))
-                },
-                Input::AgentRead(request) => {
-                    let page = call::<api::ReadAgentConversation>(&mut read, &mut write, &mut next, &request).await?;
-                    Ok(Output::AgentConversation(page))
-                },
-                Input::AgentWait(request) => {
-                    let reply = call::<api::WaitForAgents>(&mut read, &mut write, &mut next, &request).await?;
-                    Ok(Output::AgentWait(reply))
-                },
-                Input::AgentPrompts(request) => {
-                    let queue = call::<api::ListAgentPrompts>(&mut read, &mut write, &mut next, &request).await?;
-                    Ok(Output::AgentPrompts(queue))
-                },
-                Input::AgentInterrupt(request) => {
-                    call::<api::InterruptAgent>(&mut read, &mut write, &mut next, &request).await?;
-                    Ok(Output::AgentInterrupted)
-                },
-                Input::AgentWithdraw(request) => {
-                    let entry = call::<api::WithdrawAgentPrompt>(&mut read, &mut write, &mut next, &request).await?;
-                    if entry.prompt_id != request.prompt_id { return Err(invalid("invalid agent withdrawal receipt")); }
-                    Ok(Output::AgentWithdrawn(entry))
-                },
-                Input::LoginStatus=>{let reply=call::<api::LoginStatus>(&mut read,&mut write,&mut next,&()).await?;if !reply.valid(){return Err(invalid("invalid login capture state"));}Ok(Output::LoginStatus(reply))},
-                Input::CaptureLogin{program,timeout_ms,operation}=>capture_login(&mut read,&mut write,&mut next,program,timeout_ms,operation).await,
-                Input::ShellProfile => { let reply = call::<api::ShellProfile>(&mut read,&mut write,&mut next,&()).await?; if !reply.valid() { return Err(invalid("invalid shell profile metadata")); } Ok(Output::ShellProfile(reply)) },
-                Input::Shell(input) => shell(&mut read,&mut write,&mut next,input).await,
-                Input::Continue { selector, request } => continue_shell(&mut read,&mut write,&mut next,selector,request).await,
-                Input::Prepare(request) => {
-                    let reply = call::<api::PrepareTerminal>(&mut read,&mut write,&mut next,&request).await?;
-                    if !reply.matches(&request) { return Err(invalid("invalid session preparation")); }
-                    Ok(Output::Prepared(reply))
-                },
-                Input::Launch(input) => launch(&mut read,&mut write,&mut next,input).await,
-                Input::Stop { selector, discard } => stop(&mut read,&mut write,&mut next,selector,discard).await,
-                Input::Inspect(request) => { let reply = call::<api::InspectTerminal>(&mut read,&mut write,&mut next,&request).await?; if !reply.matches(&request) { return Err(invalid("invalid terminal inspection")); } Ok(Output::Terminal(reply)) },
-                Input::Read(request) => { let reply = call::<api::ReadTerminal>(&mut read,&mut write,&mut next,&request).await?; if !reply.matches(&request) { return Err(invalid("invalid terminal text")); } Ok(Output::TerminalText(reply)) },
-                Input::EditorOpen(request) => { let reply = call::<api::OpenEditorFile>(&mut read,&mut write,&mut next,&request).await?; Ok(Output::EditorOpened(reply)) },
-                Input::ControlCursor => { let reply = call::<api::TerminalCursor>(&mut read,&mut write,&mut next,&()).await?; if !reply.valid() { return Err(invalid("invalid terminal cursor")); } Ok(Output::ControlCursor(reply)) },
-                Input::Send { selector,bytes } => send(&mut read,&mut write,&mut next,selector,bytes).await,
-                Input::Resize { selector,size } => {
-                    let expected = call::<api::TerminalCursor>(&mut read,&mut write,&mut next,&()).await?;
-                    if !expected.valid() { return Err(invalid("invalid terminal cursor")); }
-                    let request = api::ControlRequest { expected,target: api::TerminalTarget::Resolve { selector },action: cate_protocol::terminal_rpc::TerminalAction::Resize { size } };
-                    let reply = call::<api::ControlTerminal>(&mut read,&mut write,&mut next,&request).await.map_err(|e|io::Error::new(e.kind(),format!("resize result unavailable ({e}); inspect cate terminal cursor")))?;
-                    if !reply.matches(&request) { return Err(invalid("invalid resize receipt")); } Ok(Output::Control(reply))
-                },
-                Input::Page(request) => { let reply = call::<api::Panels>(&mut read,&mut write,&mut next,&request).await?; if !reply.matches(&request) { return Err(invalid("invalid panel page")); } Ok(Output::Page(reply)) }
-                Input::Panel(request) => { let reply = call::<api::Panel>(&mut read,&mut write,&mut next,&request).await?; if !reply.matches(&request) { return Err(invalid("invalid panel resolution")); } Ok(Output::Panel(reply)) }
-                Input::BrowserEdit(request) => { let reply = call::<api::BrowserEdit>(&mut read,&mut write,&mut next,&request).await.map_err(|e|io::Error::new(e.kind(),format!("browser edit result unavailable ({e}); check cate browser tabs")))?; if !reply.matches(&request) { return Err(invalid("invalid browser edit receipt")); } Ok(Output::BrowserEdit(reply)) }
-                Input::BrowserDrive(request) => { let reply = call::<api::BrowserDrive>(&mut read,&mut write,&mut next,&request).await.map_err(|e|io::Error::new(e.kind(),format!("browser page operation result unavailable ({e})")))?; if !reply.matches(&request) { return Err(invalid("invalid browser page operation receipt")); } Ok(Output::BrowserDrive(reply)) }
-                Input::BrowserDrives(requests) => {
-                    let mut replies = Vec::new();
-                    for request in requests {
-                        let reply = call::<api::BrowserDrive>(&mut read, &mut write, &mut next, &request).await.map_err(|e| io::Error::new(e.kind(), format!("browser page operation result unavailable ({e})")))?;
-                        if !reply.matches(&request) { return Err(invalid("invalid browser page operation receipt")); }
-                        let done = matches!(reply.outcome, api::BrowserDriveOutcome::Done { .. });
-                        replies.push(reply);
-                        if !done { break; }
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(async {
+                let deadline = Instant::now() + Duration::from_secs(5);
+                let unreachable = |error: io::Error| {
+                    io::Error::new(
+                        error.kind(),
+                        Unreachable(format!(
+                            "cannot reach the workspace runtime at {}: {error}",
+                            endpoint.display()
+                        )),
+                    )
+                };
+                let connection = timeout_at(deadline, async {
+                    NegotiatedConnection::connect_caller(
+                        connect_local(&endpoint).await.map_err(unreachable)?,
+                        VersionInfo::default(),
+                        token,
+                        deadline,
+                    )
+                    .await
+                    .map_err(unreachable)
+                })
+                .await
+                .map_err(|_| {
+                    io::Error::new(io::ErrorKind::TimedOut, "caller connection deadline")
+                })??;
+                if connection.compatibility() != Compatibility::Compatible {
+                    return Err(invalid("runtime compatibility requires update"));
+                }
+                let (mut read, mut write) = connection.into_parts();
+                let mut next = 0;
+                read.restrict_limits(
+                    FrameLimits::new(cate_protocol::MAX_CONTROL_BYTES, 1)
+                        .map_err(|_| invalid("invalid control limits"))?,
+                )?;
+                match input {
+                    Input::AgentHook(report) => {
+                        let reply =
+                            call::<api::ReportAgentHook>(&mut read, &mut write, &mut next, &report)
+                                .await?;
+                        Ok(Output::AgentHook(reply))
                     }
-                    Ok(Output::BrowserDrives(replies))
+                    Input::AgentSend(request) => {
+                        let receipt = call::<api::SendAgentPrompt>(
+                            &mut read, &mut write, &mut next, &request,
+                        )
+                        .await?;
+                        Ok(Output::AgentSent(receipt))
+                    }
+                    Input::AgentStart(request) => {
+                        let started =
+                            call::<api::StartAgent>(&mut read, &mut write, &mut next, &request)
+                                .await?;
+                        Ok(Output::AgentStarted(started))
+                    }
+                    Input::AgentTypes => {
+                        let types =
+                            call::<api::ListAgentTypes>(&mut read, &mut write, &mut next, &())
+                                .await?;
+                        Ok(Output::AgentTypes(types))
+                    }
+                    Input::AgentList => {
+                        let agents =
+                            call::<api::ListAgents>(&mut read, &mut write, &mut next, &()).await?;
+                        Ok(Output::Agents(agents))
+                    }
+                    Input::AgentRead(request) => {
+                        let page = call::<api::ReadAgentConversation>(
+                            &mut read, &mut write, &mut next, &request,
+                        )
+                        .await?;
+                        Ok(Output::AgentConversation(page))
+                    }
+                    Input::AgentWait(request) => {
+                        let reply =
+                            call::<api::WaitForAgents>(&mut read, &mut write, &mut next, &request)
+                                .await?;
+                        Ok(Output::AgentWait(reply))
+                    }
+                    Input::AgentPrompts(request) => {
+                        let queue = call::<api::ListAgentPrompts>(
+                            &mut read, &mut write, &mut next, &request,
+                        )
+                        .await?;
+                        Ok(Output::AgentPrompts(queue))
+                    }
+                    Input::AgentInterrupt(request) => {
+                        call::<api::InterruptAgent>(&mut read, &mut write, &mut next, &request)
+                            .await?;
+                        Ok(Output::AgentInterrupted)
+                    }
+                    Input::AgentWithdraw(request) => {
+                        let entry = call::<api::WithdrawAgentPrompt>(
+                            &mut read, &mut write, &mut next, &request,
+                        )
+                        .await?;
+                        if entry.prompt_id != request.prompt_id {
+                            return Err(invalid("invalid agent withdrawal receipt"));
+                        }
+                        Ok(Output::AgentWithdrawn(entry))
+                    }
+                    Input::LoginStatus => {
+                        let reply =
+                            call::<api::LoginStatus>(&mut read, &mut write, &mut next, &()).await?;
+                        if !reply.valid() {
+                            return Err(invalid("invalid login capture state"));
+                        }
+                        Ok(Output::LoginStatus(reply))
+                    }
+                    Input::CaptureLogin {
+                        program,
+                        timeout_ms,
+                        operation,
+                    } => {
+                        capture_login(
+                            &mut read, &mut write, &mut next, program, timeout_ms, operation,
+                        )
+                        .await
+                    }
+                    Input::ShellProfile => {
+                        let reply =
+                            call::<api::ShellProfile>(&mut read, &mut write, &mut next, &())
+                                .await?;
+                        if !reply.valid() {
+                            return Err(invalid("invalid shell profile metadata"));
+                        }
+                        Ok(Output::ShellProfile(reply))
+                    }
+                    Input::Shell(input) => shell(&mut read, &mut write, &mut next, input).await,
+                    Input::Continue { selector, request } => {
+                        continue_shell(&mut read, &mut write, &mut next, selector, request).await
+                    }
+                    Input::Prepare(request) => {
+                        let reply = call::<api::PrepareTerminal>(
+                            &mut read, &mut write, &mut next, &request,
+                        )
+                        .await?;
+                        if !reply.matches(&request) {
+                            return Err(invalid("invalid session preparation"));
+                        }
+                        Ok(Output::Prepared(reply))
+                    }
+                    Input::Launch(input) => launch(&mut read, &mut write, &mut next, input).await,
+                    Input::Stop { selector, discard } => {
+                        stop(&mut read, &mut write, &mut next, selector, discard).await
+                    }
+                    Input::Inspect(request) => {
+                        let reply = call::<api::InspectTerminal>(
+                            &mut read, &mut write, &mut next, &request,
+                        )
+                        .await?;
+                        if !reply.matches(&request) {
+                            return Err(invalid("invalid terminal inspection"));
+                        }
+                        Ok(Output::Terminal(reply))
+                    }
+                    Input::Read(request) => {
+                        let reply =
+                            call::<api::ReadTerminal>(&mut read, &mut write, &mut next, &request)
+                                .await?;
+                        if !reply.matches(&request) {
+                            return Err(invalid("invalid terminal text"));
+                        }
+                        Ok(Output::TerminalText(reply))
+                    }
+                    Input::EditorOpen(request) => {
+                        let reply =
+                            call::<api::OpenEditorFile>(&mut read, &mut write, &mut next, &request)
+                                .await?;
+                        Ok(Output::EditorOpened(reply))
+                    }
+                    Input::EditorActive(request) => {
+                        let reply =
+                            call::<api::ActiveEditor>(&mut read, &mut write, &mut next, &request)
+                                .await?;
+                        Ok(Output::EditorActive(reply))
+                    }
+                    Input::ControlCursor => {
+                        let reply =
+                            call::<api::TerminalCursor>(&mut read, &mut write, &mut next, &())
+                                .await?;
+                        if !reply.valid() {
+                            return Err(invalid("invalid terminal cursor"));
+                        }
+                        Ok(Output::ControlCursor(reply))
+                    }
+                    Input::Send { selector, bytes } => {
+                        send(&mut read, &mut write, &mut next, selector, bytes).await
+                    }
+                    Input::Resize { selector, size } => {
+                        let expected =
+                            call::<api::TerminalCursor>(&mut read, &mut write, &mut next, &())
+                                .await?;
+                        if !expected.valid() {
+                            return Err(invalid("invalid terminal cursor"));
+                        }
+                        let request = api::ControlRequest {
+                            expected,
+                            target: api::TerminalTarget::Resolve { selector },
+                            action: cate_protocol::terminal_rpc::TerminalAction::Resize { size },
+                        };
+                        let reply = call::<api::ControlTerminal>(
+                            &mut read, &mut write, &mut next, &request,
+                        )
+                        .await
+                        .map_err(|e| {
+                            io::Error::new(
+                                e.kind(),
+                                format!(
+                                    "resize result unavailable ({e}); inspect cate terminal cursor"
+                                ),
+                            )
+                        })?;
+                        if !reply.matches(&request) {
+                            return Err(invalid("invalid resize receipt"));
+                        }
+                        Ok(Output::Control(reply))
+                    }
+                    Input::PanelList => panel_list(&mut read, &mut write, &mut next).await,
+                    Input::PanelCreate(request) => {
+                        let reply =
+                            call::<api::CreatePanel>(&mut read, &mut write, &mut next, &request)
+                                .await?;
+                        Ok(Output::PanelCreated(reply))
+                    }
+                    Input::PanelClose(request) => {
+                        let reply =
+                            call::<api::ClosePanel>(&mut read, &mut write, &mut next, &request)
+                                .await?;
+                        Ok(Output::PanelsClosed(reply))
+                    }
+                    Input::PanelTitle(request) => {
+                        let reply =
+                            call::<api::RenamePanel>(&mut read, &mut write, &mut next, &request)
+                                .await?;
+                        Ok(Output::PanelTitled(reply))
+                    }
+                    Input::BrowserEdit(request) => {
+                        let reply = call::<api::BrowserEdit>(
+                            &mut read, &mut write, &mut next, &request,
+                        )
+                        .await
+                        .map_err(|e| {
+                            io::Error::new(
+                                e.kind(),
+                                format!(
+                                    "browser edit result unavailable ({e}); check cate browser tabs"
+                                ),
+                            )
+                        })?;
+                        if !reply.matches(&request) {
+                            return Err(invalid("invalid browser edit receipt"));
+                        }
+                        Ok(Output::BrowserEdit(reply))
+                    }
+                    Input::BrowserDrive(request) => {
+                        let reply =
+                            call::<api::BrowserDrive>(&mut read, &mut write, &mut next, &request)
+                                .await
+                                .map_err(|e| {
+                                    io::Error::new(
+                                        e.kind(),
+                                        format!("browser page operation result unavailable ({e})"),
+                                    )
+                                })?;
+                        if !reply.matches(&request) {
+                            return Err(invalid("invalid browser page operation receipt"));
+                        }
+                        Ok(Output::BrowserDrive(reply))
+                    }
+                    Input::BrowserDrives(requests) => {
+                        let mut replies = Vec::new();
+                        for request in requests {
+                            let reply = call::<api::BrowserDrive>(
+                                &mut read, &mut write, &mut next, &request,
+                            )
+                            .await
+                            .map_err(|e| {
+                                io::Error::new(
+                                    e.kind(),
+                                    format!("browser page operation result unavailable ({e})"),
+                                )
+                            })?;
+                            if !reply.matches(&request) {
+                                return Err(invalid("invalid browser page operation receipt"));
+                            }
+                            let done =
+                                matches!(reply.outcome, api::BrowserDriveOutcome::Done { .. });
+                            replies.push(reply);
+                            if !done {
+                                break;
+                            }
+                        }
+                        Ok(Output::BrowserDrives(replies))
+                    }
+                    Input::BrowserTabs(request) => {
+                        let reply =
+                            call::<api::BrowserTabs>(&mut read, &mut write, &mut next, &request)
+                                .await?;
+                        if !reply.matches(&request) {
+                            return Err(invalid("invalid browser tab list"));
+                        }
+                        Ok(Output::BrowserTabs(reply))
+                    }
+                    Input::PanelCurrent => {
+                        let reply =
+                            call::<api::Target>(&mut read, &mut write, &mut next, &()).await?;
+                        if !reply.valid() {
+                            return Err(invalid("invalid caller target state"));
+                        }
+                        Ok(Output::PanelTarget(reply.target))
+                    }
+                    Input::PanelSelect(selector) => {
+                        select_panel(&mut read, &mut write, &mut next, selector).await
+                    }
                 }
-                Input::BrowserTabs(request) => { let reply = call::<api::BrowserTabs>(&mut read,&mut write,&mut next,&request).await?; if !reply.matches(&request) { return Err(invalid("invalid browser tab list")); } Ok(Output::BrowserTabs(reply)) }
-                Input::Current => { let reply = call::<api::Target>(&mut read,&mut write,&mut next,&()).await?; if !reply.valid() { return Err(invalid("invalid caller target state")); } Ok(Output::Current(reply)) }
-                Input::Change(selector) => {
-                    let state = call::<api::Target>(&mut read,&mut write,&mut next,&()).await?;
-                    if !state.valid() { return Err(invalid("invalid caller target state")); }
-                    let request = api::TargetChange { expected: state.cursor, selector };
-                    let reply = call::<api::ChangeTarget>(&mut read,&mut write,&mut next,&request).await.map_err(|error|io::Error::new(error.kind(),format!("target change result unavailable ({error}); inspect cate panels current")))?;
-                    if !reply.matches(&request) { return Err(invalid("invalid target change receipt; inspect cate panels current")); }
-                    Ok(Output::Changed(reply))
-                }
-            }
-        })
+            })
     }
     #[cfg(test)]
     mod tests {

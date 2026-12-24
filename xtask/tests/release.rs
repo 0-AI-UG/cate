@@ -1170,6 +1170,10 @@ fn engine_archive_matches_native_binaries_and_verified_bundled_assets() {
             "assets/skills/cate-cli/references/agents.md",
         ),
         (
+            "skills/cate-cli/references/browser.md",
+            "assets/skills/cate-cli/references/browser.md",
+        ),
+        (
             "licenses/cate-cli-MIT.txt",
             "assets/licenses/cate-cli-MIT.txt",
         ),

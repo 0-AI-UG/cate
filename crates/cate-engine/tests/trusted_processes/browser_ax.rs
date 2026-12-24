@@ -84,7 +84,7 @@ fn authenticated_ax_snapshot_preserves_the_reported_page_failure() {
         let command = |action| {
             let mut command = tokio::process::Command::new(&cli);
             command
-                .args(["browser", action, "--json", "--target", browser.as_str()])
+                .args(["browser", action, "--json", "--panel", browser.as_str()])
                 .env_clear()
                 .env("CATE_SOCKET", config.runtime.socket())
                 .env("CATE_TOKEN", token.as_str())

@@ -1,39 +1,118 @@
 ---
 name: cate-cli
-description: Use the Cate workspace CLI from a Cate terminal to inspect panels or terminals and work with live agent conversations and prompts.
+description: Read this skill before the first `cate` command, the CLI on PATH in every Cate terminal (CATE_SOCKET and CATE_TOKEN are set) that drives the workspace the terminal belongs to. Use it whenever a task in a Cate terminal needs Cate itself, even if the person never mentions the CLI, such as looking at or testing a web page in Cate's browser panel, taking a screenshot, reading or typing into another terminal, opening a file or panel for the person, or starting other coding agents in their own panels or worktrees and waiting for their answers. It covers targeting panels, CLI permissions, and the browser and agent workflows. It is not for working on Cate's own source code.
 ---
 
 # Cate CLI
 
-`cate` connects to the current workspace runtime using the `CATE_SOCKET` and
-`CATE_TOKEN` inherited by its terminal. Use the CLI from that terminal. Keep the
-token private. If a command is denied, tell the user which operation and
-permission the runtime reported.
+`cate` talks to the workspace's runtime over the local socket named by
+`CATE_SOCKET`, authenticated by `CATE_TOKEN`, a per-terminal token that also
+names the calling panel. Keep the token private. If either variable is
+missing, `cate` exits 3 and says so: you are not in a Cate terminal, so this
+skill does not apply.
 
-Run `cate --help` or `cate <group> <command> --help` for the installed version's
-syntax. `cate version --json` reports the local CLI version and protocol
-compatibility without connecting. Put `--json` after the subcommand for
-structured output.
+## Reference files
 
-## Find the target panel
+Read the one for your task before its first command:
+
+- `references/browser.md`: the browser panel. Snapshots and element ids,
+  clicking and typing, tabs, uploads, dialogs, console and network logs,
+  screenshots.
+- `references/agents.md`: starting other coding agents, sending them
+  prompts, waiting for and reading their answers, and typing into terminals
+  that have no agent.
+
+Panels, terminals and editors are covered below.
+
+## Permissions
+
+The workspace's Settings, CLI section, has the master switch "Command-line
+control (cate CLI)", which every call needs, and "Allow control", which every
+call that acts (creates, types, clicks, opens, starts or prompts) needs on
+top. A denied call fails with an error naming the setting: tell the person
+which one to turn on instead of working around it.
+
+## Help, output and exit codes
+
+The CLI's own help is the reference for exact syntax. Check it before
+guessing a flag:
 
 ```bash
-cate panels list --json
-cate panels get --target "$panel" --json
-cate terminal inspect --target "$panel" --json
+cate --help                  # command groups
+cate panel --help            # the commands of one group
+cate browser click --help    # one command: arguments, flags and defaults
 ```
 
-Use a full panel ID or an unambiguous prefix. Pass the `next` value from a
-panel-list page to `cate panels list --after "$next" --json` to continue.
-Terminal inspection reports the panel, session and process metadata.
+Add `--json` after the command when you parse the result.
 
-Prefer an explicit `--target` for each terminal command. To set a selection for
-this caller, use `cate panels target --target "$panel"`. Inspect it with
-`cate panels current --json` and clear it with `cate panels target --clear`.
+Exit codes: 0 ok, 1 the call failed, 2 usage error (Cate was not contacted),
+3 not connected to Cate.
 
-## Work with agents and terminals
+## Panels and targets
 
-Read [Agents and terminal input](references/agents.md) for the live agent list,
-conversation reads, prompt delivery, waiting and terminal input. Agent commands
-use a panel ID or unique prefix as a positional argument. Commands that take
-one agent panel also accept `--panel`.
+```bash
+cate panel list              # --json adds files, URLs and worktree ids
+```
+
+Any unique prefix of a panel id works.
+
+The `browser` commands, `terminal read` and `editor active` act on, in order:
+`--panel <id>` (one command only), the panel you selected for this terminal
+with `cate panel set <id>`, or Cate's automatic choice. The selection belongs
+to your terminal, so other agents keep their own:
+
+```bash
+cate panel set 5e6f7a8b
+cate panel current
+cate panel clear             # back to the automatic choice
+```
+
+A command refuses a selected panel of the wrong type instead of acting on
+another one. If the selected panel was closed, select another.
+`cate terminal type` and `cate terminal press` never guess: they need
+`--panel` or a selection.
+
+`cate panel close`, `cate panel set` and the single-agent commands
+(`cate agent read`, `cate agent send`, `cate agent withdraw`,
+`cate agent interrupt`) require an explicit panel id; they do not use the
+selected panel. `cate panel title` renames the calling panel unless you pass
+`--panel <id>`.
+
+There is no command that focuses a panel: focus belongs to each person's
+window, not to the workspace.
+
+## Panels and editors
+
+```bash
+cate panel create browser https://example.com   # the URL is optional
+cate panel create editor --file app.tsx
+cate panel create terminal
+cate panel create canvas
+cate panel title "API tests"             # rename the calling panel (or --panel <id>)
+cate panel close <id>                    # fails with dirty on unsaved work or a running program
+cate panel close <id> --discard          # drops unsaved work, stops the program
+cate editor open src/app.tsx:42          # reuses an editor that already shows the file
+cate editor active                       # which file the target editor shows, and whether it is saved
+```
+
+`cate panel create` and `cate editor open` print the panel's id. New panels
+open near the calling terminal. Only pass `--discard` when the person agreed
+to lose that work.
+
+## Reading terminals
+
+```bash
+cate terminal read --lines 40            # another terminal's screen
+```
+
+Typing into a terminal is in `references/agents.md`.
+
+## Review panels
+
+Review panels have no CLI commands beyond `cate panel create review`. Use
+`cate agent read`, `cate agent send` and `cate agent wait` to collaborate with
+reviewers. For diffs, staging, commits and pull requests, use `git` and `gh`
+directly.
+
+`cate version` prints the CLI's version and protocol compatibility without
+connecting.

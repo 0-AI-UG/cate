@@ -194,6 +194,7 @@ pub(super) struct BrowserPages {
     generation: u64,
     /// The page operation the running job performs.
     driving: Option<u64>,
+    agent_clipboard: driven_press::AgentClipboard,
     /// Settled page operations waiting to be reported.
     reports: Vec<(u64, PageOperationOutcome)>,
     /// Results of reading page operations waiting to be reported.
@@ -1872,6 +1873,7 @@ mod phase2_browser_url_errors;
 mod phase2_surface_registry;
 
 mod driven;
+mod driven_press;
 mod login_form;
 mod semantic;
 
