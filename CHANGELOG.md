@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - The sidebar in the Rust desktop shows the panels of every open workspace, and one click on a panel shows it in its workspace.
 - A panel's row in the Rust desktop's sidebar has its agent's logo, pulses while that agent works and takes its worktree's color. A middle click closes the panel, a double click on the title renames it.
 - A click on the glyph of an open workspace in the Rust desktop's sidebar folds its panels into a row of up to eight icons, and another one unfolds them.
+- The row of an open workspace in the Rust desktop's sidebar has a Share button, or a mark once others on the network can join, and says why the workspace is not connected. Only a click on the name of the shown workspace renames it; its tooltip has the folder's path.
 - A right click in the Rust desktop's Editor opens Cate's own menu with Cut, Copy, Paste and Select All. Plain text fields no longer open the native macOS menu.
 - The cards under Needs attention in the Rust desktop have their own menu: Review Changes, Dismiss, Rename and Close Agent. A dismissed agent comes back once it has worked and waits again; a question stays until it is answered. The menu closes when its card goes.
 - The Rust desktop shows a wallpaper behind the canvas: choose Headland, Mesa, Delta, Tarn, Hillside or an own image in Settings > Appearance. Of an own image Cate keeps a private copy. The picture stays still while the canvas pans and zooms, and all windows share one decoded copy.

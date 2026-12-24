@@ -106,7 +106,6 @@ impl WorkspacesView {
         &mut self,
         workspace: DesktopWorkspace,
         modifiers: Modifiers,
-        clicks: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -114,12 +113,10 @@ impl WorkspacesView {
         window.focus(&self.sidebar_focus, cx);
         let shown = self.shown_workspace() == Some(&workspace);
         let plain = !(modifiers.shift || modifiers.platform || modifiers.control);
-        if plain && (clicks >= 2 || shown) {
+        if plain && shown {
             self.sidebar_selection.clear();
-            if !shown {
-                self.switch_workspace(workspace.clone(), cx);
-            }
-            self.begin_workspace_rename(workspace, window, cx);
+            self.show_canvas(&workspace, cx);
+            cx.notify();
             return;
         }
         let listed = &self.snapshot.history.listed;

@@ -520,6 +520,7 @@ glyphs! {
     TriangleAlert => "triangle-alert",
     Undo2 => "undo-2",
     Users => "users",
+    Wifi => "wifi",
     Wrench => "wrench",
 }
 

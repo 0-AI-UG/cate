@@ -253,6 +253,8 @@ fn kept(path: &str, fixture: &Fixture) -> OpenWorkspace {
         }),
         warnings: None,
         terminals: None,
+        problem: None,
+        sharing: Default::default(),
     }
 }
 

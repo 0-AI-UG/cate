@@ -228,3 +228,52 @@ fn a_folded_workspace_shows_its_panels_as_icons() {
     app.click("AXButton", "Expand workspace");
     app.wait_element("AXGroup", "Panels of project");
 }
+
+#[test]
+fn a_row_shares_its_workspace_and_says_that_it_lost_its_runtime() {
+    let mut app = App::launch("sidebar-share", &[], None, &[], false);
+    app.click("AXButton", "Trust and open");
+    let project = app.project();
+    app.wait_open(&project);
+    let beside = app.serve_beside("beside");
+    app.trust_folder(&beside.folder);
+    app.wait_kept(&project);
+
+    let share = app.wait_for("the Share button of the other row", |app| {
+        app.find_in(&App::row(&project), "AXButton", "Share this workspace")
+    });
+    app.press_at(MouseButton::Left, share.center());
+    app.wait_open(&project);
+    app.wait_element("AXWindow", "Share \"project\"");
+    app.key("escape");
+    app.wait_gone("AXWindow", "Share \"project\"");
+
+    let row = App::row(&beside.folder);
+    drop(beside.engine);
+    app.wait_for("the row to say what it lost", |app| {
+        app.find_in(&row, "AXImage", "Reconnecting")
+    });
+}
+
+#[test]
+fn only_the_name_of_the_shown_workspace_renames_it() {
+    let mut app = App::launch("sidebar-name", &[], None, &[], false);
+    app.click("AXButton", "Trust and open");
+    let project = app.project();
+    app.wait_open(&project);
+    let row = app.wait_element("AXButton", &App::row(&project));
+    let (_, middle) = row.center();
+    app.press_at(MouseButton::Left, (row.x + 8.0, middle));
+    // The list has the keyboard, and nothing is being renamed.
+    app.click("AXButton", "Usage");
+    app.wait_element("AXWindow", "Usage");
+    assert!(app.find("AXTextField", "Workspace name").is_none());
+    app.key("escape");
+    app.click_row(&project);
+    app.wait_active("AXTextField", "Workspace name");
+    app.text("Elsewhere\n");
+    app.wait_for("the new title", |app| {
+        app.window()
+            .filter(|window| window.title == "Elsewhere \u{b7} Cate")
+    });
+}

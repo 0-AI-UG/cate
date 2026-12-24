@@ -78,6 +78,10 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
                     intent,
                 })
             };
+            // A row says who can join while Share is closed.
+            let closed = wait_share(&mut snapshots, |share| share.shared.is_some()).await;
+            assert!(!closed.open);
+            assert_eq!(closed.shared, Some(runtime_rpc::DirectNetworkMode::Off));
             send(ShareIntent::Toggle).await.unwrap();
             let off = wait_share(&mut snapshots, |share| {
                 share.open && share.network.as_ref().is_some_and(|network| network.can_change)
@@ -102,6 +106,7 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
             let network = shown.network.as_ref().unwrap();
             assert_eq!(network.bound, Some(direct_address));
             assert_eq!(network.mode, runtime_rpc::DirectNetworkMode::Direct { bind: direct_address });
+            assert_eq!(shown.shared, Some(network.mode));
             assert_eq!(shown.current(), Some(Access::Nearby));
             assert!(shown.error.is_none());
             let scope = shown.scope.clone();

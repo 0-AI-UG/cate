@@ -192,6 +192,8 @@ mod tests {
                 },
             })),
             warnings: None,
+            problem: None,
+            sharing: Default::default(),
             terminals: Some(Arc::new(TerminalCatalog {
                 epoch: epoch.clone(),
                 terminals: vec![cate_protocol::terminal_rpc::TerminalInfo {

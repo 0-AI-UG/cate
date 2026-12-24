@@ -15,7 +15,7 @@ use super::{
     repository::RepositoryTab,
     repository_session::RepositoryScreen,
     shell::{SettingsPage, drag_window, shown_page},
-    sidebar_menu::MenuTarget,
+    sidebar_menu::{MenuTarget, working_directory},
     sidebar_panels::{OpenPanels, PanelMark, folded_icons},
     worker::{RepositoryIntent, Request, SavedWorkspaceAction, Screen, WorkspaceHistory},
     workspace_label,
@@ -650,7 +650,6 @@ impl WorkspacesView {
         workspace: &DesktopWorkspace,
         current: bool,
         in_use: bool,
-        share: Option<AnyElement>,
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = cx.cate().app.clone();
@@ -688,13 +687,7 @@ impl WorkspacesView {
                 row.cursor_pointer().hover(|row| row.bg(theme.hover))
             })
             .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
-                view.click_workspace_row(
-                    target.clone(),
-                    event.modifiers(),
-                    event.click_count(),
-                    window,
-                    cx,
-                )
+                view.click_workspace_row(target.clone(), event.modifiers(), window, cx)
             }))
             // Rows reorder by dragging while nothing is multi-selected.
             .when(self.sidebar_selection.len() < 2, |row| {
@@ -745,53 +738,94 @@ impl WorkspacesView {
             .child(
                 self.render_workspace_rename(workspace, cx)
                     .unwrap_or_else(|| {
+                        let name = self.snapshot.history.name(workspace);
+                        let renamed = workspace.clone();
                         div()
+                            .id(("sidebar-workspace-name", index))
                             .flex_1()
                             .min_w_0()
                             .truncate()
                             .when(!in_use, |name| name.opacity(0.7))
-                            .child(self.snapshot.history.name(workspace))
+                            .when(current, |name| name.cursor_text())
+                            .tip(if current {
+                                "Rename workspace".into()
+                            } else {
+                                working_directory(workspace)
+                                    .filter(|_| self.is_open(workspace))
+                                    .unwrap_or_else(|| name.clone())
+                            })
+                            .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
+                                let modifiers = event.modifiers();
+                                let selecting =
+                                    modifiers.shift || modifiers.platform || modifiers.control;
+                                if selecting || (!current && event.click_count() < 2) {
+                                    return;
+                                }
+                                cx.stop_propagation();
+                                view.sidebar_selection.clear();
+                                view.begin_workspace_rename(renamed.clone(), window, cx);
+                            }))
+                            .child(name)
                             .into_any_element()
                     }),
             )
-            .children(self.kept_status(workspace, cx))
+            .children(self.row_status(workspace, cx))
             .children(place_pill(index, workspace, &self.snapshot.history, &theme))
-            .children(share)
+            .children(self.sharing_spot(index, workspace, cx))
             .child(more_button(index, workspace, cx))
             .into_any_element()
+    }
+
+    /// Whether this window has the workspace open, shown or kept.
+    pub(super) fn is_open(&self, workspace: &DesktopWorkspace) -> bool {
+        let mut kept = self.snapshot.kept.values();
+        self.workspace_on_canvas() == Some(workspace)
+            || kept.any(|kept| kept.workspace == *workspace)
+    }
+
+    /// Who else is in an open workspace or can join it.
+    fn sharing_spot(
+        &self,
+        index: usize,
+        workspace: &DesktopWorkspace,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let (others, network) = match &self.snapshot.screen {
+            Screen::Workspace {
+                folder,
+                presence,
+                share,
+                ..
+            } if folder == workspace => (
+                presence
+                    .as_ref()
+                    .map_or(&[][..], |presence| &presence.collaborators),
+                share.shared,
+            ),
+            _ => {
+                let mut kept = self.snapshot.kept.values();
+                let kept = kept.find(|kept| kept.workspace == *workspace)?;
+                (&kept.sharing.others[..], kept.sharing.network)
+            }
+        };
+        let view = cx.entity().downgrade();
+        let shared = workspace.clone();
+        Some(super::presence_chrome::share_slot(
+            index,
+            others,
+            network,
+            move |_, window, cx| {
+                let share = ThreadAction::Share(shared.clone());
+                let _ = view.update(cx, |view, cx| view.thread_action(share, window, cx));
+            },
+            cx,
+        ))
     }
 
     /// The left sidebar, beside every screen.
     pub(super) fn sidebar(&self, cx: &Context<Self>) -> AnyElement {
         let theme = cx.cate().app.clone();
         let shown = self.shown_workspace();
-        // Who else is in the shown workspace (legacy `ShareSlot`).
-        let share = match &self.snapshot.screen {
-            Screen::Workspace {
-                folder,
-                presence: Some(presence),
-                ..
-            } => {
-                let entity = cx.entity().downgrade();
-                let folder = folder.clone();
-                super::presence_chrome::share_slot(
-                    presence,
-                    move |_, _, cx| {
-                        let _ = entity.update(cx, |view, cx| {
-                            view.request(
-                                Request::Share {
-                                    folder: folder.clone(),
-                                    intent: ShareIntent::Toggle,
-                                },
-                                cx,
-                            )
-                        });
-                    },
-                    cx,
-                )
-            }
-            _ => None,
-        };
         // Legacy `DEFAULT_OVERLAY_BUTTONS`: Repository, then Usage.
         let repository = match &self.snapshot.screen {
             Screen::Workspace {
@@ -859,12 +893,11 @@ impl WorkspacesView {
         let listed = &self.snapshot.history.listed;
         let query = self.sidebar_query(cx);
         let mut workspaces: Vec<AnyElement> = Vec::new();
-        let mut share = share;
         let matches = |workspace: &DesktopWorkspace| {
             agent_threads::matches_search(&query, &[&self.snapshot.history.name(workspace)])
         };
         if let Some(folder) = shown.filter(|shown| !listed.contains(shown) && matches(shown)) {
-            let row = self.workspace_row(listed.len(), folder, true, true, share.take(), cx);
+            let row = self.workspace_row(listed.len(), folder, true, true, cx);
             let expanded = self.below_row(folder, cx);
             workspaces.push(workspace_card(folder, row, expanded, &theme));
         }
@@ -896,8 +929,7 @@ impl WorkspacesView {
                 for index in entries {
                     let workspace = &listed[index];
                     let current = Some(workspace) == shown;
-                    let share = if current { share.take() } else { None };
-                    let row = self.workspace_row(index, workspace, current, in_use, share, cx);
+                    let row = self.workspace_row(index, workspace, current, in_use, cx);
                     let expanded = self.below_row(workspace, cx);
                     rows.push(workspace_card(workspace, row, expanded, &theme));
                 }
@@ -1248,6 +1280,7 @@ impl WorkspacesView {
             | ThreadAction::AgentSettings(workspace)
             | ThreadAction::PanelMenu(workspace, ..)
             | ThreadAction::RenamePanel(workspace, _)
+            | ThreadAction::Share(workspace)
             | ThreadAction::Card(workspace, ..) => {
                 // An explicit choice takes over the temporary presentation.
                 self.thread_navigation = None;
@@ -1294,6 +1327,11 @@ impl WorkspacesView {
             ThreadAction::AgentSettings(workspace) => {
                 self.thread_switch = None;
                 self.show_settings(&workspace, Some(SettingsPage::Providers), cx);
+            }
+            ThreadAction::Share(folder) => {
+                self.thread_switch = None;
+                let intent = ShareIntent::Toggle;
+                self.request(Request::Share { folder, intent }, cx);
             }
             ThreadAction::Menu(workspace, panel, at) => {
                 self.open_card_menu(&workspace, &panel, at, window, cx);

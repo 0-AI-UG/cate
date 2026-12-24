@@ -36,7 +36,7 @@ mod navigation;
 pub use navigation::{DesktopNavigation, DesktopWindowRequest};
 
 mod open_workspaces;
-pub use open_workspaces::{OpenConnection, OpenWorkspace, OpenWorkspaces};
+pub use open_workspaces::{OpenConnection, OpenSharing, OpenWorkspace, OpenWorkspaces};
 
 mod opening;
 pub use opening::{

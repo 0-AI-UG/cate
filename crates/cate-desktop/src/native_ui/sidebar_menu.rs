@@ -117,7 +117,7 @@ fn workspace_items(
 }
 
 /// The folder a workspace's terminals start in, when this client knows it.
-fn working_directory(workspace: &DesktopWorkspace) -> Option<String> {
+pub(super) fn working_directory(workspace: &DesktopWorkspace) -> Option<String> {
     match workspace {
         DesktopWorkspace::Local(path) => Some(path.to_string_lossy().into_owned()),
         DesktopWorkspace::Remote { folder, .. } => Some(folder.to_string()),

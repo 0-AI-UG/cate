@@ -660,6 +660,8 @@ pub(super) type EditorDrafts = BTreeMap<u64, EditorDraft>;
 
 /// The trust status of a trusted, connected workspace.
 pub(super) const TRUSTED_STATUS: &str = "Trusted workspace";
+/// A workspace whose connection is not there yet, or not anymore.
+pub(super) const CONNECTING_STATUS: &str = "Connecting to workspace";
 /// A workspace the runtime refuses this client; it shows a blocking card.
 pub(super) const BLOCKED_STATUS: &str = "Workspace access blocked";
 pub(super) const STOPPED_STATUS: &str = "Workspace runtime stopped";
@@ -2251,7 +2253,7 @@ impl Owner {
                         Some(TrustState::Untrusted) => "Restricted workspace",
                         Some(TrustState::Blocked) => BLOCKED_STATUS,
                         Some(TrustState::Stopped) => STOPPED_STATUS,
-                        _ => "Connecting to workspace",
+                        _ => CONNECTING_STATUS,
                     };
                     let core = session.core();
                     let projection = core.projection();
@@ -2273,11 +2275,7 @@ impl Owner {
                         warnings,
                     )
                 })
-                .unwrap_or((
-                    "Connecting to workspace",
-                    None,
-                    WorkspaceWarnings::default(),
-                ));
+                .unwrap_or((CONNECTING_STATUS, None, WorkspaceWarnings::default()));
             let changed = document.as_deref() != projection;
             if changed {
                 document = projection.cloned().map(Arc::new);
@@ -2287,7 +2285,7 @@ impl Owner {
             workspace_settings.reconcile(connection.client_mut());
             saved_passwords.reconcile(connection.client_mut());
             share.reconcile(connection.client_mut());
-            power.reconcile_devices(connection.client_mut(), share.screen().open);
+            power.reconcile_devices(connection.client_mut(), share.takes_requests());
             if machine.reconcile(connection.client(), &git_ended) {
                 power.set_machine(machine.known());
                 if matches!(folder, DesktopWorkspace::Direct { .. })
