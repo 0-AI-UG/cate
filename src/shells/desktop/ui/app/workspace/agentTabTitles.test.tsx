@@ -31,7 +31,7 @@ const stops: Array<() => void> = []
 
 beforeEach(() => {
   installClientIdentity(createClientIdentity({ device: { name: 'd', publicKey: 'FP' }, features: [] }))
-  ws = attachTestWorkspace('w', buildDocument([add('t1', { to: 'stack', dock: main, stackId: 's1' })]))
+  ws = attachTestWorkspace('w', buildDocument([add('t1', { to: 'window', ...main })]))
   stream = fakeStream()
   const runtime = { agents: { panels: () => stream.sub } }
   stops.push(setRuntimeResolver((id) => (id === 'w' ? (runtime as never) : null)))

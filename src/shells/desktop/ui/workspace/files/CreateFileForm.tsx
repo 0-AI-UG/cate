@@ -7,9 +7,9 @@
 // owns the value/handlers and the input ref (for focus-on-mount wiring).
 // =============================================================================
 
+import { InlineEditInput } from '../../kernel/interaction'
 import React, { forwardRef } from 'react'
 import { Folder, File } from 'lucide-react'
-import { InlineEditInput } from './InlineEditInput'
 
 export interface CreateFileFormProps {
   type: 'file' | 'folder'

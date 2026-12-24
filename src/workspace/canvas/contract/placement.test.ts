@@ -7,6 +7,7 @@
 
 import { describe, it, expect } from 'vitest'
 import {
+  newNodeRect,
   planPlacement,
   recommendPlacements,
   findFreePosition,
@@ -52,6 +53,9 @@ function nodeMap(...list: TestNode[]): Record<string, TestNode> {
   return Object.fromEntries([...list].sort((a, b) => a.creationIndex - b.creationIndex).map((n) => [n.id, n]))
 }
 
+/** A canvas holding these nodes and, when given, other things. */
+const of = (nodes: Record<string, Box>, solids: Rect[] = [], regions: Rect[] = []) => ({ nodes, solids, regions })
+
 const VIEWPORT = { offset: { x: 0, y: 0 }, zoom: 1, containerSize: { width: 1200, height: 800 } }
 
 function rectOf(c: { point: Point; size: Size }): Rect {
@@ -75,35 +79,62 @@ function expectGridAligned(p: Point) {
 describe('planPlacement', () => {
   it('places straight at the centre of the view on an empty canvas, picking or not', () => {
     const centred = { kind: 'place', point: { x: 600 - TERMINAL.width / 2, y: 400 - TERMINAL.height / 2 }, size: TERMINAL }
-    expect(planPlacement({}, TERMINAL, VIEWPORT)).toEqual(centred)
-    expect(planPlacement({}, TERMINAL, VIEWPORT, { pick: false })).toEqual(centred)
+    expect(planPlacement(of({}), TERMINAL, VIEWPORT)).toEqual(centred)
+    expect(planPlacement(of({}), TERMINAL, VIEWPORT, { pick: false })).toEqual(centred)
   })
 
   it('places at the next free spot on an empty canvas not yet measured', () => {
     const unmeasured = { ...VIEWPORT, containerSize: { width: 0, height: 0 } }
-    expect(planPlacement({}, TERMINAL, unmeasured)).toEqual({ kind: 'place', point: findFreePosition({}, null, TERMINAL), size: TERMINAL })
+    expect(planPlacement(of({}), TERMINAL, unmeasured)).toEqual({ kind: 'place', point: findFreePosition(of({}), null, TERMINAL), size: TERMINAL })
   })
 
   it('offers the recommended spots when there are nodes', () => {
     const nodes = nodeMap(node('a', 0, 0))
-    expect(planPlacement(nodes, TERMINAL, VIEWPORT, { focusedNodeId: 'a' })).toEqual({
+    expect(planPlacement(of(nodes), TERMINAL, VIEWPORT, { focusedNodeId: 'a' })).toEqual({
       kind: 'pick',
-      candidates: recommendPlacements(nodes, 'a', TERMINAL, VIEWPORT, null),
+      candidates: recommendPlacements(of(nodes), 'a', TERMINAL, VIEWPORT, null),
     })
   })
 
-  it('places at the next free spot with picking off', () => {
+  it('takes the spot offered first with picking off', () => {
     const nodes = nodeMap(node('a', 0, 0))
-    expect(planPlacement(nodes, TERMINAL, VIEWPORT, { focusedNodeId: 'a', pick: false })).toEqual({
-      kind: 'place', point: findFreePosition(nodes, 'a', TERMINAL), size: TERMINAL,
+    expect(planPlacement(of(nodes), TERMINAL, VIEWPORT, { focusedNodeId: 'a', pick: false })).toEqual({
+      kind: 'place', ...recommendPlacements(of(nodes), 'a', TERMINAL, VIEWPORT, null)[0],
     })
+  })
+})
+
+describe('newNodeRect', () => {
+  it('is the spot the picker offers first beside the node, wherever that is', () => {
+    for (const at of [0, 50_000]) {
+      const nodes = nodeMap(node('a', at, at), node('b', at - 5000, at))
+      const { origin, size } = nodes.a.rect
+      const centred = { ...VIEWPORT, offset: { x: 600 - origin.x - size.width / 2, y: 400 - origin.y - size.height / 2 } }
+      const [best] = recommendPlacements(of(nodes), 'a', TERMINAL, centred, null)
+      expect(newNodeRect(of(nodes), TERMINAL, { besideId: 'a' })).toEqual({ origin: best.point, size: best.size })
+    }
+  })
+
+  it('keeps panels opened one after another clear of each other', () => {
+    const nodes: Record<string, Box> = nodeMap(node('a', 0, 0))
+    for (let i = 0; i < 12; i++) {
+      const rect = newNodeRect(of(nodes), TERMINAL, { besideId: 'a' })
+      expect(Object.values(nodes).some((other) => rectsOverlap(other.rect, rect))).toBe(false)
+      nodes[`n${i}`] = { id: `n${i}`, rect }
+    }
+  })
+
+  it('takes an exact position as is, and any other to the nearest free spot', () => {
+    const nodes = nodeMap(node('a', 0, 0))
+    expect(newNodeRect(of(nodes), TERMINAL, { position: { x: 7, y: 3 }, exact: true }).origin).toEqual({ x: 7, y: 3 })
+    expect(newNodeRect(of(nodes), TERMINAL, { position: { x: 7, y: 3 } }).origin).toEqual(nudgeToFree(of(nodes), TERMINAL, { x: 7, y: 3 }))
   })
 })
 
 describe('recommendPlacements — empty canvas', () => {
   it('returns a small set of differently-SIZED spots centred on the anchor, default best first', () => {
     const anchor = { x: 600, y: 400 }
-    const out = recommendPlacements({}, null, TERMINAL, VIEWPORT, anchor)
+    const out = recommendPlacements(of({}), null, TERMINAL, VIEWPORT, anchor)
 
     // The exact contract for the blank-canvas case: on an empty area position is
     // irrelevant, so the picker offers SIZE choices. The default-size spot is
@@ -123,12 +154,12 @@ describe('recommendPlacements — empty canvas', () => {
   })
 
   it('falls back to the viewport centre without an anchor, and to a fixed origin without a viewport', () => {
-    const fromViewCenter = recommendPlacements({}, null, TERMINAL, VIEWPORT, null)
+    const fromViewCenter = recommendPlacements(of({}), null, TERMINAL, VIEWPORT, null)
     // View centre (600,400) → same first spot as anchoring there explicitly.
     expect(fromViewCenter[0].point).toEqual({ x: 280, y: 200 })
 
     const unmeasured = recommendPlacements(
-      {},
+      of({}),
       null,
       TERMINAL,
       { offset: { x: 0, y: 0 }, zoom: 1, containerSize: { width: 0, height: 0 } },
@@ -149,7 +180,7 @@ describe('recommendPlacements — around existing nodes', () => {
       zoom: 1,
       containerSize: { width: 4000, height: 3000 },
     }
-    const out = recommendPlacements(nodeMap(focused), 'a', TERMINAL, viewport, null)
+    const out = recommendPlacements(of(nodeMap(focused)), 'a', TERMINAL, viewport, null)
 
     expect(out.length).toBeGreaterThanOrEqual(3)
     expect(out.length).toBeLessThanOrEqual(6)
@@ -189,7 +220,7 @@ describe('recommendPlacements — around existing nodes', () => {
     const viewport = { offset: { x: 0, y: 0 }, zoom: 1, containerSize: { width: 2200, height: 1400 } }
     const anchor = { x: 1000, y: 640 }
 
-    const out = recommendPlacements(nodes, null, TERMINAL, viewport, anchor)
+    const out = recommendPlacements(of(nodes), null, TERMINAL, viewport, anchor)
 
     expect(out.length).toBeGreaterThanOrEqual(1)
     // The best candidate is centred on the anchor, inside the hole.
@@ -216,7 +247,7 @@ describe('recommendPlacements — around existing nodes', () => {
     const nodes = nodeMap(...list)
     const viewport = { offset: { x: 0, y: 0 }, zoom: 1, containerSize: { width: 2200, height: 1000 } }
 
-    const out = recommendPlacements(nodes, null, TERMINAL, viewport, { x: 1100, y: 500 })
+    const out = recommendPlacements(of(nodes), null, TERMINAL, viewport, { x: 1100, y: 500 })
 
     expect(out.length).toBeGreaterThanOrEqual(1)
     for (const c of out) {
@@ -232,7 +263,7 @@ describe('recommendPlacements — around existing nodes', () => {
     // Offset shifts the view far right: visible canvas x in [10000, 11200].
     const viewport = { offset: { x: -10000, y: 0 }, zoom: 1, containerSize: { width: 1200, height: 800 } }
 
-    const out = recommendPlacements(nodes, 'a', TERMINAL, viewport, null)
+    const out = recommendPlacements(of(nodes), 'a', TERMINAL, viewport, null)
 
     // Centred on the view centre (10600, 400) → standard blank-space spots.
     expect(out[0].point).toEqual({ x: 10280, y: 200 })
@@ -242,14 +273,14 @@ describe('recommendPlacements — around existing nodes', () => {
   })
 
   it('respects the max parameter', () => {
-    const out = recommendPlacements(nodeMap(node('a', 0, 0)), 'a', TERMINAL, VIEWPORT, null, 2)
+    const out = recommendPlacements(of(nodeMap(node('a', 0, 0))), 'a', TERMINAL, VIEWPORT, null, 2)
     expect(out.length).toBeLessThanOrEqual(2)
     expect(out.length).toBeGreaterThanOrEqual(1)
   })
 
   it('mirrors the node (and placed ghosts) rather than the override whenever a neighbor is adjacent', () => {
     const size = { width: 400, height: 300 }
-    const out = recommendPlacements(nodeMap(node('a', 0, 0)), 'a', size, VIEWPORT, null, 6)
+    const out = recommendPlacements(of(nodeMap(node('a', 0, 0))), 'a', size, VIEWPORT, null, 6)
     expect(out.length).toBeGreaterThanOrEqual(1)
     // Mirror rule: a candidate adjacent to the node OR to an already-placed ghost
     // mirrors that neighbor's FULL size (640x400) — mirroring WINS over the
@@ -284,7 +315,7 @@ describe('recommendPlacements — around existing nodes', () => {
     // default size — the best/first spot. The size choices (larger/compact) are
     // scaled from that override.
     const size = { width: 400, height: 300 }
-    const out = recommendPlacements({}, null, size, VIEWPORT, { x: 600, y: 400 }, 6)
+    const out = recommendPlacements(of({}), null, size, VIEWPORT, { x: 600, y: 400 }, 6)
     expect(out.length).toBeGreaterThanOrEqual(1)
     expect(out[0].size).toEqual(size) // best spot uses the override
     // The offered sizes are distinct (the point of the blank-area picker).
@@ -301,7 +332,7 @@ describe('recommendPlacements — around existing nodes', () => {
     const viewport = { offset: { x: 0, y: 0 }, zoom: 1, containerSize: { width: 2400, height: 1200 } }
     const anchor = { x: 800, y: 150 } // dead centre of the gap
 
-    const out = recommendPlacements(nodeMap(a, b), null, TERMINAL, viewport, anchor)
+    const out = recommendPlacements(of(nodeMap(a, b)), null, TERMINAL, viewport, anchor)
     const filler = out.find((c) => c.point.x >= 400 && c.point.x + c.size.width <= 1200)
     expect(filler, `expected a gap candidate: ${JSON.stringify(out)}`).toBeTruthy()
     // Mirrors the neighbor's full size — NOT a 720-wide grow-to-fill tile.
@@ -311,7 +342,7 @@ describe('recommendPlacements — around existing nodes', () => {
   })
 
   it('uses the default size in open space — an unbounded axis never grows', () => {
-    const out = recommendPlacements(nodeMap(node('a', 0, 0)), 'a', TERMINAL, VIEWPORT, null)
+    const out = recommendPlacements(of(nodeMap(node('a', 0, 0))), 'a', TERMINAL, VIEWPORT, null)
     // Around a single node, every direction is open, so every candidate is exactly
     // the default terminal size — nothing to grow into.
     expect(out.length).toBeGreaterThanOrEqual(1)
@@ -320,7 +351,7 @@ describe('recommendPlacements — around existing nodes', () => {
 
   it('is deterministic — identical inputs produce identical candidate lists', () => {
     const nodes = nodeMap(node('a', 0, 0, 640, 400, 0), node('b', 900, 300, 300, 250, 1))
-    const run = () => recommendPlacements(nodes, 'a', TERMINAL, VIEWPORT, { x: 777, y: 333 })
+    const run = () => recommendPlacements(of(nodes), 'a', TERMINAL, VIEWPORT, { x: 777, y: 333 })
     expect(run()).toEqual(run())
   })
 })
@@ -328,11 +359,11 @@ describe('recommendPlacements — around existing nodes', () => {
 describe('recommendPlacements — degenerate inputs', () => {
   it('zero-size panel: still returns at least one spot and never produces negative sizes', () => {
     const zero = { width: 0, height: 0 }
-    const empty = recommendPlacements({}, null, zero, VIEWPORT, { x: 600, y: 400 }, 6)
+    const empty = recommendPlacements(of({}), null, zero, VIEWPORT, { x: 600, y: 400 }, 6)
     expect(empty.length).toBeGreaterThanOrEqual(1)
 
     const around = recommendPlacements(
-      nodeMap(node('a', 0, 0)),
+      of(nodeMap(node('a', 0, 0))),
       'a',
       zero,
       VIEWPORT,
@@ -353,7 +384,7 @@ describe('recommendPlacements — degenerate inputs', () => {
     // zoom 0.001 is floored to 0.01 internally → visible canvas 120000x80000.
     const viewport = { offset: { x: 400, y: 300 }, zoom: 0.001, containerSize: { width: 1200, height: 800 } }
 
-    const out = recommendPlacements(nodes, 'a', TERMINAL, viewport, null)
+    const out = recommendPlacements(of(nodes), 'a', TERMINAL, viewport, null)
 
     expect(out.length).toBeGreaterThanOrEqual(1)
     expect(out.length).toBeLessThanOrEqual(6)
@@ -366,7 +397,7 @@ describe('recommendPlacements — degenerate inputs', () => {
     const nodes = nodeMap(node('a', 0, 0))
     const viewport = { offset: { x: -100, y: -100 }, zoom: 3, containerSize: { width: 1200, height: 800 } }
 
-    const out = recommendPlacements(nodes, 'a', TERMINAL, viewport, null)
+    const out = recommendPlacements(of(nodes), 'a', TERMINAL, viewport, null)
 
     expect(out.length).toBeGreaterThanOrEqual(1)
     for (const c of out) {
@@ -377,37 +408,37 @@ describe('recommendPlacements — degenerate inputs', () => {
 
 describe('findFreePosition', () => {
   it('empty canvas: returns the preferred point or the fixed default', () => {
-    expect(findFreePosition({}, null, TERMINAL)).toEqual({ x: 100, y: 100 })
+    expect(findFreePosition(of({}), null, TERMINAL)).toEqual({ x: 100, y: 100 })
     // The empty-canvas path returns the preferred point VERBATIM — grid
     // snapping only kicks in once there are nodes to collide with.
-    expect(findFreePosition({}, null, TERMINAL, { x: 333, y: 287 })).toEqual({ x: 333, y: 287 })
+    expect(findFreePosition(of({}), null, TERMINAL, { x: 333, y: 287 })).toEqual({ x: 333, y: 287 })
     // With any node present, the same preferred point gets snapped.
     const nodes = nodeMap(node('far', 9000, 9000))
-    expect(findFreePosition(nodes, null, TERMINAL, { x: 333, y: 287 })).toEqual({ x: 340, y: 280 })
+    expect(findFreePosition(of(nodes), null, TERMINAL, { x: 333, y: 287 })).toEqual({ x: 340, y: 280 })
   })
 
   it('honors a free preferred point but searches outward when it collides', () => {
     const nodes = nodeMap(node('a', 0, 0))
     // Free preferred spot → returned as-is (already grid-aligned).
-    expect(findFreePosition(nodes, 'a', TERMINAL, { x: 1000, y: 1000 })).toEqual({ x: 1000, y: 1000 })
+    expect(findFreePosition(of(nodes), 'a', TERMINAL, { x: 1000, y: 1000 })).toEqual({ x: 1000, y: 1000 })
     // Colliding preferred spot → some other, non-overlapping slot.
-    const p = findFreePosition(nodes, 'a', TERMINAL, { x: 100, y: 100 })
+    const p = findFreePosition(of(nodes), 'a', TERMINAL, { x: 100, y: 100 })
     expect(rectsOverlap({ origin: p, size: TERMINAL }, { origin: { x: 0, y: 0 }, size: TERMINAL })).toBe(false)
   })
 
   it('picks the cardinal slot whose centre is nearest the reference', () => {
     const nodes = nodeMap(node('a', 0, 0)) // 640x400 → vertical slots are nearer
-    const p = findFreePosition(nodes, 'a', TERMINAL)
+    const p = findFreePosition(of(nodes), 'a', TERMINAL)
     expect(p).toEqual({ x: 0, y: 440 }) // below, one gap away
 
     // Block "below" → the next-nearest (above) wins over the farther sides.
     const blocked = nodeMap(node('a', 0, 0, 640, 400, 0), node('b', 0, 440, 640, 400, 1))
-    expect(findFreePosition(blocked, 'a', TERMINAL)).toEqual({ x: 0, y: -440 })
+    expect(findFreePosition(of(blocked), 'a', TERMINAL)).toEqual({ x: 0, y: -440 })
   })
 
   it('without a focused node, searches from the most recently created node', () => {
     const nodes = nodeMap(node('a', 0, 0, 640, 400, 0), node('b', 5000, 5000, 640, 400, 7))
-    const p = findFreePosition(nodes, null, TERMINAL)
+    const p = findFreePosition(of(nodes), null, TERMINAL)
     // Adjacent to b (the highest creationIndex), not to a.
     expect(Math.hypot(p.x - 5000, p.y - 5000)).toBeLessThan(1000)
     for (const n of Object.values(nodes)) {
@@ -419,14 +450,14 @@ describe('findFreePosition', () => {
 describe('nudgeToFree', () => {
   it('returns the snapped desired point when it is already free', () => {
     const nodes = nodeMap(node('a', 0, 0))
-    expect(nudgeToFree(nodes, { width: 200, height: 200 }, { x: 1007, y: 993 })).toEqual({ x: 1000, y: 1000 })
+    expect(nudgeToFree(of(nodes), { width: 200, height: 200 }, { x: 1007, y: 993 })).toEqual({ x: 1000, y: 1000 })
   })
 
   it('spirals off an occupied spot to a grid-aligned free position', () => {
     const nodes = nodeMap(node('a', 0, 0))
     const size = { width: 200, height: 200 }
 
-    const p = nudgeToFree(nodes, size, { x: 100, y: 100 }) // dead centre of the node
+    const p = nudgeToFree(of(nodes), size, { x: 100, y: 100 }) // dead centre of the node
 
     expectGridAligned(p)
     expect(rectsOverlap({ origin: p, size }, { origin: { x: 0, y: 0 }, size: TERMINAL })).toBe(false)
@@ -437,7 +468,7 @@ describe('nudgeToFree', () => {
     const nodes = nodeMap(node('blanket', -2000, -2000, 4000, 4000))
     const size = { width: 100, height: 100 }
 
-    const p = nudgeToFree(nodes, size, { x: 0, y: 0 })
+    const p = nudgeToFree(of(nodes), size, { x: 0, y: 0 })
 
     // Documented give-up contract: the start point is returned even though it
     // overlaps, rather than refusing the placement.
@@ -517,7 +548,7 @@ describe('recommendPlacements — neighbor-aware sizing', () => {
 
   it('mirrors the full size of a window directly above (stacked)', () => {
     const ns = nodesOf(node(1000, 1000, 600, 400))
-    const out = recommendPlacements(ns, null, EDITOR, VP, { x: 1300, y: 1600 })
+    const out = recommendPlacements(of(ns), null, EDITOR, VP, { x: 1300, y: 1600 })
     expect(out[0].size.width).toBe(600)        // mirrored A's width
     expect(out[0].size.height).toBe(400)       // mirrored A's height too (was the default)
     expect(out[0].point.x).toBe(1000)          // aligned to A's left edge
@@ -526,7 +557,7 @@ describe('recommendPlacements — neighbor-aware sizing', () => {
 
   it('mirrors the full size of a window to the left (side-by-side)', () => {
     const ns = nodesOf(node(1000, 1000, 600, 400))
-    const out = recommendPlacements(ns, null, EDITOR, VP, { x: 1900, y: 1200 })
+    const out = recommendPlacements(of(ns), null, EDITOR, VP, { x: 1900, y: 1200 })
     expect(out[0].size.width).toBe(600)        // mirrored A's width too (was the default)
     expect(out[0].size.height).toBe(400)       // mirrored A's height
     expect(out[0].point.y).toBe(1000)          // aligned to A's top edge
@@ -538,14 +569,14 @@ describe('recommendPlacements — neighbor-aware sizing', () => {
     // so the gap is skipped — there is no shrunken 320-wide sliver. Every candidate
     // mirrors a 600-wide neighbor instead.
     const ns = nodesOf(node(1000, 1000, 600, 400), node(2000, 1000, 600, 400))
-    const out = recommendPlacements(ns, null, EDITOR, VP, { x: 1800, y: 1200 })
+    const out = recommendPlacements(of(ns), null, EDITOR, VP, { x: 1800, y: 1200 })
     expect(out.length).toBeGreaterThanOrEqual(1)
     expect(out.some((c) => c.size.width === 320)).toBe(false) // no fill sliver
     for (const c of out) expect(c.size.width).toBe(600)       // pure mirror grid
   })
 
   it('uses default size on an empty canvas (regression)', () => {
-    const out = recommendPlacements({}, null, EDITOR, VP, { x: 500, y: 500 })
+    const out = recommendPlacements(of({}), null, EDITOR, VP, { x: 500, y: 500 })
     expect(out.length).toBeGreaterThanOrEqual(1)
     expect(out[0].size).toEqual({ width: 600, height: 500 })
   })
@@ -559,7 +590,7 @@ describe('recommendPlacements — neighbor-aware sizing', () => {
     // default height (500), producing an out-of-place smaller box.
     const ns = nodesOf(node(0, 0, 600, 400))
     const VPbig = { offset: { x: 0, y: 0 }, zoom: 1, containerSize: { width: 4000, height: 3000 } }
-    const out = recommendPlacements(ns, null, EDITOR, VPbig, { x: 300, y: 200 }, 8)
+    const out = recommendPlacements(of(ns), null, EDITOR, VPbig, { x: 300, y: 200 }, 8)
     expect(out.length).toBeGreaterThanOrEqual(6)
     for (const c of out) {
       expect(c.size, `candidate ${JSON.stringify(c)} mirrors the window, not the default`)
@@ -582,7 +613,7 @@ describe('recommendPlacements — neighbor-aware sizing', () => {
     const browser = node(820, 1480, 1000, 640)
     const ns = nodesOf(terminal, browser)
     const vp = { offset: { x: 0, y: 0 }, zoom: 1, containerSize: { width: 3000, height: 2500 } }
-    const out = recommendPlacements(ns, browser.id, { width: 800, height: 600 }, vp, null, 6)
+    const out = recommendPlacements(of(ns), browser.id, { width: 800, height: 600 }, vp, null, 6)
     // All six packed spots survive (before the fix only the three grid-aligned
     // browser-mirror spots did; the three off-grid terminal-mirror spots were dropped).
     expect(out.length).toBe(6)
@@ -603,7 +634,7 @@ describe('recommendPlacements — neighbor-aware sizing', () => {
     const WR = node(1800, 700, 400, 400)
     const ns = nodesOf(F, WL, WR)
     const VPbig = { offset: { x: 0, y: 0 }, zoom: 1, containerSize: { width: 4000, height: 4000 } }
-    const out = recommendPlacements(ns, Object.keys(ns)[0], { width: 600, height: 400 }, VPbig, null, 8)
+    const out = recommendPlacements(of(ns), Object.keys(ns)[0], { width: 600, height: 400 }, VPbig, null, 8)
     expect(out.length).toBeGreaterThanOrEqual(1)
     const existing = [
       { width: 600, height: 400 },
@@ -623,7 +654,7 @@ describe('recommendPlacements — neighbor-aware sizing', () => {
     // window one gap further). The gap mirrors a 600 neighbor, which does not fit
     // 320, so the gap is skipped: no candidate is narrower than 600 beyond FIT_TOL.
     const ns = nodesOf(node(1000, 1000, 600, 400), node(2000, 1000, 600, 400))
-    const out = recommendPlacements(ns, null, EDITOR, VP, { x: 1800, y: 1200 })
+    const out = recommendPlacements(of(ns), null, EDITOR, VP, { x: 1800, y: 1200 })
     expect(out.length).toBeGreaterThanOrEqual(1)
     const FIT_TOL = CANVAS_GRID_SIZE
     for (const c of out) {
@@ -640,7 +671,7 @@ describe('recommendPlacements — neighbor-aware sizing', () => {
       node(0, 880, 1500, 200),
     )
     const vp = { offset: { x: 0, y: 0 }, zoom: 1, containerSize: { width: 1500, height: 1080 } }
-    const out = recommendPlacements(ns, null, EDITOR, vp, { x: 750, y: 540 }, 1)
+    const out = recommendPlacements(of(ns), null, EDITOR, vp, { x: 750, y: 540 }, 1)
     expect(out[0]).toEqual({ point: { x: 340, y: 240 }, size: { width: 300, height: 600 } })
   })
 
@@ -652,7 +683,7 @@ describe('recommendPlacements — neighbor-aware sizing', () => {
       node(0, 880, 2700, 200),
     )
     const vp = { offset: { x: 0, y: 0 }, zoom: 1, containerSize: { width: 2700, height: 1080 } }
-    const out = recommendPlacements(ns, null, EDITOR, vp, { x: 1350, y: 540 }, 6)
+    const out = recommendPlacements(of(ns), null, EDITOR, vp, { x: 1350, y: 540 }, 6)
     expect(out[0]).toEqual({ point: { x: 940, y: 240 }, size: { width: 820, height: 600 } })
   })
 
@@ -665,7 +696,7 @@ describe('recommendPlacements — neighbor-aware sizing', () => {
       node(x, y + height + gap, width, height),
     )
     const expected = { point: { x: x + width + gap, y: y + height + gap }, size: { width, height } }
-    const out = recommendPlacements(ns, null, EDITOR, VP, {
+    const out = recommendPlacements(of(ns), null, EDITOR, VP, {
       x: expected.point.x + width / 2, y: expected.point.y + height / 2,
     })
     expect(out[0]).toEqual(expected)
@@ -684,13 +715,13 @@ describe('recommendPlacements — neighbor-aware sizing', () => {
       node(x, y - height - gap, width, height),
       node(x, y + height + gap, width, height),
     )
-    const out = recommendPlacements(ns, null, EDITOR, VP, { x: x + width / 2, y: y + height / 2 })
+    const out = recommendPlacements(of(ns), null, EDITOR, VP, { x: x + width / 2, y: y + height / 2 })
     expect(out[0]).toEqual({ point: { x, y }, size: { width, height } })
   })
 
   it('keeps a row aligned even when the cursor is far from its centerline', () => {
     const ns = nodesOf(node(1000, 1000, 600, 400))
-    const out = recommendPlacements(ns, null, EDITOR, VP, { x: 1900, y: 1320 }, 1)
+    const out = recommendPlacements(of(ns), null, EDITOR, VP, { x: 1900, y: 1320 }, 1)
     expect(out[0]).toEqual({ point: { x: 1640, y: 1000 }, size: { width: 600, height: 400 } })
   })
 
@@ -708,7 +739,7 @@ describe('recommendPlacements — neighbor-aware sizing', () => {
     const below = node(0, 1180, 1600, 200) // raw channel y 200..1180 -> post-gap 900 tall
     const ns = nodesOf(above, left, right, below)
     const vp = { offset: { x: 0, y: 0 }, zoom: 1, containerSize: { width: 1600, height: 1380 } }
-    const out = recommendPlacements(ns, null, TERMINAL, vp, { x: 770, y: 690 }, 6)
+    const out = recommendPlacements(of(ns), null, TERMINAL, vp, { x: 770, y: 690 }, 6)
     // No candidate sits inside the tall/narrow channel.
     const channelCand = out.find(
       (c) => c.point.x >= 500 && c.point.x + c.size.width <= 1040 &&
@@ -730,12 +761,143 @@ describe('recommendPlacements — neighbor-aware sizing', () => {
     const below = node(0, 980, 1500, 300)
     const ns = nodesOf(above, left, right, below)
     const vp = { offset: { x: 0, y: 0 }, zoom: 1, containerSize: { width: 1400, height: 1280 } }
-    const out = recommendPlacements(ns, null, EDITOR, vp, { x: 700, y: 640 }, 6)
+    const out = recommendPlacements(of(ns), null, EDITOR, vp, { x: 700, y: 640 }, 6)
     // No candidate squeezes into the thin 320px center gap.
     const sliver = out.find(
       (c) => c.point.x > 500 && c.point.x + c.size.width < 900 &&
              c.point.y > 340 && c.point.y + c.size.height < 940,
     )
     expect(sliver, `no sliver candidate expected: ${JSON.stringify(out)}`).toBeUndefined()
+  })
+})
+
+describe('notes, skills and areas', () => {
+  const NOTE: Rect = { origin: { x: 680, y: 0 }, size: { width: 240, height: 160 } }
+  const AREA: Rect = { origin: { x: -40, y: -40 }, size: { width: 720, height: 480 } }
+  /** Wholly inside the region, or wholly outside it. */
+  const clearOf = (spot: Rect, region: Rect) => !rectsOverlap(spot, region) || (
+    spot.origin.x >= region.origin.x && spot.origin.y >= region.origin.y
+    && spot.origin.x + spot.size.width <= region.origin.x + region.size.width
+    && spot.origin.y + spot.size.height <= region.origin.y + region.size.height)
+
+  it('keeps every spot clear of a note, and never takes its size', () => {
+    const nodes = nodeMap(node('a', 0, 0))
+    const big: Rect = { origin: { x: 680, y: 0 }, size: { width: 400, height: 300 } }
+    const out = recommendPlacements(of(nodes, [big]), 'a', TERMINAL, VIEWPORT, null)
+    for (const spot of out) {
+      expect(rectsOverlap(rectOf(spot), inflate(big, 39))).toBe(false)
+      expect(spot.size).not.toEqual(big.size)
+    }
+    expect(rectsOverlap({ origin: findFreePosition(of(nodes, [NOTE]), 'a', TERMINAL), size: TERMINAL }, NOTE)).toBe(false)
+    expect(rectsOverlap(newNodeRect(of(nodes, [NOTE]), TERMINAL, { besideId: 'a' }), NOTE)).toBe(false)
+    expect(rectsOverlap({ origin: nudgeToFree(of(nodes, [NOTE]), TERMINAL, { x: 700, y: 20 }), size: TERMINAL }, NOTE)).toBe(false)
+  })
+
+  it('never recommends a spot across the edge of an area', () => {
+    // The area fits the node alone, so every spot is outside it.
+    const out = recommendPlacements(of(nodeMap(node('a', 0, 0)), [], [AREA]), 'a', TERMINAL, VIEWPORT, null)
+    expect(out.length).toBeGreaterThan(1)
+    for (const spot of out) expect(clearOf(rectOf(spot), AREA)).toBe(true)
+  })
+
+  it('recommends a spot inside the area while it has room beside the node', () => {
+    const roomy: Rect = { origin: { x: -40, y: -40 }, size: { width: 1400, height: 480 } }
+    const rect = newNodeRect(of(nodeMap(node('a', 0, 0)), [], [roomy]), TERMINAL, { besideId: 'a' })
+    expect(rect).toEqual({ origin: { x: 680, y: 0 }, size: TERMINAL })
+  })
+
+  it('offers a note or an area at its own size, clear of the nodes and right beside one', () => {
+    const nodes = nodeMap(node('a', 0, 0), node('b', 680, 0, 500, 700, 1))
+    for (const size of [{ width: 240, height: 160 }, { width: 1200, height: 800 }]) {
+      const plan = planPlacement(of(nodes), size, VIEWPORT, { focusedNodeId: 'a', fixedSize: true })
+      if (plan.kind !== 'pick') throw new Error('nothing to pick')
+      expect(plan.candidates.length).toBeGreaterThan(1)
+      for (const spot of plan.candidates) {
+        expect(spot.size).toEqual(size)
+        for (const n of Object.values(nodes)) expect(rectsOverlap(rectOf(spot), inflate(n.rect, 39))).toBe(false)
+      }
+      const best = rectOf(plan.candidates[0])
+      expect(Object.values(nodes).some((n) => rectsOverlap(best, inflate(n.rect, 41)))).toBe(true)
+    }
+  })
+
+  describe('what something new belongs to', () => {
+    const r = (x: number, y: number, width: number, height: number): Rect => ({ origin: { x, y }, size: { width, height } })
+    const NOTE: Size = { width: 240, height: 160 }
+    const source = node('a', 0, 0)
+    const best = (space: ReturnType<typeof of> & { lines?: Point[] }, size: Size, options: Parameters<typeof planPlacement>[3]) => {
+      const plan = planPlacement(space, size, VIEWPORT, options)
+      return plan.kind === 'pick' ? plan.candidates[0] : plan
+    }
+
+    it('goes on its side of what it comes from, level with it, else on the next side that is free', () => {
+      const from = (side: 'left' | 'right' | 'below') => ({ from: { rect: source.rect, side } })
+      expect(best(of(nodeMap(source)), TERMINAL, from('right')).point).toEqual({ x: 680, y: 0 })
+      expect(best(of(nodeMap(source)), NOTE, { ...from('left'), fixedSize: true }).point).toEqual({ x: -280, y: 0 })
+      expect(best(of(nodeMap(source)), NOTE, { ...from('below'), fixedSize: true }).point).toEqual({ x: 0, y: 440 })
+      expect(best(of(nodeMap(source, node('b', 680, 0))), TERMINAL, from('right')).point).toEqual({ x: 0, y: 440 })
+    })
+
+    it('stays with its source when another panel is focused', () => {
+      const nodes = nodeMap(source, node('far', 5000, 5000))
+      expect(best(of(nodes), TERMINAL, { focusedNodeId: 'far', from: { rect: source.rect, side: 'right' } }).point).toEqual({ x: 680, y: 0 })
+    })
+
+    it("keeps an area's name clear, however tight the panels are", () => {
+      const area = r(-40, -500, 1400, 1000)
+      // 10 apart, so spots are too; the pair leaves the most room above it.
+      const nodes = nodeMap(node('a', 0, 0), node('b', 650, 0, 640, 400, 1))
+      const plan = planPlacement(of(nodes, [], [area]), { width: 640, height: 440 }, VIEWPORT, { focusedNodeId: 'a' })
+      if (plan.kind !== 'pick') throw new Error('nothing to pick')
+      const header = r(-40, -500, 1400, 36)
+      for (const spot of plan.candidates) expect(rectsOverlap(rectOf(spot), header)).toBe(false)
+    })
+
+    it('covers a line only when nothing near is free', () => {
+      const lines = [{ x: 900, y: 200 }]
+      expect(best({ ...of(nodeMap(source)), lines }, TERMINAL, { from: { rect: source.rect, side: 'right' } }).point).toEqual({ x: 0, y: 440 })
+    })
+
+    it('goes into the area asked for, out of view or not', () => {
+      const area = r(4000, 0, 1600, 1000)
+      const plan = planPlacement(of(nodeMap(source), [], [area]), TERMINAL, VIEWPORT, { within: area, grow: true })
+      if (plan.kind !== 'pick') throw new Error('nothing to pick')
+      for (const spot of plan.candidates) {
+        expect(rectsOverlap(rectOf(spot), area)).toBe(true)
+        expect(spot.grows).toBeUndefined()
+      }
+    })
+
+    it('offers to grow a full area before any spot outside it', () => {
+      const area = r(-40, -40, 720, 480)
+      const plan = planPlacement(of(nodeMap(source), [], [area]), TERMINAL, VIEWPORT, { focusedNodeId: 'a', grow: true })
+      if (plan.kind !== 'pick') throw new Error('nothing to pick')
+      expect(plan.candidates[0]).toEqual({ point: { x: 680, y: 0 }, size: TERMINAL, grows: { region: area, to: r(-40, -40, 1400, 480) } })
+      expect(plan.candidates[1]).toEqual({ point: { x: 0, y: 440 }, size: TERMINAL, grows: { region: area, to: r(-40, -40, 720, 920) } })
+      // Whoever cannot grow it is not offered to.
+      const without = planPlacement(of(nodeMap(source), [], [area]), TERMINAL, VIEWPORT, { focusedNodeId: 'a' })
+      expect(without.kind === 'pick' && without.candidates.some((c) => c.grows)).toBe(false)
+    })
+
+    it('does not grow an area over what is beside it', () => {
+      const area = r(-40, -40, 720, 480)
+      const plan = planPlacement(of(nodeMap(source, node('b', 760, 0, 640, 400, -1)), [], [area]), TERMINAL, VIEWPORT, { focusedNodeId: 'a', grow: true })
+      if (plan.kind !== 'pick') throw new Error('nothing to pick')
+      expect(plan.candidates.filter((c) => c.grows).map((c) => c.point)).toEqual([{ x: 0, y: 440 }])
+    })
+  })
+
+  it('leaves a spot the person points at in the area they point at', () => {
+    expect(nudgeToFree(of({}, [], [AREA]), TERMINAL, { x: 300, y: 0 })).toEqual({ x: 300, y: 0 })
+  })
+
+  it('places near the middle of the view when only notes and areas are there', () => {
+    const middle: Rect = { origin: { x: 500, y: 350 }, size: { width: 200, height: 100 } }
+    const plan = planPlacement(of({}, [middle]), TERMINAL, VIEWPORT)
+    expect(plan.kind).toBe('place')
+    if (plan.kind === 'place') expect(rectsOverlap(rectOf(plan), middle)).toBe(false)
+    // An area the new node fits into holds it.
+    const around: Rect = { origin: { x: 0, y: 0 }, size: { width: 1200, height: 800 } }
+    expect(planPlacement(of({}, [], [around]), TERMINAL, VIEWPORT)).toEqual(planPlacement(of({}), TERMINAL, VIEWPORT))
   })
 })

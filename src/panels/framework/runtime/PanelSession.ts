@@ -1,4 +1,4 @@
-// The runtime panel session (architecture 11.2): owns a panel's live
+// The runtime panel session: owns a panel's live
 // execution and state, keeps working with no client connected, publishes a
 // plain JSON snapshot, handles typed ops and `cate.<type>.*` methods, and
 // persists its own state through the kit.
@@ -8,6 +8,7 @@ import type { Logger } from '@kernel/log/contract'
 import { RpcError } from '@kernel/rpc/contract'
 import type { Json, JsonObject, PanelId, PanelRecord } from '@workspace/document/contract'
 import type { DocumentService } from '@workspace/document/runtime'
+import type { FlowContent } from '@workspace/relations/contract'
 import type { PrepareCloseOp } from '../contract'
 
 /** Where an op came from: a client connection, or the runtime itself (the
@@ -33,10 +34,10 @@ export interface SurfaceCallOptions {
  *  own session file, a log, and its type's page operations. */
 export interface SessionKit {
   readonly panelId: PanelId
-  readonly document: Pick<DocumentService, 'get' | 'apply'>
+  readonly document: Pick<DocumentService, 'get' | 'apply' | 'subscribe'>
   readonly store: SessionStore
   readonly log: Logger
-  /** Runs a page operation on the driving client (10.2). */
+  /** Runs a page operation on the driving client. */
   surface(op: string, args: unknown, options?: SurfaceCallOptions): Promise<unknown>
 }
 
@@ -63,6 +64,10 @@ export abstract class PanelSession<S extends JsonObject = JsonObject, Op = never
   record: PanelRecord
   /** The op handlers, keyed by op `kind`. */
   protected readonly ops = {} as OpHandlers<Op>
+  /** A starting runtime serves its clients without waiting for this session's
+   *  `start()`. Only for one whose snapshot shows it starting and that has no
+   *  work to lose until then (`closeBlocker`). */
+  readonly startsInBackground: boolean = false
   /** Serves the type's `cate.<type>.*` session methods (`sessionApi`). */
   handleApi?: SessionApiHandler
 
@@ -91,13 +96,17 @@ export abstract class PanelSession<S extends JsonObject = JsonObject, Op = never
   /** Would removing the panels in `removing` (this one among them) lose this
    *  panel's work? Answers `RpcError('dirty')` then, null otherwise. Asked
    *  before every removal the user did not choose to discard, and by a
-   *  client's `prepareClose` before it asks the person (11.2 rule 6). */
+   *  client's `prepareClose` before it asks the person. */
   closeBlocker(_removing: ReadonlySet<PanelId>): RpcError | null { return null }
 
   /** Brings up to date what `closeBlocker` answers from, when that can lag
    *  behind. Awaited before the two places that can wait: `prepareClose` and
    *  `cate panel close`. */
   async refreshCloseBlocker(): Promise<void> {}
+
+  /** What the panel gives the agents its context flows to, beyond its
+   *  reference; null when the reference says it all. */
+  async flowContent(): Promise<FlowContent | null> { return null }
 
   async handleOp(op: unknown, ctx: OpContext): Promise<unknown> {
     if (this.disposed) throw new RpcError('gone', `panel ${this.panelId} is gone`)

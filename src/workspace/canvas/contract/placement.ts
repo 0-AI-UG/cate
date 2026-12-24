@@ -1,21 +1,59 @@
-// Free-slot placement: where a new canvas node goes. Powers the interactive
-// ghost picker (recommendPlacements) and auto-placement (findFreePosition,
-// nudgeToFree). Nodes in, candidate spots out. The newest node is the last one
+// Where something new goes on a canvas: what the canvas holds in, spots out.
+// Three steps, the same for every caller: rules say which spots are allowed
+// (clear of everything, in the area it belongs to), the spots continue the rows
+// and sizes that are there, and they are ranked: by the learned model
+// (placementModel.ts) for something that belongs to a thing on the canvas, by
+// distance to where the person looks otherwise. The newest node is the last one
 // in the record (records keep insertion order).
 
 import type { Box, Point, Rect, Size } from './geometry'
 import {
+  boundingRect,
   CANVAS_GRID_SIZE,
   inflateRect,
   originCentredOn,
+  rectCenter,
   rectContains,
+  rectHolds,
   rectsOverlap,
   snapScalar,
   snapToGrid,
   viewToCanvas,
 } from './geometry'
+import { rateSpot, type PlacementSide, type PlacementSource } from './placementModel'
 
 type Nodes = Readonly<Record<string, Box>>
+
+/** What a canvas holds, as placement sees it (`canvasSpace` of the document
+ *  contract builds it, so every caller counts the same things). */
+export interface CanvasSpace {
+  /** Spots line up with these and take their size from them. */
+  nodes: Nodes
+  /** Other things that take their place (notes, skills): kept clear of, never
+   *  lined up with. */
+  solids: readonly Rect[]
+  /** Regions nodes lie in (areas): a spot Cate picks is inside one or outside
+   *  it, never across its edge. One a person points at may be. */
+  regions: readonly Rect[]
+  /** Points along the lines drawn between things: a spot Cate picks covers one
+   *  only when there is no other near. */
+  lines?: readonly Point[]
+}
+
+/** The room a region's name takes along its top, inside it. */
+export const REGION_HEADER = 36
+
+/** A region's edges, as lines nothing may lie across. The top one is as thick
+ *  as the header needs beyond the `gap` a spot keeps anyway. */
+function edges({ origin: { x, y }, size: { width, height } }: Rect, gap: number): Rect[] {
+  const line = (x: number, y: number, width: number, height: number): Rect => ({ origin: { x, y }, size: { width, height } })
+  return [line(x, y, width, Math.max(0, REGION_HEADER - gap)), line(x, y + height, width, 0), line(x, y, 0, height), line(x + width, y, 0, height)]
+}
+
+const nodeRects = (nodes: Nodes): Rect[] => Object.values(nodes).map((node) => node.rect)
+
+/** What a spot Cate picks stays clear of. */
+const blockers = (space: CanvasSpace, gap: number): Rect[] => [...nodeRects(space.nodes), ...space.solids, ...space.regions.flatMap((r) => edges(r, gap))]
 
 export interface Viewport {
   offset: Point
@@ -30,74 +68,132 @@ export interface PlacementCandidate {
   point: Point
   /** The size the ghost (and resulting node) would have. */
   size: Size
+  /** The spot is in `region` once that is as large as `to`: whoever takes it
+   *  resizes the region first. */
+  grows?: RegionGrowth
+}
+
+export interface RegionGrowth {
+  region: Rect
+  to: Rect
+  /** The regions around it that have to grow too, from the inside out. */
+  around?: { region: Rect; to: Rect }[]
+}
+
+/** Every region a growth resizes, from the inside out. */
+export const grownRegions = ({ region, to, around = [] }: RegionGrowth): { region: Rect; to: Rect }[] => [{ region, to }, ...around]
+
+/** What a new thing belongs to. */
+export interface PlacementHints {
+  /** It belongs to what is there, and goes beside it. */
+  from?: PlacementSource
+  /** It goes into this region, one of the space's: nowhere else while there is
+   *  room, or room to grow. */
+  within?: Rect
+  /** A full region may grow for it (`PlacementCandidate.grows`). */
+  grow?: boolean
 }
 
 /** Where a new node goes: straight to a spot, or a choice among spots. */
 export type PlacementPlan =
-  | { kind: 'place'; point: Point; size: Size }
+  | ({ kind: 'place' } & PlacementCandidate)
   | { kind: 'pick'; candidates: PlacementCandidate[] }
 
-export interface PlacementPlanOptions {
+export interface PlacementPlanOptions extends PlacementHints {
   /** The node the person works in; spots pack around it. */
   focusedNodeId?: string | null
   /** Canvas point (the pointer) that ranks the spots. */
   anchor?: Point | null
-  /** The person picks among spots when there is a choice (default true). */
+  /** The person picks among spots when there is a choice (default true); else
+   *  the best one is taken. */
   pick?: boolean
+  /** Every spot has the size asked for (a note, an area), instead of that of
+   *  the nodes beside it (a panel). */
+  fixedSize?: boolean
 }
 
 /**
- * How every client places a new node of `size`. An empty canvas has nothing
- * to choose between: the node goes centred where the person is looking.
+ * How every client places a new node of `size`. A canvas without nodes has
+ * nothing to choose between: the node goes centred where the person is
+ * looking, or to the nearest free spot.
  * Otherwise the person picks among the recommended spots or, with picking
- * off, it goes to the next free spot. Each point is final: apply it as is.
+ * off, it goes to the best of them. Each point is final: apply it as is.
  */
-export function planPlacement(nodes: Nodes, size: Size, viewport: Viewport, options: PlacementPlanOptions = {}): PlacementPlan {
+export function planPlacement(space: CanvasSpace, size: Size, viewport: Viewport, options: PlacementPlanOptions = {}): PlacementPlan {
   const focused = options.focusedNodeId ?? null
-  if (Object.keys(nodes).length === 0) {
+  if (Object.keys(space.nodes).length === 0 && !options.from && !options.within) {
     const { offset, zoom, containerSize } = viewport
-    const point = containerSize.width > 0 && containerSize.height > 0
+    const centred = containerSize.width > 0 && containerSize.height > 0
       ? originCentredOn(viewToCanvas({ x: containerSize.width / 2, y: containerSize.height / 2 }, zoom, offset), size)
-      : findFreePosition(nodes, focused, size)
-    return { kind: 'place', point, size }
+      : undefined
+    return { kind: 'place', point: findFreePosition(space, focused, size, centred), size }
   }
-  if (options.pick === false) return { kind: 'place', point: findFreePosition(nodes, focused, size), size }
-  return { kind: 'pick', candidates: recommendPlacements(nodes, focused, size, viewport, options.anchor ?? null) }
+  const candidates = recommendPlacements(space, focused, size, viewport, options.anchor ?? null, undefined, options.fixedSize, options)
+  return options.pick === false ? { kind: 'place', ...candidates[0] } : { kind: 'pick', candidates }
+}
+
+/** The spot the picker would offer first, for something that belongs to a
+ *  thing on the canvas and that nobody picks a spot for. */
+export function bestSpot(space: CanvasSpace, size: Size, hints: PlacementHints, fixedSize = false): PlacementCandidate {
+  const looking = hints.within ?? hints.from?.rect ?? nodeRects(space.nodes).at(-1)
+  const { origin, size: seen } = looking ? inflateRect(looking, Math.max(size.width, size.height)) : { origin: { x: 0, y: 0 }, size: { width: 0, height: 0 } }
+  return recommendPlacements(space, null, size, { zoom: 1, offset: { x: -origin.x, y: -origin.y }, containerSize: seen }, null, undefined, fixedSize, hints)[0]
+}
+
+/** The rect of a new node nobody picks a spot for, whoever opens it: at
+ *  `position` (the nearest free spot to it unless `exact`), else the spot the
+ *  picker would offer first with the node `besideId` (else the newest) in the
+ *  middle of the view, on `side` of it when it opened the new one. */
+export function newNodeRect(
+  space: CanvasSpace,
+  size: Size,
+  { besideId = null, side, position, exact }: { besideId?: string | null; side?: PlacementSide; position?: Point; exact?: boolean } = {},
+): Rect {
+  const { nodes } = space
+  if (position) return { origin: exact ? position : nudgeToFree(space, size, position), size }
+  const id = besideId && nodes[besideId] ? besideId : Object.keys(nodes).at(-1)
+  if (!id) return { origin: findFreePosition(space, null, size), size }
+  const { origin, size: beside } = nodes[id].rect
+  const around = { x: 2 * (size.width + PLACEMENT_GAP), y: 2 * (size.height + PLACEMENT_GAP) }
+  const viewport: Viewport = {
+    zoom: 1,
+    offset: { x: around.x - origin.x, y: around.y - origin.y },
+    containerSize: { width: beside.width + 2 * around.x, height: beside.height + 2 * around.y },
+  }
+  const from = side && id === besideId ? { rect: nodes[id].rect, side } : undefined
+  const best = recommendPlacements(space, id, size, viewport, null, undefined, false, { from })[0]
+  return { origin: best.point, size: best.size }
 }
 
 /**
- * Find a free position for a new node that does not overlap any existing node.
- * From the reference node (focused, else most recently created) search outward
+ * Find a free position for something new that overlaps nothing on the canvas:
+ * `preferred` when it is free. Else, from the reference (the focused node, else
+ * the most recently created one, else the preferred spot; or `beside`) search outward
  * in all four cardinal directions, jumping past obstacles along each ray, and
  * return the slot whose center is closest to the reference's center.
  */
 export function findFreePosition(
-  nodes: Nodes,
+  space: CanvasSpace,
   focusedNodeId: string | null,
   defaultSize: Size,
   preferred?: Point,
+  beside?: Rect,
 ): Point {
-  const nodeList = Object.values(nodes)
-  if (nodeList.length === 0) {
-    return preferred ?? { x: 100, y: 100 }
-  }
-
+  const { nodes } = space
   const gap = PLACEMENT_GAP
+  const taken = blockers(space, gap)
   const grid = CANVAS_GRID_SIZE
   const snap = (v: number) => snapScalar(v, grid)
-
   const overlaps = (p: Point) => {
     const rect = { origin: p, size: defaultSize }
-    return nodeList.find((n) => rectsOverlap(n.rect, rect))?.rect
+    return taken.find((other) => rectsOverlap(other, rect))
   }
 
-  if (preferred) {
-    const snapped = { x: snap(preferred.x), y: snap(preferred.y) }
-    if (!overlaps(snapped)) return snapped
-  }
-
-  const reference = (focusedNodeId && nodes[focusedNodeId]) || nodeList[nodeList.length - 1]
-  const ref = reference.rect
+  const node = beside ? { rect: beside } : (focusedNodeId && nodes[focusedNodeId]) || Object.values(nodes).at(-1)
+  // With nothing to line up with, the preferred spot is taken as it is.
+  const start = node ? preferred && { x: snap(preferred.x), y: snap(preferred.y) } : preferred ?? { x: 100, y: 100 }
+  if (start && !overlaps(start)) return start
+  const ref: Rect = node ? node.rect : { origin: start!, size: defaultSize }
 
   const directions: Array<{ dx: -1 | 0 | 1; dy: -1 | 0 | 1 }> = [
     { dx: 1, dy: 0 },
@@ -145,10 +241,7 @@ export function findFreePosition(
   if (best) return { x: snap(best.x), y: snap(best.y) }
 
   // Fallback: stack below everything, aligned with the reference.
-  const maxBottom = nodeList.reduce(
-    (acc, n) => Math.max(acc, n.rect.origin.y + n.rect.size.height),
-    -Infinity,
-  )
+  const maxBottom = Math.max(...taken.map((r) => r.origin.y + r.size.height))
   return { x: snap(ref.origin.x), y: snap(maxBottom + gap) }
 }
 
@@ -156,9 +249,10 @@ export function findFreePosition(
 export const PLACEMENT_GAP = 40
 /** A recommendation is never smaller than MIN (a gap tighter than this is pruned,
  *  so it gets no recommendation) and, when it mirrors a large neighbor, never
- *  larger than MAX (a huge neighbor doesn't yield an enormous panel). */
+ *  larger than MAX (a huge neighbor doesn't yield an enormous panel). The
+ *  MIN height is that of a dock pane (client/host's MIN_PANE_SIZE). */
 const PLACEMENT_MIN_W = 280
-const PLACEMENT_MIN_H = 180
+const PLACEMENT_MIN_H = 220
 const PLACEMENT_MAX_W = 1400
 const PLACEMENT_MAX_H = 900
 const EPS = 1
@@ -287,12 +381,12 @@ function splitFree(f: Rect, obs: Rect): Rect[] {
   return out
 }
 
-/** Drop too-small (< PLACEMENT_MIN) and subsumed rects from a free-rect list, and
+/** Drop too-small (< `min`) and subsumed rects from a free-rect list, and
  *  cap the count for speed. */
-function pruneFreeRects(rects: Rect[]): Rect[] {
+function pruneFreeRects(rects: Rect[], min: Size): Rect[] {
   const out: Rect[] = []
   for (const r of rects) {
-    if (r.size.width < PLACEMENT_MIN_W || r.size.height < PLACEMENT_MIN_H) continue
+    if (r.size.width < min.width || r.size.height < min.height) continue
     if (out.some((o) => rectContains(o, r))) continue
     for (let i = out.length - 1; i >= 0; i--) if (rectContains(r, out[i])) out.splice(i, 1)
     out.push(r)
@@ -302,292 +396,292 @@ function pruneFreeRects(rects: Rect[]): Rect[] {
 }
 
 /** Decompose `area` minus `obstacles` into its maximal empty rectangles (each at
- *  least PLACEMENT_MIN in size). Obstacles should already be inflated by the gap so
+ *  least `min` in size). Obstacles should already be inflated by the gap so
  *  every emitted rect keeps its clearance. */
-function freeRectangles(area: Rect, obstacles: Rect[]): Rect[] {
+function freeRectangles(area: Rect, obstacles: Rect[], min: Size): Rect[] {
   let free: Rect[] = [area]
-  for (const obs of obstacles) free = pruneFreeRects(free.flatMap((f) => splitFree(f, obs)))
+  for (const obs of obstacles) free = pruneFreeRects(free.flatMap((f) => splitFree(f, obs)), min)
   return free
 }
 
+/** What covering a line costs where distance ranks: a spot this much further
+ *  away is better. */
+const LINE_COST = 400
+/** What ranks last however good it is otherwise: out of view, out of the
+ *  region the person works in. */
+const OUT_OF_VIEW = 1e9
+const OUT_OF_REGION = 1e6
+/** What another choice on the same side of what it belongs to costs, in the
+ *  model's units: people go every way, so the choices do too. */
+const SAME_SIDE = 3
+
+/** The side of `from` a spot is past, corners as sides of their own. */
+const sideKey = (from: Rect, r: Rect): string => [
+  r.origin.x >= from.origin.x + from.size.width ? 1 : r.origin.x + r.size.width <= from.origin.x ? -1 : 0,
+  r.origin.y >= from.origin.y + from.size.height ? 1 : r.origin.y + r.size.height <= from.origin.y ? -1 : 0,
+].join()
+
+const spotRect = ({ point, size }: PlacementCandidate): Rect => ({ origin: point, size })
+const isPanelSize = ({ width, height }: Size): boolean =>
+  width >= PLACEMENT_MIN_W && width <= PLACEMENT_MAX_W && height >= PLACEMENT_MIN_H && height <= PLACEMENT_MAX_H
+
+/** What a new thing can go beside, lined up with its top left. A panel takes
+ *  the size of one it lines up with, if that is a panel's. */
+interface Neighbor {
+  rect: Rect
+  mirrored: boolean
+}
+
+/** The spots right beside a neighbor that are free (in `f`). */
+function spotsBeside(f: Rect, neighbors: readonly Neighbor[], size: Size, fixedSize: boolean, gap: number): PlacementCandidate[] {
+  return neighbors.flatMap(({ rect: { origin: { x, y }, size: beside }, mirrored }) => {
+    if (!fixedSize && mirrored && !isPanelSize(beside)) return []
+    const own = fixedSize || !mirrored ? size : beside
+    return [
+      { x: x + beside.width + gap, y },
+      { x: x - own.width - gap, y },
+      { x, y: y + beside.height + gap },
+      { x, y: y - own.height - gap },
+    ].map((point) => ({ point, size: own })).filter((spot) => rectContains(f, spotRect(spot)))
+  })
+}
+
+/** The spot in a free rect nothing lines up with: a neighbor's size where it
+ *  fits, else the whole gap when that is useful and not an awkward shape, else
+ *  the size asked for; as near to `rankAt` as it goes. */
+function spotInGap(
+  f: Rect,
+  { neighbors, size, fixedSize, gap, rankAt, guides }: { neighbors: readonly Neighbor[]; size: Size; fixedSize: boolean; gap: number; rankAt: Point; guides: { xs: number[]; ys: number[] } },
+): PlacementCandidate | null {
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
+  const { width: availW, height: availH } = f.size
+  const mirrored = neighbors.filter((n) => n.mirrored).map((n) => inflateRect(n.rect, gap))
+  const neighbor = fixedSize ? null : matchedNeighborSize(f, mirrored, gap, rankAt)
+  let want = size
+  if (neighbor && availW >= neighbor.width - FIT_TOL && availH >= neighbor.height - FIT_TOL) want = neighbor
+  else if (neighbor) {
+    if (availW < USEFUL_MIN_W || availH < USEFUL_MIN_H) return null
+    want = f.size
+  } else if (availW < size.width - FIT_TOL || availH < size.height - FIT_TOL) return null
+  const own = fixedSize ? size : {
+    width: clamp(want.width, PLACEMENT_MIN_W, Math.min(PLACEMENT_MAX_W, availW)),
+    height: clamp(want.height, PLACEMENT_MIN_H, Math.min(PLACEMENT_MAX_H, availH)),
+  }
+  if (want === f.size) {
+    const shape = (own.width / own.height) / (size.width / size.height)
+    if (shape < 1 / FILL_AR_FACTOR || shape > FILL_AR_FACTOR) return null
+  }
+  const along = (at: number, length: number, lines: number[], from: number, room: number) =>
+    clamp(snapAxis(at - length / 2, length, lines, SNAP_TOL, CANVAS_GRID_SIZE), from, from + room - length)
+  return {
+    point: { x: along(rankAt.x, own.width, guides.xs, f.origin.x, availW), y: along(rankAt.y, own.height, guides.ys, f.origin.y, availH) },
+    size: own,
+  }
+}
+
+/** Spots a region has room for once it grows, keeping clear of all that is
+ *  around it: on the right or below, else on the left or above. They continue
+ *  the row or column of `beside`, else of all it holds. The regions around it
+ *  grow with it. */
+function growthSpots(space: CanvasSpace, region: Rect, size: Size, beside: Rect | null, gap: number): PlacementCandidate[] {
+  const things = [...nodeRects(space.nodes), ...space.solids]
+  const held = things.filter((r) => rectHolds(region, rectCenter(r)))
+  const contents = boundingRect(held)
+  const level = beside && rectHolds(region, rectCenter(beside)) ? beside : contents
+  const around = space.regions.filter((r) => r !== region && rectContains(r, region))
+    .sort((a, b) => a.size.width * a.size.height - b.size.width * b.size.height)
+
+  const grown = (point: Point): PlacementCandidate[] => {
+    const spot = { origin: point, size }
+    if (things.some((r) => rectsOverlap(inflateRect(spot, gap - 1), r))) return []
+    const steps: { region: Rect; to: Rect }[] = []
+    let inner = spot
+    for (const r of [region, ...around]) {
+      const to = boundingRect([r, inflateRect(inner, PLACEMENT_GAP)])!
+      if (rectContains(r, inflateRect(inner, r === region ? PLACEMENT_GAP : 0))) break
+      const reaches = (other: Rect) => rectsOverlap(to, other) && !rectsOverlap(r, other)
+      const crosses = (other: Rect) => other !== region && !around.includes(other) && reaches(other)
+      if (things.some(reaches) || space.regions.some(crosses)) return []
+      steps.push({ region: r, to })
+      inner = to
+    }
+    const [first, ...rest] = steps
+    return first ? [{ point, size, grows: { ...first, ...(rest.length ? { around: rest } : {}) } }] : []
+  }
+  if (!contents || !level) return grown({ x: region.origin.x + PLACEMENT_GAP, y: region.origin.y + PLACEMENT_GAP })
+  const { origin, size: full } = contents
+  const onward = [{ x: origin.x + full.width + gap, y: level.origin.y }, { x: level.origin.x, y: origin.y + full.height + gap }].flatMap(grown)
+  return onward.length > 0 ? onward
+    : [{ x: origin.x - size.width - gap, y: level.origin.y }, { x: level.origin.x, y: origin.y - size.height - gap }].flatMap(grown)
+}
+
+/** The part of the canvas in view; null while the view has no size. */
+function inView({ offset, zoom, containerSize }: Viewport): Rect | null {
+  if (containerSize.width <= 0 || containerSize.height <= 0) return null
+  const from = viewToCanvas({ x: 0, y: 0 }, zoom, offset)
+  const to = viewToCanvas({ x: containerSize.width, y: containerSize.height }, zoom, offset)
+  return { origin: from, size: { width: to.x - from.x, height: to.y - from.y } }
+}
+
+/** With nothing around, where it goes hardly matters, so a panel gets a choice
+ *  of sizes around `at`: its own, a larger and a smaller one. */
+function sizesAt(at: Point, size: Size, fixedSize: boolean): PlacementCandidate[] {
+  const point = snapToGrid(originCentredOn(at, size))
+  if (fixedSize) return [{ point, size }]
+  const scaled = (by: number): Size => ({
+    width: Math.max(PLACEMENT_MIN_W, Math.min(PLACEMENT_MAX_W, snapScalar(size.width * by, CANVAS_GRID_SIZE))),
+    height: Math.max(PLACEMENT_MIN_H, Math.min(PLACEMENT_MAX_H, snapScalar(size.height * by, CANVAS_GRID_SIZE))),
+  })
+  return [
+    { point, size },
+    { point: snapToGrid({ x: point.x + size.width + PLACEMENT_GAP, y: point.y }), size: scaled(1.4) },
+    { point: snapToGrid({ x: point.x, y: point.y + size.height + PLACEMENT_GAP }), size: scaled(0.65) },
+  ]
+}
+
 /**
- * Recommend where a new node should go, for the interactive "ghost" picker.
+ * The spots a new thing could go to, best first and clear of each other: the
+ * numbered ghosts of the picker.
  *
- * Decompose free space into rectangles and pack non-overlapping choices near
- * the focus or cursor. First try exact cardinal copies of every neighbor that
- * fits, including previously placed ghosts, to continue aligned rows and columns.
- * Preserve off-grid edges and reuse compact spacing from nearby aligned panels.
- * Where exact copies cannot fit, project a mirrored size into the free rectangle
- * or fill a useful bounded gap, with minimum size and aspect-ratio guards.
+ * Free space is split into its largest empty rects. In each, the spots right
+ * beside what is there come first (they continue its rows and columns, at its
+ * size and spacing, off the grid if it is), then one spot in a gap nothing lines
+ * up with. The best is taken, counts as there from then on, and so on, so the
+ * choices tile outward.
  *
- *  - A focused node on screen → packs around it (ranked from its centre).
- *  - Nothing focused → packs across the viewport, ranked from the cursor.
- *  - No nodes (or panned to blank space) → a few spots centred where you're looking.
- *
- * @param anchor canvas-space point (mouse pos) used to rank spots and centre the
- *               empty-canvas case; falls back to the viewport / focused centre.
+ *  - `from` → around that, ranked by the model, in view or not.
+ *  - `within` → only there. A full one grows (`grow`), and only one that has no
+ *    way to grow lets a spot out.
+ *  - A focused node on screen → around it. Else → across the view, nearest to
+ *    `anchor` (the pointer) or its middle, in the region that is in first.
+ *  - Nothing in view → a few sizes where the person looks.
+ *  - `fixedSize` → every spot is `size`.
  */
 export function recommendPlacements(
-  nodes: Nodes,
+  space: CanvasSpace,
   focusedNodeId: string | null,
   size: Size,
   viewport: Viewport,
   anchor: Point | null,
   max = 6,
+  fixedSize = false,
+  { from, within, grow }: PlacementHints = {},
 ): PlacementCandidate[] {
-  const grid = CANVAS_GRID_SIZE
-  const snapPt = (p: Point): Point => snapToGrid(p, grid)
-  let gap = PLACEMENT_GAP
-  const std = size
+  const nodes = nodeRects(space.nodes)
+  const things = [...nodes, ...space.solids]
+  const lines = space.lines ?? []
+  const view = inView(viewport)
+  const onScreen = (r: Rect): boolean => !!view && rectsOverlap(r, view)
+  const looksAt = anchor ?? (view ? rectCenter(view) : { x: 100 + size.width / 2, y: 100 + size.height / 2 })
+  const focused = from?.rect ?? (focusedNodeId ? space.nodes[focusedNodeId]?.rect : undefined) ?? null
+  const around = focused && (from || onScreen(focused)) ? focused : null
+  const rankAt = around && (!within || rectContains(within, around)) ? rectCenter(around) : within ? rectCenter(within) : looksAt
+  const blank = !from && !within && (view ? !blockers(space, PLACEMENT_GAP).some(onScreen) : nodes.length === 0)
+  const gap = blank ? PLACEMENT_GAP : localPlacementGap(Object.values(space.nodes).filter((n) => onScreen(n.rect)), around ? rectCenter(around) : looksAt)
+  const taken = blockers(space, gap)
 
-  const { offset, zoom, containerSize } = viewport
-  const hasVp = containerSize.width > 0 && containerSize.height > 0
-  const vTL = viewToCanvas({ x: 0, y: 0 }, zoom, offset)
-  const vBR = viewToCanvas({ x: containerSize.width, y: containerSize.height }, zoom, offset)
-  const viewRect: Rect = { origin: vTL, size: { width: vBR.x - vTL.x, height: vBR.y - vTL.y } }
-  const viewCenter: Point = { x: vTL.x + viewRect.size.width / 2, y: vTL.y + viewRect.size.height / 2 }
-  const onScreen = (r: Rect): boolean => hasVp && rectsOverlap(r, viewRect)
+  /** The region the person works in: the one asked for, else the smallest
+   *  around `rankAt`. */
+  const home = within ?? space.regions.filter((r) => rectHolds(r, rankAt))
+    .sort((a, b) => a.size.width * a.size.height - b.size.width * b.size.height).at(0)
 
-  const nodeList = Object.values(nodes)
-  const nodeRects: Rect[] = nodeList.map((n) => n.rect)
+  /** Lower is better. */
+  const cost = (spot: PlacementCandidate): number => {
+    const r = spotRect(spot)
+    const at = rectCenter(r)
+    return (from ? -rateSpot(r, { from, things, lines })
+      : within && !around ? Math.hypot(r.origin.x - within.origin.x, r.origin.y - within.origin.y)
+      : Math.hypot(at.x - rankAt.x, at.y - rankAt.y) + (lines.some((p) => rectHolds(r, p)) ? LINE_COST : 0))
+      + (home && !rectContains(home, r) ? OUT_OF_REGION : 0)
+      // Where it belongs counts before what happens to be in view.
+      + (from || within || onScreen(r) ? 0 : OUT_OF_VIEW)
+  }
 
-  type Raw = { point: Point; size: Size }
-
-  // Rank by proximity to `rankAt` (on-screen first), dedupe, and accept only spots
-  // that keep a gap to every node and to each other. Always returns ≥1.
-  const finalize = (raw: Raw[], rankAt: Point): PlacementCandidate[] => {
-    const clear = (rect: Rect, others: Rect[]) => !others.some((r) => rectsOverlap(inflateRect(rect, gap - 1), r))
-    const seen = new Set<string>()
-    const ranked = raw
-      // Trust incoming points: the packer already positioned each spot on a guide
-      // or the grid and clamped it inside its gap-carrying free rect. Re-snapping
-      // here would nudge a guide-aligned spot (common when a window's size/edge is
-      // off-grid) by up to half a grid step, cutting its clearance below the gap so
-      // the very next check drops it. Blank-canvas spots are snapped in centred().
-      .map((c) => ({ point: c.point, size: c.size }))
-      .filter((c) => {
-        const k = `${c.point.x},${c.point.y},${c.size.width},${c.size.height}`
-        return seen.has(k) ? false : (seen.add(k), true)
-      })
-      .map((c) => {
-        const rect: Rect = { origin: c.point, size: c.size }
-        const vis = onScreen(rect)
-        const dist = Math.hypot(c.point.x + c.size.width / 2 - rankAt.x, c.point.y + c.size.height / 2 - rankAt.y)
-        return { rect, point: c.point, size: c.size, vis, score: (vis ? 0 : 1e9) + dist }
-      })
-      .sort((a, b) => a.score - b.score)
-
+  /** The best of `spots` that keep a gap to everything there and to each
+   *  other. */
+  const best = (spots: readonly PlacementCandidate[]): PlacementCandidate[] => {
     const out: PlacementCandidate[] = []
-    const taken: Rect[] = []
-    for (const c of ranked) {
-      if (out.length >= max) break
-      if (!clear(c.rect, nodeRects) || !clear(c.rect, taken)) continue
-      taken.push(c.rect)
-      out.push({ point: c.point, size: c.size })
-    }
-    if (out.length === 0) {
-      const p = snapPt(findFreePosition(nodes, focusedNodeId, std))
-      out.push({ point: p, size: std })
+    for (const { spot } of spots.map((spot) => ({ spot, cost: cost(spot) })).sort((a, b) => a.cost - b.cost)) {
+      const room = inflateRect(spotRect(spot), gap - 1)
+      if (out.length < max && ![...taken, ...out.map(spotRect)].some((r) => rectsOverlap(room, r))) out.push(spot)
     }
     return out
   }
 
-  // A few spots centred on a point (empty canvas / blank viewport).
-  const centred = (c: Point): Raw[] => {
-    // On an empty/blank area, position is irrelevant — so offer the meaningful
-    // choice instead: SIZE. Default (centred, ranks best), a larger option, and a
-    // compact one. Grid-snapped at the source (finalize trusts incoming points as-is;
-    // it no longer re-snaps, which would nudge guide-aligned packed spots off their
-    // cleared positions), so the blank-canvas spots must arrive grid-aligned.
-    const sized = (w: number, h: number): Size => ({
-      width: Math.max(PLACEMENT_MIN_W, Math.min(PLACEMENT_MAX_W, snapScalar(w, grid))),
-      height: Math.max(PLACEMENT_MIN_H, Math.min(PLACEMENT_MAX_H, snapScalar(h, grid))),
+  /** There is always a spot: the nearest free one. */
+  const nearest = (): PlacementCandidate[] => {
+    const looking = view && !around && !within && !nodes.some(onScreen)
+    const point = looking
+      ? findFreePosition({ ...space, nodes: {}, solids: things }, null, size, originCentredOn(rankAt, size))
+      : findFreePosition(space, focusedNodeId, size, undefined, from?.rect ?? within)
+    return [{ point: snapToGrid(point), size }]
+  }
+
+  const offered = blank ? best(sizesAt(rankAt, size, fixedSize)) : best(tile())
+  const inHome = home && offered.filter((spot) => rectContains(home, spotRect(spot)))
+  if (home && inHome!.length === 0 && grow) {
+    const like = !fixedSize && focused && isPanelSize(focused.size) ? focused.size : size
+    const grown = growthSpots(space, home, like, focused, gap)
+    if (within && grown.length > 0) return grown.slice(0, max)
+    const beyond = offered.filter((spot) => !grown.some((g) => rectsOverlap(inflateRect(spotRect(spot), gap - 1), spotRect(g))))
+    offered.splice(0, offered.length, ...[...grown, ...beyond].slice(0, max))
+  }
+  return offered.length > 0 ? offered : nearest()
+
+  function tile(): PlacementCandidate[] {
+    const reach = (r: Rect, times: number): Rect => ({
+      origin: { x: r.origin.x - (size.width + gap) * times, y: r.origin.y - (size.height + gap) * times },
+      size: { width: r.size.width + (size.width + gap) * times * 2, height: r.size.height + (size.height + gap) * times * 2 },
     })
-    const def = std
-    const large = sized(std.width * 1.4, std.height * 1.4)
-    const compact = sized(std.width * 0.65, std.height * 0.65)
-    const tl = snapPt({ x: c.x - def.width / 2, y: c.y - def.height / 2 })
-    return [
-      { point: tl, size: def },
-      { point: snapPt({ x: tl.x + def.width + gap, y: tl.y }), size: large },
-      { point: snapPt({ x: tl.x, y: tl.y + def.height + gap }), size: compact },
-    ]
-  }
-
-  if (nodeList.length === 0) {
-    const c = anchor ?? (hasVp ? viewCenter : { x: 100 + std.width / 2, y: 100 + std.height / 2 })
-    return finalize(centred(c), c)
-  }
-
-  const onScreenNodes = nodeList.filter((n) => onScreen(n.rect))
-  if (onScreenNodes.length === 0) {
-    const c = anchor ?? viewCenter // panned to empty space → place where looking
-    return finalize(centred(c), c)
-  }
-
-  // PLACE AREA + ranking point. A focused node on screen → a generous area around
-  // it, ranked from its centre so recs hug it. Otherwise → the whole viewport,
-  // ranked from the cursor (a wider spread, biased to where you're looking).
-  const focused = (focusedNodeId && nodes[focusedNodeId]?.rect) || null
-  const focusedOnScreen = !!focused && onScreen(focused)
-  const spacingAt = focusedOnScreen && focused
-    ? { x: focused.origin.x + focused.size.width / 2, y: focused.origin.y + focused.size.height / 2 }
-    : anchor ?? viewCenter
-  gap = localPlacementGap(onScreenNodes, spacingAt)
-  const pitchX = std.width + gap
-  const pitchY = std.height + gap
-
-  let area: Rect
-  let rankAt: Point
-  if (focusedOnScreen && focused) {
-    const mx = pitchX * 2
-    const my = pitchY * 2
-    area = {
-      origin: { x: focused.origin.x - mx, y: focused.origin.y - my },
-      size: { width: focused.size.width + mx * 2, height: focused.size.height + my * 2 },
+    // A panel shrinks into the view; what keeps its size may need room past it.
+    const searched = within ?? (around ? reach(boundingRect([around, ...from?.kin ?? []])!, 2) : reach(view ?? { origin: looksAt, size: { width: 0, height: 0 } }, view && !fixedSize ? 0 : 1))
+    const min: Size = fixedSize ? size : { width: PLACEMENT_MIN_W, height: PLACEMENT_MIN_H }
+    const neighbors: Neighbor[] = nodes.map((rect) => ({ rect, mirrored: true }))
+    // Something new also lines up with the note or skill it belongs to.
+    for (const rect of from ? [from.rect, ...from.kin ?? []] : []) if (!nodes.includes(rect)) neighbors.push({ rect, mirrored: false })
+    const corner = within && !around ? { point: { x: within.origin.x + gap, y: within.origin.y + Math.max(gap, REGION_HEADER) }, size } : null
+    const guides = deriveGuides(space.nodes, gap)
+    let free = freeRectangles(searched, taken.map((r) => inflateRect(r, gap)), min)
+    const out: PlacementCandidate[] = []
+    while (out.length < max && free.length > 0) {
+      let choice: { spot: PlacementCandidate; cost: number } | null = null
+      const sides = from ? out.map((spot) => sideKey(from.rect, spotRect(spot))) : []
+      for (const f of free) {
+        const beside = spotsBeside(f, neighbors, size, fixedSize, gap)
+        if (corner && rectContains(f, spotRect(corner))) beside.push(corner)
+        const inGap = beside.length === 0 ? spotInGap(f, { neighbors, size, fixedSize, gap, rankAt, guides }) : null
+        for (const spot of inGap ? [inGap] : beside) {
+          const c = cost(spot) + (from ? SAME_SIDE * sides.filter((side) => side === sideKey(from.rect, spotRect(spot))).length : 0)
+          if (!choice || c < choice.cost) choice = { spot, cost: c }
+        }
+      }
+      if (!choice) break
+      out.push(choice.spot)
+      const rect = spotRect(choice.spot)
+      neighbors.push({ rect, mirrored: true })
+      free = pruneFreeRects(free.flatMap((f) => splitFree(f, inflateRect(rect, gap))), min)
     }
-    rankAt = { x: focused.origin.x + focused.size.width / 2, y: focused.origin.y + focused.size.height / 2 }
-  } else {
-    rankAt = anchor ?? viewCenter
-    area = viewRect
+    return out
   }
-
-  // Keep both free rectangles and placed ghosts so each choice can continue
-  // the existing layout without colliding with another recommendation.
-  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
-  const inflated = nodeRects.map((r) => inflateRect(r, gap))
-  let free = freeRectangles(area, inflated)
-  // Spots also mirror already-placed ghosts (not just real windows), so the
-  // recommendations tile outward into a uniform grid. Grows as ghosts are placed.
-  const obstacles: Rect[] = [...inflated]
-
-  const guides = deriveGuides(nodes, gap)
-
-  const raw: Raw[] = []
-  for (let n = 0; n < max && free.length > 0; n++) {
-    let best:
-      | { point: Point; size: Size; score: number }
-      | null = null
-    for (const f of free) {
-      // Free boundaries already include clearance. Rounding them inward loses
-      // exact neighbor sizes and turns fractional gutters into uneven spacing.
-      const ix0 = f.origin.x
-      const ix1 = f.origin.x + f.size.width
-      const iy0 = f.origin.y
-      const iy1 = f.origin.y + f.size.height
-      const availW = ix1 - ix0, availH = iy1 - iy0
-      if (availW < PLACEMENT_MIN_W || availH < PLACEMENT_MIN_H) continue
-
-      // Try every neighbor at its exact cardinal positions before projecting
-      // the cursor into free space. A large neighbor must not hide a smaller
-      // matching tile, and cursor movement must not stagger an aligned row.
-      let aligned: (Raw & { score: number }) | null = null
-      for (const obstacle of obstacles) {
-        const size = {
-          width: obstacle.size.width - gap * 2,
-          height: obstacle.size.height - gap * 2,
-        }
-        if (size.width < PLACEMENT_MIN_W || size.width > PLACEMENT_MAX_W ||
-            size.height < PLACEMENT_MIN_H || size.height > PLACEMENT_MAX_H) continue
-        const x = obstacle.origin.x + gap
-        const y = obstacle.origin.y + gap
-        const points = [
-          { x: x + size.width + gap, y },
-          { x: x - size.width - gap, y },
-          { x, y: y + size.height + gap },
-          { x, y: y - size.height - gap },
-        ]
-        for (const point of points) {
-          if (!rectContains(f, { origin: point, size })) continue
-          const score = Math.hypot(point.x + size.width / 2 - rankAt.x, point.y + size.height / 2 - rankAt.y)
-          if (!aligned || score < aligned.score) aligned = { point, size, score }
-        }
-      }
-      if (aligned) {
-        if (!best || aligned.score < best.score) best = aligned
-        continue
-      }
-
-      // Balanced sizing: mirror a neighbor when it fits (uniform tiles), else
-      // grow-to-fill a genuinely empty gap that is at least USEFUL_MIN in both
-      // dimensions (so real gaps get used, thin slivers are skipped), else the
-      // per-type default where no neighbor exists.
-      const neighbor = matchedNeighborSize(f, obstacles, gap, rankAt)
-      const mirrorFits =
-        !!neighbor && availW >= neighbor.width - FIT_TOL && availH >= neighbor.height - FIT_TOL
-      let targetW: number
-      let targetH: number
-      let filled = false
-      if (mirrorFits) {
-        // Clean uniform mirror tile (equals a real neighbor) — always offered.
-        targetW = neighbor!.width
-        targetH = neighbor!.height
-      } else if (neighbor) {
-        // Mirror does not fit: grow to fill the gap, but only if it's useful —
-        // drop thin slivers.
-        if (availW < USEFUL_MIN_W || availH < USEFUL_MIN_H) continue
-        targetW = availW
-        targetH = availH
-        filled = true
-      } else {
-        // No neighbor at all → default size; skip if it doesn't fit.
-        if (availW < std.width - FIT_TOL || availH < std.height - FIT_TOL) continue
-        targetW = std.width
-        targetH = std.height
-      }
-      const w = clamp(targetW, PLACEMENT_MIN_W, Math.min(PLACEMENT_MAX_W, availW))
-      const h = clamp(targetH, PLACEMENT_MIN_H, Math.min(PLACEMENT_MAX_H, availH))
-
-      // Aspect-ratio guard — grow-to-fill ONLY. A filled gap whose final clamped
-      // shape strays too far from the panel's natural AR (a tall/narrow or
-      // wide/flat tile) is skipped. Mirror and default tiles are exempt.
-      if (filled) {
-        const ar = w / h
-        const defAR = std.width / std.height
-        if (ar < defAR / FILL_AR_FACTOR || ar > defAR * FILL_AR_FACTOR) continue
-      }
-
-      const rawX = rankAt.x - w / 2
-      const rawY = rankAt.y - h / 2
-      const point = {
-        x: clamp(snapAxis(rawX, w, guides.xs, SNAP_TOL, grid), ix0, ix1 - w),
-        y: clamp(snapAxis(rawY, h, guides.ys, SNAP_TOL, grid), iy0, iy1 - h),
-      }
-      const score = Math.hypot(point.x + w / 2 - rankAt.x, point.y + h / 2 - rankAt.y)
-      if (!best || score < best.score) {
-        best = {
-          point,
-          size: { width: w, height: h },
-          score,
-        }
-      }
-    }
-    if (!best) break
-    raw.push({ point: best.point, size: best.size })
-    const placed = inflateRect({ origin: best.point, size: best.size }, gap)
-    obstacles.push(placed)
-    free = pruneFreeRects(free.flatMap((f) => splitFree(f, placed)))
-  }
-
-  return finalize(raw, rankAt)
 }
 
 /**
  * Snap a desired top-left to the nearest grid-aligned, overlap-free position by
  * spiralling outward. Used by the free "click-anywhere" placement escape hatch
- * so a manual drop lands cleanly instead of on top of an existing node.
+ * so a manual drop lands cleanly instead of on top of what is there. The person
+ * chose the region, so its edge does not push the spot out of it.
  */
 export function nudgeToFree(
-  nodes: Nodes,
+  space: CanvasSpace,
   size: Size,
   desired: Point,
 ): Point {
   const grid = CANVAS_GRID_SIZE
   const snap = (v: number) => snapScalar(v, grid)
   const start = { x: snap(desired.x), y: snap(desired.y) }
-  const nodeList = Object.values(nodes)
+  const taken = [...nodeRects(space.nodes), ...space.solids]
   const free = (p: Point) =>
-    !nodeList.some((n) => rectsOverlap(n.rect, { origin: p, size }))
+    !taken.some((other) => rectsOverlap(other, { origin: p, size }))
   if (free(start)) return start
   for (let r = 1; r <= 25; r++) {
     for (let dy = -r; dy <= r; dy++) {

@@ -38,7 +38,7 @@ function fakeDocument() {
 const addPanel = (record: PanelRecord): DocChange => ({
   kind: 'addPanel',
   record,
-  at: { to: 'stack', dock: { windowId: 'main' }, stackId: 'stack-1' },
+  at: { to: 'window', windowId: 'main' },
 })
 
 const terminal = (id: string, worktreeId?: string): PanelRecord =>
@@ -48,6 +48,8 @@ describe('worktree lifecycle', () => {
   let root: string
   let trusted: boolean
   let closePanels: boolean
+  /** Panels that would lose work. */
+  const busy = new Set<string>()
   let document: ReturnType<typeof fakeDocument>
   let checkouts: Set<string>
   let repo: RepositoryRuntime
@@ -64,6 +66,7 @@ describe('worktree lifecycle', () => {
     await git.commit('initial')
     trusted = true
     closePanels = true
+    busy.clear()
     ids = 0
     document = fakeDocument()
     checkouts = new Set()
@@ -81,6 +84,9 @@ describe('worktree lifecycle', () => {
       },
       document,
       settings: { get: () => closePanels },
+      checkRemoval: async (removing, discard) => {
+        for (const id of removing) if (busy.has(id) && !discard.has(id)) throw new RpcError('dirty', `${id} is busy`)
+      },
       newId: () => `wt-${++ids}`,
     })
   })
@@ -130,6 +136,41 @@ describe('worktree lifecycle', () => {
     await expect(fs.stat(leftover)).rejects.toThrow()
   })
 
+  test('a new branch starts at the base it was given, not at what the main checkout shows', async () => {
+    const git = simpleGit(root)
+    const base = (await git.revparse(['--abbrev-ref', 'HEAD'])).trim()
+    const start = (await git.revparse(['HEAD'])).trim()
+    await git.checkoutLocalBranch('elsewhere')
+    await fs.writeFile(path.join(root, 'README.md'), 'moved on\n')
+    await git.commit('moved on', ['README.md'])
+    const meta = await repo.createWorktree({ branch: 'feature', base })
+    expect((await simpleGit(meta.path).revparse(['HEAD'])).trim()).toBe(start)
+  })
+
+  test('an existing branch is checked out as it is, keeping its name', async () => {
+    await simpleGit(root).branch(['review/write-capture'])
+    const meta = await repo.createWorktree({ branch: 'review/write-capture', existing: true })
+    expect(meta.label).toBeUndefined()
+    expect((await simpleGit(meta.path).branchLocal()).current).toBe('review/write-capture')
+    await expect(repo.createWorktree({ branch: '--force', existing: true })).rejects.toSatisfy((e) => isRpcError(e, 'rejected'))
+  })
+
+  test('a branch only on the remote is checked out under its own name, following the remote one', async () => {
+    const git = simpleGit(root)
+    const remote = path.join(root, '..', `${path.basename(root)}-origin.git`)
+    try {
+      await git.raw(['init', '-q', '--bare', remote])
+      await git.addRemote('origin', remote)
+      await git.raw(['push', '-q', 'origin', 'HEAD:refs/heads/spike'])
+      await git.fetch('origin')
+      const meta = await repo.createWorktree({ branch: 'origin/spike', existing: true })
+      expect((await simpleGit(meta.path).branchLocal()).current).toBe('spike')
+      expect((await git.raw(['for-each-ref', '--format=%(upstream:short)', 'refs/heads/spike'])).trim()).toBe('origin/spike')
+    } finally {
+      await fs.rm(remote, { recursive: true, force: true })
+    }
+  })
+
   test('a second identical create joins the running one', async () => {
     const [a, b] = await Promise.all([
       repo.createWorktree({ branch: 'feature' }),
@@ -158,6 +199,41 @@ describe('worktree lifecycle', () => {
     await expect(fs.stat(meta.path)).rejects.toMatchObject({ code: 'ENOENT' })
     expect((await simpleGit(root).branchLocal()).all).not.toContain('feature')
     expect(checkouts.has(meta.path)).toBe(false)
+  })
+
+  test('work nobody agreed to lose stops a removal before anything is gone; agreed work goes with the panels', async () => {
+    const meta = await repo.createWorktree({ branch: 'feature' })
+    await document.apply(addPanel(terminal('t1', meta.id)))
+    busy.add('t1')
+    await expect(repo.removeWorktree({ worktreeId: meta.id, discard: [] })).rejects.toMatchObject({ code: 'dirty' })
+    await expect(fs.stat(meta.path)).resolves.toBeDefined()
+    expect(document.get().worktrees[meta.id].status).toBe('ready')
+    await repo.removeWorktree({ worktreeId: meta.id, discard: ['t1'] })
+    expect(document.ops.flatMap((op) => opChanges(op))).toContainEqual(expect.objectContaining({ kind: 'removePanels', ids: ['t1'], discard: ['t1'] }))
+    expect(document.get().panels).toEqual({})
+  })
+
+  test('panels that move to the main checkout are never in the way, and a client that sends no `discard` is not checked', async () => {
+    const [kept, old] = [await repo.createWorktree({ branch: 'one' }), await repo.createWorktree({ branch: 'two' })]
+    await document.apply({ kind: 'batch', changes: [addPanel(terminal('t1', kept.id)), addPanel(terminal('t2', old.id))] })
+    busy.add('t1').add('t2')
+    closePanels = false
+    await repo.removeWorktree({ worktreeId: kept.id, discard: [] })
+    expect(document.get().panels.t1.worktreeId).toBeUndefined()
+    closePanels = true
+    await repo.removeWorktree({ worktreeId: old.id })
+    expect(Object.keys(document.get().panels)).toEqual(['t1'])
+  })
+
+  test('pruning is stopped by work nobody agreed to lose as well', async () => {
+    const meta = await repo.createWorktree({ branch: 'feature' })
+    await document.apply(addPanel(terminal('t1', meta.id)))
+    await fs.rm(meta.path, { recursive: true, force: true })
+    busy.add('t1')
+    await expect(repo.pruneWorktrees({ discard: [] })).rejects.toMatchObject({ code: 'dirty' })
+    expect(document.get().worktrees[meta.id]).toBeDefined()
+    expect((await repo.pruneWorktrees({ discard: ['t1'] })).removed).toEqual([meta.id])
+    expect(document.get().panels).toEqual({})
   })
 
   test('remove cleans up a checkout whose folder was deleted externally', async () => {
@@ -281,6 +357,9 @@ describe('worktree lifecycle', () => {
     // Git for Windows lists checkouts with forward slashes.
     const paths = Object.values(document.get().worktrees).map((w) => pathKey(w.path)).sort()
     expect(paths).toEqual([root, outside].map(pathKey).sort())
+    const { color } = await repo.createWorktree({ branch: 'feature' })
+    expect([...Object.values(document.get().worktrees).map((w) => w.color)].sort()).toEqual(['blue', 'green', 'magenta'])
+    expect(color).toBe('blue')
   })
 
   test('prune drops metadata whose checkout is gone, with its panels', async () => {
@@ -342,6 +421,7 @@ describe('worktree lifecycle', () => {
       paths: { resolveDir: (dir) => dir, addCheckout: () => {}, removeCheckout: () => {} },
       document,
       settings: { get: () => closePanels },
+      checkRemoval: async () => {},
       watch,
     })
     const ctx = { connection: { id: 1 }, signal: new AbortController().signal } as unknown as CallContext

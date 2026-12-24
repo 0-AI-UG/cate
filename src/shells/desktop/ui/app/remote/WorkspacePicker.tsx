@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { X } from 'lucide-react'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import type { ActionId } from '@kernel/interaction/contract'
-import { ActionKeys, useDialogHints, useListNavigation } from '../../kernel/interaction'
+import { ActionKeys, useDialogHints, useListNavigation, IconButton } from '../../kernel/interaction'
 import { useClientSetting } from '../../kernel/settings'
 import { formatSshTarget, parseSshCommand, type Machine, type SshConfigHost } from '@runtime/daemon/contract'
 import { clientApp } from '../app'
@@ -195,14 +195,15 @@ export function WorkspacePicker({ autoFocus = false, onPicked, listClassName = '
                   </button>
                 )}
                 {item.remove && (
-                  <button
-                    type="button"
-                    aria-label={`Remove ${item.label}`}
+                  <IconButton
+                    label={`Remove ${item.label}`}
+                    size={18}
+                    tone="danger"
                     onClick={item.remove}
-                    className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted hover:text-danger opacity-0 group-hover:opacity-100 focus:opacity-100"
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 opacity-0 focus:opacity-100 group-hover:opacity-100"
                   >
                     <X size={13} />
-                  </button>
+                  </IconButton>
                 )}
               </div>
             </div>

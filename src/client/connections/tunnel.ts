@@ -1,5 +1,5 @@
 // A `tunnel.connect` stream as a byte pipe, for loopback routing over a
-// network connection (12.3).
+// network connection.
 
 import type { ByteDuplex, Subscription } from '@kernel/rpc/contract'
 import type { TunnelEvent } from '@runtime/tunnel/contract'

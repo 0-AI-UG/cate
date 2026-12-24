@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { CARD_SURFACE, MEDIA_CALLOUT, MEDIA_CALLOUT_CONTROL, MEDIA_PLACEHOLDER, Spinner, Tooltip, buttonClassName } from '../../../kernel/interaction'
+import { CARD_SURFACE, MEDIA_CALLOUT, MEDIA_CALLOUT_CONTROL, MEDIA_PLACEHOLDER, Tooltip, IconButton, Button } from '../../../kernel/interaction'
 import { Check, GripHorizontal, MessageSquareText, Pencil, Trash2, Undo2 } from 'lucide-react'
 import type { RecentScreenshot } from './screenshots'
 
@@ -9,8 +9,6 @@ import type { RecentScreenshot } from './screenshots'
 // quiet segment drawn into the caller's `toolbarHost` (the viewer's title row).
 
 /** A tool or choice in the segment: filled while on, like the action bar's. */
-const toolButton = (on: boolean) =>
-  `flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors disabled:pointer-events-none disabled:opacity-30 ${on ? 'bg-hover-strong text-primary' : 'text-muted hover:bg-hover-strong hover:text-primary'}`
 /** A pen colour: ringed while chosen. */
 const swatch = (chosen: boolean) =>
   `h-3.5 w-3.5 rounded-full ring-offset-2 ring-offset-[var(--surface-1)] transition-shadow ${chosen ? 'ring-2 ring-[var(--text-primary)]' : 'ring-1 ring-[var(--border-subtle)] hover:ring-[var(--border-strong)]'}`
@@ -296,14 +294,8 @@ export function ScreenshotDrawing({ url, width, height, toolbarHost, onSave, onS
     {toolbarHost && createPortal(
     <div role="toolbar" aria-label="Screenshot drawing tools" className="titlebar-no-drag relative flex items-center gap-0.5 rounded-xl bg-surface-1 p-1 bar-outline"
       onClick={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()}>
-      <Tooltip label="Pen">
-        <button type="button" aria-label="Draw with pen" aria-pressed={tool === 'pen'} onClick={() => setTool('pen')}
-          className={toolButton(tool === 'pen')}><Pencil size={15} /></button>
-      </Tooltip>
-      <Tooltip label="Comment">
-        <button type="button" aria-label="Add comment" aria-pressed={tool === 'comment'} onClick={() => setTool('comment')}
-          className={toolButton(tool === 'comment')}><MessageSquareText size={15} /></button>
-      </Tooltip>
+      <IconButton label="Draw with pen" tooltip="Pen" tone="muted" active={tool === 'pen'} aria-pressed={tool === 'pen'} onClick={() => setTool('pen')}><Pencil size={15} /></IconButton>
+      <IconButton label="Add comment" tooltip="Comment" tone="muted" active={tool === 'comment'} aria-pressed={tool === 'comment'} onClick={() => setTool('comment')}><MessageSquareText size={15} /></IconButton>
       <span className={DIVIDER} />
       <div className="flex items-center gap-2 px-1.5" aria-label="Pen colors">
         {['#ff453a', '#ffcc00', '#30d158', '#0a84ff', '#ffffff'].map(value => <button key={value} type="button"
@@ -313,17 +305,14 @@ export function ScreenshotDrawing({ url, width, height, toolbarHost, onSave, onS
       </div>
       <span className={DIVIDER} />
       <div className="flex items-center gap-0.5" aria-label="Pen thickness">
-        {[2, 4, 8].map(value => <button key={value} type="button" aria-label={`Pen thickness ${value}`} aria-pressed={brush === value}
-          className={toolButton(brush === value)}
-          onClick={() => setBrush(value)}><span className="rounded-full bg-current" style={{ width: value + 2, height: value + 2 }} /></button>)}
+        {[2, 4, 8].map(value => <IconButton key={value} label={`Pen thickness ${value}`} tone="muted" active={brush === value} aria-pressed={brush === value}
+          onClick={() => setBrush(value)}><span className="rounded-full bg-current" style={{ width: value + 2, height: value + 2 }} /></IconButton>)}
       </div>
       <span className={DIVIDER} />
-      <Tooltip label="Undo last stroke">
-        <button type="button" aria-label="Undo drawing" className={toolButton(false)} disabled={!strokes.length || saving}
-          onClick={() => setStrokes(current => current.slice(0, -1))}><Undo2 size={15} /></button>
-      </Tooltip>
-      <button type="button" className={`ml-0.5 rounded-lg ${buttonClassName('primary', 'sm')}`}
-        disabled={(!strokes.length && !callouts.some(callout => callout.text.trim())) || saving} onClick={() => { void save() }}>{saving ? <Spinner size={12} /> : <Check size={13} />}{saving ? 'Saving' : 'Save'}</button>
+      <IconButton label="Undo drawing" tooltip="Undo last stroke" tone="muted" disabled={!strokes.length || saving}
+        onClick={() => setStrokes(current => current.slice(0, -1))}><Undo2 size={15} /></IconButton>
+      <Button variant="primary" size="sm" className="ml-0.5" loading={saving} loadingLabel="Saving"
+        disabled={(!strokes.length && !callouts.some(callout => callout.text.trim())) || saving} onClick={() => { void save() }}><Check size={13} />Save</Button>
       {message && <span role="status" className={`absolute left-1/2 top-full z-10 mt-2 w-max max-w-[60vw] -translate-x-1/2 px-3 py-2 text-[12.5px] text-primary ${CARD_SURFACE}`}>{message}</span>}
     </div>, toolbarHost)}
   </>

@@ -151,6 +151,16 @@ describe('arrangement', () => {
     expect(autoLayout([], { width: 100, height: 100 })).toEqual([])
   })
 
+  it('autoLayout puts the grid below what stays when it would cover it, and leaves it otherwise', () => {
+    const nodes = [box('a', 0, 0, 10, 10), box('b', 0, 0, 10, 10)]
+    const area = { width: 1600, height: 1000 }
+    const stays = [rect(200, 100, 300, 200), rect(100, 5000, 100, 100)]
+    const out = autoLayout(nodes, area, stays)
+    expect(out[0].rect.origin).toEqual({ x: 100, y: 5106 })
+    for (const { rect: placed } of out) for (const kept of stays) expect(rectsOverlap(placed, kept)).toBe(false)
+    expect(autoLayout(nodes, area, [rect(9000, 0, 10, 10)])).toEqual(autoLayout(nodes, area))
+  })
+
   it('stackRects lines nodes up from the top-left of the group, keeping sizes', () => {
     const out = stackRects([box('b', 400, 50, 200, 100), box('a', 100, 80, 100, 300)], 'row', 10)
     expect(out).toEqual([

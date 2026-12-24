@@ -5,6 +5,7 @@ import type { RuntimeProxy } from '@kernel/rpc/contract'
 import { notifyRuntimesChanged, setRuntimeResolver } from '@kernel/rpc/client'
 import { installScreenshotPort, type RecentScreenshot, type ScreenshotPort } from './screenshots'
 import { readFileRefDrag } from '@workspace/files/contract'
+import { ActionBar } from '../../../kernel/interaction'
 import { ScreenshotsButton } from './ScreenshotsButton'
 import { VIEWER_CHROME } from './ScreenshotViewer'
 
@@ -46,7 +47,7 @@ it('retains a new capture over a stale initial read, and exports it repeatedly',
   document.body.appendChild(host)
   const root = createRoot(host)
   try {
-    await act(async () => root.render(<ScreenshotsButton workspaceId="ws" />))
+    await act(async () => root.render(<ActionBar><ScreenshotsButton workspaceId="ws" /></ActionBar>))
     expect(host.querySelector('button')).toBeNull()
     const shot = { id: 'shot', filePath: '/desktop/shot.png', dataUrl: 'data:image/png;base64,test' }
     await act(async () => { changed([shot]); resolveInitial([]) })
@@ -88,8 +89,8 @@ it('renders nothing without a screenshot port', async () => {
   const host = document.createElement('div')
   const root = createRoot(host)
   try {
-    await act(async () => root.render(<ScreenshotsButton workspaceId="ws" />))
-    expect(host.childElementCount).toBe(0)
+    await act(async () => root.render(<ActionBar><ScreenshotsButton workspaceId="ws" /></ActionBar>))
+    expect(host.querySelector('[data-toolbar-card]')!.childElementCount).toBe(0)
   } finally {
     act(() => root.unmount())
     vi.unstubAllGlobals()
@@ -106,7 +107,7 @@ it('renders the annotation marker for a saved screenshot', async () => {
   const host = document.createElement('div')
   const root = createRoot(host)
   try {
-    await act(async () => root.render(<ScreenshotsButton workspaceId="ws" />))
+    await act(async () => root.render(<ActionBar><ScreenshotsButton workspaceId="ws" /></ActionBar>))
     expect(host.querySelector('[aria-label="Annotated screenshot"]')).not.toBeNull()
   } finally {
     act(() => root.unmount())
@@ -141,7 +142,7 @@ it('opens screenshots from the shelf and the bar, navigates with the arrows and 
     expect(dialog().querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,iVBORw==')
   }
   try {
-    await act(async () => root.render(<ScreenshotsButton workspaceId="ws" />))
+    await act(async () => root.render(<ActionBar><ScreenshotsButton workspaceId="ws" /></ActionBar>))
     await hover(host)
     await act(async () => shelf()!.querySelectorAll<HTMLButtonElement>('[draggable="true"]')[1].click())
     expectOriginal(1)
@@ -181,9 +182,9 @@ it('opens screenshots from the shelf and the bar, navigates with the arrows and 
     expect(dialog().querySelector('[aria-label="Download screenshot"]')?.getAttribute('href')).toBe('data:image/png;base64,iVBORw==')
     expect(dialog().querySelector('[aria-label="Download screenshot"]')?.getAttribute('download')).toBe('second.png')
     await act(async () => (dialog().querySelector('[aria-label="Zoom in"]') as HTMLButtonElement).click())
-    expect(dialog().querySelector('[aria-label="Fit screenshot"]')?.textContent).toBe('120%')
-    await act(async () => (dialog().querySelector('[aria-label="Fit screenshot"]') as HTMLButtonElement).click())
-    expect(dialog().querySelector('[aria-label="Fit screenshot"]')?.textContent).toBe('100%')
+    expect(dialog().querySelector('[aria-label="Fit to window"]')?.textContent).toBe('120%')
+    await act(async () => (dialog().querySelector('[aria-label="Fit to window"]') as HTMLButtonElement).click())
+    expect(dialog().querySelector('[aria-label="Fit to window"]')?.textContent).toBe('100%')
     await key('Escape')
     expect(dialog()).toBeNull()
     // The bar button opens the newest, and focus comes back to it.
@@ -221,7 +222,7 @@ it('drags a workspace screenshot as a FileRef, not a native drag, while its work
   document.body.appendChild(host)
   const root = createRoot(host)
   try {
-    await act(async () => root.render(<ScreenshotsButton workspaceId="ws-b" />))
+    await act(async () => root.render(<ActionBar><ScreenshotsButton workspaceId="ws-b" /></ActionBar>))
     const data = new Map<string, string>()
     const dataTransfer = { setData: (type: string, value: string) => { data.set(type, value) }, effectAllowed: 'all' }
     const event = Object.assign(new Event('dragstart', { bubbles: true, cancelable: true }), { dataTransfer })

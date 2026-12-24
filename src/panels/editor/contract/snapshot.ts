@@ -1,4 +1,4 @@
-// The editor session channel (architecture 11.3): a plain JSON snapshot and
+// The editor session channel: a plain JSON snapshot and
 // the typed ops. The file text is not in the snapshot; views attach to the
 // file's buffer (`file.buffer`) for it.
 

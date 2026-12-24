@@ -1,4 +1,4 @@
-// The `document` and `presence` capabilities (architecture 9.1, 13.4).
+// The `document` and `presence` capabilities.
 
 import { defineCapability, method, stream, type ClientFeature, type DeviceInfo } from '@kernel/rpc/contract'
 import type { DocOp } from './ops'

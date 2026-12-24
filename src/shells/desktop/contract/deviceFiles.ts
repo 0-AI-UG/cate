@@ -1,9 +1,9 @@
-// Device documents under Electron's userData (architecture 16). Main is their
+// Device documents under Electron's userData. Main is their
 // only writer; the renderer reaches the shared ones as a `DeviceStore` over IPC.
 
 /** Documents the renderer may read, write and subscribe to by name. A name is
  *  the file's base name without `.json` (`workspaces` is `workspaces.json`). */
-export const SHARED_DEVICE_DOCUMENTS = ['settings', 'ui-state', 'boot', 'workspaces', 'known-runtimes', 'workspace-views'] as const
+export const SHARED_DEVICE_DOCUMENTS = ['settings', 'ui-state', 'boot', 'workspaces', 'known-runtimes', 'workspace-views', 'window-layouts'] as const
 
 export type SharedDeviceDocument = (typeof SHARED_DEVICE_DOCUMENTS)[number]
 

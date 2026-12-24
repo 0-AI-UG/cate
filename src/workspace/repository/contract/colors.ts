@@ -1,9 +1,9 @@
-// Worktree colors are theme palette keys (`green`, `brightCyan`); each client
-// maps a key to its active theme's terminal color.
+// Worktree colors are theme palette keys (`green`, `brightCyan`): the runtime
+// gives a worktree its key, each client maps it to its active theme's color.
 
 import { TERMINAL_ANSI_KEYS, type Theme } from '@kernel/interaction/contract'
 import type { PanelRecord, WorktreeMeta } from '@workspace/document/contract'
-import { WORKTREE_COLORS, panelCheckout, type PanelCheckoutHooks } from './worktrees'
+import { panelCheckout, type PanelCheckoutHooks } from './worktrees'
 
 const ANSI_KEYS: ReadonlySet<string> = new Set(TERMINAL_ANSI_KEYS)
 
@@ -15,18 +15,21 @@ export function worktreeColor(key: string | undefined, theme: Theme): string | u
   return /^#[0-9a-f]{3,8}$/i.test(key) ? key : undefined
 }
 
-/** The recolor choices: each palette key with its color, dropping keys the
- *  theme renders the same as an earlier one. */
+/** The keys a person picks from, and the first ones worktrees get: ordered so
+ *  that the first few differ as much as the built-in themes allow. Green
+ *  first, for the main checkout; red late, as it reads as an error. */
+export const WORKTREE_HUES = ['green', 'magenta', 'blue', 'yellow', 'red', 'cyan'] as const
+
+/** The recolor choices of every client: each hue with its color, dropping
+ *  those the theme renders the same as an earlier one. */
 export function worktreePalette(theme: Theme): Array<{ key: string; color: string }> {
   const seen = new Set<string>()
-  const out: Array<{ key: string; color: string }> = []
-  for (const key of WORKTREE_COLORS) {
-    const color = worktreeColor(key, theme)
-    if (!color || seen.has(color.toLowerCase())) continue
+  return WORKTREE_HUES.flatMap((key) => {
+    const color = theme.terminal[key]
+    if (seen.has(color.toLowerCase())) return []
     seen.add(color.toLowerCase())
-    out.push({ key, color })
-  }
-  return out
+    return [{ key, color }]
+  })
 }
 
 export interface PanelTintInput {

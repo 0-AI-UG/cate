@@ -6,7 +6,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSPrope
 import { ChevronRight, Copy, Folders, Github, PanelLeftClose, PanelLeftOpen, Search } from 'lucide-react'
 import { runtimeFor } from '@kernel/rpc/client'
 import { isRpcError } from '@kernel/rpc/contract'
-import { LoadingState, PanelCenteredState, Tooltip, getActiveTheme, isMacKeyboard, panelMayTakeFocus, subscribeTheme } from '../../kernel/interaction'
+import { LoadingState, PanelCenteredState, Tooltip, getActiveTheme, isMacKeyboard, panelMayTakeFocus, subscribeTheme, IconButton } from '../../kernel/interaction'
 import { clientUi, errorMessage, shortcutRegistry } from '@kernel/interaction'
 import { clientStateFor, documentStoreFor } from '@client/document'
 import { useClientState, usePanelView } from '../../client/document'
@@ -38,7 +38,7 @@ export default function EditorView({ workspaceId, panelId, record, send: sendOp,
   const fileViews = useFileViewsHost()
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
   const pendingReveal = useRef<Reveal | null>(null)
-  const [sidebar, setSidebar] = usePanelView(workspaceId, panelId, 'sidebar', { visible: true, view: 'explorer' as 'explorer' | 'search' })
+  const [sidebar, setSidebar] = usePanelView(workspaceId, panelId, 'sidebar', { visible: record.fields.hideTree !== true, view: 'explorer' as 'explorer' | 'search' })
   const [appliedReveal, setAppliedReveal] = usePanelView<number | null>(workspaceId, panelId, 'appliedReveal', null)
   const [focusSearch, setFocusSearch] = useState(0)
   const [background, setBackground] = useState(() => getActiveTheme().editor.colors?.['editor.background'] ?? 'var(--surface-1)')
@@ -260,40 +260,47 @@ export default function EditorView({ workspaceId, panelId, record, send: sendOp,
               className="shrink-0 h-[var(--ctl-h)] px-2 flex items-center rounded-[var(--node-tab-radius,6px)] text-xs font-medium transition-colors bg-surface-3 text-secondary hover:bg-surface-4 hover:text-primary"
             >Open in browser</button>
           )}
-          {editorVisible && <Tooltip label="Open on GitHub"><button onClick={openOnGitHub} disabled={!filePath || draft} className="shrink-0 w-[var(--ctl-h)] h-[var(--ctl-h)] flex items-center justify-center rounded-[var(--node-tab-radius,6px)] text-secondary hover:bg-hover hover:text-primary disabled:opacity-40" aria-label="Open on GitHub"><Github size={14} /></button></Tooltip>}
-          <Tooltip label={editorVisible ? 'Show only the file tree' : 'Show the editor next to the tree'}>
-          <button
+          {editorVisible && <IconButton label="Open on GitHub" bar onClick={openOnGitHub} disabled={!filePath || draft}><Github size={14} /></IconButton>}
+          <IconButton
+            label={editorVisible ? 'Show sidebar only' : 'Show editor'}
+            tooltip={editorVisible ? 'Show only the file tree' : 'Show the editor next to the tree'}
+            bar
             onClick={() => {
               if (editorVisible) setSidebar({ ...sidebar, visible: true })
               setTreeOnly(editorVisible)
             }}
             disabled={!root}
-            className="shrink-0 w-[var(--ctl-h)] h-[var(--ctl-h)] flex items-center justify-center rounded-[var(--node-tab-radius,6px)] text-secondary hover:bg-hover hover:text-primary disabled:opacity-40"
-            aria-label={editorVisible ? 'Show sidebar only' : 'Show editor'}
             aria-pressed={!editorVisible}
-          >{editorVisible ? <PanelLeftClose size={15} /> : <PanelLeftOpen size={15} />}</button>
-          </Tooltip>
-          <Tooltip action="toggleFileExplorer" label={sidebarVisible && sidebar.view === 'explorer' ? 'Hide files' : 'Show files'}>
-          <button
+          >
+            {editorVisible ? <PanelLeftClose size={15} /> : <PanelLeftOpen size={15} />}
+          </IconButton>
+          <IconButton
+            label="Files sidebar"
+            action="toggleFileExplorer"
+            tooltip={sidebarVisible && sidebar.view === 'explorer' ? 'Hide files' : 'Show files'}
+            bar
+            active={sidebarVisible && sidebar.view === 'explorer'}
             onClick={() => setSidebar({ visible: !(sidebarVisible && sidebar.view === 'explorer'), view: 'explorer' })}
             disabled={!root}
-            className={`shrink-0 w-[var(--ctl-h)] h-[var(--ctl-h)] flex items-center justify-center rounded-[var(--node-tab-radius,6px)] hover:bg-hover disabled:opacity-40 ${sidebarVisible && sidebar.view === 'explorer' ? 'text-primary bg-surface-3' : 'text-secondary'}`}
-            aria-label="Files sidebar"
             aria-pressed={sidebarVisible && sidebar.view === 'explorer'}
-          ><Folders size={15} /></button>
-          </Tooltip>
-          <Tooltip action="toggleSearch" label={sidebarVisible && sidebar.view === 'search' ? 'Hide search' : 'Search in files'}>
-          <button
+          >
+            <Folders size={15} />
+          </IconButton>
+          <IconButton
+            label="Search sidebar"
+            action="toggleSearch"
+            tooltip={sidebarVisible && sidebar.view === 'search' ? 'Hide search' : 'Search in files'}
+            bar
+            active={sidebarVisible && sidebar.view === 'search'}
             onClick={() => {
               setSidebar({ visible: !(sidebarVisible && sidebar.view === 'search'), view: 'search' })
               setFocusSearch((n) => n + 1)
             }}
             disabled={!root}
-            className={`shrink-0 w-[var(--ctl-h)] h-[var(--ctl-h)] flex items-center justify-center rounded-[var(--node-tab-radius,6px)] hover:bg-hover disabled:opacity-40 ${sidebarVisible && sidebar.view === 'search' ? 'text-primary bg-surface-3' : 'text-secondary'}`}
-            aria-label="Search sidebar"
             aria-pressed={sidebarVisible && sidebar.view === 'search'}
-          ><Search size={15} /></button>
-          </Tooltip>
+          >
+            <Search size={15} />
+          </IconButton>
         </div>
       </div>
       <div className="flex-1 min-h-0 flex" style={{ backgroundColor: background, '--file-explorer-bg': background } as CSSProperties}>

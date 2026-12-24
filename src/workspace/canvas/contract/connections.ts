@@ -141,7 +141,7 @@ function quinticControlPoints(
     end,
   ]
   if (waypoint) {
-    const midpoint = quinticPoint(controls, 0.5)
+    const midpoint = bezierPoint(controls, 0.5)
     // At t=.5 the two middle controls contribute 20/32 together.
     const dx = (waypoint.x - midpoint.x) * 8 / 5
     const dy = (waypoint.y - midpoint.y) * 8 / 5
@@ -151,7 +151,7 @@ function quinticControlPoints(
   return controls
 }
 
-function quinticPoint(controls: readonly Point[], t: number): Point {
+function bezierPoint(controls: readonly Point[], t: number): Point {
   const points = controls.map((point) => ({ ...point }))
   for (let level = points.length - 1; level > 0; level -= 1) {
     for (let index = 0; index < level; index += 1) {
@@ -165,7 +165,7 @@ function quinticPoint(controls: readonly Point[], t: number): Point {
 }
 
 function quinticDerivative(controls: readonly Point[], t: number): Point {
-  return quinticPoint(controls.slice(0, -1).map((point, index) => ({
+  return bezierPoint(controls.slice(0, -1).map((point, index) => ({
     x: 5 * (controls[index + 1].x - point.x),
     y: 5 * (controls[index + 1].y - point.y),
   })), t)
@@ -189,8 +189,8 @@ function quinticSegments(controls: readonly Point[]): PanelConnectionCurve['segm
   return Array.from({ length: count }, (_, index) => {
     const t0 = index * step
     const t1 = (index + 1) * step
-    const start = quinticPoint(controls, t0)
-    const end = quinticPoint(controls, t1)
+    const start = bezierPoint(controls, t0)
+    const end = bezierPoint(controls, t1)
     const startDerivative = quinticDerivative(controls, t0)
     const endDerivative = quinticDerivative(controls, t1)
     return {
@@ -207,6 +207,42 @@ export function panelConnectionCurvePath(curve: PanelConnectionCurve): string {
     (path, { c1, c2, end }) => `${path} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${end.x} ${end.y}`,
     `M ${curve.start.x} ${curve.start.y}`,
   )
+}
+
+const CURVE_STEPS = 24
+
+/** The point of the curve closest to `point`. */
+/** Points along a curve, close enough together that nothing a panel's size
+ *  lies on it without holding one. */
+export function curvePoints(curve: PanelConnectionCurve): Point[] {
+  let from = curve.start
+  return [from, ...curve.segments.flatMap(({ c1, c2, end }) => {
+    const controls = [from, c1, c2, end]
+    from = end
+    return Array.from({ length: CURVE_STEPS }, (_, step) => bezierPoint(controls, (step + 1) / CURVE_STEPS))
+  })]
+}
+
+export function nearestOnCurve(curve: PanelConnectionCurve, point: Point): Point {
+  let nearest = curve.start
+  let shortest = Number.POSITIVE_INFINITY
+  let from = curve.start
+  for (const { c1, c2, end } of curve.segments) {
+    const controls = [from, c1, c2, end]
+    let a = from
+    for (let step = 1; step <= CURVE_STEPS; step += 1) {
+      const b = bezierPoint(controls, step / CURVE_STEPS)
+      const along = { x: b.x - a.x, y: b.y - a.y }
+      const length = along.x ** 2 + along.y ** 2
+      const t = length ? Math.max(0, Math.min(1, ((point.x - a.x) * along.x + (point.y - a.y) * along.y) / length)) : 0
+      const candidate = { x: a.x + along.x * t, y: a.y + along.y * t }
+      const distance = Math.hypot(point.x - candidate.x, point.y - candidate.y)
+      if (distance < shortest) [shortest, nearest] = [distance, candidate]
+      a = b
+    }
+    from = end
+  }
+  return nearest
 }
 
 function resolvePanelConnection(
@@ -287,7 +323,7 @@ export function panelConnectionCurve(
   return {
     start: controls[0],
     segments: quinticSegments(controls),
-    midpoint: quinticPoint(controls, 0.5),
+    midpoint: bezierPoint(controls, 0.5),
     arrow: arrowhead(connection.end, connection.targetSide),
   }
 }
@@ -302,15 +338,4 @@ export function panelConnectionPath(
 ): string | null {
   const curve = panelConnectionCurve(source, target, sourceSide, targetSide, waypoint)
   return curve ? panelConnectionCurvePath(curve) : null
-}
-
-/** The interior t=.5 point on the curve, used by relationship controls. */
-export function panelConnectionMidpoint(
-  source: Rect,
-  target: Rect,
-  sourceSide?: PanelConnectionSide,
-  targetSide?: PanelConnectionSide,
-  waypoint?: Point,
-): Point | null {
-  return panelConnectionCurve(source, target, sourceSide, targetSide, waypoint)?.midpoint ?? null
 }

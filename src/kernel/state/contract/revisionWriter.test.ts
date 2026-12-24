@@ -44,3 +44,12 @@ it('includes a mutation queued as the previous write completes', async () => {
   await second
   expect(write).toHaveBeenCalledTimes(2)
 })
+
+it('answers a flush once what it covers is written, whatever is marked dirty after', async () => {
+  let owner!: ReturnType<typeof createRevisionWriter>
+  const write = vi.fn(async () => { await Promise.resolve(); if (write.mock.calls.length < 50) { owner.markDirty(); void owner.flush() } })
+  owner = createRevisionWriter(write)
+  owner.markDirty()
+  await owner.flush()
+  expect(write.mock.calls.length).toBeLessThan(4)
+})

@@ -17,8 +17,8 @@ export interface AgentSessionContext {
   titlePositions?: Map<string, TranscriptPosition>
 }
 
-/** One agent CLI's own session persistence, read-only. Both reads are
- *  best-effort: a missing, partial, or changing store resolves null. */
+/** One agent CLI's own session persistence, read-only but for `relocate`. Both
+ *  reads are best-effort: a missing, partial, or changing store resolves null. */
 export interface AgentSessionStore {
   /** The title that CLI shows in its own session picker. */
   title(context: AgentSessionContext): Promise<string | null>
@@ -30,6 +30,10 @@ export interface AgentSessionStore {
   /** Identify a session from files held open by this exact CLI process. Never
    *  choose a session by cwd, recency, or a directory scan. */
   processSession?(files: string[], homeDir: string): Promise<AgentSessionLocator | null>
+  /** Makes a session no process runs work in `to` from now on, through the
+   *  CLI's own commands; repeating it changes nothing. For a CLI whose
+   *  sessions keep their directory however they are resumed. */
+  relocate?(sessionId: string, to: string, env: NodeJS.ProcessEnv): Promise<void>
   /** Where the CLI records token usage and how to read it. */
   usage: AgentUsage
 }

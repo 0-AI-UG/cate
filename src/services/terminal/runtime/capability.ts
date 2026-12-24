@@ -7,6 +7,7 @@ export function processCapabilityImpl(service: TerminalService): CapabilityImpl<
   return {
     spawn: (params) => service.spawn(params),
     fit: (params) => service.fit(params),
+    show: ({ id, viewer, shown }) => service.show(id, viewer, shown),
     kill: ({ id }) => service.kill(id),
     close: ({ id }) => service.close(id),
     cwd: ({ id }) => service.cwd(id),

@@ -1,21 +1,21 @@
 // Toolbar entries other modules add to every canvas toolbar (the worktree
-// menu), so the canvas never imports them.
+// menu, the skills in the new-item popup), so the canvas never imports them. The toolbar is an
+// `ActionBar`: an entry's menu is one of its popups (`useActionBarFlyout`).
 
 import type React from 'react'
+import type { ActionBarView } from '../../../kernel/interaction'
+import type { CanvasToolbarAction } from './toolbarAction'
 
 export interface CanvasToolbarItemProps {
   workspaceId: string
   canvasId: string
   canvasPanelId: string
   tooltipPlacement: 'top' | 'right'
-  menuSide: 'up' | 'right'
-  /** An open fly-out keeps a compact toolbar expanded. */
-  onOpenChange(open: boolean): void
 }
 
 export interface CanvasToolbarItem {
   id: string
-  /** 'tools' sits after the select and hand tools; 'create' after the new
+  /** 'tools' sits after the select / hand toggle; 'create' after the new
    *  panel buttons. */
   group: 'tools' | 'create'
   order: number
@@ -45,6 +45,46 @@ export function canvasToolbarItems(): CanvasToolbarItem[] {
 export function subscribeCanvasToolbarItems(listener: () => void): () => void {
   listeners.add(listener)
   return () => { listeners.delete(listener) }
+}
+
+// --- New item views -----------------------------------------------------------
+// What the new-item popup offers besides a note and an area: a row that turns
+// into a view of its own (the skills).
+
+export interface NewItemViewProps {
+  workspaceId: string
+  canvasId: string
+  /** Keeps the view open, alone in the popup, until it is let go. */
+  pin(on: boolean): void
+  /** Closes the popup. */
+  onClose(): void
+}
+
+export interface NewItemView extends Omit<ActionBarView, 'render' | 'action'> {
+  /** Opens the popup at the view. */
+  action: CanvasToolbarAction
+  Component: React.ComponentType<NewItemViewProps>
+}
+
+let newItemViews: readonly NewItemView[] = []
+const newItemListeners = new Set<() => void>()
+
+export function registerNewItemView(view: NewItemView): () => void {
+  const set = (next: readonly NewItemView[]) => {
+    newItemViews = next
+    for (const listener of [...newItemListeners]) listener()
+  }
+  set([...newItemViews.filter(({ id }) => id !== view.id), view])
+  return () => set(newItemViews.filter((one) => one !== view))
+}
+
+export function canvasNewItemViews(): readonly NewItemView[] {
+  return newItemViews
+}
+
+export function subscribeNewItemViews(listener: () => void): () => void {
+  newItemListeners.add(listener)
+  return () => { newItemListeners.delete(listener) }
 }
 
 // --- Spawn flyouts ------------------------------------------------------------

@@ -1,6 +1,6 @@
 // Saved passwords: the `browserPasswords` field of the workspace's
 // secrets.json (0600). No keychain: protection is the machine user's file
-// permissions (7.2). Passwords reach a client only through `passwordForFill`.
+// permissions. Passwords reach a client only through `passwordForFill`.
 
 import { randomInt, randomUUID } from 'node:crypto'
 import { getDomain } from 'tldts'

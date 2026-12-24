@@ -114,8 +114,9 @@ async function dragTabAcross(source: Page, panelId: string, target: Point, targe
 const stacksOf = (tree: DockTree | null): string[][] =>
   !tree ? [] : tree.kind === 'stack' ? [tree.panels] : tree.children.flatMap(stacksOf)
 
-async function dockOfWindow(windowId: string): Promise<DockTree | null> {
-  return (await layout(main)).windows.find((w) => w.id === windowId)?.dock ?? null
+/** The window's layout as the page that draws it has it. */
+async function dockOfWindow(page: Page, windowId: string): Promise<DockTree | null> {
+  return (await layout(page)).windows.find((w) => w.id === windowId)?.dock ?? null
 }
 
 test('the tab menu moves a panel into a new window; dragged back onto main\'s tab bar, it joins main\'s stack and the window closes', async () => {
@@ -125,7 +126,7 @@ test('the tab menu moves a panel into a new window; dragged back onto main\'s ta
   await expect(main.locator(`[data-tab-panel-id="${b}"]`)).toHaveCount(0)
   await expect(detached.locator(`[data-tab-panel-id="${b}"]`)).toBeVisible()
 
-  const mainStack = (await whereIs(main, a))!.stackId
+  const mainStack = (await whereIs(main, a))!.stackId!
   const target = await stackPoint(main, mainStack, 'tabBar')
   await dragTabAcross(detached, b, target, main)
 
@@ -138,12 +139,14 @@ test('the tab menu moves a panel into a new window; dragged back onto main\'s ta
 test('a tab dragged from main lands on a detached window\'s tab bar, and another on its edge splits it', async () => {
   const [a, b, c] = await seedTabs(3)
   const { page: detached, windowId } = await moveIntoNewWindow(c)
-  const detachedStack = (await whereIs(main, c))!.stackId
+  // The detached window's stacks are its own page's layout.
+  await expect.poll(async () => (await whereIs(detached, c))?.stackId).toBeTruthy()
+  const detachedStack = (await whereIs(detached, c))!.stackId!
 
   // Onto the tab bar: a tab in the detached window's stack.
   const tabBar = await stackPoint(detached, detachedStack, 'tabBar')
   await dragTabAcross(main, a, tabBar, detached)
-  await expect.poll(async () => (await whereIs(main, a))?.stackId, { timeout: 10_000 }).toBe(detachedStack)
+  await expect.poll(async () => (await whereIs(detached, a))?.stackId, { timeout: 10_000 }).toBe(detachedStack)
   await expect(detached.locator(`[data-tab-panel-id="${a}"]`)).toBeVisible()
   await expect(main.locator(`[data-tab-panel-id="${a}"]`)).toHaveCount(0)
   // The source's mouseup ended its drag; let the gesture state settle.
@@ -152,8 +155,8 @@ test('a tab dragged from main lands on a detached window\'s tab bar, and another
   // Onto the stack's right edge: a split, the moved tab on the right.
   const edge = await stackPoint(detached, detachedStack, 'rightEdge')
   await dragTabAcross(main, b, edge, detached)
-  await expect.poll(async () => (await dockOfWindow(windowId))?.kind, { timeout: 10_000 }).toBe('split')
-  expect(stacksOf(await dockOfWindow(windowId))).toEqual([[c, a], [b]])
+  await expect.poll(async () => (await dockOfWindow(detached, windowId))?.kind, { timeout: 10_000 }).toBe('split')
+  expect(stacksOf(await dockOfWindow(detached, windowId))).toEqual([[c, a], [b]])
   expect(await clientPages()).toHaveLength(2)
 })
 

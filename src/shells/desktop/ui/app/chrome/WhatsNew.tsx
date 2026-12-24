@@ -6,7 +6,7 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { SquareArrowOutUpRight } from 'lucide-react'
-import { DropdownSelect, Tooltip } from '../../kernel/interaction'
+import { DropdownSelect, IconButton } from '../../kernel/interaction'
 import changelogMarkdown from '../../../../../../CHANGELOG.md?raw'
 import { CHANGELOG_URL, findChangelogRelease, parseChangelog, releasesSince, type ChangelogRelease } from '../dialogs/changelog'
 import { openLink } from '../dialogs/WelcomeDialog'
@@ -144,16 +144,13 @@ export function WhatsNewOverlay({ section, onClose }: OverlayViewProps): JSX.Ele
             className="flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] tabular-nums text-secondary transition-colors hover:bg-hover hover:text-primary"
           />
         )}
-        <Tooltip label="Full changelog on GitHub">
-          <button
-            type="button"
-            aria-label="Full changelog on GitHub"
-            onClick={() => openLink(CHANGELOG_URL, 'full_changelog')}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-primary"
-          >
-            <SquareArrowOutUpRight size={14} />
-          </button>
-        </Tooltip>
+        <IconButton
+          label="Full changelog on GitHub"
+          tone="muted"
+          onClick={() => openLink(CHANGELOG_URL, 'full_changelog')}
+        >
+          <SquareArrowOutUpRight size={14} />
+        </IconButton>
       </OverlayHeader>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <article data-whats-new className="flex flex-col gap-10 px-6 pb-8 pt-3">

@@ -10,7 +10,8 @@ import * as React from 'react'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { canvasToView, type Point } from '@workspace/canvas/contract'
-import { MAIN_WINDOW, dockPanels, type DockRef, type WindowId, type WorkspaceDocument } from '@workspace/document/contract'
+import { MAIN_WINDOW, dockPanels, type DockNode, type DockRef, type WindowId, type WorkspaceDocument } from '@workspace/document/contract'
+import type { WindowLayouts } from '@client/document'
 import { createClientIdentity, installClientIdentity } from '@client/connections'
 import { registerPanelDefinitions } from '@client/host'
 import type { ClientFeature } from '@kernel/rpc/contract'
@@ -44,10 +45,10 @@ export interface SceneSpec {
   canvases?: CanvasSpec[]
   features?: ClientFeature[]
   shell?: DragShell
-  /** Node selection per canvas (group drags). */
-  selection?: Record<string, string[]>
   /** The document window this client window shows (default main). */
   windowId?: WindowId
+  /** This client's saved window layouts. */
+  layouts?: WindowLayouts
   /** A runtime shared with other scenes (client windows); `doc` is then
    *  ignored and `clientId` names this one. */
   runtime?: TestDocumentRuntime
@@ -127,19 +128,12 @@ function TestNode({ spec, nodeId, panelId, workspace }: { spec: CanvasSpec; node
       data-node-id={nodeId}
       onMouseDown={(e) => {
         if ((e.target as Element).closest('[data-tab-panel-id]')) return
-        const selection = workspace.state.getSnapshot().selection[spec.canvasId]?.nodes ?? []
-        const grouped = selection.length > 1 && selection.includes(nodeId)
-        const canvas = workspace.document.getSnapshot().canvases[spec.canvasId]
         beginDrag(e, {
           kind: 'canvas-node',
           workspaceId: WS,
           canvasId: spec.canvasId,
           nodeId,
           panelId,
-          ...(grouped ? {
-            startOrigin: canvas.nodes[nodeId].rect.origin,
-            members: selection.filter((id) => id !== nodeId).map((id) => ({ nodeId: id, startOrigin: canvas.nodes[id].rect.origin })),
-          } : {}),
         })
       }}
     >
@@ -151,6 +145,8 @@ function TestNode({ spec, nodeId, panelId, workspace }: { spec: CanvasSpec; node
 export interface Scene {
   workspace: TestWorkspace
   doc(): WorkspaceDocument
+  /** This client's layout of the window it shows. */
+  layout(): DockNode | null
   drag(): ReturnType<typeof useDragStore.getState>
   mouse: {
     downOnTab(panelId: string, at?: Point): void
@@ -171,8 +167,8 @@ export function renderScene(spec: SceneSpec): Scene {
   installClientIdentity(createClientIdentity({ device: { name: 'd', publicKey: 'FP' }, features: spec.features ?? [] }))
   const restoreShell = installDragShell(spec.shell ?? {})
   installElementFromPoint()
-  const workspace = attachTestWorkspace(WS, spec.runtime ?? spec.doc, spec.clientId)
-  for (const [canvasId, nodes] of Object.entries(spec.selection ?? {})) workspace.state.setSelection(canvasId, { nodes, active: null })
+  const windowId = spec.windowId ?? MAIN_WINDOW
+  const workspace = attachTestWorkspace(WS, spec.runtime ?? spec.doc, spec.clientId, { layouts: spec.layouts, arrange: [windowId] })
 
   const container = document.createElement('div')
   document.body.append(container)
@@ -182,7 +178,7 @@ export function renderScene(spec: SceneSpec): Scene {
     root.render(
       <>
         <div data-test-main>
-          <DockView workspaceId={WS} dock={{ windowId: spec.windowId ?? MAIN_WINDOW }} renderPanel={() => null} />
+          <DockView workspaceId={WS} dock={{ windowId }} renderPanel={() => null} />
         </div>
         {spec.canvases?.map((c) => <TestCanvas key={c.canvasId} spec={c} workspace={workspace} />)}
       </>,
@@ -216,6 +212,7 @@ export function renderScene(spec: SceneSpec): Scene {
   return {
     workspace,
     doc: () => workspace.document.getSnapshot(),
+    layout: () => workspace.layouts.layoutOf(windowId),
     drag: () => useDragStore.getState(),
     mouse: {
       downOnTab(panelId, at) {

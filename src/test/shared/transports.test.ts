@@ -1,5 +1,5 @@
 // The transport decides who is admitted, never how the runtime serves a
-// client (architecture 7.5): the same scenario over the local socket, a
+// client: the same scenario over the local socket, a
 // machine's bridge and the network gives the same result, and the runtime
 // sees the same kind of client.
 

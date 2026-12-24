@@ -18,6 +18,9 @@ interface DockLayoutProps {
   onRatios?: (splitId: string, ratios: number[]) => void
   /** The stack this client shows alone (maximize); ignored when not in the tree. */
   soloStackId?: StackId | null
+  /** A lone stack takes the size it is given, whatever its minimum, and its
+   *  panel scrolls itself (canvas nodes). Splits still scroll as a whole. */
+  fitLoneStack?: boolean
 }
 
 function DockStackSlot({ host }: { host: HTMLDivElement }) {
@@ -33,11 +36,12 @@ function DockStackSlot({ host }: { host: HTMLDivElement }) {
   return <div ref={slotRef} className="h-full w-full min-h-0 min-w-0" />
 }
 
-export function DockLayout({ layout, renderStack, typeOf, onRatios, soloStackId }: DockLayoutProps) {
+export function DockLayout({ layout, renderStack, typeOf, onRatios, soloStackId, fitLoneStack }: DockLayoutProps) {
   const hostsRef = useRef(new Map<string, HTMLDivElement>())
   const stacks = dockStacks(layout)
   const solo = stacks.find((stack) => stack.id === soloStackId)
-  const minimum = layoutMinimum(solo ?? layout, typeOf)
+  const fit = !!fitLoneStack && layout.kind === 'stack'
+  const minimum = fit ? undefined : layoutMinimum(solo ?? layout, typeOf)
   const stackIds = new Set(stacks.map((stack) => stack.id))
   for (const id of hostsRef.current.keys()) {
     if (!stackIds.has(id)) hostsRef.current.delete(id)
@@ -63,10 +67,10 @@ export function DockLayout({ layout, renderStack, typeOf, onRatios, soloStackId 
   }
   return <>
     <div data-dock-viewport className="h-full w-full min-h-0 min-w-0 overflow-auto">
-      <div style={{ width: '100%', height: '100%', minWidth: minimum.width, minHeight: minimum.height }}>
+      <div style={{ width: '100%', height: '100%', minWidth: minimum?.width, minHeight: minimum?.height }}>
         {solo
           ? <DockStackSlot host={hostsRef.current.get(solo.id)!} />
-          : <DockSplitContainer node={root} renderNode={renderNode} typeOf={typeOf} onRatios={onRatios} />}
+          : <DockSplitContainer fit={fit} node={root} renderNode={renderNode} typeOf={typeOf} onRatios={onRatios} />}
       </div>
     </div>
     {stacks.map((stack) => createPortal(

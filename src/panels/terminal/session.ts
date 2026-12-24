@@ -1,4 +1,4 @@
-// The terminal panel session (architecture 11.2, 11.3): owns the panel's PTY in
+// The terminal panel session: owns the panel's PTY in
 // the runtime. It spawns (or restores) the PTY in `start()` in its checkout,
 // follows the terminal service's status of that PTY, and serves
 // `cate.terminal.*`. A restored panel spawns with the terminal service's
@@ -14,8 +14,10 @@
 import { sessionApi } from '@kernel/api/contract'
 import { RpcError, isRpcError } from '@kernel/rpc/contract'
 import type { Json, PanelRecord } from '@workspace/document/contract'
+import type { FlowContent } from '@workspace/relations/contract'
 import { TERMINAL_RESTORE_LAUNCH, type LaunchIntent, type TerminalStatus } from '@services/terminal/contract'
 import type { TerminalService } from '@services/terminal/runtime'
+import type { AgentsRuntime } from '@services/agents/runtime'
 import { PanelSession, type OpHandlers, type SessionKit, type DisposeReason } from '@panels/framework/runtime'
 import { terminalApi } from './contract/api'
 import { sequenceForKeys } from './contract/keys'
@@ -35,10 +37,14 @@ export interface TerminalSessionDeps {
   terminal: SessionTerminalService
   /** Canonical workspace root: the cwd of a terminal bound to no checkout. */
   root: string
+  /** Takes a running agent along with its panel. */
+  agents: Pick<AgentsRuntime, 'movable' | 'move'>
   /** A one-shot launch for the panel's first spawn (a started agent). */
   takeLaunch?(panelId: string): LaunchIntent | undefined
 }
 
+/** The screen lines a terminal gives as context. */
+const FLOW_LINES = 40
 const INITIAL_COLS = 80
 const INITIAL_ROWS = 24
 
@@ -62,6 +68,8 @@ interface SpawnOptions {
 }
 
 export class TerminalSession extends PanelSession<TerminalSnapshot, TerminalOp> {
+  // Spawning a dozen PTYs takes longer than all else at a runtime's start.
+  override readonly startsInBackground = true
   private readonly offs: Array<() => void> = []
   private shell = ''
   private lastCwd: string | null = null
@@ -109,6 +117,13 @@ export class TerminalSession extends PanelSession<TerminalSnapshot, TerminalOp> 
     return this.deps.terminal.read(id, lines)
   }
 
+  /** The end of the screen (an agent gives its conversation instead). */
+  override async flowContent(): Promise<FlowContent | null> {
+    if (!this.state.ptyId) return null
+    const { text } = await this.read(FLOW_LINES)
+    return { shows: 'the end of its screen', text: text.trimEnd(), keep: 'end', rest: `cate terminal read --panel ${this.panelId}` }
+  }
+
   terminate(): void {
     const id = this.state.ptyId
     if (id && this.state.status === 'running') this.deps.terminal.kill(id)
@@ -125,9 +140,14 @@ export class TerminalSession extends PanelSession<TerminalSnapshot, TerminalOp> 
       const path = worktreeId ? this.kit.document.get().worktrees[worktreeId]?.path : this.deps.root
       if (!path) throw new RpcError('gone', `no worktree ${worktreeId}`)
       await this.refreshCloseBlocker()
-      this.requireIdle(discard)
+      const agent = this.deps.agents.movable(this.panelId)
+      if (!agent || (!agent.ready && !agent.resumes)) this.requireIdle(discard)
+      else if (!agent.ready && !discard) {
+        throw new RpcError('dirty', `${agent.agentName} is working in ${this.record.title}`, { processName: agent.agentName, resumes: true })
+      }
+      const from = this.checkoutCwd()
       this.bind(worktreeId, path)
-      await this.respawn({ cwd: path })
+      await this.respawn({ cwd: path, ...(agent ? { launch: this.deps.agents.move(this.panelId, agent, { from, to: path }) } : {}) })
     },
   }
 

@@ -1,3 +1,6 @@
+import { spawn } from 'node:child_process'
+import { mkdtemp, open, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type { AgentConversationMessage } from '../../contract'
 import { recordedCost, tokenCount, totalTokens } from '../usage/records'
@@ -165,4 +168,43 @@ const openCodeUsage: AgentUsage = {
   },
 }
 
-export const openCodeSessionStore: AgentSessionStore = { title, conversation, files, usage: openCodeUsage }
+const RELOCATE_TIMEOUT_MS = 15_000
+
+function runOpenCode(args: string[], cwd: string, env: NodeJS.ProcessEnv, stdout: number | 'ignore'): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('opencode', args, {
+      cwd, env, stdio: ['ignore', stdout, 'pipe'], timeout: RELOCATE_TIMEOUT_MS, windowsHide: true,
+      // npm installs `opencode.cmd` on Windows, which only a shell runs.
+      shell: process.platform === 'win32',
+    })
+    let stderr = ''
+    child.stderr!.setEncoding('utf8').on('data', (chunk: string) => { stderr = (stderr + chunk).slice(-2_000) })
+    child.on('error', reject)
+    child.on('close', (code) => code === 0 ? resolve() : reject(new Error(`opencode ${args[0]} failed (${code}): ${stderr.trim()}`)))
+  })
+}
+
+/** An import gives a session the directory it runs in and keeps its id and
+ *  everything else (verified live). */
+async function relocate(sessionId: string, to: string, env: NodeJS.ProcessEnv): Promise<void> {
+  // Private to the user: it holds the conversation.
+  const directory = await mkdtemp(path.join(tmpdir(), 'cate-opencode-'))
+  // Neither command needs config or plugins. With them it starts installing
+  // plugin dependencies, exits meanwhile, and leaves a lock behind that the
+  // session's own start then waits on.
+  const isolated = {
+    ...env, OPENCODE_DISABLE_PROJECT_CONFIG: '1',
+    XDG_CONFIG_HOME: path.join(directory, 'config'), XDG_STATE_HOME: path.join(directory, 'state'),
+  }
+  try {
+    const file = path.join(directory, 'session.json')
+    // Straight to a file: opencode cuts a large export short in a pipe.
+    const output = await open(file, 'w', 0o600)
+    try { await runOpenCode(['export', sessionId], to, isolated, output.fd) } finally { await output.close() }
+    await runOpenCode(['import', process.platform === 'win32' ? `"${file}"` : file], to, isolated, 'ignore')
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+}
+
+export const openCodeSessionStore: AgentSessionStore = { title, conversation, files, relocate, usage: openCodeUsage }

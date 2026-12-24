@@ -1,10 +1,10 @@
-// The agents service core (architecture 10.3): hook ingestion, pid presence,
+// The agents service core: hook ingestion, pid presence,
 // change history, prompt context, the terminal agents (terminal.ts), the
 // panel states over them and the prompts on their way to them (prompts.ts). Agents publish their notification events through
 // the workspace's notifications.
 
 import type { PatchHistory } from '@workspace/repository/runtime'
-import type { RelationRoleOf } from '@workspace/relations/contract'
+import type { FlowContent, RelationRoleOf } from '@workspace/relations/contract'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { asObject } from '@kernel/state/contract'
@@ -30,8 +30,8 @@ import { createSettledAgentPanels, type SettledAgentPanels } from './settle'
 import type { NotificationEvent } from '@workspace/notifications/contract'
 import { createAgentConversations, type AgentConversations } from './conversations'
 import { createAgentPrompts, type AgentPrompts } from './prompts'
-import type { ConversationLog } from './sessions/conversationLog'
-import { createPromptContext, type AgentsDocument, type PromptContext } from './promptContext'
+import { createConversationLog, type ConversationLog } from './sessions/conversationLog'
+import { createPromptContext, type AgentsDocument, type PromptContext, type PromptSkills } from './promptContext'
 
 export interface TrustGate {
   isTrusted(): boolean
@@ -64,6 +64,10 @@ export interface AgentsCoreDeps {
   snapshot(): Promise<ProcTree>
   /** Flushes editors connected to a panel before its prompt is sent. */
   flushConnected?(panelId: string): Promise<void>
+  /** What a panel gives as context, from its session. */
+  panelContent(panelId: string): Promise<FlowContent | null>
+  /** The workspace's skills, for prompt context. */
+  skills: PromptSkills
   /** Each panel type's relation role, for prompt context. */
   relationRole: RelationRoleOf
   /** Coding agents run in panels of the type (definition `hostsAgent`). */
@@ -166,17 +170,35 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
     ...deps.hookOptions,
     onPost: ({ terminalId, agentId, pid }) =>
       presence.notePost(terminalId, agentId, pid),
-    onChangeError: (error) => deps.log?.warn('could not save a reported agent edit', error),
+    onChangeError: (error) => deps.log?.warn('could not capture agent edits', error),
   })
   const notifications = { publish: (event: NotificationEvent) => deps.notify(event) }
+  /** The conversations prompt context reads, so each is parsed on from where
+   *  the last prompt left it; gone with the conversation or its agent. */
+  const contextLogs = new Map<string, ConversationLog>()
+  const contextLog = (panelId: string): ConversationLog => {
+    const log = contextLogs.get(panelId) ?? createConversationLog()
+    contextLogs.set(panelId, log)
+    return log
+  }
   const promptContext = createPromptContext({
     document: deps.document,
     relationsEnabled: () => deps.settings.panelRelationsEnabled(),
     relationRole: deps.relationRole,
+    skills: deps.skills,
+    panelContent: deps.panelContent,
+    agent: (panelId) => {
+      const state = terminals.state(panelId)
+      return state?.present && state.agentName
+        ? { name: state.agentName, conversation: async () => (await terminals.conversation(panelId, contextLog(panelId)))?.messages ?? null }
+        : null
+    },
     flushConnected: deps.flushConnected,
   })
   const base: AgentsBase = { root: deps.root, settings: deps.settings, document: deps.document, hooks, presence, notifications, promptContext }
   const terminals = createTerminals(base)
+  terminals.onConversationReset((panelId) => { contextLogs.delete(panelId) })
+  terminals.onChange((panelId) => { if (!terminals.state(panelId)?.present) contextLogs.delete(panelId) })
   const lineTotals = createChangedLineTotals({
     read: async (checkout) => (await hooks.listChangesForTotals(checkout)).map(resolve),
     onChange: (panelIds) => { for (const panelId of panelIds) panels.refresh(panelId) },

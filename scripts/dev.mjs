@@ -1,7 +1,7 @@
 // `npm run dev`: runs `electron-vite dev`, and when it exits stops the
 // workspace runtimes of this checkout's build. Without this a dev runtime
-// outlives the session (one with network access on never stops on its own,
-// architecture 7.4). Runtimes of other builds (the installed app's) are left
+// outlives the session (one with network access on never stops on its own).
+// Runtimes of other builds (the installed app's) are left
 // alone. It also opens a local CDP port (default 9222, see below).
 
 import { execFileSync, spawn } from 'node:child_process'

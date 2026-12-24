@@ -394,14 +394,13 @@
   animation-delay: calc(40ms + var(--i, 0) * 35ms);
 }
 /* Content of a card that slides out of a toolbar rises a few pixels and fades
-   in, child by child. `cate-rise` starts with the bottom child (nearest the
-   toolbar) and works up; `cate-stagger` goes in reading order. No scaling, so
-   nothing shifts the layout. */
+   in, child by child, in reading order. No scaling, so nothing shifts the
+   layout. */
 @keyframes cate-rise-in {
   from { opacity: 0; transform: translateY(6px); }
   to   { opacity: 1; transform: translateY(0); }
 }
-.cate-stagger > *, .cate-rise > * {
+.cate-stagger > * {
   animation: cate-rise-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
 }
 .cate-stagger > :nth-child(1) { animation-delay: 70ms; }
@@ -409,15 +408,8 @@
 .cate-stagger > :nth-child(3) { animation-delay: 130ms; }
 .cate-stagger > :nth-child(4) { animation-delay: 160ms; }
 .cate-stagger > :nth-child(n+5) { animation-delay: 190ms; }
-.cate-rise > :nth-last-child(1) { animation-delay: 60ms; }
-.cate-rise > :nth-last-child(2) { animation-delay: 90ms; }
-.cate-rise > :nth-last-child(3) { animation-delay: 120ms; }
-.cate-rise > :nth-last-child(4) { animation-delay: 150ms; }
-.cate-rise > :nth-last-child(5) { animation-delay: 180ms; }
-.cate-rise > :nth-last-child(n+6) { animation-delay: 210ms; }
 @media (prefers-reduced-motion: reduce) {
   .cate-stagger > *,
-  .cate-rise > *,
   .cate-spawn-flyout,
   .cate-spawn-flyout-item {
     animation-duration: 1ms;

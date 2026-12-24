@@ -1,5 +1,5 @@
 // The desktop's display for the shared notification consumer
-// (`attachNotifications`, architecture 10.4, 12.2 rule 7): through the core's
+// (`attachNotifications`): through the core's
 // gate (the client's notification settings and attention), each event becomes an
 // OS notification through `clientUi().notify` (the desktop declares
 // `osNotifications`). Clicking one reveals its panel.

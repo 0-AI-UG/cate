@@ -6,7 +6,7 @@ import { useMemo, type ReactNode } from 'react'
 import { isIconName } from '@kernel/interaction/contract'
 import { documentStoreFor } from '@client/document'
 import { useDocument } from '../../client/document'
-import { confirmClose, createPanel, creatableDefinitions, movePanelToWorktree, newPanelNear } from '@client/host'
+import { closeLosses, createPanel, creatableDefinitions, movePanelToWorktree, newPanelNear } from '@client/host'
 import { activeCanvasId, createPanelOnCanvas, useCanvasUi } from '../../client/layout/canvas'
 import { useWorkspaceRoot } from '../../client/connections'
 import { panelsBoundTo } from '@workspace/repository/contract'
@@ -14,6 +14,7 @@ import { type RepositoryHost, type ReviewRequest, type WorktreeLaunchType } from
 import { RepositoryUiProvider } from '../../workspace/repository'
 import { FileViewsContext } from '../../workspace/files'
 import type { PanelRecord, WorktreeMeta } from '@workspace/document/contract'
+import { workspaceSettingsFor } from '../../kernel/settings'
 import { fileViewsHost } from './fileActions'
 import { useUIStore } from '../state/uiStore'
 
@@ -59,16 +60,17 @@ export function RepositoryHost({ workspaceId, children }: { workspaceId: string;
       if (canvasId) return createPanelOnCanvas(workspaceId, canvasId, type, options) !== null
       return createPanel(workspaceId, type, { ...options, near: newPanelNear(workspaceId) }) !== null
     },
-    worktreePanelSummary(worktreeId) {
+    async worktreeLosses(worktreeId) {
       const doc = documentStoreFor(workspaceId)?.getSnapshot()
-      return { count: doc ? panelsBoundTo(doc, worktreeId).length : 0, hasDirtyEditor: false }
+      const closes = workspaceSettingsFor(workspaceId)?.get('closeWorktreePanelsOnDelete') ?? true
+      return closeLosses(workspaceId, doc && closes ? panelsBoundTo(doc, worktreeId).map((panel) => panel.id) : [])
     },
-    async prepareWorktreeClose(worktreeId) {
-      const doc = documentStoreFor(workspaceId)?.getSnapshot()
-      if (!doc) return false
-      return (await confirmClose(workspaceId, panelsBoundTo(doc, worktreeId).map((p) => p.id))) !== null
+    switchPanelWorktree(panelId, picked) {
+      // The lens would dim the panel the person is moving.
+      const ui = useCanvasUi.getState()
+      if (ui.focusedWorktreeId !== picked) ui.clearWorktreeLens()
+      return movePanelToWorktree(workspaceId, panelId, picked, root)
     },
-    switchPanelWorktree: (panelId, picked) => movePanelToWorktree(workspaceId, panelId, picked, root),
     async openReview(request) {
       const panelId = await reviewOpener?.({ workspaceId, ...request })
       const ui = useUIStore.getState()

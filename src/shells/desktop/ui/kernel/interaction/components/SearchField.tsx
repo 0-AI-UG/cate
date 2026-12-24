@@ -4,6 +4,7 @@
 
 import { forwardRef, type InputHTMLAttributes } from 'react'
 import { Search, X } from 'lucide-react'
+import { IconButton } from './Button'
 import { PaletteTextInput } from './PaletteTextInput'
 
 interface SearchFieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'type'> {
@@ -46,10 +47,7 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(functi
       icon={<Search size={14} />}
       containerClassName={containerClassName}
       trailing={value ? (
-        <button type="button" aria-label="Clear search" onClick={() => onValueChange('')}
-          className="shrink-0 flex h-5 w-5 items-center justify-center rounded text-muted transition-colors hover:bg-hover hover:text-primary">
-          <X size={12} />
-        </button>
+        <IconButton label="Clear search" size={20} tone="muted" onClick={() => onValueChange('')}><X size={12} /></IconButton>
       ) : undefined}
     />
   )

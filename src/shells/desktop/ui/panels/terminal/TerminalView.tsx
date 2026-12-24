@@ -5,16 +5,20 @@
 // canvas, search, links, keymaps and OSC 52. The agent status line (warnings,
 // changes, connected context) sits under the output, inside the panel.
 //
+// The xterm and its stream outlive the view for a while (parts/liveTerminal), so
+// coming back to a workspace shows them as they are now.
+//
 // The xterm has the PTY's grid (parts/grid); a Fit button fits the PTY to
 // this view when it fits another.
 
+import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useRuntime } from '../../kernel/rpc'
 import { useWorkspaceSetting } from '../../kernel/settings'
-import { Button, ESCAPE_KEY, getActiveTheme, isMacKeyboard, panelMayTakeFocus, SearchField, Spinner, subscribeTheme, Tooltip } from '../../kernel/interaction'
+import { Button, ESCAPE_KEY, getActiveTheme, isMacKeyboard, panelMayTakeFocus, SearchField, Spinner, subscribeTheme, IconButton } from '../../kernel/interaction'
 import { clientUi } from '@kernel/interaction'
 import { storedShortcut } from '@kernel/interaction/contract'
-import { bindTerminal, type TerminalBinding } from '@services/terminal/client'
+import type { TerminalBinding } from '@services/terminal/client'
 import { clientStateFor } from '@client/document'
 import { useClientState, useDocument } from '../../client/document'
 import { registerPanelPaste } from '../../client/host'
@@ -22,7 +26,7 @@ import { type PanelViewProps } from '../../client/host/views'
 import { dropFilesInto } from '../../client/layout/drag'
 import { isFileDrag } from '../../workspace/files'
 import { focusPanel, onPanelShortcut, openClickedLink, panelCommandActionId } from '@client/host'
-import { isCanvasDock, placementOf } from '@workspace/document/contract'
+import { placementOf } from '@workspace/document/contract'
 import type { TerminalOp, TerminalSnapshot } from '@panels/terminal/contract/types'
 import { shouldAdjustTerminalCoords } from './parts/coordAdjust'
 import { formatTerminalPaste } from './parts/drop'
@@ -30,6 +34,7 @@ import { snapRenderScale } from './parts/renderScale'
 import { holdFocus } from './parts/holdFocus'
 import { terminalOptions, terminalViewSettings, useTerminalOptions } from './parts/settings'
 import { useTerminalGrid } from './parts/grid'
+import { parkTerminal, takeTerminal, type LiveTerminal } from './parts/liveTerminal'
 import { createTerminalXterm, type TerminalXterm } from './parts/xterm'
 import { registerTerminalView } from './viewActions'
 import { AgentStatusLine } from './AgentStatusLine'
@@ -48,8 +53,6 @@ export default function TerminalView({
 }: PanelViewProps<TerminalSnapshot, TerminalOp>) {
   const runtime = useRuntime(workspaceId)
   const processProxy = runtime?.process ?? null
-  const processRef = useRef(processProxy)
-  processRef.current = processProxy
   const options = useTerminalOptions()
   const theme = useSyncExternalStore(subscribeTheme, getActiveTheme)
   const scrollback = useWorkspaceSetting(workspaceId, 'terminalScrollback')
@@ -57,6 +60,7 @@ export default function TerminalView({
   const containerRef = useRef<HTMLDivElement>(null)
   const renderBoxRef = useRef<HTMLDivElement>(null)
   const xtermRef = useRef<TerminalXterm | null>(null)
+  const liveRef = useRef<LiveTerminal | null>(null)
   const bindingRef = useRef<TerminalBinding | null>(null)
   /** Sizes the PTY to the panel (the grid, below). */
   const fitRef = useRef<() => void>(() => {})
@@ -69,32 +73,36 @@ export default function TerminalView({
 
   const canvasId = useDocument(workspaceId, (doc) => {
     const placement = placementOf(doc, panelId)
-    return placement && isCanvasDock(placement.dock) ? placement.dock.canvasId : null
+    return placement?.kind === 'node' ? placement.dock.canvasId : null
   })
   const zoom = useClientState(workspaceId, (state) => (canvasId ? state.viewports[canvasId]?.zoom ?? 1 : 1))
   const record = useDocument(workspaceId, (doc) => doc.panels[panelId])
 
-  // ---- The xterm: built once per view ---------------------------------------
+  // ---- The xterm: the panel's parked one, else a new one ----------------------
 
   useEffect(() => {
     const renderBox = renderBoxRef.current
     if (!renderBox) return
-    const isMac = isMacKeyboard()
-    const writeClipboard = clientUi().writeClipboard
-    const xterm = createTerminalXterm({
-      options: terminalOptions(terminalViewSettings()),
-      theme: getActiveTheme().terminal,
-      isMac,
-      links: {
-        links: async (row, text) => {
-          const id = snapshotRef.current?.ptyId
-          return id && processRef.current ? processRef.current.links({ id, row, text }) : []
+    const live = takeTerminal(workspaceId, panelId, (bound) => {
+      const writeClipboard = clientUi().writeClipboard
+      return createTerminalXterm({
+        options: terminalOptions(terminalViewSettings()),
+        theme: getActiveTheme().terminal,
+        isMac: isMacKeyboard(),
+        links: {
+          links: async (row, text) => {
+            const at = bound()
+            return at ? at.process.links({ id: at.ptyId, row, text }) : []
+          },
+          open: (target, external) => { void openClickedLink(workspaceId, target, { from: panelId, external }) },
         },
-        open: (target, external) => { void openClickedLink(workspaceId, target, { from: panelId, external }) },
-      },
-      ...(writeClipboard ? { clipboard: { writeText: (text: string) => writeClipboard(text) } } : {}),
+        ...(writeClipboard ? { clipboard: { writeText: (text: string) => writeClipboard(text) } } : {}),
+      })
     })
+    const { xterm } = live
+    xterm.setOptions({ theme: getActiveTheme().terminal })
     xterm.open(renderBox)
+    liveRef.current = live
     xtermRef.current = xterm
     const unregister = registerTerminalView(workspaceId, panelId, {
       fit: () => fitRef.current(),
@@ -113,8 +121,9 @@ export default function TerminalView({
       offTheme()
       unregister()
       unregisterPaste()
+      liveRef.current = null
       xtermRef.current = null
-      xterm.dispose()
+      parkTerminal(workspaceId, panelId, live)
     }
   }, [workspaceId, panelId])
 
@@ -124,21 +133,16 @@ export default function TerminalView({
 
   const ptyId = snapshot?.ptyId ?? null
   useEffect(() => {
-    const xterm = xtermRef.current
-    if (!ready || !xterm || !ptyId || !processProxy) return
-    const binding = bindTerminal({
-      terminal: xterm.terminal,
-      process: processProxy,
-      id: ptyId,
-      scrollback: xterm.terminal.options.scrollback,
-      ...grid.bindingOptions(xterm),
-    })
+    const live = liveRef.current
+    if (!ready || !live) return
+    const { onSize } = grid.bindingOptions(live.xterm)
+    const binding = live.bind(ptyId && processProxy ? { ptyId, process: processProxy, scrollback } : null, onSize)
+    if (!binding) return
     bindingRef.current = binding
     // A new PTY, or this view laid out again: it takes the panel's grid.
     fitRef.current()
     return () => {
       if (bindingRef.current === binding) bindingRef.current = null
-      binding.dispose()
     }
     // `grid` is stable for the view's life.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -344,15 +348,9 @@ export default function TerminalView({
             placeholder="Search terminal..."
             containerClassName="flex-1 min-w-0"
           />
-          <Tooltip label="Previous match" keys={PREVIOUS_MATCH_KEY}>
-            <button type="button" aria-label="Previous match" onClick={() => find(query, 'previous')} className="text-secondary hover:text-primary text-xs px-1">↑</button>
-          </Tooltip>
-          <Tooltip label="Next match" keys={NEXT_MATCH_KEY}>
-            <button type="button" aria-label="Next match" onClick={() => find(query, 'next')} className="text-secondary hover:text-primary text-xs px-1">↓</button>
-          </Tooltip>
-          <Tooltip label="Close" keys={ESCAPE_KEY}>
-            <button type="button" aria-label="Close search" onClick={closeSearch} className="text-secondary hover:text-primary text-xs px-1">✕</button>
-          </Tooltip>
+          <IconButton label="Previous match" keys={PREVIOUS_MATCH_KEY} size={24} onClick={() => find(query, 'previous')}><ArrowUp size={13} /></IconButton>
+          <IconButton label="Next match" keys={NEXT_MATCH_KEY} size={24} onClick={() => find(query, 'next')}><ArrowDown size={13} /></IconButton>
+          <IconButton label="Close search" tooltip="Close" keys={ESCAPE_KEY} size={24} onClick={closeSearch}><X size={13} /></IconButton>
         </div>
       )}
       <div ref={fitAreaRef} className="flex min-h-0 flex-1 flex-col">

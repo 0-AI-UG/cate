@@ -17,8 +17,8 @@ export function CanvasPage(): JSX.Element {
         <Toggle checked={snapToGrid} onChange={(v) => setClientSetting('snapToGrid', v)} />
       </SettingRow>
       <SettingRow
-        label="Recommend where new panels go"
-        description="When you create a panel by key or from the toolbar, show numbered spots to pick from. Off places panels automatically."
+        label="Recommend where new things go"
+        description="When you create a panel, a note or an area by key or from the toolbar, show numbered spots to pick from. Off places them automatically."
       >
         <Toggle checked={placementPicker} onChange={(v) => setClientSetting('placementPicker', v)} />
       </SettingRow>
@@ -43,8 +43,8 @@ export function WorkspaceCanvasPage({ workspaceId }: SettingsPageProps): JSX.Ele
   return (
     <div className="flex flex-col gap-1">
       <SettingRow
-        label="Panel relations"
-        description="Connect panels and include their context in agent prompts. Existing relations are kept while off."
+        label="Context connections"
+        description="Connect panels, notes, skills and areas so their context flows into agent prompts. Existing connections are kept while off."
       >
         <Toggle
           checked={relationsEnabled}

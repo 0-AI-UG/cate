@@ -1,11 +1,11 @@
 // `createPanel(type, options)` on the runtime: builds the record through the
 // type's definition and places it with one `addPanel` op, where
-// `placeTargetFor` (framework contract) says.
+// `placeNewPanel` (framework contract) says.
 
 import { randomUUID } from 'node:crypto'
 import type { PanelId } from '@workspace/document/contract'
 import type { DocumentService } from '@workspace/document/runtime'
-import { buildPanel, createPanelKit, placeTargetFor, type AnyPanelDefinition, type PanelCreateOptions, type PanelKit } from '../contract'
+import { buildPanel, createPanelKit, placeNewPanel, settleNewPanel, type AnyPanelDefinition, type PanelCreateOptions, type PanelKit } from '../contract'
 import type { PanelRegistry } from './registry'
 
 export interface PanelFactoryDeps {
@@ -34,9 +34,9 @@ export function createPanelFactory(deps: PanelFactoryDeps): PanelFactory {
     newId,
     definitionOf,
     add(record, placement = {}) {
-      const at = placeTargetFor(deps.document.get(), definitionOf(record.type), placement, newId)
+      const { at, room } = placeNewPanel(deps.document.get(), definitionOf(record.type), placement, newId)
       try {
-        deps.document.apply({ kind: 'addPanel', record, at })
+        deps.document.apply(room.length > 0 ? { kind: 'batch', changes: [...room, { kind: 'addPanel', record, at }] } : { kind: 'addPanel', record, at })
         return record.id
       } catch {
         return null
@@ -48,7 +48,7 @@ export function createPanelFactory(deps: PanelFactoryDeps): PanelFactory {
     kit,
     createPanel(type, options = {}) {
       const definition = deps.registry.get(type)?.definition
-      return definition ? buildPanel(definition, options, kit) : null
+      return definition ? buildPanel(definition, settleNewPanel(deps.document.get(), definition, options, newId), kit) : null
     },
   }
 }

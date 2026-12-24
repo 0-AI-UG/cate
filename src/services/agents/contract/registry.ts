@@ -1,4 +1,4 @@
-// The agent registry (architecture 2, 10.3): everything Cate knows about an
+// The agent registry: everything Cate knows about an
 // agent CLI is declared here or in a table keyed by AgentId. Every such table
 // is a total Record<AgentId, ...> (null where an agent has no entry), so a new
 // agent is a compile error until every table has it. Do not loosen them to
@@ -9,42 +9,15 @@
 //     lives and how a started agent is launched. Its hook spec is
 //     AGENT_HOOK_SPECS (hooks.ts).
 //   - matchProcess: identity verification of a hook post's pid.
-//   - skills: where the agent reads project skills.
+//   - configFolder: its own folder in a project.
 //
 // The one table that cannot live here is the logo map (ui, it imports assets).
-
-import type { SkillTargetId } from '@workspace/skills/contract'
-import { AGENT_HOOK_SPECS } from './hooks'
 
 export type AgentId =
   | 'claude-code'
   | 'codex'
   | 'opencode'
   | 'pi'
-
-/** Where one agent reads project skills from, and how they are written.
- *  Cate follows the open Agent Skills standard (a `SKILL.md` folder), so an
- *  agent's whole skills integration is its base dir plus a layout flag. */
-export interface AgentSkillTarget {
-  /** Stable id, persisted in each workspace's `.cate/skills.json`. Renaming
-   *  one orphans every recorded install, so these never change. */
-  targetId: SkillTargetId
-  /** Workspace-relative segments of the skills root (e.g. ['.claude','skills']).
-   *  The first segment doubles as the agent's tool dir: its presence in a repo
-   *  is the "this agent is used here" signal. */
-  baseSegments: readonly string[]
-  /** Additional roots that consume the same installed bundle. */
-  mirrorBaseSegments?: readonly (readonly string[])[]
-  /** `folder` = `<base>/<name>/SKILL.md` (+ bundled files); `flat` = `<base>/<name>.md`. */
-  layout: 'folder' | 'flat'
-  bundledResources: boolean
-  /** The standard requires frontmatter `name` to equal the dir name. */
-  nameMatchesDir: boolean
-  /** Label in the skills UI, when it differs from the agent's displayName. */
-  label?: string
-  /** Path not yet fully verified against the tool's current docs. */
-  beta?: boolean
-}
 
 export type AgentInterruptKey = 'escape' | 'ctrl-c'
 
@@ -61,6 +34,11 @@ export interface AgentDef {
     /** Argv (after `command`) that re-attaches to `sessionId` on a terminal
      *  restore, or null when this CLI cannot resume by id. */
     args: ((sessionId: string) => string[] | null) | null
+    /** Argv that continues `sessionId` in the current directory when it ran
+     *  in another checkout, once its store relocated it where that has to
+     *  (`AgentSessionStore.relocate`). Every agent has it, verified by the
+     *  live moved-session scenario. */
+    movedArgs: (sessionId: string) => string[]
     /** Whether a session is resumable when its session-start hook arrives.
      *  False when the CLI announces an id before persisting anything, so the
      *  session is only stamped from its first turn event. */
@@ -85,22 +63,10 @@ export interface AgentDef {
    *  `additionalContext`, or an in-process plugin that fetches it from the
    *  hook endpoint's /prompt-context. */
   promptContextHook: 'additional-context' | 'endpoint'
-  /** Project-skills integration, or null when Cate installs none. */
-  skills: AgentSkillTarget | null
+  /** The agent's own folder in a project: its presence says the agent is used
+   *  there. */
+  configFolder: string
 }
-
-const folderSkills = (
-  targetId: SkillTargetId,
-  baseSegments: readonly string[],
-  extra: Partial<AgentSkillTarget> = {},
-): AgentSkillTarget => ({
-  targetId,
-  baseSegments,
-  layout: 'folder',
-  bundledResources: true,
-  nameMatchesDir: false,
-  ...extra,
-})
 
 /** Declaration order is the canonical registry order (driver agent pick). */
 export const AGENT_DEFS: Record<AgentId, AgentDef> = {
@@ -109,50 +75,62 @@ export const AGENT_DEFS: Record<AgentId, AgentDef> = {
     displayName: 'Claude Code',
     command: 'claude',
     // Claude announces an id before its transcript exists.
-    resume: { args: (sid) => ['--resume', sid], fromSessionStart: false },
+    resume: {
+      args: (sid) => ['--resume', sid],
+      // A plain resume may go back to the checkout the session ran in.
+      movedArgs: (sid) => ['--resume', sid, '--fork-session'],
+      fromSessionStart: false,
+    },
     sessionStore: '.claude/projects',
     startArgs: [],
     interruptKeys: ['escape'],
     matchProcess: (n) => n === 'claude' || n === 'claude-code',
     promptContextHook: 'additional-context',
-    // claude is the standard's origin: it requires frontmatter name === dir name.
-    skills: folderSkills('claude-code', ['.claude', 'skills'], { nameMatchesDir: true }),
+    configFolder: '.claude',
   },
   codex: {
     id: 'codex',
     displayName: 'Codex',
     command: 'codex',
-    resume: { args: (sid) => ['resume', sid], fromSessionStart: true, opensAtPrompt: true },
+    resume: {
+      args: (sid) => ['resume', sid],
+      // Without a directory it asks which of the two to use.
+      movedArgs: (sid) => ['resume', sid, '-C', '.'],
+      fromSessionStart: true,
+      opensAtPrompt: true,
+    },
     sessionStore: '.codex/sessions',
     startArgs: [],
     interruptKeys: ['ctrl-c'],
     matchProcess: (n) => n === 'codex',
     promptContextHook: 'additional-context',
-    skills: folderSkills('codex', ['.codex', 'skills']),
+    configFolder: '.codex',
   },
   opencode: {
     id: 'opencode',
     displayName: 'OpenCode',
     command: 'opencode',
-    resume: { args: (sid) => ['--session', sid], fromSessionStart: true },
+    // A session works in the directory its record names, whatever it is
+    // opened with: its store relocates it first.
+    resume: { args: (sid) => ['--session', sid], movedArgs: (sid) => ['--session', sid], fromSessionStart: true },
     sessionStore: '.local/share/opencode/opencode.db',
     startArgs: [],
     interruptKeys: ['escape', 'escape'],
     matchProcess: (n) => n === 'opencode',
     promptContextHook: 'endpoint',
-    skills: folderSkills('opencode', ['.opencode', 'skills']),
+    configFolder: '.opencode',
   },
   pi: {
     id: 'pi',
     displayName: 'Pi',
     command: 'pi',
-    resume: { args: (sid) => ['--session', sid], fromSessionStart: false },
+    resume: { args: (sid) => ['--session', sid], movedArgs: (sid) => ['--fork', sid], fromSessionStart: false },
     sessionStore: '.pi/agent/sessions',
     startArgs: [],
     interruptKeys: ['escape'],
     matchProcess: (n) => n === 'pi',
     promptContextHook: 'endpoint',
-    skills: folderSkills('pi', ['.pi', 'skills']),
+    configFolder: '.pi',
   },
 }
 
@@ -171,13 +149,10 @@ export function agentDisplayName(id: AgentId): string {
   return agentDef(id)?.displayName ?? id
 }
 
-/** The repo-local config folder whose presence gates 'auto' injection for one
- *  agent (`.claude`, `.codex`, ...). Project-file hooks derive it from their
- *  first file; an external plugin uses the agent's skills dir. */
-export function agentHookFolder(agentId: AgentId): string | null {
-  const rel = AGENT_HOOK_SPECS[agentId].projectFiles?.[0]?.relPath
-  if (rel) return rel.split('/')[0]
-  return AGENT_DEFS[agentId].skills?.baseSegments[0] ?? null
+/** The project folder whose presence gates 'auto' injection for one agent
+ *  (`.claude`, `.codex`, ...). */
+export function agentHookFolder(agentId: AgentId): string {
+  return AGENT_DEFS[agentId].configFolder
 }
 
 /** Recognize the bare agent command at the start of a shell line. Paths are
@@ -205,13 +180,15 @@ export function matchAgentDef(procName: string): AgentDef | null {
 const SAFE_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
 
 /** The full shell command that resumes `sessionId`, or null when the agent
- *  cannot resume by id (or the id is not a bare token). */
+ *  cannot resume by id (or the id is not a bare token). `moved`: the session
+ *  ran in another checkout and continues in the shell's directory. */
 export function resumeCommandForAgent(
   agentId: string,
   sessionId: string,
+  moved = false,
 ): string | null {
   const def = agentDef(agentId)
-  const args = def?.resume.args
+  const args = moved ? def?.resume.movedArgs : def?.resume.args
   if (!def || !args || !SAFE_SESSION_ID.test(sessionId)) return null
   const argv = args(sessionId)
   return argv ? [def.command, ...argv].join(' ') : null

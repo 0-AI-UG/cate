@@ -1,2 +1,2 @@
-export { SkillsDialog, type SkillsDialogProps } from './SkillsDialog'
-export { SkillsSettings } from './SkillsSettings'
+export { SkillsMenu, type SkillsMenuProps } from './SkillsMenu'
+export { useWorkspaceSkills } from './useWorkspaceSkills'

@@ -13,12 +13,13 @@ import { dockPanels, stackOfPanel, type NodeId, type PanelId } from '@workspace/
 import type { ActionId } from '@kernel/interaction/contract'
 import { PanelRelationHandle, useCanConnectFrom } from '../../../workspace/relations'
 import { showPanelMenu } from '../../host'
-import { canvasDrag, canvasHost, panelMinimumSize } from './ports'
+import { canvasDrag, canvasHost } from './ports'
 import { type ViewNode } from './store'
-import { isGroupDragMember, isSelected as isNodeSelected } from './selection'
+import { isGroupMember, isSelected as isNodeSelected } from './selection'
+import { startMove } from './move'
 import { canMoveNode } from './rules'
 import { useNodeFocus } from './focus'
-import { layeredEmphasisOf, nodeEmphasis } from './emphasis'
+import { layeredEmphasisOf, strongestEmphasis } from './emphasis'
 import { useCanvasTopOverlayTarget, useCanvasView, useCanvasViewStore } from './context'
 import { useIsDragging, useIsDragSource } from './dragState'
 import { isFileDrag } from '../../../workspace/files'
@@ -26,13 +27,16 @@ import { useCanvasNodeStyle } from './useCanvasNodeStyle'
 import { useNodeResize } from './useNodeResize'
 import { NodeResizeOverlay } from './NodeResizeOverlay'
 import { canvasSlots } from './slots'
-import { useCanvasUi } from './uiState'
+import { handToolPanShouldWin, useCanvasUi } from './uiState'
 import { usePanelWorktrees, useWorktreeColor } from '../../../workspace/repository'
 import type { ResizeEdge } from './parts/resizeEdge'
 import { dockLeaf } from '@client/host'
+import { layoutMinimum, MIN_PANE_SIZE } from '../dock'
 
 const GRAB_STRIP_HEIGHT = 22
 const TAB_ICON_SIZE = 12
+/** Both sides of the node's border, at its widest (`--hairline`). */
+const FRAME_SIZE = 2
 
 const NODE_STYLES_MARKER = '/* cate-canvas-node */'
 const NODE_STYLES = `${NODE_STYLES_MARKER}
@@ -58,11 +62,6 @@ function ensureStyles(): void {
   style.textContent = NODE_STYLES
   document.head.appendChild(style)
   stylesInjected = true
-}
-
-// Under the hand tool a left press pans, so node handlers let it bubble.
-function handToolPanShouldWin(e: React.MouseEvent): boolean {
-  return e.button === 0 && useCanvasUi.getState().activeTool === 'hand'
 }
 
 function GrabButton({ label, action, onClick, color, children }: {
@@ -181,23 +180,17 @@ function CanvasNode({ workspaceId, canvasId, nodeId, isFocused }: CanvasNodeProp
     const state = store.getState()
     const current = state.nodes[nodeId]
     const panelId = current ? dockLeaf(current.dock, clientStateFor(workspaceId)?.getSnapshot().activeTabs) : null
-    if (!current || !canMoveNode(current) || !panelId) return
-    // A member of a multi-selection carries the group, so the drag layer
-    // moves all of it by the anchor's delta.
-    const grouped = isGroupDragMember(state.selection, nodeId)
-    const members = grouped
-      ? state.selection
-        .filter((id) => id !== nodeId)
-        .map((id) => state.nodes[id])
-        .filter((n): n is ViewNode => canMoveNode(n))
-        .map((n) => ({ nodeId: n.id, startOrigin: { x: n.origin.x, y: n.origin.y } }))
-      : undefined
+    if (e.button !== 0 || !current || !canMoveNode(current) || !panelId) return
+    // A member of a multi-selection moves all of it, on this canvas.
+    if (isGroupMember(state, nodeId)) {
+      startMove(e, store, { nodes: state.selection, items: state.selectedItems }, current.origin)
+      return
+    }
     canvasDrag().beginNodeDrag(e.nativeEvent, {
       workspaceId,
       canvasId,
       nodeId,
       panelId,
-      ...(grouped ? { startOrigin: { x: current.origin.x, y: current.origin.y }, members } : {}),
     })
   }, [store, nodeId, workspaceId, canvasId])
 
@@ -207,7 +200,7 @@ function CanvasNode({ workspaceId, canvasId, nodeId, isFocused }: CanvasNodeProp
     if (handToolPanShouldWin(e)) return
     const current = store.getState().nodes[nodeId]
     if (!current) return
-    if (isGroupDragMember(store.getState().selection, nodeId)) {
+    if (isGroupMember(store.getState(), nodeId)) {
       startNodeDrag(e)
       return
     }
@@ -225,8 +218,11 @@ function CanvasNode({ workspaceId, canvasId, nodeId, isFocused }: CanvasNodeProp
   const minSizeOf = useCallback((id: NodeId) => {
     const target = store.getState().nodes[id]
     const doc = documentStoreFor(workspaceId)?.getSnapshot()
-    const panelId = target ? dockLeaf(target.dock, clientStateFor(workspaceId)?.getSnapshot().activeTabs) : null
-    return panelMinimumSize(panelId ? doc?.panels[panelId]?.type : undefined)
+    if (!target) return MIN_PANE_SIZE
+    const minimum = layoutMinimum(target.dock, (panelId) => doc?.panels[panelId]?.type)
+    // A lone stack shrinks into the frame; split panes hold their minimums inside it.
+    if (target.dock.kind === 'stack') return minimum
+    return { width: minimum.width + FRAME_SIZE, height: minimum.height + FRAME_SIZE + GRAB_STRIP_HEIGHT }
   }, [store, workspaceId])
   const { handleResizeStart } = useNodeResize(nodeId, store, minSizeOf)
   const handleResizeStartGuarded = useCallback((e: React.MouseEvent, edge: ResizeEdge) => {
@@ -302,7 +298,7 @@ function CanvasNode({ workspaceId, canvasId, nodeId, isFocused }: CanvasNodeProp
   }, [store, nodeId, activePanelId, workspaceId, handleToggleLock])
 
   const layered = useCanvasView((s) => layeredEmphasisOf(s.emphasis, nodeId))
-  const emphasis = nodeEmphasis({
+  const emphasis = strongestEmphasis({
     ...(layered ? { [layered]: true } : {}),
     worktree: worktreeHighlight && !!worktreeTint,
     focused: isFocused,
@@ -313,7 +309,6 @@ function CanvasNode({ workspaceId, canvasId, nodeId, isFocused }: CanvasNodeProp
     emphasis,
     isWholeNodeDragSource,
     worktreeColor: worktreeTint,
-    worktreeDim,
   })
 
   if (!node) return null
@@ -450,7 +445,7 @@ function CanvasNode({ workspaceId, canvasId, nodeId, isFocused }: CanvasNodeProp
               if (isFocused) return
               // A press on a group member starts a group drag in the bubble
               // phase; focusing here first would collapse the selection.
-              if (isGroupDragMember(store.getState().selection, nodeId)) return
+              if (isGroupMember(store.getState(), nodeId)) return
               focusThisNode()
             }}
           >
@@ -465,6 +460,9 @@ function CanvasNode({ workspaceId, canvasId, nodeId, isFocused }: CanvasNodeProp
             />
           </div>
         </div>
+        {/* The lens is on another worktree: this node recedes, still opaque,
+            so no wallpaper shows through its content. */}
+        {worktreeDim && <div aria-hidden data-worktree-dim style={{ position: 'absolute', inset: 0, zIndex: 2, backgroundColor: 'var(--canvas-bg)', opacity: 0.5, pointerEvents: 'none' }} />}
       </div>
 
       {/* The relation port sits outside the node, so it is a sibling of the

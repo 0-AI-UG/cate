@@ -153,7 +153,7 @@ function FileDiffBody({ workspaceId, cwd, path, oldPath, binary, specKey, revisi
     return () => { live = false }
   }, [cache, cwd, path, binary, ready, specKey, revision, fullFile, allowLarge, attempt])
   return <div ref={root} className="overflow-x-auto font-mono text-[11px] leading-[1.45]">
-    {binary ? <ImageDiff workspaceId={workspaceId} cwd={cwd} path={path} oldPath={oldPath} specKey={specKey} revision={revision} ready={ready} /> : error ? <p role="alert" className="p-3 text-error">{error} <button className="underline" onClick={() => setAttempt((value) => value + 1)}>Retry</button></p>
+    {binary ? <ImageDiff workspaceId={workspaceId} cwd={cwd} path={path} oldPath={oldPath} specKey={specKey} revision={revision} ready={ready} /> : error ? <p role="alert" className="p-3 text-error">{error} <Button variant="link" onClick={() => setAttempt((value) => value + 1)}>Retry</Button></p>
       : !diff ? <LoadingState label="Loading file diff" className="p-4" />
       : diff.binary ? <p className="p-4 font-sans text-muted">Binary file changed.</p>
       : diff.tooLarge ? <Button className="m-4" onClick={() => setAllowLarge(true)}>Load large diff</Button>

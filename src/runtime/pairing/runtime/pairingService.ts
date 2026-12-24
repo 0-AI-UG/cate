@@ -170,7 +170,7 @@ export class PairingService {
   }
 
   /**
-   * Reads a network connection's opening and acts on it (architecture 7.6):
+   * Reads a network connection's opening and acts on it:
    * `connect` is admitted for a known key and refused for any other; `pair`
    * is checked against the live secret it names whether the key is known or
    * not (a device that lost the runtime's pin pairs again), answered, and

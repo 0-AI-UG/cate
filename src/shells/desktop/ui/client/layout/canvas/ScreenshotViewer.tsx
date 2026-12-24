@@ -5,9 +5,9 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronLeft, ChevronRight, Download, Image as ImageIcon, Minus, Pencil, Plus, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Download, Image as ImageIcon, Pencil, X } from 'lucide-react'
 import { storedShortcut } from '@kernel/interaction/contract'
-import { BACKDROP, CARD_SURFACE, DialogFooter, ESCAPE_KEY, LoadingState, Tooltip, isTextEntry, useEscapeLayer } from '../../../kernel/interaction'
+import { BACKDROP, CARD_SURFACE, DialogFooter, ESCAPE_KEY, LoadingState, Tooltip, isTextEntry, useEscapeLayer, IconButton, ZoomControl, iconButtonClassName } from '../../../kernel/interaction'
 import { saveAnnotatedScreenshot, type RecentScreenshot, type ScreenshotPort } from './screenshots'
 import { ScreenshotDrawing } from './ScreenshotDrawing'
 
@@ -18,11 +18,6 @@ const NEXT_KEY = storedShortcut('→')
 /** Space around the image the fit leaves: the card's inset from the window,
  *  its title row and footer, and the well's padding. */
 export const VIEWER_CHROME = { width: 2 * 32 + 2 * 6 + 2 * 24, height: 2 * 32 + 48 + 30 + 6 + 2 * 24 }
-
-/** A quiet icon button in the title row and on the well. */
-const ICON_BUTTON = 'flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-hover-strong hover:text-primary disabled:pointer-events-none disabled:opacity-30'
-/** The zoom controls in the footer. */
-const FOOTER_BUTTON = 'flex h-5 min-w-5 items-center justify-center rounded px-1 text-muted transition-colors hover:bg-hover hover:text-primary disabled:opacity-30'
 
 export function ScreenshotViewer({ port, workspaceId, screenshots, initialIndex, onClose, onSaved }: {
   port: ScreenshotPort
@@ -143,10 +138,8 @@ export function ScreenshotViewer({ port, workspaceId, screenshots, initialIndex,
           <div ref={setDrawingToolbarHost} className="flex justify-center" />
           <div className="flex items-center justify-end gap-0.5">
             {image?.id === screenshot.id && <Tooltip label="Download screenshot"><a href={image.url} download={name}
-              aria-label="Download screenshot" className={ICON_BUTTON}><Download size={15} /></a></Tooltip>}
-            <Tooltip label="Close" keys={ESCAPE_KEY}>
-              <button type="button" aria-label="Close screenshot preview" className={ICON_BUTTON} onClick={onClose}><X size={15} /></button>
-            </Tooltip>
+              aria-label="Download screenshot" className={`h-7 w-7 ${iconButtonClassName({ tone: 'muted' })}`}><Download size={15} /></a></Tooltip>}
+            <IconButton label="Close screenshot preview" tooltip="Close" keys={ESCAPE_KEY} tone="muted" onClick={onClose}><X size={15} /></IconButton>
           </div>
         </div>
         {/* The well: the image centred, the arrows at its sides. */}
@@ -169,14 +162,24 @@ export function ScreenshotViewer({ port, workspaceId, screenshots, initialIndex,
             </div>
           </div>
           {several && <>
-            <Tooltip label="Previous screenshot" keys={PREVIOUS_KEY}>
-              <button type="button" aria-label="Previous screenshot" onClick={() => step(-1)}
-                className={`absolute left-2 top-1/2 -translate-y-1/2 bg-surface-1 bar-outline ${ICON_BUTTON}`}><ChevronLeft size={16} /></button>
-            </Tooltip>
-            <Tooltip label="Next screenshot" keys={NEXT_KEY}>
-              <button type="button" aria-label="Next screenshot" onClick={() => step(1)}
-                className={`absolute right-2 top-1/2 -translate-y-1/2 bg-surface-1 bar-outline ${ICON_BUTTON}`}><ChevronRight size={16} /></button>
-            </Tooltip>
+            <IconButton
+              label="Previous screenshot"
+              keys={PREVIOUS_KEY}
+              tone="muted"
+              onClick={() => step(-1)}
+              className="absolute left-2 top-1/2 -translate-y-1/2 bg-surface-1 bar-outline"
+            >
+              <ChevronLeft size={16} />
+            </IconButton>
+            <IconButton
+              label="Next screenshot"
+              keys={NEXT_KEY}
+              tone="muted"
+              onClick={() => step(1)}
+              className="absolute right-2 top-1/2 -translate-y-1/2 bg-surface-1 bar-outline"
+            >
+              <ChevronRight size={16} />
+            </IconButton>
           </>}
         </div>
         <DialogFooter
@@ -185,16 +188,8 @@ export function ScreenshotViewer({ port, workspaceId, screenshots, initialIndex,
             { keys: ['Esc'], label: 'Close' },
           ]}
           footer={
-            <span className="inline-flex items-center gap-0.5">
-              <button type="button" aria-label="Zoom out" className={FOOTER_BUTTON} disabled={scale <= 0.05}
-                onClick={() => setZoom(Math.max(0.05, scale / 1.2))}><Minus size={12} /></button>
-              <Tooltip label="Fit to window">
-                <button type="button" aria-label="Fit screenshot" onClick={() => setZoom(null)}
-                  className={`${FOOTER_BUTTON} min-w-10 tabular-nums`}>{Math.round(scale * 100)}%</button>
-              </Tooltip>
-              <button type="button" aria-label="Zoom in" className={FOOTER_BUTTON} disabled={scale >= 4}
-                onClick={() => setZoom(Math.min(4, scale * 1.2))}><Plus size={12} /></button>
-            </span>
+            <ZoomControl percent={scale * 100} min={5} max={400} size={20} resetLabel="Fit to window" onReset={() => setZoom(null)}
+              onZoomOut={() => setZoom(Math.max(0.05, scale / 1.2))} onZoomIn={() => setZoom(Math.min(4, scale * 1.2))} />
           }
         />
       </div>

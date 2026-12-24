@@ -2,7 +2,7 @@
 // trees (windows and canvas node mini docks) and the slots other modules
 // decorate tabs through.
 
-export { DockView, dockKey, sameDockTree, type DockViewProps } from './DockView'
+export { DockView, dockKey, type DockViewProps } from './DockView'
 export { EmptyDockChooser } from './EmptyDockChooser'
 export { SurfaceChoiceList } from './SurfaceChoiceList'
 export { DockTabStack, type DockTabStackProps } from './DockTabStack'

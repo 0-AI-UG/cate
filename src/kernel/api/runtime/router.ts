@@ -1,4 +1,4 @@
-// The `cate` API router (architecture 14). Runs in the runtime next to the
+// The `cate` API router. Runs in the runtime next to the
 // document. Every caller (the CLI, a browser code cell, a
 // client through the `api` capability) comes through `call`: the method is
 // looked up in the specs, gated for CLI callers, its arguments

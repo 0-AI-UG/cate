@@ -1,10 +1,10 @@
 // One workspace in the sidebar: its row (name, connection state, panel count,
 // menu) and, expanded, its panel tree from the document: canvases with their
-// panels, top-level panels, the panels of its other windows, and its skills.
+// panels, top-level panels and the panels of its other windows.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight as CaretRight, Folder, Globe, Server } from 'lucide-react'
-import { MoreButton, showContextMenu, Tooltip, useSweep } from '../../kernel/interaction'
+import { MoreButton, showContextMenu, Tooltip, useSweep, InlineEditInput } from '../../kernel/interaction'
 import { declaredActions } from '@kernel/interaction'
 import type { ContextMenuItem, MenuAnchor } from '@kernel/interaction/contract'
 import { useConnectionState, useWorkspaceRoot } from '../../client/connections'
@@ -12,7 +12,7 @@ import { useDocument } from '../../client/document'
 import { actionSupported, canRunAction, closePanels, panelRowLabel, runAction } from '@client/host'
 import { machineOf, type WorkspaceEntry } from '@client/workspaces'
 import type { PanelRecord } from '@workspace/document/contract'
-import { InlineEditInput, canvasKey, toggleCollapsed, useTreeCollapseStore } from '../../workspace/files'
+import { canvasKey, toggleCollapsed, useTreeCollapseStore } from '../../workspace/files'
 import { PanelIcon, PanelTitle, panelTitleLabel, showPanelMenu, usePanelTitles, type PanelDecoration } from '../../client/host'
 import { clientApp } from '../app'
 import { revealPanel, selectWorkspace } from '../navigation'

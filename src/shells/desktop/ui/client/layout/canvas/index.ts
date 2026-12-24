@@ -6,7 +6,7 @@ export { CanvasView, type CanvasViewProps } from './CanvasView'
 export { CanvasPanelList } from './CanvasPanelList'
 export { CanvasViewProvider, useCanvasView, useCanvasViewStore } from './context'
 export { installCanvasSlots, canvasSlots, type CanvasSlots, type NodeDockProps } from './slots'
-export { registerCanvasToolbarItem, registerSpawnFlyout, type CanvasToolbarItem, type CanvasToolbarItemProps, type SpawnFlyout, type SpawnFlyoutProps } from './toolbarItems'
+export { registerCanvasToolbarItem, registerNewItemView, registerSpawnFlyout, type CanvasToolbarItem, type CanvasToolbarItemProps, type NewItemView, type NewItemViewProps, type SpawnFlyout, type SpawnFlyoutProps } from './toolbarItems'
 export { useCanvasToolbarAction, requestCanvasToolbarAction, type CanvasToolbarAction } from './toolbarAction'
 export { CanvasToolbarButton } from './CanvasToolbarButton'
 export { useCanvasUi, type CanvasTool } from './uiState'
@@ -25,19 +25,20 @@ export {
   type NodeAnimation,
   type SnapGuideLine,
   type Marquee,
-  type PendingPanelTarget,
-  type PanelTargetRequest,
-  type PanelTargetAvailability,
-  type CanvasPanelTargetChoice,
+  type PendingPlacement,
+  type PlacementRequest,
+  type PlacementAvailability,
+  type PlacementChoice,
+  type PlacementSubject,
+  type PlacementOrigin,
 } from './store'
 export { canvasViewFor, setCanvasAnimations, resetCanvasViews } from './registry'
-export { focusedNodeId, isGroupDragMember, isSelected, withLead } from './selection'
+export { focusedNodeId, isSelected, selectionSize, soleSelectedItem, withLead } from './selection'
 export { ZOOM_MIN, ZOOM_MAX, ZOOM_DEFAULT, ZOOM_STEP, PAN_STEP, NODE_CORNER_RADIUS, clampZoom } from './constants'
 export {
   canvasHost,
   panelDefinition,
   panelDefaultSize,
-  panelMinimumSize,
   installCanvasDrag,
   canvasDrag,
   type CanvasHost,
@@ -60,10 +61,13 @@ export { installScreenshotPort, screenshotPort, type ScreenshotPort, type Recent
 export {
   primaryCanvasId,
   activeCanvasId,
-  placePanelOnCanvas,
 } from './access'
-export { createPanelOnCanvas, placeOnCanvas, inheritedCheckout, type CanvasCreateOptions, type CanvasPlaceOptions } from './actions'
-export { canvasAtPoint, canvasContainerFor, type CanvasAtPoint } from './parts/dom'
+export { addCanvasArea, addCanvasNote } from './items/create'
+export { editItem } from './items/gesture'
+export { beginSkillDrag } from './items/skillDrag'
+export { beginNewPanelDrag } from './newPanelDrag'
+export { createPanelOnCanvas, openFileOnCanvas, placeOnCanvas, inheritedCheckout, type CanvasCreateOptions, type CanvasPlaceOptions } from './actions'
+export { canvasContainerFor } from './parts/dom'
 export { isMouseWheel, type WheelLike } from './parts/wheelIntent'
 export { createCanvasE2E, type CanvasE2E } from './e2e'
 export { installCanvasRelationHost } from './relations'

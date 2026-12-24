@@ -2,7 +2,7 @@
 // connects or reconnects, a warning triangle while something needs the
 // person. Whatever the trouble, it is explained and resolved in that
 // workspace (its ConnectionBlocker), never in the sidebar or a dialog over
-// the app (7.10).
+// the app.
 
 import { AlertTriangle } from 'lucide-react'
 import { useConnectionState } from '../../client/connections'

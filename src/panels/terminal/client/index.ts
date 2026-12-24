@@ -1,1 +1,1 @@
-export { terminalCloseGuard } from './closeGuard'
+export { terminalWork } from './close'

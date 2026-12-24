@@ -1,5 +1,5 @@
 // devices.json: every device that has opened this workspace, with how it
-// was admitted (architecture 7.6).
+// was admitted.
 
 import { createJsonStateFile, type JsonStateFile } from '@kernel/state/node'
 import { isDeviceKey, type DeviceAdmission } from '../contract'

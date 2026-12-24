@@ -1,4 +1,4 @@
-// Loopback routing for the workspace web views (architecture 12.3). In the
+// Loopback routing for the workspace web views. In the
 // browser panel `localhost` is the runtime's machine, but WebKit connects to
 // loopback hosts directly and never through a proxy. So before a
 // page loads a loopback URL, this phone's loopback listens at the same port

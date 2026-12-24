@@ -1,4 +1,4 @@
-// Starting the client core on a phone (architecture 15): the device, the
+// Starting the client core on a phone: the device, the
 // client identity, the connections and the workspace list, over the native
 // bridge. No UI here; the app renders the core's state natively.
 

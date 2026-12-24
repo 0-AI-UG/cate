@@ -1,5 +1,5 @@
 // What the OS may open for Cate: web and mail links only, and never a
-// loopback page (D10): that one belongs to the runtime's machine, which may
+// loopback page: that one belongs to the runtime's machine, which may
 // not be this one, so it opens in a browser panel through the runtime.
 
 import { isLoopbackUrl } from '@runtime/tunnel/contract'

@@ -1,6 +1,6 @@
 // The actions on one workspace: its sidebar menu and actions list offer them
 // (context menu `workspace`, the context naming the row's workspace), the
-// palette runs them on the window's. Sharing and skills are builtin actions
+// palette runs them on the window's. Sharing is a builtin action
 // the same menus offer.
 
 import { clientUi } from '@kernel/interaction'

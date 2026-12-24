@@ -1,4 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { MessageChannel } from 'node:worker_threads'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createLifecycleBus } from '@kernel/lifecycle/contract'
+import { framePortOver, type ByteDuplex } from '@kernel/rpc/contract'
+import { RpcServer } from '@kernel/rpc/runtime'
+import { runtimeCapability } from '@runtime/daemon/contract'
+import type { NetworkTarget } from '@runtime/transports/contract'
 import { createMemoryDeviceStore } from '@kernel/state/contract'
 import { setRuntimeResolver, tryRuntimeFor } from '@kernel/rpc/client'
 import { KNOWN_RUNTIMES_DOCUMENT } from '@runtime/pairing/client'
@@ -16,10 +22,10 @@ afterEach(() => {
   for (const fn of cleanup.splice(0)) fn()
 })
 
-async function setup(store = createMemoryDeviceStore()) {
+async function setup(store = createMemoryDeviceStore(), dial: Partial<ShellTransports> = {}) {
   let t = 1000
   const connections = new WorkspaceConnections({
-      capabilities: RUNTIME_CAPABILITIES, identity, transports, version: '1.0.0' })
+      capabilities: RUNTIME_CAPABILITIES, identity, transports: { ...transports, ...dial }, version: '1.0.0', backoff: { initialMs: 1 } })
   const list = new WorkspaceList({ store, connections, now: () => ++t })
   // As the client core does.
   const stopResolver = setRuntimeResolver((workspaceId) => connections.get(workspaceId)?.runtime ?? null)
@@ -145,6 +151,39 @@ describe('WorkspaceList', () => {
       expect(reloaded.getRecentSnapshot().filter((workspace) => workspace.id === entry.id)).toHaveLength(1)
     })
   }
+
+  it('a paired workspace is dialed next where its runtime last said it is', async () => {
+    const server = new RpcServer({ version: '1.0.0', lifecycle: createLifecycleBus() })
+    const moved = [{ kind: 'lan', address: '10.0.0.9', port: 4000 }]
+    server.register(runtimeCapability, new Proxy({ info: () => ({ endpoints: moved, machineName: 'studio' }) } as Record<string, unknown>, {
+      get: (target, name: string) => target[name] ?? (() => { throw new Error('not here') }),
+    }) as never)
+    const dialed: NetworkTarget[] = []
+    let drop = () => {}
+    const { store, list } = await setup(undefined, {
+      dialNetwork: async (target) => {
+        dialed.push(target)
+        const { port1, port2 } = new MessageChannel()
+        const end = (port: typeof port1): ByteDuplex => ({
+          write: (bytes) => port.postMessage(bytes),
+          onData: (listener) => { port.on('message', listener) },
+          onClose: (listener) => { port.once('close', () => listener()) },
+          close: () => port.close(),
+        })
+        drop = () => port2.close()
+        server.serve(framePortOver(end(port2), 'message'))
+        return end(port1)
+      },
+    })
+    const paired = await list.addPaired({ runtimeId: 'RT9', name: 'Box', endpoints: [{ kind: 'lan', address: '10.0.0.2', port: 4000 }], publicKey: key })
+    await list.open(paired.id)
+    await vi.waitFor(() => expect(list.get(paired.id)).toMatchObject({ endpoints: moved, machineName: 'studio' }))
+    drop()
+    await vi.waitFor(() => expect(dialed).toHaveLength(2))
+    expect(dialed.map((target) => target.endpoints)).toEqual([[{ kind: 'lan', address: '10.0.0.2', port: 4000 }], moved])
+    // And after a restart of the app.
+    expect((await setup(store)).list.get(paired.id)).toMatchObject({ endpoints: moved })
+  })
 
   it('forgetting a closed workspace removes its history and paired access', async () => {
     const { store, list } = await setup()

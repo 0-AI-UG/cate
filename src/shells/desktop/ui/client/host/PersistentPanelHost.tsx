@@ -57,7 +57,7 @@ function surfaceRecords(
     const policy = panelDefinition(record.type)?.surface
     if (!policy) return false
     // A page operation waiting on this client mounts the surface wherever
-    // the panel lives (architecture 10.2).
+    // the panel lives.
     if (demanded(record.id)) return true
     return windowId === null || windowOf(doc, record.id) === windowId
   })

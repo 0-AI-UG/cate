@@ -19,6 +19,7 @@ export const DESKTOP_CHANNELS = {
   windowClose: 'cate-desktop:window:close',
   windowSetTitle: 'cate-desktop:window:set-title',
   windowState: 'cate-desktop:window:state',
+  windowKeepDrawing: 'cate-desktop:window:keep-drawing',
   windowStateChanged: 'cate-desktop:window:state-changed',
   windowCloseRequested: 'cate-desktop:window:close-requested',
   anyFullscreen: 'cate-desktop:window:any-fullscreen',
@@ -86,9 +87,6 @@ export const DESKTOP_CHANNELS = {
 
   webPartition: 'cate-desktop:web:partition',
   webRelease: 'cate-desktop:web:release',
-
-  webglRequest: 'cate-desktop:webgl:request',
-  webglRelease: 'cate-desktop:webgl:release',
 
   quitBlockers: 'cate-desktop:lifecycle:quit-blockers',
   /** Main asks a window what quitting would stop; it answers on `quitReply`. */

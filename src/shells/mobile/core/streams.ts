@@ -1,5 +1,5 @@
-// Loopback routing for the app's web views (`loopback.port`, `stream.*`,
-// architecture 12.3). WebKit connects to loopback hosts directly, never
+// Loopback routing for the app's web views (`loopback.port`, `stream.*`).
+// WebKit connects to loopback hosts directly, never
 // through a proxy, so the app listens on this phone's loopback at each
 // runtime port a page needs (a socket listener is a native primitive) and
 // opens a stream per connection: the runtime's machine, reached through the

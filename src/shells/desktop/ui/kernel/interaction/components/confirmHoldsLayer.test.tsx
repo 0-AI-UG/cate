@@ -68,6 +68,27 @@ it('keeps a hover menu open while its confirm is up, and closes it after', async
   expect(close).toHaveBeenCalledTimes(1)
 })
 
+it('keeps a hover menu open after its confirm when the pointer is back on it, until it leaves', async () => {
+  const answer = confirm()
+  act(() => {
+    hover.leave({ currentTarget: menu() })
+    vi.advanceTimersByTime(HOVER_CLOSE_MS * 2)
+  })
+  // jsdom has no pointer: say it rests on the menu.
+  const matches = menu().matches.bind(menu())
+  menu().matches = (selector: string) => selector === ':hover' || matches(selector)
+  act(() => { dialog()!.querySelector('button')!.click() })
+  await expect(answer).resolves.toBe(0)
+  act(() => { vi.advanceTimersByTime(HOVER_CLOSE_MS * 5) })
+  expect(close).not.toHaveBeenCalled()
+
+  act(() => {
+    hover.leave({ currentTarget: menu() })
+    vi.advanceTimersByTime(HOVER_CLOSE_MS + 1)
+  })
+  expect(close).toHaveBeenCalledTimes(1)
+})
+
 it('does not dismiss a popover when its confirm is pressed', async () => {
   const answer = confirm()
   const button = dialog()!.querySelector('button')!

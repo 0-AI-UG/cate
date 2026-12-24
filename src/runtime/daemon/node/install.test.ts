@@ -126,3 +126,16 @@ it('starts a daemon on a fresh log once the old one passed 5 MB', () => {
   spawnDetachedDaemon({ node: process.execPath, bundle: script, args: { root: cateHome }, logFile })
   expect(fs.statSync(logFile).size).toBeLessThan(1024 * 1024)
 })
+
+it.skipIf(process.platform === 'win32')('starts a daemon that is no part of the app\'s process group, so it outlives the app', () => {
+  fs.mkdirSync(cateHome, { recursive: true })
+  const script = path.join(cateHome, 'stay.cjs')
+  fs.writeFileSync(script, 'setTimeout(() => {}, 60_000)')
+  const pid = spawnDetachedDaemon({ node: process.execPath, bundle: script, args: { root: cateHome } })!
+  try {
+    const group = Number(execFileSync('ps', ['-o', 'pgid=', '-p', String(pid)], { encoding: 'utf8' }))
+    expect(group).toBe(pid)
+  } finally {
+    process.kill(pid, 'SIGKILL')
+  }
+})

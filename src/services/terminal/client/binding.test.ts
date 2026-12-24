@@ -17,6 +17,7 @@ function transport() {
   const proc: ProcessProxy = {
     attach: () => sub as unknown as ReturnType<ProcessProxy['attach']>,
     fit: async () => {},
+    show: async () => {},
   }
   return { proc, ack, screen: (data: string) => event({ kind: 'screen', viewer: 'v1', data, cols: 80, rows: 24 }), live: (data: Uint8Array) => bytes(data) }
 }

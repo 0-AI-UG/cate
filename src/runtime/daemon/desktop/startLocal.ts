@@ -1,5 +1,5 @@
 // A client on the runtime's machine finds its workspace's runtime by the
-// socket, and starts it when nothing answers (architecture 7.3). Desktop only:
+// socket, and starts it when nothing answers. Desktop only:
 // the client core receives the connected byte pipe from the shell.
 
 import fs from 'node:fs'
@@ -46,7 +46,7 @@ export async function attachLocalRuntime(root: string, home?: string): Promise<B
 }
 
 /** The workspaces whose runtimes run on this machine now, whoever started
- *  them (7.3). */
+ *  them. */
 export async function listLocalRuntimes(home?: string): Promise<{ root: string }[]> {
   return (await liveRuntimes(home ? { home } : {})).map((runtime) => ({ root: runtime.root }))
 }

@@ -14,8 +14,8 @@ import {
   type UsageLimitsReport,
 } from '@services/agents/contract'
 import type { UsageReport } from '@services/agents/client'
-import { Tooltip } from '../../../kernel/interaction'
-import { AGENT_COLORS, Skeleton, agentLabel } from './presentation'
+import { LoadingState, Tooltip } from '../../../kernel/interaction'
+import { AGENT_COLORS, agentLabel } from './presentation'
 import { AgentMark } from '../AgentMark'
 
 const PACE: Record<UsageLimitPace, { label: string; Icon: typeof Gauge }> = {
@@ -154,16 +154,7 @@ export function UsageLimitsSection({ report }: { report: UsageReport<UsageLimits
   const [now] = useState(() => Date.now())
   if (report.value === null) {
     if (report.error !== null) return <p className="text-[13px] text-danger">{report.error}</p>
-    return (
-      <div className="flex flex-col gap-8">
-        {[0, 1].map((key) => (
-          <section key={key} className="flex flex-col gap-3">
-            <Skeleton className="h-5 w-32" />
-            <Skeleton className="h-[106px]" />
-          </section>
-        ))}
-      </div>
-    )
+    return <LoadingState label="Loading limits" className="py-12 text-sm" />
   }
   const { accounts, notices } = report.value
   return (

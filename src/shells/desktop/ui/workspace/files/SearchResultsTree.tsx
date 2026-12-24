@@ -6,7 +6,7 @@
 
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight as CaretRight, ChevronDown as CaretDown, X } from 'lucide-react'
-import { Tooltip } from '../../kernel/interaction'
+import { IconButton } from '../../kernel/interaction'
 import { parentDir, pathDisplayName, writeFileRefDrag, type SearchFileResult, type SearchMatchRange } from '@workspace/files/contract'
 import { getFileIcon } from './FileTreeNode'
 import { trimLeading } from './searchDisplay'
@@ -291,18 +291,18 @@ export const SearchResultsTree: React.FC<Props> = ({ files, git, workspaceId, on
                     <span className="text-secondary text-[10px] tabular-nums rounded-full bg-surface-6 px-1.5 leading-4 group-hover:hidden">
                       {count}
                     </span>
-                    <Tooltip label="Dismiss file">
-                      <button
-                        className="hidden group-hover:flex text-muted hover:text-primary"
-                        aria-label="Dismiss file"
-                        onClick={(e) => {
+                    <IconButton
+                      label="Dismiss file"
+                      size={16}
+                      tone="muted"
+                      onClick={(e) => {
                           e.stopPropagation()
                           dismissFile(file.path)
                         }}
-                      >
-                        <X size={12} />
-                      </button>
-                    </Tooltip>
+                      className="hidden group-hover:flex"
+                    >
+                      <X size={12} />
+                    </IconButton>
                   </span>
                 </div>
               )
@@ -340,18 +340,18 @@ export const SearchResultsTree: React.FC<Props> = ({ files, git, workspaceId, on
                   <Highlighted text={full.text} ranges={full.ranges} />
                 </span>
                 {!isContext && (
-                  <Tooltip label="Dismiss match">
-                    <button
-                      className="ml-auto hidden group-hover:flex flex-shrink-0 text-muted hover:text-primary"
-                      aria-label="Dismiss match"
-                      onClick={(e) => {
+                  <IconButton
+                    label="Dismiss match"
+                    size={16}
+                    tone="muted"
+                    onClick={(e) => {
                         e.stopPropagation()
                         dismissLine(file.path, ln.line)
                       }}
-                    >
-                      <X size={12} />
-                    </button>
-                  </Tooltip>
+                    className="ml-auto hidden group-hover:flex"
+                  >
+                    <X size={12} />
+                  </IconButton>
                 )}
               </div>
             )

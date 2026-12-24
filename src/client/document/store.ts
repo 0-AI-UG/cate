@@ -1,4 +1,4 @@
-// The client's mirror of one workspace's document (12.1, 13.4-13.6). Local
+// The client's mirror of one workspace's document. Local
 // ops apply at once on top of the confirmed document and go to the runtime;
 // the runtime's ops rebuild the view. After a reconnect the subscription
 // resumes from the last seq and unconfirmed ops go out again (their opIds make

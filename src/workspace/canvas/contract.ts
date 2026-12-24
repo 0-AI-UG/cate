@@ -5,5 +5,7 @@
 
 export * from './contract/geometry'
 export * from './contract/placement'
+export * from './contract/placementModel'
 export * from './contract/arrange'
 export * from './contract/connections'
+export * from './contract/areas'

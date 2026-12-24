@@ -1,5 +1,5 @@
-// workspace/lifecycle contract: trust and the `workspace` capability
-// (architecture 9.2). Pure.
+// workspace/lifecycle contract: trust and the `workspace` capability.
+// Pure.
 
 export * from './contract/capability'
 

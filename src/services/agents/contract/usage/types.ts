@@ -1,4 +1,4 @@
-// Agent usage (architecture 10.3): what the agent CLIs used in a workspace,
+// Agent usage: what the agent CLIs used in a workspace,
 // read from each CLI's own session store on the runtime's machine and
 // attributed to the workspace by the session's working directory (the root or
 // a worktree under it). The runtime buckets the records by `(day, hourStart?,

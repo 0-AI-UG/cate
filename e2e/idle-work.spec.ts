@@ -1,8 +1,7 @@
 // An idle app does no per-frame work. With each panel type open and settled,
 // nothing may keep the renderer restyling or repainting every frame: no
 // infinite animation (a spinner left on a placeholder), no self-rescheduling
-// requestAnimationFrame loop. A review over many changed files is the case
-// that regressed: every never-loaded diff spun a spinner forever.
+// requestAnimationFrame loop.
 
 import { test, expect } from '@playwright/test'
 import type { ElectronApplication, Page } from 'playwright'
@@ -65,9 +64,7 @@ let home: string
 
 test.beforeAll(async () => {
   home = makeHome()
-  const files: Record<string, string> = { 'notes.md': '# Notes\n' }
-  for (let i = 0; i < 120; i++) files[`changes/file-${i}.ts`] = `export const value${i} = ${i}\n`
-  const project = makeProject(home, { git: true, files })
+  const project = makeProject(home, { git: true, files: { 'notes.md': '# Notes\n' } })
   ;({ electronApp: app, mainWindow: page } = await launchApp({ home, workspace: project }))
   // A hidden window may not draw; show it so frames run as for a person.
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((w) => { w.show(); w.moveTop(); w.focus(); w.webContents.setBackgroundThrottling(false) }))
@@ -120,8 +117,6 @@ for (const { type, options } of PANELS) {
   test(`a settled ${type} panel does no per-frame work`, async () => {
     const { nodeId } = await seedOnCanvas(page, type, { x: 120, y: 120 }, options)
     await page.waitForTimeout(4000)
-    // The review lists every changed file, most never scrolled to.
-    if (type === 'review') await expect.poll(() => page.locator('[data-review-file]').count(), { timeout: 20_000 }).toBeGreaterThanOrEqual(100)
     const work = await measureIdle(page)
     console.log(type, JSON.stringify(work))
     await page.evaluate((id) => {

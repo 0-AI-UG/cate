@@ -1,4 +1,4 @@
-// Notification events (architecture 10.4): what the runtime tells every
+// Notification events: what the runtime tells every
 // client of the workspace. Agents and the runtime itself publish;
 // each client decides whether to show one from its settings and focus.
 

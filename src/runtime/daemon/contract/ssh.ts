@@ -1,5 +1,5 @@
-// Setting up a runtime on a machine the client runs commands on (architecture
-// 7.1): what the person types to name an SSH machine, the scripts the desktop
+// Setting up a runtime on a machine the client runs commands on:
+// what the person types to name an SSH machine, the scripts the desktop
 // shell pipes to the machine's `sh -s` (over SSH or in a WSL distro), and how
 // their output reads. Pure.
 

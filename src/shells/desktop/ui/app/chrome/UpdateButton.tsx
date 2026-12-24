@@ -3,7 +3,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Check, CircleAlert, Download, RefreshCw, RotateCw, X } from 'lucide-react'
-import { FloatingLayer, Spinner, Tooltip, useEscapeLayer } from '../../kernel/interaction'
+import { FloatingLayer, Spinner, Tooltip, useEscapeLayer, IconButton } from '../../kernel/interaction'
 import { errorMessage } from '@kernel/interaction'
 import { useWhatsNewPending } from './WhatsNew'
 import { useDesktopPort, type DesktopPort, type UpdateStatus } from '../desktop'
@@ -120,7 +120,7 @@ function UpdateButtonWith({ port, className }: { port: DesktopPort; className: s
       <FloatingLayer ref={feedbackRef} role={failed ? 'alert' : 'status'} className="flex w-max items-start gap-2 max-w-[min(320px,calc(100vw-16px))] rounded-lg border border-white/[0.08] bg-surface-1 p-3 text-xs text-primary shadow-lg"
         style={{ visibility: 'hidden' }}>
         <span className="min-w-0 break-words">{feedback}</span>
-        <button type="button" aria-label="Dismiss update message" onClick={() => setFeedback(null)} className="shrink-0 text-muted hover:text-primary"><X size={14} /></button>
+        <IconButton label="Dismiss update message" size={20} tone="muted" onClick={() => setFeedback(null)} className="-m-0.5"><X size={14} /></IconButton>
       </FloatingLayer>
     )}
   </>

@@ -3,7 +3,7 @@
 // workspace views, the review and agent changes openers, file drops, native
 // window actions, the menu bar sync and the desktop settings pages.
 
-import { SettingRow, Toggle, keyLabel } from '../ui/kernel/interaction'
+import { SettingRow, Toggle, keyLabel, Button } from '../ui/kernel/interaction'
 import { clientUi } from '@kernel/interaction'
 import { setClientSetting, useClientSetting } from '../ui/kernel/settings'
 import { defineActions, storedShortcut } from '@kernel/interaction/contract'
@@ -41,13 +41,7 @@ function GeneralPage() {
         label="Privacy"
         description="Cate collects anonymous usage data and crash reports to improve the app. No file paths, workspace names, or personal data."
       >
-        <button
-          type="button"
-          onClick={() => clientUi().openExternal('https://cate.cero-ai.com/privacy')}
-          className="text-accent hover:underline text-[12px] font-medium whitespace-nowrap"
-        >
-          Privacy Policy
-        </button>
+        <Button variant="link" className="text-[12px] font-medium whitespace-nowrap" onClick={() => clientUi().openExternal('https://cate.cero-ai.com/privacy')}>Privacy Policy</Button>
       </SettingRow>
     </div>
   )

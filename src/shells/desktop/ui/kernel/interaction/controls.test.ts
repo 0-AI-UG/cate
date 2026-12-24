@@ -5,7 +5,10 @@
 // - every hover label by `Tooltip`, and every key a label shows comes from an
 //   action (`action`: its current binding) or a fixed `StoredShortcut`
 //   (`keys`), drawn as key caps (`ActionKeys` / `Keys`). Label text never
-//   spells a key, and a button never carries a native `title`.
+//   spells a key, and a button never carries a native `title`;
+// - every button that is only an icon by `IconButton`, and every text field by
+//   the shared fields (`TextInput`, `NumberInput`, `SearchField`,
+//   `PaletteTextInput`, `ListField`, `InlineEditInput`).
 // These checks keep a hand-drawn menu, a second three-dots icon, a native
 // tooltip or a hard-coded key from coming back.
 
@@ -33,8 +36,8 @@ const ui = read(UI)
 const views = [...ui, ...read(join(SHELL, 'renderer')).map((file) => ({ ...file, path: `renderer/${file.path}` }))]
 
 /** The attributes of each `<tag ...>` opening element (braces balanced). */
-function openingTags(text: string, tag: RegExp): { line: number; attrs: string }[] {
-  const out: { line: number; attrs: string }[] = []
+function openingTags(text: string, tag: RegExp): { line: number; attrs: string; end: number }[] {
+  const out: { line: number; attrs: string; end: number }[] = []
   for (const match of text.matchAll(tag)) {
     let i = match.index! + match[0].length
     let depth = 0
@@ -47,10 +50,40 @@ function openingTags(text: string, tag: RegExp): { line: number; attrs: string }
       else if (c === '}') depth--
       else if (c === '>' && depth === 0) break
     }
-    out.push({ line: text.slice(0, match.index).split('\n').length, attrs: text.slice(match.index! + match[0].length, i) })
+    out.push({ line: text.slice(0, match.index).split('\n').length, attrs: text.slice(match.index! + match[0].length, i), end: i })
   }
   return out
 }
+
+/** Places whose control is part of a drawing of its own: the address bar, the
+ *  row that types a machine; controls drawn on an image or the canvas, window
+ *  chrome, a tab that is only its favicon, and the marks inside a row. */
+const OWN_FIELDS = ['app/remote/InlinePickerInput.tsx', 'panels/browser/BrowserView.tsx']
+const OWN_ICON_BUTTONS = [
+  'app/onboarding/OnboardingTour.tsx', 'app/sidebar/ShareSlot.tsx', 'app/sidebar/WorkspaceRow.tsx',
+  'client/layout/canvas/CanvasToolbar.tsx', 'client/layout/canvas/ScreenshotDrawing.tsx', 'client/layout/canvas/ScreenshotsButton.tsx',
+  'panels/browser/parts/BrowserTabStrip.tsx', 'panels/terminal/AgentStatusLine.tsx', 'services/agents/AgentFlyout.tsx',
+  'workspace/relations/RelationRemoveMark.tsx', 'renderer/WindowChrome.tsx',
+]
+
+it('draws text fields only with the shared fields', () => {
+  const offenders = views.flatMap(({ path, text }) => path.startsWith('kernel/interaction/') || OWN_FIELDS.includes(path) ? [] :
+    openingTags(text, /<input(?=[\s>])/g)
+      .filter(({ attrs }) => !/\stype="(file|color|range)"/.test(attrs))
+      .map(({ line }) => `${path}:${line}`))
+  expect(offenders).toEqual([])
+})
+
+it('draws icon buttons only with IconButton', () => {
+  // A labelled button around one icon, or a choice of two.
+  const icon = '<[A-Z]\\w*\\s[^<>]*size=\\{[^<>]*/>'
+  const only = new RegExp(`^>\\s*(${icon}|\\{[^<>{}]*\\? ${icon}\\s*: ${icon}\\})\\s*</button>`)
+  const offenders = views.flatMap(({ path, text }) => path.startsWith('kernel/interaction/') || OWN_ICON_BUTTONS.includes(path) ? [] :
+    openingTags(text, /<button(?=[\s>])/g)
+      .filter(({ attrs, end }) => /\saria-label=/.test(attrs) && only.test(text.slice(end)))
+      .map(({ line }) => `${path}:${line}`))
+  expect(offenders).toEqual([])
+})
 
 it('draws menu rows only in MenuList', () => {
   // A JSX attribute (` role="menu"`), not a selector (`[role="menu"]`).

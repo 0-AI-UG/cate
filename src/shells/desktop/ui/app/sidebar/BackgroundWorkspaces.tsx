@@ -8,7 +8,7 @@ import { Folder, Square } from 'lucide-react'
 import { isClientAttentive, onClientAttention } from '@client/document'
 import type { BackgroundRuntimes, BackgroundWorkspace } from '@client/workspaces'
 import { clientUi, errorMessage } from '@kernel/interaction'
-import { showContextMenu, Tooltip } from '../../kernel/interaction'
+import { showContextMenu, Tooltip, IconButton } from '../../kernel/interaction'
 import { tryClientApp } from '../app'
 import { openLocalFolder } from '../navigation'
 import { confirmStop } from '../workspace/stopWorkspace'
@@ -88,16 +88,15 @@ function BackgroundRow({ workspace, onStop }: { workspace: BackgroundWorkspace; 
           {workspace.name}
         </button>
       </Tooltip>
-      <Tooltip label="Stop">
-        <button
-          type="button"
-          className="flex h-5 w-5 flex-shrink-0 items-center justify-center text-secondary opacity-0 transition-opacity hover:!opacity-100 hover:text-primary focus:outline-none focus-visible:opacity-100 group-hover:opacity-80"
-          onClick={(e) => { e.stopPropagation(); onStop() }}
-          aria-label={`Stop ${workspace.name}`}
-        >
-          <Square size={11} />
-        </button>
-      </Tooltip>
+      <IconButton
+        label={`Stop ${workspace.name}`}
+        tooltip="Stop"
+        size={20}
+        onClick={(e) => { e.stopPropagation(); onStop() }}
+        className="opacity-0 transition-opacity hover:!opacity-100 focus-visible:opacity-100 group-hover:opacity-80"
+      >
+        <Square size={11} />
+      </IconButton>
     </div>
   )
 }

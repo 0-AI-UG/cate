@@ -1,5 +1,5 @@
 // workspace/files: the `file` and `search` capabilities, open buffers and the
-// pure helpers around them (architecture 9.4). Pure.
+// pure helpers around them. Pure.
 
 export * from './contract/types'
 export * from './contract/hash'

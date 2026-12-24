@@ -14,7 +14,19 @@ export function createMobileClientUi(bridge: MobileBridge, links: MobileLinks): 
     confirm: (message: string) => bridge('app.confirm', { message }),
     showError: (message: string) => { console.warn(message) },
     showContextMenu: async () => null,
-    confirmUnsavedChanges: async () => 'cancel' as const,
+    // The phone does not save for the person: it drops the edits or keeps them.
+    confirmUnsavedChanges: async ({ fileName }: { fileName?: string }) =>
+      await bridge('app.confirm', {
+        title: 'Close without saving?',
+        message: `${fileName || 'This file'} has unsaved edits. Closing it will lose them.`,
+        confirmLabel: 'Close Without Saving',
+      })
+        ? 'discard' as const
+        : 'cancel' as const,
+    confirmCloseWork: async ({ message, detail }: { message: string; detail: string }) =>
+      await bridge('app.confirm', { title: message, message: `${detail} Closing will lose it.`, confirmLabel: 'Close' })
+        ? 'discard' as const
+        : 'cancel' as const,
     confirmCloseTerminal: async ({ processName, panelTitle }: { processName: string | null; panelTitle: string }) =>
       await bridge('app.confirm', {
         title: 'Close terminal?',

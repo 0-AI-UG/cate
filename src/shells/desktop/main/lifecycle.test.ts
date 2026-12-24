@@ -141,6 +141,30 @@ describe('quit controller', () => {
     expect(install).toHaveBeenCalledOnce()
   })
 
+  it('asks once for everything quitting would end', async () => {
+    const showMessage = vi.fn(async () => 0)
+    const stopping = async () => [{ workspaceId: 'a', name: 'cate', work: [{ kind: 'agents' as const, label: 'Claude' }], startsAgain: true }]
+    const quit = createQuitController({ warnBeforeQuit: () => true, blockers: () => ['Importing files'], stopping, leave: async () => {}, beforeExit: async () => {}, showMessage })
+    quit.install()
+    quitAttempt()
+    await flush()
+    expect(app.quit).toHaveBeenCalledOnce()
+    expect(showMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: 'Quitting stops cate', detail: expect.stringContaining('Importing files') }))
+  })
+
+  it('a restart for an update leaves no workspace and does not ask about their work', async () => {
+    const leave = vi.fn(async () => {})
+    const showMessage = vi.fn(async () => 1)
+    const stopping = vi.fn(async () => [{ workspaceId: 'a', name: 'cate', work: [{ kind: 'agents' as const, label: 'Claude' }], startsAgain: true }])
+    const quit = createQuitController({ warnBeforeQuit: () => true, blockers: () => [], stopping, leave, beforeExit: async () => {}, showMessage })
+    const install = vi.fn()
+    await expect(quit.restartForUpdate(install)).resolves.toBe(true)
+    await flush()
+    expect(install).toHaveBeenCalledOnce()
+    expect(showMessage).not.toHaveBeenCalled()
+    expect(leave).not.toHaveBeenCalled()
+  })
+
   it('restores normal quit checks if the installer fails', async () => {
     const showMessage = vi.fn(async () => 1)
     const quit = createQuitController({ warnBeforeQuit: () => true, blockers: () => [], stopping: async () => [], leave: async () => {}, beforeExit: async () => {}, showMessage })

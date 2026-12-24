@@ -1,12 +1,17 @@
 // Keeps the runtime's machine awake for a while or until turned off, over
 // the runtime `power` capability. The label counts down the request's time.
-// A click toggles it (unlimited or off); resting on it shows the durations.
+// A click toggles it (unlimited or off); resting on it shows the durations and
+// switches that keep the screen on too and keep it running with its lid closed,
+// when it is this machine and it can.
 
 import React, { useEffect, useRef, useState } from 'react'
 import { Coffee } from 'lucide-react'
+import { clientUi, errorMessage } from '@kernel/interaction'
 import { mirrorChannel } from '@kernel/rpc/client'
 import { useRuntime } from '../../../kernel/rpc'
-import { AttachedFlyout, FloatingLayer, MenuList, useDismissableLayer } from '../../../kernel/interaction'
+import { ActionBarFlyout, MenuList, useActionBarFlyout, type MenuEntry } from '../../../kernel/interaction'
+import { setWorkspaceSetting, useWorkspaceSetting } from '../../../kernel/settings'
+import { tryClientApp } from '../../../app/app'
 import type { KeepAwakeDuration, PowerState } from '@runtime/power/contract/capability'
 import { CanvasToolbarButton } from './CanvasToolbarButton'
 
@@ -16,11 +21,10 @@ const durations = [
   { label: '5h', minutes: 300 },
 ] as const
 
-/** Hover intent, as on the new-terminal button's agent flyout. */
-const OPEN_MS = 140
-const CLOSE_MS = 180
-
-const OFF: PowerState = { requested: false, endsAt: null, busy: false, holding: false }
+const OFF: PowerState = { requested: false, endsAt: null, busy: false, holding: false, canKeepScreenOn: false, lid: null }
+/** The rows of the switches. */
+const SCREEN = 'screen'
+const LID = 'lid'
 
 function remainingLabel(endsAt: number | null, now: number): string {
   if (endsAt === null) return '∞'
@@ -30,42 +34,14 @@ function remainingLabel(endsAt: number | null, now: number): string {
 
 export function KeepAwakeButton({ workspaceId, tooltipPlacement = 'top' }: { workspaceId: string; tooltipPlacement?: 'top' | 'right' }) {
   const power = useRuntime(workspaceId)?.power ?? null
+  const screenOn = useWorkspaceSetting(workspaceId, 'keepScreenOn')
   const [state, setState] = useState<PowerState>(OFF)
   const [pending, setPending] = useState(true)
   const [error, setError] = useState(false)
-  const [anchor, setAnchor] = useState<DOMRect | null>(null)
-  const open = anchor !== null
+  const flyout = useActionBarFlyout()
+  const { open, close } = flyout
   const [now, setNow] = useState(Date.now())
-  const buttonRef = useRef<HTMLButtonElement>(null)
-  const popoverRef = useRef<HTMLDivElement>(null)
   const iconRef = useRef<HTMLSpanElement>(null)
-  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const clearHoverTimer = () => {
-    if (hoverTimer.current) clearTimeout(hoverTimer.current)
-    hoverTimer.current = null
-  }
-  const close = () => {
-    clearHoverTimer()
-    setAnchor(null)
-  }
-  const hoverIn = () => {
-    clearHoverTimer()
-    if (anchor) return
-    hoverTimer.current = setTimeout(() => {
-      const rect = buttonRef.current?.getBoundingClientRect()
-      if (rect) setAnchor(rect)
-    }, OPEN_MS)
-  }
-  const hoverOut = () => {
-    clearHoverTimer()
-    hoverTimer.current = setTimeout(close, CLOSE_MS)
-  }
-  useEffect(() => clearHoverTimer, [])
-  // The same column as the agent spawn flyout: up from a horizontal bar,
-  // out to the left of a vertical one.
-  const side = tooltipPlacement === 'top' ? 'up' : 'left'
-  useDismissableLayer({ open, contentRef: popoverRef, triggerRefs: [buttonRef], onDismiss: close })
-
   useEffect(() => {
     if (!power) {
       setPending(true)
@@ -111,28 +87,40 @@ export function KeepAwakeButton({ workspaceId, tooltipPlacement = 'top' }: { wor
     }
   }
 
+  const flipScreen = () => {
+    setError(false)
+    setWorkspaceSetting(workspaceId, 'keepScreenOn', !screenOn).catch(() => setError(true))
+  }
+
+  const flipLid = (next: boolean) => {
+    power?.setLid({ on: next }).then(setState, (err) => clientUi().showError(errorMessage(err, 'Could not change what closing the lid does.')))
+  }
+
   const on = state.requested
+  // Another machine's screen and lid are nobody's here.
+  const runtimeIsHere = tryClientApp()?.connections.get(workspaceId)?.reachesClientNetwork ?? true
+  const hasScreen = state.canKeepScreenOn && runtimeIsHere
+  const lid = runtimeIsHere ? state.lid ?? null : null
   const options = [
     ...durations.map(({ label, minutes }) => ({ id: label, duration: minutes as KeepAwakeDuration, tip: `Keep awake for ${label}`, text: label })),
     { id: 'unlimited', duration: null as KeepAwakeDuration, tip: 'Keep awake unlimited', text: 'Unlimited' },
     ...(on ? [{ id: 'off', duration: false as KeepAwakeDuration, tip: 'Turn off', text: 'Turn off' }] : []),
   ]
-  // Takes focus when it opens, like every menu, and gives it back on close.
-  const menu = (
-    <MenuList
-      label="Keep awake duration"
-      // Attached to the bar it fills the card, as every attached flyout does.
-      className={side === 'up' ? 'w-full p-1' : 'min-w-[148px] p-1'}
-      entries={options.map((item) => ({ id: item.id, label: item.text, ariaLabel: item.tip, enabled: !pending }))}
-      onPick={(id) => { const item = options.find((option) => option.id === id); if (item) void select(item.duration) }}
-    />
-  )
+  const entries: MenuEntry[] = [
+    ...options.map((item) => ({ id: item.id, label: item.text, ariaLabel: item.tip, enabled: !pending })),
+    ...(hasScreen || lid ? [{ type: 'separator' as const }] : []),
+    ...(hasScreen ? [{ id: SCREEN, label: 'Keep screen on', switched: screenOn }] : []),
+    ...(lid ? [
+      { id: LID, label: 'Run with lid closed', switched: lid !== 'off' },
+      { type: 'custom' as const, key: 'lid-note', node: <p className="px-2 pb-1 text-[11px] text-muted">{lid === 'left' ? 'Still on from before a restart. Turn it off to let this computer sleep.' : 'Uses battery and can get hot in a bag.'}</p> },
+    ] : []),
+  ]
+  const status = !on ? lid === 'left' ? 'off, but closing the lid does not sleep this computer' : 'off' : `${state.endsAt === null ? 'unlimited' : `${remainingLabel(state.endsAt, now)} remaining`}${hasScreen && screenOn ? ', screen on' : ''}${lid === 'on' ? ', runs with lid closed' : ''}`
   return (
-    <div className="flex shrink-0" onMouseEnter={hoverIn} onMouseLeave={hoverOut}>
+    <div {...flyout.trigger} className="flex shrink-0">
       <CanvasToolbarButton
-        ref={buttonRef}
         action="toggleKeepAwake"
-        label={error ? 'Keep awake failed, retry' : on ? state.endsAt === null ? 'Keep awake: unlimited' : `Keep awake: ${remainingLabel(state.endsAt, now)} remaining` : 'Keep awake: off'}
+        label={error ? 'Keep awake failed, retry' : `Keep awake: ${status}`}
         active={on || open}
         aria-expanded={open}
         aria-haspopup="menu"
@@ -145,30 +133,17 @@ export function KeepAwakeButton({ workspaceId, tooltipPlacement = 'top' }: { wor
         <span ref={iconRef} className="flex" aria-hidden="true">
           <Coffee size={16} fill={on ? 'currentColor' : 'none'} />
         </span>
-        {on && <span className="absolute -top-1 -left-2 rounded-md border border-subtle bg-surface-3 px-1 text-[9px] font-semibold leading-4 text-primary whitespace-nowrap pointer-events-none" aria-hidden="true">{remainingLabel(state.endsAt, now)}</span>}
+        {(on || lid === 'left') && <span className="absolute -top-1 -left-2 rounded-md border border-subtle bg-surface-3 px-1 text-[9px] font-semibold leading-4 text-primary whitespace-nowrap pointer-events-none" aria-hidden="true">{on ? remainingLabel(state.endsAt, now) : '!'}</span>}
       </CanvasToolbarButton>
-      {side === 'up'
-        ? (
-          <AttachedFlyout
-            bar={buttonRef.current?.closest<HTMLElement>('[data-toolbar-card]') ?? buttonRef.current}
-            open={open}
-            onMouseEnter={clearHoverTimer}
-            onMouseLeave={hoverOut}
-          >
-            <div ref={popoverRef}>{menu}</div>
-          </AttachedFlyout>
-        )
-        : anchor && (
-          <FloatingLayer
-            ref={popoverRef}
-            zIndex={90}
-            onMouseEnter={clearHoverTimer}
-            onMouseLeave={hoverOut}
-            style={{ right: window.innerWidth - anchor.left, bottom: window.innerHeight - anchor.bottom, paddingRight: 10 }}
-          >
-            <div className="cate-spawn-flyout rounded-lg border border-white/[0.08] bg-surface-1 shadow-[0_12px_32px_-12px_rgb(0_0_0/0.8)]" style={{ transformOrigin: 'bottom right' }}>{menu}</div>
-          </FloatingLayer>
-        )}
+      <ActionBarFlyout flyout={flyout} width={hasScreen || lid ? 212 : 148}>
+        {/* Takes focus when it opens, like every menu, and gives it back on close. */}
+        <MenuList
+          label="Keep awake duration"
+          className="w-full p-1"
+          entries={entries}
+          onPick={(id) => { if (id === SCREEN) { flipScreen(); return } if (id === LID) { flipLid(lid === 'off'); return } const item = options.find((option) => option.id === id); if (item) void select(item.duration) }}
+        />
+      </ActionBarFlyout>
     </div>
   )
 }

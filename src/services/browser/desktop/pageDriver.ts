@@ -1,4 +1,4 @@
-// The page driver (architecture 10.2): Cate's CDP engine over one webview's
+// The page driver: Cate's CDP engine over one webview's
 // webContents in desktop main. Accessibility snapshots, actions, screenshots
 // and waits for exactly one guest, bound to one logical panel tab. The
 // renderer routes the runtime's surface requests here through the desktop

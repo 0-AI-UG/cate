@@ -8,7 +8,9 @@ import { canRunAction, onPanelShortcut, registerActions, registerPanelDefinition
 import type { AnyPanelDefinition } from '@panels/framework/contract'
 import type { PanelRecord } from '@workspace/document/contract'
 import { dispatchAction, shouldRunShortcut, handleShortcutKey, registerKeyHandler, type KeyContext } from './useShortcuts'
-import { BUILTIN_ACTIONS } from './builtin'
+import { MAIN_WINDOW } from '@workspace/document/contract'
+import { add, attachTestWorkspace, buildDocument } from '../../../../../test/clientWorkspace'
+import { BUILTIN_ACTIONS, registerBuiltinActions } from './builtin'
 import { CANVAS_ACTIONS } from './canvas'
 import { runWindowAction } from './run'
 import { useUIStore } from '../state/uiStore'
@@ -136,6 +138,24 @@ describe('dispatchAction: one rule for keys, page keys and menu picks', () => {
 })
 
 describe('keyboard dispatch', () => {
+  it('Cmd+Z takes the last change back and Cmd+Shift+Z makes it again', () => {
+    stops.push(registerBuiltinActions())
+    const ws = attachTestWorkspace('undo-ws', buildDocument([add('t1', { to: 'window', windowId: MAIN_WINDOW })]))
+    const previous = useUIStore.getState().selectedWorkspaceId
+    useUIStore.setState({ selectedWorkspaceId: 'undo-ws' })
+    const press = (shiftKey = false) => handleShortcutKey(new KeyboardEvent('keydown', { key: 'z', metaKey: true, shiftKey, cancelable: true }))
+    try {
+      ws.document.propose({ kind: 'updatePanel', id: 't1', patch: { title: 'Server' } })
+      press()
+      expect(ws.document.getSnapshot().panels.t1.title).toBe('t1')
+      press(true)
+      expect(ws.document.getSnapshot().panels.t1.title).toBe('Server')
+    } finally {
+      useUIStore.setState({ selectedWorkspaceId: previous })
+      ws.detach()
+    }
+  })
+
   it('runs the bound action and stops the event', () => {
     const run = vi.fn()
     stops.push(registerActions({ 'test.run': { title: 'Run', key: storedShortcut('j', { command: true }) } }, { 'test.run': { run } }))

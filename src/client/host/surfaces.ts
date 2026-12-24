@@ -1,4 +1,4 @@
-// The page operations this client runs for the runtime (architecture 10.2):
+// The page operations this client runs for the runtime:
 // one registry for every panel type. A view registers a handler for its
 // panel's surface; a request for a panel with no handler mounts it on demand
 // (`demandSurface`) and waits for one. A client serves only if it has a
@@ -56,8 +56,8 @@ export async function runSurfaceRequest(workspaceId: string, request: SurfaceReq
 }
 
 /** Answers the runtime's page operations on every open connection, when
- *  this client has a surface feature. */
-export function serveSurfaces(connections: WorkspaceConnections): () => void {
+ *  this client has a surface feature. `onRequest` runs before each one. */
+export function serveSurfaces(connections: WorkspaceConnections, onRequest?: () => void): () => void {
   return eachConnection(connections, (connection) => {
     if (!connection.clientHas('webview') && !connection.clientHas('pageDriver')) return () => {}
     const { workspaceId } = connection
@@ -67,6 +67,7 @@ export function serveSurfaces(connections: WorkspaceConnections): () => void {
       sub?.cancel()
       sub = surface.requests()
       sub.onEvent((request) => {
+        onRequest?.()
         void Promise.resolve()
           .then(() => runSurfaceRequest(workspaceId, request))
           .then(

@@ -1,4 +1,4 @@
-// CLI permissions of the `cate` API (architecture 8 and 14): `cliEnabled`
+// CLI permissions of the `cate` API: `cliEnabled`
 // turns the CLI on, `cliControlEnabled` allows `control` methods on top of
 // it. A method that needs more declares an opt-in, a switch of its own that
 // is off unless the person turns it on (`cate browser login`). They apply to

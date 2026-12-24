@@ -8,6 +8,7 @@ import { revealPanel, selectWorkspace } from '../navigation'
 import { showAgentChanges } from '../../services/agents'
 import { ContextMenuHost } from '../../kernel/interaction'
 import { runPanelMenuItem } from '@client/host'
+import { INITIAL_UI_STATE, useUIStore } from '../state/uiStore'
 
 const data = vi.hoisted(() => ({
   panels: {} as Record<string, PanelRecord>, agents: {} as Record<string, PanelAgentState>, connected: true,
@@ -109,7 +110,7 @@ it('aggregates open workspaces and removes a workspace when it closes', () => {
   expect(host.querySelector('[aria-label="Needs attention"]')?.textContent).not.toContain('Website')
 })
 
-it('shows one warning for all agents without status instead of a row each', async () => {
+it('shows one warning for all agents without status instead of a row each, which opens the agent settings', async () => {
   agent('untracked', 'notRunning'); data.agents.untracked.hooksMissing = true
   agent('untrusted', 'notRunning'); data.agents.untrusted.hooksNeedApproval = true
   render()
@@ -119,6 +120,8 @@ it('shows one warning for all agents without status instead of a row each', asyn
   expect(warnings[0].textContent).toContain('2 agents without Cate integration')
   await act(async () => (warnings[0] as HTMLButtonElement).click())
   expect(selectWorkspace).toHaveBeenCalledWith('ws')
+  expect(useUIStore.getState().overlay).toEqual({ view: 'settings', section: 'agents' })
+  useUIStore.setState(INITIAL_UI_STATE)
 })
 
 it('searches across open workspaces', () => {

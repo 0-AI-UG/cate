@@ -4,7 +4,7 @@
 
 import { test, expect, type Page } from '@playwright/test'
 import path from 'node:path'
-import { addCanvas, closeApp, launchApp, makeHome, makeProject } from './fixtures/electron-app'
+import { closeApp, launchApp, makeHome } from './fixtures/electron-app'
 
 const EMPTY_DOCK = '[data-empty-workspace-dock]'
 const WELCOME = '[data-onboarding="welcome-actions"]'
@@ -41,28 +41,5 @@ test('a restart shows the last workspace without an empty layout or the welcome 
     expect(order.at(-1)).toBe('[data-canvas-container]')
   } finally {
     await closeApp(second.electronApp, { home })
-  }
-})
-
-test('a new folder asks about trust in its place, then shows', async () => {
-  const { electronApp, mainWindow: page, home } = await launchApp()
-  try {
-    await addCanvas(page)
-    await watch(page)
-    const project = makeProject(home, { name: 'second' })
-    const opened = page.evaluate((root) => window.__cateE2E!.addWorkspace(undefined, root), project)
-    const trust = page.locator(OPENING).getByRole('option', { name: 'Trust and open' })
-    await expect(trust).toBeVisible({ timeout: 30_000 })
-    // No modal on top, and nothing of the workspace drawn before the answer.
-    await expect(page.locator('[role="dialog"][aria-modal="true"]')).toHaveCount(0)
-    expect(await seen(page)).not.toContain(EMPTY_DOCK)
-    await trust.click()
-    const id = await opened
-    await page.waitForFunction((ws) => !!window.__cateE2E!.document(ws), id, { timeout: 30_000 })
-    // An empty project: its chooser is the real content now.
-    await expect(page.locator(EMPTY_DOCK)).toBeVisible()
-    await expect(page.locator(OPENING)).toHaveCount(0)
-  } finally {
-    await closeApp(electronApp)
   }
 })

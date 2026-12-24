@@ -72,6 +72,27 @@ describe('MenuList keys', () => {
     expect(pick).toHaveBeenCalledWith('d')
   })
 
+  it('flips a switch row by its digit, Enter or a click, and keeps its keys', () => {
+    const pick = vi.fn()
+    const render = (on: boolean) => act(() => root.render(<MenuList entries={[...ENTRIES, { type: 'separator' }, { id: 's', label: 'Screen', switched: on }]} onPick={pick} label="Test" />))
+    render(false)
+    const row = () => rows().at(-1)!
+    expect(row().getAttribute('role')).toBe('menuitemcheckbox')
+    expect(row().getAttribute('aria-checked')).toBe('false')
+    expect(chips()).toEqual(['1', '-', '2', '3', '4'])
+    press('4')
+    expect(pick.mock.calls).toEqual([['s']])
+    render(true)
+    expect(row().getAttribute('aria-checked')).toBe('true')
+    // The list still has focus, the row is still active and its digit still flips it.
+    expect(document.activeElement?.getAttribute('role')).toBe('menu')
+    expect(active()).toBe('Screen')
+    expect(chips()).toEqual(['1', '-', '2', '3', '4'])
+    press('4'); press('Enter')
+    act(() => row().click())
+    expect(pick.mock.calls).toEqual([['s'], ['s'], ['s'], ['s']])
+  })
+
   it('opens from no row: ↑ goes to the last row', () => {
     act(() => root.render(<MenuList entries={ENTRIES} onPick={vi.fn()} label="Test" />))
     press('ArrowUp')
@@ -148,6 +169,41 @@ describe('a menu\'s focus', () => {
     act(() => root.render(<></>))
     expect(document.activeElement).toBe(before)
     before.remove()
+  })
+})
+
+describe('a press in a menu', () => {
+  const pressOn = (element: Element) => {
+    const event = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+    act(() => { element.dispatchEvent(event) })
+    return event.defaultPrevented
+  }
+  it('keeps the keys on the list, except on fields and things to drag', () => {
+    const field = { current: null as HTMLInputElement | null }
+    act(() => root.render(
+      <MenuList
+        label="Test"
+        onPick={vi.fn()}
+        typeInto={field}
+        header={<input ref={(element) => { field.current = element }} data-list-field="" />}
+        entries={[{ type: 'custom', key: 'zoom', node: <><button>+</button><span draggable>drag</span><input aria-label="Other" /></> }, { id: 'a', label: 'Alpha' }]}
+        tail={[{ id: 'back', label: 'Back' }]}
+      />,
+    ))
+    const list = host.querySelector<HTMLElement>('[role="menu"]')!
+    const plus = [...host.querySelectorAll('button')].find((b) => b.textContent === '+')!
+    // Focus lost to the page comes back with the press.
+    list.blur()
+    expect(pressOn(plus)).toBe(true)
+    expect(document.activeElement).toBe(list)
+    expect(pressOn(host.querySelector('[draggable]')!)).toBe(false)
+    expect(pressOn(host.querySelector('[aria-label="Other"]')!)).toBe(false)
+    // The list's own search keeps the typing.
+    act(() => field.current!.focus())
+    expect(pressOn(plus)).toBe(true)
+    expect(document.activeElement).toBe(field.current)
+    // The tail's rows are rows like the others.
+    expect([...host.querySelectorAll('[data-list-row]')].map((e) => e.textContent)).toEqual(['Alpha', 'Back'])
   })
 })
 

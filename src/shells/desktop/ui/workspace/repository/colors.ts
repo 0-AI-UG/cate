@@ -13,6 +13,9 @@ export function useTheme(): Theme {
   return useSyncExternalStore(subscribe, getActiveTheme)
 }
 
+/** The color of what has none picked, as the picker shows it. */
+export const DEFAULT_COLOR = 'var(--surface-5)'
+
 export function useWorktreeColor(key: string | undefined): string | undefined {
   return worktreeColor(key, useTheme())
 }

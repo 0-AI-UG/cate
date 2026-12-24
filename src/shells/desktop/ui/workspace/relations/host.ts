@@ -80,6 +80,7 @@ export function relationsEnabled(workspaceId: string): boolean {
 }
 
 const EMPTY_PANELS: WorkspaceDocument['panels'] = {}
+const EMPTY_CANVASES: WorkspaceDocument['canvases'] = {}
 const EMPTY_RELATIONS: WorkspaceDocument['relations'] = {}
 
 /** Subscribes to a workspace's document and to documents and hosts coming
@@ -117,6 +118,10 @@ export function useRelationMap(workspaceId: string): WorkspaceDocument['relation
   return useDocumentValue(workspaceId, (doc) => doc?.relations ?? EMPTY_RELATIONS)
 }
 
+export function useRelationCanvases(workspaceId: string): WorkspaceDocument['canvases'] {
+  return useDocumentValue(workspaceId, (doc) => doc?.canvases ?? EMPTY_CANVASES)
+}
+
 export function useRelationsEnabled(workspaceId: string): boolean {
   const subscribe = useCallback((listener: () => void) => {
     let stop: () => void = () => {}
@@ -144,8 +149,8 @@ export interface RelationCanvas {
     placeTarget(size: Size, options?: { position?: Point; exact?: boolean }): PlaceTarget
     selectNodes(ids: readonly string[], additive?: boolean): void
     focusNode(nodeId: string): void
-    /** Outlines nodes through the canvas's emphasis (the node draws it). */
-    setNodeEmphasis(source: string, kind: 'dropTarget', nodeIds: readonly string[]): void
+    /** Marks nodes and items through the canvas's emphasis (each draws it). */
+    setEmphasis(source: string, kind: 'dropTarget', ids: readonly string[]): void
   }
 }
 

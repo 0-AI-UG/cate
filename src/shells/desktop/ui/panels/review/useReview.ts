@@ -1,6 +1,7 @@
 // Per-client state and agent selection for recorded-edit reviews.
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useAgentAvailability } from '../../services/agents'
+import { agentLogo, useAgentAvailability } from '../../services/agents'
+import { agentDisplayName, type AgentAvailability, type AgentId } from '@services/agents/contract'
 import { usePanelView } from '../../client/document'
 import type { RecordedFileSummary, ReviewAgentChoice, ReviewDisplay, ReviewOp, ReviewSnapshot } from '@panels/review/contract'
 import type { PanelRecord } from '@workspace/document/contract'
@@ -14,11 +15,15 @@ export interface AgentPicker {
   close(): void
 }
 
-/** The launcher's shared runtime availability stays subscribed while the
- * review is mounted. Opening the flyout never starts another inspection. */
+/** Watching availability has the runtime run every agent CLI again and again,
+ *  so the review looks once, for a picker that opens filled, and then only
+ *  while the picker is open. */
 export function useAgentPicker(workspaceId: string): AgentPicker {
-  const availability = useAgentAvailability(workspaceId)
   const [open, setOpen] = useState(false)
+  const [known, setKnown] = useState<AgentAvailability | null>(null)
+  const watched = useAgentAvailability(open || !known ? workspaceId : null)
+  useEffect(() => { if (watched?.snapshot) setKnown(watched) }, [watched])
+  const availability = watched?.snapshot ? watched : known ?? watched
   const choices = useMemo(() => availability?.snapshot
     ? availability.types.map(({ agentId, ready }) => ({ agentId, ready }))
     : availability?.error ? [] : null, [availability])
@@ -37,6 +42,8 @@ export const sourcePanelId = (file: RecordedFileSummary, source?: string) =>
   (source && file.panelIds.includes(source) ? source : file.panelIds[0]) ?? ''
 export const terminalTitle = (file: RecordedFileSummary, id: string, terminals: ReadonlyMap<string, ReviewTerminal>) =>
   terminals.get(id)?.title ?? file.panelTitles?.[id] ?? (id ? 'Closed terminal' : 'Unknown terminal')
+/** The agent's logo, for the title of a source terminal that has closed. */
+export const closedTerminalDecoration = (agentId: AgentId) => ({ logo: agentLogo(agentId), logoAlt: agentDisplayName(agentId) })
 export const recordedEditKey = (file: RecordedFileSummary) => JSON.stringify([file.recordId, file.path])
 export const terminalGroupKey = (id: string) => `terminal:${id}`
 export const terminalFileKey = (id: string, path: string) => JSON.stringify([terminalGroupKey(id), path])

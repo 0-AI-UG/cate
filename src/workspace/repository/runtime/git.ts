@@ -25,6 +25,8 @@ const REVIEW_CONTENT_MAX_BYTES = 25 * 1024 * 1024
 /** A git call silent this long is stopped (a remote that never answers);
  *  it would otherwise hold the repository's write queue forever. */
 const GIT_TIMEOUT_MS = 120_000
+/** Local branches of pull request checkouts: `cate-pr-9`, `cate-pr-9-2`. */
+const PR_BRANCH_PREFIX = 'cate-pr-'
 
 type Methods = VcsCapability['methods']
 type Op<K extends keyof Methods> = (params: ParamsOf<Methods[K]>) => Promise<ResultOf<Methods[K]>>
@@ -406,7 +408,7 @@ export function createGitHost(deps: GitHostDeps): GitHost {
   }
 
   async function availablePrBranch(git: SimpleGit, prNumber: number): Promise<string> {
-    const base = `cate-pr-${prNumber}`
+    const base = `${PR_BRANCH_PREFIX}${prNumber}`
     const existing = new Set((await git.branchLocal()).all)
     const conflicts = (candidate: string) =>
       existing.has(candidate) || [...existing].some((branch) => branch.startsWith(`${candidate}/`))
@@ -458,7 +460,9 @@ export function createGitHost(deps: GitHostDeps): GitHost {
   }
 
   const host: GitHost = {
-    patchHistory: createPatchHistory({ read: async (cwd, args) => gitAt(await dir(cwd)).raw(args) }),
+    patchHistory: createPatchHistory({ read: async (cwd, args, extra) => extra
+      ? (await gitBuffer(await dir(cwd), args, { ...env(), ...extra })).toString('utf8')
+      : gitAt(await dir(cwd)).raw(args) }),
     async isRepo({ cwd }) {
       return isGitRepo(await dir(cwd))
     },
@@ -700,8 +704,14 @@ export function createGitHost(deps: GitHostDeps): GitHost {
         hash: e.hash, message: e.message, author_name: e.author_name, author_email: e.author_email, date: e.date,
       }))
     },
-    async push({ cwd, remote, branch }) {
-      await gitAt(await dir(cwd)).push(remote || 'origin', branch)
+    async push({ cwd }) {
+      const git = gitAt(await dir(cwd))
+      const branch = (await git.raw(['branch', '--show-current'])).trim()
+      if (!branch) throw new Error('Check out a branch before pushing.')
+      const upstream = await upstreamOf(git, branch)
+      if (!upstream) await git.push(['-u', 'origin', branch])
+      else if (!upstream.ref.startsWith('refs/heads/')) throw new Error('This pull request comes from a fork that does not accept pushes from here.')
+      else await git.push([upstream.remote, `HEAD:${upstream.ref}`])
     },
     async pull({ cwd, remote, branch }) {
       const result = await gitAt(await dir(cwd)).pull(remote || 'origin', branch)
@@ -710,7 +720,10 @@ export function createGitHost(deps: GitHostDeps): GitHost {
       }
     },
     async fetch({ cwd, remote }) {
-      await gitAt(await dir(cwd)).fetch(remote || 'origin', ['--prune'])
+      const git = gitAt(await dir(cwd))
+      // Without an origin git picks the remote, and has nothing to do without any.
+      const from = remote || ((await git.getRemotes()).some((r) => r.name === 'origin') ? 'origin' : null)
+      await git.fetch(from ? [from, '--prune'] : ['--prune'])
     },
     async branchList({ cwd }) {
       const result = await gitAt(await dir(cwd)).branch(['-a', '--sort=-committerdate'])
@@ -754,7 +767,7 @@ export function createGitHost(deps: GitHostDeps): GitHost {
         return []
       }
     },
-    async worktreeStatus({ path: worktreePath }) {
+    async worktreeStatus({ path: worktreePath, discarding = [] }) {
       const validPath = await dir(worktreePath)
       try {
         const stat = await fsp.stat(validPath)
@@ -765,15 +778,22 @@ export function createGitHost(deps: GitHostDeps): GitHost {
       const git = gitAt(validPath)
       if (!(await git.checkIsRepo())) return null
       const status = await git.status()
-      let ahead = 0, behind = 0
-      if (status.tracking) {
+      const counts = async (ref: string): Promise<{ ahead: number; behind: number }> => {
         try {
-          const counts = await git.raw(['rev-list', '--left-right', '--count', `${status.tracking}...HEAD`])
-          const [b, a] = counts.trim().split(/\s+/).map((x) => parseInt(x, 10) || 0)
-          behind = b ?? 0
-          ahead = a ?? 0
-        } catch { /* leave 0/0 */ }
+          const out = await git.raw(['rev-list', '--left-right', '--count', `${ref}...HEAD`])
+          const [behind, ahead] = out.trim().split(/\s+/).map((x) => parseInt(x, 10) || 0)
+          return { ahead: ahead ?? 0, behind: behind ?? 0 }
+        } catch {
+          return { ahead: 0, behind: 0 }
+        }
       }
+      const branch = status.detached ? null : status.current
+      const upstream = (branch && (await upstreamOf(git, branch))?.tracking) || null
+      const { ahead, behind } = upstream ? await counts(upstream) : { ahead: 0, behind: 0 }
+      const unpublished = await countCommits(git, ['HEAD', '--not', '--remotes']) ?? 0
+      const deleted = [...new Set([...(branch ? [branch] : []), ...discarding])]
+      const atRisk = await countCommits(git, ['HEAD', '--not', '--remotes', '--tags', ...deleted.map((name) => `--exclude=${name}`), '--branches'])
+      const baseRef = await defaultBase(git)
       return {
         branch: status.current ?? '',
         dirty: status.files.length > 0,
@@ -782,6 +802,10 @@ export function createGitHost(deps: GitHostDeps): GitHost {
         staged: status.staged.length,
         unstaged: status.modified.length + status.deleted.length,
         untracked: status.not_added.length,
+        upstream,
+        unpublished,
+        atRisk,
+        base: baseRef ? { ref: baseRef, ...(await counts(baseRef)) } : null,
       }
     },
     async worktreeReview({ path: worktreePath, baseBranch }) {
@@ -829,18 +853,20 @@ export function createGitHost(deps: GitHostDeps): GitHost {
       }
     },
     async worktreeMergeTo({ cwd, from, to }) {
-      const git = gitAt(await dir(cwd))
+      const at = await dir(cwd)
+      // git allows a branch in one checkout only, so merge where it already is.
+      const holder = (await listWorktrees({ cwd: at }).catch(() => [])).find((wt) => wt.branch === to)
+      const git = gitAt(holder?.path ?? at)
       try {
         if ((await git.status()).files.length > 0) {
-          return { ok: false, conflict: false, message: `Commit or stash changes in ${to} before merging into it.` }
+          return { ok: false, conflict: false, message: holder
+            ? `Commit or stash changes in ${to} before merging into it.`
+            : `Commit or stash changes in the main checkout before it switches to ${to}.` }
         }
-        await git.checkout(to)
-        const result = await git.merge([from, '--no-edit'])
-        return { ok: true, result }
+        if (!holder) await git.checkout(to)
+        return await mergeInto(git, from)
       } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error)
-        const mergeInProgress = await git.raw(['rev-parse', '-q', '--verify', 'MERGE_HEAD']).then(() => true, () => false)
-        if (/CONFLICT|conflict/.test(msg) || mergeInProgress) {
+        if (error instanceof MergeConflict) {
           const aborted = await git.raw(['merge', '--abort']).then(() => true, () => false)
           return {
             ok: false,
@@ -860,11 +886,9 @@ export function createGitHost(deps: GitHostDeps): GitHost {
           return { ok: false, conflict: false, message: `Commit or stash changes before updating from ${from}.` }
         }
         await git.fetch().catch(() => {})
-        const result = await git.merge([from, '--no-edit'])
-        return { ok: true, result }
+        return await mergeInto(git, from)
       } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error)
-        const conflict = /CONFLICT|conflict/.test(msg)
+        const conflict = error instanceof MergeConflict
         return {
           ok: false,
           conflict,
@@ -897,14 +921,16 @@ export function createGitHost(deps: GitHostDeps): GitHost {
       return { ok: false, message: 'Pushed, but could not determine the GitHub URL (no origin remote?).' }
     },
     async prStatus({ path: worktreePath, branch }) {
+      const cwd = await dir(worktreePath)
+      if (!(await ghAvailable(cwd))) throw new Error('GitHub CLI (gh) is not available.')
       try {
-        const cwd = await dir(worktreePath)
-        if (!(await ghAvailable(cwd))) return null
-        const { stdout } = await execTool('gh', ['pr', 'view', branch, '--json', 'number,state,url,isDraft'], { cwd, timeout: 10000, env: env() })
-        const data = JSON.parse(stdout) as { number: number; state: string; url: string; isDraft: boolean }
-        return { number: data.number, state: data.state, url: data.url, isDraft: data.isDraft }
-      } catch {
-        return null
+        const { stdout } = await execTool('gh', ['pr', 'view', branch, '--json', 'number,state,url,isDraft,statusCheckRollup,headRefOid'], { cwd, timeout: 10000, env: env() })
+        const data = JSON.parse(stdout) as { number: number; state: string; url: string; isDraft: boolean; statusCheckRollup?: CheckRollupEntry[]; headRefOid?: string }
+        return { number: data.number, state: data.state, url: data.url, isDraft: data.isDraft, checks: checksOf(data.statusCheckRollup ?? []), ahead: data.headRefOid ? await countCommits(gitAt(cwd), [`${data.headRefOid}..HEAD`]) : null }
+      } catch (err) {
+        // gh says so when the branch has no pull request; anything else is unknown.
+        if (/no (?:open )?pull requests? found/i.test(`${(err as { stderr?: string }).stderr ?? ''} ${String(err)}`)) return null
+        throw err
       }
     },
     async prList({ cwd: repoCwd }) {
@@ -951,11 +977,20 @@ export function createGitHost(deps: GitHostDeps): GitHost {
       const git = gitAt(await dir(cwd))
       await ensureContainingDir(targetPath)
       const args = ['worktree', 'add']
-      if (createBranch) args.push('-b', branch, targetPath, baseRef ?? 'HEAD')
-      else args.push(targetPath, branch)
+      let local = branch
+      // A new branch is its own: tracking the base would push to it.
+      if (createBranch) args.push('--no-track', '-b', branch, targetPath, baseRef ?? 'HEAD')
+      else {
+        const isBranch = (name: string) => refExists(git, `refs/heads/${name}`)
+        const remote = await isBranch(branch) ? undefined
+          : (await git.getRemotes()).map((r) => r.name).find((name) => branch.startsWith(`${name}/`))
+        if (remote) local = branch.slice(remote.length + 1)
+        if (remote && !(await isBranch(local))) args.push('--track', '-b', local, targetPath, branch)
+        else args.push(targetPath, local)
+      }
       await git.raw(args)
       deps.addCheckout(targetPath)
-      return { path: targetPath, branch }
+      return { path: targetPath, branch: local }
     },
     async addWorktreeFromPr({ cwd, prNumber, targetPath }) {
       const validRepo = await dir(cwd)
@@ -1001,4 +1036,72 @@ export function createGitHost(deps: GitHostDeps): GitHost {
     },
   }
   return guardGitMissing(host, env)
+}
+
+/** origin's default branch (`origin/HEAD`, else origin/main or origin/master),
+ *  else a local main or master; null when the repository has none of them. */
+async function defaultBase(git: SimpleGit): Promise<string | null> {
+  const head = await git.raw(['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']).then((out) => out.trim(), () => '')
+  // origin/HEAD can name a branch that was renamed or pruned.
+  for (const ref of [...(head ? [head] : []), 'origin/main', 'origin/master', 'main', 'master']) {
+    if (await refExists(git, ref)) return ref
+  }
+  return null
+}
+
+/** A quiet miss prints nothing, which simple-git does not report as an error. */
+async function refExists(git: SimpleGit, ref: string): Promise<boolean> {
+  return git.raw(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).then((out) => out.trim() !== '', () => false)
+}
+
+/** How many commits a `rev-list` selects; null when it fails. */
+async function countCommits(git: SimpleGit, revs: string[]): Promise<number | null> {
+  const count = await git.raw(['rev-list', '--count', ...revs]).then((out) => parseInt(out.trim(), 10), () => NaN)
+  return Number.isNaN(count) ? null : count
+}
+
+/** The remote branch `branch` is pushed to and measured against; null when it
+ *  has none of its own. `git checkout -b x origin/main` tracks main, which is
+ *  where x started, not where it goes: only a PR checkout's branch may have
+ *  another name than its upstream. */
+async function upstreamOf(git: SimpleGit, branch: string): Promise<{ remote: string; ref: string; tracking: string | null } | null> {
+  const config = (key: string) => git.raw(['config', '--get', `branch.${branch}.${key}`]).then((out) => out.trim(), () => '')
+  const [remote, ref] = await Promise.all([config('remote'), config('merge')])
+  if (!remote || remote === '.' || !ref) return null
+  if (ref !== `refs/heads/${branch}` && !branch.startsWith(PR_BRANCH_PREFIX)) return null
+  // Empty for a fork that is configured by URL: it has no tracking ref.
+  const tracking = (await git.raw(['for-each-ref', '--format=%(upstream)', `refs/heads/${branch}`])).trim()
+  if (tracking && !(await refExists(git, tracking))) return null
+  return { remote, ref, tracking: tracking.replace(/^refs\/remotes\//, '') || null }
+}
+
+class MergeConflict extends Error {}
+
+/** Merges `from` into the checkout; throws `MergeConflict` with the merge left
+ *  open. git says "conflict" in its user's language, and simple-git takes a
+ *  conflict it can't read for a success, so MERGE_HEAD decides. */
+async function mergeInto(git: SimpleGit, from: string): Promise<{ ok: true; result: unknown }> {
+  const open = () => git.raw(['rev-parse', '-q', '--verify', 'MERGE_HEAD']).then((out) => out.trim() !== '', () => false)
+  try {
+    const result = await git.merge([from, '--no-edit'])
+    if (!(await open())) return { ok: true, result }
+  } catch (error) {
+    if (!(await open())) throw error
+  }
+  throw new MergeConflict()
+}
+
+/** One entry of gh's `statusCheckRollup`: a check run or a commit status. */
+interface CheckRollupEntry { status?: string; conclusion?: string; state?: string }
+
+/** Failing beats pending beats passing; skipped and neutral runs count as passing. */
+export function checksOf(entries: readonly CheckRollupEntry[]): 'pass' | 'fail' | 'pending' | null {
+  if (entries.length === 0) return null
+  let pending = false
+  for (const entry of entries) {
+    const result = (entry.conclusion || entry.state || '').toUpperCase()
+    if (['FAILURE', 'ERROR', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'].includes(result)) return 'fail'
+    if ((entry.status && entry.status.toUpperCase() !== 'COMPLETED') || result === 'PENDING' || result === 'EXPECTED' || result === '') pending = true
+  }
+  return pending ? 'pending' : 'pass'
 }

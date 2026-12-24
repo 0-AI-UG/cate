@@ -6,10 +6,11 @@ import { PanelTitle, usePanelTitles } from '../../host'
 import { createPortal } from 'react-dom'
 import { sameDockRef } from '@workspace/document/contract'
 import { documentStoreFor } from '@client/document'
+import { NODE_CORNER_RADIUS } from '../canvas/constants'
 import { useDragStore } from './store'
-import type { DragSource, DropTarget } from './types'
+import type { DropTarget } from './types'
 import { canvasSurfaceAt, getDropZoneEntries } from './registry'
-import { ghostScreenRect, groupMemberOffsets } from './geometry'
+import { ghostScreenRect } from './geometry'
 
 export function DragOverlay() {
   const isDragging = useDragStore((s) => s.isDragging)
@@ -21,7 +22,8 @@ export function DragOverlay() {
   const cursor = useDragStore((s) => s.cursor)
   const target = useDragStore((s) => s.target)
 
-  if (!isDragging || !panel || !cursor || !grab || !ghostSize) return null
+  const thing = source?.origin.kind === 'new' ? source.origin.thing : null
+  if (!isDragging || !(panel || thing) || !cursor || !grab || !ghostSize) return null
   // Native main-process ghost owns the visual when cursor is outside.
   if (!cursor.insideWindow) return null
 
@@ -51,16 +53,6 @@ export function DragOverlay() {
       : undefined
   const rect = snappedRect ?? ghostScreenRect(cursor.client, grab, ghostSize, renderZoom)
 
-  // Group drag: draw a ghost for every other selected member too, each offset
-  // from the anchor ghost by its canvas-space start delta (× renderZoom). The
-  // anchor's rect already tracks the cursor (or the snapped cell), so members
-  // ride along keeping their original relative spacing, matching the commit,
-  // which translates every member by the same snapped anchor delta.
-  const nodes = source?.origin.kind === 'canvas-node'
-    ? documentStoreFor(source.workspaceId)?.getSnapshot().canvases[source.origin.canvasId]?.nodes ?? {}
-    : {}
-  const memberGhosts = source ? memberGhostRects(source, nodes, rect, renderZoom) : []
-
   return createPortal(
     <div data-drag-overlay="true" style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 10000 }}>
       <GhostWindow
@@ -68,11 +60,10 @@ export function DragOverlay() {
         top={rect.top}
         width={rect.width}
         height={rect.height}
-        title={source ? <DragPanelTitle workspaceId={source.workspaceId} panel={panel} /> : <PanelTitle record={panel} iconSize={11} />}
+        zoom={renderZoom}
+        title={thing ? <>{thing.icon}<span className="min-w-0 truncate">{thing.label}</span></>
+          : source && panel ? <DragPanelTitle workspaceId={source.workspaceId} panel={panel} /> : panel && <PanelTitle record={panel} iconSize={11} />}
       />
-      {memberGhosts.map((m) => (
-        <GhostWindow key={m.key} left={m.left} top={m.top} width={m.width} height={m.height} title="" />
-      ))}
       <DropIndicator target={target} />
     </div>,
     document.body,
@@ -80,49 +71,29 @@ export function DragOverlay() {
 }
 
 // -----------------------------------------------------------------------------
-// Group-drag member ghosts, one rect per other selected node, positioned by
-// its canvas-space offset from the anchor node at drag-start. Sizes are read
-// live from the source canvas store (members don't move until commit).
+// Ghost: the frame of what will land, at the canvas's zoom. A panel has its
+// title bar and body; something no taller than a label is all title.
 // -----------------------------------------------------------------------------
 
-export function memberGhostRects(
-  source: DragSource,
-  nodes: Readonly<Record<string, { rect: { size: { width: number; height: number } } }>>,
-  anchorRect: { left: number; top: number; width: number; height: number },
-  renderZoom: number,
-): { key: string; left: number; top: number; width: number; height: number }[] {
-  const out: { key: string; left: number; top: number; width: number; height: number }[] = []
-  for (const { nodeId, offset } of groupMemberOffsets(source)) {
-    const node = nodes[nodeId]
-    if (!node) continue
-    out.push({
-      key: nodeId,
-      left: anchorRect.left + offset.x * renderZoom,
-      top: anchorRect.top + offset.y * renderZoom,
-      width: node.rect.size.width * renderZoom,
-      height: node.rect.size.height * renderZoom,
-    })
-  }
-  return out
-}
-
-// -----------------------------------------------------------------------------
-// Ghost, window-shaped rect mirroring the panel that will land.
-// -----------------------------------------------------------------------------
+/** Canvas-space height up to which a ghost is all title. */
+const LABEL_HEIGHT = 48
 
 function GhostWindow({
   left,
   top,
   width,
   height,
+  zoom,
   title,
 }: {
   left: number
   top: number
   width: number
   height: number
+  zoom: number
   title: React.ReactNode
 }) {
+  const label = height <= LABEL_HEIGHT * zoom
   return (
     <div
       data-drag-overlay-ghost="true"
@@ -132,7 +103,7 @@ function GhostWindow({
         top,
         width,
         height,
-        borderRadius: 8,
+        borderRadius: NODE_CORNER_RADIUS * zoom,
         border: '1.5px solid var(--drop-outline)',
         background: 'var(--drop-fill)',
         boxShadow: '0 8px 24px var(--shadow-node)',
@@ -144,13 +115,12 @@ function GhostWindow({
     >
       <div
         style={{
-          height: 24,
+          ...(label
+            ? { flex: 1, minHeight: 0, gap: 8 * zoom, padding: `0 ${13 * zoom}px`, fontSize: 13 * zoom }
+            : { height: 24, flexShrink: 0, gap: 6, padding: '0 10px', fontSize: 11, borderBottom: '1px solid var(--border-subtle)' }),
           background: 'var(--surface-2)',
-          borderBottom: `1px solid var(--border-subtle)`,
           display: 'flex',
           alignItems: 'center',
-          padding: '0 10px',
-          fontSize: 11,
           color: 'var(--text-primary)',
           fontWeight: 500,
           letterSpacing: 0.2,
@@ -158,7 +128,7 @@ function GhostWindow({
       >
         {title}
       </div>
-      <div
+      {!label && <div
         style={{
           flex: 1,
           display: 'flex',
@@ -171,7 +141,7 @@ function GhostWindow({
         }}
       >
         Drop to place
-      </div>
+      </div>}
     </div>
   )
 }

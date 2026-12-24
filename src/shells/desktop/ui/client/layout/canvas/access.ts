@@ -6,7 +6,6 @@ import type { Point, Size } from '@workspace/canvas/contract'
 import {
   MAIN_WINDOW,
   canvasOf,
-  dockPanels,
   type CanvasId,
   type NodeId,
   type PanelId,
@@ -15,10 +14,10 @@ import {
 } from '@workspace/document/contract'
 import { canvasViewFor } from './registry'
 
-/** The first canvas whose canvas panel sits in the window's dock (tree
- *  order), else any canvas. */
+/** The first canvas whose canvas panel is in the window (list order), else
+ *  any canvas. */
 export function primaryCanvasId(doc: WorkspaceDocument, windowId: WindowId = MAIN_WINDOW): CanvasId | null {
-  for (const id of dockPanels(doc.windows[windowId]?.dock)) {
+  for (const id of doc.windows[windowId]?.panels ?? []) {
     const canvasId = doc.panels[id]?.canvasId
     if (canvasId && doc.canvases[canvasId]) return canvasId
   }
@@ -38,16 +37,4 @@ export function activeCanvasId(workspaceId: string, windowId: WindowId = MAIN_WI
     if (host) return host
   }
   return primaryCanvasId(doc, windowId)
-}
-
-/** Moves a placed panel onto a canvas as a new node (a drop onto a canvas).
- *  With `exact` the node lands at `position` as given. */
-export function placePanelOnCanvas(
-  workspaceId: string,
-  canvasId: CanvasId,
-  panelId: PanelId,
-  options: { position?: Point; size?: Size; exact?: boolean; focus?: boolean } = {},
-): NodeId | null {
-  const store = canvasViewFor(workspaceId, canvasId)
-  return store ? store.getState().placePanel(panelId, options) : null
 }

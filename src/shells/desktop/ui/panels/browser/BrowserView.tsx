@@ -15,7 +15,7 @@ import {
   RotateCw as ArrowClockwise,
   Star,
 } from 'lucide-react'
-import { Button, isMacKeyboard, PanelCenteredState, panelMayTakeFocus, POPOVER_SURFACE, Spinner, Tooltip } from '../../kernel/interaction'
+import { Button, isMacKeyboard, PanelCenteredState, panelMayTakeFocus, POPOVER_SURFACE, Spinner, IconButton } from '../../kernel/interaction'
 import { clientUi } from '@kernel/interaction'
 import { useRuntime } from '../../kernel/rpc'
 import { clientIdentity } from '@client/connections'
@@ -413,7 +413,6 @@ function BrowserContent({ workspaceId, panelId, partition, snapshot, send, visib
     if (agentCursor && agentCursor.event.kind !== 'done') quietly({ kind: 'releaseAgentCursor' })
   }
   const reload = () => { host.historyAction('reload') }
-  const iconButton = 'w-7 h-[var(--ctl-h)] flex items-center justify-center rounded-[var(--node-tab-radius,6px)] hover:bg-hover disabled:opacity-30 disabled:hover:bg-transparent text-secondary hover:text-primary transition-colors'
 
   return (
     <div
@@ -447,21 +446,33 @@ function BrowserContent({ workspaceId, panelId, partition, snapshot, send, visib
 
         <div className="flex h-[var(--bar-h)] shrink-0 items-center gap-1 border-b border-subtle bg-surface-1 px-[var(--bar-pad)]" data-browser-toolbar>
           <div className="flex shrink-0 items-center gap-1">
-            <Tooltip action={panelCommandActionId('browser', 'back')} label="Back">
-              <button onClick={() => host.historyAction('back')} disabled={!canGoBack} className={iconButton} aria-label="Back">
-                <ArrowLeft size={14} />
-              </button>
-            </Tooltip>
-            <Tooltip action={panelCommandActionId('browser', 'forward')} label="Forward">
-              <button onClick={() => host.historyAction('forward')} disabled={!canGoForward} className={iconButton} aria-label="Forward">
-                <ArrowRight size={14} />
-              </button>
-            </Tooltip>
-            <Tooltip action={panelCommandActionId('browser', 'reload')} label="Reload">
-              <button onClick={reload} disabled={isStartPage(currentUrl)} className={iconButton} aria-label="Reload">
-                {isLoading ? <Spinner size={14} /> : <ArrowClockwise size={14} />}
-              </button>
-            </Tooltip>
+            <IconButton
+              label="Back"
+              action={panelCommandActionId('browser', 'back')}
+              bar
+              onClick={() => host.historyAction('back')}
+              disabled={!canGoBack}
+            >
+              <ArrowLeft size={14} />
+            </IconButton>
+            <IconButton
+              label="Forward"
+              action={panelCommandActionId('browser', 'forward')}
+              bar
+              onClick={() => host.historyAction('forward')}
+              disabled={!canGoForward}
+            >
+              <ArrowRight size={14} />
+            </IconButton>
+            <IconButton
+              label="Reload"
+              action={panelCommandActionId('browser', 'reload')}
+              bar
+              onClick={reload}
+              disabled={isStartPage(currentUrl)}
+            >
+              {isLoading ? <Spinner size={14} /> : <ArrowClockwise size={14} />}
+            </IconButton>
           </div>
 
           <div className="flex-1 relative h-[var(--ctl-h)]">
@@ -495,15 +506,7 @@ function BrowserContent({ workspaceId, panelId, partition, snapshot, send, visib
                 aria-label="Address bar"
               />
               {isStartPage(currentUrl) && (
-                <button
-                  type="button"
-                  onClick={() => navigate(inputUrl)}
-                  disabled={!inputUrl.trim()}
-                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-secondary transition-colors hover:text-primary disabled:opacity-50"
-                  aria-label="Open address"
-                >
-                  <ArrowUpRight size={15} />
-                </button>
+                <IconButton label="Open address" size={20} onClick={() => navigate(inputUrl)} disabled={!inputUrl.trim()}><ArrowUpRight size={15} /></IconButton>
               )}
             </div>
             <UrlSuggestions
@@ -516,50 +519,36 @@ function BrowserContent({ workspaceId, panelId, partition, snapshot, send, visib
           </div>
 
           {downloads.length > 0 && (
-            <Tooltip label="Downloads">
-              <button
-                ref={downloadButtonRef}
-                type="button"
-                onClick={() => setDownloadsOpen((open) => !open)}
-                className={`relative flex h-[var(--ctl-h)] w-7 items-center justify-center rounded-[var(--node-tab-radius,6px)] transition-colors hover:bg-hover hover:text-primary ${
-                  downloadsOpen ? 'bg-hover text-primary' : 'text-secondary'
-                }`}
-                aria-label="Downloads"
-                aria-expanded={downloadsOpen}
-              >
-                {downloads.some((download) => download.state === 'progressing')
-                  ? <Spinner size={14} label="Downloading" />
-                  : <DownloadSimple size={14} />}
-              </button>
-            </Tooltip>
+            <IconButton
+              label="Downloads"
+              bar
+              active={downloadsOpen}
+              ref={downloadButtonRef}
+              onClick={() => setDownloadsOpen((open) => !open)}
+              aria-expanded={downloadsOpen}
+            >
+              {downloads.some((download) => download.state === 'progressing') ? <Spinner size={14} label="Downloading" /> : <DownloadSimple size={14} />}
+            </IconButton>
           )}
 
           {!isStartPage(currentUrl) && (
             <>
-              <Tooltip label={isBookmarked ? 'Remove bookmark' : 'Bookmark this page'}>
-                <button
-                  onClick={() => { if (canBookmark) void browserData?.toggleBookmark(currentUrl, activeTab.title || currentUrl) }}
-                  disabled={!canBookmark}
-                  className={`w-7 h-[var(--ctl-h)] flex items-center justify-center rounded-[var(--node-tab-radius,6px)] transition-colors disabled:opacity-30 ${
-                    isBookmarked ? 'text-agent hover:bg-hover' : 'text-secondary hover:text-primary hover:bg-hover'
-                  }`}
-                  aria-label={isBookmarked ? 'Remove bookmark' : 'Bookmark this page'}
-                >
-                  <Star size={13} />
-                </button>
-              </Tooltip>
+              <IconButton
+                label={isBookmarked ? 'Remove bookmark' : 'Bookmark this page'}
+                bar
+                tone={isBookmarked ? 'agent' : 'default'}
+                onClick={() => { if (canBookmark) void browserData?.toggleBookmark(currentUrl, activeTab.title || currentUrl) }}
+                disabled={!canBookmark}
+              >
+                <Star size={13} />
+              </IconButton>
               {bridge && (
-                <Tooltip label="Screenshot">
-                  <button onClick={() => void takeScreenshot()} className={iconButton} aria-label="Screenshot">
-                    <Camera size={13} />
-                  </button>
-                </Tooltip>
+                <IconButton label="Screenshot" bar onClick={() => void takeScreenshot()}><Camera size={13} /></IconButton>
               )}
             </>
           )}
 
           <BrowserMenu
-            className={iconButton}
             bookmarks={bookmarks}
             onNewTab={() => quietly({ kind: 'newTab' })}
             onNavigate={navigate}

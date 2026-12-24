@@ -25,6 +25,7 @@
 // user's PATH, but the runtime is always a working node on this host.
 
 import type { PatchHistory } from '@workspace/repository/runtime'
+import { RpcError } from '@kernel/rpc/contract'
 import { shQuote } from '@runtime/daemon/contract'
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto'
 import http from 'http'
@@ -38,6 +39,7 @@ import type { AgentSessionStores } from '../sessions/types'
 import type { ConversationLog } from '../sessions/conversationLog'
 import { APPROVAL_CONFIG_READERS, type ApprovalConfigReader } from './approvalConfig'
 import { HOOK_TRUST_READERS, type HookTrustReader } from './hookTrust'
+import { mainCheckoutOf } from './mainCheckout'
 import {
   AGENTS,
   AGENT_APPROVAL_DETECTION,
@@ -72,12 +74,14 @@ export interface AgentHooks {
   onChanges(listener: (cwd: string) => void): () => void
   registerChangeTerminal(terminalId: string, terminal: AgentChangeTerminal): void
   unregisterChangeTerminal(terminalId: string): void
+  /** The agent in a terminal quit: what it had running writes nothing more. */
+  changeAgentGone(terminalId: string): void
   listChanges(cwd: string): Promise<StoredAgentChange[]>
   listChangesForTotals(cwd: string): Promise<StoredAgentChange[]>
   readChanges(cwd: string, knownRevision?: string): Promise<StoredChangesSnapshot>
   /** Resolve context at the actual injection boundary, after lifecycle events.
    *  A static value is useful for callers without a delivery policy. */
-  setPromptContext(terminalId: string, context: string | null | ((agentId: AgentId, sessionId?: string) => string | null)): void
+  setPromptContext(terminalId: string, context: string | null | ((agentId: AgentId, sessionId?: string) => Promise<string | null>)): void
   /** The full spawn env for a PTY: hook endpoint + this terminal's derived
    *  token + CATE_TERMINAL_ID=ptyId. Agent-agnostic (the per-agent tri-state
    *  is enforced by prepareWorkspace, the only injection channel) and repo-free,
@@ -123,6 +127,9 @@ export interface AgentHooks {
   identifyProcessSession(agentId: AgentId, pid: number): Promise<AgentSessionLocator | null>
   /** Read the CLI's visible conversation from its own store on this host. */
   readConversation(session: AgentSessionLocator, conversationLog?: ConversationLog): Promise<AgentConversationMessage[] | null>
+  /** Readies a session whose process is gone to continue in the checkout
+   *  `to`. Rejects when its CLI could not. */
+  relocateSession(agentId: AgentId, sessionId: string, to: string, env: NodeJS.ProcessEnv): Promise<void>
   /** Changes whenever the session's conversation may have (its store files'
    *  times and sizes); null when its store cannot tell. */
   conversationStamp(session: AgentSessionLocator): Promise<string | null>
@@ -175,7 +182,7 @@ export interface AgentHooksDeps {
   isTrusted?: () => boolean
   /** Tests shorten the bounded post-hook metadata retry window. */
   titleRetryDelaysMs?: readonly number[]
-  /** A reported edit could not be saved. */
+  /** Agent edits could not be captured or saved. */
   onChangeError?: (error: unknown) => void
   /** Readers of each config-detected CLI's approval config (tests replace them). */
   approvalConfigReaders?: Partial<Record<AgentId, ApprovalConfigReader>>
@@ -232,10 +239,10 @@ async function hooksEnabled(
   const mode = resolveAgentHookMode(config, agentId)
   if (mode !== 'auto') return agentHooksEnabled(mode, false)
   const folder = agentHookFolder(agentId)
-  const folderPresent = launchedAgentId !== agentId && !!(folder && (
+  const folderPresent = launchedAgentId !== agentId && !!(
     (cwd && await dirExists(path.join(cwd, folder))) ||
     (baseCwd && await dirExists(path.join(baseCwd, folder)))
-  ))
+  )
   return agentHooksEnabled(mode, agentHookInUse(agentId, { folderPresent, launchedAgentId }))
 }
 
@@ -302,14 +309,14 @@ setTimeout(() => process.exit(0), 10000)
 `
 
 export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
-  const changes = createAgentChangesStore(deps.changesDir, deps.panelTitle, deps.patchHistory, deps.pullRequestNumber)
+  const changes = createAgentChangesStore(deps.changesDir, deps.panelTitle, deps.patchHistory, deps.pullRequestNumber, deps.onChangeError)
   const homeDir = deps.homeDir ?? os.homedir()
   const listeners = new Set<(event: AgentHookEvent) => void>()
   const toolCallListeners = new Set<(terminalId: string, call: AgentToolCall) => void>()
   let ready: Promise<HookState> | null = null
   let disposed = false
   const inputSessions = new Map<string, Pick<AgentHookEvent, 'agentId' | 'sessionId'>>()
-  const promptContexts = new Map<string, string | ((agentId: AgentId, sessionId?: string) => string | null)>()
+  const promptContexts = new Map<string, string | ((agentId: AgentId, sessionId?: string) => Promise<string | null>)>()
   /** The env each PTY's CLI resolves its config with. */
   const cliEnvs = new Map<string, NodeJS.ProcessEnv>()
   const approvalCache = new Map<string, { time: number; value: Promise<AgentApprovalDetection> }>()
@@ -351,13 +358,13 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
     return value
   }
 
-  const takePromptContext = (agentId: AgentId, terminalId: string, sessionId?: string): string => {
+  const takePromptContext = async (agentId: AgentId, terminalId: string, sessionId?: string): Promise<string> => {
     const source = promptContexts.get(terminalId)
-    return (typeof source === 'function' ? source(agentId, sessionId) : source) ?? ''
+    return (typeof source === 'function' ? await source(agentId, sessionId) : source) ?? ''
   }
-  const encodedPromptContext = (agentId: AgentId, terminalId: string, sessionId?: string): string => {
+  const encodedPromptContext = async (agentId: AgentId, terminalId: string, sessionId?: string): Promise<string> => {
     if (AGENT_DEFS[agentId]?.promptContextHook !== 'additional-context') return ''
-    const context = takePromptContext(agentId, terminalId, sessionId)
+    const context = await takePromptContext(agentId, terminalId, sessionId)
     if (!context) return ''
     return JSON.stringify({
       hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: context },
@@ -447,7 +454,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       // tracker re-stamps the same (correct) session; the raw marker lets a
       // consumer tell this apart from a real hook turn-end.
       interruptWatches.delete(terminalId)
-      emit({
+      const ended: AgentHookEvent = {
         terminalId,
         agentId: w.agentId,
         kind: 'turn-end',
@@ -456,7 +463,10 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
         transcriptPath: w.transcriptPath,
         interrupted: true,
         raw: {},
-      })
+      }
+      // The interrupted turn's spans end with it.
+      changes.ingestHook(terminalId, w.agentId, ended, null)
+      emit(ended)
     }
     stopInterruptTimerIfIdle()
   }
@@ -534,7 +544,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
               || !tokenMatches(req.headers.authorization, secret, body.terminalId)) {
               res.statusCode = 401; res.end(); return
             }
-            const context = takePromptContext(body.agentId as AgentId, body.terminalId, typeof body.sessionId === 'string' ? body.sessionId : undefined)
+            const context = await takePromptContext(body.agentId as AgentId, body.terminalId, typeof body.sessionId === 'string' ? body.sessionId : undefined)
             res.statusCode = 200
             res.setHeader('content-type', 'text/plain; charset=utf-8')
             res.end(context)
@@ -584,7 +594,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
               const spec = AGENT_HOOK_SPECS[agentId as AgentId]
               const call = spec ? spec.toolCall(body.payload as Record<string, unknown>) : null
               if (spec) {
-                try { await changes.ingestHook(terminalId, agentId as AgentId, event, call) }
+                try { changes.ingestHook(terminalId, agentId as AgentId, event, call, spec.toolStart?.(body.payload as Record<string, unknown>) ?? null) }
                 catch (error) { deps.onChangeError?.(error) }
               }
               if (call) {
@@ -596,7 +606,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
                 emit(event)
                 // Boundaries (including an identity first reported on submit)
                 // are resolved before selecting and consuming the exact payload.
-                if (event.kind === 'turn-start') output = encodedPromptContext(agentId as AgentId, terminalId, event.sessionId ?? undefined)
+                if (event.kind === 'turn-start') output = await encodedPromptContext(agentId as AgentId, terminalId, event.sessionId ?? undefined)
                 // Awaited (a cheap local stat) so the watch is armed by the time
                 // the bridge's post resolves — no window where the interrupt
                 // marker could land before the baseline is taken.
@@ -725,6 +735,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
     },
     registerChangeTerminal: (terminalId, terminal) => changes.registerTerminal(terminalId, terminal),
     unregisterChangeTerminal: (terminalId) => changes.unregisterTerminal(terminalId),
+    changeAgentGone: (terminalId) => changes.agentGone(terminalId),
     listChanges: (cwd) => changes.list(cwd),
     listChangesForTotals: (cwd) => changes.listForTotals(cwd),
     onChanges: (listener) => changes.onChange(listener),
@@ -767,14 +778,18 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
         return
       }
       const excludeRels: string[] = []
+      // The workspace root when `cwd` is a linked worktree of it. Another main
+      // checkout is outside the workspace, so not Cate's to write to.
+      const mainCheckout = autoBaseCwd && await mainCheckoutOf(cwd) === autoBaseCwd ? autoBaseCwd : null
       for (const agent of AGENTS) {
         const spec = AGENT_HOOK_SPECS[agent.id]
         if (!spec.projectFiles) continue
+        const targets = (mainCheckout && spec.readsMainCheckout ? [cwd, mainCheckout] : [cwd])
+          .flatMap((dir) => spec.projectFiles!.map((pf) => ({ pf, filePath: path.join(dir, pf.relPath) })))
         const mode = resolveAgentHookMode(config, agent.id)
         // 'off': reclaim anything we previously injected, then move on.
         if (mode === 'off') {
-          for (const pf of spec.projectFiles) {
-            const filePath = path.join(cwd, pf.relPath)
+          for (const { pf, filePath } of targets) {
             let existing: string
             try {
               existing = await readFile(filePath, 'utf-8')
@@ -790,8 +805,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
         }
         if (!await hooksEnabled(agent.id, config, cwd, autoBaseCwd, launchedAgentId)) continue
         const ctx = state.contexts.get(agent.id)!
-        for (const pf of spec.projectFiles) {
-          const filePath = path.join(cwd, pf.relPath)
+        for (const { pf, filePath } of targets) {
           let existing: string | null = null
           try {
             existing = await readFile(filePath, 'utf-8')
@@ -817,6 +831,14 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
     async identifyProcessSession(agentId, pid) {
       const identify = sessionStores[agentId]?.processSession
       return identify ? identify(await processFiles(pid), homeDir).catch(() => null) : null
+    },
+
+    async relocateSession(agentId, sessionId, to, env) {
+      const relocate = sessionStores[agentId].relocate
+      if (!relocate) return
+      // It runs the CLI, and trust may be gone since the terminal asked.
+      if (deps.isTrusted?.() === false) throw new RpcError('untrusted', 'The workspace is not trusted')
+      await relocate(sessionId, to, env)
     },
 
     async readConversation(session, conversationLog) {
@@ -854,8 +876,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
         // Only touch the filesystem for a real repo cwd (never ~ or a relative
         // path — same policy as prepareWorkspace).
         if (repoLocal) {
-          const folder = agentHookFolder(agent.id)
-          folderPresent = folder ? await dirExists(path.join(cwd, folder)) : false
+          folderPresent = await dirExists(path.join(cwd, agentHookFolder(agent.id)))
           injected = await injectedIn(agent.id, cwd)
         }
         const approval = AGENT_APPROVAL_DETECTION[agent.id]
@@ -871,8 +892,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
     async inspectFolders(cwd) {
       const repoLocal = isRepoLocalCwd(cwd, homeDir)
       return await Promise.all(AGENTS.map(async (agent) => {
-        const folder = agentHookFolder(agent.id)
-        return { agentId: agent.id, folderPresent: repoLocal && !!folder && await dirExists(path.join(cwd, folder)) }
+        return { agentId: agent.id, folderPresent: repoLocal && await dirExists(path.join(cwd, agentHookFolder(agent.id))) }
       }))
     },
 

@@ -1,4 +1,4 @@
-// Client-local work that should not be cut off by quitting (section 15): the
+// Client-local work that should not be cut off by quitting: the
 // labels go to main, which asks before quitting while any is held.
 
 type Sink = (labels: string[]) => void

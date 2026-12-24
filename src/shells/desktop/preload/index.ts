@@ -1,5 +1,5 @@
 // The desktop preload: the desktop IPC declared in `../contract` and nothing
-// else (architecture 15). Exposed as `window.cateDesktop`, plus the browser
+// else. Exposed as `window.cateDesktop`, plus the browser
 // page bridge as `window.cateBrowserPage`. No workspace work crosses it.
 //
 // This entry must bundle self-contained: Electron's sandboxed preload loader
@@ -161,6 +161,7 @@ const api: DesktopApi = {
     close: () => invoke(C.windowClose),
     setTitle: (title) => invoke(C.windowSetTitle, title),
     state: () => invoke(C.windowState),
+    keepDrawing: () => ipcRenderer.send(C.windowKeepDrawing),
     onState: (listener) => listen(C.windowStateChanged, listener),
     onCloseRequested: (listener) => listen(C.windowCloseRequested, listener),
     anyFullscreen: () => ipcRenderer.sendSync(C.anyFullscreen) === true,
@@ -270,10 +271,6 @@ const api: DesktopApi = {
   web: {
     partitionFor: (workspace) => invoke(C.webPartition, workspace),
     release: (workspace) => invoke(C.webRelease, workspace),
-  },
-  webgl: {
-    request: (panelId) => invoke(C.webglRequest, panelId),
-    release: (panelId) => ipcRenderer.send(C.webglRelease, panelId),
   },
 }
 

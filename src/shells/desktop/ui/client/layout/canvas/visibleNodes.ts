@@ -1,6 +1,8 @@
 // Viewport culling: only nodes near the visible area mount, so off-screen
-// terminals and editors hold no live xterm or Monaco. Focused, locked and
+// panels draw nothing and editors hold no live Monaco. Focused, locked and
 // keep-mounted nodes (native surfaces, whose guest would reload) are exempt.
+// Mounting one can take longer than a frame, so while the camera glides only
+// the exempt ones mount; the rest show as a NodeFrame until it lands.
 
 import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import { createStore } from 'zustand/vanilla'
@@ -72,7 +74,7 @@ function selectVisibleNodeIds(s: CanvasView, keepMounted: ReadonlySet<PanelId>) 
   const sorted = sortedByCreation(nodes)
   const inViewport: NodeId[] = []
   if (width === 0 || height === 0 || z <= 0) {
-    return { nearby: sorted.map((n) => n.id), inViewport }
+    return { nearby: sorted.map((n) => n.id), inViewport, exempt: EMPTY }
   }
 
   const focused = focusedNodeId(s)
@@ -85,18 +87,20 @@ function selectVisibleNodeIds(s: CanvasView, keepMounted: ReadonlySet<PanelId>) 
   const marginY = height / z * 0.25
 
   const nearby: NodeId[] = []
+  const exempt = new Set<NodeId>()
   for (const n of sorted) {
     const { x, y } = n.origin
     const nr = x + n.size.width
     const nb = y + n.size.height
     const intersects = nr >= left && x <= right && nb >= top && y <= bottom
     if (intersects) inViewport.push(n.id)
-    if (intersects || n.id === focused || n.isLocked || keepAlive.has(n.id)
+    if (n.id === focused || n.isLocked || keepAlive.has(n.id)) exempt.add(n.id)
+    if (intersects || exempt.has(n.id)
       || (nr >= left - marginX && x <= right + marginX && nb >= top - marginY && y <= bottom + marginY)) {
       nearby.push(n.id)
     }
   }
-  return { nearby, inViewport }
+  return { nearby, inViewport, exempt }
 }
 
 export function useMountedNodeIds(store: CanvasViewStore, keepMounted: ReadonlySet<PanelId>): NodeId[] {
@@ -106,8 +110,11 @@ export function useMountedNodeIds(store: CanvasViewStore, keepMounted: ReadonlyS
 
   useLayoutEffect(() => {
     let settleTimer: ReturnType<typeof setTimeout> | undefined
+    /** The person made the last camera move, not a glide. */
+    let byHand = false
     let frame: number | undefined
-    let nearby: NodeId[] = []
+    /** What to mount next, one per frame. */
+    let queue: NodeId[] = []
     let publishedNodes: CanvasView['nodes'] | undefined
     const mounted = new Set(mounts.getState())
 
@@ -121,10 +128,10 @@ export function useMountedNodeIds(store: CanvasViewStore, keepMounted: ReadonlyS
       if (!shallowArrayEqual(current, ids)) mounts.setState(ids, true)
     }
     const stage = () => {
-      if (frame !== undefined || nearby.every((id) => mounted.has(id))) return
+      if (frame !== undefined || queue.every((id) => mounted.has(id))) return
       frame = requestAnimationFrame(() => {
         frame = undefined
-        const next = nearby.find((id) => !mounted.has(id))
+        const next = queue.find((id) => !mounted.has(id))
         if (next === undefined) return
         mounted.add(next)
         publish()
@@ -133,12 +140,12 @@ export function useMountedNodeIds(store: CanvasViewStore, keepMounted: ReadonlyS
     }
     const reconcile = (state: CanvasView, moving: boolean) => {
       const visible = selectVisibleNodeIds(state, keepMounted)
-      nearby = visible.nearby
+      queue = state.gliding ? visible.nearby.filter((id) => visible.exempt.has(id)) : visible.nearby
       if (moving) {
-        for (const id of visible.inViewport) mounted.add(id)
+        if (byHand) for (const id of visible.inViewport) mounted.add(id)
         for (const id of mounted) if (!state.nodes[id]) mounted.delete(id)
       } else {
-        const wanted = new Set(nearby)
+        const wanted = new Set(visible.nearby)
         for (const id of mounted) if (!wanted.has(id)) mounted.delete(id)
       }
       publish()
@@ -152,10 +159,12 @@ export function useMountedNodeIds(store: CanvasViewStore, keepMounted: ReadonlyS
         || state.containerSize !== previous.containerSize
         || state.selection !== previous.selection
         || state.selectionActive !== previous.selectionActive
+        || state.gliding !== previous.gliding
       if (!cameraChanged && !structural) return
 
       // Grow coverage during camera movement and defer unmounts until idle.
-      // Nodes already crossing the viewport bypass the offscreen mount budget.
+      // Nodes already crossing the viewport bypass the offscreen mount budget
+      // when the person moves the camera.
       if (cameraChanged) {
         clearTimeout(settleTimer)
         settleTimer = setTimeout(() => {
@@ -163,7 +172,8 @@ export function useMountedNodeIds(store: CanvasViewStore, keepMounted: ReadonlyS
           reconcile(store.getState(), false)
         }, 120)
       }
-      reconcile(state, settleTimer !== undefined)
+      if (cameraChanged) byHand = !state.gliding && !previous.gliding
+      reconcile(state, state.gliding || settleTimer !== undefined)
     })
     return () => {
       unsubscribe()

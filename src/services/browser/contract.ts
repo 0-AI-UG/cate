@@ -1,6 +1,6 @@
 // services/browser: browser data shared by the runtime and clients, and
 // agent control of pages: the `cate.browser.*` spec, the page operations a
-// browser session sends its driving client and the page protocol (10.2).
+// browser session sends its driving client and the page protocol.
 
 export * from './contract/types'
 export * from './contract/history'

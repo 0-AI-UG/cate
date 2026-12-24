@@ -1,21 +1,25 @@
-// What an execution panel knows about its connected panels: who they are,
-// when their context goes with a prompt, and whether the last prompt took it.
+// What an execution panel knows about its connections: what flows to it and
+// where its own context goes, when that goes with a prompt, and whether the
+// last prompt took it.
 // Draws nothing: the panel's own view shows it (the terminal's agent overlay).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { PanelRecord } from '@workspace/document/contract'
-import { panelReference, relationContextMode, relationGraph, relationGraphPanels, relationTargetIds, type RelationContextMode } from '@workspace/relations/contract'
-import { disconnectPanels, setRelationContextMode } from './actions'
-import { relationRoleOf, useRelationMap, useRelationPanels, useRelationsEnabled } from './host'
+import { panelEnd, type PanelRecord } from '@workspace/document/contract'
+import { contextFlow, flowDocument, flowPanels, flowSources, panelReference, relationContextMode, type FlowSource, type RelationContextMode } from '@workspace/relations/contract'
+import { disconnectSource, setRelationContextMode } from './actions'
+import { relationRoleOf, useRelationCanvases, useRelationMap, useRelationPanels, useRelationsEnabled } from './host'
 import { relationUiPort, type RelationContextTransport } from './port'
 
+/** A panel, note or skill whose context flows to the panel; `direct`: by a line of
+ *  its own, which can be removed here, not through an area. */
+export type ConnectedEnd = FlowSource
+
 export interface PanelConnectionsState {
-  /** The panels of the panel's relation graph (what its context names), in
-   *  walk order; empty when relations are off or the panel cannot take a
-   *  prompt. */
-  connected: PanelRecord[]
-  /** The ids of `connected` the panel's own relations point to. */
-  direct: ReadonlySet<string>
+  /** What flows to the panel (what its context holds), in walk order; empty
+   *  when relations are off. */
+  connected: ConnectedEnd[]
+  /** The panels the panel's own context flows to. */
+  receivers: PanelRecord[]
   mode: RelationContextMode
   /** How the panel's agent takes context; null when no agent runs. */
   transport: RelationContextTransport | null
@@ -23,10 +27,11 @@ export interface PanelConnectionsState {
   armed: boolean
   /** Context went with a prompt a moment ago. */
   justSent: boolean
-  /** Pastes a connected panel's reference into the panel. */
-  insert(target: PanelRecord): void
-  /** Removes the relation between the panel and a directly connected one. */
-  disconnect(target: PanelRecord): void
+  /** Pastes a reference to a panel or skill, or a note's text, into the
+   *  panel. */
+  insert(content: ConnectedEnd['content']): void
+  /** Removes the line a direct end flows to the panel by. */
+  disconnect(source: ConnectedEnd): void
   setMode(mode: RelationContextMode): void
   /** Opens what the runtime would send, as an unsaved text panel. */
   preview(): Promise<void>
@@ -39,25 +44,31 @@ export function usePanelConnections(workspaceId: string, panel: PanelRecord): Pa
   // A host may keep a stale record prop while the panel stays mounted.
   const current = records[panel.id] ?? panel
   const transport = relationUiPort().useContextTransport(workspaceId, current)
+  const canvases = useRelationCanvases(workspaceId)
   const connected = useMemo(() => (enabled
-    ? relationGraphPanels(relationGraph(panel.id, Object.values(relationMap), (id) => (id === panel.id ? current : records[id]), relationRoleOf))
-    : []), [current, enabled, panel.id, records, relationMap])
-  const direct = useMemo(() => new Set(relationTargetIds(panel.id, Object.values(relationMap))), [panel.id, relationMap])
+    ? flowSources(contextFlow(panelEnd(panel.id), Object.values(relationMap), 'in'), flowDocument({ panels: records, canvases }))
+    : []), [canvases, enabled, panel.id, records, relationMap])
+  const receivers = useMemo(() => (enabled
+    ? flowPanels(contextFlow(panelEnd(panel.id), Object.values(relationMap), 'out'), records)
+    : []), [enabled, panel.id, records, relationMap])
   const mode = relationContextMode(current.fields)
   const justSent = useJustSent(transport?.sentAt)
-  const insert = useCallback((target: PanelRecord) => {
-    relationUiPort().pasteReference(workspaceId, panel.id, `${panelReference(target, relationRoleOf)} `)
+  const insert = useCallback((content: ConnectedEnd['content']) => {
+    const text = 'panel' in content ? panelReference(content.panel, relationRoleOf)
+      : 'skill' in content ? `the skill ${JSON.stringify(content.skill)} (.cate/skills/${content.skill}/SKILL.md)`
+        : content.note.replace(/\s+/g, ' ')
+    relationUiPort().pasteReference(workspaceId, panel.id, `${text} `)
   }, [workspaceId, panel.id])
-  const disconnect = useCallback((target: PanelRecord) => disconnectPanels(workspaceId, panel.id, target.id), [workspaceId, panel.id])
+  const disconnect = useCallback((source: ConnectedEnd) => disconnectSource(workspaceId, panel.id, source.end), [workspaceId, panel.id])
   const setMode = useCallback((next: RelationContextMode) => setRelationContextMode(workspaceId, panel.id, next), [workspaceId, panel.id])
   const preview = useCallback(async () => {
     // What the runtime would send, guidance included.
     const content = await relationUiPort().previewContext(workspaceId, panel.id)
-    if (content !== null) await relationUiPort().openTextPreview({ workspaceId, sourcePanelId: panel.id, title: 'Connected panel context.md', content })
+    if (content !== null) await relationUiPort().openTextPreview({ workspaceId, sourcePanelId: panel.id, title: 'Context.md', content })
   }, [workspaceId, panel.id])
   return {
     connected,
-    direct,
+    receivers,
     mode,
     transport,
     armed: mode !== 'off' && transport?.pending === true,

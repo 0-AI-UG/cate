@@ -1,7 +1,7 @@
 // The desktop ClientUi: in-app message boxes and OS actions over the desktop
 // IPC, settings through this window's overlay, and the portable in-app save
 // dialog. Methods tied to a feature are installed only when the
-// window declares it (12.2 rule 5).
+// window declares it.
 
 import type { ClientFeature } from '@kernel/rpc/contract'
 import type { ClientUi } from '@kernel/interaction/contract'
@@ -66,28 +66,43 @@ export function createDesktopClientUi(api: DesktopApi, features: readonly Client
       })
       return response === 0 ? 'cate' : response === 1 ? 'external' : 'cancel'
     },
-    async confirmCloseCanvas({ panelCount, canMove }) {
-      const panels = plural(panelCount, 'open panel', 'open panels')
-      if (!canMove) {
-        const response = await ask({
-          type: 'warning',
-          message: 'Close this canvas?',
-          detail: panelCount > 0 ? `This also closes its ${panels}.` : undefined,
-          buttons: ['Close', 'Cancel'],
-          defaultId: 0,
-          cancelId: 1,
-        })
-        return response === 0 ? 'close' : 'cancel'
-      }
+    async confirmCloseCanvas({ panelCount }) {
       const response = await ask({
         type: 'warning',
         message: 'Close this canvas?',
-        detail: `This canvas has ${panels}.`,
-        buttons: ['Move to Another Canvas', 'Delete All Panels', 'Cancel'],
+        detail: `This canvas has ${plural(panelCount, 'open panel', 'open panels')}.`,
+        buttons: ['Move to Another Canvas', 'Close All Panels', 'Cancel'],
         defaultId: 0,
         cancelId: 2,
       })
-      return response === 0 ? 'move' : response === 1 ? 'delete' : 'cancel'
+      return response === 0 ? 'move' : response === 1 ? 'close' : 'cancel'
+    },
+    async confirmCloseWork({ message, detail, canSave }) {
+      const answers = canSave ? ['save', 'discard', 'cancel'] as const : ['discard', 'cancel'] as const
+      const response = await ask({
+        type: 'warning',
+        message,
+        detail,
+        buttons: canSave ? ['Save and Close', 'Close Without Saving', 'Cancel'] : ['Close', 'Cancel'],
+        defaultId: canSave ? 0 : 1,
+        cancelId: answers.length - 1,
+      })
+      return answers[response] ?? 'cancel'
+    },
+    async confirmRemoveArea({ title, panels, items }) {
+      const held = [
+        ...(panels ? [plural(panels, 'panel', 'panels')] : []),
+        ...(items ? [plural(items, 'note, skill or area', 'notes, skills and areas')] : []),
+      ].join(' and ')
+      const response = await ask({
+        type: 'warning',
+        message: `Delete the area “${title || 'Untitled'}”?`,
+        detail: `It holds ${held}.`,
+        buttons: ['Delete Area Only', 'Delete Area and Everything in It', 'Cancel'],
+        defaultId: 0,
+        cancelId: 2,
+      })
+      return response === 0 ? 'area' : response === 1 ? 'contents' : 'cancel'
     },
     pickSavePath: showSavePathDialog,
     async confirmImportEntries({ count, destName }) {

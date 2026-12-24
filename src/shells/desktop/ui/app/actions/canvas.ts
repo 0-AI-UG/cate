@@ -10,6 +10,11 @@ import { clientStateFor, documentStoreFor } from '@client/document'
 import { closePanel, dockLeaf, focusPanel, registerActions, type ActionBinding, type ActionContext } from '@client/host'
 import {
   activeCanvasId,
+  addCanvasArea,
+  addCanvasNote,
+  editItem,
+  selectionSize,
+  soleSelectedItem,
   canvasViewFor,
   focusedNodeId,
   requestCanvasToolbarAction,
@@ -36,10 +41,12 @@ export const CANVAS_ACTIONS = defineActions({
   zoomReset: { title: 'Reset Zoom', key: key('0', { command: true }), menu: { bar: 'view', group: 'zoom', order: 2 }, keys: { fromGuests: true } },
   zoomToFit: { title: 'Zoom to Fit', key: key('1', { command: true }), menu: { bar: 'view', group: 'zoom', order: 3 }, contextMenus: ['canvas'] },
   zoomToSelection: { title: 'Zoom to Selection', key: key('2', { command: true }) },
+  newNote: { title: 'New Note', contextMenus: ['canvas'] },
+  newArea: { title: 'New Area (Around Selection)', contextMenus: ['canvas'] },
   focusNext: { title: 'Next Panel', key: key('\t', { control: true }), menu: { bar: 'go', group: 'panels', order: 0 } },
   focusPrevious: { title: 'Previous Panel', key: key('\t', { shift: true, control: true }), menu: { bar: 'go', group: 'panels', order: 1 } },
   autoLayout: { title: 'Auto Layout Canvas', key: key('l', { command: true, shift: true }), contextMenus: ['canvas'], keys: { yieldToText: true } },
-  tidyGrid: { title: 'Tidy Selected Panels into Grid', key: key('g', { command: true }), keys: { yieldToText: true, yieldToKeyboardOwner: true, yieldToOverlay: true } },
+  tidyGrid: { title: 'Tidy Selection into Grid', key: key('g', { command: true }), keys: { yieldToText: true, yieldToKeyboardOwner: true, yieldToOverlay: true } },
   navigateUp: { title: 'Navigate to Panel Above', key: key('↑', { command: true }), palette: false, keys: arrows },
   navigateDown: { title: 'Navigate to Panel Below', key: key('↓', { command: true }), palette: false, keys: arrows },
   navigateLeft: { title: 'Navigate to Panel Left', key: key('←', { command: true }), palette: false, keys: arrows },
@@ -49,8 +56,8 @@ export const CANVAS_ACTIONS = defineActions({
   panLeft: { title: 'Pan Canvas Left', key: key('←', { shift: true }), palette: false, keys: pans },
   panRight: { title: 'Pan Canvas Right', key: key('→', { shift: true }), palette: false, keys: pans },
   deleteNode: { title: 'Delete Focused Panel', key: key('Backspace', { command: true }), keys: { noRepeat: true, yieldToText: true, yieldToKeyboardOwner: true, yieldToList: true } },
-  selectAllNodes: { title: 'Select All Panels', key: key('a', { command: true }), palette: false, keys: canvasKeys },
-  deleteSelection: { title: 'Delete Selected Panels', key: key('Backspace'), aliasKeys: [key('delete')], palette: false, keys: { ...canvasKeys, noRepeat: true } },
+  selectAllNodes: { title: 'Select All', key: key('a', { command: true }), palette: false, keys: canvasKeys },
+  deleteSelection: { title: 'Delete Selection', key: key('Backspace'), aliasKeys: [key('delete')], palette: false, keys: { ...canvasKeys, noRepeat: true } },
   toggleMinimap: { title: 'Toggle Minimap', key: key('m', { command: true, shift: true }), menu: { bar: 'view', group: 'panes' } },
   // Control+Space is safe while typing; Shift+Space used to swallow ordinary spaces.
   // Ctrl+Space is Monaco's suggest and a shell's NUL.
@@ -58,6 +65,7 @@ export const CANVAS_ACTIONS = defineActions({
   selectTool: { title: 'Select Tool', key: key('1', { command: true, option: true }) },
   handTool: { title: 'Hand Tool', key: key('2', { command: true, option: true }) },
   openWorktreeMenu: { title: 'Parallel Worktrees', key: key('w', { command: true, option: true }), keys: { noRepeat: true } },
+  openSkillsMenu: { title: 'Skills', icon: 'puzzle', key: key('s', { command: true, option: true }), keys: { noRepeat: true } },
   toggleCanvasToolbar: { title: 'Expand / Collapse Canvas Toolbar', key: key('b', { command: true, option: true }), keys: { noRepeat: true } },
   toggleKeepAwake: { title: 'Toggle Keep Awake', key: key('k', { command: true, option: true }), keys: { noRepeat: true } },
 })
@@ -84,11 +92,11 @@ const canvasPanelIdOf = (canvas: ActiveCanvas): string | null => {
 }
 
 /** An action on the active canvas's view store; hidden without a canvas. */
-function onCanvas(run: (canvas: ActiveCanvas) => void | Promise<void>): ActionBinding {
+function onCanvas(run: (canvas: ActiveCanvas, context: ActionContext) => void | Promise<void>): ActionBinding {
   return {
     run: (context) => {
       const canvas = activeCanvas(context)
-      if (canvas) return run(canvas)
+      if (canvas) return run(canvas, context)
     },
     enabled: (context) => !!activeCanvas(context),
   }
@@ -137,6 +145,8 @@ export function canvasActionBindings(): { [K in keyof typeof CANVAS_ACTIONS]: Ac
     zoomReset: onCanvas(({ store }) => store.getState().moveCamera({ zoom: 1 })),
     zoomToFit: onCanvas(({ store }) => store.getState().zoomToFit()),
     zoomToSelection: onCanvas(({ store }) => store.getState().zoomToSelection()),
+    newNote: onCanvas((c, { point }) => { addCanvasNote(c.workspaceId, c.canvasId, c.store, point) }),
+    newArea: onCanvas((c, { point }) => { addCanvasArea(c.workspaceId, c.canvasId, c.store, point) }),
     focusNext: onCanvas(({ store }) => { const s = store.getState(); const next = s.nextNode(); if (next) s.focusAndCenter(next) }),
     focusPrevious: onCanvas(({ store }) => { const s = store.getState(); const prev = s.previousNode(); if (prev) s.focusAndCenter(prev) }),
     autoLayout: onCanvas(({ store }) => store.getState().autoLayout()),
@@ -156,13 +166,17 @@ export function canvasActionBindings(): { [K in keyof typeof CANVAS_ACTIONS]: Ac
     selectAllNodes: onCanvas(({ store }) => store.getState().selectAll()),
     deleteSelection: {
       run: (context) => { void activeCanvas(context)?.store.getState().deleteSelection() },
-      enabled: (context) => (activeCanvas(context)?.store.getState().selection.length ?? 0) > 0,
+      enabled: (context) => {
+        const canvas = activeCanvas(context)
+        return !!canvas && selectionSize(canvas.store.getState()) > 0
+      },
     },
     toggleMinimap: onCanvas(({ canvasId }) => useCanvasUi.getState().toggleMinimap(canvasId)),
     toggleTool: { run: () => { const ui = useCanvasUi.getState(); ui.setActiveTool(ui.activeTool === 'hand' ? 'select' : 'hand') } },
     selectTool: { run: setTool('select') },
     handTool: { run: setTool('hand') },
     openWorktreeMenu: toolbar('openWorktreeMenu'),
+    openSkillsMenu: toolbar('openSkillsMenu'),
     toggleCanvasToolbar: toolbar('toggleCanvasToolbar'),
     toggleKeepAwake: {
       run: ({ workspaceId }) => toggleKeepAwake(workspaceId),
@@ -204,7 +218,9 @@ export function handleCanvasKey(e: KeyboardEvent, ctx: KeyContext): boolean {
   const canvas = activeCanvas()
   if (!canvas) return false
   const state = canvas.store.getState()
-  if (e.key === 'Enter' && plain(e) && state.selection.length === 1) {
+  const item = soleSelectedItem(state)
+  if (e.key === 'Enter' && plain(e) && item) return editItem(item)
+  if (e.key === 'Enter' && plain(e) && selectionSize(state) === 1) {
     const id = state.selection[0]
     if (id === focusedNodeId(state) || !state.nodes[id]) return false
     state.focusNode(id)

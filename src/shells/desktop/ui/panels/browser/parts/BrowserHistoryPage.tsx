@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { History as ClockCounterClockwise, Trash } from 'lucide-react'
 import { clientUi } from '@kernel/interaction'
-import { SearchField, SecondaryButton } from '../../../kernel/interaction'
+import { SearchField, SecondaryButton, IconButton } from '../../../kernel/interaction'
 import type { BrowserHistoryEntry } from '@services/browser/contract'
 import { BrowserFavicon } from './BrowserFavicon'
 import { faviconForUrl } from '@panels/browser/contract'
@@ -68,14 +68,13 @@ export function BrowserHistoryPage({ history, onNavigate, onRemove: removeHistor
                   <span className="shrink-0">{new Date(entry.lastVisited).toLocaleString()}</span>
                 </div>
               </button>
-              <button
-                type="button"
+              <IconButton
+                label={`Remove ${entry.title || entry.url} from history`}
+                tone="muted"
                 onClick={() => removeHistory(entry.url)}
-                className="rounded-lg p-2 text-muted hover:bg-hover hover:text-primary"
-                aria-label={`Remove ${entry.title || entry.url} from history`}
               >
                 <Trash size={15} />
-              </button>
+              </IconButton>
             </div>
           ))}
         </div>

@@ -1,7 +1,7 @@
 // Downloads made by this client's webviews. Desktop main reports them per
 // guest; they are recorded with the runtime (`browserData.recordDownload`) for
 // the panel that owns the guest, so every client lists them. A finished
-// download is uploaded to the runtime's `browser/downloads/` (spec 10.2), so
+// download is uploaded to the runtime's `browser/downloads/`, so
 // agents find it; the recorded entry names that runtime path. Only this
 // client can open, reveal or cancel them.
 

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import * as pdfjsLib from 'pdfjs-dist'
-import { ArrowLeft, ArrowRight, Minus, Plus } from 'lucide-react'
-import { LoadingState } from '../../kernel/interaction'
+import { ArrowLeft, ArrowRight } from 'lucide-react'
+import { LoadingState, IconButton, ZoomControl } from '../../kernel/interaction'
 import { errorMessage } from '@kernel/interaction'
 import { DocumentErrorState } from './DocumentErrorState'
 
@@ -85,12 +85,14 @@ function PdfPage({ pdf, pageNumber, scale, placeholder, root, pageRef }: {
   )
 }
 
+const DEFAULT_SCALE = 1.5
+
 export default function PdfViewer({ data }: { data: Uint8Array }) {
   const [pdf, setPdf] = useState<pdfjsLib.PDFDocumentProxy | null>(null)
   const [placeholder, setPlaceholder] = useState({ width: 612, height: 792 })
   const [currentPage, setCurrentPage] = useState(1)
   const [numPages, setNumPages] = useState(0)
-  const [scale, setScale] = useState(1.5)
+  const [scale, setScale] = useState(DEFAULT_SCALE)
   const [error, setError] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
@@ -144,13 +146,12 @@ export default function PdfViewer({ data }: { data: Uint8Array }) {
   return (
     <div className="flex-1 flex flex-col min-h-0">
       <div className="flex items-center gap-2 px-3 py-1.5 bg-surface-2 border-b border-subtle text-xs text-muted">
-        <button onClick={() => goToPage(currentPage - 1)} disabled={currentPage <= 1} className="p-1 rounded-lg hover:bg-white/10 disabled:opacity-30" aria-label="Previous page"><ArrowLeft size={14} /></button>
+        <IconButton label="Previous page" size={24} onClick={() => goToPage(currentPage - 1)} disabled={currentPage <= 1}><ArrowLeft size={14} /></IconButton>
         <span>{currentPage} / {numPages}</span>
-        <button onClick={() => goToPage(currentPage + 1)} disabled={currentPage >= numPages} className="p-1 rounded-lg hover:bg-white/10 disabled:opacity-30" aria-label="Next page"><ArrowRight size={14} /></button>
+        <IconButton label="Next page" size={24} onClick={() => goToPage(currentPage + 1)} disabled={currentPage >= numPages}><ArrowRight size={14} /></IconButton>
         <div className="w-px h-4 bg-white/10 mx-1" />
-        <button onClick={() => setScale((s) => Math.max(0.5, s - 0.25))} className="p-1 rounded-lg hover:bg-white/10" aria-label="Zoom out"><Minus size={14} /></button>
-        <span>{Math.round(scale * 100)}%</span>
-        <button onClick={() => setScale((s) => Math.min(4, s + 0.25))} className="p-1 rounded-lg hover:bg-white/10" aria-label="Zoom in"><Plus size={14} /></button>
+        <ZoomControl percent={scale * 100} min={50} max={400} onReset={() => setScale(DEFAULT_SCALE)}
+          onZoomOut={() => setScale((s) => Math.max(0.5, s - 0.25))} onZoomIn={() => setScale((s) => Math.min(4, s + 0.25))} />
       </div>
       <div ref={setScroller} onScroll={onScroll} className="relative flex-1 overflow-auto bg-surface-0">
         <div className="flex flex-col items-center gap-4 p-4 w-max min-w-full">

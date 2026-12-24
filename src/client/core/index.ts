@@ -1,4 +1,4 @@
-// The client core's one entry (architecture 12, 15): every shell starts it
+// The client core's one entry: every shell starts it
 // once with its transports, device and features, and gets the connections
 // and the workspace list. It fills the client layer's slots itself (the
 // session source, page operations, documents), so a shell installs none of
@@ -14,6 +14,7 @@ import { attachDocuments, loadWorkspaceViews } from '@client/document'
 import { attachSessions, registerPanelDefinitions, serveSurfaces } from '@client/host'
 import { BackgroundRuntimes, nameJoinedWorkspaces, WorkspaceList } from '@client/workspaces'
 import type { AnyPanelDefinition } from '@panels/framework/contract'
+import type { WindowId } from '@workspace/document/contract'
 import { AGENT_ERROR_WORDS } from '@services/agents/contract'
 
 export interface ClientCoreOptions {
@@ -21,6 +22,9 @@ export interface ClientCoreOptions {
   features: readonly ClientFeature[]
   /** The device's documents (workspace list, known runtimes, ...). */
   deviceStore: DeviceStore
+  /** The document window this client draws as a dock, in every workspace it
+   *  opens. A client that shows panels without docks names none. */
+  windowId?: WindowId
   transports: ShellTransports
   version: string
   /** This client's build: the install a runtime of another version is
@@ -30,6 +34,9 @@ export interface ClientCoreOptions {
   panels: readonly AnyPanelDefinition[]
   /** `RUNTIME_CAPABILITIES`. */
   capabilities: readonly AnyCapability[]
+  /** Before each page operation this client runs: a view may have to mount
+   *  and draw while nobody sees it. */
+  onSurfaceRequest?: () => void
 }
 
 export interface ClientCore {
@@ -58,10 +65,10 @@ export async function startClientCore(options: ClientCoreOptions): Promise<Clien
   const stops: (() => void)[] = [
     setRuntimeResolver((workspaceId) => connections.get(workspaceId)?.runtime ?? null),
     () => views.dispose(),
-    attachDocuments(connections, views),
+    attachDocuments(connections, views, options.windowId),
   ]
   stops.push(attachSessions(connections))
-  stops.push(serveSurfaces(connections))
+  stops.push(serveSurfaces(connections, options.onSurfaceRequest))
   const workspaces = new WorkspaceList({ store: options.deviceStore, connections })
   await workspaces.load()
   stops.push(nameJoinedWorkspaces(workspaces, connections))

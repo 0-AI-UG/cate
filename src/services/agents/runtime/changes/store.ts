@@ -1,21 +1,23 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { readFile, readdir, stat, unlink } from 'node:fs/promises'
+import { lstat, readFile, readdir, stat, unlink } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
 import path from 'node:path'
 import type { PatchHistory } from '@workspace/repository/runtime'
 import { parseReviewPatch } from '@workspace/repository/contract'
+import { createRevisionWriter, type RevisionWriter } from '@kernel/state/contract'
 import { writeJsonAtomic, writeJsonExclusive } from '@kernel/state/node'
 import {
   AGENT_HOOK_SPECS,
   type AgentChangeRecord,
+  type AgentChangedFile,
   type AgentHookEvent,
   type AgentId,
   type AgentToolCall,
 } from '../../contract'
-import { filesFromTool } from './edits'
+import { filesFromPatch } from './edits'
 
-/** Where a hook post with edits comes from: a terminal's PTY, bound to the
- *  checkout it runs in. */
+/** Where hook posts come from: a terminal's PTY, bound to the checkout it
+ *  runs in. */
 export interface AgentChangeTerminal { cwd: string; panelId?: string }
 
 /** A record as stored: the terminal PTY it came from and that terminal's
@@ -33,13 +35,43 @@ export interface StoredChangesSnapshot {
 
 export type AgentChangesStore = ReturnType<typeof createAgentChangesStore>
 
+/** A window in which one agent may write: one tool call, or a whole turn for
+ *  a CLI that announces no tool start. */
+interface Span {
+  key: string
+  session: string
+  terminalId: string
+  panelId?: string
+  title?: string
+  agentId: AgentId
+  sessionId: string
+  turnId: string
+  tool?: string
+  start: number
+  end?: number
+}
+
+/** Spans are timed in whole milliseconds (rounded down), ctimes finer. Linux
+ *  and Windows stamp files with the time of their last clock tick, so a ctime
+ *  can be this much older than the write (ms, for the slowest usual tick). */
+const CTIME_LAG = { linux: 10, win32: 16 }[process.platform as string] ?? 0
+/** On Windows, Node reads its wall clock from the last tick and counts on from
+ *  there, so it can run up to one tick behind the time files are stamped with
+ *  (ms): a write late in a span can look made after it. */
+const CTIME_LEAD = process.platform === 'win32' ? 16 : 0
+
 /**
  * Change history per checkout in `<data>/agents/changes/<sha256(cwd)>.d/`.
- * Only reported patches are saved, never raw prompts, tool output or
- * working-tree snapshots. Each hook publishes a unique file. Only this store updates its commit
+ * When a span ends or a call completes, the checkout is snapshotted (`PatchHistory.snapshot`, its
+ * Git state kept in the folder's `git/`), and every changed file goes to the
+ * spans whose time contains its ctime, so shell commands count like edit
+ * tools. A file written while several agents' spans were open goes to each
+ * agent, marked `ambiguous`; of one agent's overlapping spans (a subagent's
+ * call inside the call that started it) the latest has it. Records hold patches only, never prompts or tool
+ * output; each publishes a unique file. Only this store updates its commit
  * attribution or removes verified reverts; patches are never duplicated as hunks.
  */
-export function createAgentChangesStore(directory: string, panelTitle?: (panelId: string) => string | undefined, history?: PatchHistory, pullRequestNumber?: (cwd: string) => number | undefined) {
+export function createAgentChangesStore(directory: string, panelTitle?: (panelId: string) => string | undefined, history?: PatchHistory, pullRequestNumber?: (cwd: string) => number | undefined, onError?: (error: unknown) => void) {
   const canonical = (cwd: string) => { try { return realpathSync.native(cwd) } catch { return path.resolve(cwd) } }
   const listeners = new Set<(cwd: string) => void>()
   const notify = (cwd: string) => {
@@ -47,6 +79,13 @@ export function createAgentChangesStore(directory: string, panelTitle?: (panelId
   }
   const terminals = new Map<string, AgentChangeTerminal>()
   const turns = new Map<string, string>()
+  const spans = new Map<string, Span[]>()
+  const captures = new Map<string, RevisionWriter>()
+  const snapshotAt = new Map<string, number>()
+  // Wall time, as file ctimes are, but strictly increasing, so spans and
+  // snapshots are ordered as they happened even within one millisecond.
+  let last = 0
+  const now = () => (last = Math.max(Date.now(), last + 0.001))
   const queues = new Map<string, Set<Promise<void>>>()
   const hash = (value: string) => createHash('sha256').update(value).digest('hex')
   const folderFor = (cwd: string) => path.join(directory, hash(canonical(cwd)) + '.d')
@@ -87,6 +126,7 @@ export function createAgentChangesStore(directory: string, panelTitle?: (panelId
   }
   const readChanges = async (cwd: string): Promise<StoredChangesSnapshot> => {
     cwd = canonical(cwd)
+    await captures.get(cwd)?.flush()
     await Promise.all(queues.get(cwd) ?? [])
     const folder = folderFor(cwd)
     const stamp = await stat(folder).then((s) => `${s.mtimeMs}:${s.ctimeMs}`, (error: NodeJS.ErrnoException) => {
@@ -163,63 +203,128 @@ export function createAgentChangesStore(directory: string, panelTitle?: (panelId
       const snapshot = await task
       // Review waits for the latest edits. The badge only needs this refresh's
       // edits and will get another notification for anything saved during it.
-      if (version < (throughVersion ?? versions.get(cwd) ?? 0)) {
+      // Only edits saved by now count, or busy agents would keep it waiting.
+      const wanted = throughVersion ?? versions.get(cwd) ?? 0
+      if (version < wanted) {
         if (reading.get(cwd) === current) reading.delete(cwd)
-        return readShared(cwd, knownRevision, throughVersion)
+        return readShared(cwd, knownRevision, wanted)
       }
       return knownRevision === snapshot.revision ? { revision: snapshot.revision } : snapshot
     } finally { if (reading.get(cwd) === current) reading.delete(cwd) }
   }
 
   const list = async (cwd: string) => (await readShared(cwd)).records!
-  const identity = (agentId: AgentId, sessionId: string, turnId: string, eventId: string) =>
-    hash(JSON.stringify([agentId, sessionId, turnId, eventId]))
+  const captureOnce = async (cwd: string): Promise<void> => {
+    if (!history) return
+    const startedAt = now()
+    const since = snapshotAt.get(cwd)
+    const patch = await history.snapshot(cwd, path.join(folderFor(cwd), 'git'))
+    // The snapshot holds what was written while it ran, too.
+    const finishedAt = now()
+    snapshotAt.set(cwd, startedAt)
+    const open = spans.get(cwd) ?? []
+    const owned = new Map<Span, AgentChangedFile[]>()
+    for (const file of filesFromPatch(cwd, patch)) {
+      const changedAt = await lstat(path.join(cwd, file.path)).then((s) => s.ctimeMs, () => undefined)
+      const isOld = since !== undefined && changedAt !== undefined && changedAt + CTIME_LAG < since
+      // A deleted file, one written again since, or one whose folder was
+      // moved (its own ctime is older) is known only to have changed between
+      // the two snapshots.
+      const [from, to] = changedAt !== undefined && changedAt - CTIME_LEAD <= finishedAt && !isOld ? [Math.floor(changedAt) - CTIME_LEAD, changedAt + CTIME_LAG] : [since ?? startedAt, finishedAt]
+      // Spans are in the order they started, so the latest of a terminal's agent stays.
+      const owners = [...new Map(open.filter((span) => span.start <= to && (span.end ?? Infinity) >= from).map((span) => [span.terminalId, span])).values()]
+      for (const span of owners) owned.set(span, [...owned.get(span) ?? [], owners.length > 1 ? { ...file, ambiguous: true } : file])
+    }
+    spans.set(cwd, open.filter((span) => span.end === undefined || span.end >= startedAt))
+    for (const [span, files] of owned) {
+      const baseCommit = await history.capture(cwd, files)
+      const prNumber = pullRequestNumber?.(cwd)
+      await save({ id: hash(JSON.stringify([span.key, span.start, startedAt])), agentId: span.agentId, sessionId: span.sessionId, turnId: span.turnId,
+        ...(span.tool ? { tool: span.tool } : {}),
+        terminalId: span.terminalId, panelId: span.panelId,
+        ...(span.panelId && span.title ? { panelTitles: { [span.panelId]: span.title } } : {}),
+        ...(prNumber ? { prNumber } : {}),
+        cwd,
+        createdAt: new Date(startedAt).toISOString(), files: files.map((file) => ({ ...file, ...(baseCommit ? { baseCommit } : {}) })) })
+    }
+    if (owned.size) notify(cwd)
+  }
+  /** One capture at a time per checkout; a request during one runs another after it. */
+  const capture = (cwd: string): void => {
+    let writer = captures.get(cwd)
+    if (!writer) {
+      writer = createRevisionWriter(() => captureOnce(cwd).catch((error) => onError?.(error)))
+      captures.set(cwd, writer)
+    }
+    writer.markDirty()
+    void writer.flush()
+  }
+  /** What ran in a terminal is gone and writes nothing more: its open spans end. */
+  const endSpans = (terminalId: string, cwd: string) => {
+    const open = spans.get(cwd)?.filter((span) => span.terminalId === terminalId && span.end === undefined) ?? []
+    for (const span of open) span.end = now()
+    if (open.length) capture(cwd)
+  }
 
   return {
     cached(cwd: string) { return snapshots.get(canonical(cwd)) },
     onChange(listener: (cwd: string) => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
-    registerTerminal(terminalId: string, terminal: AgentChangeTerminal) { terminals.set(terminalId, { ...terminal, cwd: canonical(terminal.cwd) }) },
-    unregisterTerminal(terminalId: string) { terminals.delete(terminalId) },
+    registerTerminal(terminalId: string, terminal: AgentChangeTerminal) {
+      const cwd = canonical(terminal.cwd)
+      terminals.set(terminalId, { ...terminal, cwd })
+      // The first snapshot is the baseline the terminal's writes are told from.
+      capture(cwd)
+    },
+    unregisterTerminal(terminalId: string) {
+      const terminal = terminals.get(terminalId)
+      terminals.delete(terminalId)
+      if (terminal) endSpans(terminalId, terminal.cwd)
+    },
+    /** The agent in a terminal quit; not every CLI's hooks say so. */
+    agentGone(terminalId: string) {
+      const terminal = terminals.get(terminalId)
+      if (terminal) endSpans(terminalId, terminal.cwd)
+    },
     list,
     async listForTotals(cwd: string) {
       cwd = canonical(cwd)
       return (await readShared(cwd, undefined, versions.get(cwd) ?? 0)).records!
     },
     readChanges: (cwd: string, knownRevision?: string) => readShared(cwd, knownRevision),
-    async ingestHook(terminalId: string, agentId: AgentId, event: AgentHookEvent | null, call: AgentToolCall | null) {
+    ingestHook(terminalId: string, agentId: AgentId, event: AgentHookEvent | null, call: AgentToolCall | null, started: AgentToolCall | null = null) {
       const terminal = terminals.get(terminalId)
       if (!terminal) return
-      const sessionId = event?.sessionId ?? call?.sessionId
+      const sessionId = event?.sessionId ?? call?.sessionId ?? started?.sessionId
       if (!sessionId) return
-      const sessionKey = JSON.stringify([agentId, sessionId])
-      const explicitTurn = event?.turnId ?? call?.turnId
+      const session = JSON.stringify([agentId, sessionId])
+      const explicitTurn = event?.turnId ?? call?.turnId ?? started?.turnId
+      const perTool = !!AGENT_HOOK_SPECS[agentId].toolStart
+      const list = spans.get(terminal.cwd) ?? []
+      spans.set(terminal.cwd, list)
+      const open = (key: string, tool?: string) => {
+        if (list.some((span) => span.key === key && span.end === undefined)) return
+        const turnId = explicitTurn ?? turns.get(session) ?? `unscoped:${sessionId}`
+        list.push({ key, session, terminalId, panelId: terminal.panelId, title: terminal.panelId ? panelTitle?.(terminal.panelId) : undefined,
+          agentId, sessionId, turnId, ...(tool ? { tool } : {}), start: now() })
+      }
+      // A span that ends, or any completed call (the running count of a whole-
+      // turn span), takes a snapshot.
+      let snapshot = !!call
+      const close = (match: (span: Span) => boolean) => {
+        for (const span of list) if (span.end === undefined && match(span)) { span.end = now(); snapshot = true }
+      }
       if (event?.kind === 'turn-start') {
-        if (!AGENT_HOOK_SPECS[agentId].repeatsTurnStart || !turns.has(sessionKey)) turns.set(sessionKey, explicitTurn ?? randomUUID())
+        if (!AGENT_HOOK_SPECS[agentId].repeatsTurnStart || !turns.has(session)) turns.set(session, explicitTurn ?? randomUUID())
+        if (!perTool) open(JSON.stringify([session, 'turn']))
       }
+      const callKey = (tool: AgentToolCall) => JSON.stringify([session, tool.callId ?? tool.name])
+      if (started) open(callKey(started), started.name)
+      if (call) close((span) => span.key === callKey(call))
       if (event?.kind === 'turn-end' || event?.kind === 'session-end') {
-        if (!explicitTurn || !turns.has(sessionKey) || turns.get(sessionKey) === explicitTurn) turns.delete(sessionKey)
-        return
+        if (!explicitTurn || !turns.has(session) || turns.get(session) === explicitTurn) turns.delete(session)
+        close((span) => span.session === session)
       }
-      if (!call || call.failed) return
-      const reportedCwd = event?.cwd || call.cwd
-      if (reportedCwd && (!path.isAbsolute(reportedCwd) || reportedCwd.includes('\0'))) return
-      const executionCwd = reportedCwd ? canonical(reportedCwd) : terminal.cwd
-      const relativeCwd = path.relative(terminal.cwd, executionCwd)
-      if (relativeCwd === '..' || relativeCwd.startsWith('..' + path.sep) || path.isAbsolute(relativeCwd)) return
-      const files = filesFromTool(terminal.cwd, call.name, call.input, call.output, executionCwd)
-      if (!files.length) return
-      const baseCommit = await history?.capture(terminal.cwd, files)
-      const prNumber = pullRequestNumber?.(terminal.cwd)
-      const title = terminal.panelId ? panelTitle?.(terminal.panelId) : undefined
-      const turnId = explicitTurn ?? turns.get(sessionKey) ?? `unscoped:${sessionId}`
-      await save({ id: identity(agentId, sessionId, turnId, call.callId ?? randomUUID()), agentId, sessionId, turnId,
-        parentSessionId: call.parentSessionId,
-        terminalId, panelId: terminal.panelId,
-        ...(terminal.panelId && title ? { panelTitles: { [terminal.panelId]: title } } : {}),
-        ...(prNumber ? { prNumber } : {}),
-        cwd: terminal.cwd,
-        createdAt: new Date().toISOString(), files: files.map((file) => ({ ...file, ...(baseCommit ? { baseCommit } : {}) })) })
-      notify(terminal.cwd)
+      if (snapshot) capture(terminal.cwd)
     },
   }
 }

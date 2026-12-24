@@ -1,4 +1,4 @@
-// The terminal panel type (architecture 11.3). Pure: the daemon imports it.
+// The terminal panel type. Pure: the daemon imports it.
 // Which agent a terminal hosts is the agents service's answer
 // (`sessionFor(panel)`), not a definition hook.
 

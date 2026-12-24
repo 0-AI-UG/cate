@@ -1,6 +1,5 @@
 // Real TUI -> shipped hook/plugin -> authenticated receiver -> normalized event.
 // No hasBin/skip-on-auth checks: a selected CLI that cannot run is a failure.
-// See docs/agent-hook-ci.md.
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'

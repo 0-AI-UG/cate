@@ -50,8 +50,9 @@ export class HeadlessScreen {
 
   get cols(): number { return this.term.cols }
   get rows(): number { return this.term.rows }
-  /** The program shows the cursor, as one reading typed text does. */
-  get cursorShown(): boolean { return this.cursor }
+  /** The program shows the cursor and takes pastes, as a TUI reading typed
+   *  text does. A shell running a command shows the cursor only. */
+  get readsInput(): boolean { return this.cursor && this.term.modes.bracketedPasteMode }
   /** Characters written but not yet parsed. */
   get backlog(): number { return this.queuedChars + this.modeTail.length }
 

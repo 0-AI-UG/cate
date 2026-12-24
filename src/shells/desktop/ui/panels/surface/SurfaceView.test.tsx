@@ -21,7 +21,7 @@ let root: Root
 beforeEach(() => {
   registerPanelDefinitions(PANEL_DEFINITIONS)
   h.propose.mockClear()
-  h.doc = applyOp(createDocument(), { kind: 'addPanel', record: surface, at: { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: 's1' } }).doc
+  h.doc = applyOp(createDocument(), { kind: 'addPanel', record: surface, at: { to: 'window', windowId: MAIN_WINDOW } }).doc
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)

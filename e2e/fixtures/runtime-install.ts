@@ -68,17 +68,3 @@ export function fullRuntimeInstall(home: string): string {
 export function launchWithRuntime(opts: LaunchOptions & { home: string }): Promise<LaunchResult> {
   return launchApp({ ...opts, env: { PATH: envOutsideCate().PATH, ...opts.env, CATE_RUNTIME_NODE: fullRuntimeInstall(opts.home) } })
 }
-
-/** Stops the workspace runtime the way "Stop workspace runtime" does, so it
- *  flushes its document and sessions, and waits until it exited. */
-export async function stopRuntimeGracefully(page: import('playwright').Page, home: string): Promise<void> {
-  const { readdirSync, readFileSync } = await import('node:fs')
-  const dir = path.join(home, '.cate', 'workspaces')
-  const pids = readdirSync(dir).flatMap((id) => {
-    try { return [(JSON.parse(readFileSync(path.join(dir, id, 'runtime.json'), 'utf8')) as { pid: number }).pid] } catch { return [] }
-  })
-  await page.evaluate(() => window.__cateE2E!.call('runtime', 'stop').catch(() => undefined))
-  const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch { return false } }
-  const deadline = Date.now() + 15_000
-  while (pids.some(alive) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100))
-}

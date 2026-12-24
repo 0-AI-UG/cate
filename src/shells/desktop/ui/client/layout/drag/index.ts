@@ -4,9 +4,9 @@
 // shell runs behind them.
 
 export { useDragStore, type PendingDetach } from './store'
-export { useDragOp, beginDrag, commitDrop, proposeDrop, resetDragDispatch } from './useDragOp'
+export { useDragOp, beginDrag, commitDrop, dropContext, proposeDrop, resetDragDispatch } from './useDragOp'
 export { useTabSourceVisibility, selectGhostedNodes, selectDragSourceRoleForTab } from './selectors'
-export { DragOverlay, memberGhostRects } from './Overlay'
+export { DragOverlay } from './Overlay'
 export { EdgeDropIndicator } from './EdgeIndicator'
 export {
   registerDropZone,
@@ -19,7 +19,7 @@ export {
   type CanvasDropSurface,
 } from './registry'
 export { resolveDrop, domDropEnvironment, type DropEnvironment, type CanvasHit } from './resolve'
-export { dropChanges, detachBounds, type DropContext } from './commit'
+export { dropChanges, detachBounds, type DropContext, type DropResult } from './commit'
 export { reduce as reduceDrag } from './runtime'
 export { setupCrossWindowDrops, shouldIgnoreDragEnd } from './crossWindow'
 export { installDragShell, dragShell, type DragShell, type DragGhostPort, type CrossWindowPort, type CrossWindowDrag } from './ports'
@@ -32,7 +32,7 @@ export {
   dropFilesInto,
   type FileDropHandler,
 } from './fileDrop'
-export { acquireBodyClass, releaseBodyClass, pinDocumentCursor, isMiddleClick } from './dom'
+export { acquireBodyClass, releaseBodyClass, pinDocumentCursor, isMiddleClick, swallowClick } from './dom'
 export { installGestureLockWatchdog, IDLE_GRACE_MS } from './gestureLockWatchdog'
 export { cursorToCanvasOrigin, ghostScreenRect, dockTabGrabOffset, snappedGhostScreenRect } from './geometry'
 export {
@@ -42,5 +42,7 @@ export {
   type DropTarget,
   type DragOpSourceSpec,
   type DragPanel,
+  type NewThing,
+  type NewThingDrop,
   type GhostRect,
 } from './types'

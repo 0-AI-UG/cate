@@ -7,10 +7,12 @@ import { RpcError, createMemoryPortPair, isRpcError, type ClientFeature } from '
 import { RpcServer } from '@kernel/rpc/runtime'
 import { RpcClient, createCapabilityProxy } from '@kernel/rpc/client'
 import {
+  DOCUMENT_FILE_VERSION,
   MAIN_WINDOW,
   createDocument,
   documentCapability,
   presenceCapability,
+  relationEndExists,
   type DocChange,
   type DocOp,
   type DocumentEvent,
@@ -29,7 +31,7 @@ afterEach(async () => { await fs.rm(dir, { recursive: true, force: true }) })
 
 const record = (id: string, type: PanelType = 'terminal'): PanelRecord => ({ id, type, title: id, fields: {} })
 const addPanel = (id: string, type: PanelType = 'terminal'): DocChange =>
-  ({ kind: 'addPanel', record: record(id, type), at: { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: 's1' } })
+  ({ kind: 'addPanel', record: record(id, type), at: { to: 'window', windowId: MAIN_WINDOW } })
 const op = (clientId: string, counter: number, change: DocChange): DocOp => ({ ...change, opId: { clientId, counter } })
 const tick = () => new Promise<void>((r) => setTimeout(r, 0))
 
@@ -62,7 +64,7 @@ describe('document service', () => {
   it('forgets the op counters of clients not seen for a week', async () => {
     const day = 24 * 60 * 60_000
     await fs.writeFile(file, JSON.stringify({
-      version: 1,
+      version: DOCUMENT_FILE_VERSION,
       seq: 0,
       counters: { gone: 5, recent: 3 },
       lastSeen: { gone: Date.now() - 8 * day, recent: Date.now() - day },
@@ -110,12 +112,25 @@ describe('document service', () => {
     doc.dispose()
   })
 
+  it('judges a removal in a batch on what the changes before it leave: a panel moved off a canvas stays', () => {
+    const doc = createDocumentService({ file })
+    doc.apply({ kind: 'addPanel', record: { ...record('cv', 'canvas'), canvasId: 'C' }, at: { to: 'window', windowId: 'main' } })
+    doc.apply({ kind: 'addPanel', record: record('a'), at: { to: 'canvas', canvasId: 'C', nodeId: 'n', stackId: 's', rect: { origin: { x: 0, y: 0 }, size: { width: 400, height: 300 } } } })
+    doc.guardRemovals((removing) => { if (removing.has('a')) throw new RpcError('dirty', 'a is busy') })
+    const remove: DocChange = { kind: 'removePanels', ids: ['cv'] }
+    expect(doc.submit(op('c1', 1, remove))).toMatchObject({ status: 'failed', error: { code: 'dirty' } })
+    const batch: DocOp = { kind: 'batch', changes: [{ kind: 'placePanel', id: 'a', at: { to: 'window', windowId: 'main' } }, remove], opId: { clientId: 'c1', counter: 2 } }
+    expect(doc.submit(batch)).toMatchObject({ status: 'applied' })
+    expect(Object.keys(doc.get().panels)).toEqual(['a'])
+    doc.dispose()
+  })
+
   it('holds every op to its change guards, change by change through a batch', () => {
     const doc = createDocumentService({ file })
     doc.apply(addPanel('a'))
     const stop = doc.guardChanges((change, current) =>
-      change.kind === 'addRelation' && !current.panels[change.relation.toPanelId] ? 'no such target' : null)
-    const relate: DocChange = { kind: 'addRelation', relation: { id: 'r', fromPanelId: 'a', toPanelId: 'b' } }
+      change.kind === 'addRelation' && !relationEndExists(current, change.relation.to) ? 'no such target' : null)
+    const relate: DocChange = { kind: 'addRelation', relation: { id: 'r', from: { kind: 'panel', id: 'a' }, to: { kind: 'panel', id: 'b' } } }
     expect(doc.submit(op('c1', 1, relate))).toMatchObject({ status: 'failed', error: { code: 'rejected', message: 'no such target' } })
     expect(() => doc.apply(relate)).toThrow('no such target')
     // The guard sees the panel the batch's first change adds.
@@ -134,7 +149,7 @@ describe('document service', () => {
     await new Promise((r) => setTimeout(r, 30))
     await doc.flush()
     const saved = JSON.parse(await fs.readFile(file, 'utf8'))
-    expect(saved).toMatchObject({ version: 1, seq: 2, counters: { c1: 1, runtime: 1 } })
+    expect(saved).toMatchObject({ version: DOCUMENT_FILE_VERSION, seq: 2, counters: { c1: 1, runtime: 1 } })
     doc.dispose()
 
     const again = createDocumentService({ file })

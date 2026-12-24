@@ -16,7 +16,7 @@ export function serveArgv(args: ServeArgs): string[] {
 export type ParsedDaemonArgs =
   | { command: 'serve'; args: ServeArgs }
   /** Starts the workspace's runtime when nothing answers, then carries its
-   *  local socket over stdin and stdout (7.5). */
+   *  local socket over stdin and stdout. */
   | { command: 'bridge'; root: string }
   | { command: 'error'; message: string }
 
@@ -46,5 +46,5 @@ export function parseDaemonArgv(argv: readonly string[]): ParsedDaemonArgs {
   return { command: 'serve', args: { root, detach } }
 }
 
-/** How long a local client keeps retrying after starting a runtime (7.3). */
+/** How long a local client keeps retrying after starting a runtime. */
 export const START_LOCAL_BUDGET_MS = 10_000

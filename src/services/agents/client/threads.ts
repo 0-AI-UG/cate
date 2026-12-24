@@ -1,4 +1,4 @@
-// Threads (architecture 12.5): the agents that wait on the person, as every
+// Threads: the agents that wait on the person, as every
 // shell lists them: an agent whose turn is over or that asks something.
 // Threads are made of agent states alone; a panel without an agent is never
 // one. Working agents are no threads (their titles shimmer). Agents whose

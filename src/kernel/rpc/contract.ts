@@ -1,4 +1,4 @@
-// kernel/rpc contract: the runtime protocol (architecture 6, 7.8). Pure.
+// kernel/rpc contract: the runtime protocol. Pure.
 
 import type { AnyCapability, CapabilityProxy } from './contract/capability'
 

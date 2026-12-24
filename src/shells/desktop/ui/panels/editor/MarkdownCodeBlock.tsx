@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ExtraProps } from 'react-markdown'
 import { Check, Copy } from 'lucide-react'
-import { Tooltip } from '../../kernel/interaction'
+import { IconButton } from '../../kernel/interaction'
 import { clientUi } from '@kernel/interaction'
 import { MermaidBlock } from './MermaidBlock'
 
@@ -26,9 +26,12 @@ export default function MarkdownCodeBlock({ children, node }: { children?: React
         {children}
       </pre>
       {writeClipboard && (
-        <Tooltip label={copyLabel}>
-          <button
-            onClick={async () => {
+        <IconButton
+          label={copyLabel}
+          size={22}
+          tone="muted"
+          active={copyState !== 'idle'}
+          onClick={async () => {
               clearTimeout(resetTimer.current)
               setCopyState('idle')
               try {
@@ -39,14 +42,10 @@ export default function MarkdownCodeBlock({ children, node }: { children?: React
                 setCopyState('error')
               }
             }}
-            aria-label={copyLabel}
-            className={`absolute top-1.5 right-1.5 p-1 rounded-[10px] bg-surface-3 text-muted transition-opacity hover:text-primary hover:bg-hover-strong ${
-              copyState !== 'idle' ? 'opacity-100 text-primary' : 'opacity-0 group-hover:opacity-100'
-            }`}
-          >
-            {copyState === 'copied' ? <Check size={12} /> : <Copy size={12} />}
-          </button>
-        </Tooltip>
+          className={`absolute top-1.5 right-1.5 bg-surface-3 transition-opacity ${copyState !== 'idle' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'}`}
+        >
+          {copyState === 'copied' ? <Check size={12} /> : <Copy size={12} />}
+        </IconButton>
       )}
     </div>
   )

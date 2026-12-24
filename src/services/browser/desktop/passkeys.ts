@@ -5,7 +5,7 @@ import { createLogger } from '@kernel/log/contract'
 import { validatePasskeyRequest } from './passkeyPolicy'
 import { passkeyAttestationFields } from './passkeyAttestation'
 
-// Passkeys (architecture 10.2): the native addon (`native/passkeys`) asks the
+// Passkeys: the native addon (`native/passkeys`) asks the
 // OS, which keeps passkeys in the user's keychain; Cate never stores them. It
 // needs macOS 14.4+, the signed app's entitlement and a window, so the shell
 // declares the `passkeys` client feature only when this reports available.

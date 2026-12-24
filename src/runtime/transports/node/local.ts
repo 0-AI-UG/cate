@@ -1,5 +1,5 @@
 // The local transport over a Node socket: the Unix socket in the workspace
-// data dir, or the named pipe on Windows (architecture 7.5). Shared by the
+// data dir, or the named pipe on Windows. Shared by the
 // daemon, the desktop shell and the CLI.
 
 import net from 'node:net'
@@ -49,11 +49,14 @@ export function dialLocal(endpoint: string, options: DialOptions = {}): Promise<
   })
 }
 
+/** A client waits this long at most for a runtime that is already up. */
+const RETRY_MS = 20
+
 /** Keeps dialing until the endpoint answers or `budgetMs` runs out (a runtime
  *  that was just started binds its socket a moment later). */
 export async function dialLocalRetrying(
   endpoint: string,
-  options: { budgetMs: number; intervalMs?: number },
+  options: { budgetMs: number },
 ): Promise<ByteDuplex> {
   const deadline = Date.now() + options.budgetMs
   for (;;) {
@@ -63,7 +66,7 @@ export async function dialLocalRetrying(
       if (Date.now() >= deadline) {
         throw new Error(`runtime did not answer at ${endpoint} within ${options.budgetMs} ms: ${(err as Error).message}`)
       }
-      await new Promise((resolve) => setTimeout(resolve, options.intervalMs ?? 100))
+      await new Promise((resolve) => setTimeout(resolve, RETRY_MS))
     }
   }
 }

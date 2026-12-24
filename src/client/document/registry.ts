@@ -1,17 +1,20 @@
-// The document store and client state of each open workspace, looked up by
-// workspaceId. `attachDocuments` keeps them in step with the open connections.
+// The document store, client state and window layouts of each open
+// workspace, looked up by workspaceId. `attachDocuments` keeps them in step
+// with the open connections.
 
 import type { WorkspaceViewsStore } from './workspaceViews'
 import type { WorkspaceConnection, WorkspaceConnections } from '@client/connections'
 import { createClientStateStore, type ClientStateStore } from './clientState'
-import type { PresenceClient } from '@workspace/document/contract'
+import type { PresenceClient, WindowId } from '@workspace/document/contract'
 import { reportPresence, watchOtherClients } from './presence'
 import { createDocumentStore, type DocumentStore } from './store'
+import { createWindowLayoutStore, type WindowLayoutStore } from './windowLayout'
 
 interface Open {
   connection: WorkspaceConnection
   document: DocumentStore
   state: ClientStateStore
+  layouts: WindowLayoutStore
   /** The other clients in the workspace now. */
   others: readonly PresenceClient[]
   stop: () => void
@@ -36,7 +39,11 @@ export function clientStateFor(workspaceId: string): ClientStateStore | null {
   return open.get(workspaceId)?.state ?? null
 }
 
-/** The other clients in an open workspace (presence, section 7.6); changes
+export function windowLayoutsFor(workspaceId: string): WindowLayoutStore | null {
+  return open.get(workspaceId)?.layouts ?? null
+}
+
+/** The other clients in an open workspace (presence); changes
  *  reach `subscribeDocumentStores` listeners. */
 export function otherClientsOf(workspaceId: string): readonly PresenceClient[] {
   return open.get(workspaceId)?.others ?? NO_CLIENTS
@@ -59,8 +66,10 @@ export function documentStoresVersion(): number {
 }
 
 /** Builds the document mirror, client state and presence reporting of a
- *  connection. Returns a function that tears them down. */
-export function attachDocument(connection: WorkspaceConnection, views?: WorkspaceViewsStore): () => void {
+ *  connection. `windowId` is the document window this client draws, if it
+ *  draws one as a dock: its layout is there with the first document, before
+ *  anything is on screen. Returns a function that tears them down. */
+export function attachDocument(connection: WorkspaceConnection, views?: WorkspaceViewsStore, windowId?: WindowId): () => void {
   const onReady = (listener: (info: { reconnect: boolean }) => void) => connection.rpc.onReady(listener)
   const document = createDocumentStore({
     clientId: connection.clientId,
@@ -70,6 +79,9 @@ export function attachDocument(connection: WorkspaceConnection, views?: Workspac
   })
   const state = createClientStateStore(views?.viewports(connection.workspaceId))
   const stopRemember = views?.remember(connection.workspaceId, state)
+  const layouts = createWindowLayoutStore({ document, saved: views?.layouts(connection.workspaceId) })
+  const stopRememberLayouts = views?.rememberLayouts(connection.workspaceId, layouts, document)
+  if (windowId) layouts.arrange(windowId)
   let previousPanels = document.getSnapshot().panels
   const stopViewCleanup = document.subscribe(() => {
     const panels = document.getSnapshot().panels
@@ -82,9 +94,12 @@ export function attachDocument(connection: WorkspaceConnection, views?: Workspac
     connection,
     document,
     state,
+    layouts,
     others: NO_CLIENTS,
     stop: () => {
       stopRemember?.()
+      stopRememberLayouts?.()
+      layouts.dispose()
       stopViewCleanup()
       stopPresence()
       stopOthers()
@@ -107,7 +122,7 @@ export function attachDocument(connection: WorkspaceConnection, views?: Workspac
 }
 
 /** Keeps one document mirror per open connection. */
-export function attachDocuments(connections: WorkspaceConnections, views?: WorkspaceViewsStore): () => void {
+export function attachDocuments(connections: WorkspaceConnections, views?: WorkspaceViewsStore, windowId?: WindowId): () => void {
   const attached = new Map<WorkspaceConnection, () => void>()
   const sync = () => {
     const current = new Set(connections.getSnapshot())
@@ -117,7 +132,7 @@ export function attachDocuments(connections: WorkspaceConnections, views?: Works
       detach()
     }
     for (const connection of current) {
-      if (!attached.has(connection)) attached.set(connection, attachDocument(connection, views))
+      if (!attached.has(connection)) attached.set(connection, attachDocument(connection, views, windowId))
     }
   }
   const stop = connections.subscribe(sync)

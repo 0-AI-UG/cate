@@ -8,6 +8,7 @@ import { RpcClient, createCapabilityProxy } from '@kernel/rpc/client'
 import { RpcServer } from '@kernel/rpc/runtime'
 import { createLifecycleBus } from '@kernel/lifecycle/contract'
 import { dialLocal } from './node'
+import { acquireRuntimeSocket } from '@runtime/data/runtime'
 import { serveLocal } from './runtime'
 
 const pingCap = defineCapability('ping', { methods: { ping: method<void, string>() } })
@@ -50,6 +51,26 @@ it('handles a client reset while the runtime is still starting', async () => {
     listener.open()
   } finally {
     socket.destroy()
+    await listener.close()
+    rpc.close()
+  }
+})
+
+it.skipIf(process.platform === 'win32')('serves a client that connected between the bind and serveLocal', async () => {
+  const lock = await acquireRuntimeSocket(dir, 'abcdefghijklmnop')
+  if (lock.kind !== 'acquired') throw new Error('not bound')
+  const client = new RpcClient({ version: 'test', helloTimeoutMs: 2000, identity: { client: { clientId: 'c1', device: { name: 'test', publicKey: 'fp' }, features: [] } } })
+  const ready = client.attach(framePortOver(await dialLocal(lock.endpoint), 'stream'))
+  await new Promise((r) => setTimeout(r, 50))
+  const rpc = new RpcServer({ version: 'test', lifecycle: createLifecycleBus() })
+  rpc.register(pingCap, { ping: () => 'pong' })
+  const listener = serveLocal(lock.server, rpc, lock.server.takeEarly())
+  try {
+    listener.open()
+    await ready
+    expect(await createCapabilityProxy(client, pingCap).ping()).toBe('pong')
+  } finally {
+    client.close()
     await listener.close()
     rpc.close()
   }

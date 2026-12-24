@@ -1,29 +1,9 @@
 import React, { useRef } from 'react'
 import { Terminal, X } from 'lucide-react'
-import { ESCAPE_KEY, SearchField, Spinner, Tooltip, useDismissableLayer } from '../../kernel/interaction'
+import { ESCAPE_KEY, SearchField, Spinner, useDismissableLayer, IconButton } from '../../kernel/interaction'
 import type { AgentId } from '@services/agents/contract'
 import type { ReviewAgentChoice } from '@panels/review/contract'
 import { AgentFlyout } from '../../services/agents'
-
-export const ToolbarButton: React.FC<{
-  label: string
-  active?: boolean
-  disabled?: boolean
-  onClick: () => void
-  children: React.ReactNode
-}> = ({ label, active, disabled, onClick, children }) => (
-  <Tooltip label={label} placement="bottom">
-    <button
-      type="button"
-      aria-label={label}
-      disabled={disabled}
-      onClick={onClick}
-      className={`w-[var(--ctl-h)] h-[var(--ctl-h)] shrink-0 rounded-[var(--node-tab-radius,6px)] flex items-center justify-center transition-colors disabled:opacity-30 ${active ? 'bg-hover-strong text-primary' : 'text-muted hover:text-primary hover:bg-hover'}`}
-    >
-      {children}
-    </button>
-  </Tooltip>
-)
 
 export function ReviewSearch({ value, autoFocus, onChange, onClose }: {
   value: string
@@ -35,10 +15,7 @@ export function ReviewSearch({ value, autoFocus, onChange, onClose }: {
     <SearchField autoFocus={autoFocus} value={value} onValueChange={onChange} placeholder="Search files and terminals"
       clearOnEscape={false} containerClassName="!h-[var(--ctl-h)] min-w-0 flex-1 !gap-1.5 !px-2 [&_input]:!text-xs"
       onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); onClose() } }} />
-    <Tooltip label="Close review search" keys={ESCAPE_KEY}>
-      <button type="button" aria-label="Close review search" onClick={onClose}
-        className="flex size-5 shrink-0 items-center justify-center rounded text-muted hover:bg-hover hover:text-primary"><X size={12} aria-hidden="true" /></button>
-    </Tooltip>
+    <IconButton label="Close review search" keys={ESCAPE_KEY} size={20} tone="muted" onClick={onClose}><X size={12} aria-hidden="true" /></IconButton>
   </div>
 }
 
@@ -57,14 +34,16 @@ export function ReviewAgentButton({ label, disabled = false, busy, open, choices
   const ready = choices?.filter((choice) => choice.ready).map((choice) => choice.agentId) ?? []
   return (
     <div ref={box} className="relative">
-      <ToolbarButton
+      <IconButton
         label={label}
+        bar
+        tone="muted"
         active={open}
         disabled={disabled}
         onClick={() => onOpenChange(!open)}
       >
         {busy ? <Spinner size={14} label="Starting agent" /> : <Terminal size={14} />}
-      </ToolbarButton>
+      </IconButton>
       {open && (
         <div className="absolute left-1/2 top-full z-50 pt-1.5 -translate-x-1/2">
           <AgentFlyout

@@ -6,7 +6,7 @@ import { installMockClientUi } from '../../../../../test/clientUi'
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const h = vi.hoisted(() => ({ doc: null as unknown as WorkspaceDocument, availability: { snapshot: {}, types: [{ agentId: 'codex', ready: true }], error: null } }))
+const h = vi.hoisted(() => ({ watching: false, doc: null as unknown as WorkspaceDocument, availability: { snapshot: {}, types: [{ agentId: 'codex', ready: true }], error: null } }))
 vi.mock('../../client/document', async () => {
   const { useState } = await import('react')
   return {
@@ -20,7 +20,7 @@ vi.mock('../../workspace/repository', async (importOriginal) => ({
   useRepositoryUi: () => ({ root: '/repo', previewPanelWorktree: vi.fn() }),
   useWorktrees: () => [],
 }))
-vi.mock('../../services/agents', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../services/agents')>()), useAgentAvailability: () => h.availability }))
+vi.mock('../../services/agents', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../services/agents')>()), useAgentAvailability: (id: string | null) => { h.watching = id !== null; return id === null ? null : h.availability } }))
 const pickPanelPlace = vi.hoisted(() => vi.fn(async () => ({ kind: 'existing', panelId: 't1' })))
 const revealPanel = vi.hoisted(() => vi.fn(async () => {}))
 vi.mock('@client/host', async (importOriginal) => ({ ...(await importOriginal<typeof import('@client/host')>()), pickPanelPlace, revealPanel }))
@@ -128,7 +128,7 @@ it('shows one chip for the narrowest context and clears the whole scope', async 
   expect(button('Clear review scope: This conversation')).toBeNull()
   expect(button('Clear review scope: Implement auth')).toBeNull()
   await act(async () => button('Clear review scope: This turn').click())
-  expect(send).toHaveBeenCalledWith({ kind: 'updateFilter', patch: { panelId: null, sessionId: null, turnId: null } })
+  expect(send).toHaveBeenCalledWith({ kind: 'updateFilter', patch: { panelId: null, sessionId: null, turnId: null, areaId: null } })
   render(snapshot)
   expect(host.querySelector('[aria-label^="Clear review scope"]')).toBeNull()
   expect(host.querySelector('[data-review-scope-label]')?.textContent).toBe('All terminals')
@@ -169,7 +169,7 @@ it('scopes Review to the selected terminal and shows its panel title in the tool
   render(snapshot)
   await act(async () => button('Select source panel on canvas').click())
   expect(pickPanelPlace).toHaveBeenCalledWith({ workspaceId: 'ws', panelType: 'terminal', availability: 'existing', sourcePanelId: 'review' })
-  expect(send).toHaveBeenCalledWith({ kind: 'updateFilter', patch: { panelId: 't1', sessionId: null, turnId: null } })
+  expect(send).toHaveBeenCalledWith({ kind: 'updateFilter', patch: { panelId: 't1', sessionId: null, turnId: null, areaId: null } })
   act(() => button('Collapse Live terminal').click())
   expect(button('Expand src/a.ts')).toBeNull()
   render({ ...snapshot, review: { ...snapshot.review, agentChanges: { panelId: 't1' } } })
@@ -298,6 +298,18 @@ it.each([true, false])('reveals the existing terminal only on successful launch 
   await act(async () => button('Review with Codex').click())
   if (started) expect(revealPanel).toHaveBeenCalledWith('ws', 't1')
   else expect(revealPanel).not.toHaveBeenCalled()
+})
+
+it('watches which agents are available only while its menu is open, which opens filled', async () => {
+  installMockClientUi()
+  render(agentSnapshot())
+  await flush()
+  expect(h.watching).toBe(false)
+  act(() => button('Review with…').click())
+  expect(h.watching).toBe(true)
+  expect(button('Review with Codex')).not.toBeNull()
+  act(() => button('Review with…').click())
+  expect(h.watching).toBe(false)
 })
 
 it('reopens the review launch menu from shared availability without per-hover inspection', async () => {

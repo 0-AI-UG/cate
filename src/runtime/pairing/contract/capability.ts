@@ -5,7 +5,7 @@ import type { PairingMode } from './payload'
 /** How a device got in the first time: it paired with a one-time code over
  *  the network, or it connected as a user of the runtime's machine (the
  *  local socket, or a bridge over SSH or WSL). Either way it is a known
- *  device afterwards, on every transport (7.6). */
+ *  device afterwards, on every transport. */
 export type DeviceAdmission = 'pairing' | 'machineUser'
 
 /** A device that has opened this workspace. */

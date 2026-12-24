@@ -6,7 +6,6 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  dockPanels,
   isCanvasDock,
   type DockRef,
   type DockStack,
@@ -16,7 +15,7 @@ import {
 import type { ContextMenuItem } from '@kernel/interaction/contract'
 import { actionSpec, clientUi } from '@kernel/interaction'
 import { useWorkspaceRoot } from '../../connections'
-import { clientStateFor, documentStoreFor } from '@client/document'
+import { clientStateFor, documentStoreFor, type LayoutSpot } from '@client/document'
 import {
   activatePanel,
   canRunAction,
@@ -44,14 +43,11 @@ export interface DockTabActionsParams {
   canSplit?: () => boolean
 }
 
-/** Panels of the canvas nodes selected with the one this dock belongs to;
- *  null unless several nodes are selected. */
-function multiSelectionPanels(workspaceId: string, dock: DockRef): PanelId[] | null {
-  if (!isCanvasDock(dock)) return null
-  const selection = clientStateFor(workspaceId)?.getSnapshot().selection[dock.canvasId]?.nodes ?? []
-  if (selection.length < 2 || !selection.includes(dock.nodeId)) return null
-  const canvas = documentStoreFor(workspaceId)?.getSnapshot().canvases[dock.canvasId]
-  return selection.flatMap((nodeId) => dockPanels(canvas?.nodes[nodeId]?.dock))
+/** Whether the canvas node of this dock is selected with others, or with
+ *  canvas items. */
+function inMultiSelection(workspaceId: string, dock: Extract<DockRef, { canvasId: string }>): boolean {
+  const selection = clientStateFor(workspaceId)?.getSnapshot().selection[dock.canvasId]
+  return !!selection && selection.nodes.length + selection.items.length > 1 && selection.nodes.includes(dock.nodeId)
 }
 
 export function useDockTabActions({ workspaceId, dock, stack, activePanelId, canSplit }: DockTabActionsParams) {
@@ -94,11 +90,18 @@ export function useDockTabActions({ workspaceId, dock, stack, activePanelId, can
   const createPanelOfType = useCallback((type: string, at: 'tab' | 'split', options: CreationPick['options'] = {}) => {
     const doc = documentStoreFor(workspaceId)?.getSnapshot()
     if (!doc) return
-    const target: PlaceTarget = at === 'tab'
-      ? { to: 'stack', dock, stackId: stack.id }
-      : { to: 'split', dock, beside: stack.id, side: 'right', stackId: newId(), splitId: newId() }
     const origin = activePanelId ? doc.panels[activePanelId] : undefined
-    createPanel(workspaceId, type, { at: target, worktreeId: origin?.worktreeId, ...options })
+    const worktreeId = origin?.worktreeId
+    if (isCanvasDock(dock)) {
+      const target: PlaceTarget = at === 'tab'
+        ? { to: 'stack', dock, stackId: stack.id }
+        : { to: 'split', dock, beside: stack.id, side: 'right', stackId: newId(), splitId: newId() }
+      createPanel(workspaceId, type, { at: target, worktreeId, ...options })
+      return
+    }
+    // A window: the panel joins it, and this client's layout shows it here.
+    const spot: LayoutSpot = at === 'tab' ? { to: 'stack', stackId: stack.id } : { to: 'split', beside: stack.id, side: 'right' }
+    createPanel(workspaceId, type, { at: { to: 'window', windowId: dock.windowId }, spot, worktreeId, ...options })
   }, [workspaceId, dock, stack.id, activePanelId])
 
   /** A new tab: the placeholder, which becomes the type the user picks. */
@@ -116,10 +119,10 @@ export function useDockTabActions({ workspaceId, dock, stack, activePanelId, can
   // --- Close and menus ----------------------------------------------------------
   const closeOne = useCallback((panelId: string) => { void closePanel(workspaceId, panelId) }, [workspaceId])
 
-  /** Several canvas nodes selected: every menu collapses to closing them
+  /** Several things selected on the canvas: every menu collapses to closing them
    *  (the canvas's `deleteSelection`). */
   const showMultiSelectionMenu = useCallback(async (): Promise<boolean> => {
-    if (!isCanvasDock(dock) || !multiSelectionPanels(workspaceId, dock)) return false
+    if (!isCanvasDock(dock) || !inMultiSelection(workspaceId, dock)) return false
     const context = { workspaceId, canvasId: dock.canvasId }
     const id = await showMenu([actionItem('deleteSelection')])
     if (id) await runAction(id, context)

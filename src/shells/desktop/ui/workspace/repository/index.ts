@@ -6,18 +6,14 @@ export { RepositoryUiProvider, useRepositoryUi } from './context'
 export { gitStatusStoreFor, useGitStatus } from './gitStatus'
 export { useJoinedWorktrees, useWorktrees } from './worktrees'
 export { usePanelWorktrees, useParallelWorktrees } from './panelWorktrees'
-export { useTheme, useWorktreeColor } from './colors'
-export { humanStatus, useWorktreeStatuses, type WorktreeStatuses } from './worktreeStatuses'
-export { useParallelWork, runWorktreeContextMenu, type CardCallbacks, type ParallelWork } from './parallelWork'
-export { CreateWorktreeForm, type PrListItem } from './CreateWorktreeForm'
+export { useTheme, DEFAULT_COLOR, useWorktreeColor } from './colors'
+export { ColorSwatches, showColorMenu, type ColorMenuOptions } from './colorMenu'
+export { useWorktreeStatuses, worktreeFact, type WorktreeFact, type WorktreeStatuses } from './worktreeStatuses'
+export { useParallelWork, runWorktreeContextMenu, worktreeMenuItems, type CardCallbacks, type ParallelWork, type WorktreeMenuContext } from './parallelWork'
+export { CreateWorktreeForm } from './CreateWorktreeForm'
+export { WorktreeSwitch } from './WorktreeSwitch'
 export { WorktreeTabSwitch } from './WorktreeTabSwitch'
-export {
-  WorktreeToolbarMenu,
-  WorktreeMenuPopover,
-  type WorktreeToolbarMenuProps,
-  type WorktreeMenuTriggerProps,
-  type WorktreeMenuPopoverProps,
-} from './WorktreeToolbarMenu'
+export { WorktreeToolbarMenu, type WorktreeToolbarMenuProps } from './WorktreeToolbarMenu'
 export { SourceControlView, resetSourceControlViewState, type SourceControlViewProps } from './SourceControlView'
 export { GitComparisonView } from './GitComparisonView'
 export { PullRequestsOverview, type PullRequestsOverviewProps } from './PullRequestsOverview'

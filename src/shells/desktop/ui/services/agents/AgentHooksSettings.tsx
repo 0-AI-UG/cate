@@ -3,7 +3,7 @@
 // Native approval policy is inspected, never changed here.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useRuntime } from '../../kernel/rpc'
-import { DropdownSelect } from '../../kernel/interaction'
+import { DropdownSelect, buttonClassName } from '../../kernel/interaction'
 import { useWorkspaceSetting, workspaceSettingsFor, setWorkspaceSetting } from '../../kernel/settings'
 import {
   AGENTS, AGENT_DEFS, AGENT_APPROVAL_DETECTION, agentHookInUse, agentHooksEnabled, resolveAgentHookMode,
@@ -122,8 +122,6 @@ export function AgentSetupRow({ label, children, action }: { label: string; chil
 }
 
 /** The look of every action in an expanded agent's rows. */
-export const agentSetupActionClass = 'inline-flex h-[26px] items-center gap-1.5 rounded-md border border-subtle bg-surface-1 px-2.5 text-xs text-secondary hover:bg-hover hover:text-primary disabled:opacity-40 disabled:pointer-events-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus-blue'
-
 export function AgentHookControl({ agentId, name, controller, onChanged }: { agentId: AgentId; name: string; controller: AgentHookController; onChanged?(): void }) {
   const row = controller.states[agentId] ?? { agent: AGENT_DEFS[agentId], folderPresent: false, injected: false, approvalDetection: AGENT_APPROVAL_DETECTION[agentId] }
   const mode = resolveAgentHookMode(controller.config, agentId)
@@ -137,7 +135,7 @@ export function AgentHookControl({ agentId, name, controller, onChanged }: { age
         action={
           <DropdownSelect label={`${name} Cate integration`} tooltip="Cate integration for new terminals" value={mode} disabled={!controller.available || controller.loading}
             onChange={(value) => { void controller.setMode(agentId, value as AgentHookMode).then(onChanged) }}
-            options={MODE_OPTIONS} className={agentSetupActionClass} />
+            options={MODE_OPTIONS} className={buttonClassName('secondary', 'sm')} />
         }
       >
         <span aria-label={`${name} Cate integration status`} title={status} className="inline-flex items-center gap-1.5">

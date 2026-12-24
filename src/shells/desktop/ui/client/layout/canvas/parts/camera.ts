@@ -32,8 +32,9 @@ export interface CameraMotion {
 
 /** Angular frequency (1/s): settles in about a third of a second. */
 const FREQUENCY = 32
-/** Longest step: a long stall resumes instead of jumping to the end. */
-const MAX_STEP_MS = 64
+/** Longest step, two frames at 60 Hz: one dropped frame keeps the pace, and
+ *  after a stall (a panel being created) the move resumes instead of jumping. */
+const MAX_STEP_MS = 34
 
 export const STILL = { x: 0, y: 0, zoom: 0 } as const
 

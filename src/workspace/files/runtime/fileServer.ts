@@ -1,11 +1,11 @@
 // Serves workspace files over HTTP on a loopback port of the runtime's
 // machine, so a browser panel shows a workspace file (and resolves its
 // relative links) the same way on every client: the webview reaches the port
-// through loopback routing (12.3). Bound to 127.0.0.1; every URL starts with
+// through loopback routing. Bound to 127.0.0.1; every URL starts with
 // a random token bound to the served file's folder, so a page reaches only
 // that folder (its relative links), and every path goes through the path
 // scope. While the workspace is untrusted, pages that could run script are
-// served as plain text (9.2).
+// served as plain text.
 
 import http from 'node:http'
 import fs from 'node:fs'

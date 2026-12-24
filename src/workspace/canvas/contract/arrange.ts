@@ -1,7 +1,7 @@
 // Bulk arrangement. Each function returns the new rects, ready to send as one
 // `setNodeRects` op; nodes it does not move are left out.
 
-import type { Box, Rect, Size } from './geometry'
+import { boundingRect, rectsOverlap, type Box, type Rect, type Size } from './geometry'
 
 export interface NodeRect {
   nodeId: string
@@ -10,8 +10,9 @@ export interface NodeRect {
 
 /** Lay every node out in a uniform grid sized to the visible area
  *  (`area` in canvas units; the viewport divided by zoom). Nodes keep their
- *  record order, which is creation order. */
-export function autoLayout(nodes: readonly Box[], area: Size): NodeRect[] {
+ *  record order, which is creation order. The grid goes below what `stays`
+ *  rather than over it. */
+export function autoLayout(nodes: readonly Box[], area: Size, stays: readonly Rect[] = []): NodeRect[] {
   if (nodes.length === 0) return []
   const containerWidth = area.width > 0 ? area.width : 1600
   const containerHeight = area.height > 0 ? area.height : 1000
@@ -26,10 +27,15 @@ export function autoLayout(nodes: readonly Box[], area: Size): NodeRect[] {
   const maxCellH = cellW * 0.72
   const cellH = Math.min(maxCellH, Math.max(160, (containerHeight - gap * (rows + 1)) / rows))
 
+  const grid = { origin: { x: gap, y: gap }, size: { width: cols * (cellW + gap) - gap, height: rows * (cellH + gap) - gap } }
+  const kept = boundingRect(stays)
+  const from = kept && stays.some((rect) => rectsOverlap(grid, rect))
+    ? { x: kept.origin.x, y: kept.origin.y + kept.size.height + gap }
+    : grid.origin
   return nodes.map((node, i) => ({
     nodeId: node.id,
     rect: {
-      origin: { x: gap + (i % cols) * (cellW + gap), y: gap + Math.floor(i / cols) * (cellH + gap) },
+      origin: { x: from.x + (i % cols) * (cellW + gap), y: from.y + Math.floor(i / cols) * (cellH + gap) },
       size: { width: cellW, height: cellH },
     },
   }))

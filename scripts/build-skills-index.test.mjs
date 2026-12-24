@@ -1,9 +1,9 @@
-import { describe, it, expect } from 'vitest'
-import { curateSkills } from './build-skills-index.mjs'
+import { describe, it, expect, vi } from 'vitest'
+import { curateSkills, foundOrKept, isSourceSkill } from './build-skills-index.mjs'
 
 // The registry curation applies two independent quality floors:
 //   - description floor: applies to EVERYONE (a descriptionless skill renders as
-//     a broken empty row in SkillsDialog, no matter who authored it).
+//     a broken empty row in the skills menu, no matter who authored it).
 //   - star floor: waived for first-party skills (Cate's own ship regardless of
 //     adoption), enforced for everyone else.
 describe('curateSkills', () => {
@@ -64,4 +64,30 @@ describe('curateSkills', () => {
     expect(curated.map((s) => s.id)).toEqual(['other/at-floor'])
     expect(curated[0].firstParty).toBeUndefined()
   })
+})
+
+it('keeps what the last index had of a source that gives nothing, and warns', () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+  const last = [{ id: 'a/x', sourceId: 'a' }, { id: 'b/y', sourceId: 'b' }]
+  const src = { id: 'a', repo: 'o/a', path: 'skills' }
+  expect(foundOrKept(src, [{ id: 'a/z', sourceId: 'a' }], last)).toEqual([{ id: 'a/z', sourceId: 'a' }])
+  expect(log).not.toHaveBeenCalled()
+  expect(foundOrKept(src, [], last)).toEqual([last[0]])
+  expect(foundOrKept(src, [], last, 'GitHub 500')).toEqual([last[0]])
+  expect(log.mock.calls.map(([line]) => line)).toEqual([
+    expect.stringContaining('::warning title=Skill source o/a::no SKILL.md under "skills"'),
+    expect.stringContaining('GitHub 500'),
+  ])
+  log.mockRestore()
+})
+
+it('waives the star floor, not the description, for a trusted publisher', () => {
+  const skill = (id, description) => ({ id, sourceId: 'maker', description, stars: 90 })
+  expect(curateSkills([skill('maker/a', 'Described.'), skill('maker/b', '')], new Set(), new Set(['maker'])).map((s) => s.id)).toEqual(['maker/a'])
+})
+
+it('takes skills under the source path, not those in hidden folders, fixtures or retired ones there', () => {
+  const taken = (paths, base) => paths.filter((p) => isSourceSkill(p, base))
+  expect(taken(['SKILL.md', 'a/SKILL.md', '.claude/skills/b/SKILL.md', 'test/fixtures/c/SKILL.md', 'deprecated/d/SKILL.md', 'a/README.md'], '')).toEqual(['SKILL.md', 'a/SKILL.md'])
+  expect(taken(['skills/.curated/a/SKILL.md', 'skills/.system/b/SKILL.md', 'skills/.curated/SKILL.md'], 'skills/.curated')).toEqual(['skills/.curated/a/SKILL.md', 'skills/.curated/SKILL.md'])
 })

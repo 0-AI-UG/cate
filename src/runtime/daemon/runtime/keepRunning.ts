@@ -1,4 +1,4 @@
-// Whether the workspace stays available (architecture 7.4): while a trigger
+// Whether the workspace stays available: while a trigger
 // that `keepRunningWhile` picks holds, the runtime keeps running (lifetime)
 // and its machine stays awake (power).
 

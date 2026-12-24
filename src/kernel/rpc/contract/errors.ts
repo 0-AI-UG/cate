@@ -1,13 +1,13 @@
-// Error codes of the runtime protocol (architecture 7.8).
+// Error codes of the runtime protocol.
 
 export const RPC_ERROR_CODES = [
   'gone',        // the panel or thing no longer exists
   'conflict',    // the write's base is stale
   'dirty',       // unsaved work; retry with an explicit choice
   'rejected',    // invalid op
-  'untrusted',   // workspace not trusted (9.2)
+  'untrusted',   // workspace not trusted
   'unsupported', // the other side has no such capability, method or stream
-  'no-renderer', // no client can run the page operation (10.2)
+  'no-renderer', // no client can run the page operation
   'timeout',
   'duplicate',   // an op already handled whose outcome is no longer kept
   'interrupted', // the runtime restarted while the op was in flight; it may or may not have run
@@ -44,7 +44,7 @@ export function isRpcError(err: unknown, code?: RpcErrorCode): err is RpcError {
   return err instanceof RpcError && (code === undefined || err.code === code)
 }
 
-/** The peer uses an incompatible protocol (7.10). Not a wire code: it is decided
+/** The peer uses an incompatible protocol. Not a wire code: it is decided
  *  locally from the peer's `hello`. */
 export class IncompatibleVersionError extends Error {
   constructor(

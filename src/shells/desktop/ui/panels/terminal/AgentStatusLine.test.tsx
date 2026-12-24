@@ -41,7 +41,7 @@ beforeEach(() => {
     setAgentChangesOpener(openChanges),
     relations.uninstall,
     () => installRelationUiPort(null),
-    openTestDocument('ws', { ...createDocument(), panels: { term, docs }, windows: { [MAIN_WINDOW]: { id: MAIN_WINDOW, kind: 'main', dock: { kind: 'stack', id: 'main', panels: ['term', 'docs'] } } } }),
+    openTestDocument('ws', { ...createDocument(), panels: { term, docs }, windows: { [MAIN_WINDOW]: { id: MAIN_WINDOW, kind: 'main', panels: ['term', 'docs'] } } }),
   ]
   host = document.createElement('div')
   document.body.append(host)
@@ -59,7 +59,7 @@ const emit = (state: PanelAgentState | null, rev = 1) => act(() => panels.emit({
 const line = () => host.querySelector<HTMLElement>('[data-agent-status-line]')
 const button = (label: string) => host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)
 const buttonWith = (text: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes(text))
-const connect = () => act(() => { documentStore().propose({ kind: 'addRelation', relation: { id: 'r', fromPanelId: 'term', toPanelId: 'docs' } }) })
+const connect = () => act(() => { documentStore().propose({ kind: 'addRelation', relation: { id: 'r', from: { kind: 'panel', id: 'docs' }, to: { kind: 'panel', id: 'term' } } }) })
 const documentStore = () => documentStoreFor('ws')!
 
 it('shows nothing while the agent has nothing to show, and never names the agent', () => {
@@ -146,4 +146,76 @@ it('disconnects a connected panel from its menu', async () => {
   await act(async () => { button('Insert reference to Docs')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })) })
   expect(Object.keys(documentStore().getSnapshot().relations)).toEqual([])
   expect(line()).toBeNull()
+})
+
+it('shows a connected note, and after an arrow the panels its context flows to', async () => {
+  emit(agent)
+  const R = { origin: { x: 0, y: 0 }, size: { width: 10, height: 10 } }
+  act(() => {
+    documentStore().propose({ kind: 'batch', changes: [
+      { kind: 'addPanel', record: { id: 'cv', type: 'canvas', title: 'Canvas', canvasId: 'c', fields: {} }, at: { to: 'window', windowId: MAIN_WINDOW } },
+      { kind: 'addNote', canvasId: 'c', note: { id: 'n', text: 'Use pnpm\nnot npm', rect: R } },
+      { kind: 'addRelation', relation: { id: 'n-term', from: { kind: 'note', id: 'n' }, to: { kind: 'panel', id: 'term' } } },
+    ] })
+  })
+  expect(button('Insert note Use pnpm')!.textContent).toBe('Use pnpm')
+  expect(button('Connected context: Next message')).not.toBeNull()
+  expect(host.querySelector('[aria-label="Flows to"]')).toBeNull()
+  act(() => {
+    documentStore().propose({ kind: 'addPanel', record: { id: 'worker', type: 'terminal', title: 'Worker', fields: {} }, at: { to: 'window', windowId: MAIN_WINDOW } })
+    documentStore().propose({ kind: 'addRelation', relation: { id: 'term-worker', from: { kind: 'panel', id: 'term' }, to: { kind: 'panel', id: 'worker' } } })
+  })
+  expect(host.querySelector('[aria-label="Flows to"]')).not.toBeNull()
+  expect(button('Insert reference to Worker')).not.toBeNull()
+})
+
+it('offers no Disconnect for a panel that comes through an area', async () => {
+  emit(agent)
+  const R = { origin: { x: 0, y: 0 }, size: { width: 10, height: 10 } }
+  const port = { kind: 'area' as const, id: 'ar', port: 'in' as const }
+  act(() => {
+    documentStore().propose({ kind: 'batch', changes: [
+      { kind: 'addPanel', record: { id: 'cv', type: 'canvas', title: 'Canvas', canvasId: 'c', fields: {} }, at: { to: 'window', windowId: MAIN_WINDOW } },
+      { kind: 'addArea', canvasId: 'c', area: { id: 'ar', title: '', rect: R } },
+      { kind: 'addRelation', relation: { id: 'in', from: { kind: 'panel', id: 'docs' }, to: port } },
+      { kind: 'addRelation', relation: { id: 'on', from: port, to: { kind: 'panel', id: 'term' } } },
+    ] })
+  })
+  const labels = async () => {
+    await rightClick(button('Insert reference to Docs')!)
+    return (showContextMenu.mock.lastCall![0] as { label?: string }[]).flatMap(({ label }) => label ?? [])
+  }
+  expect(await labels()).toEqual(['Insert reference', 'Reveal panel'])
+  connect()
+  expect(await labels()).toEqual(['Insert reference', 'Reveal panel', 'Disconnect'])
+})
+
+it('shows a connected skill and inserts a reference to it', () => {
+  emit(agent)
+  const R = { origin: { x: 0, y: 0 }, size: { width: 10, height: 10 } }
+  act(() => {
+    documentStore().propose({ kind: 'batch', changes: [
+      { kind: 'addPanel', record: { id: 'cv', type: 'canvas', title: 'Canvas', canvasId: 'c', fields: {} }, at: { to: 'window', windowId: MAIN_WINDOW } },
+      { kind: 'addSkill', canvasId: 'c', skill: { id: 's', names: ['pdf'], rect: R } },
+      { kind: 'addRelation', relation: { id: 'line', from: { kind: 'skill', id: 's' }, to: { kind: 'panel', id: 'term' } } },
+    ] })
+  })
+  const chip = button('Insert reference to skill pdf')!
+  expect(chip.textContent).toBe('pdf')
+  act(() => chip.click())
+  expect(pasteReference).toHaveBeenCalledWith('ws', 'term', 'the skill "pdf" (.cate/skills/pdf/SKILL.md) ')
+})
+
+it('says that disconnecting a skill of a list takes the whole list', async () => {
+  emit(agent)
+  const R = { origin: { x: 0, y: 0 }, size: { width: 10, height: 10 } }
+  act(() => {
+    documentStore().propose({ kind: 'batch', changes: [
+      { kind: 'addPanel', record: { id: 'cv', type: 'canvas', title: 'Canvas', canvasId: 'c', fields: {} }, at: { to: 'window', windowId: MAIN_WINDOW } },
+      { kind: 'addSkill', canvasId: 'c', skill: { id: 's', names: ['pdf', 'docx'], rect: R } },
+      { kind: 'addRelation', relation: { id: 'line', from: { kind: 'skill', id: 's' }, to: { kind: 'panel', id: 'term' } } },
+    ] })
+  })
+  await rightClick(button('Insert reference to skill docx')!)
+  expect(showContextMenu.mock.lastCall![0]).toContainEqual({ id: 'disconnect', label: 'Disconnect the Whole List' })
 })

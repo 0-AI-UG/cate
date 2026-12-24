@@ -13,11 +13,11 @@ import type { Logger } from '@kernel/log/contract'
 import { RpcError, type ParamsOf } from '@kernel/rpc/contract'
 import type { CapabilityImpl } from '@kernel/rpc/runtime'
 import { KeyedLock } from '@kernel/state/contract'
-import type { DocBatch, DocChange, WorkspaceDocument, WorktreeMeta } from '@workspace/document/contract'
+import { removalSet, type DocBatch, type DocChange, type PanelId, type WorkspaceDocument, type WorktreeMeta } from '@workspace/document/contract'
 import { pathKey } from '@workspace/files/contract'
 import {
   EMPTY_REPO_STATUS,
-  pickWorktreeColor,
+  panelsBoundTo,
   samePath,
   toBranchName,
   worktreeRemovalChanges,
@@ -29,6 +29,7 @@ import {
   type WorktreeRemoveResult,
   type PullRequestContext,
 } from '../contract'
+import { nextWorktreeColor } from './worktreeColor'
 import { createGitHost, type GitHost } from './git'
 import { createGithubHost, type GithubHost } from './github'
 import { createStatusMonitors, type StatusMonitors } from './statusMonitor'
@@ -63,6 +64,9 @@ export interface RepositoryRuntimeDeps {
   paths: RepositoryPathScope
   document: DocumentWriter
   settings: { get(key: 'closeWorktreePanelsOnDelete'): boolean }
+  /** Fails `dirty` when removing these panels would lose work not in
+   *  `discard`. */
+  checkRemoval(removing: ReadonlySet<PanelId>, discard: ReadonlySet<PanelId>): Promise<void>
   log?: Logger
   /** The files watcher, so a checkout's status follows file changes. */
   watch?: (dir: string, onChange: (changedPath: string) => void) => () => void
@@ -105,7 +109,7 @@ export interface RepositoryRuntime {
   resolveDir(cwd?: string): Promise<string>
   createWorktree(params: CreateParams): Promise<WorktreeMeta>
   removeWorktree(params: RemoveParams): Promise<WorktreeRemoveResult>
-  pruneWorktrees(): Promise<WorktreePruneResult>
+  pruneWorktrees(params?: { discard?: PanelId[] }): Promise<WorktreePruneResult>
   /** Adds metadata for checkouts git lists but the document lacks (the main
    *  checkout, ones made with the git CLI). Never removes. */
   reconcileWorktrees(): Promise<void>
@@ -207,16 +211,22 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
   function createWorktree(params: CreateParams): Promise<WorktreeMeta> {
     trust.requireTrusted()
     const typed = params.branch ?? ''
-    const branch = toBranchName(typed)
-    if (!branch) return Promise.reject(new RpcError('rejected', 'Please enter a name'))
     const fromPr = params.fromPr
+    // An existing branch keeps its name; git.ts checks a remote one
+    // (`origin/x`) out as the local branch `x`.
+    const existing = params.existing === true && fromPr === undefined
+    const branch = existing ? typed.trim().replace(/^origin\//, '') : toBranchName(typed)
+    if (!branch) return Promise.reject(new RpcError('rejected', 'Please enter a name'))
+    if (existing && (branch.startsWith('-') || /\s/.test(branch))) {
+      return Promise.reject(new RpcError('rejected', 'Invalid branch name'))
+    }
     if (fromPr !== undefined && (!Number.isSafeInteger(fromPr) || fromPr < 1)) {
       return Promise.reject(new RpcError('rejected', 'Invalid pull request number'))
     }
     const slug = worktreeSlug(fromPr !== undefined ? `pr-${fromPr}-${branch}` : branch)
     const targetPath = path.join(root, ...WORKTREES_DIR, slug)
     const label = params.label?.trim()
-      || (fromPr !== undefined ? `#${fromPr} ${typed.trim()}` : typed.trim() !== branch ? typed.trim() : undefined)
+      || (fromPr !== undefined ? `#${fromPr} ${typed.trim()}` : !existing && typed.trim() !== branch ? typed.trim() : undefined)
 
     const create = async (): Promise<WorktreeMeta> => {
       if (worktrees().some((w) => samePath(w.path, targetPath))) {
@@ -225,7 +235,7 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
       const meta: WorktreeMeta = {
         id: newId(),
         path: targetPath,
-        color: pickWorktreeColor(worktrees()),
+        color: nextWorktreeColor(worktrees()),
         ...(label ? { label } : {}),
         ...(fromPr !== undefined ? { prNumber: fromPr } : {}),
         status: 'creating',
@@ -233,7 +243,7 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
       await document.apply({ kind: 'setWorktree', worktree: meta })
       try {
         if (fromPr !== undefined) await raw.addWorktreeFromPr({ prNumber: fromPr, targetPath })
-        else await raw.addWorktree({ branch, targetPath, createBranch: true, baseRef: params.base })
+        else await raw.addWorktree({ branch: existing ? typed.trim() : branch, targetPath, createBranch: !existing, ...(existing ? {} : { baseRef: params.base }) })
       } catch (err) {
         await document.apply({ kind: 'removeWorktree', id: meta.id }).catch(() => {})
         throw err
@@ -255,6 +265,14 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
     })
   }
 
+  /** Before the panels of `worktreeIds` go: see `worktreeRemove`. */
+  async function checkPanels(worktreeIds: readonly string[], discard: readonly PanelId[] | undefined): Promise<void> {
+    if (!discard || !deps.settings.get('closeWorktreePanelsOnDelete')) return
+    const doc = document.get()
+    const bound = worktreeIds.flatMap((id) => panelsBoundTo(doc, id).map((panel) => panel.id))
+    await deps.checkRemoval(removalSet(doc, bound), new Set(discard))
+  }
+
   function removeWorktree(params: RemoveParams): Promise<WorktreeRemoveResult> {
     trust.requireTrusted()
     return joined(`remove:${params.worktreeId}`, () => write(async () => {
@@ -262,6 +280,7 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
       if (!meta) throw new RpcError('gone', `worktree ${params.worktreeId}`)
       if (samePath(meta.path, root)) throw new RpcError('rejected', 'The main checkout cannot be removed')
       if (meta.status === 'creating') throw new RpcError('rejected', 'The worktree is still being created')
+      await checkPanels([meta.id], params.discard)
       await document.apply({ kind: 'setWorktree', worktree: { ...meta, status: 'removing' } })
 
       let branch: string | null = null
@@ -318,12 +337,13 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
       await applyAll(worktreeRemovalChanges(document.get(), meta.id, {
         closePanels: deps.settings.get('closeWorktreePanelsOnDelete'),
         root,
+        discard: params.discard,
       }))
       return result
     }).finally(() => monitors.kick()))
   }
 
-  function pruneWorktrees(): Promise<WorktreePruneResult> {
+  function pruneWorktrees({ discard }: { discard?: PanelId[] } = {}): Promise<WorktreePruneResult> {
     trust.requireTrusted()
     return joined('prune', () => write(async () => {
       const { output } = await raw.pruneWorktrees({})
@@ -334,11 +354,12 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
       const liveKeys = new Set(live.map((w) => pathKey(w.path)))
       const orphans = worktrees().filter((w) =>
         w.status === 'ready' && !samePath(w.path, root) && !liveKeys.has(pathKey(w.path)))
+      await checkPanels(orphans.map((orphan) => orphan.id), discard)
       const closePanels = deps.settings.get('closeWorktreePanelsOnDelete')
       const changes: DocChange[] = []
       for (const orphan of orphans) {
         deps.paths.removeCheckout(orphan.path)
-        changes.push(...worktreeRemovalChanges(document.get(), orphan.id, { closePanels, root }))
+        changes.push(...worktreeRemovalChanges(document.get(), orphan.id, { closePanels, root, discard }))
       }
       await applyAll(changes)
       return { output, removed: orphans.map((w) => w.id) }
@@ -378,7 +399,7 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
       const added: WorktreeMeta[] = []
       for (const wt of live) {
         if (wt.isBare || [...known, ...added].some((w) => samePath(w.path, wt.path))) continue
-        added.push({ id: newId(), path: wt.path, color: pickWorktreeColor([...known, ...added]), status: 'ready' })
+        added.push({ id: newId(), path: wt.path, color: nextWorktreeColor([...known, ...added]), status: 'ready' })
       }
       await applyAll(added.map((worktree) => ({ kind: 'setWorktree', worktree })))
     })
@@ -387,7 +408,7 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
   return {
     root,
     git,
-    patchHistory: { capture: gated((cwd, files) => raw.patchHistory.capture(cwd, files)), reconcile: gated((cwd, patches) => raw.patchHistory.reconcile(cwd, patches)) },
+    patchHistory: { snapshot: gated((cwd, dir) => raw.patchHistory.snapshot(cwd, dir)), capture: gated((cwd, files) => raw.patchHistory.capture(cwd, files)), reconcile: gated((cwd, patches) => raw.patchHistory.reconcile(cwd, patches)) },
     github,
     monitors,
     trustChanged: () => monitors.kick(),
@@ -420,7 +441,7 @@ export function vcsCapabilityImpl(repo: RepositoryRuntime): CapabilityImpl<VcsCa
     },
     worktreeCreate: (p) => repo.createWorktree(p),
     worktreeRemove: (p) => repo.removeWorktree(p),
-    worktreePrune: () => repo.pruneWorktrees(),
+    worktreePrune: (p) => repo.pruneWorktrees(p ?? {}),
     prContext: ({ repository, number }) => github.pullRequestContext(repository, number),
     githubConnection: () => github.connection(),
     githubLogin: ({ operation }, ctx) => {

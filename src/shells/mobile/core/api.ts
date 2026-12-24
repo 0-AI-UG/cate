@@ -17,6 +17,7 @@ import type { MobileConversations } from './conversations'
 import { createLinkHandlers, type MobileLinks } from './links'
 import { placementOptions, planPlacementOn } from './placement'
 import { createRelationHandlers } from './relations'
+import { createCanvasItemHandlers } from './canvasItems'
 import { createAvailabilityHandlers } from './availability'
 import type { WorkspaceSettingsMirrors } from '@kernel/settings/client'
 import type { WorkspaceSettings } from '@panels/settings'
@@ -60,6 +61,7 @@ export function createCoreApi(client: MobileClient, parts: CoreParts): Handlers 
   return {
     ...createActionHandlers(agents, conversations),
     ...createRelationHandlers(),
+    ...createCanvasItemHandlers(),
     ...createAvailabilityHandlers(parts.workspaceSettings),
     ...createLinkHandlers(client, links),
     ...createReviewHandlers(views),

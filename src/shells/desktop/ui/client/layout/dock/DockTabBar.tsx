@@ -6,7 +6,7 @@
 import React from 'react'
 import { X } from 'lucide-react'
 import type { DockStack, PanelRecord } from '@workspace/document/contract'
-import { Tooltip } from '../../../kernel/interaction'
+import { Tooltip, InlineEditInput } from '../../../kernel/interaction'
 import { useDocument } from '../../document'
 import { panelDefinition } from '@client/host'
 import { isMiddleClick } from '../drag/dom'
@@ -165,18 +165,14 @@ export function DockTabBar(props: DockTabBarProps) {
           >
             {record && <PanelTitle {...titles.props(record)} iconSize={compact ? 11 : 13} iconClassName={isActive ? definition?.tint ?? 'text-secondary' : 'text-muted'}>
             {renameId === panelId ? (
-              <input
+              <InlineEditInput
                 ref={renameInputRef}
                 value={renameValue}
-                onChange={(e) => setRenameValue(e.target.value)}
-                onBlur={() => commitRename(panelId)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') { e.preventDefault(); commitRename(panelId) }
-                  else if (e.key === 'Escape') { e.preventDefault(); setRenameId(null) }
-                  e.stopPropagation()
-                }}
+                onChange={setRenameValue}
+                onSubmit={() => commitRename(panelId)}
+                onCancel={() => setRenameId(null)}
+                stopKeyPropagation
                 onMouseDown={(e) => e.stopPropagation()}
-                onClick={(e) => e.stopPropagation()}
                 className="truncate flex-1 min-w-0 bg-transparent outline-none border-b border-focus text-primary px-0"
                 style={{ font: 'inherit' }}
               />

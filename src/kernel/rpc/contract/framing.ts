@@ -1,4 +1,4 @@
-// Frame codecs (architecture 7.8). A frame body is one type byte followed by
+// Frame codecs. A frame body is one type byte followed by
 // either UTF-8 JSON (a message) or a u32 stream id and raw bytes (a chunk).
 // WebSocket and WebRTC carry one body per message; the local socket prefixes
 // each body with its u32 length. Big-endian throughout.

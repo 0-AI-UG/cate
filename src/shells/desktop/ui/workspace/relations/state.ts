@@ -1,4 +1,5 @@
-// The waypoint of a connection being bent, before it is saved to the document.
+// What a relation gesture shows before it reaches the document: the waypoint
+// of a connection being bent.
 
 import { create } from 'zustand'
 import type { Point } from '@workspace/canvas/contract'

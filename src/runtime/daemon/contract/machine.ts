@@ -1,4 +1,4 @@
-// A machine this client runs commands on (architecture 7.1, 7.5): over SSH,
+// A machine this client runs commands on: over SSH,
 // or a WSL distro on this Windows machine. The client sets the runtime up
 // there with small `sh` scripts and reaches it through `runtime.cjs bridge`,
 // which carries the workspace's local socket over the command's stdio. Pure.

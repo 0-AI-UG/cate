@@ -4,28 +4,25 @@
 import type React from 'react'
 import { useMemo } from 'react'
 import { NODE_CORNER_RADIUS } from './constants'
-import { EMPHASIS_Z, FRAME_SHADOW, emphasisShadow, type NodeEmphasis } from './emphasis'
+import { EMPHASIS_Z, FRAME_SHADOW, emphasisShadow, type Emphasis } from './emphasis'
 import type { ViewNode } from './store'
 
 interface StyleArgs {
   node: ViewNode | undefined
   /** The one outline the node shows (emphasis.ts), or none. */
-  emphasis: NodeEmphasis | null
+  emphasis: Emphasis | null
   isWholeNodeDragSource: boolean
   /** The active tab's worktree colour; null when untagged or with one worktree. */
   worktreeColor?: string | null
-  /** The lens is on another worktree: this node recedes. */
-  worktreeDim?: boolean
 }
 
 export function useCanvasNodeStyle(args: StyleArgs) {
-  const { node, emphasis, isWholeNodeDragSource, worktreeColor, worktreeDim } = args
+  const { node, emphasis, isWholeNodeDragSource, worktreeColor } = args
 
   const containerStyle = useMemo<React.CSSProperties>(() => {
     if (!node) return { display: 'none' }
     const entering = node.animationState === 'entering'
     const exiting = node.animationState === 'exiting'
-    const baseOpacity = entering || exiting ? 0 : 1
     return {
       position: 'absolute',
       left: node.origin.x,
@@ -45,14 +42,14 @@ export function useCanvasNodeStyle(args: StyleArgs) {
       ['--node-chrome-accent' as string]: 'var(--focus-blue)',
       transition: 'border-color 150ms ease, transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 150ms ease-out',
       transform: entering ? 'scale(0.85)' : exiting ? 'scale(0.9)' : 'scale(1)',
-      opacity: worktreeDim ? baseOpacity * 0.5 : baseOpacity,
+      opacity: entering || exiting ? 0 : 1,
       // A webview guest can stay painted through an opacity:0 ancestor;
       // visibility reliably hides it while the drag ghost stands in.
       visibility: isWholeNodeDragSource ? 'hidden' : undefined,
       pointerEvents: exiting || isWholeNodeDragSource ? 'none' : undefined,
       userSelect: 'none',
     }
-  }, [node, isWholeNodeDragSource, worktreeDim])
+  }, [node, isWholeNodeDragSource])
 
   const emphasisStyle = useMemo<React.CSSProperties | null>(() => {
     if (!node) return null

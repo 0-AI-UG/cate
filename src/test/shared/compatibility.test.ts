@@ -1,4 +1,4 @@
-// Release versions do not decide runtime compatibility (7.10).
+// Release versions do not decide runtime compatibility.
 
 import { afterEach, describe, expect, it } from 'vitest'
 import { RUNTIME_VERSION } from '@runtime/daemon/contract'

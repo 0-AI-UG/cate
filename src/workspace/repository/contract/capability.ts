@@ -5,7 +5,7 @@
 // hooks and config the repository controls.
 
 import { channelStream, defineCapability, method } from '@kernel/rpc/contract'
-import type { WorktreeId, WorktreeMeta } from '@workspace/document/contract'
+import type { PanelId, WorktreeId, WorktreeMeta } from '@workspace/document/contract'
 import type {
   CreatePrResult,
   GitBranchListResult,
@@ -70,7 +70,9 @@ export const vcsCapability = defineCapability('vcs', {
     log: method<AtCwd & { maxCount?: number }, GitLogEntry[]>(),
 
     // Remotes
-    push: method<AtCwd & { remote?: string; branch?: string }, void>({ mutates: true, timeoutMs: NETWORK_MS }),
+    /** Pushes the checkout's branch to its own upstream (a PR checkout's is the
+     *  PR's branch), or publishes it to origin under its name and tracks it. */
+    push: method<AtCwd, void>({ mutates: true, timeoutMs: NETWORK_MS }),
     pull: method<AtCwd & { remote?: string; branch?: string }, GitPullResult>({ mutates: true, timeoutMs: NETWORK_MS }),
     fetch: method<AtCwd & { remote?: string }, void>({ mutates: true, timeoutMs: NETWORK_MS }),
 
@@ -88,27 +90,37 @@ export const vcsCapability = defineCapability('vcs', {
      *  (`creating`, then `ready`). With `fromPr`, checks out that pull request
      *  (`branch` is its head ref, used for the name) on a fresh local branch.
      *  A second identical create joins the running one. */
-    worktreeCreate: method<{ branch: string; base?: string; fromPr?: number; label?: string }, WorktreeMeta>({
+    /** With `existing`, checks out branch `branch` itself (a remote-only one
+     *  gets a local tracking branch) instead of a new branch from `base`. */
+    worktreeCreate: method<{ branch: string; base?: string; existing?: boolean; fromPr?: number; label?: string }, WorktreeMeta>({
       mutates: true,
       timeoutMs: 180_000,
     }),
     /** Removes the checkout (and its branch unless `deleteBranch: false`),
      *  then closes or moves its bound panels (`closeWorktreePanelsOnDelete`)
-     *  and drops the metadata. The view asks about dirty panels first. */
-    worktreeRemove: method<{ worktreeId: WorktreeId; force?: boolean; deleteBranch?: boolean }, WorktreeRemoveResult>({
+     *  and drops the metadata. `discard` are the panels whose work the person
+     *  agreed to lose: work of any other fails it `dirty` before anything is
+     *  removed. Without it nothing is checked (a client of an earlier release
+     *  asked by itself). */
+    worktreeRemove: method<{ worktreeId: WorktreeId; force?: boolean; deleteBranch?: boolean; discard?: PanelId[] }, WorktreeRemoveResult>({
       mutates: true,
       timeoutMs: NETWORK_MS,
     }),
     /** `git worktree prune`, then drops metadata whose checkout git no longer
-     *  lists (with its bound panels, as for remove). */
-    worktreePrune: method<void, WorktreePruneResult>({ mutates: true }),
-    worktreeStatus: method<{ path: string }, WorktreeStatusResult | null>(),
+     *  lists (with its bound panels and `discard`, as for remove). */
+    worktreePrune: method<{ discard?: PanelId[] } | void, WorktreePruneResult>({ mutates: true }),
+    /** `discarding`: branches about to be deleted with this one, which
+     *  therefore save none of its commits (`atRisk`). */
+    worktreeStatus: method<{ path: string; discarding?: string[] }, WorktreeStatusResult | null>(),
     worktreeReview: method<{ path: string; baseBranch: string }, WorktreeReviewResult>(),
+    /** Merges in the checkout that is on `to`; with none, `cwd` switches to it. */
     worktreeMergeTo: method<AtCwd & { from: string; to: string }, MergeResult>({ mutates: true, timeoutMs: NETWORK_MS }),
     worktreeUpdateFrom: method<{ path: string; from: string }, MergeResult>({ mutates: true, timeoutMs: NETWORK_MS }),
 
     // Pull requests
     createPr: method<{ path: string; branch: string }, CreatePrResult>({ mutates: true, timeoutMs: NETWORK_MS }),
+    /** The branch's pull request; null when it has none. Rejects when GitHub
+     *  can't be asked, so a client can tell "no PR" from "unknown". */
     prStatus: method<{ path: string; branch: string }, PrStatusResult | null>(),
     prList: method<AtCwd, PrSummary[]>(),
     /** Head ref and fetched base of a PR in the root's github.com repository;

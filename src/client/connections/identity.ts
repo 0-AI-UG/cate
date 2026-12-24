@@ -1,6 +1,6 @@
 // Who this client is to every runtime: a random clientId picked at start and
 // kept across reconnects, its op counter, the device, and the features the
-// shell declared (12.2). Client code asks `clientHas`, never which shell or
+// shell declared. Client code asks `clientHas`, never which shell or
 // platform it is.
 
 import { knownFeatures, type ClientFeature, type DeviceInfo } from '@kernel/rpc/contract'

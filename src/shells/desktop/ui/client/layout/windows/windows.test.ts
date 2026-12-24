@@ -2,8 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MAIN_WINDOW } from '@workspace/document/contract'
 import type { Rect } from '@workspace/canvas/contract'
 import { installMockClientUi } from '../../../../../../test/clientUi'
-import { registerPanelCloseGuard } from '@client/host'
-import { add, attachTestWorkspace, buildDocument, type TestWorkspace } from '../../../../../../test/clientWorkspace'
+import { add, attachTestWorkspace, buildDocument, fakeWork, type TestWorkspace } from '../../../../../../test/clientWorkspace'
 import { clampToScreens } from './bounds'
 import { closeDetachedWindow } from './closeWindow'
 import { detachedWindows, panelWindowIndex, panelsByWindow, windowTitle } from './panelIndex'
@@ -15,10 +14,10 @@ const bounds = (x: number): Rect => ({ origin: { x, y: 100 }, size: { width: 800
 
 function fixture() {
   return buildDocument([
-    add('cv', { to: 'stack', dock: main, stackId: 's1' }, 'canvas', { canvasId: 'C' }),
+    add('cv', { to: 'window', ...main }, 'canvas', { canvasId: 'C' }),
     add('onCanvas', { to: 'canvas', canvasId: 'C', nodeId: 'N', stackId: 'ns', rect: bounds(0) }),
-    add('d1', { to: 'window', windowId: 'W1', stackId: 'ws1' }),
-    add('d2', { to: 'stack', dock: { windowId: 'W1' }, stackId: 'ws1' }),
+    add('d1', { to: 'window', windowId: 'W1'}),
+    add('d2', { to: 'window', windowId: 'W1' }),
   ])
 }
 
@@ -65,7 +64,7 @@ describe('syncDetachedWindows', () => {
     const stop = syncDetachedWindows('w', fake.port)
     expect(fake.opened).toEqual([{ workspaceId: 'w', windowId: 'W1' }])
 
-    ws.remote(add('d3', { to: 'window', windowId: 'W2', stackId: 'ws2' }))
+    ws.remote(add('d3', { to: 'window', windowId: 'W2'}))
     expect(fake.opened.map((w) => w.windowId)).toEqual(['W1', 'W2'])
 
     ws.remote({ kind: 'closeWindow', windowId: 'W2' })
@@ -74,12 +73,23 @@ describe('syncDetachedWindows', () => {
     expect(fake.closed.map((w) => w.windowId)).toEqual(['W2', 'W1'])
   })
 
+  it('closes a window once its last panel closed or left it', () => {
+    ws = attachTestWorkspace('w', fixture())
+    const fake = fakePort()
+    const stop = syncDetachedWindows('w', fake.port)
+    ws.remote({ kind: 'removePanels', ids: ['d1'] })
+    expect(fake.closed).toEqual([])
+    ws.remote({ kind: 'placePanel', id: 'd2', at: { to: 'window', ...main } })
+    expect(fake.closed).toEqual([{ workspaceId: 'w', windowId: 'W1' }])
+    stop()
+  })
+
   it('opens a window this client detached where it asked; the position is never in the document', () => {
     ws = attachTestWorkspace('w', fixture())
     const fake = fakePort()
     const stop = syncDetachedWindows('w', fake.port)
     openWindowAt('w', 'W3', bounds(640))
-    ws.document.propose(add('d4', { to: 'window', windowId: 'W3', stackId: 'ws3' }))
+    ws.document.propose(add('d4', { to: 'window', windowId: 'W3'}))
     expect(fake.opened.at(-1)).toEqual({ workspaceId: 'w', windowId: 'W3', bounds: bounds(640) })
     expect(ws.confirmed().windows.W3).not.toHaveProperty('bounds')
     stop()
@@ -87,17 +97,18 @@ describe('syncDetachedWindows', () => {
 })
 
 describe('closeDetachedWindow', () => {
-  it('asks first, runs the panels close guards, then sends closeWindow', async () => {
+  it('asks once, with the work in it, then sends closeWindow with the work it drops', async () => {
     ws = attachTestWorkspace('w', fixture())
-    const ui = installMockClientUi({ confirm: vi.fn().mockResolvedValue(true) })
-    const guard = vi.fn().mockResolvedValue(true)
-    const stop = registerPanelCloseGuard('terminal', guard)
+    const work = fakeWork(['d2'])
+    const ui = installMockClientUi({ confirmCloseWork: vi.fn(async () => 'discard' as const) })
+    const propose = vi.spyOn(ws.document, 'propose')
     expect(await closeDetachedWindow('w', 'W1')).toBe(true)
-    expect(ui.confirm).toHaveBeenCalledWith('Close this window and its 2 panels?')
-    expect(guard).toHaveBeenCalledTimes(2)
+    expect(ui.confirmCloseWork.mock.calls).toEqual([[{ message: 'Close this window and its 2 panels?', detail: 'Open work: 1 busy terminal.', canSave: false }]])
+    expect(ui.confirm).not.toHaveBeenCalled()
+    expect(propose).toHaveBeenCalledWith({ kind: 'closeWindow', windowId: 'W1', discard: ['d2'] })
     expect(ws.confirmed().windows.W1).toBeUndefined()
     expect(ws.confirmed().panels.d1).toBeUndefined()
-    stop()
+    work.stop()
   })
 
   it('keeps the window when the user declines', async () => {

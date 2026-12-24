@@ -115,16 +115,16 @@ export function PullRequestsOverview({ workspaceId, initialRepository = '', onOp
         {login.status === 'pending' && <div role="status" className="mb-4 rounded-lg border border-subtle p-4 text-sm">
           <Spinner size={14} className="mr-2 align-middle" />{login.code ? <>Enter <strong className="select-all font-mono">{login.code}</strong> on GitHub to finish signing in.</> : 'Starting GitHub sign-in'}
           <div className="mt-3 flex gap-4">
-            <button onClick={() => clientUi().openExternal('https://github.com/login/device')} className="text-accent">Open GitHub</button>
-            <button onClick={() => void runtime?.vcs.githubLogin({ operation: 'cancel' }).then(setLogin)} className="text-muted">Cancel</button>
+            <Button variant="link" onClick={() => clientUi().openExternal('https://github.com/login/device')}>Open GitHub</Button>
+            <Button variant="link" onClick={() => void runtime?.vcs.githubLogin({ operation: 'cancel' }).then(setLogin)}>Cancel</Button>
           </div>
         </div>}
         {login.status === 'error' && <p role="alert" className="mb-3 text-sm text-muted">{login.message}</p>}
         {!result ? <LoadingState label="Loading pull requests" className="py-12 text-sm" /> : result && result.status !== 'ready' ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-4 text-center">
             <Github size={28} className="text-muted" /><p className="max-w-md text-sm text-muted">{result.message}</p>
-            {result.status === 'missing-cli' ? <button onClick={() => clientUi().openExternal('https://cli.github.com/')} className="rounded-lg bg-surface-2 px-4 py-2 text-sm">Get GitHub CLI</button> :
-              result.status === 'signed-out' ? <button disabled={login.status === 'pending'} onClick={() => void signIn()} className="rounded-lg bg-surface-2 px-4 py-2 text-sm disabled:opacity-50">Sign in to GitHub</button> : <button onClick={() => void load(true)} className="text-sm text-accent">Retry</button>}
+            {result.status === 'missing-cli' ? <Button onClick={() => clientUi().openExternal('https://cli.github.com/')}>Get GitHub CLI</Button> :
+              result.status === 'signed-out' ? <Button disabled={login.status === 'pending'} onClick={() => void signIn()}>Sign in to GitHub</Button> : <Button onClick={() => void load(true)}>Retry</Button>}
             <p className="max-w-md text-xs text-muted">Cate uses your GitHub CLI account. Signing in also makes that account available to gh in your terminals.</p>
           </div>
         ) : <div className="min-h-0 flex-1 overflow-y-auto">

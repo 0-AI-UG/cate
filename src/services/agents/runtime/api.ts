@@ -1,4 +1,4 @@
-// `cate.agent.*` service handlers (architecture 14). The router validates
+// `cate.agent.*` service handlers. The router validates
 // arguments; handlers resolve each panel to its agent.
 
 import { RpcError } from '@kernel/rpc/contract'

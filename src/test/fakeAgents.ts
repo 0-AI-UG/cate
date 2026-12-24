@@ -12,6 +12,8 @@ export interface FakeAgentEvent {
   context?: string | null
   argv?: string[]
   cwd?: string
+  /** Where its tools run: `cwd`, unless its session names another place. */
+  worksIn?: string
   sessionId?: string
 }
 

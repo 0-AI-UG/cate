@@ -1,7 +1,8 @@
-// IPC for windows, menus, the updater, analytics, drags, the WebGL budget,
+// IPC for windows, menus, the updater, analytics, drags,
 // quit blockers, open requests and perf: the desktop surface that is not
 // device files, natives or transports.
 
+import { runUnthrottled } from '@services/browser/desktop'
 import { randomUUID } from 'node:crypto'
 import { BrowserWindow, ipcMain, screen, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import {
@@ -24,7 +25,6 @@ import { handle, listen } from './ipc'
 import type { AppMenu } from './menu'
 import type { OpenRequests } from './openRequests'
 import type { AutoUpdater } from './updater/autoUpdater'
-import { createWebglBudget } from './webglBudget'
 import type { WindowFactory } from './windowFactory'
 import type { WindowRegistry } from './windowRegistry'
 
@@ -116,6 +116,7 @@ export function registerAppIpc(deps: AppIpcDeps): AppIpc {
     const win = windowOf(event)
     return { fullscreen: win?.isFullScreen() ?? false, maximized: win?.isMaximized() ?? false, focused: win?.isFocused() ?? false }
   })
+  listen(C.windowKeepDrawing, (event) => runUnthrottled(event.sender))
   // Synchronous: the renderer asks on drag moves whether a drag may leave.
   ipcMain.on(C.anyFullscreen, (event) => { event.returnValue = anyFullscreen() })
 
@@ -161,16 +162,6 @@ export function registerAppIpc(deps: AppIpcDeps): AppIpc {
     return drag.end(event.sender.id, String(dragId), valid ? { x: point.x as number, y: point.y as number } : screen.getCursorScreenPoint())
   })
   handle(C.dragCancel, (_event, dragId: unknown) => drag.cancel(String(dragId)))
-
-  const webgl = createWebglBudget()
-  const webglOwners = new WeakSet<WebContents>()
-  handle(C.webglRequest, (event, panelId: unknown) => {
-    onRendererGone(event.sender, webglOwners, (id) => webgl.reclaim(id))
-    return typeof panelId === 'string' && webgl.request(event.sender.id, panelId)
-  })
-  listen(C.webglRelease, (event, panelId: unknown) => {
-    if (typeof panelId === 'string') webgl.release(event.sender.id, panelId)
-  })
 
   const blockers = new Map<number, string[]>()
   const blockerOwners = new WeakSet<WebContents>()

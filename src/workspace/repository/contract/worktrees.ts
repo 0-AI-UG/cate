@@ -4,6 +4,7 @@
 
 import type {
   DocChange,
+  PanelId,
   PanelRecord,
   PanelType,
   WorkspaceDocument,
@@ -33,21 +34,6 @@ export function toBranchName(input: string): string {
 /** One folder name for a branch (or `pr-<n>-<head>`). */
 export function worktreeSlug(name: string): string {
   return name.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'wt'
-}
-
-/** Worktree colors are theme palette keys; each client resolves a key to its
- *  theme's color. Green first so the main checkout reads as "ok"; red last. */
-export const WORKTREE_COLORS = [
-  'green', 'cyan', 'magenta', 'yellow',
-  'brightGreen', 'brightCyan', 'brightMagenta', 'brightYellow',
-  'blue', 'brightBlue',
-  'red', 'brightRed',
-] as const
-
-export function pickWorktreeColor(existing: readonly { color: string }[]): string {
-  const used = new Set(existing.map((w) => w.color))
-  for (const c of WORKTREE_COLORS) if (!used.has(c)) return c
-  return WORKTREE_COLORS[existing.length % WORKTREE_COLORS.length]
 }
 
 interface WorktreeLike {
@@ -211,16 +197,16 @@ export function panelsBoundTo(doc: Pick<WorkspaceDocument, 'panels'>, worktreeId
 
 /** The document changes that drop a worktree: its bound panels are closed, or
  *  moved to the main checkout (unbound when there is none), then the metadata
- *  goes. */
+ *  goes. `discard`: the panels whose work the person agreed to lose. */
 export function worktreeRemovalChanges(
   doc: Pick<WorkspaceDocument, 'panels' | 'worktrees'>,
   worktreeId: WorktreeId,
-  opts: { closePanels: boolean; root: string },
+  opts: { closePanels: boolean; root: string; discard?: readonly PanelId[] },
 ): DocChange[] {
   const bound = panelsBoundTo(doc, worktreeId)
   const changes: DocChange[] = []
   if (opts.closePanels) {
-    if (bound.length > 0) changes.push({ kind: 'removePanels', ids: bound.map((p) => p.id) })
+    if (bound.length > 0) changes.push({ kind: 'removePanels', ids: bound.map((p) => p.id), ...(opts.discard?.length ? { discard: [...opts.discard] } : {}) })
   } else {
     const main = mainWorktree(Object.values(doc.worktrees).filter((w) => w.id !== worktreeId), opts.root)
     for (const panel of bound) {

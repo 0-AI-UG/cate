@@ -1,4 +1,4 @@
-// Where a listed workspace belongs (architecture 12.5): with the workspaces in
+// Where a listed workspace belongs: with the workspaces in
 // use, or with those not open. One rule every shell shows; the
 // machine's running workspaces the list does not show are `BackgroundRuntimes`.
 //

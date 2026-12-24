@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import type { WebContents } from 'electron'
 import { expect, it, vi } from 'vitest'
-import { AUTOMATION_IDLE_MS, createPageLifecycle } from './pageLifecycle'
+import { AUTOMATION_IDLE_MS, createPageLifecycle, runUnthrottled } from './pageLifecycle'
 
 function setup() {
   const executeJavaScript = vi.fn(async () => true)
@@ -87,5 +87,19 @@ it('keeps an automated page from being discarded after it is throttled again', a
     lifecycle.protect(contents)
     vi.advanceTimersByTime(AUTOMATION_IDLE_MS)
     expect(await lifecycle.prepareDiscard(contents)).toBe(false)
+  } finally { vi.useRealTimers() }
+})
+
+it('lets a window draw out of sight until a while after the last page operation', () => {
+  vi.useFakeTimers()
+  try {
+    const { contents, page } = setup()
+    runUnthrottled(contents)
+    vi.advanceTimersByTime(AUTOMATION_IDLE_MS - 1)
+    runUnthrottled(contents)
+    vi.advanceTimersByTime(AUTOMATION_IDLE_MS - 1)
+    expect(page.setBackgroundThrottling).not.toHaveBeenCalledWith(true)
+    vi.advanceTimersByTime(1)
+    expect(page.setBackgroundThrottling).toHaveBeenLastCalledWith(true)
   } finally { vi.useRealTimers() }
 })

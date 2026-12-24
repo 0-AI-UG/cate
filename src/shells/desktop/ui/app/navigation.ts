@@ -175,6 +175,6 @@ export function openUrl(url: string): void {
     return
   }
   // A loopback URL means a runtime's machine: without a workspace to open it
-  // in, it goes nowhere rather than to this device's browser (D10).
+  // in, it goes nowhere rather than to this device's browser.
   if (!isLoopbackUrl(url)) clientUi().openExternal(url)
 }

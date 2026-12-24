@@ -47,27 +47,20 @@ export function panelDefinition(type: string | undefined): AnyPanelDefinition | 
 }
 
 const FALLBACK_SIZE = { width: 640, height: 400 }
-const FALLBACK_MIN = { width: 200, height: 120 }
 
 export function panelDefaultSize(type: string | undefined): { width: number; height: number } {
   return panelDefinition(type)?.defaultSize ?? FALLBACK_SIZE
 }
 
-export function panelMinimumSize(type: string | undefined): { width: number; height: number } {
-  return panelDefinition(type)?.minimumSize ?? FALLBACK_MIN
-}
-
 // --- Dragging --------------------------------------------------------------------
 
-/** A whole-node drag. `members` are the other nodes of a group move. */
+/** A whole-node drag, of one node; a group moves by `startMove`. */
 export interface CanvasNodeDragSource {
   workspaceId: string
   canvasId: string
   nodeId: NodeId
   /** The node's active panel, for the ghost. */
   panelId: PanelId
-  startOrigin?: Point
-  members?: { nodeId: NodeId; startOrigin: Point }[]
 }
 
 /** One tab dragged out of a node's mini dock. */
@@ -81,8 +74,8 @@ export interface CanvasTabDragSource {
 
 export interface CanvasDragState {
   dragging: boolean
-  /** Every node a drag ghost stands in for (the dragged node, the rest of
-   *  its group, a detach still settling), each with the canvas-space origin
+  /** Every node a drag ghost stands in for (the dragged node, a
+   *  detach still settling), each with the canvas-space origin
    *  its ghost previews on this canvas, or null while the ghost is elsewhere.
    *  These nodes hide; their connections follow the ghost. */
   ghosted: Readonly<Record<NodeId, Point | null>>
@@ -130,6 +123,8 @@ function watchDrags(): void {
   if (watchingDrags) return
   watchingDrags = true
   useDragStore.subscribe((s) => { if (s.isDragging) draggedSincePress = true })
+  // Every press, also one that moves a group and never reaches the drag layer.
+  window.addEventListener('mousedown', () => { draggedSincePress = false }, true)
 }
 
 const CLIENT_DRAG: CanvasDragPort = {

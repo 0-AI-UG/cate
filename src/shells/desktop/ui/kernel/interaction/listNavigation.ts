@@ -13,7 +13,7 @@
 //
 // A list with a name to type (Save As) keeps focus on the list, so its
 // digits work from the start, and names that field in `typeInto`: a
-// printable key or Backspace on the list moves focus there, where the key
+// printable key, Backspace or a paste on the list moves focus there, where it
 // lands, and ↑/↓ in it hand focus back to the list.
 
 import { useEffect, useRef, useState, type HTMLAttributes, type KeyboardEvent, type RefObject } from 'react'
@@ -100,9 +100,15 @@ function scrollParent(element: HTMLElement | undefined): HTMLElement | null {
   return null
 }
 
+/** What a press in a list still goes to: fields, sliders and things to drag. */
+const TAKES_PRESS = 'input, textarea, select, [contenteditable="true"], [role="slider"], [draggable="true"]'
+
 /** A list that takes focus when it is shown (a menu, a flyout), while
  *  `enabled`, and gives it back where it was when it goes: focus left in it,
- *  or lost with it, returns; focus the person moved elsewhere stays. */
+ *  or lost with it, returns; focus the person moved elsewhere stays. A press
+ *  on a heading, a button or a gap in the list gives the list the focus, not
+ *  what was pressed, so its keys go on working; its own search field keeps it,
+ *  and fields and things to drag take the press. */
 export function useFocusWhileShown(ref: RefObject<HTMLElement | null>, enabled: boolean): void {
   useEffect(() => {
     const list = ref.current
@@ -110,7 +116,15 @@ export function useFocusWhileShown(ref: RefObject<HTMLElement | null>, enabled: 
     const before = document.activeElement
     const back = before instanceof HTMLElement && !list.contains(before) ? before : null
     list.focus({ preventScroll: true })
+    const onPress = (event: MouseEvent): void => {
+      if ((event.target as Element).closest(TAKES_PRESS)) return
+      event.preventDefault()
+      const active = document.activeElement
+      if (!(active && list.contains(active) && active.closest('[data-list-field]'))) list.focus({ preventScroll: true })
+    }
+    list.addEventListener('mousedown', onPress)
     return () => {
+      list.removeEventListener('mousedown', onPress)
       const active = document.activeElement
       if (back?.isConnected && (!active || active === document.body || list.contains(active))) back.focus({ preventScroll: true })
     }
@@ -198,8 +212,11 @@ export function useListNavigation({
     const target = event.target as HTMLElement
     // A portaled popover's keys bubble through React, not through this list.
     if (!root.contains(target)) return
-    if (event.metaKey || event.ctrlKey || event.altKey) return
     const field = isTextEntry(target)
+    if (event.metaKey || event.ctrlKey || event.altKey) {
+      if (!field && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'v') typeInto?.current?.focus({ preventScroll: true })
+      return
+    }
     if (field && !target.closest('[data-list-field]')) return
     if (!field) {
       const control = target.closest(CONTROL)

@@ -1,3 +1,5 @@
+import { rectHolds, rectsOverlap } from '@workspace/canvas/contract'
+import { areaHoldings, placementSpace } from '@workspace/document/contract'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { rect } from '@workspace/canvas/contract'
 import { createClientStateStore } from '@client/document'
@@ -63,6 +65,15 @@ const settledCamera = (store: ReturnType<typeof setup>['store']) => {
 }
 
 describe('canvas view store', () => {
+  it('zooms to fit areas and notes along with the nodes', () => {
+    const { store, document } = setup()
+    store.getState().zoomToFit()
+    const nodesOnly = store.getState().zoomLevel
+    document.propose({ kind: 'addNote', canvasId: 'c1', note: { id: 'far', rect: rect(6000, 4000, 200, 100), text: '' } })
+    store.getState().zoomToFit()
+    expect(store.getState().zoomLevel).toBeLessThan(nodesOnly)
+  })
+
   it('derives nodes from the document in creation order', () => {
     const { store } = setup()
     const s = store.getState()
@@ -131,7 +142,7 @@ describe('canvas view store', () => {
     expect(s.nodes.a.zOrder).toBeGreaterThan(zBefore)
     expect(s.nodes.a.zOrder).toBeGreaterThan(s.nodes.c.zOrder)
     expect(clientState.getSnapshot().focusedPanelId).toBe('pa')
-    expect(clientState.getSnapshot().selection.c1).toEqual({ nodes: ['a'], active: 'a' })
+    expect(clientState.getSnapshot().selection.c1).toEqual({ nodes: ['a'], items: [], active: 'a' })
   })
 
   it('pure selection never activates', () => {
@@ -147,17 +158,17 @@ describe('canvas view store', () => {
     store.getState().focusNode('a')
     expect(clientState.getSnapshot().focusedPanelId).toBe('pa')
     store.getState().selectNodes(['b'], true)
-    expect(clientState.getSnapshot().selection.c1).toEqual({ nodes: ['a', 'b'], active: null })
+    expect(clientState.getSnapshot().selection.c1).toEqual({ nodes: ['a', 'b'], items: [], active: null })
     expect(clientState.getSnapshot().focusedPanelId).toBe('canvas-panel')
   })
 
   it('reads its selection from client state, the one place it lives', () => {
     const { store, clientState, document } = setup()
-    clientState.setSelection('c1', { nodes: ['b'], active: 'b' })
+    clientState.setSelection('c1', { nodes: ['b'], items: [], active: 'b' })
     expect(store.getState().selection).toEqual(['b'])
     expect(focusedNodeId(store.getState())).toBe('b')
     store.getState().unfocus()
-    expect(clientState.getSnapshot().selection.c1).toEqual({ nodes: ['b'], active: null })
+    expect(clientState.getSnapshot().selection.c1).toEqual({ nodes: ['b'], items: [], active: null })
     // A view made later starts from it too.
     const later = createCanvasView({ workspaceId: 'ws', canvasId: 'c1', document, clientState, animate: false })
     expect(later.getState().selection).toEqual(['b'])
@@ -171,6 +182,74 @@ describe('canvas view store', () => {
     clientState.focus('elsewhere')
     store.getState().unfocus()
     expect(clientState.getSnapshot().focusedPanelId).toBe('elsewhere')
+  })
+
+  describe('with canvas items', () => {
+    const note = (id: string, x: number, y: number) => ({ kind: 'addNote' as const, canvasId: 'c1', note: { id, rect: rect(x, y, 200, 100), text: '' } })
+    const area = (id: string, x: number, y: number, w: number, h: number) => ({ kind: 'addArea' as const, canvasId: 'c1', area: { id, rect: rect(x, y, w, h), title: '' } })
+
+    it('selects all of both kinds, and a focused panel lets go of the items', () => {
+      const { store, document, clientState } = setup()
+      document.propose(note('n', 1000, 0))
+      document.propose(area('r', 3000, 0, 400, 300))
+      store.getState().selectAll()
+      expect([...store.getState().selection].sort()).toEqual(['a', 'b', 'c'])
+      expect(store.getState().selectedItems).toEqual([{ kind: 'area', id: 'r' }, { kind: 'note', id: 'n' }])
+      expect(clientState.getSnapshot().selection.c1.items).toHaveLength(2)
+      store.getState().focusNode('a')
+      expect(store.getState().selectedItems).toEqual([])
+    })
+
+    it('drops a removed item from the selection and keeps the rest', () => {
+      const { store, document } = setup()
+      document.propose(note('n', 1000, 0))
+      store.getState().selectAll()
+      document.propose({ kind: 'removeNote', canvasId: 'c1', id: 'n' })
+      expect(store.getState().selectedItems).toEqual([])
+      expect(store.getState().selection).toHaveLength(3)
+    })
+
+    it('Zoom to Selection frames both', () => {
+      const { store, document } = setup()
+      document.propose(note('n', 1000, 1000))
+      store.getState().select({ nodes: ['a'], items: [{ kind: 'note', id: 'n' }] })
+      store.getState().zoomToSelection()
+      expect(store.getState().cameraHeading().center).toEqual({ x: 600, y: 550 })
+      store.getState().stopCamera()
+    })
+
+    it('Auto Layout leaves the panels of an area in it, and covers no item with the others', () => {
+      const { store, document } = setup()
+      const [a] = store.getState().sortedNodesByCreationOrder()
+      const held = a.rect
+      document.propose(area('r', held.origin.x - 20, held.origin.y - 60, held.size.width + 40, held.size.height + 80))
+      document.propose(note('n', 900, 20))
+      const inArea = () => areaHoldings(document.getSnapshot(), 'c1', 'r').nodes
+      const before = inArea()
+      expect(before).toContain(a.id)
+      store.getState().autoLayout()
+      const { nodes, areas, notes } = document.getSnapshot().canvases.c1
+      expect(nodes[a.id].rect).toEqual(held)
+      expect(inArea()).toEqual(before)
+      const moved = Object.values(nodes).filter((node) => !before.includes(node.id))
+      expect(moved.length).toBeGreaterThan(0)
+      for (const node of moved) for (const item of [areas.r, notes.n]) expect(rectsOverlap(node.rect, item.rect)).toBe(false)
+      store.getState().stopCamera()
+    })
+
+    it('tidies both in one op, what a selected area holds going with it', () => {
+      const { store, document } = setup()
+      document.propose(area('r', 2000, 2000, 600, 400))
+      document.propose(note('in', 2100, 2100))
+      document.propose(note('n', 1000, 1000))
+      store.getState().select({ nodes: ['a'], items: [{ kind: 'area', id: 'r' }, { kind: 'note', id: 'in' }, { kind: 'note', id: 'n' }] })
+      const before = document.proposed.length
+      store.getState().tidyGridSelected()
+      expect(document.proposed).toHaveLength(before + 1)
+      const { nodes, areas, notes } = document.getSnapshot().canvases.c1
+      expect([nodes.a, notes.n, areas.r].map((thing) => thing.rect.origin)).toEqual([{ x: 0, y: 0 }, { x: 616, y: 0 }, { x: 0, y: 416 }])
+      expect(notes.in.rect.origin).toEqual({ x: 100, y: 516 })
+    })
   })
 
   it('drops a removed node from the selection', () => {
@@ -208,7 +287,7 @@ describe('canvas view store', () => {
     document.propose({
       kind: 'addPanel',
       record: { id: 'loose', type: 'terminal', title: 'loose', fields: {} },
-      at: { to: 'stack', dock: { windowId: 'main' }, stackId: 'main-stack' },
+      at: { to: 'window', windowId: 'main' },
     })
     const nodeId = store.getState().placePanel('loose', { size: { width: 400, height: 300 } })
     expect(nodeId).not.toBeNull()
@@ -238,7 +317,7 @@ describe('canvas view store', () => {
     store.getState().setViewportOffset({ x: 7, y: 9 })
     store.getState().peek('a')
     expect(store.getState().viewportOffset).toEqual({ x: 300, y: 250 })
-    expect(store.getState().emphasis.peek).toEqual({ kind: 'peek', nodeIds: ['a'] })
+    expect(store.getState().emphasis.peek).toEqual({ kind: 'peek', ids: ['a'] })
     store.getState().peek('b')
     expect(store.getState().viewportOffset).toEqual({ x: -200, y: 250 })
     store.getState().peek(null)
@@ -270,22 +349,41 @@ describe('canvas view store', () => {
     const place = vi.fn(() => 'new-node')
     const onCancelled = vi.fn()
     const zoom = store.getState().zoomLevel
-    expect(store.getState().beginPanelTarget({ panelType: 'terminal', availability: 'new', existing: [], size: { width: 400, height: 300 }, place, onCancelled })).toBe(true)
-    const pending = store.getState().pendingPanelTarget!
+    expect(store.getState().beginPlacement({ subject: { kind: 'panel', type: 'terminal' }, availability: 'new', existing: [], size: { width: 400, height: 300 }, place, onCancelled })).toBe(true)
+    const pending = store.getState().pendingPlacement!
     expect(pending.candidates.length).toBeGreaterThan(0)
-    expect(store.getState().selectNewPanelTarget(0)).toBe('new-node')
+    expect(store.getState().pickPlacementSpot(0)).toBe('new-node')
     expect(place).toHaveBeenCalledWith(pending.candidates[0].point, pending.candidates[0].size)
-    expect(store.getState().pendingPanelTarget).toBeNull()
+    expect(store.getState().pendingPlacement).toBeNull()
     expect(store.getState().zoomLevel).toBe(zoom)
     expect(onCancelled).not.toHaveBeenCalled()
+  })
+
+  it('places a panel beside the one it was opened from, off the lines between panels', () => {
+    const { store, document } = setup()
+    store.getState().focusNode('b')
+    const spot = () => {
+      store.getState().beginPlacement({ subject: { kind: 'panel', type: 'terminal' }, from: { kind: 'panel', id: 'pa' }, availability: 'new', existing: [], size: { width: 400, height: 300 }, onCancelled: () => {} })
+      const { point, size } = store.getState().pendingPlacement!.candidates[0]
+      store.getState().cancelPlacement()
+      return { origin: point, size }
+    }
+    const first = spot()
+    const a = store.getState().nodes.a.rect
+    expect(rectsOverlap(first, { origin: { x: a.origin.x - 41, y: a.origin.y - 41 }, size: { width: a.size.width + 82, height: a.size.height + 82 } })).toBe(true)
+    document.propose({ kind: 'addRelation', relation: { id: 'r', from: { kind: 'panel', id: 'pa' }, to: { kind: 'panel', id: 'pb' } } })
+    const doc = document.getSnapshot()
+    const lines = placementSpace(doc, doc.canvases.c1).lines!
+    expect(lines.length).toBeGreaterThan(0)
+    expect(lines.some((p) => rectHolds(spot(), p))).toBe(false)
   })
 
   it('cancelling a target restores the camera', () => {
     const { store } = setup()
     store.getState().setZoomAndOffset(1.7, { x: 33, y: 44 })
     const onCancelled = vi.fn()
-    store.getState().beginPanelTarget({ panelType: 'terminal', availability: 'both', existing: [{ panelId: 'pb', title: 'b' }], size: { width: 400, height: 300 }, onCancelled })
-    store.getState().cancelPanelTarget()
+    store.getState().beginPlacement({ subject: { kind: 'panel', type: 'terminal' }, availability: 'both', existing: [{ panelId: 'pb', title: 'b' }], size: { width: 400, height: 300 }, onCancelled })
+    store.getState().cancelPlacement()
     expect(onCancelled).toHaveBeenCalledOnce()
     expectCamera(store, { zoom: 1.7, offset: { x: 33, y: 44 } })
   })
@@ -325,8 +423,8 @@ describe('canvas view store', () => {
           const place = vi.fn(() => 'new-node')
           const onSelected = vi.fn()
           const onCancelled = vi.fn()
-          expect(store.getState().beginPanelTarget({
-            panelType: 'review',
+          expect(store.getState().beginPlacement({
+            subject: { kind: 'panel', type: 'review' },
             availability: flow.availability,
             existing: flow.availability === 'new' ? [] : [{ panelId: 'pb', title: 'b' }],
             size: { width: 400, height: 300 },
@@ -339,7 +437,7 @@ describe('canvas view store', () => {
           frames.flush()
 
           // Open: the framing holds and every choice is on screen.
-          const pending = store.getState().pendingPanelTarget!
+          const pending = store.getState().pendingPlacement!
           expectCamera(store, fitted)
           const choices = [
             ...pending.candidates.map((c) => ({ origin: c.point, size: c.size })),
@@ -357,12 +455,12 @@ describe('canvas view store', () => {
 
           // Ended: the camera lands where intended and stays there.
           const spot = pending.candidates[0]
-          if (flow.ending === 'new') store.getState().selectNewPanelTarget(0)
-          else if (flow.ending === 'existing') store.getState().selectExistingPanelTarget('pb')
-          else store.getState().cancelPanelTarget()
+          if (flow.ending === 'new') store.getState().pickPlacementSpot(0)
+          else if (flow.ending === 'existing') store.getState().pickExistingPanel('pb')
+          else store.getState().cancelPlacement()
           frames.flush()
 
-          expect(store.getState().pendingPanelTarget).toBeNull()
+          expect(store.getState().pendingPlacement).toBeNull()
           if (flow.ending === 'new') {
             if (flow.creatorPlaces) expect(place).toHaveBeenCalledWith(spot.point, spot.size)
             expect(store.getState().zoomLevel).toBeCloseTo(zoom, 6)
@@ -387,14 +485,14 @@ describe('canvas view store', () => {
       store.getState().setZoomAndOffset(2, { x: 0, y: 0 })
       // The creator focuses and centres the node it places, as placeOnCanvas does.
       const place = vi.fn(() => { store.getState().focusAndCenter('a'); return 'a' })
-      store.getState().beginPanelTarget({ panelType: 'terminal', availability: 'new', existing: [], size: { width: 400, height: 300 }, place, onCancelled: () => {} })
+      store.getState().beginPlacement({ subject: { kind: 'panel', type: 'terminal' }, availability: 'new', existing: [], size: { width: 400, height: 300 }, place, onCancelled: () => {} })
       frames.flush()
       const out = store.getState().zoomLevel
       expect(out).toBeLessThan(2)
 
       const zooms: number[] = []
       const stop = store.subscribe((state) => { zooms.push(state.zoomLevel) })
-      store.getState().selectNewPanelTarget(0)
+      store.getState().pickPlacementSpot(0)
       frames.flush()
       stop()
 

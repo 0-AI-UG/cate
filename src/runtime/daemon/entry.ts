@@ -1,6 +1,6 @@
 // The daemon's composition root: the one file that imports every module's
 // runtime side, builds the services with their deps and registers their
-// capabilities on the rpc server (architecture 7.1, conventions "Runtime
+// capabilities on the rpc server (conventions "Runtime
 // module pattern").
 //
 // The workspace, service and panel modules are built in
@@ -33,7 +33,7 @@ import { connectWebSocketFactory } from '@runtime/connect/node'
 import { pairingCapability } from '@runtime/pairing/contract'
 import { openDevicesFile, PairingService, pairingCapabilityImpl } from '@runtime/pairing/runtime'
 import { powerCapability } from '@runtime/power/contract'
-import { createPowerService, machineSleeps, powerCapabilityImpl } from '@runtime/power/runtime'
+import { createLid, createPowerService, machineSleeps, powerCapabilityImpl } from '@runtime/power/runtime'
 import { pushCapability } from '@runtime/push/contract'
 import { createPushService, openPushFile, pushCapabilityImpl } from '@runtime/push/runtime'
 import { fingerprint, hexToBytes, networkIdOf } from '@runtime/security/contract'
@@ -155,7 +155,7 @@ export async function serveWorkspace(options: ServeOptions): Promise<ServeResult
       build: RUNTIME_BUILD,
       lifecycle,
       acceptHello: () => { throw new RpcError('rejected', message, data) },
-    }))
+    }), lock.server.takeEarly())
     refusing.open()
     const closed = new Promise<void>((resolve) => {
       let done = false
@@ -185,7 +185,7 @@ export async function serveWorkspace(options: ServeOptions): Promise<ServeResult
   let workspace: Workspace | undefined
   const rpc = new RpcServer({ version, build: RUNTIME_BUILD, lifecycle, acceptHello: (hello) => workspace?.acceptHello(hello) })
   // `pairing` exists by the time `listener.open()` serves the first hello.
-  const listener = serveLocal(lock.server, rpc)
+  const listener = serveLocal(lock.server, rpc, lock.server.takeEarly())
   const writeInfo = (remote: Omit<RuntimeEndpoints, 'local'> = {}) => writeRuntimeInfo(paths.dir, {
     runtimeId,
     root,
@@ -217,7 +217,7 @@ export async function serveWorkspace(options: ServeOptions): Promise<ServeResult
     sameNetworkProblem: () => sameNetworkProblem(),
   })
   // Every client is a device of the workspace, whatever carried it in, and
-  // removing a device drops all its connections (7.6).
+  // removing a device drops all its connections.
   const offDeviceConnected = lifecycle.onClientConnected((client) => pairing.connected(client.device))
   const offDeviceRevoked = pairing.onRevoked((publicKey) => {
     rpc.disconnect((connection) => connection.client?.device.publicKey === publicKey, 'device removed')
@@ -245,7 +245,13 @@ export async function serveWorkspace(options: ServeOptions): Promise<ServeResult
     work: busy,
     clients: () => ws.presence.clients(),
   })
-  const power = createPowerService({ busy: keepRunning, onError: (err) => log.warn('keep-awake helper failed: %s', err.message) })
+  const power = createPowerService({
+    busy: keepRunning,
+    screen: () => settings.get('keepScreenOn'),
+    lid: (changed) => createLid({ changed }),
+    onError: (err) => log.warn('keep-awake helper failed: %s', err.message),
+  })
+  const offPowerSettings = settings.subscribe(() => power.refresh())
 
   // Agent notifications reach paired devices through Cate Connect while
   // they are away; an unpaired device stops getting them.
@@ -307,6 +313,7 @@ export async function serveWorkspace(options: ServeOptions): Promise<ServeResult
       await listener.close()
       await lifecycle.emitShutdown(reason.kind)
       await ws.shutdown()
+      offPowerSettings()
       power.dispose()
       offPushEvents()
       offPushRevoked()

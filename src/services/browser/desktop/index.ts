@@ -1,4 +1,4 @@
-// services/browser desktop side (architecture 10.2): the page driver over
+// services/browser desktop side: the page driver over
 // guest webContents, guest downloads, the Chrome password import,
 // passkeys and the page bridge IPC. The desktop shell builds it once in main.
 
@@ -14,6 +14,7 @@ export { PageDriver, PageDriverRegistry, createPageDriver, isAgentKeyInput, type
 export { GuestDownloads, type GuestDownloadsDeps } from './downloads'
 export { GuestDialogs, registerGuestDialogs, type BrowserDialogAnswer } from './dialogs'
 export { registerBrowserIpc, hostedGuest, sendOpenTabRequest, sendBrowserShortcut, type BrowserIpcDeps } from './ipc'
+export { runUnthrottled } from './pageLifecycle'
 export { registerBrowserPasskeys, passkeysAddonPath, type BrowserPasskeysDeps } from './passkeys'
 export { listChromePasswordProfiles, readChromePasswords, readChromePasswordCsv, decryptChromePassword } from './chromeImport'
 export { flattenScreenshotPng } from './screenshotPng'

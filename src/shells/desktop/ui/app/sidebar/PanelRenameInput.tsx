@@ -1,10 +1,10 @@
 // The field that renames a panel in its sidebar row or thread card, drawn in
 // its title's place (`PanelTitle`'s children).
 
+import { InlineEditInput } from '../../kernel/interaction'
 import { useEffect, useRef, useState } from 'react'
 import { panelRowLabel, renamePanel } from '@client/host'
 import type { PanelRecord } from '@workspace/document/contract'
-import { InlineEditInput } from '../../workspace/files'
 
 export function PanelRenameInput({ workspaceId, record, className, onDone }: {
   workspaceId: string

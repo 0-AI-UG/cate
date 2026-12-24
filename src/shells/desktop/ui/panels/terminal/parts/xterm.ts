@@ -26,7 +26,11 @@ export interface TerminalXtermOptions {
 export interface TerminalXterm {
   readonly terminal: Terminal
   readonly search: SearchAddon
+  /** Shows the xterm in `parent`: the first time, or again after `detach`. */
   open(parent: HTMLElement): void
+  /** Takes the xterm off the page, whole and still written to, without the
+   *  WebGL slot a terminal on screen can use. */
+  detach(): void
   /** The grid a box holds (layout px, the parent's coordinates) at the
    *  current font, or null before the first render. */
   gridFor(box: { width: number; height: number }): { cols: number; rows: number } | null
@@ -108,10 +112,15 @@ export function createTerminalXterm(config: TerminalXtermOptions): TerminalXterm
     open(parent) {
       if (terminal.element) {
         if (terminal.element.parentElement !== parent) parent.appendChild(terminal.element)
+        void enableWebgl()
         return
       }
       terminal.open(parent)
       void enableWebgl()
+    },
+    detach() {
+      releaseWebgl()
+      terminal.element?.remove()
     },
     cell() {
       // A copy: xterm updates its dimensions in place.

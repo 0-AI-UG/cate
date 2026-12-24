@@ -1,1 +1,1 @@
-export { addRelation, disconnectPanels, moveRelation, relationTargets, removeRelation, setRelationContextMode, type RelationDocument } from './edits'
+export { connect, disconnectSource, moveRelation, relationTargets, removeRelation, setRelationContextMode, type RelationDocument, type RelationTarget } from './edits'

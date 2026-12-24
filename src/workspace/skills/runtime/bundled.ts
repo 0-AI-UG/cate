@@ -1,7 +1,7 @@
 // Skills bundled with the runtime tarball (`cate-cli`, `cate-theme`): one more
 // source, read from disk, so installing them works offline and matches the
 // runtime's version. Ids match the curated index (`cate/<name>`), so a bundled
-// and a curated install are the same skill to the manifest.
+// and a curated install are the same skill.
 
 import path from 'node:path'
 import { parseFrontmatter, slugifySkillName, type SkillEntry, type SkillFile } from '../contract'

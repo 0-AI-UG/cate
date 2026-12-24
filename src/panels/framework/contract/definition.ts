@@ -1,4 +1,4 @@
-// What a panel type is (architecture 11.1, 11.2): `panels/<type>/definition.ts`
+// What a panel type is: `panels/<type>/definition.ts`
 // declares it once with `definePanel`. Pure: the daemon imports definitions,
 // so they hold no components and no function that touches a session.
 
@@ -9,6 +9,7 @@ import type { Point, Size } from '@workspace/canvas/contract'
 import { pathKey } from '@workspace/files/contract'
 import type { RelationRole } from '@workspace/relations/contract'
 import type {
+  DocChange,
   JsonObject,
   PanelId,
   PanelRecord,
@@ -21,6 +22,8 @@ import type {
  *  or after it in its stack), otherwise the main window. */
 export interface PanelPlacementOptions {
   at?: PlaceTarget
+  /** What makes room for it at `at` (an area that grows), in the same op. */
+  room?: DocChange[]
   near?: PanelId
   /** Canvas point to place near, when the panel lands on a canvas. */
   position?: Point
@@ -149,7 +152,7 @@ export interface PanelDefinition<
   placeholder?: boolean
   /** The view hosts a native surface the client keeps mounted, and the page
    *  operations it runs there, each with the client feature it needs (the
-   *  runtime sends an op only to a client that has it, section 10.2). */
+   *  runtime sends an op only to a client that has it). */
   surface?: { ops: Readonly<Record<string, ClientFeature>> }
   // --- Record, schemas, API --------------------------------------------------
   /** Title of a fresh record when the creator gives none. */

@@ -33,7 +33,7 @@ export interface XtermLike {
   onBinary?(listener: (data: string) => void): Disposable
 }
 
-export type ProcessProxy = Pick<CapabilityProxy<typeof processCapability>, 'attach' | 'fit'>
+export type ProcessProxy = Pick<CapabilityProxy<typeof processCapability>, 'attach' | 'fit' | 'show'>
 
 export interface BindTerminalOptions {
   terminal: XtermLike
@@ -49,6 +49,9 @@ export interface BindTerminalOptions {
   onExit?: (code: number) => void
   /** The attach failed (the terminal is gone, the connection refused). */
   onError?: (error: unknown) => void
+  /** The stream is over and nothing more comes: the PTY exited, or the
+   *  terminal or its connection is gone. */
+  onEnd?: () => void
 }
 
 export interface TerminalBinding {
@@ -57,6 +60,8 @@ export interface TerminalBinding {
   /** Sizes the PTY to the grid this view holds, so it shows it whole. The
    *  PTY's size changes only through a fit. */
   fit(size: { cols: number; rows: number }): void
+  /** Whether the xterm is on screen. Off screen it stays current. */
+  show(shown: boolean): void
   dispose(): void
 }
 
@@ -66,6 +71,9 @@ export function bindTerminal(options: BindTerminalOptions): TerminalBinding {
   let viewer: string | null = null
   let sub: Subscription<AttachEvent, AttachEnd> | null = null
   let disposed = false
+  let shown = true
+
+  const tellShown = (): void => { if (viewer) proc.show({ id, viewer, shown }).catch(() => {}) }
 
   const attach = (): void => {
     viewer = null
@@ -76,6 +84,8 @@ export function bindTerminal(options: BindTerminalOptions): TerminalBinding {
     current.onEvent((event) => {
       if (event.kind === 'screen') {
         viewer = event.viewer
+        // A new attach counts as on screen.
+        if (!shown) tellShown()
         options.onSize?.({ cols: event.cols, rows: event.rows })
         terminal.reset()
         if (event.data) writeTerminal(terminal, event.data)
@@ -87,8 +97,16 @@ export function bindTerminal(options: BindTerminalOptions): TerminalBinding {
     })
     current.onBytes((bytes) => writeTerminal(terminal, bytes, () => current.ack(bytes.length)))
     current.done.then(
-      (end) => { if (end?.reason === 'lagged' && !disposed && sub === current) attach() },
-      (error) => { if (!disposed && sub === current) options.onError?.(error) },
+      (end) => {
+        if (disposed || sub !== current) return
+        if (end?.reason === 'lagged') attach()
+        else options.onEnd?.()
+      },
+      (error) => {
+        if (disposed || sub !== current) return
+        options.onError?.(error)
+        options.onEnd?.()
+      },
     )
   }
 
@@ -105,6 +123,11 @@ export function bindTerminal(options: BindTerminalOptions): TerminalBinding {
     fit(size) {
       if (disposed) return
       proc.fit({ id, cols: size.cols, rows: size.rows }).catch(() => {})
+    },
+    show(next) {
+      if (disposed || shown === next) return
+      shown = next
+      tellShown()
     },
     dispose() {
       if (disposed) return

@@ -1,4 +1,4 @@
-// Opening a workspace (12.1, 9.2), the one flow every client runs and shows:
+// Opening a workspace, the one flow every client runs and shows:
 // select it, connect, receive its first document, settle its trust. While
 // that is on the way the workspace is `opening`; a client shows its windows
 // only once it is `ready`, so nothing drawn on the way (an empty document,

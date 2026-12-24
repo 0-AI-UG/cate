@@ -1,5 +1,5 @@
 // The settings slices every client and the runtime share, composed into the
-// workspace settings and the shared client settings (section 8). A new slice
+// workspace settings and the shared client settings. A new slice
 // is one line here. Each shell adds its own client slices (the desktop's in
 // `shells/desktop/settings.ts`); the kernel composes nothing.
 
@@ -7,6 +7,7 @@ import { composeSettings, type ComposedSettings, type SettingsTable } from '@ker
 import { appearanceSettings, shortcutSettings } from '@kernel/interaction/contract/settings'
 import { cateApiSettings } from '@kernel/api/contract/settings'
 import { runtimeSettings } from '@runtime/daemon/contract/settings'
+import { powerSettings } from '@runtime/power/contract/settings'
 import { relationSettings } from '@workspace/relations/contract/settings'
 import { repositoryClientSettings, repositorySettings } from '@workspace/repository/contract/settings'
 import { notificationSettings } from '@workspace/notifications/contract/settings'
@@ -20,6 +21,7 @@ export const SHARED_SETTINGS_SLICES = [
   shortcutSettings,
   cateApiSettings,
   runtimeSettings,
+  powerSettings,
   relationSettings,
   repositoryClientSettings,
   repositorySettings,

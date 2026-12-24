@@ -87,6 +87,8 @@ export function installPasskeyPageBridge(): void {
     isUserVerifyingPlatformAuthenticatorAvailable: { configurable: true, value: async () => true },
     isConditionalMediationAvailable: { configurable: true, value: async () => false },
     getClientCapabilities: { configurable: true, value: async () => ({
+      // hybridTransport stays false until QR sign-in has been verified with a
+      // real iPhone.
       conditionalGet: false, conditionalCreate: false, hybridTransport: false,
       passkeyPlatformAuthenticator: true, userVerifyingPlatformAuthenticator: true,
       relatedOrigins: false, signalAllAcceptedCredentials: false,

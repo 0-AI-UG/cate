@@ -3,10 +3,11 @@
 // Deduplicated by repo and path; earlier feeds win.
 
 import type { Logger } from '@kernel/log/contract'
-import type { SkillEntry, SkillSource } from '../contract'
-import { fetchWithTimeout, listSkillsInRepo, rawText, type FetchLike } from './githubCrawl'
+import { slugifySkillName, type SkillEntry, type SkillRepoPreview, type SkillSource, type SkillSourceState } from '../contract'
+import { fetchWithTimeout, listSkillsInRepo, type FetchLike } from './githubCrawl'
 
-export const CURATED_INDEX_URL = 'https://raw.githubusercontent.com/0-AI-UG/cate/main/registry/skills-index.json'
+/** The branch the skills-index workflow publishes to every day. */
+export const CURATED_INDEX_URL = 'https://raw.githubusercontent.com/0-AI-UG/cate/skills-index/skills-index.json'
 
 const CURATED_TTL_MS = 30 * 60 * 1000
 const USER_TTL_MS = 10 * 60 * 1000
@@ -20,6 +21,8 @@ export interface SkillsRegistryDeps {
   fetch: FetchLike
   githubToken: () => Promise<string | undefined>
   sources: () => SkillSource[]
+  /** Cate's repos the workspace took out. */
+  removed: () => readonly string[]
   bundled: () => Promise<SkillEntry[]>
   indexUrl?: string
   log: Logger
@@ -30,7 +33,7 @@ export function createSkillsRegistry(deps: SkillsRegistryDeps) {
   const now = deps.now ?? Date.now
   const indexUrl = deps.indexUrl ?? CURATED_INDEX_URL
   let curatedCache: { at: number; entries: SkillEntry[] } | null = null
-  let userCache: { at: number; entries: SkillEntry[]; token: string | undefined } | null = null
+  const crawls = new Map<string, { at: number; token: string | undefined; entries: Promise<SkillEntry[]> }>()
 
   // The index committed in the repo, used until the remote one is reachable,
   // so curated skills work offline.
@@ -61,49 +64,70 @@ export function createSkillsRegistry(deps: SkillsRegistryDeps) {
     }
   }
 
-  async function loadUserLive(): Promise<SkillEntry[]> {
-    const sources = deps.sources()
-    if (!sources.length) return []
+  /** A repo's skills, crawled once per `USER_TTL_MS`, a failure too; `fresh`
+   *  crawls again. The caller's source names them. */
+  async function crawl(source: SkillSource, fresh = false): Promise<SkillEntry[]> {
     const token = await deps.githubToken()
-    if (userCache && userCache.token === token && now() - userCache.at < USER_TTL_MS) return userCache.entries
-    const all: SkillEntry[] = []
-    for (const src of sources) {
-      try {
-        all.push(...(await listSkillsInRepo(src, { fetch: deps.fetch, token })))
-      } catch (err) {
-        deps.log.warn('live crawl failed for %s: %O', src.repo, err)
-      }
+    const key = JSON.stringify([source.repo.toLowerCase(), source.ref, source.path])
+    let hit = crawls.get(key)
+    if (fresh || !hit || hit.token !== token || now() - hit.at >= USER_TTL_MS) {
+      hit = { at: now(), token, entries: listSkillsInRepo(source, { fetch: deps.fetch, token }) }
+      crawls.set(key, hit)
+      hit.entries.catch((err: unknown) => deps.log.warn('live crawl failed for %s: %O', source.repo, err))
     }
-    userCache = { at: now(), entries: all, token }
-    return all
+    return (await hit.entries).map((entry) => ({ ...entry, id: `${source.id}/${slugifySkillName(entry.name)}`, sourceId: source.id }))
+  }
+
+  async function loadUserLive(): Promise<SkillEntry[]> {
+    return (await Promise.all(deps.sources().map((source) => crawl(source).catch(() => [])))).flat()
+  }
+
+  /** The sources, each with why its crawl failed, if so. */
+  async function sourceStates(): Promise<SkillSourceState[]> {
+    return Promise.all(deps.sources().map((source) => crawl(source).then(
+      () => source,
+      (err: unknown) => ({ ...source, error: err instanceof Error ? err.message : String(err) }),
+    )))
+  }
+
+  /** What a repo holds, read now; adding it next does not read it again. */
+  async function preview(repo: Omit<SkillSource, 'id'>): Promise<SkillRepoPreview> {
+    const [entries, index] = await Promise.all([crawl({ id: '', ...repo }, true), getMergedIndex()])
+    const known = new Set(index.map(dedupeKey))
+    return {
+      repo: repo.repo,
+      stars: entries[0]?.stars,
+      updatedAt: entries[0]?.updatedAt,
+      skills: entries.map((entry) => ({ name: entry.name, description: entry.description, source: entry.source, inCatalog: known.has(dedupeKey(entry)) })),
+    }
   }
 
   const dedupeKey = (e: SkillEntry): string => `${e.source.repo.toLowerCase()}#${e.source.path}`
 
   async function getMergedIndex(): Promise<SkillEntry[]> {
     const [bundled, curated, user] = await Promise.all([deps.bundled(), loadCurated(), loadUserLive()])
+    const removed = new Set(deps.removed().map((repo) => repo.toLowerCase()))
     const seen = new Set<string>()
     const out: SkillEntry[] = []
     for (const e of [...bundled, ...curated, ...user]) {
       const k = dedupeKey(e)
-      if (seen.has(k)) continue
+      if (seen.has(k) || removed.has(e.source.repo.toLowerCase())) continue
       seen.add(k)
       out.push(e)
     }
     return out
   }
 
+  /** Whether Cate brings the repo itself. */
+  async function isCates(repo: string): Promise<boolean> {
+    const [bundled, curated] = await Promise.all([deps.bundled(), loadCurated()])
+    return [...bundled, ...curated].some((e) => e.source.repo.toLowerCase() === repo.toLowerCase())
+  }
+
   function refresh(): void {
     curatedCache = null
-    userCache = null
+    crawls.clear()
   }
 
-  /** A skill's SKILL.md body for the detail preview. */
-  async function getPreview(entry: SkillEntry): Promise<string> {
-    const ref = entry.source.ref || 'main'
-    const filePath = entry.source.path ? `${entry.source.path.replace(/\/+$/, '')}/SKILL.md` : 'SKILL.md'
-    return rawText(entry.source.repo, ref, filePath, { fetch: deps.fetch, token: await deps.githubToken() })
-  }
-
-  return { getMergedIndex, refresh, getPreview }
+  return { getMergedIndex, sourceStates, preview, isCates, refresh }
 }

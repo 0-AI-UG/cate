@@ -1,15 +1,14 @@
-// Relations for the app (architecture 9.7): each workspace's relation graph as
-// the app shows it, whether relations are on there (the workspace setting,
+// Relations for the app: each workspace's relations as
+// the app shows them, whether relations are on there (the workspace setting,
 // mirrored per connection), and the core API that edits them with the shared
 // edits (workspace/relations client) on the document mirror.
 
 import { documentStoreFor } from '@client/document'
 import { panelDefinition } from '@client/host'
-import { panelConnectionCurve } from '@workspace/canvas/contract'
-import { dockPanels, type CanvasNode, type PanelRecord, type PanelRelation, type WorkspaceDocument } from '@workspace/document/contract'
-import { CONTEXT_MODE_LABELS, relationContextMode, relationGraph, relationGraphPanels, relationTargetIds, type RelationContextMode, type RelationRole } from '@workspace/relations/contract'
-import { addRelation, disconnectPanels, removeRelation, setRelationContextMode } from '@workspace/relations/client'
-import type { MobileContextMode, MobileCoreMethods, MobilePanel, MobileRelation, MobileRelationCurve } from '../contract'
+import { canvasNodeOf, itemsOf, pairedRelations, panelEnd, relationCurve, type PanelRecord, type Relation, type RelationEnd, type WorkspaceDocument } from '@workspace/document/contract'
+import { CONTEXT_MODE_LABELS, contextFlow, flowDocument, flowPanels, flowSources, relationContextMode, type RelationContextMode, type RelationRole } from '@workspace/relations/contract'
+import { connect, disconnectSource, removeRelation, setRelationContextMode } from '@workspace/relations/client'
+import type { MobileConnected, MobileContextMode, MobileCoreMethods, MobilePanel, MobileRelation, MobileRelationCurve } from '../contract'
 import type { WorkspaceSettingsMirrors } from '@kernel/settings/client'
 import type { WorkspaceSettings } from '@panels/settings'
 
@@ -33,45 +32,43 @@ const roleOf = (type: string): RelationRole | undefined => panelDefinition(type)
 
 /** What the app shows of a panel's part in relations; `enabled`: the
  *  workspace's relations are on. */
-export function relationFieldsOf(doc: WorkspaceDocument, record: PanelRecord, enabled: boolean): Pick<MobilePanel, 'relatable' | 'execution' | 'contextMode' | 'contextModeLabel' | 'connected' | 'connectsTo'> {
+export function relationFieldsOf(doc: WorkspaceDocument, record: PanelRecord, enabled: boolean): Pick<MobilePanel, 'relatable' | 'execution' | 'contextMode' | 'contextModeLabel' | 'connected' | 'flowsTo'> {
   const role = roleOf(record.type)
-  const execution = role?.execution === true
   const contextMode = relationContextMode(record.fields)
-  const relations = Object.values(doc.relations)
+  const flow = (direction: 'in' | 'out') => contextFlow(panelEnd(record.id), enabled ? Object.values(doc.relations) : [], direction)
   return {
     relatable: role !== undefined,
-    execution,
+    execution: role?.execution === true,
     contextMode,
     contextModeLabel: CONTEXT_MODE_LABELS[contextMode],
-    connected: enabled ? relationGraphPanels(relationGraph(record.id, relations, (id) => doc.panels[id], roleOf)).map((panel) => panel.id) : [],
-    connectsTo: enabled && execution ? relationTargetIds(record.id, relations).filter((id) => doc.panels[id]) : [],
+    connected: flowSources(flow('in'), flowDocument(doc)).map(({ end, name, direct, shared }): MobileConnected => ({ end, title: name, direct, shared })),
+    flowsTo: flowPanels(flow('out'), doc.panels).map((panel) => panel.id),
   }
 }
 
-/** The relation's curve on the canvas whose nodes hold both its panels,
- *  as the desktop draws it. */
-function curveOf(doc: WorkspaceDocument, relation: PanelRelation): MobileRelationCurve | null {
-  for (const canvas of Object.values(doc.canvases)) {
-    const nodeOf = (panelId: string): CanvasNode | undefined =>
-      Object.values(canvas.nodes).find((node) => dockPanels(node.dock).includes(panelId))
-    const from = nodeOf(relation.fromPanelId)
-    const to = nodeOf(relation.toPanelId)
-    if (!from || !to) continue
-    if (from.id === to.id) return null
-    const curve = panelConnectionCurve(from.rect, to.rect, relation.fromSide, relation.toSide, relation.waypoint)
-    return curve && { canvasId: canvas.id, fromNodeId: from.id, toNodeId: to.id, ...curve }
-  }
-  return null
-}
-
-/** The document's relations as the app shows them. */
+/** The document's relations as the app shows them: each with its curve on
+ *  the canvas that shows both its ends, as the desktop draws it. */
 export function relationsOf(doc: WorkspaceDocument): MobileRelation[] {
-  return Object.values(doc.relations).map((relation) => ({
-    id: relation.id,
-    fromPanelId: relation.fromPanelId,
-    toPanelId: relation.toPanelId,
-    curve: curveOf(doc, relation),
-  }))
+  const relations = Object.values(doc.relations)
+  const paired = pairedRelations(relations)
+  const curveOf = (relation: Relation): MobileRelationCurve | null => {
+    for (const canvas of Object.values(doc.canvases)) {
+      const nodeOf = (panelId: string) => {
+        const at = canvasNodeOf(doc, panelId)
+        return at?.canvas === canvas ? at.node : undefined
+      }
+      const idOf = (end: RelationEnd) => (end.kind === 'panel' ? nodeOf(end.id)?.id : end.id)
+      const curve = relationCurve(relation, {
+        panel: (id) => nodeOf(id)?.rect,
+        item: (kind, id) => itemsOf(canvas, kind)[id]?.rect,
+      }, paired.has(relation.id))
+      const fromId = idOf(relation.from)
+      const toId = idOf(relation.to)
+      if (curve && fromId && toId && fromId !== toId) return { canvasId: canvas.id, fromId, toId, ...curve }
+    }
+    return null
+  }
+  return relations.map((relation) => ({ id: relation.id, curve: curveOf(relation) }))
 }
 
 export function createMobileRelations(settings: WorkspaceSettingsMirrors<WorkspaceSettings>): MobileRelations {
@@ -84,19 +81,17 @@ export function createMobileRelations(settings: WorkspaceSettingsMirrors<Workspa
 export function createRelationHandlers(): Handlers<RelationMethod> {
   const store = (workspaceId: string) => documentStoreFor(workspaceId)
   return {
-    async 'relations.connect'({ workspaceId, fromPanelId, toPanelId }) {
+    async 'relations.connect'({ workspaceId, a, b }) {
       const doc = store(workspaceId)
-      return !!doc && addRelation(doc, roleOf, fromPanelId, toPanelId) !== null
+      return !!doc && connect(doc, roleOf, a, b) !== null
     },
     async 'relations.remove'({ workspaceId, relationId }) {
       const doc = store(workspaceId)
       return !!doc && removeRelation(doc, relationId)
     },
-    async 'relations.disconnect'({ workspaceId, panelId, otherId }) {
+    async 'relations.disconnect'({ workspaceId, panelId, source }) {
       const doc = store(workspaceId)
-      if (!doc) return false
-      disconnectPanels(doc, panelId, otherId)
-      return true
+      return !!doc && disconnectSource(doc, panelId, source)
     },
     async 'relations.setContextMode'({ workspaceId, panelId, mode }) {
       const doc = store(workspaceId)

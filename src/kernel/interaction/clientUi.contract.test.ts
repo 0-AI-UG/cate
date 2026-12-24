@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { expect, it } from 'vitest'
 
-// Panel contract rule 6 (docs/architecture.md 11.2): only views reach the
+// Panel contract: only views reach the
 // user, and only through ClientUi, so the same code runs behind any client
 // shell. Shells implement the port; nothing else opens native dialogs or drives
 // the OS shell. Sessions and runtime code never ask the user at all.

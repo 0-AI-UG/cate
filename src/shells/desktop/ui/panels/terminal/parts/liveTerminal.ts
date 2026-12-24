@@ -1,0 +1,135 @@
+// A panel's xterm with the stream that feeds it. A view takes it on mount and
+// parks it on unmount (another workspace or tab, a canvas node out of sight):
+// parked, it is off the page but still written to, so the next view of the
+// panel shows it at once instead of building an xterm and replaying the
+// scrollback. The session still owns the terminal; dropping a parked one only
+// costs that replay.
+
+import { documentStoreFor } from '@client/document'
+import { bindTerminal, type BindTerminalOptions, type ProcessProxy, type TerminalBinding } from '@services/terminal/client'
+import type { TerminalLink, TerminalLinksParams } from '@services/terminal/contract'
+import type { Grid } from './grid'
+import type { TerminalXterm } from './xterm'
+
+/** The most terminals parked at once; the one parked longest goes first. */
+const MAX_PARKED = 32
+/** How long a parked terminal is kept. It costs memory and its output's parsing. */
+export const PARKED_MS = 5 * 60_000
+
+type Process = ProcessProxy & { links(params: TerminalLinksParams): Promise<TerminalLink[]> }
+
+export interface TerminalSource {
+  ptyId: string
+  process: Process
+  scrollback: number
+}
+
+export interface LiveTerminal {
+  readonly xterm: TerminalXterm
+  /** Streams `source` into the xterm for the view that shows it, keeping the
+   *  stream it has when it is the same one; null for none. */
+  bind(source: TerminalSource | null, onSize: NonNullable<BindTerminalOptions['onSize']>): TerminalBinding | null
+}
+
+class Live implements LiveTerminal {
+  readonly xterm: TerminalXterm
+  private source: TerminalSource | null = null
+  private binding: TerminalBinding | null = null
+  private size: Grid | null = null
+  private onSize: ((size: Grid) => void) | null = null
+  /** The stream is over; a later view starts a new one. */
+  ended = false
+  onEnd: (() => void) | null = null
+
+  constructor(build: (bound: () => TerminalSource | null) => TerminalXterm) {
+    this.xterm = build(() => this.source)
+  }
+
+  bind(source: TerminalSource | null, onSize: (size: Grid) => void): TerminalBinding | null {
+    const now = this.source
+    this.onSize = onSize
+    if (this.binding && now && source && now.ptyId === source.ptyId && now.process === source.process && now.scrollback === source.scrollback) {
+      if (this.size) onSize(this.size)
+      this.binding.show(true)
+      return this.binding
+    }
+    this.unbind()
+    if (!source) return null
+    this.source = source
+    this.ended = false
+    this.binding = bindTerminal({
+      terminal: this.xterm.terminal,
+      process: source.process,
+      id: source.ptyId,
+      scrollback: source.scrollback,
+      onSize: (size) => {
+        this.size = size
+        if (this.onSize) this.onSize(size)
+        else this.xterm.terminal.resize(size.cols, size.rows)
+      },
+      onEnd: () => {
+        this.ended = true
+        this.onEnd?.()
+      },
+    })
+    return this.binding
+  }
+
+  /** Off the page, still written to. */
+  detach(): void {
+    this.onSize = null
+    this.xterm.detach()
+    this.binding?.show(false)
+  }
+
+  get streaming(): boolean { return this.binding !== null && !this.ended }
+
+  dispose(): void {
+    this.onEnd = null
+    this.unbind()
+    this.xterm.dispose()
+  }
+
+  private unbind(): void {
+    this.binding?.dispose()
+    this.binding = null
+    this.source = null
+    this.size = null
+  }
+}
+
+const parked = new Map<string, { live: Live; timer: ReturnType<typeof setTimeout> }>()
+const keyOf = (workspaceId: string, panelId: string) => `${workspaceId}\u0000${panelId}`
+
+function unpark(key: string): Live | null {
+  const entry = parked.get(key)
+  if (!entry) return null
+  parked.delete(key)
+  clearTimeout(entry.timer)
+  entry.live.onEnd = null
+  return entry.live
+}
+
+const drop = (key: string): void => { unpark(key)?.dispose() }
+
+/** The panel's parked terminal, else a new one around the xterm `build`
+ *  makes (`bound` tells what it streams now). */
+export function takeTerminal(workspaceId: string, panelId: string, build: (bound: () => TerminalSource | null) => TerminalXterm): LiveTerminal {
+  return unpark(keyOf(workspaceId, panelId)) ?? new Live(build)
+}
+
+/** The view that took `live` is gone. Keeps it for the panel's next view
+ *  while its PTY streams and the panel exists. */
+export function parkTerminal(workspaceId: string, panelId: string, live: LiveTerminal): void {
+  if (!(live instanceof Live)) return
+  const key = keyOf(workspaceId, panelId)
+  drop(key)
+  if (!live.streaming || !documentStoreFor(workspaceId)?.getSnapshot().panels[panelId]) {
+    live.dispose()
+    return
+  }
+  live.detach()
+  live.onEnd = () => drop(key)
+  parked.set(key, { live, timer: setTimeout(() => drop(key), PARKED_MS) })
+  if (parked.size > MAX_PARKED) drop(parked.keys().next().value!)
+}

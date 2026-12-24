@@ -1,4 +1,4 @@
-// Page operations on this client's pages (architecture 10.2): the `page.*`
+// Page operations on this client's pages: the `page.*`
 // requests a browser session sends its driving client, run through the page
 // bridge on a guest the panel's page host has ready. Choosing what to do is
 // the runtime's (page control); this moves files a file input needs to this

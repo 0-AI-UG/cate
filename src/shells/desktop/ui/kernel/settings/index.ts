@@ -1,4 +1,4 @@
-// React access to settings for every settings page and view (section 8).
+// React access to settings for every settings page and view.
 // Client settings come from the store the shell installs; workspace settings
 // from a mirror of each open workspace's `settings` capability, made on first
 // use and dropped when the workspace's runtime goes.

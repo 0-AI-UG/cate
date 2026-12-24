@@ -9,7 +9,6 @@ import { CliSettingsPage } from '../../kernel/api'
 import { workspaceSettingsFor } from '../../kernel/settings'
 import { AvailabilitySettings } from '../../runtime/daemon'
 import { GitHubSettings, WorktreeSettings } from '../../workspace/repository'
-import { SkillsSettings } from '../../workspace/skills'
 import { AgentSetupSettings } from '../../services/agents'
 import { useUIStore } from '../state/uiStore'
 import { useOtherClients } from '../../client/document'
@@ -62,10 +61,6 @@ function GitHubPage({ workspaceId }: SettingsPageProps): JSX.Element | null {
   return <GitHubSettings workspaceId={workspaceId} onShowPullRequests={() => useUIStore.getState().openOverlay({ view: 'pullRequests' })} />
 }
 
-function SkillsPage({ workspaceId }: SettingsPageProps): JSX.Element | null {
-  return workspaceId ? <SkillsSettings workspaceId={workspaceId} /> : null
-}
-
 function AgentsPage({ workspaceId }: SettingsPageProps): JSX.Element {
   return <AgentSetupSettings workspaceId={workspaceId} onOpenSetupTerminal={workspaceId ? (panelId) => openAgentSetupTerminal(workspaceId, panelId) : undefined} />
 }
@@ -74,7 +69,6 @@ function AgentsPage({ workspaceId }: SettingsPageProps): JSX.Element {
 export const DEFAULT_SETTINGS_PAGES: readonly SettingsPage[] = [
   // The active workspace.
   { id: 'agents', title: 'Agents', scope: 'workspace', group: 'agents', order: 0, component: AgentsPage },
-  { id: 'skills', title: 'Skills', scope: 'workspace', group: 'agents', order: 10, component: SkillsPage },
   { id: 'cli', title: 'CLI', scope: 'workspace', group: 'agents', order: 20, component: CliSettingsPage },
   { id: 'worktrees', title: 'Worktrees', scope: 'workspace', group: 'sourceControl', order: 10, component: WorktreesPage },
   { id: 'github', title: 'GitHub', scope: 'workspace', group: 'sourceControl', order: 20, component: GitHubPage },

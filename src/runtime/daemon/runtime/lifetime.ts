@@ -1,4 +1,4 @@
-// How long the runtime runs (architecture 7.4): it stops after a grace period
+// How long the runtime runs: it stops after a grace period
 // with no client connected and nothing keeping it running. The grace period
 // is for connections that drop (sleep, a network change, a restarting app);
 // when the last client left on purpose (`runtime.leave`) it stops at once,

@@ -1,4 +1,4 @@
-// Desktop shell main process entry (architecture 15): windows, menus, native
+// Desktop shell main process entry: windows, menus, native
 // dialogs, the updater, analytics and crash reporting, the device files, the
 // raw sockets for the client's transports, the loopback web proxies, the
 // webview host and the client feature declaration. No workspace work runs
@@ -70,12 +70,15 @@ if (process.platform === 'darwin' && process.arch === 'arm64' && !profileStockGr
   // Start compiling Graphite pipelines before the first cold navigation needs them.
   app.commandLine.appendSwitch('enable-skia-graphite-precompilation')
 }
-// Composite into one output surface on macOS. Passing each canvas layer to
-// CoreAnimation separately can block the first pan on Metal scheduling waits.
-if (process.platform === 'darwin') {
-  const disabled = app.commandLine.getSwitchValue('disable-features')
-  app.commandLine.appendSwitch('disable-features', [disabled, 'CoreAnimationRenderer'].filter(Boolean).join(','))
-}
+app.commandLine.appendSwitch('disable-features', [
+  app.commandLine.getSwitchValue('disable-features'),
+  // A window hidden for 5 minutes would run its timers once a minute, which
+  // `watchForWake` takes for the machine having slept.
+  'IntensiveWakeUpThrottling',
+  // Composite into one output surface on macOS. Passing each canvas layer to
+  // CoreAnimation separately can block the first pan on Metal scheduling waits.
+  ...(process.platform === 'darwin' ? ['CoreAnimationRenderer'] : []),
+].filter(Boolean).join(','))
 // Keep canvas frames moving while a webview is busy. Chromium otherwise waits
 // up to four frames for a child surface; reuse its last frame immediately.
 if (!app.commandLine.hasSwitch('deadline-to-synchronize-surfaces')) {
@@ -217,6 +220,28 @@ const ensureRuntime = (): Promise<string> => {
 }
 void ensureRuntime().catch(() => {})
 
+const e2ePath = IS_E2E ? process.env.CATE_E2E_PATH_PREPEND : undefined
+const runtimeEnv = e2ePath ? { ...process.env, PATH: `${e2ePath}${path.delimiter}${process.env.PATH ?? ''}` } : process.env
+const localRuntimes = createLocalRuntimeStarter(async (root) => {
+  let installDir = await ensureRuntime()
+  // Another app's pruning may have removed it since (a checkout and the
+  // packaged app on one machine): install again.
+  if (installDir && !isRuntimeInstalled(installDir)) {
+    runtimeInstall = null
+    installDir = await ensureRuntime()
+  }
+  const bundle = process.env.CATE_RUNTIME_BUNDLE
+  return startLocalRuntime({
+    root,
+    env: runtimeEnv,
+    ...(bundle ? { launch: { node: process.env.CATE_RUNTIME_NODE || 'node', bundle } } : { installDir }),
+  })
+})
+// The last workspace's runtime starts now, before Electron is ready: its
+// window connects to it as soon as it has loaded.
+const lastRoot = localRootOf(device.boot().lastWorkspace ?? '')
+if (lastRoot) localRuntimes.prestart(lastRoot)
+
 // "Open settings file" opens the device settings.json in the OS; it exists
 // only once something was set, so give it one to open. Created only when
 // absent (`wx`); the device store writes it from then on.
@@ -316,8 +341,6 @@ app.whenReady().then(() => {
     newMainWindow: () => { revealWindow(factory.createMainWindow()) },
   })
 
-  const e2ePath = IS_E2E ? process.env.CATE_E2E_PATH_PREPEND : undefined
-  const runtimeEnv = e2ePath ? { ...process.env, PATH: `${e2ePath}${path.delimiter}${process.env.PATH ?? ''}` } : process.env
   const machinePrompts = createMachinePrompts(registry)
   // ssh asks for passwords and codes in the app; Windows' OpenSSH cannot
   // share a connection, so there it stays keys and agent only.
@@ -343,21 +366,6 @@ app.whenReady().then(() => {
     wslDistros: listWslDistros,
     sshHosts: () => listSshHosts(),
   })
-  const localRuntimes = createLocalRuntimeStarter(async (root) => {
-    let installDir = await ensureRuntime()
-    // Another app's pruning may have removed it since (a checkout and the
-    // packaged app on one machine): install again.
-    if (installDir && !isRuntimeInstalled(installDir)) {
-      runtimeInstall = null
-      installDir = await ensureRuntime()
-    }
-    const bundle = process.env.CATE_RUNTIME_BUNDLE
-    return startLocalRuntime({
-      root,
-      env: runtimeEnv,
-      ...(bundle ? { launch: { node: process.env.CATE_RUNTIME_NODE || 'node', bundle } } : { installDir }),
-    })
-  })
   // Every connection's bytes run in the transport process; main starts and
   // installs runtimes, asks ssh's questions and writes known-runtimes.json.
   const pins = deviceStoreOf(device)
@@ -378,9 +386,8 @@ app.whenReady().then(() => {
       withdrawPrompts: async (owner) => prompting?.withdraw(owner),
     },
   })
-  // The last workspace's runtime starts while the window loads.
-  const lastRoot = localRootOf(device.boot().lastWorkspace ?? '')
-  if (lastRoot) localRuntimes.prestart(lastRoot)
+  // Something reopens: its connection finds the process running.
+  if (device.boot().lastWorkspace) transports.start()
 
   registerDeviceIpc(device, registry)
   registerNatives({ registry, settingsFile, backgrounds, focusWindow })

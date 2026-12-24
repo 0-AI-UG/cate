@@ -124,7 +124,7 @@ describe('BrowserPasswordManagerPage', () => {
   })
 
   it('imports at once when the runtime is on this computer', async () => {
-    await click('advanced')
+    await click('Advanced')
     await click('Choose Chrome export')
     expect(importPasswords).toHaveBeenCalledTimes(1)
     expect(host.textContent).not.toContain('not on this computer')
@@ -133,7 +133,7 @@ describe('BrowserPasswordManagerPage', () => {
   it('asks before importing into a runtime on another machine', async () => {
     installClientApp({ connections: { get: () => ({ reachesClientNetwork: false }) } } as never)
     await render()
-    await click('advanced')
+    await click('Advanced')
     await click('Choose Chrome export')
     expect(readChromePasswordCsv).not.toHaveBeenCalled()
     expect(host.textContent).toContain('These passwords will be stored on the machine running this workspace, not on this computer.')
