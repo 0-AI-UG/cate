@@ -123,6 +123,8 @@ pub(super) struct FilesSession {
     search: Option<WorkspaceSearchId>,
     /// A folder opened from search, listed one ancestor at a time.
     reveal: Option<FilePath>,
+    /// The folder to list live once every open folder was listed.
+    wanted: Option<FilePath>,
     root: FilesRoot,
     browser: Option<Arc<FilesSnapshot>>,
     editor: Option<(u64, EditorSession)>,
@@ -356,6 +358,7 @@ impl FilesSession {
             page_attachment: None,
             search: None,
             reveal: None,
+            wanted: None,
             browser: None,
             editor: None,
             in_panel: false,
@@ -682,6 +685,7 @@ impl FilesSession {
         self.page_attachment = None;
         self.search = None;
         self.reveal = None;
+        self.wanted = None;
         true
     }
 
@@ -1420,8 +1424,9 @@ impl FilesSession {
                     return;
                 };
                 browser.expanded.insert(path.clone(), parent);
-                browser.directory = path;
                 self.reveal = None;
+                self.wanted = Some(path.clone());
+                browser.directory = next_listing(browser, &mut self.wanted).unwrap_or(path);
                 self.load_directory(client);
             }
             FilesAction::Collapse(path) => {
@@ -1432,16 +1437,19 @@ impl FilesSession {
                 if !browser.is_expanded(&browser.directory) {
                     browser.directory = parent;
                     self.reveal = None;
+                    self.wanted = None;
                     self.load_directory(client);
                 }
             }
             FilesAction::Focus(path)
                 if browser.search.is_none()
                     && browser.is_expanded(&path)
-                    && browser.directory != path =>
+                    && browser.directory != path
+                    && self.wanted.as_ref() != Some(&path) =>
             {
-                browser.directory = path;
                 self.reveal = None;
+                self.wanted = Some(path.clone());
+                browser.directory = next_listing(browser, &mut self.wanted).unwrap_or(path);
                 self.load_directory(client);
             }
             FilesAction::Refresh => self.load_directory(client),
@@ -1525,6 +1533,7 @@ impl FilesSession {
                             FileEntryKind::Directory => {
                                 let path = result.path.clone();
                                 self.reveal = reveal_folder(browser, path);
+                                self.wanted = None;
                                 self.load_directory(client);
                                 return;
                             }
@@ -1812,6 +1821,9 @@ impl FilesSession {
             {
                 browser.directory = next;
                 self.reveal = Some(target);
+                self.refresh_listing(client);
+            } else if let Some(next) = next_listing(browser, &mut self.wanted) {
+                browser.directory = next;
                 self.refresh_listing(client);
             }
         }
@@ -2186,6 +2198,22 @@ fn reveal_folder(browser: &mut FilesSnapshot, target: FilePath) -> Option<FilePa
     let pending = (first != target).then(|| target.clone());
     browser.directory = first;
     pending
+}
+
+/// The folder to list next. A folder's first listing goes before the live
+/// one: without it, an open folder would stay empty.
+fn next_listing(browser: &FilesSnapshot, wanted: &mut Option<FilePath>) -> Option<FilePath> {
+    let unseen = browser
+        .expanded
+        .keys()
+        .find(|folder| !browser.cached.contains_key(*folder) && Some(*folder) != wanted.as_ref());
+    if let Some(folder) = unseen {
+        wanted.get_or_insert_with(|| browser.directory.clone());
+        return Some(folder.clone());
+    }
+    wanted
+        .take()
+        .filter(|folder| browser.is_expanded(folder) && *folder != browser.directory)
 }
 
 /// The next folder to list toward `target`, if the live folder is above it.
@@ -2879,10 +2907,14 @@ mod tests {
         assert!(listed(&shown, &note, FileEntryKind::File));
         assert!(!listed_live(&shown, &note, FileEntryKind::File));
 
+        let arrive = |files: &mut FilesSession, folder: &FilePath, page: Arc<ListedDirectory>| {
+            let shown = Arc::make_mut(files.browser.as_mut().unwrap());
+            shown.cached.insert(folder.clone(), Arc::clone(&page));
+            shown.page = Some(page);
+            shown.listing_pending = false;
+        };
         let src_page = tree_page(2, &[(b"lib", FileEntryKind::Directory)]);
-        let shown = Arc::make_mut(files.browser.as_mut().unwrap());
-        shown.page = Some(src_page);
-        shown.listing_pending = false;
+        arrive(&mut files, &src, src_page);
         files.browse_action(
             &mut client,
             FilesAction::Expand(lib.clone()),
@@ -2899,6 +2931,16 @@ mod tests {
             &mut generation,
         );
         assert_eq!(browser(&files).directory, lib);
+        // The folder's first listing goes on, and then the root is live.
+        files.browse_action(
+            &mut client,
+            FilesAction::Focus(root.clone()),
+            &mut generation,
+        );
+        assert_eq!(browser(&files).directory, lib);
+        assert_eq!(files.wanted.as_ref(), Some(&root));
+        arrive(&mut files, &lib, tree_page(3, &[]));
+        files.wanted = None;
         files.browse_action(
             &mut client,
             FilesAction::Focus(root.clone()),
@@ -2955,6 +2997,27 @@ mod tests {
         };
         assert_eq!(reveal_folder(&mut browser, first.clone()), None);
         assert_eq!(browser.directory, first);
+    }
+
+    #[test]
+    fn an_open_folder_is_listed_before_the_folder_of_a_later_action() {
+        let root = FilePath::Utf8(".".into());
+        let folder = FilePath::UnixBytes(b"a".to_vec());
+        let page = tree_page(1, &[(b"a", FileEntryKind::Directory)]);
+        let mut browser = FilesSnapshot {
+            directory: folder.clone(),
+            expanded: [(folder.clone(), root.clone())].into(),
+            cached: [(root.clone(), Arc::clone(&page))].into(),
+            ..FilesSnapshot::default()
+        };
+        // The root's menu opens while the folder's first listing is on its way.
+        let mut wanted = Some(root.clone());
+        assert_eq!(next_listing(&browser, &mut wanted), Some(folder.clone()));
+        assert_eq!(wanted, Some(root.clone()));
+        browser.cached.insert(folder.clone(), page);
+        assert_eq!(next_listing(&browser, &mut wanted), Some(root.clone()));
+        browser.directory = root;
+        assert_eq!(next_listing(&browser, &mut wanted), None);
     }
 
     #[test]

@@ -358,6 +358,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- A search result dragged from the Files panel of the Rust desktop onto a terminal pastes its path, and a matching line pastes `path:line`, as in Electron.
+- Find in Folder in the menu of the Rust desktop's file tree goes to the tree's own name filter, as in Electron, and no longer switches to the content search.
+
+- A folder opened in the Rust desktop's file tree shows its files also when another folder or a menu is opened before they arrived. Before, it could stay empty.
+
 - Backspace and Delete in the title field of a panel in the Rust desktop's sidebar edit the title. Before, they closed the selected workspaces.
 
 - The panels connected to a terminal scroll sideways in its footer in the Rust desktop when they do not fit, with a plain mouse wheel too. Before, their names were cut short to fit.
