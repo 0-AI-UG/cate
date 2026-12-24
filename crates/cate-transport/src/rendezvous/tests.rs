@@ -3,6 +3,7 @@ use crate::{DirectDialer, DirectListener, tls::listen_tls};
 use cate_foundation::SigningKey;
 use cate_protocol::{ClientDeclaration, VersionInfo, rendezvous::LEASE_SECONDS};
 use hyper::{Method, Response, body::Incoming, server::conn::http1 as server_http};
+use std::net::SocketAddr;
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
@@ -60,7 +61,12 @@ impl Service {
                     endpoints: registration.endpoints,
                     expires: Instant::now() + Duration::from_secs(LEASE_SECONDS),
                 });
-                status(StatusCode::NO_CONTENT)
+                response(
+                    StatusCode::OK,
+                    serde_json::to_vec(&RegistrationReceipt { push: false })
+                        .unwrap()
+                        .into(),
+                )
             }
             LOOKUP_PATH => {
                 let Ok(query) = serde_json::from_slice::<WorkspaceLookup>(&body) else {
@@ -158,6 +164,8 @@ async fn pinned_registration_and_lookup_resolve_only_granted_runtime_scope() {
         endpoints: EndpointList {
             quic: vec!["127.0.0.1:4444".parse().unwrap()],
         },
+        devices: vec![],
+        pairing: None,
     };
     assert_eq!(
         stranger
@@ -269,6 +277,8 @@ async fn unanswered_registration_expires_and_a_fresh_connection_can_register() {
         endpoints: EndpointList {
             quic: vec!["127.0.0.1:4444".parse().unwrap()],
         },
+        devices: vec![],
+        pairing: None,
     };
     let service = Service {
         runtime: runtime_key(host_pin).unwrap(),

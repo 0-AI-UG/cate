@@ -2,17 +2,19 @@ use super::{ApprovedDevices, RelayAttachment};
 use crate::server::direct::NetworkAdmission;
 use cate_protocol::{
     relay_admission::RouteId,
-    rendezvous::{EndpointList, WorkspaceScope},
+    rendezvous::{EndpointList, POLL_SECONDS, WorkspaceScope},
 };
 use cate_transport::{DirectIdentity, open_relay_route, rendezvous::Rendezvous};
 use std::{collections::VecDeque, io, net::SocketAddr, time::Duration};
 use tokio::{
-    sync::{mpsc, watch},
-    time::{Instant, sleep},
+    sync::{Notify, mpsc, watch},
+    time::{Instant, sleep_until},
 };
 
 const POLL_PAUSE: Duration = Duration::from_secs(1);
 const REQUEST: Duration = Duration::from_secs(5);
+// The service holds a poll until an offer arrives.
+const POLL: Duration = Duration::from_secs(POLL_SECONDS + 5);
 // At most one offer is inspected per poll interval. Keep more than one
 // minute of recent IDs without letting service traffic grow runtime state.
 const RECENT_ROUTES: usize = 64;
@@ -47,10 +49,19 @@ pub(super) async fn receive(
     relay: RelayConfig,
     approved: watch::Receiver<ApprovedDevices>,
     attachments: mpsc::Sender<RelayAttachment>,
+    unregistered: &Notify,
 ) {
     let mut recent = VecDeque::with_capacity(RECENT_ROUTES);
     loop {
-        if let Ok(Some(offer)) = rendezvous.next_relay(scope, Instant::now() + REQUEST).await
+        let started = Instant::now();
+        let polled = rendezvous.next_relay(scope, started + POLL).await;
+        // The service restarted or lost the lease.
+        if matches!(&polled, Err(error) if error.kind() == io::ErrorKind::NotFound) {
+            unregistered.notify_one();
+        }
+        if let Ok(Some(offer)) = polled
+            // No relayed pairing is offered yet.
+            && !offer.pairing
             && remember(&mut recent, offer.route)
             && let Some(mut admission) = approved_offer(&approved, &offer.device_key)
             && let Ok(permit) = attachments.try_reserve()
@@ -67,7 +78,7 @@ pub(super) async fn receive(
                 });
             }
         }
-        sleep(POLL_PAUSE).await;
+        sleep_until(started + POLL_PAUSE).await;
     }
 }
 
