@@ -1189,16 +1189,6 @@ int main(void) {
                     "--shell-env=GIT_CONFIG_NOSYSTEM=1",
                     "--shell-env=GIT_CONFIG_GLOBAL=/dev/null",
                 ]);
-        } else if self.kind == FixtureKind::Review
-            && std::env::var("CATE_NATIVE_REVIEW_EXISTING_TERMINAL").as_deref() == Ok("1")
-        {
-            command
-                .env_clear()
-                .env("HOME", &self.root)
-                .env("PATH", "/usr/bin:/bin")
-                .args(["--shell", "/bin/sh", "--shell-home"])
-                .arg(&self.root)
-                .arg("--shell-env=PATH=/usr/bin:/bin");
         } else if self.kind == FixtureKind::Canvas
             || (self.kind == FixtureKind::EmptyDock
                 && std::env::var("CATE_NATIVE_DOCK_LAYOUT_CASE")

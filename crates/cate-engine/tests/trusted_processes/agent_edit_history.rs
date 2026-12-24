@@ -1286,22 +1286,12 @@ fn seed_native_desktop_review_history() {
         assert!(trust.current().trusted);
         let profiles = edit_profiles(&root);
         let native_profile = &profiles[&AgentProvider::Codex];
-        let review_existing_terminal =
-            std::env::var("CATE_NATIVE_REVIEW_EXISTING_TERMINAL").as_deref() == Ok("1");
-        let hook_bridge = if review_existing_terminal {
-            Some(std::path::PathBuf::from(
-                std::env::var_os("CATE_TEST_CLI")
-                    .expect("supply the matching Cate CLI for a Review prompt"),
-            ))
-        } else {
-            native_profile.hook_bridge.clone()
-        };
         fs::write(
             root.join("review-agent-profiles.json"),
             serde_json::to_vec(&json!({ "codex": {
                 "executable": native_profile.executable,
                 "environment": native_profile.environment,
-                "hook_bridge": hook_bridge,
+                "hook_bridge": native_profile.hook_bridge,
             }}))
             .unwrap(),
         )

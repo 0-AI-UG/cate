@@ -271,7 +271,7 @@ fn help() {
   test-native --desktop-remote-picker <app>     Open a fixture SSH workspace through the native picker\n\
   test-native --desktop-warnings <app> Verify the preserved document warning in signed Cate\n\
   test-native --desktop-engine-recovery <app> Recover a previous signed engine from the workspace header\n\
-  test-native --desktop-review <app> Verify agent Review source filtering and captured diffs\n\
+  test-native --desktop-review <app> Verify the rows of a long repository diff (CATE_NATIVE_REPOSITORY_DIFF_ROWS)\n\
   test-native --desktop-relations <app> Verify the minimap shortcut, the canvas menu and the color of connections\n\
   test-native --desktop-dock <app> Verify the empty-window chooser, new tabs and Split Right\n\
   test-native --desktop-shell <app> Drive the menu bar, shell shortcuts and sidebar row menus in signed Cate\n\

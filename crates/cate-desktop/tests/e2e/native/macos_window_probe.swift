@@ -219,8 +219,8 @@ struct MacOSWindowProbe {
                 } else if args[0] == "desktop-engine-recovery" {
                     try await MacOSProbeInput.verifyEngineRecovery(pid: pid, report: report)
                 } else if args[0] == "desktop-review" {
-                    try await MacOSProbeInput.verifyReview(pid: pid, source: args[3],
-                        workspace: URL(fileURLWithPath: args[4], isDirectory: true), report: report)
+                    try await MacOSProbeInput.verifyReview(pid: pid,
+                        workspace: URL(fileURLWithPath: args[4], isDirectory: true))
                 } else if args[0] == "desktop-relations" {
                     try await MacOSProbeInput.verifyRelations(pid: pid)
                 } else if args[0] == "desktop-dock" {
