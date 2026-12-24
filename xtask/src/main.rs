@@ -264,10 +264,7 @@ fn help() {
   test-update --scenario packaged-app-recovery      Verify recovery after a signed app candidate cannot relaunch\n\
   test-update --scenario welcome-restart <previous.app> <candidate.app>  Press the update dialog's Restart now on an unlocked macOS console\n\
   test-native --bonjour        Verify macOS DNS-SD publication and pinned Direct on LocalOnly\n\
-  test-native --gpui-probe <app> Verify an isolated GPUI window on a macOS graphical runner\n\
-  test-native --gpui-input <app> Verify an Accessibility press in an isolated macOS GPUI probe\n\
   test-native --desktop <app>   Verify a signed Cate desktop window on macOS\n\
-  test-native --desktop-input <app> Open and cancel the native folder picker in signed Cate\n\
   test-native --desktop-workspace <app> Render a live isolated workspace in signed Cate\n\
   test-native --desktop-workspace-history <app> Close, restore, and forget a local workspace in signed Cate\n\
   test-native --desktop-runtime-lifecycle <app> Confirm and cancel Stop, then explicitly restart the workspace runtime\n\
@@ -384,10 +381,7 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
             || flag == "--desktop-shell"
             || flag == "--desktop-app-shell"
             || flag == "--desktop-runtime-mismatch"
-            || flag == "--gpui-probe"
-            || flag == "--gpui-input"
-            || flag == "--desktop"
-            || flag == "--desktop-input")
+            || flag == "--desktop")
     {
         #[cfg(target_os = "macos")]
         return if flag == "--desktop-workspace" || flag == "--desktop-terminal" {
@@ -469,10 +463,8 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
             native_window::verify_app_shell(Path::new(bundle))
         } else if flag == "--desktop-runtime-mismatch" {
             native_window::verify_runtime_mismatch(Path::new(bundle))
-        } else if flag == "--desktop" || flag == "--desktop-input" {
-            native_window::verify_desktop(Path::new(bundle), flag == "--desktop-input")
         } else {
-            native_window::verify(Path::new(bundle), flag == "--gpui-input")
+            native_window::verify_desktop(Path::new(bundle))
         };
         #[cfg(not(target_os = "macos"))]
         {

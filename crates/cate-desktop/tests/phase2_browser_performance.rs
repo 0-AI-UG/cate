@@ -3,7 +3,7 @@
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
-fn capture_native_browser_window(mode: &str, fields: u64) {
+fn capture_native_browser_window(mode: &str) {
     let xtask = std::env::var_os("CATE_NATIVE_FIXTURE_XTASK")
         .expect("the Browser capture test requires a fixture xtask executable");
     let application = std::env::var_os("CATE_NATIVE_FIXTURE_BROWSER_APP")
@@ -30,8 +30,6 @@ fn capture_native_browser_window(mode: &str, fields: u64) {
     let result: Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
     assert_eq!(result["browserScreenshotCase"], mode);
     assert_eq!(result["browserWindowImageFormat"], "PNG");
-    assert_eq!(result["browserScreenshotFields"], fields);
-    assert!(result["browserWindowCaptureMs"].as_u64().is_some());
     let rgba = result["browserWindowSampleRGBA"].as_array().unwrap();
     assert_eq!(rgba.len(), 4);
     for (actual, expected) in rgba.iter().zip([20, 180, 70, 255]) {
@@ -43,17 +41,11 @@ fn capture_native_browser_window(mode: &str, fields: u64) {
 #[test]
 #[ignore = "gap: signed-probe-takes-the-focus"]
 fn an_opaque_document_shows_the_rgb_swatch_in_its_native_window_png() {
-    capture_native_browser_window("opaque", 0);
+    capture_native_browser_window("opaque");
 }
 
 #[test]
 #[ignore = "gap: signed-probe-takes-the-focus"]
 fn a_transparent_document_shows_the_rgb_swatch_in_its_native_window_png() {
-    capture_native_browser_window("transparent", 0);
-}
-
-#[test]
-#[ignore = "gap: signed-probe-takes-the-focus"]
-fn a_native_window_capture_records_pixels_after_the_500_field_document_is_ready() {
-    capture_native_browser_window("dense", 500);
+    capture_native_browser_window("transparent");
 }

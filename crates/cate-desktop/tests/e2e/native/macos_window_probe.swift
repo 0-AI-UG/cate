@@ -60,8 +60,7 @@ struct Capture: Encodable {
     let window: UInt32
     let width: Int
     let height: Int
-    let matchingInteriorSamples: Int
-    let desktopLabels: [String]?
+    let desktopLabels: [String]
 }
 
 #if !CATE_WATCH_DRAFT && !CATE_UPDATE_WELCOME
@@ -145,7 +144,7 @@ struct MacOSWindowProbe {
                                   "desktop-terminal-link", "desktop-shell"] + browserModes
             let extendedWorkspaceModes = ["desktop-review", "desktop-editor-conflict", "desktop-pdf", "desktop-app-shell"]
             if let mode = args.first, args.count == (extendedWorkspaceModes.contains(mode) ? 5 : workspaceModes.contains(mode) ? 4 : 3),
-               ["input", "desktop-input", "desktop-terminal", "desktop-terminal-mouse", "desktop-terminal-keyboard", "desktop-terminal-link",
+               ["desktop-terminal", "desktop-terminal-mouse", "desktop-terminal-keyboard", "desktop-terminal-link",
                 "desktop-terminal-fit", "desktop-live-agent",
                 "desktop-repository", "desktop-repository-history", "desktop-canvas-worktrees", "desktop-files-search-groups", "desktop-files", "desktop-save-path-dialog", "desktop-editor-close-choices", "desktop-pdf", "desktop-file-drop", "desktop-canvas-drop", "desktop-editor-conflict", "desktop-browser-library", "desktop-engine-recovery",
                 "desktop-power", "desktop-review", "desktop-relations", "desktop-dock", "desktop-skill-sources", "desktop-warnings",
@@ -158,9 +157,7 @@ struct MacOSWindowProbe {
                     throw ProbeError("window capture requires macOS 14 or newer")
                 }
                 let report = URL(fileURLWithPath: args[2])
-                if args[0] == "desktop-input" {
-                    try await MacOSProbeInput.verifyDesktop(pid: pid, report: report)
-                } else if ["desktop-terminal", "desktop-terminal-mouse", "desktop-terminal-keyboard",
+                if ["desktop-terminal", "desktop-terminal-mouse", "desktop-terminal-keyboard",
                            "desktop-terminal-fit", "desktop-terminal-link"].contains(args[0]) {
                     let mode: MacOSProbeInput.TerminalProbe = switch args[0] {
                     case "desktop-terminal-mouse": .mouse
@@ -276,7 +273,7 @@ struct MacOSWindowProbe {
                     try await MacOSProbeInput.verifyAppShell(pid: pid, report: report,
                         workspace: URL(fileURLWithPath: args[3], isDirectory: true),
                         data: URL(fileURLWithPath: args[4], isDirectory: true))
-                } else if args[0] == "desktop-warnings" {
+                } else {
                     let deadline = ContinuousClock().now.advanced(by: .seconds(18))
                     let app = AXUIElementCreateApplication(pid)
                     try MacOSProbeInput.boundMessaging(app)
@@ -291,21 +288,19 @@ struct MacOSWindowProbe {
                     }
                     try await capture(pid: pid, to: report.appendingPathComponent("document-quarantined.png"),
                                       until: deadline, desktop: true, expectedLabels: [])
-                } else {
-                    try await MacOSProbeInput.verify(pid: pid, report: report)
                 }
                 return
             }
-            guard args.count == 3, ["capture", "desktop-capture", "desktop-workspace"].contains(args[0]),
+            guard args.count == 3, ["desktop-capture", "desktop-workspace"].contains(args[0]),
                   let pid = Int32(args[1]), pid > 0 else {
-                throw ProbeError("expected preflight, capture <pid> <png>, or input <pid> <report>")
+                throw ProbeError("expected a preflight, or a desktop mode with <pid> and its paths")
             }
             try display.requireCaptureSession()
             guard #available(macOS 14.0, *) else {
                 throw ProbeError("window capture requires macOS 14 or newer")
             }
             try await capture(pid: pid, to: URL(fileURLWithPath: args[2]),
-                              desktop: args[0] != "capture", workspace: args[0] == "desktop-workspace")
+                              desktop: true, workspace: args[0] == "desktop-workspace")
         } catch {
             FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
             exit(EXIT_FAILURE)
@@ -362,14 +357,12 @@ struct MacOSWindowProbe {
                     continue
                 }
                 guard clock.now < deadline else { break }
-                let samples = desktop ? 0 : try matchingSamples(in: image)
-                let labels = desktop ? try desktopLabels(in: image, expected: expected + absentLabels, matchWords: matchWords,
-                                                         textRegion: textRegion) : nil
+                let labels = try desktopLabels(in: image, expected: expected + absentLabels, matchWords: matchWords,
+                                               textRegion: textRegion)
                 let capture = Capture(pid: pid, window: window.windowID, width: image.width,
-                                      height: image.height, matchingInteriorSamples: samples,
-                                      desktopLabels: labels)
+                                      height: image.height, desktopLabels: labels)
                 let witnessed = try pixelWitness?(image, window.frame) ?? true
-                if (samples >= 4 || labels == expected) && witnessed {
+                if labels == expected && witnessed {
                     try savePNG(image, to: path)
                     if emitSummary { try printJSON(capture) }
                     return
@@ -384,8 +377,7 @@ struct MacOSWindowProbe {
             if pixelWitness != nil {
                 throw ProbeError("the owned Cate window did not show the expected Browser Canvas pixels")
             }
-            throw ProbeError(desktop ? "the Cate desktop capture did not match expected text \(expected), excluding \(absentLabels)" :
-                             "the captured window lacks the expected Cate probe background")
+            throw ProbeError("the Cate desktop capture did not match expected text \(expected), excluding \(absentLabels)")
         }
         if let lastCaptureError {
             let failure = lastCaptureError as NSError
@@ -393,14 +385,6 @@ struct MacOSWindowProbe {
                              "(\(failure.domain) code \(failure.code)): \(failure.localizedDescription)")
         }
         throw ProbeError("the owned probe never presented an on-screen main window")
-    }
-
-    static func matchingSamples(in image: CGImage) throws -> Int {
-        try interiorColors(in: image).filter { color in
-            abs(Int((color >> 24) & 255) - 24) <= 8 &&
-                abs(Int((color >> 16) & 255) - 33) <= 8 &&
-                abs(Int((color >> 8) & 255) - 47) <= 8 && (color & 255) >= 250
-        }.count
     }
 
     static func desktopLabels(in image: CGImage, expected: [String], matchWords: Bool,
@@ -469,17 +453,6 @@ struct MacOSWindowProbe {
         let uncapped = captureSize(for: CGSize(width: 820, height: 592), pointPixelScale: 2)
         guard wide.width == 2048, wide.height == 1152, uncapped.width == 1640, uncapped.height == 1184 else {
             throw ProbeError("the window capture size changed the aspect ratio")
-        }
-        for (red, green, blue, expected): (UInt8, UInt8, UInt8, Int) in [(24, 33, 47, 25), (0, 0, 0, 0)] {
-            let pixels = Data((0..<64).flatMap { _ in [red, green, blue, 255] })
-            guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
-                  let provider = CGDataProvider(data: pixels as CFData),
-                  let image = CGImage(width: 8, height: 8, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 32,
-                                      space: colorSpace, bitmapInfo: [.byteOrder32Big, CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue)],
-                                      provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
-                  try matchingSamples(in: image) == expected else {
-                throw ProbeError("the sRGB pixel sampler did not classify the fixture correctly")
-            }
         }
     }
 

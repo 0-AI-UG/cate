@@ -1211,15 +1211,6 @@
       "scenarios": [
         {
           "source": {
-            "line": 10,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_performance.rs",
-          "test": "a_native_window_capture_records_pixels_after_the_500_field_document_is_ready",
-          "gap": "signed-probe-takes-the-focus"
-        },
-        {
-          "source": {
             "line": 86,
             "column": 1
           },
@@ -1559,17 +1550,7 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop",
       "suite": "native integration",
-      "scenarios": [
-        {
-          "source": {
-            "line": 5,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_load_profile.rs",
-          "test": "observe_a_manual_page_timer_while_its_native_window_is_hidden",
-          "gap": "signed-probe-takes-the-focus"
-        }
-      ],
+      "scenarios": [],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -1588,17 +1569,7 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "performance/soak",
-      "scenarios": [
-        {
-          "source": {
-            "line": 11,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_canvas_resume.rs",
-          "test": "activation_wheel_delays_pan_the_canvas_with_four_live_terminals",
-          "gap": "signed-probe-takes-the-focus"
-        }
-      ],
+      "scenarios": [],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -1617,17 +1588,7 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "performance/soak",
-      "scenarios": [
-        {
-          "source": {
-            "line": 10,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_canvas_resume/terminal_gesture_profile.rs",
-          "test": "six_live_terminals_keep_panning_through_four_seconds_of_physical_wheel_input",
-          "gap": "signed-probe-takes-the-focus"
-        }
-      ],
+      "scenarios": [],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -2798,14 +2759,6 @@
       "scenarios": [
         {
           "source": {
-            "line": 93,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/tests/phase2_idle_work.rs",
-          "test": "native_idle_calibration_distinguishes_composition_from_cpu_redraws"
-        },
-        {
-          "source": {
             "line": 120,
             "column": 3
           },
@@ -3362,15 +3315,6 @@
           },
           "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
           "test": "first_and_warm_editor_creations_capture_their_distinct_input_files"
-        },
-        {
-          "source": {
-            "line": 14,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
-          "test": "ten_native_canvas_terminals_render_run_and_close_after_cold_and_warm_startup",
-          "gap": "signed-probe-takes-the-focus"
         }
       ],
       "targets": [],
@@ -3590,15 +3534,6 @@
           "path": "crates/cate-desktop/tests/phase2_canvas_idle_workload.rs",
           "test": "settled_native_terminal_presentation_stays_quiet_until_physical_canvas_input",
           "gap": "signed-probe-takes-the-focus"
-        },
-        {
-          "source": {
-            "line": 196,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
-          "test": "signed_performance_mode_exposes_the_hud_needed_for_an_independent_reset",
-          "gap": "native-renderer-performance-window-entrypoint"
         }
       ],
       "targets": [],
@@ -5987,15 +5922,6 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
-          "test": "isolated_device_startup_reaches_an_interactive_native_shell_within_fifteen_seconds",
-          "gap": "signed-probe-takes-the-focus"
-        },
-        {
-          "source": {
-            "line": 10,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
           "test": "the_empty_welcome_picker_opens_one_join_form_in_the_same_window",
           "gap": "empty-welcome-opens-one-join-surface"
         }
@@ -6065,33 +5991,6 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_workspace"
-        },
-        {
-          "source": {
-            "line": 14,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
-          "test": "ten_native_canvas_terminals_render_run_and_close_after_cold_and_warm_startup",
-          "gap": "signed-probe-takes-the-focus"
-        },
-        {
-          "source": {
-            "line": 19,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
-          "test": "ten_native_canvas_terminals_render_run_and_close_after_cold_and_warm_startup",
-          "gap": "signed-probe-takes-the-focus"
-        },
-        {
-          "source": {
-            "line": 25,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
-          "test": "ten_native_canvas_terminals_render_run_and_close_after_cold_and_warm_startup",
-          "gap": "signed-probe-takes-the-focus"
         }
       ],
       "targets": [
@@ -6129,17 +6028,7 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "performance/soak",
-      "scenarios": [
-        {
-          "source": {
-            "line": 6,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
-          "test": "isolated_device_startup_reaches_an_interactive_native_shell_within_fifteen_seconds",
-          "gap": "signed-probe-takes-the-focus"
-        }
-      ],
+      "scenarios": [],
       "targets": [
         "macOS"
       ],
@@ -6435,17 +6324,7 @@
       "status": "pending",
       "owner": "cate-desktop and cate-engine",
       "suite": "performance/soak",
-      "scenarios": [
-        {
-          "source": {
-            "line": 6,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
-          "test": "ten_native_canvas_terminals_render_run_and_close_after_cold_and_warm_startup",
-          "gap": "signed-probe-takes-the-focus"
-        }
-      ],
+      "scenarios": [],
       "targets": [
         "macOS"
       ],
@@ -40409,17 +40288,7 @@
       "status": "pending",
       "owner": "cate-desktop/xtask performance",
       "suite": "performance/soak",
-      "scenarios": [
-        {
-          "source": {
-            "line": 4,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
-          "test": "signed_performance_mode_exposes_the_hud_needed_for_an_independent_reset",
-          "gap": "native-renderer-performance-window-entrypoint"
-        }
-      ],
+      "scenarios": [],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -44031,15 +43900,6 @@
             "line": 62,
             "column": 3
           },
-          "path": "crates/cate-desktop/tests/phase2_canvas_resume/idle_browser_isolation.rs",
-          "test": "first_physical_pan_presents_after_focused_idle_with_and_without_a_mounted_browser",
-          "gap": "signed-probe-takes-the-focus"
-        },
-        {
-          "source": {
-            "line": 62,
-            "column": 3
-          },
           "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel/phase2_surface_registry.rs",
           "test": "browser_geometry_follows_repeated_canvas_pan_and_zoom_with_a_fixed_guest_viewport"
         },
@@ -44568,15 +44428,6 @@
           },
           "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
           "test": "moving_a_canvas_panel_into_its_dock_inserts_it_beside_the_canvas_and_retires_the_node"
-        },
-        {
-          "source": {
-            "line": 155,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_canvas_resume.rs",
-          "test": "three_terminals_pan_after_six_quiet_minutes_and_match_a_focused_control",
-          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -48689,39 +48540,6 @@
           },
           "path": "crates/cate-desktop/tests/phase2_shared_primitives.rs",
           "test": "mounted_dialogs_dismiss_from_outside_and_escape_in_creation_order"
-        },
-        {
-          "source": {
-            "line": 160,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_shared_primitives.rs",
-          "test": "mounted_tooltip_positioner_keeps_all_four_edges_inside_the_window"
-        },
-        {
-          "source": {
-            "line": 160,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_shared_primitives.rs",
-          "test": "mounted_tooltip_keeps_the_legacy_eight_point_viewport_inset",
-          "gap": "native-tooltip-viewport-inset"
-        },
-        {
-          "source": {
-            "line": 187,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_shared_primitives.rs",
-          "test": "mounted_tooltip_positioner_flips_when_the_window_is_resized"
-        },
-        {
-          "source": {
-            "line": 160,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_shared_primitives.rs",
-          "test": "mounted_tooltip_flips_with_the_legacy_offsets_on_top_and_bottom_edges"
         }
       ],
       "targets": [

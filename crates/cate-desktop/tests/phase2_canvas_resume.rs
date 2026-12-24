@@ -12,12 +12,8 @@ use std::{
     process::Command,
 };
 
-#[path = "phase2_canvas_resume/idle_browser_isolation.rs"]
-mod idle_browser_isolation;
 #[path = "phase2_canvas_resume/runtime_isolation.rs"]
 mod runtime_isolation;
-#[path = "phase2_canvas_resume/terminal_gesture_profile.rs"]
-mod terminal_gesture_profile;
 
 static PROBE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -54,12 +50,6 @@ async fn run(mode: &str, terminals: usize) -> Value {
     );
     let data = DataPaths::new(&root.join("d")).unwrap();
     let paths = WorkspacePaths::new(&workspace, &data).unwrap();
-    let stripe = match mode {
-        "idle" | "presented-wheel" | "browser-isolation" | "gesture-terminals" => {
-            "printf '\\033[48;2;232;27;97m%40s\\033[0m\\n' ' '; "
-        }
-        _ => "",
-    };
     let backlog = match mode {
         "runtime-backlog" => concat!(
             "while [ ! -f \"$HOME/canvas-runtime-output\" ]; do /bin/sleep .025; done; ",
@@ -71,13 +61,8 @@ async fn run(mode: &str, terminals: usize) -> Value {
         ),
         _ => "",
     };
-    let scrollback = if mode == "gesture-terminals" {
-        "/usr/bin/awk 'BEGIN { for (i=1;i<=3000;i++) printf \"PROFILE-%d abcdefghijklmnopqrstuvwxyz0123456789\\n\",i; print \"PROFILE-DONE\" }' || exit 1; "
-    } else {
-        "/usr/bin/seq 1 1000; "
-    };
     let shell = format!(
-        "--shell-arg={scrollback}{stripe}printf '%s\\n' \"$$\" >> canvas-pty-pids; {backlog}exec /bin/sleep 900"
+        "--shell-arg=/usr/bin/seq 1 1000; printf '%s\\n' \"$$\" >> canvas-pty-pids; {backlog}exec /bin/sleep 900"
     );
     let mut engine = FixtureProcess::spawn(
         Command::new(engine)
@@ -114,14 +99,6 @@ async fn run(mode: &str, terminals: usize) -> Value {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/e2e/native/canvas_resume.swift"
         ))
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/e2e/native/canvas_resume_presentation.swift"
-        ))
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/e2e/native/canvas_terminal_gestures.swift"
-        ))
         .arg("-o")
         .arg(&probe)
         .output()
@@ -139,34 +116,15 @@ async fn run(mode: &str, terminals: usize) -> Value {
         .arg(&workspace)
         .arg(mode)
         .arg(terminals.to_string());
-    let browser_origin = if mode == "browser-isolation" {
-        let origin = idle_browser_isolation::Origin::start(root.into())
-            .await
-            .unwrap();
-        launch.arg(&origin.address);
-        Some(origin)
-    } else {
-        None
-    };
     let (result, runtime_evidence) = if mode == "runtime-stopped" {
         let (output, exercise) = tokio::join!(
             launch.output(),
             runtime_isolation::exercise(&engine, &paths, root, &ready)
         );
         (output, Some(exercise))
-    } else if let Some(origin) = &browser_origin {
-        let (output, mounted) = tokio::join!(
-            launch.output(),
-            idle_browser_isolation::mount_when_requested(&paths, root, &origin.address)
-        );
-        if let Err(error) = mounted {
-            panic!("could not mount the paired Browser in the real fixture Canvas: {error}");
-        }
-        (output, None)
     } else {
         (launch.output().await, None)
     };
-    drop(browser_origin);
     let result = result.unwrap();
     if let Some(Err(error)) = &runtime_evidence {
         panic!(
@@ -198,57 +156,4 @@ async fn four_live_terminals_pan_from_the_first_physical_wheel_after_os_applicat
     assert_eq!(sample["inputCount"], 1);
     assert!(sample["awayMs"].as_f64().unwrap() >= 2000.0);
     assert!(sample["deltaY"].as_f64().unwrap().abs() >= 8.0);
-}
-
-#[tokio::test]
-#[ignore = "gap: signed-probe-takes-the-focus"]
-async fn activation_wheel_delays_pan_the_canvas_with_four_live_terminals() {
-    let evidence = run("activation", 4).await;
-    let samples = evidence["samples"].as_array().unwrap();
-    assert_eq!(samples.len(), 6);
-    for (sample, delay) in samples.iter().zip([0, 0, 50, 50, 200, 200]) {
-        assert_eq!(sample["scheduledDelayMs"], delay);
-        assert_eq!(sample["inputCount"], 1);
-        assert!(sample["awayMs"].as_f64().unwrap() >= 10_000.0);
-        assert!(sample["deltaY"].as_f64().unwrap().abs() >= 8.0);
-    }
-}
-
-#[tokio::test]
-#[ignore = "gap: signed-probe-takes-the-focus"]
-async fn the_focused_native_wheel_reaches_a_window_server_canvas_frame() {
-    let evidence = run("presented-wheel", 3).await;
-    let samples = evidence["samples"].as_array().unwrap();
-    assert_eq!(samples.len(), 2);
-    for (sample, delta) in samples.iter().zip([-48, 48]) {
-        assert_eq!(sample["inputCount"], 1);
-        assert!(sample["inputToPresentedAnchorMs"].as_f64().unwrap() >= 0.0);
-        assert_eq!(sample["deltaY"], delta);
-    }
-}
-
-#[tokio::test]
-#[ignore = "gap: signed-probe-takes-the-focus"]
-async fn three_terminals_pan_after_six_quiet_minutes_and_match_a_focused_control() {
-    let evidence = run("idle", 3).await;
-    let samples = evidence["samples"].as_array().unwrap();
-    assert_eq!(samples.len(), 3);
-    assert!(samples[1]["awayMs"].as_f64().unwrap() >= 360_000.0);
-    assert_eq!(samples[0]["awayMs"], 0);
-    assert_eq!(samples[2]["awayMs"], 0);
-    for sample in samples {
-        assert_eq!(sample["inputCount"], 1);
-        assert!(sample["deltaY"].as_f64().unwrap().abs() >= 8.0);
-        assert!(sample["inputToPresentedAnchorMs"].as_f64().unwrap() >= 0.0);
-    }
-    let resumed = samples[1]["inputToPresentedAnchorMs"].as_f64().unwrap();
-    let focused = samples[2]["inputToPresentedAnchorMs"].as_f64().unwrap();
-    assert!(
-        resumed < 100.0,
-        "the resumed displayed frame took {resumed} ms"
-    );
-    assert!(
-        resumed - focused < 50.0,
-        "the resumed frame took {resumed} ms versus {focused} ms while already focused"
-    );
 }

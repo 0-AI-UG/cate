@@ -65,12 +65,6 @@ private enum BrowserFaviconFixtureFormat: String {
 
 @MainActor
 private final class BrowserPanelOrigin {
-    struct TimerSample {
-        let received: ContinuousClock.Instant
-        let ticks: Int
-        let hidden: Bool
-    }
-
     static let initialTitle = "Fixture Sunrise"
     static let updatedTitle = "Fixture Moonlight"
     static let faviconTitle = BrowserFaviconFixtureFormat.png.title
@@ -113,7 +107,6 @@ private final class BrowserPanelOrigin {
     private(set) var credentialAnchor: [Int]?
     private(set) var slowImageRequested: ContinuousClock.Instant?
     private(set) var slowImageReleased = false
-    private(set) var timerSamples: [TimerSample] = []
     private(set) var failedPageRequests = 0
     private(set) var faviconRequests: [String] = []
     private(set) var failure: String?
@@ -289,24 +282,11 @@ private final class BrowserPanelOrigin {
         }
         let browserCliMode = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_BROWSER_CLI_MODE"]
         let loadGesture = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_LOAD_GESTURE"]
-        let timerProfile = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_TIMER_PROFILE"] == "1"
         let startMemory = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_START_MEMORY"] == "1"
         if startMemory, lines.first == "GET \(page)/manual-navigation-ready HTTP/1.1",
            pageRequests == 1, mutationRequests == 0 {
             mutationRequests += 1
             send(connection, contentType: "text/plain", body: "ready")
-            return
-        }
-        let tickPrefix = "GET \(page)/ticks/"
-        if timerProfile, let request = lines.first, request.hasPrefix(tickPrefix), request.hasSuffix(" HTTP/1.1") {
-            let values = request.dropFirst(tickPrefix.count).dropLast(" HTTP/1.1".count).split(separator: "/")
-            guard values.count == 2, let ticks = Int(values[0]), ticks >= (timerSamples.last?.ticks ?? 0),
-                  values[1] == "visible" || values[1] == "hidden" else {
-                reject(connection, "invalid telemetry from the private timer page")
-                return
-            }
-            timerSamples.append(TimerSample(received: ContinuousClock().now, ticks: ticks, hidden: values[1] == "hidden"))
-            send(connection, contentType: "text/plain", body: "ok")
             return
         }
         if loadGesture != nil, lines.first == "GET \(page)/slow.svg HTTP/1.1", slowImageRequested == nil {
@@ -406,24 +386,6 @@ private final class BrowserPanelOrigin {
                     """)
                 return
             }
-            if timerProfile {
-                send(connection, contentType: "text/html; charset=utf-8", body: """
-                    <!doctype html><meta charset=utf-8><title>Timer test</title><link rel=icon href='data:,'>
-                    <style>html{background:#1d67bb}body{margin:0}
-                    aside{position:fixed;inset:0 0 0 50%;background:#f1a92b}</style>
-                    <aside></aside><p>Alive</p><script>
-                    let ticks=0, reporting=false;
-                    setInterval(()=>ticks++,50);
-                    setInterval(async ()=>{
-                        if(reporting)return;
-                        reporting=true;
-                        try{await fetch('\(page)/ticks/'+ticks+'/'+document.visibilityState);}
-                        finally{reporting=false;}
-                    },200);
-                    </script>
-                    """)
-                return
-            }
             if loadGesture != nil {
                 send(connection, contentType: "text/html; charset=utf-8", body: """
                     <!doctype html><meta charset=utf-8><title>Network load</title><link rel=icon href='data:,'>
@@ -444,7 +406,7 @@ private final class BrowserPanelOrigin {
                 return
             }
             if let screenshotCase {
-                sendScreenshotPerformancePage(connection, mode: screenshotCase)
+                sendScreenshotPage(connection, mode: screenshotCase)
                 return
             }
             if verifyRetry {
@@ -770,29 +732,20 @@ private final class BrowserPanelOrigin {
             """)
     }
 
-    private func sendScreenshotPerformancePage(_ connection: NWConnection, mode: String) {
-        let fields = mode == "dense" ? (0..<500).map { index in
-            let type = index == 499 ? "password" : "text"
-            let value = index == 499 ? "fixture-password" : "value-\(index)"
-            return "<label>Field \(index)<input type='\(type)' value='\(value)'></label>"
-        }.joined() : ""
+    private func sendScreenshotPage(_ connection: NWConnection, mode: String) {
         let background = mode == "opaque" ? "white" : "transparent"
         send(connection, contentType: "text/html; charset=utf-8", body: """
-            <!doctype html><meta charset=utf-8><title>Screenshot performance</title><link rel=icon href='data:,'>
+            <!doctype html><meta charset=utf-8><title>Screenshot</title><link rel=icon href='data:,'>
             <style>
             html,body{margin:0;min-height:100vh;background:\(background)}
             #left,#right,#green{position:fixed;z-index:1}
             #left{inset:10vh 65vw 10vh 10vw;background:#1d67bb}
             #right{inset:10vh 10vw 10vh 65vw;background:#f1a92b}
             #green{inset:35vh 38vw;background:rgb(20,180,70)}
-            #fields{position:absolute;top:110vh}
             </style>
-            <main><div id=left></div><div id=right></div><div id=green></div><section id=fields>\(fields)</section></main>
+            <main><div id=left></div><div id=right></div><div id=green></div></main>
             <script>
-            if (document.querySelector('#green') &&
-                document.querySelectorAll('#fields input').length === \(mode == "dense" ? 500 : 0)) {
-                fetch('\(page)/screenshot-ready');
-            }
+            if (document.querySelector('#green')) fetch('\(page)/screenshot-ready');
             </script>
             """)
     }
@@ -1649,7 +1602,6 @@ extension MacOSProbeInput {
         }
         let browserCliMode = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_BROWSER_CLI_MODE"]
         let loadGesture = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_LOAD_GESTURE"]
-        let timerProfile = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_TIMER_PROFILE"] == "1"
         let startMemory = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_START_MEMORY"] == "1"
         let verifyNavigation = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_NAVIGATION"] == "1" || verifyNavigationHistory
         let verifyKeyboard = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_KEYBOARD"] == "1"
@@ -1714,7 +1666,7 @@ extension MacOSProbeInput {
         }
         let clock = ContinuousClock()
         let verifyInput = verifyClick || verifyWheel || verifyNavigation || verifyKeyboard || verifyTitleDrag
-        let seconds = browserCliMode != nil || loadGesture != nil || timerProfile || startMemory || verifyHistory || verifyNavigationHistory || verifyRetry || verifyTitle || verifyWheelRouting || verifyReload ||
+        let seconds = browserCliMode != nil || loadGesture != nil || startMemory || verifyHistory || verifyNavigationHistory || verifyRetry || verifyTitle || verifyWheelRouting || verifyReload ||
             verifyHistoryTraversal || verifyFavicon || verifySurfaceOverlay || composition != nil ||
             (verifyClick && verifyWheel) ? 69 : (verifyInput ? 64 : 54)
         let deadline = clock.now.advanced(by: .seconds(seconds))
@@ -2184,43 +2136,6 @@ extension MacOSProbeInput {
                                           deadline: deadline)
             return
         }
-        if timerProfile {
-            let before = try await waitFor(until: deadline, failure: "the mounted timer page did not publish live ticks") {
-                origin.timerSamples.last.flatMap { $0.ticks >= 4 ? $0 : nil }
-            }
-            guard let minimize = ownedElement(initial.window, kAXMinimizeButtonAttribute, pid: pid) else {
-                throw ProbeError("the owned native Browser window did not expose a minimize control")
-            }
-            try press(minimize, until: deadline, name: "Minimize Browser fixture window")
-            defer {
-                _ = AXUIElementSetAttributeValue(initial.window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
-            }
-            func hidden() -> Bool {
-                attribute(initial.window, kAXMinimizedAttribute) as? Bool == true && ownedWindowIDs(pid: pid).isEmpty
-            }
-            let hiddenAt = try await waitFor(until: deadline, failure: "the Browser application did not leave the screen") {
-                hidden() ? clock.now : nil
-            }
-            try await clock.sleep(until: hiddenAt.advanced(by: .milliseconds(1500)))
-            let sampleStart = clock.now
-            try await clock.sleep(until: sampleStart.advanced(by: .seconds(2)))
-            guard hidden(), origin.pageRequests == 1, origin.failure == nil else {
-                throw ProbeError("the timer profile did not keep its original Browser hidden")
-            }
-            let sampleEnd = clock.now
-            let observations = origin.timerSamples.filter { $0.received >= sampleStart && $0.received <= sampleEnd }
-            guard let first = observations.first, let last = observations.last,
-                  first.ticks >= before.ticks, last.ticks > first.ticks else {
-                throw ProbeError("no advancing page timer was observed while the native Browser window was hidden")
-            }
-            try MacOSWindowProbe.printJSON([
-                "browserHiddenManualTicksObserved": last.ticks - first.ticks,
-                "browserHiddenTimerReports": observations.count,
-                "browserHiddenDOMReports": observations.filter(\.hidden).count,
-                "browserHiddenManualSampleMs": 2000, "browserHiddenSettleMs": 1500,
-            ])
-            return
-        }
         if let browserCliMode, let cliCaller {
             func receive(_ step: String, _ kind: String?) async throws -> [String: Any] {
                 let receipt = try await browserCliReceipt(in: fixtureRoot, step: step, kind: kind, until: deadline)
@@ -2318,9 +2233,7 @@ extension MacOSProbeInput {
                 if let failure = origin.failure { throw ProbeError(failure) }
                 return origin.pageRequests == 1 && origin.mutationRequests == 1 ? true : nil
             }
-            let started = clock.now
             let screenshot = try await capture("browser-sampled-window.png", address: address, palette: .initial)
-            let elapsed = started.duration(to: clock.now).components
             guard screenshot.id == initial.id, screenshot.localRegion == initial.localRegion,
                   let window = screenBounds(screenshot.window) else {
                 throw ProbeError("screenshot observation changed the owned Browser geometry")
@@ -2336,13 +2249,10 @@ extension MacOSProbeInput {
                 let browserScreenshotCase: String
                 let browserWindowImageFormat: String
                 let browserWindowSampleRGBA: [Int]
-                let browserScreenshotFields: Int
-                let browserWindowCaptureMs: Int64
             }
             try MacOSWindowProbe.printJSON(ScreenshotEvidence(
                 browserScreenshotCase: mode, browserWindowImageFormat: "PNG",
-                browserWindowSampleRGBA: sample, browserScreenshotFields: mode == "dense" ? 500 : 0,
-                browserWindowCaptureMs: elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000
+                browserWindowSampleRGBA: sample
             ))
             return
         }

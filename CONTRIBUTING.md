@@ -112,6 +112,9 @@ paths in `CATE_DEV_SERVO_STAGE` and `CATE_DEV_PDF_STAGE`.
    `cargo xtask desktop-app-update archive`.
 6. `cargo xtask release-gate <candidate>` lists what is still missing and
    fails until everything passes.
+7. Try by hand in the signed app what no test can check without taking the
+   focus:
+   - With VoiceOver on, press a button with Control-Option-Space.
 
 ## License
 
