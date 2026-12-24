@@ -85,7 +85,7 @@ fn repository_display_menu_is_used_by_keyboard_above_the_dialog() {
     app.click("AXButton", "Repository");
     app.click("AXButton", "Display");
     app.wait_element("AXMenuItem", "Wrap lines");
-    for item in ["Split diff", "Word differences", "Wrap lines"] {
+    for item in ["Side-by-side diff", "Word differences", "Wrap lines"] {
         app.key("down");
         app.wait_active("AXMenuItem", item);
     }

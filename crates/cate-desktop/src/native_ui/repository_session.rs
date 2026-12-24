@@ -3,7 +3,7 @@ use super::repository::{
     ApplyCommandCopy, ExpandedRepositoryFile, OpenedPullRequestView, RemoteOperation,
     RepositoryAction, RepositoryBranchCleanup, RepositoryBranchDeletion, RepositoryDiscard,
     RepositoryIndexEdit, RepositorySnapshot, RepositorySources, WorkingFileAction, attached_branch,
-    branch_cleanup_candidates,
+    branch_cleanup_candidates, branch_label,
     combined::{CombinedExpansions, CombinedRepository},
     file_path_label,
     images::{ImageKey, ImagePatch, ImageRequest, ImageRevision, RepositoryImages, TextComparison},
@@ -63,6 +63,8 @@ pub(super) struct RepositorySession {
     index_apply: Option<Arc<IndexEditPlan>>,
     /// Stage All / Unstage All: the Changes rows still to prepare and apply.
     index_all: Option<Vec<IndexEditRequest>>,
+    /// The branches of the comparison that is being resolved.
+    branch_title: Option<String>,
     commit: commit::CommitController,
     worktree_request: Option<WorktreeRequest>,
     pull_request_intent: Option<CheckoutPullRequestRequest>,
@@ -379,7 +381,6 @@ impl RepositorySession {
                 self.worktree_request,
                 Some(WorktreeRequest::List(_) | WorktreeRequest::InspectPullRequest(_))
             )
-            || matches!(self.discard_state(), Some(RepositoryDiscard::Preparing(_)))
             || self.preparing()
     }
 
@@ -469,7 +470,14 @@ impl RepositorySession {
                 return;
             }
             RepositoryAction::DismissChangeError => {
-                self.set_change_error(None);
+                if let RepositoryScreen::Open(snapshot) = &mut self.screen
+                    && snapshot.action_error().is_some()
+                {
+                    let snapshot = Arc::make_mut(snapshot);
+                    snapshot.change_error = None;
+                    snapshot.branch_error = None;
+                    snapshot.stash_error = None;
+                }
                 return;
             }
             _ => {}
@@ -993,6 +1001,8 @@ impl RepositorySession {
                     base: base.clone(),
                     target: branch.commit.clone(),
                 };
+                let base = current.current.as_ref().map_or("HEAD".into(), branch_label);
+                self.branch_title = Some(format!("{base} → {}", branch_label(&name)));
                 self.request_source(SourceRequest::CompareBranch(request));
             }
             RepositoryAction::SetIgnoreWhitespace(ignore)
@@ -1334,9 +1344,11 @@ impl RepositorySession {
     }
 
     fn compare(&mut self, comparison: Comparison) {
-        if let RepositoryScreen::Open(snapshot) = &mut self.screen
-            && (snapshot.combined.is_some() || snapshot.comparison != comparison)
-        {
+        if let RepositoryScreen::Open(snapshot) = &mut self.screen {
+            if snapshot.combined.is_none() && snapshot.comparison == comparison {
+                Arc::make_mut(snapshot).sources = None;
+                return;
+            }
             if snapshot.combined.is_some() {
                 self.pending = false;
                 self.review.clear();
@@ -1353,7 +1365,6 @@ impl RepositorySession {
                 worktree_cursor: snapshot.worktree_cursor.clone(),
                 ignore_whitespace: snapshot.ignore_whitespace,
                 refresh_error: snapshot.refresh_error.clone(),
-                sources: snapshot.sources.clone(),
                 ..RepositorySnapshot::default()
             });
         }
@@ -1567,26 +1578,6 @@ impl RepositorySession {
         };
         self.set_discard_state(None);
         self.set_change_error(Some(refusal));
-    }
-
-    async fn prepare_discard(
-        &mut self,
-        client: &mut LocalReconnectSession,
-        request: DiscardRequest,
-    ) {
-        if !self.current_connection(client) {
-            self.reconcile(Some(client));
-            return;
-        }
-        let result = client.repository_prepare_discard(&request).await;
-        if !self.current_connection(client) {
-            self.reconcile(Some(client));
-        } else if matches!(&result, Err(error) if access_withdrawn(error)) {
-            self.retire();
-            client.refresh_trust();
-        } else {
-            self.accept_discard_plan(&request, result);
-        }
     }
 
     fn set_index_state(&mut self, state: Option<RepositoryIndexEdit>) {
@@ -1821,10 +1812,6 @@ impl RepositorySession {
     }
 
     pub async fn step(&mut self, client: &mut LocalReconnectSession) {
-        if let Some(RepositoryDiscard::Preparing(request)) = self.discard_state().cloned() {
-            self.prepare_discard(client, request).await;
-            return;
-        }
         if let Some(request) = self.apply_command.clone() {
             let result = client.repository_apply_command(&request).await;
             if !self.current_connection(client) {
@@ -1927,6 +1914,9 @@ impl RepositorySession {
             }
             if let Some(comparison) = comparison {
                 self.compare(comparison);
+                if let RepositoryScreen::Open(snapshot) = &mut self.screen {
+                    Arc::make_mut(snapshot).comparison_title = self.branch_title.take();
+                }
             }
             return;
         }
@@ -2285,6 +2275,7 @@ impl RepositorySession {
         if snapshot.files != files {
             snapshot.files = files.to_vec();
         }
+        snapshot.counts.clone_from(self.review.counts());
         snapshot.selected = selected;
         if snapshot.selected.is_none() {
             snapshot.index_edit = None;

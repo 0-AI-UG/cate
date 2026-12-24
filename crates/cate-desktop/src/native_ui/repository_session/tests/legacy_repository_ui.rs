@@ -134,10 +134,8 @@ fn inspecting_history_preserves_the_visible_commit_draft() {
         panic!("expected to inspect the commit in Repository");
     };
     assert_eq!(snapshot.comparison, Comparison::Commit { id });
-    assert!(
-        matches!(&snapshot.sources, Some(RepositorySources::History(current))
-        if Arc::ptr_eq(current, &history))
-    );
+    // The commit takes the place of the list.
+    assert!(snapshot.sources.is_none());
     assert_eq!(
         snapshot.commit.as_ref().map(|form| form.draft.as_str()),
         Some(draft)

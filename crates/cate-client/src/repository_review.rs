@@ -1,11 +1,11 @@
 use cate_protocol::{
     file_rpc::FilePath,
     repository_rpc::{
-        ChangedFile, ChangedFileList, Comparison, DiffRequest, DiffSide, FileDiff, MAX_DIFF_HUNKS,
-        MAX_DIFF_SIDE_BYTES, MAX_STATUS_CHANGES, RepositoryRevision,
+        ChangedFile, ChangedFileList, Comparison, DiffLineCounts, DiffRequest, DiffSide, FileDiff,
+        MAX_DIFF_HUNKS, MAX_DIFF_SIDE_BYTES, MAX_STATUS_CHANGES, RepositoryRevision,
     },
 };
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const MAX_REVIEW_DIFFS: usize = 16;
 
@@ -55,6 +55,7 @@ pub struct RepositoryReview {
     inventory: Inventory,
     files: Vec<ChangedFile>,
     truncated: bool,
+    counts: BTreeMap<FilePath, DiffLineCounts>,
     diffs: VecDeque<ReviewFile>,
 }
 
@@ -78,6 +79,7 @@ impl RepositoryReview {
         self.inventory = Inventory::Queued;
         self.files.clear();
         self.truncated = false;
+        self.counts.clear();
         self.diffs.clear();
         true
     }
@@ -132,6 +134,11 @@ impl RepositoryReview {
     /// The comparison has more files than `files` holds.
     pub fn truncated(&self) -> bool {
         self.truncated
+    }
+
+    /// The changed lines of the files that were counted.
+    pub fn counts(&self) -> &BTreeMap<FilePath, DiffLineCounts> {
+        &self.counts
     }
 
     pub fn inventory_ready(&self) -> bool {
@@ -272,12 +279,17 @@ impl RepositoryReview {
         id: ReviewRequestId,
         list: impl Into<ChangedFileList>,
     ) -> bool {
-        let ChangedFileList { files, truncated } = list.into();
+        let ChangedFileList {
+            files,
+            truncated,
+            counts,
+        } = list.into();
         if !matches!(self.inventory, Inventory::Pending(pending) if pending == id) {
             return false;
         }
         let mut paths = BTreeSet::new();
         if files.len() > MAX_STATUS_CHANGES
+            || !(counts.is_empty() || counts.len() == files.len())
             || files.iter().any(|file| {
                 !file.path.within_limit()
                     || file
@@ -291,6 +303,11 @@ impl RepositoryReview {
             return false;
         }
         self.diffs.retain(|entry| paths.contains(&entry.path));
+        self.counts = files
+            .iter()
+            .zip(counts)
+            .filter_map(|(file, counts)| Some((file.path.clone(), counts?)))
+            .collect();
         self.files = files;
         self.truncated = truncated;
         self.inventory = Inventory::Ready;

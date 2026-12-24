@@ -6,9 +6,9 @@ use cate_protocol::{
     RpcError, RpcErrorCode,
     file_rpc::FilePath,
     repository_rpc::{
-        ChangeArea, ChangeKind, CombinedDiffRequest, CombinedFileDiff, CombinedRepositoryStatus,
-        CombinedStatusRow, DiffLineCounts, DiffSide, FileStatus, MAX_DIFF_SIDE_BYTES, StatusCursor,
-        WorktreeRepositorySelection, comparison_line_chars,
+        ChangeArea, ChangeKind, ChangedFile, CombinedDiffRequest, CombinedFileDiff,
+        CombinedRepositoryStatus, CombinedStatusRow, DiffLineCounts, DiffSide, FileStatus,
+        MAX_DIFF_SIDE_BYTES, StatusCursor, WorktreeRepositorySelection, comparison_line_chars,
     },
 };
 use sha2::{Digest, Sha256};
@@ -18,10 +18,13 @@ use std::{
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
 };
 
 /// Both sides of a larger file are not read for its line counts.
 const MAX_COUNT_SIDE_BYTES: usize = 2 * 1024 * 1024;
+/// How long a comparison of two commits may count.
+const TREE_COUNT_TIME: Duration = Duration::from_secs(3);
 /// A page of the list ends with the row that passes one of these.
 const PAGE_ROWS: usize = if cfg!(test) { 8 } else { 2048 };
 const PAGE_COUNT_BYTES: usize = 16 * 1024 * 1024;
@@ -371,6 +374,42 @@ fn net_counts(head: &DiffSide, working: &DiffSide) -> Option<DiffLineCounts> {
         additions: diff.count_additions(),
         deletions: diff.count_removals(),
     })
+}
+
+/// The changed lines of files between two trees. A person waits for the list,
+/// so a huge one ends without counts.
+pub(super) fn tree_counts(
+    repo: &gix::Repository,
+    trees: [gix::ObjectId; 2],
+    files: &[ChangedFile],
+    ignore_whitespace: bool,
+    cancelled: &AtomicBool,
+) -> Result<Vec<Option<DiffLineCounts>>, RpcError> {
+    let deadline = Instant::now() + TREE_COUNT_TIME;
+    let trees = trees.map(|id| repo.find_tree(id).map_err(|_| unverifiable()));
+    let [old, new] = trees;
+    let (old, new) = (old?, new?);
+    let side = |tree: &gix::Tree<'_>, path: &FilePath| {
+        let path = crate::workspace::native_path(path.clone()).ok()?;
+        comparison::capture_in_tree(repo, tree, &path, MAX_COUNT_SIDE_BYTES)
+            .ok()
+            .map(comparison::CapturedSide::into_text_side)
+    };
+    files
+        .iter()
+        .map(|file| {
+            check_cancellation(cancelled)?;
+            if Instant::now() >= deadline {
+                return Ok(None);
+            }
+            let previous = file.previous_path.as_ref().unwrap_or(&file.path);
+            let sides = side(&old, previous).zip(side(&new, &file.path));
+            Ok(sides.and_then(|(old, new)| match ignore_whitespace {
+                true => whitespace_counts(&old, &new),
+                false => net_counts(&old, &new),
+            }))
+        })
+        .collect()
 }
 
 /// Names the list a page belongs to.

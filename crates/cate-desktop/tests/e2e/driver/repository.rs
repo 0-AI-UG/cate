@@ -267,3 +267,50 @@ fn discard_asks_and_restores_only_that_file() {
     app.wait_gone("AXButton", "Dismiss");
     assert_eq!(read("keep.txt"), "newer\n");
 }
+
+#[test]
+fn a_commit_tells_its_counts_and_opens_the_working_file() {
+    let mut app = App::start("repository-commit-view", &[], None);
+    let project = app.project();
+    commit(&project, &[("a.txt", "1\n2\n"), ("b.txt", "b\n")]);
+    fs::write(project.join("a.txt"), "1\nthree\nfour\n").unwrap();
+    fs::remove_file(project.join("b.txt")).unwrap();
+    git(&project, &["add", "--all"]);
+    git(&project, &["commit", "--quiet", "-m", "Second"]);
+    let hash = git(&project, &["rev-parse", "HEAD"]);
+    git(&project, &["checkout", "--quiet", "-b", "topic"]);
+    commit(&project, &[("c.txt", "c\n")]);
+    git(&project, &["checkout", "--quiet", "main"]);
+    fs::write(project.join("new.txt"), "new\n").unwrap();
+
+    app.open_changes("new.txt");
+    app.wait_element("Heading", "Changes");
+    app.wait_element("AXStaticText", "1 file, +1 −0");
+    app.click("AXButton", "History");
+    app.click("AXButton", "Second");
+    app.wait_element("Heading", &format!("Commit {}", &hash[..8]));
+    app.wait_element("AXStaticText", "2 files, +2 −2");
+    let row = app.wait_element("AXButton", "a.txt");
+    assert!(row.help.contains("+2 −1"), "{}", row.help);
+    assert!(app.find("AXButton", "Open b.txt").is_none());
+    app.click("AXButton", "Working changes");
+    app.wait_element("Heading", "Changes");
+    app.wait_element("AXButton", "new.txt");
+    assert!(app.find("AXButton", "Working changes").is_none());
+
+    app.click("AXButton", "Branches");
+    app.click("AXButton", "topic");
+    app.wait_element("Heading", "main → topic");
+    app.wait_element("AXButton", "Open c.txt");
+    app.wait_element("AXStaticText", "1 file, +1 −0");
+    app.click("AXButton", "Working changes");
+
+    app.click("AXButton", "History");
+    app.click("AXButton", "Second");
+    app.click("AXButton", "Open a.txt");
+    app.wait_gone("AXWindow", "Repository");
+    app.wait_for("the working file in the Editor", |app| {
+        app.find("AXTextArea", "File contents")
+            .filter(|editor| editor.value == "1\nthree\nfour\n")
+    });
+}

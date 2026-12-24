@@ -379,6 +379,15 @@ pub(super) fn capture_tree_side(
     max_bytes: usize,
 ) -> Result<CapturedSide, RpcError> {
     let tree = commit.tree().map_err(|_| unverifiable())?;
+    capture_in_tree(repo, &tree, path, max_bytes)
+}
+
+pub(super) fn capture_in_tree(
+    repo: &gix::Repository,
+    tree: &gix::Tree<'_>,
+    path: &Path,
+    max_bytes: usize,
+) -> Result<CapturedSide, RpcError> {
     let Some(entry) = tree
         .lookup_entry_by_path(path)
         .map_err(|_| unverifiable())?

@@ -1,6 +1,6 @@
 use super::{
     MAX_GIT_METADATA_BYTES, MAX_GIT_METADATA_DEPTH, MAX_GIT_METADATA_ENTRIES, RepositoryRead,
-    comparison, error, native, unverifiable,
+    combined, comparison, error, native, unverifiable,
     user_git::{HostedGit, WorkingChange, WorkingRow},
     valid_repository_path,
 };
@@ -177,8 +177,7 @@ pub(super) fn opened_changed_files(
         Comparison::Staged => ChangeArea::Staged,
         Comparison::Working => ChangeArea::Working,
         Comparison::Commit { .. } | Comparison::Commits { .. } => {
-            return compare_commits(read, comparison, inventory, cancelled)
-                .map(|(files, truncated)| as_changed_files(files, truncated));
+            return commit_files(read, comparison, inventory, cancelled);
         }
     };
     let snapshot = read_opened_areas(read, cancelled, Some(area), inventory, Some(directory))?;
@@ -223,8 +222,7 @@ pub(super) fn worktree_commit_changes(
         Some(old) => Comparison::Commits { old, new: id },
         None => Comparison::Commit { id },
     };
-    compare_commits(read, comparison, inventory, cancelled)
-        .map(|(files, truncated)| as_changed_files(files, truncated))
+    commit_files(read, comparison, inventory, cancelled)
 }
 
 fn comparison_files(
@@ -247,7 +245,7 @@ fn comparison_files(
         Comparison::Commit { .. } | Comparison::Commits { .. } => {
             let read = RepositoryRead::open(root)?
                 .ok_or_else(|| error(RpcErrorCode::Gone, "Git repository is unavailable"))?;
-            compare_commits(&read, comparison, inventory, cancelled)?
+            return commit_files(&read, comparison, inventory, cancelled);
         }
     };
     Ok(as_changed_files(files, truncated))
@@ -265,8 +263,27 @@ fn as_changed_files(mut files: Vec<FileStatus>, truncated: bool) -> ChangedFileL
             })
             .collect(),
         truncated,
+        counts: Vec::new(),
     }
 }
+
+/// The files two commits differ in, with their counts.
+fn commit_files(
+    read: &RepositoryRead<'_>,
+    comparison: Comparison,
+    inventory: Inventory,
+    cancelled: &AtomicBool,
+) -> Result<ChangedFileList, RpcError> {
+    let (trees, files, truncated) = compare_commits(read, comparison, inventory, cancelled)?;
+    let mut list = as_changed_files(files, truncated);
+    let ignore_whitespace = inventory == Inventory::IgnoreWhitespace;
+    list.counts =
+        combined::tree_counts(&read.repo, trees, &list.files, ignore_whitespace, cancelled)?;
+    Ok(list)
+}
+
+/// The line counts of one file in a reply.
+const COUNT_BYTES: usize = 64;
 
 /// Cuts a list to what one reply holds, and tells whether it did.
 fn fit_reply(files: &mut Vec<FileStatus>) -> bool {
@@ -274,7 +291,8 @@ fn fit_reply(files: &mut Vec<FileStatus>) -> bool {
     let fits = files
         .iter()
         .take_while(|file| {
-            bytes += serde_json::to_vec(file).map_or(MAX_REPLY_LIST_BYTES, |row| row.len() + 1);
+            bytes += serde_json::to_vec(file)
+                .map_or(MAX_REPLY_LIST_BYTES, |row| row.len() + COUNT_BYTES);
             bytes <= MAX_REPLY_LIST_BYTES
         })
         .count();
@@ -288,7 +306,7 @@ fn compare_commits(
     comparison: Comparison,
     inventory: Inventory,
     cancelled: &AtomicBool,
-) -> Result<(Vec<FileStatus>, bool), RpcError> {
+) -> Result<([gix::ObjectId; 2], Vec<FileStatus>, bool), RpcError> {
     if cancelled.load(Ordering::Relaxed) {
         return Err(cancelled_error());
     }
@@ -326,7 +344,7 @@ fn compare_commits(
     let truncated = snapshot.truncated;
     let files = snapshot.finish()?;
     read.verify()?;
-    Ok((files, truncated))
+    Ok(([old, new], files, truncated))
 }
 
 fn read_areas(

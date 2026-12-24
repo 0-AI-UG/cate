@@ -150,7 +150,7 @@ fn changed_files_list_immutable_comparisons_and_select_lazy_renamed_diffs() {
     let initial_diff = comparison::read(
         &root,
         DiffRequest {
-            comparison: root_commit,
+            comparison: root_commit.clone(),
             path: FilePath::Utf8("edited".into()),
             previous_path: None,
         },
@@ -173,6 +173,19 @@ fn changed_files_list_immutable_comparisons_and_select_lazy_renamed_diffs() {
             row("type", None, ChangeKind::TypeChanged),
         ]
     );
+
+    let counts = |comparison| {
+        status::changed_files_with(&root, None, comparison, &cancelled)
+            .unwrap()
+            .counts
+            .into_iter()
+            .map(|counts| counts.map(|counts| (counts.additions, counts.deletions)))
+            .collect::<Vec<_>>()
+    };
+    // A link has no text.
+    let expected = [Some((1, 0)), Some((0, 0)), Some((1, 1)), Some((0, 1)), None];
+    assert_eq!(counts(pair.clone()), expected);
+    assert_eq!(counts(root_commit.clone()), [Some((1, 0)); 4]);
 
     let renamed = &files[1];
     let diff = comparison::read(

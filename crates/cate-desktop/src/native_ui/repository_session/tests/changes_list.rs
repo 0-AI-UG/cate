@@ -285,3 +285,17 @@ fn discard_is_offered_for_every_kind_git_restores_and_for_untracked_files() {
         assert_eq!(discard.is_some(), offered, "{kind:?}");
     }
 }
+
+#[test]
+fn what_failed_is_told_in_one_place_and_dismissed_there() {
+    let mut session = changes(&["one"]);
+    let RepositoryScreen::Open(snapshot) = &mut session.screen else {
+        panic!("repository view");
+    };
+    let snapshot = Arc::make_mut(snapshot);
+    snapshot.branch_error = Some("no route".into());
+    snapshot.stash_error = Some("nothing to stash".into());
+    assert_eq!(snapshot.action_error().unwrap(), "no route");
+    session.act(RepositoryAction::DismissChangeError);
+    assert!(shown(&session).action_error().is_none());
+}

@@ -10,10 +10,10 @@ use cate_protocol::{
     repository_rpc::{
         Branch, BranchCleanupReceipt, BranchInventory, BranchPosition, ChangeKind, ChangedFile,
         CheckoutPullRequestRequest, CleanupBranchesRequest, CombinedFileDiff, CommitPreparation,
-        Comparison, DeleteBranchRequest, DiffSide, DiscardPlan, DiscardRequest, FileDiff,
-        HistoryPage, IndexEdit, IndexEditPlan, IndexEditRequest, InspectPullRequestRequest,
-        LinkedWorktree, MAX_COMMIT_MESSAGE_BYTES, StashOperation, WorktreeRepositorySelection,
-        WorktreeWatchCursor, valid_branch_name, valid_commit_message,
+        Comparison, DeleteBranchRequest, DiffLineCounts, DiffSide, DiscardPlan, DiscardRequest,
+        FileDiff, HistoryPage, IndexEdit, IndexEditPlan, IndexEditRequest,
+        InspectPullRequestRequest, LinkedWorktree, MAX_COMMIT_MESSAGE_BYTES, StashOperation,
+        WorktreeRepositorySelection, WorktreeWatchCursor, valid_branch_name, valid_commit_message,
     },
 };
 use gpui_kit::{
@@ -80,6 +80,10 @@ pub(super) struct RepositorySnapshot {
     pub discard: Option<RepositoryDiscard>,
     /// Why the last Stage, Unstage or Discard did not happen.
     pub change_error: Option<String>,
+    /// The changed lines per file of a comparison of commits.
+    pub counts: BTreeMap<FilePath, DiffLineCounts>,
+    /// The branches that are compared, by name.
+    pub comparison_title: Option<String>,
     pub commit: Option<RepositoryCommit>,
     pub branch_mutating: bool,
     pub branch_deletion: Option<Arc<RepositoryBranchDeletion>>,
@@ -226,6 +230,8 @@ impl Default for RepositorySnapshot {
             index_all: None,
             discard: None,
             change_error: None,
+            counts: BTreeMap::new(),
+            comparison_title: None,
             commit: None,
             branch_mutating: false,
             branch_deletion: None,
@@ -288,6 +294,36 @@ impl RepositorySnapshot {
             })
     }
 
+    /// Why the last thing the person asked for did not happen.
+    pub(super) fn action_error(&self) -> Option<&String> {
+        self.change_error
+            .as_ref()
+            .or(self.branch_error.as_ref())
+            .or(self.stash_error.as_ref())
+    }
+
+    /// What is compared, as Electron names it.
+    fn title(&self) -> String {
+        match &self.comparison {
+            _ if self.combined.is_some() => "Changes".into(),
+            Comparison::Working => "Working changes".into(),
+            Comparison::Staged => "Staged changes".into(),
+            Comparison::Commit { id } => format!("Commit {}", &id[..id.len().min(8)]),
+            Comparison::Commits { .. } => self
+                .comparison_title
+                .clone()
+                .or_else(|| Some(self.opened_pull_request.as_ref()?.title.clone()))
+                .unwrap_or_else(|| "Changes".into()),
+        }
+    }
+
+    fn line_counts(&self, path: &FilePath) -> Option<&DiffLineCounts> {
+        match &self.combined {
+            Some(combined) => combined.inventory_net.get(path),
+            None => self.counts.get(path),
+        }
+    }
+
     /// Whether `operation` can run from the Changes now. Pull and Push need a
     /// branch with a commit.
     pub(super) fn remote_available(&self, operation: RemoteOperation) -> bool {
@@ -326,9 +362,6 @@ impl RepositorySnapshot {
         let combined = if let Some(combined) = &self.combined {
             Some(combined.rows.get(key)?)
         } else {
-            if self.comparison != Comparison::Working {
-                return None;
-            }
             None
         };
         let (path, kind) = combined
@@ -644,7 +677,7 @@ impl RepositoryPane {
             file_list: ListState::new(1, ListAlignment::Top, px(0.0)),
             listed: Vec::new(),
             listed_width: None,
-            diff_mode: DiffMode::Split,
+            diff_mode: DiffMode::Unified,
             word_diff: true,
             wrap_diff: false,
             diff_context: DiffContext::default(),
@@ -1017,9 +1050,6 @@ impl RepositoryPane {
                 })
                 .when_some(self.snapshot.branch_notice.clone(), |form, notice| {
                     form.child(div().text_sm().child(notice))
-                })
-                .when_some(self.snapshot.branch_error.clone(), |form, error| {
-                    form.child(div().text_sm().child(error))
                 }),
         )
     }
@@ -1320,16 +1350,6 @@ impl RepositoryPane {
                             .text_sm()
                             .child(message),
                     )
-                })
-                .when_some(self.snapshot.stash_error.clone(), |composer, message| {
-                    composer.child(
-                        div()
-                            .id("repository-stash-status")
-                            .role(Role::Label)
-                            .aria_label(message.clone())
-                            .text_sm()
-                            .child(message),
-                    )
                 }),
         )
     }
@@ -1585,7 +1605,7 @@ impl RepositoryPane {
         let row = combined
             .and_then(|combined| combined.rows.get(&file.path))
             .cloned();
-        let net = combined.and_then(|combined| combined.inventory_net.get(&file.path));
+        let net = self.snapshot.line_counts(&file.path);
         let label = row
             .as_ref()
             .map_or_else(|| file_path_label(&file.path), |row| row.label());
@@ -1862,11 +1882,7 @@ impl RepositoryPane {
                 },
             )
         });
-        let status = self
-            .snapshot
-            .branch_error
-            .clone()
-            .or_else(|| self.snapshot.branch_notice.clone());
+        let status = self.snapshot.branch_notice.clone();
         Some(
             div()
                 .flex_none()
@@ -2486,6 +2502,75 @@ impl RepositoryPane {
             .soft_wrap(self.wrap_diff)
     }
 
+    /// Back to the Changes, what is compared, and how much of it changed.
+    fn comparison_title(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+        let theme = cx.theme();
+        let title = self.snapshot.title();
+        let files = self.snapshot.files.len();
+        let back = self.snapshot.combined.is_none().then(|| {
+            bind_button_action(
+                Button::new("repository-back")
+                    .ghost()
+                    .small()
+                    .icon(design::icon(Glyph::ArrowLeft))
+                    .label("Working changes"),
+                cx,
+                |view, _, cx| {
+                    (view.on_action)(RepositoryAction::CompareCombined);
+                    cx.stop_propagation();
+                },
+            )
+            .into_any_element()
+        });
+        let heading = div()
+            .id("repository-comparison-title")
+            .role(Role::Heading)
+            .aria_label(title.clone())
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_sm()
+            .font_semibold()
+            .child(title)
+            .into_any_element();
+        let totals = self.snapshot.inventory_ready.then(|| {
+            let counts = self
+                .snapshot
+                .files
+                .iter()
+                .filter_map(|file| self.snapshot.line_counts(&file.path));
+            let (additions, deletions) = counts.fold((0, 0), |(additions, deletions), file| {
+                (additions + file.additions, deletions + file.deletions)
+            });
+            let noun = if files == 1 { "file" } else { "files" };
+            div()
+                .id("repository-comparison-totals")
+                .role(Role::Label)
+                .aria_label(format!("{files} {noun}, +{additions} −{deletions}"))
+                .flex()
+                .flex_none()
+                .gap_2()
+                .text_xs()
+                .child(
+                    div()
+                        .text_color(theme.muted_foreground)
+                        .child(files.to_string()),
+                )
+                .child(
+                    div()
+                        .text_color(theme.success)
+                        .child(format!("+{additions}")),
+                )
+                .child(
+                    div()
+                        .text_color(theme.danger)
+                        .child(format!("−{deletions}")),
+                )
+                .into_any_element()
+        });
+        back.into_iter().chain([heading]).chain(totals).collect()
+    }
+
     /// Legacy comparison header: Collapse all, then the Display menu's
     /// checked toggles.
     fn render_diff_controls(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -2503,10 +2588,10 @@ impl RepositoryPane {
             .flex()
             .flex_none()
             .items_center()
-            .justify_end()
-            .gap_1()
-            .px_2()
+            .gap_2()
+            .px_4()
             .py_1()
+            .children(self.comparison_title(cx))
             .child(bind_button_action(
                 design::icon_button(
                     "repository-collapse-all",
@@ -2531,7 +2616,7 @@ impl RepositoryPane {
                 move |_, _| {
                     let (split, word, wrap, whitespace, full) = display;
                     let toggles: [(&str, bool, DisplayToggle); 5] = [
-                        ("Split diff", split, |view| {
+                        ("Side-by-side diff", split, |view| {
                             view.diff_mode = if view.diff_mode == DiffMode::Split {
                                 DiffMode::Unified
                             } else {
@@ -2735,28 +2820,6 @@ impl Render for RepositoryPane {
             .flex_col()
             .child(header)
             .child(toolbar)
-            .when_some(
-                self.snapshot
-                    .opened_pull_request
-                    .as_ref()
-                    .filter(|_| self.snapshot.sources.is_none()),
-                |pane, opened| {
-                    pane.child(
-                        div()
-                            .id("repository-pull-request-title")
-                            .role(Role::Heading)
-                            .aria_label(opened.title.clone())
-                            .flex_none()
-                            .truncate()
-                            .px_4()
-                            .py_2()
-                            .border_b_1()
-                            .border_color(border)
-                            .text_sm()
-                            .child(opened.title.clone()),
-                    )
-                },
-            )
             .when_some(self.commit_form(cx), |pane, form| pane.child(form))
             .when_some(self.branch_form(cx), |pane, form| pane.child(form))
             .when_some(self.branch_deletion_confirmation(cx), |pane, prompt| {
@@ -2766,7 +2829,7 @@ impl Render for RepositoryPane {
                 pane.child(prompt)
             })
             .when_some(self.sources(cx), |pane, sources| pane.child(sources))
-            .when_some(self.snapshot.change_error.clone(), |pane, error| {
+            .when_some(self.snapshot.action_error().cloned(), |pane, error| {
                 pane.child(
                     div()
                         .flex()
@@ -2856,6 +2919,15 @@ fn change_badge(row: Option<&CombinedRow>, kind: ChangeKind) -> Option<&'static 
         ChangeKind::Added | ChangeKind::Untracked => Some("New"),
         other => Some(change_label(other)),
     }
+}
+
+/// A branch without the folder Git keeps it in.
+pub(super) fn branch_label(name: &FilePath) -> String {
+    let label = file_path_label(name);
+    let short = label
+        .strip_prefix("refs/heads/")
+        .or_else(|| label.strip_prefix("refs/remotes/"));
+    short.map_or_else(|| label.clone(), str::to_owned)
 }
 
 pub(super) fn change_label(kind: ChangeKind) -> &'static str {

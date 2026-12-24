@@ -755,12 +755,16 @@ pub struct ChangedFileList {
     pub files: Vec<ChangedFile>,
     /// There are more changes than `files` holds.
     pub truncated: bool,
+    /// The changed lines of each file between two commits, none for a file
+    /// without text. Empty for a comparison that counts elsewhere.
+    pub counts: Vec<Option<DiffLineCounts>>,
 }
 
 impl From<Vec<ChangedFile>> for ChangedFileList {
     fn from(files: Vec<ChangedFile>) -> Self {
         Self {
             files,
+            counts: Vec::new(),
             truncated: false,
         }
     }

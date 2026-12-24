@@ -1,5 +1,5 @@
 use super::{RepositoryScreen, RepositorySession, access_withdrawn};
-use crate::native_ui::repository::{RepositoryCommit, RepositorySnapshot, RepositorySources};
+use crate::native_ui::repository::{RepositoryCommit, RepositorySnapshot};
 use cate_desktop::{DocumentTransportError, LocalReconnectSession};
 use cate_protocol::{
     file_rpc::FilePath,
@@ -41,15 +41,10 @@ fn draft_key(checkout: &Checkout) -> Option<(FilePath, String)> {
 }
 
 fn shows_commit(snapshot: &RepositorySnapshot) -> bool {
+    // As in Electron it stays while a comparison is open.
     !snapshot.ignore_whitespace
-        && match &snapshot.sources {
-            None => snapshot.combined.is_some() || snapshot.comparison == Comparison::Staged,
-            // Like legacy, the composer stays while History inspects a commit.
-            Some(RepositorySources::History(_)) => {
-                matches!(snapshot.comparison, Comparison::Commit { .. })
-            }
-            Some(_) => false,
-        }
+        && snapshot.sources.is_none()
+        && (snapshot.combined.is_some() || snapshot.comparison != Comparison::Working)
 }
 
 impl RepositorySession {

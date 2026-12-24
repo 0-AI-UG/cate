@@ -2056,6 +2056,7 @@ impl LocalDocumentSession {
                                     ChangedFileList {
                                         files,
                                         truncated: status.truncated,
+                                        counts: Vec::new(),
                                     }
                                 }
                             }
