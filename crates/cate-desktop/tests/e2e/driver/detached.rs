@@ -3,11 +3,11 @@
 
 use super::{App, DriverRequest, MouseButton, fs, questions::runs};
 
-const CLOSE: &str = "Close this window and its 1 panel?";
+pub(super) const CLOSE: &str = "Close this window and its 1 panel?";
 
 impl App {
     /// Waits for this question in the key window `asking`, not in `other`.
-    fn wait_question(&mut self, question: &str, asking: isize, other: isize) {
+    pub(super) fn wait_question(&mut self, question: &str, asking: isize, other: isize) {
         self.wait_for(&format!("the question {question:?}"), |app| {
             app.find("AXStaticText", question)
         });
@@ -16,7 +16,7 @@ impl App {
         assert!(others.iter().all(|element| element.label != question));
     }
 
-    fn wait_closed(&mut self, window: isize) {
+    pub(super) fn wait_closed(&mut self, window: isize) {
         self.wait_for("the detached window to close", |app| {
             let windows = app.driver.windows().unwrap();
             windows.iter().all(|open| open.id != window).then_some(())

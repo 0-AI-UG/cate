@@ -4,6 +4,9 @@
 mod browser_focus;
 mod canvas;
 mod detached;
+mod editor;
+mod editor_conflicts;
+mod editor_questions;
 mod file_colors;
 mod file_comment;
 mod file_copy;
@@ -11,6 +14,7 @@ mod file_find;
 mod file_search;
 mod file_switch;
 mod inputs;
+mod markdown;
 mod menus;
 mod outside;
 mod overlays;
