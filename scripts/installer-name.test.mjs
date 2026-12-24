@@ -5,5 +5,5 @@ import { expect, it } from 'vitest'
 
 it('names the Windows installer without spaces', () => {
   const config = readFileSync(new URL('../electron-builder.yml', import.meta.url), 'utf8')
-  expect(config).toMatch(/^nsis:\n(?: +.*\n)*? +artifactName: \S+$/m)
+  expect(config).toMatch(/^nsis:\r?\n(?: +.*\r?\n)*? +artifactName: \S+$/m)
 })
