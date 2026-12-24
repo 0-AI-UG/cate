@@ -44399,6 +44399,14 @@
       "scenarios": [
         {
           "source": {
+            "line": 52,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/relations.rs",
+          "test": "a_focused_panel_shows_the_port_nearest_to_the_pointer"
+        },
+        {
+          "source": {
             "line": 65,
             "column": 3
           },
@@ -44673,11 +44681,51 @@
       "scenarios": [
         {
           "source": {
+            "line": 92,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/relations.rs",
+          "test": "the_control_in_the_middle_of_a_line_bends_and_removes_the_connection"
+        },
+        {
+          "source": {
+            "line": 172,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/relations.rs",
+          "test": "relations_switched_off_hide_their_connections"
+        },
+        {
+          "source": {
+            "line": 221,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/relations.rs",
+          "test": "the_control_in_the_middle_of_a_line_bends_and_removes_the_connection"
+        },
+        {
+          "source": {
+            "line": 232,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/relations.rs",
+          "test": "a_line_lights_up_with_its_panels_under_the_pointer_and_for_its_selected_source"
+        },
+        {
+          "source": {
             "line": 293,
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/relations.rs",
           "test": "bending_uses_canvas_coordinates_and_preserves_endpoints"
+        },
+        {
+          "source": {
+            "line": 311,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/relations.rs",
+          "test": "the_control_in_the_middle_of_a_line_bends_and_removes_the_connection"
         }
       ],
       "targets": [
@@ -44815,7 +44863,7 @@
       "foundation_tests": [
         {
           "path": "crates/cate-desktop/src/layout/relations.rs",
-          "test": "projects_only_relations_between_distinct_visible_nodes"
+          "test": "projects_one_line_in_view_for_each_pair_of_nodes"
         },
         {
           "path": "crates/cate-desktop/src/layout/relations.rs",
@@ -56623,7 +56671,48 @@
       "status": "pending",
       "owner": "cate-desktop Canvas relation handles",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 81,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/layout/relations.rs",
+          "test": "a_pointer_shows_the_nearest_port_within_reach"
+        },
+        {
+          "source": {
+            "line": 106,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/relations.rs",
+          "test": "a_focused_panel_shows_the_port_nearest_to_the_pointer"
+        },
+        {
+          "source": {
+            "line": 137,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/relations.rs",
+          "test": "a_connection_dragged_from_the_port_joins_the_facing_sides"
+        },
+        {
+          "source": {
+            "line": 179,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/relations.rs",
+          "test": "a_click_on_the_port_connects_the_picked_panel_once"
+        },
+        {
+          "source": {
+            "line": 201,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/relations.rs",
+          "test": "a_connection_dropped_on_empty_canvas_opens_a_connected_surface"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -56687,11 +56776,7 @@
       "foundation_tests": [
         {
           "path": "crates/cate-desktop/src/layout/relations.rs",
-          "test": "a_dropped_connection_end_places_the_port_there_and_avoids_obstacles_and_edges"
-        },
-        {
-          "path": "crates/cate-desktop/src/native_ui/layout_session/related_panel_tests.rs",
-          "test": "the_picked_panel_and_its_relation_apply_as_one_batch"
+          "test": "a_dropped_connection_ends_where_its_new_node_begins"
         }
       ]
     },

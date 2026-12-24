@@ -27,22 +27,10 @@ fn verify_signed_relation_layer(mode: &str) {
 }
 
 #[test]
-#[ignore = "gap: canvas-relation-native-browser-menu-layer"]
-fn a_mounted_connection_menu_receives_hits_above_the_browser_and_leaves_its_control_in_place() {
-    verify_signed_relation_layer("CATE_NATIVE_RELATION_BROWSER_LAYER");
-}
-
-#[test]
 #[cfg_attr(
     not(feature = "signed-native-tests"),
     ignore = "requires a signed Relations bundle and an unlocked macOS console"
 )]
 fn mounted_relation_curves_share_one_neutral_stroke() {
     verify_signed_relation_layer("CATE_NATIVE_RELATION_FLOW_COLORS");
-}
-
-#[test]
-#[ignore = "gap: canvas-disabled-workspace-relation-chips"]
-fn mounting_a_workspace_with_relations_disabled_hides_its_connection_controls() {
-    verify_signed_relation_layer("CATE_NATIVE_HIDE_DECLARED_RELATIONS");
 }

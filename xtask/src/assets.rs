@@ -191,10 +191,6 @@ fn collect_test_declarations(
                                 "mounted_providers_keep_seven_compact_hook_control_groups"
                             )
                             | (
-                                "xtask/tests/phase2_desktop_relations.rs",
-                                "focused_canvas_node_exposes_a_grip_for_its_shown_panel"
-                            )
-                            | (
                                 "crates/cate-desktop/tests/phase2_shared_primitives.rs",
                                 "mounted_settings_names_the_dialog_and_owns_its_dismiss_button"
                                     | "mounted_dialogs_dismiss_from_outside_and_escape_in_creation_order"
@@ -700,10 +696,6 @@ mod tests {
             (
                 "xtask/tests/phase3_active_canvas_shortcut.rs",
                 "command_t_creates_a_terminal_only_on_the_active_secondary_canvas",
-            ),
-            (
-                "xtask/tests/phase2_desktop_relations.rs",
-                "focused_canvas_node_exposes_a_grip_for_its_shown_panel",
             ),
             (
                 "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",

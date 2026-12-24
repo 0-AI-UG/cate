@@ -274,7 +274,7 @@ fn help() {
   test-native --desktop-power <app> Verify native keep-awake controls and the system assertion\n\
   test-native --desktop-skill-sources <app> Verify workspace skill source settings\n\
   test-native --desktop-review <app> Verify agent Review source filtering and captured diffs\n\
-  test-native --desktop-relations <app> Verify canvas relation creation, editing, rejection and history\n\
+  test-native --desktop-relations <app> Verify the minimap shortcut, the canvas menu and the color of connections\n\
   test-native --desktop-dock <app> Verify the empty-window chooser, new tabs and Split Right\n\
   test-native --desktop-shell <app> Drive the menu bar, shell shortcuts and sidebar row menus in signed Cate\n\
   test-native --desktop-app-shell <app> Open File > New Window, replay Help > Show Tutorial and change Settings › Sidebar in signed Cate\n\
