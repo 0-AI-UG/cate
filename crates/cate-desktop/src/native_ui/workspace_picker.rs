@@ -27,7 +27,7 @@ use gpui_kit::{
     AnyElement, Bounds, Context, Entity, Focusable, FontWeight, IntoElement, KeyDownEvent, Length,
     MouseButton, MouseDownEvent, ParentElement, Pixels, PromptLevel, Role, SharedString, Styled,
     Subscription, Window, anchored,
-    base::Disableable,
+    base::{Button, Disableable},
     canvas,
     component::{
         ActiveTheme, Sizable,
@@ -409,10 +409,13 @@ impl WorkspacesView {
                     move |view, window, cx| view.confirm_remove(pick.clone(), window, cx),
                 ))
         });
-        let content = div()
-            .id(id)
-            .role(Role::Button)
-            .aria_label(label.clone())
+        // A button, so that a row that is off says so; the keyboard stays with
+        // the list.
+        let content = Button::new(id)
+            .focusable(false)
+            .disabled(!enabled)
+            .accessibility_label(label.clone())
+            .justify_start()
             .flex_1()
             .min_w_0()
             .min_h(ui_px(ROW_HEIGHT + 4.0))

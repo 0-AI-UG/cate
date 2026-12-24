@@ -512,6 +512,9 @@ impl WorkspacesView {
         else {
             return;
         };
+        if let Some((_, canvas)) = &self.canvas {
+            canvas.update(cx, |canvas, _| canvas.leave_keyboard());
+        }
         let input = cx.new(|cx| InputState::new(window, cx).default_value(seed.clone()));
         let events = cx.subscribe_in(&input, window, |view, input, event, _, cx| {
             if view

@@ -147,6 +147,9 @@ impl WorkspacesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some((_, canvas)) = &self.canvas {
+            canvas.update(cx, |canvas, _| canvas.leave_keyboard());
+        }
         let seed = self.snapshot.history.name(&workspace);
         let input = cx.new(|cx| InputState::new(window, cx).default_value(seed.clone()));
         let events = cx.subscribe_in(&input, window, |view, input, event, _, cx| {
