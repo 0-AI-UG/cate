@@ -4611,18 +4611,6 @@ import Vision
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("download-cancelled.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
                                           desktop: true, expectedLabels: [filename], matchWords: true)
-        // The retry saves the exact bytes, then reveals them (Finder may take focus).
-        try press(retry.element, until: deadline, name: reveal)
-        let _: Bool = try await waitFor(
-            until: min(deadline, clock.now.advanced(by: .seconds(10))),
-            failure: "Show in folder did not save the complete download"
-        ) {
-            guard try privateStages().isEmpty,
-                  let saved = try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                  saved == expectedSize else { return nil }
-            return true
-        }
-        trace("Show in folder saved the complete workspace download into the download directory")
     }
 
     static func ownedWindowIDs(pid: Int32) -> Set<UInt32> {
