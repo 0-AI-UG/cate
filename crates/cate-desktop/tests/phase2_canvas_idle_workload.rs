@@ -293,7 +293,7 @@ fn assert_profile(row: &Value, panels: &[&str], settle_ms: f64) {
 }
 
 #[tokio::test]
-#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
+#[ignore = "gap: signed-probe-takes-the-focus"]
 async fn settled_native_terminal_presentation_stays_quiet_until_physical_canvas_input() {
     let row = run("terminal").await;
     assert_eq!(row["verifiedTerminalProcess"], true);
@@ -302,7 +302,7 @@ async fn settled_native_terminal_presentation_stays_quiet_until_physical_canvas_
 }
 
 #[tokio::test]
-#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
+#[ignore = "gap: signed-probe-takes-the-focus"]
 async fn settled_native_editor_presentation_stays_quiet_until_physical_canvas_input() {
     let row = run("editor").await;
     assert_eq!(row["verifiedEditorContents"], true);
@@ -310,7 +310,7 @@ async fn settled_native_editor_presentation_stays_quiet_until_physical_canvas_in
 }
 
 #[tokio::test]
-#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
+#[ignore = "gap: signed-probe-takes-the-focus"]
 async fn settled_native_surface_presentation_stays_quiet_until_physical_canvas_input() {
     let row = run("surface").await;
     assert_eq!(row["verifiedSurfaceChoices"], true);
@@ -318,7 +318,7 @@ async fn settled_native_surface_presentation_stays_quiet_until_physical_canvas_i
 }
 
 #[tokio::test]
-#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
+#[ignore = "gap: signed-probe-takes-the-focus"]
 async fn settled_native_review_with_empty_history_stays_quiet_until_physical_canvas_input() {
     let row = run("review").await;
     assert_eq!(row["verifiedEmptyReview"], true);
@@ -326,7 +326,7 @@ async fn settled_native_review_with_empty_history_stays_quiet_until_physical_can
 }
 
 #[tokio::test]
-#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
+#[ignore = "gap: signed-probe-takes-the-focus"]
 async fn native_terminal_editor_and_surface_stay_quiet_on_one_canvas() {
     let row = run("mixed").await;
     assert_eq!(row["verifiedTerminalProcess"], true);

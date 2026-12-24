@@ -251,7 +251,7 @@ fn the_empty_welcome_picker_opens_one_join_form_in_the_same_window() {
 }
 
 #[test]
-#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
+#[ignore = "gap: signed-probe-takes-the-focus"]
 fn isolated_device_startup_reaches_an_interactive_native_shell_within_fifteen_seconds() {
     let fixture = TestRun::new().unwrap();
     let evidence = run_probe(&fixture, None);
@@ -264,7 +264,7 @@ fn isolated_device_startup_reaches_an_interactive_native_shell_within_fifteen_se
 }
 
 #[tokio::test]
-#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
+#[ignore = "gap: signed-probe-takes-the-focus"]
 async fn ten_native_canvas_terminals_render_run_and_close_after_cold_and_warm_startup() {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let workspace = fixture.root().join("Canvas Fixture");

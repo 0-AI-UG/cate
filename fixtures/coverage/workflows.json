@@ -473,7 +473,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_browser_advanced_recovery.rs",
-          "test": "try_again_renders_the_original_document_after_an_initial_frame_timeout"
+          "test": "try_again_renders_the_original_document_after_an_initial_frame_timeout",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -481,7 +482,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_browser_advanced_recovery.rs",
-          "test": "the_signed_browser_reloads_fresh_pixels_at_the_same_tab_and_url"
+          "test": "the_signed_browser_reloads_fresh_pixels_at_the_same_tab_and_url",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -828,7 +830,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_browser_background_automation.rs",
-          "test": "the_live_browser_form_accepts_physical_input_after_canvas_pan_drag_and_zoom"
+          "test": "the_live_browser_form_accepts_physical_input_after_canvas_pan_drag_and_zoom",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -836,7 +839,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_browser_background_automation.rs",
-          "test": "the_live_browser_form_accepts_physical_input_after_canvas_pan_drag_and_zoom"
+          "test": "the_live_browser_form_accepts_physical_input_after_canvas_pan_drag_and_zoom",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -1211,7 +1215,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_browser_performance.rs",
-          "test": "a_native_window_capture_records_pixels_after_the_500_field_document_is_ready"
+          "test": "a_native_window_capture_records_pixels_after_the_500_field_document_is_ready",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -1219,7 +1224,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_browser_performance.rs",
-          "test": "an_opaque_document_shows_the_rgb_swatch_in_its_native_window_png"
+          "test": "an_opaque_document_shows_the_rgb_swatch_in_its_native_window_png",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -1227,7 +1233,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_browser_performance.rs",
-          "test": "a_transparent_document_shows_the_rgb_swatch_in_its_native_window_png"
+          "test": "a_transparent_document_shows_the_rgb_swatch_in_its_native_window_png",
+          "gap": "signed-probe-takes-the-focus"
         }
       ],
       "targets": [],
@@ -1530,7 +1537,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_browser_load_profile.rs",
-          "test": "four_mounted_start_pages_defer_native_host_memory_until_first_manual_navigation"
+          "test": "four_mounted_start_pages_defer_native_host_memory_until_first_manual_navigation",
+          "gap": "signed-probe-takes-the-focus"
         }
       ],
       "targets": [],
@@ -1558,7 +1566,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_browser_load_profile.rs",
-          "test": "observe_a_manual_page_timer_while_its_native_window_is_hidden"
+          "test": "observe_a_manual_page_timer_while_its_native_window_is_hidden",
+          "gap": "signed-probe-takes-the-focus"
         }
       ],
       "targets": [],
@@ -1586,7 +1595,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_canvas_resume.rs",
-          "test": "activation_wheel_delays_pan_the_canvas_with_four_live_terminals"
+          "test": "activation_wheel_delays_pan_the_canvas_with_four_live_terminals",
+          "gap": "signed-probe-takes-the-focus"
         }
       ],
       "targets": [],
@@ -1614,7 +1624,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_canvas_resume/terminal_gesture_profile.rs",
-          "test": "six_live_terminals_keep_panning_through_four_seconds_of_physical_wheel_input"
+          "test": "six_live_terminals_keep_panning_through_four_seconds_of_physical_wheel_input",
+          "gap": "signed-probe-takes-the-focus"
         }
       ],
       "targets": [],
@@ -1696,7 +1707,7 @@
     {
       "id": "e2e/canvas-native-resume.spec.ts",
       "source_sha256": "16102014b0e85490ac67f69b0a8684ccd973c10d9f21c773331bd3561456483a",
-      "status": "covered",
+      "status": "pending",
       "owner": "cate-desktop native Canvas",
       "suite": "native desktop",
       "scenarios": [
@@ -1706,7 +1717,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_canvas_resume.rs",
-          "test": "four_live_terminals_pan_from_the_first_physical_wheel_after_os_application_return"
+          "test": "four_live_terminals_pan_from_the_first_physical_wheel_after_os_application_return",
+          "gap": "signed-probe-takes-the-focus"
         }
       ],
       "targets": [
@@ -1727,7 +1739,7 @@
     {
       "id": "e2e/canvas-runtime-isolation.spec.ts",
       "source_sha256": "983b869791385be2bd45a31c391c55f27359e4b3f51b30ad99d373049108ef3f",
-      "status": "covered",
+      "status": "pending",
       "owner": "cate-desktop native Canvas",
       "suite": "native desktop",
       "scenarios": [
@@ -1737,7 +1749,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_canvas_resume/runtime_isolation.rs",
-          "test": "the_native_canvas_keeps_panning_while_its_owned_runtime_cannot_answer_activity"
+          "test": "the_native_canvas_keeps_panning_while_its_owned_runtime_cannot_answer_activity",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -1745,7 +1758,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_canvas_resume/runtime_isolation.rs",
-          "test": "the_resumed_canvas_handles_the_queued_wheel_with_and_without_terminal_output"
+          "test": "the_resumed_canvas_handles_the_queued_wheel_with_and_without_terminal_output",
+          "gap": "signed-probe-takes-the-focus"
         }
       ],
       "targets": [
@@ -1914,7 +1928,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_cate_cli_browser.rs",
-          "test": "the_real_pty_browser_cli_drives_a_mounted_tab_and_submits_the_typed_form"
+          "test": "the_real_pty_browser_cli_drives_a_mounted_tab_and_submits_the_typed_form",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -2795,7 +2810,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_canvas_idle_workload.rs",
-          "test": "settled_native_terminal_presentation_stays_quiet_until_physical_canvas_input"
+          "test": "settled_native_terminal_presentation_stays_quiet_until_physical_canvas_input",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -2803,7 +2819,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_canvas_idle_workload.rs",
-          "test": "settled_native_editor_presentation_stays_quiet_until_physical_canvas_input"
+          "test": "settled_native_editor_presentation_stays_quiet_until_physical_canvas_input",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -2811,7 +2828,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_canvas_idle_workload.rs",
-          "test": "settled_native_surface_presentation_stays_quiet_until_physical_canvas_input"
+          "test": "settled_native_surface_presentation_stays_quiet_until_physical_canvas_input",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -2819,7 +2837,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_canvas_idle_workload.rs",
-          "test": "settled_native_review_with_empty_history_stays_quiet_until_physical_canvas_input"
+          "test": "settled_native_review_with_empty_history_stays_quiet_until_physical_canvas_input",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -2827,7 +2846,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_canvas_idle_workload.rs",
-          "test": "native_terminal_editor_and_surface_stay_quiet_on_one_canvas"
+          "test": "native_terminal_editor_and_surface_stay_quiet_on_one_canvas",
+          "gap": "signed-probe-takes-the-focus"
         }
       ],
       "targets": [
@@ -3349,7 +3369,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
-          "test": "ten_native_canvas_terminals_render_run_and_close_after_cold_and_warm_startup"
+          "test": "ten_native_canvas_terminals_render_run_and_close_after_cold_and_warm_startup",
+          "gap": "signed-probe-takes-the-focus"
         }
       ],
       "targets": [],
@@ -3567,7 +3588,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_canvas_idle_workload.rs",
-          "test": "settled_native_terminal_presentation_stays_quiet_until_physical_canvas_input"
+          "test": "settled_native_terminal_presentation_stays_quiet_until_physical_canvas_input",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -5965,7 +5987,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
-          "test": "isolated_device_startup_reaches_an_interactive_native_shell_within_fifteen_seconds"
+          "test": "isolated_device_startup_reaches_an_interactive_native_shell_within_fifteen_seconds",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -6049,7 +6072,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
-          "test": "ten_native_canvas_terminals_render_run_and_close_after_cold_and_warm_startup"
+          "test": "ten_native_canvas_terminals_render_run_and_close_after_cold_and_warm_startup",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -6057,7 +6081,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
-          "test": "ten_native_canvas_terminals_render_run_and_close_after_cold_and_warm_startup"
+          "test": "ten_native_canvas_terminals_render_run_and_close_after_cold_and_warm_startup",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -6065,7 +6090,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
-          "test": "ten_native_canvas_terminals_render_run_and_close_after_cold_and_warm_startup"
+          "test": "ten_native_canvas_terminals_render_run_and_close_after_cold_and_warm_startup",
+          "gap": "signed-probe-takes-the-focus"
         }
       ],
       "targets": [
@@ -6100,7 +6126,7 @@
     {
       "id": "e2e/startup-performance.spec.ts",
       "source_sha256": "67fc0236c9fc9395057483a6a13ed5c30fa1209a9778c0bb9442536c4e024556",
-      "status": "covered",
+      "status": "pending",
       "owner": "cate-desktop",
       "suite": "performance/soak",
       "scenarios": [
@@ -6110,7 +6136,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
-          "test": "isolated_device_startup_reaches_an_interactive_native_shell_within_fifteen_seconds"
+          "test": "isolated_device_startup_reaches_an_interactive_native_shell_within_fifteen_seconds",
+          "gap": "signed-probe-takes-the-focus"
         }
       ],
       "targets": [
@@ -6405,7 +6432,7 @@
     {
       "id": "e2e/terminal-startup-perf.spec.ts",
       "source_sha256": "11326de5a58450065b633e68d47335e6c09f5d9d0ce89956e3b66efd89cb1121",
-      "status": "covered",
+      "status": "pending",
       "owner": "cate-desktop and cate-engine",
       "suite": "performance/soak",
       "scenarios": [
@@ -6415,7 +6442,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
-          "test": "ten_native_canvas_terminals_render_run_and_close_after_cold_and_warm_startup"
+          "test": "ten_native_canvas_terminals_render_run_and_close_after_cold_and_warm_startup",
+          "gap": "signed-probe-takes-the-focus"
         }
       ],
       "targets": [
@@ -33798,7 +33826,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_browser_png_observation.rs",
-          "test": "the_decoded_native_browser_window_png_has_exact_opaque_composited_alpha_samples"
+          "test": "the_decoded_native_browser_window_png_has_exact_opaque_composited_alpha_samples",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -35165,7 +35194,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_browser_png_observation.rs",
-          "test": "the_decoded_native_browser_window_png_has_exact_opaque_composited_alpha_samples"
+          "test": "the_decoded_native_browser_window_png_has_exact_opaque_composited_alpha_samples",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -41525,7 +41555,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_paired_naming/join_form.rs",
-          "test": "signed_join_form_back_closes_join_and_leaves_the_workspace_picker_available"
+          "test": "signed_join_form_back_closes_join_and_leaves_the_workspace_picker_available",
+          "gap": "signed-probe-takes-the-focus"
         }
       ],
       "targets": [
@@ -44001,7 +44032,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_canvas_resume/idle_browser_isolation.rs",
-          "test": "first_physical_pan_presents_after_focused_idle_with_and_without_a_mounted_browser"
+          "test": "first_physical_pan_presents_after_focused_idle_with_and_without_a_mounted_browser",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -44073,7 +44105,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_browser_background_automation.rs",
-          "test": "the_live_browser_form_accepts_physical_input_after_canvas_pan_drag_and_zoom"
+          "test": "the_live_browser_form_accepts_physical_input_after_canvas_pan_drag_and_zoom",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -44081,7 +44114,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_browser_background_automation.rs",
-          "test": "the_live_browser_form_accepts_physical_input_after_canvas_pan_drag_and_zoom"
+          "test": "the_live_browser_form_accepts_physical_input_after_canvas_pan_drag_and_zoom",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -44089,7 +44123,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_browser_background_automation.rs",
-          "test": "the_live_browser_form_accepts_physical_input_after_canvas_pan_drag_and_zoom"
+          "test": "the_live_browser_form_accepts_physical_input_after_canvas_pan_drag_and_zoom",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -44505,7 +44540,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_canvas_resume.rs",
-          "test": "four_live_terminals_pan_from_the_first_physical_wheel_after_os_application_return"
+          "test": "four_live_terminals_pan_from_the_first_physical_wheel_after_os_application_return",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -44513,7 +44549,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_canvas_resume.rs",
-          "test": "four_live_terminals_pan_from_the_first_physical_wheel_after_os_application_return"
+          "test": "four_live_terminals_pan_from_the_first_physical_wheel_after_os_application_return",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -44521,7 +44558,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_canvas_resume.rs",
-          "test": "four_live_terminals_pan_from_the_first_physical_wheel_after_os_application_return"
+          "test": "four_live_terminals_pan_from_the_first_physical_wheel_after_os_application_return",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -44537,7 +44575,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_canvas_resume.rs",
-          "test": "three_terminals_pan_after_six_quiet_minutes_and_match_a_focused_control"
+          "test": "three_terminals_pan_after_six_quiet_minutes_and_match_a_focused_control",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -46280,7 +46319,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag.rs",
-          "test": "signed_drag_from_an_existing_detached_window_places_the_panel_in_the_target_dock"
+          "test": "signed_drag_from_an_existing_detached_window_places_the_panel_in_the_target_dock",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -46288,7 +46328,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag.rs",
-          "test": "signed_drag_from_an_existing_detached_window_adds_a_canvas_node"
+          "test": "signed_drag_from_an_existing_detached_window_adds_a_canvas_node",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -46296,7 +46337,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag.rs",
-          "test": "signed_lone_detached_panel_drag_with_no_destination_keeps_its_window_and_document"
+          "test": "signed_lone_detached_panel_drag_with_no_destination_keeps_its_window_and_document",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -46304,7 +46346,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag.rs",
-          "test": "signed_escape_while_cross_window_drag_is_held_keeps_the_source_placement"
+          "test": "signed_escape_while_cross_window_drag_is_held_keeps_the_source_placement",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -46594,7 +46637,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
-          "test": "signed_canvas_unit_zoom_drag_writes_one_exact_layout_revision_on_release"
+          "test": "signed_canvas_unit_zoom_drag_writes_one_exact_layout_revision_on_release",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -46610,7 +46654,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
-          "test": "signed_grabbing_a_selected_node_moves_the_group_one_offset"
+          "test": "signed_grabbing_a_selected_node_moves_the_group_one_offset",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -46618,7 +46663,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
-          "test": "signed_three_point_canvas_nudge_has_no_layout_revision"
+          "test": "signed_three_point_canvas_nudge_has_no_layout_revision",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -46626,7 +46672,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
-          "test": "signed_canvas_blur_cancels_the_held_node_and_a_new_drag_recovers"
+          "test": "signed_canvas_blur_cancels_the_held_node_and_a_new_drag_recovers",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -46643,7 +46690,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
-          "test": "signed_selected_nodes_stay_in_their_window_after_release_outside"
+          "test": "signed_selected_nodes_stay_in_their_window_after_release_outside",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -46651,7 +46699,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
-          "test": "signed_lone_tab_previews_its_own_stack_without_a_durable_edit"
+          "test": "signed_lone_tab_previews_its_own_stack_without_a_durable_edit",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -46659,7 +46708,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
-          "test": "signed_tab_drop_joins_an_existing_stack_and_activates_the_moved_tab"
+          "test": "signed_tab_drop_joins_an_existing_stack_and_activates_the_moved_tab",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -46667,7 +46717,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
-          "test": "signed_tab_drop_splits_its_own_stack_at_the_right_edge"
+          "test": "signed_tab_drop_splits_its_own_stack_at_the_right_edge",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -46675,7 +46726,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
-          "test": "signed_dock_tab_released_on_blank_canvas_creates_a_node"
+          "test": "signed_dock_tab_released_on_blank_canvas_creates_a_node",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -46683,7 +46735,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
-          "test": "signed_canvas_tab_cannot_enter_either_a_mini_dock_or_blank_canvas"
+          "test": "signed_canvas_tab_cannot_enter_either_a_mini_dock_or_blank_canvas",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -46691,7 +46744,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
-          "test": "signed_dock_tab_dropped_on_an_existing_mini_dock_joins_its_node"
+          "test": "signed_dock_tab_dropped_on_an_existing_mini_dock_joins_its_node",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -46707,7 +46761,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
-          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
+          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -47627,7 +47682,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
-          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
+          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -47635,7 +47691,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
-          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
+          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -47643,7 +47700,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
-          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
+          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -47651,7 +47709,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
-          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
+          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -47659,7 +47718,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
-          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
+          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -47667,7 +47727,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
-          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
+          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -47675,7 +47736,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
-          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
+          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -47683,7 +47745,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
-          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
+          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -47691,7 +47754,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
-          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
+          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -47699,7 +47763,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
-          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
+          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -47707,7 +47772,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
-          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
+          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -47715,7 +47781,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
-          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
+          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -47723,7 +47790,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
-          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit"
+          "test": "signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -47731,7 +47799,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
-          "test": "signed_lone_tab_previews_its_own_stack_without_a_durable_edit"
+          "test": "signed_lone_tab_previews_its_own_stack_without_a_durable_edit",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -47739,7 +47808,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
-          "test": "signed_selected_nodes_stay_in_their_window_after_release_outside"
+          "test": "signed_selected_nodes_stay_in_their_window_after_release_outside",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -47747,7 +47817,8 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag.rs",
-          "test": "signed_lone_detached_panel_drag_with_no_destination_keeps_its_window_and_document"
+          "test": "signed_lone_detached_panel_drag_with_no_destination_keeps_its_window_and_document",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -58410,7 +58481,7 @@
     {
       "id": "src/shells/desktop/ui/workspace/skills/SkillsSettings.test.tsx",
       "source_sha256": "3732d7396ec504971026a9b8cf83d4e384ea525c5bebb0fd912fb8769bce9cc9",
-      "status": "covered",
+      "status": "pending",
       "owner": "cate-desktop workspace Skill sources",
       "suite": "native desktop",
       "scenarios": [
@@ -58436,7 +58507,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_workspace_skills.rs",
-          "test": "native_skill_sources_validate_additions_and_require_removal_confirmation"
+          "test": "native_skill_sources_validate_additions_and_require_removal_confirmation",
+          "gap": "signed-probe-takes-the-focus"
         },
         {
           "source": {
@@ -58444,7 +58516,8 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_workspace_skills.rs",
-          "test": "native_skill_sources_validate_additions_and_require_removal_confirmation"
+          "test": "native_skill_sources_validate_additions_and_require_removal_confirmation",
+          "gap": "signed-probe-takes-the-focus"
         }
       ],
       "targets": [

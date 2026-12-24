@@ -8,7 +8,7 @@ use std::{
 };
 
 #[test]
-#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
+#[ignore = "gap: signed-probe-takes-the-focus"]
 fn signed_detached_window_follows_a_separate_document_clients_placement_and_removal() {
     let (observed, _) = run_dock(
         "detached-panels-rename-remove",
@@ -22,7 +22,7 @@ fn signed_detached_window_follows_a_separate_document_clients_placement_and_remo
 }
 
 #[test]
-#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
+#[ignore = "gap: signed-probe-takes-the-focus"]
 fn signed_cancel_preserves_the_detached_window_and_its_terminal() {
     let (observed, output) = run_dock("detached-panels-terminal", "panelKind");
     assert_eq!(observed["panelKind"], "terminal", "{observed}");
@@ -46,7 +46,7 @@ fn signed_confirm_removes_the_editor_from_the_window_and_document() {
 }
 
 #[test]
-#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
+#[ignore = "gap: signed-probe-takes-the-focus"]
 fn signed_canvas_detachment_uses_the_drop_position_without_persisting_window_bounds() {
     let (observed, _) = run_dock("canvas-move-detach", "durableWindowKeys");
     assert_eq!(observed["originalWindows"], 1, "{observed}");

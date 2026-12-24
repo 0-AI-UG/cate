@@ -283,7 +283,7 @@ async fn run(mode: &str) -> Value {
 }
 
 #[tokio::test]
-#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
+#[ignore = "gap: signed-probe-takes-the-focus"]
 async fn native_worktrees_validates_the_direct_pull_request_form_and_reports_origin_mismatch() {
     let row = run("direct-url").await;
     assert_eq!(row["invalidUrlDisabled"], true);

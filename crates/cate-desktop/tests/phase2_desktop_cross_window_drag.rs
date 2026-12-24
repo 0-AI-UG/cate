@@ -12,7 +12,7 @@ use std::{
 mod scenarios;
 
 #[test]
-#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
+#[ignore = "gap: signed-probe-takes-the-focus"]
 fn signed_drag_from_an_existing_detached_window_places_the_panel_in_the_target_dock() {
     let result = dock();
     assert_eq!(result["samePanelDetachedFromCanvas"], true, "{result}");
@@ -24,7 +24,7 @@ fn signed_drag_from_an_existing_detached_window_places_the_panel_in_the_target_d
 }
 
 #[test]
-#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
+#[ignore = "gap: signed-probe-takes-the-focus"]
 fn signed_drag_from_an_existing_detached_window_adds_a_canvas_node() {
     let result = run(
         "canvas-move-cross-window-canvas",
@@ -40,7 +40,7 @@ fn signed_drag_from_an_existing_detached_window_adds_a_canvas_node() {
 }
 
 #[test]
-#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
+#[ignore = "gap: signed-probe-takes-the-focus"]
 fn signed_lone_detached_panel_drag_with_no_destination_keeps_its_window_and_document() {
     let result = dock();
     assert_eq!(
@@ -51,7 +51,7 @@ fn signed_lone_detached_panel_drag_with_no_destination_keeps_its_window_and_docu
 }
 
 #[test]
-#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
+#[ignore = "gap: signed-probe-takes-the-focus"]
 fn signed_escape_while_cross_window_drag_is_held_keeps_the_source_placement() {
     let result = dock();
     assert_eq!(result["escapePreservedSource"], true, "{result}");
