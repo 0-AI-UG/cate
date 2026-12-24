@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { rect, type Rect } from '@workspace/canvas/contract'
+import { rect } from '@workspace/canvas/contract'
 import { applyOp, createDocument, MAIN_WINDOW, type DocChange, type PanelType, type RelationEnd, type WorkspaceDocument } from '@workspace/document/contract'
 import type { RelationRoleOf } from './flow'
-import { suggestArea, suggestLinks } from './suggest'
+import { suggestArea } from './suggest'
 
 const C = 'c'
 const roleOf: RelationRoleOf = (type) => type === 'terminal' ? { execution: true } : type === 'canvas' ? undefined : {}
@@ -20,29 +20,6 @@ function doc(...changes: DocChange[]): WorkspaceDocument {
   if (result.error) throw new Error(result.error.message)
   return result.doc
 }
-const links = (d: WorkspaceDocument, thing: Parameters<typeof suggestLinks>[3], spot: Rect, origin: RelationEnd) => suggestLinks(d, d.canvases[C], roleOf, thing, spot, [origin])
-
-describe('suggestLinks', () => {
-  it('connects a note, a skill and what an agent works on to the selected agent, not to another', () => {
-    const d = doc(panel('t', 0, 0), panel('other', 0, 2000))
-    expect(links(d, { kind: 'note' }, rect(-280, 0, 240, 160), p('t'))).toEqual([p('t')])
-    expect(links(d, { kind: 'skill' }, rect(-280, 0, 240, 40), p('t'))).toEqual([p('t')])
-    expect(links(d, { kind: 'panel', type: 'browser' }, rect(680, 0, 640, 400), p('t'))).toEqual([p('t')])
-  })
-
-  it('connects a note for a selected note to the agent that one is for', () => {
-    const d = doc(panel('t', 0, 0), note('n', -280, 0), line({ kind: 'note', id: 'n' }, p('t')))
-    expect(links(d, { kind: 'note' }, rect(-280, 200, 240, 160), { kind: 'note', id: 'n' })).toEqual([p('t')])
-  })
-
-  it('leaves terminals beside each other alone', () => {
-    expect(links(doc(panel('t', 0, 0), panel('u', 680, 0)), { kind: 'panel', type: 'terminal' }, rect(1360, 0, 640, 400), p('u'))).toEqual([])
-  })
-
-  it('never suggests what cannot be connected', () => {
-    expect(links(doc(panel('b', 0, 0, 'browser')), { kind: 'note' }, rect(-280, 0, 240, 160), p('b'))).toEqual([])
-  })
-})
 
 describe('suggestArea', () => {
   const group = [panel('t', 0, 0), note('n', -280, 0), line({ kind: 'note', id: 'n' }, p('t'))]

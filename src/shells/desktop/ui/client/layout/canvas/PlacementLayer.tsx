@@ -1,10 +1,9 @@
 // One canvas overlay for every placement of a panel, a note or an area:
-// recommended new positions with what Cate would connect them to, free placement, eligible existing panels, or any combination.
+// recommended new positions, free placement, eligible existing panels, or any combination.
 
 import React, { useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { grownRegions, panelConnectionPath } from '@workspace/canvas/contract'
-import { dockPanels, itemsOf, relationEndKey, type RelationEnd } from '@workspace/document/contract'
+import { grownRegions } from '@workspace/canvas/contract'
 import { useDocument } from '../../document'
 import { PanelTitle, usePanelTitles } from '../../host'
 import { focusedNodeId as focusedNodeIdOf } from './selection'
@@ -84,12 +83,10 @@ const PlacementLayer: React.FC<{ canvasRef?: React.RefObject<HTMLDivElement | nu
         if (current) api.getState().setFreeArmed(!current.freeArmed)
         return
       }
-      const suggested = api.getState().pendingPlacement?.suggested
-      const what = event.key.toLowerCase() === 'c' && suggested?.links.length ? 'links' : event.key.toLowerCase() === 'a' && suggested?.area ? 'area' : null
-      if (what && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      if (event.key.toLowerCase() === 'a' && api.getState().pendingPlacement?.suggestedArea && !event.metaKey && !event.ctrlKey && !event.altKey) {
         event.preventDefault()
         event.stopPropagation()
-        api.getState().toggleSuggestion(what)
+        api.getState().toggleSuggestedArea()
         return
       }
       const number = Number(event.key)
@@ -203,7 +200,7 @@ const PlacementLayer: React.FC<{ canvasRef?: React.RefObject<HTMLDivElement | nu
         </div>
       )}
 
-      <SuggestionGhosts />
+      <SuggestedArea />
 
       {/* How far a full area, and those around it, grow for a spot in it. */}
       {!armed && pending.candidates.flatMap(({ grows }, index) => (grows ? grownRegions(grows) : []).map((grown, depth) => (
@@ -357,44 +354,20 @@ const PlacementLayer: React.FC<{ canvasRef?: React.RefObject<HTMLDivElement | nu
   )
 }
 
-/** What Cate would connect the new thing to and the area it would put around it,
- *  at the spot pointed at: faint until the person takes it. */
-function SuggestionGhosts(): React.ReactElement | null {
-  const workspaceId = useCanvasView((state) => state.workspaceId)
-  const canvasId = useCanvasView((state) => state.canvasId)
+/** The area Cate would put around the new thing at the spot pointed at: faint
+ *  until the person takes it. */
+function SuggestedArea(): React.ReactElement | null {
   const pending = useCanvasView((state) => state.pendingPlacement)
-  const nodes = useCanvasView((state) => state.nodes)
-  const canvas = useDocument(workspaceId, (document) => document.canvases[canvasId])
-  if (!pending || !canvas) return null
-  const { suggested: { links, area }, accepted } = pending
-  const best = pending.candidates[pending.hoveredIndex ?? 0]
-  const at = pending.freeArmed ? pending.freeGhost : best && { point: best.point, size: best.size }
-  if (!at) return null
-  const spot = { origin: at.point, size: at.size }
-  const rectOf = (end: RelationEnd) => end.kind === 'panel'
-    ? Object.values(nodes).find((node) => dockPanels(node.dock).includes(end.id))?.rect
-    : itemsOf(canvas, end.kind)[end.id]?.rect
+  const area = pending?.suggestedArea
+  if (!area || (pending.freeArmed && !pending.freeGhost)) return null
   return (
-    <>
-      {area && (
-        <div
-          data-placement-area={accepted.area}
-          style={{
-            position: 'absolute', left: area.origin.x, top: area.origin.y, width: area.size.width, height: area.size.height,
-            border: `1.5px ${accepted.area ? 'solid' : 'dashed'} ${accent(accepted.area ? 80 : 30)}`, borderRadius: 12, pointerEvents: 'none', zIndex: 49400,
-          }}
-        />
-      )}
-      <svg aria-hidden width="1" height="1" style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none', zIndex: 49450 }}>
-        {links.map((end) => {
-          const rect = rectOf(end)
-          const path = rect && panelConnectionPath(rect, spot)
-          return path && (
-            <path key={relationEndKey(end)} data-placement-link={accepted.links} d={path} fill="none" stroke={accent(accepted.links ? 95 : 45)} strokeWidth={accepted.links ? 2.5 : 1.75} strokeDasharray={accepted.links ? undefined : '6 6'} />
-          )
-        })}
-      </svg>
-    </>
+    <div
+      data-placement-area={pending.areaTaken}
+      style={{
+        position: 'absolute', left: area.origin.x, top: area.origin.y, width: area.size.width, height: area.size.height,
+        border: `1.5px ${pending.areaTaken ? 'solid' : 'dashed'} ${accent(pending.areaTaken ? 80 : 30)}`, borderRadius: 12, pointerEvents: 'none', zIndex: 49400,
+      }}
+    />
   )
 }
 
@@ -443,8 +416,7 @@ export function PlacementHint({ canvasRef }: { canvasRef: React.RefObject<HTMLDi
         ) : (
           <>Pick a spot<Dot /><Kbd>1</Kbd>{count > 1 ? <>–<Kbd>{Math.min(count, 9)}</Kbd></> : null} or click a ghost<Dot /><Kbd>F</Kbd> anywhere<Dot /><Kbd>Esc</Kbd> to cancel</>
         )}
-        {pending.suggested.links.length > 0 && <><Dot /><Kbd>C</Kbd> {pending.accepted.links ? 'connects it ✓' : 'to connect it'}</>}
-        {pending.suggested.area && <><Dot /><Kbd>A</Kbd> {pending.accepted.area ? 'area around it ✓' : 'for an area around it'}</>}
+        {pending.suggestedArea && <><Dot /><Kbd>A</Kbd> {pending.areaTaken ? 'area around it ✓' : 'for an area around it'}</>}
       </span>
     </div>,
     document.body,

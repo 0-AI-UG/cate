@@ -540,24 +540,19 @@ it('a note goes to the left of the focused panel, and below a selected note', ()
   expect(point.y).toBeGreaterThanOrEqual(400)
 })
 
-it('shows what a new note would be connected to, and connects it only when that is taken', () => {
+it('never offers to connect a new note, nor connects it', () => {
   const relations = testRelationHost({ definitions: [...PANEL_DEFINITIONS] })
   try {
     mount(seed())
-    act(() => view.getState().setContainerSize({ width: 2000, height: 1200 }))
+    act(() => { view.getState().setContainerSize({ width: 2000, height: 1200 }); view.getState().focusNode('n1') })
     act(() => root.render(<CanvasViewProvider store={view}><PlacementLayer /></CanvasViewProvider>))
-    const lines = () => Object.values(documentStoreFor(WS)!.getSnapshot().relations)
-    const add = (key?: string) => {
-      act(() => { useItemGesture.setState({ editing: null }); view.getState().focusNode('n1') })
-      act(() => addCanvasNote(WS, C, view))
-      expect(container.querySelectorAll('[data-placement-link]')).toHaveLength(1)
-      if (key) act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key })) })
-      act(() => { view.getState().pickPlacementSpot(0) })
-    }
-    add()
-    expect(lines()).toEqual([])
-    add('c')
-    expect(lines()).toMatchObject([{ from: { kind: 'note' }, to: { kind: 'panel', id: 'agent' } }])
+    act(() => addCanvasNote(WS, C, view))
+    expect(container.querySelector('[data-ghost-candidate]')).not.toBeNull()
+    expect(container.querySelector('path')).toBeNull()
+    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c' })) })
+    act(() => { view.getState().pickPlacementSpot(0) })
+    expect(Object.values(snapshot().notes)).toHaveLength(1)
+    expect(documentStoreFor(WS)!.getSnapshot().relations).toEqual({})
   } finally { relations.uninstall() }
 })
 
