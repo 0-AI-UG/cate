@@ -560,11 +560,15 @@ impl WorkspacesView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = &cx.cate().app;
+        let close = std::rc::Rc::new(close);
+        let outside = close.clone();
         div()
             .id(id)
             .absolute()
             .inset_0()
             .occlude()
+            // Only outside the card, which hides the backdrop from the pointer.
+            .on_click(cx.listener(move |view, _, _, cx| outside(view, cx)))
             .bg(design::backdrop())
             .flex()
             .flex_col()
@@ -575,6 +579,7 @@ impl WorkspacesView {
                     .id(SharedString::from(format!("{id}-dialog")))
                     .role(Role::Dialog)
                     .aria_label(title.clone())
+                    .occlude()
                     .w(relative(0.92))
                     .max_w(ui_px(width))
                     .h(relative(0.76))
@@ -762,12 +767,11 @@ impl WorkspacesView {
         }
         if matched == 0 {
             navigation = navigation.child(
-                div()
+                design::read_text("settings-search-empty", "No settings match.")
                     .px_2()
                     .py_3()
                     .text_size(ui_px(TEXT_XS))
-                    .text_color(theme.text_muted)
-                    .child("No settings match."),
+                    .text_color(theme.text_muted),
             );
         }
         let (scope_title, scope_description) = match (page.scope(), folder) {
@@ -1189,6 +1193,7 @@ impl WorkspacesView {
             .when(welcome, |frame| {
                 frame
                     .key_context("CateWelcome")
+                    .track_focus(&self.welcome_focus)
                     .map(|frame| super::app_menu::handle(frame, cx))
                     .on_action(
                         cx.listener(|view, _: &palette::ToggleCommandPalette, window, cx| {

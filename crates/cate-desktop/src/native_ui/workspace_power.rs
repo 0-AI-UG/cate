@@ -430,7 +430,12 @@ pub(super) fn render(
             ))
         })
         .when_some(error, |page, error| {
-            page.child(div().py_2().text_sm().text_color(theme.danger).child(error))
+            page.child(
+                design::read_text("workspace-power-error", error)
+                    .py_2()
+                    .text_sm()
+                    .text_color(theme.danger),
+            )
         })
         .into_any_element()
 }

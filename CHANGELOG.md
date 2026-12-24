@@ -358,6 +358,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- Dialogs and questions in the Rust desktop tell macOS that they are modal, so VoiceOver stays inside them. A click beside Settings, Usage, Repository, Skills, Share or What's New closes it, as in Electron.
+- Keyboard shortcuts and menu items such as Settings… work on the Welcome window of the Rust desktop from the start. Before, a new window ignored them until something in it was clicked.
+- A terminal shown from behind another tab in the Rust desktop, such as with Open setup terminal in Settings › Agents, takes the keyboard. Before, typed text went nowhere until the terminal was clicked.
+- VoiceOver reads the totals and models in Usage, the state of each agent in Settings › Agents, why Settings › Power cannot read its settings, and that a settings search found nothing in the Rust desktop.
 - Backspace and Delete in the title field of a panel in the Rust desktop's sidebar edit the title. Before, they closed the selected workspaces.
 
 - The panels connected to a terminal scroll sideways in its footer in the Rust desktop when they do not fit, with a plain mouse wheel too. Before, their names were cut short to fit.

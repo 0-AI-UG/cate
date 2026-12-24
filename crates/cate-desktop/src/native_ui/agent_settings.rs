@@ -331,21 +331,22 @@ pub(super) fn render(
                     .flex()
                     .flex_col()
                     .child(
-                        div()
+                        design::read_text(format!("agent-name-{}", provider.as_str()), name)
                             .text_size(ui_px(metrics::TEXT_MD))
-                            .text_color(theme.text_primary)
-                            .child(name),
+                            .text_color(theme.text_primary),
                     )
                     .child(
-                        div()
-                            .mt_0p5()
-                            .text_size(ui_px(metrics::TEXT_XS))
-                            .text_color(if installed == Some(false) {
-                                theme.text_muted
-                            } else {
-                                theme.text_secondary
-                            })
-                            .child(status(installed, mode)),
+                        design::read_text(
+                            format!("agent-status-{}", provider.as_str()),
+                            status(installed, mode),
+                        )
+                        .mt_0p5()
+                        .text_size(ui_px(metrics::TEXT_XS))
+                        .text_color(if installed == Some(false) {
+                            theme.text_muted
+                        } else {
+                            theme.text_secondary
+                        }),
                     )
                     .child({
                         let (label, detail) = approval_summary(provider, screen.approval.as_ref());

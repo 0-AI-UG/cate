@@ -10,9 +10,9 @@ mod theme;
 
 pub(super) use controls::{
     backdrop, button, card, dialog_border, icon, icon_button, inline_notice, kbd, logo,
-    primary_button, section_label, setting_row,
+    primary_button, read_text, section_label, setting_row,
 };
-pub(super) use dialog::{dialog, dialog_gave_back, dialog_has_keyboard};
+pub(super) use dialog::{dialog, dialog_gave_back, dialog_has_keyboard, modal};
 pub(super) use icons::{Assets, Glyph};
 pub(super) use list_nav::digit_of;
 pub(super) use menu::{

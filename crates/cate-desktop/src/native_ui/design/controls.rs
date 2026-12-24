@@ -97,6 +97,19 @@ pub(in crate::native_ui) fn kbd(key: impl Into<SharedString>, cx: &App) -> Div {
         .child(key.into())
 }
 
+/// Text an assistive tool reads. GPUI does not expose bare text.
+pub(in crate::native_ui) fn read_text(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+) -> Stateful<Div> {
+    let text = text.into();
+    div()
+        .id(id)
+        .role(Role::Label)
+        .aria_value(text.clone())
+        .child(text)
+}
+
 /// A small muted heading above a group of rows.
 pub(in crate::native_ui) fn section_label(text: impl Into<SharedString>, cx: &App) -> Div {
     div()

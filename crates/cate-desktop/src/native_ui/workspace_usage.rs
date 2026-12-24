@@ -790,7 +790,13 @@ fn overview(
                                     .bg(chart::agent_color(*agent, cx)),
                             )
                             .child(img(agent_logo(*agent)).size(ui_px(16.0)).flex_none())
-                            .child(div().truncate().child(agent.definition().display_name)),
+                            .child(
+                                design::read_text(
+                                    format!("usage-agent-{}", agent.as_str()),
+                                    agent.definition().display_name,
+                                )
+                                .truncate(),
+                            ),
                     )
                     .child(
                         div()
@@ -847,24 +853,25 @@ fn overview(
                 .flex_col()
                 .gap_1()
                 .child(
-                    div()
+                    design::read_text("usage-total", value_of(metric, total))
                         .text_size(ui_px(32.0))
                         .line_height(ui_px(40.0))
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .child(value_of(metric, total)),
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD),
                 )
                 .child(
-                    div()
-                        .text_size(ui_px(TEXT_XS))
-                        .text_color(theme.text_muted)
-                        .child(match metric {
+                    design::read_text(
+                        "usage-total-detail",
+                        match metric {
                             Metric::Cost => {
                                 format!("{} · API estimate", format_sessions(total.sessions))
                             }
                             Metric::Tokens => {
                                 format!("{} · Processed tokens", format_sessions(total.sessions))
                             }
-                        }),
+                        },
+                    )
+                    .text_size(ui_px(TEXT_XS))
+                    .text_color(theme.text_muted),
                 ),
         )
         .children(agents);
@@ -952,7 +959,13 @@ fn overview(
                             .items_center()
                             .gap_2()
                             .child(img(agent_logo(row.provider)).size(ui_px(14.0)).flex_none())
-                            .child(div().truncate().child(row.model.clone())),
+                            .child(
+                                design::read_text(
+                                    format!("usage-model-{}-{}", row.provider.as_str(), row.model),
+                                    row.model.clone(),
+                                )
+                                .truncate(),
+                            ),
                         vec![
                             (format_usd(micros_to_usd(row.totals.cost_micros)), true),
                             (
