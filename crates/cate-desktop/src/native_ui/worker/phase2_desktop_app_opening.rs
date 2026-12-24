@@ -88,7 +88,9 @@ pub(in crate::native_ui::worker) async fn open_after_trust(
     // Legacy "Don't open": a declined workspace does not open.
     if !trust {
         let declined = snapshots
-            .wait_for(|state| !matches!(state.screen, Screen::Trust { .. } | Screen::Opening))
+            .wait_for(|state| {
+                !matches!(state.screen, Screen::Trust { .. } | Screen::Opening { .. })
+            })
             .await
             .unwrap();
         assert!(matches!(declined.screen, Screen::Welcome));

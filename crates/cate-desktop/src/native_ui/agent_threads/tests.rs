@@ -341,7 +341,12 @@ fn an_action_waits_until_its_workspace_shows() {
     let mut switch = ThreadSwitch::needed(&action, &Screen::Welcome, None).unwrap();
     assert_eq!(switch.workspace(), &local("/other"));
     assert_eq!(switch.progress(&Screen::Welcome), SwitchProgress::Waiting);
-    assert_eq!(switch.progress(&Screen::Opening), SwitchProgress::Waiting);
+    assert_eq!(
+        switch.progress(&Screen::Opening {
+            folder: local("/other")
+        }),
+        SwitchProgress::Waiting
+    );
     // Back on Welcome after that: it failed to open.
     assert_eq!(switch.progress(&Screen::Welcome), SwitchProgress::Elsewhere);
     assert_eq!(
@@ -379,13 +384,17 @@ fn moving_between_threads_keeps_the_first_workspace_and_ignores_stale_presentati
 
     let start = ThreadSwitch::needed(
         &ThreadAction::Peek(first.clone(), panel("a")),
-        &Screen::Opening,
+        &Screen::Opening {
+            folder: local("/other"),
+        },
         None,
     )
     .unwrap();
     let replacement = ThreadSwitch::needed(
         &ThreadAction::Peek(second.clone(), panel("b")),
-        &Screen::Opening,
+        &Screen::Opening {
+            folder: local("/other"),
+        },
         Some(&start),
     )
     .unwrap();

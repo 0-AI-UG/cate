@@ -48,12 +48,12 @@ impl WorkspacesView {
     /// Starts the grace of a workspace that begins opening; any other screen
     /// ends it.
     pub(super) fn follow_opening(&mut self, next: &Screen, cx: &mut Context<Self>) {
-        if !matches!(next, Screen::Opening) {
+        if !matches!(next, Screen::Opening { .. }) {
             self.opening_grace = None;
             self.opening_started = None;
             return;
         }
-        if matches!(self.snapshot.screen, Screen::Opening) {
+        if matches!(self.snapshot.screen, Screen::Opening { .. }) {
             return;
         }
         self.opening_started = Some(Instant::now());
@@ -69,7 +69,7 @@ impl WorkspacesView {
         let (logo, card) = match &self.snapshot.screen {
             // Legacy: plain waiting is the logo; a connection still not
             // made after the grace says so.
-            Screen::Opening if opening_card_due(self.opening_started, Instant::now()) => (
+            Screen::Opening { .. } if opening_card_due(self.opening_started, Instant::now()) => (
                 None,
                 Some(self.status_card(
                     Status {
@@ -83,7 +83,7 @@ impl WorkspacesView {
                     cx,
                 )),
             ),
-            Screen::Starting | Screen::Opening => {
+            Screen::Starting | Screen::Opening { .. } => {
                 (Some(design::logo(32.0, theme.text_muted)), None)
             }
             Screen::Trust { request, folder } => {

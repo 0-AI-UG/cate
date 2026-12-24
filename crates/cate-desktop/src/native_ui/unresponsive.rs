@@ -87,7 +87,7 @@ impl OpenWindows {
         self.any(|window| {
             matches!(
                 window.snapshots.borrow().screen,
-                Screen::Starting | Screen::Opening | Screen::OpeningRuntimeUpdate { .. }
+                Screen::Starting | Screen::Opening { .. } | Screen::OpeningRuntimeUpdate { .. }
             )
         })
     }
