@@ -1,7 +1,7 @@
 use super::{CanvasViewport, center};
 use cate_model::{
     Canvas, Dock, DockId, Document, NodeId, PanelId, PanelSize, Point, Rect, Relation, RelationId,
-    Side, canvas::PLACEMENT_GAP,
+    Side,
 };
 use std::collections::BTreeMap;
 
@@ -287,67 +287,22 @@ pub fn facing_side(from: Rect, to: Rect) -> Side {
     }
 }
 
-/// Where a new node of `size` goes so a relation ending on one of its sides
-/// ends exactly at `end`, and that side (legacy
-/// `panelPlacementAtConnectionEnd`). `preferred` wins when space is equal;
-/// overlap with `obstacles`, area outside `visible` and lost clearance make
-/// another side the better choice, in that order.
-pub fn placement_at_connection_end(
-    end: Point,
-    size: PanelSize,
-    obstacles: &[Rect],
-    preferred: Side,
-    visible: Option<Rect>,
-) -> (Rect, Side) {
-    let at = |side: Side| {
-        let (x, y) = match side {
-            Side::Left => (end.x + DECLARED_PORT_GAP, end.y - size.height / 2.0),
-            Side::Right => (
-                end.x - size.width - DECLARED_PORT_GAP,
-                end.y - size.height / 2.0,
-            ),
-            Side::Top => (end.x - size.width / 2.0, end.y + DECLARED_PORT_GAP),
-            Side::Bottom => (
-                end.x - size.width / 2.0,
-                end.y - size.height - DECLARED_PORT_GAP,
-            ),
-        };
-        Rect {
-            x,
-            y,
-            width: size.width,
-            height: size.height,
-        }
+/// Where a new node of `size` goes so a connection entering it by `side` ends
+/// exactly at `end` (legacy `panelPlacementAtConnectionEnd`).
+pub fn node_at_connection_end(end: Point, size: PanelSize, side: Side) -> Rect {
+    let PanelSize { width, height } = size;
+    let (x, y) = match side {
+        Side::Left => (end.x, end.y - height / 2.0),
+        Side::Right => (end.x - width, end.y - height / 2.0),
+        Side::Top => (end.x - width / 2.0, end.y),
+        Side::Bottom => (end.x - width / 2.0, end.y - height),
     };
-    let score = |rect: Rect| {
-        let overlap: f64 = obstacles.iter().map(|o| overlap_area(rect, *o, 0.0)).sum();
-        let padded: f64 = obstacles
-            .iter()
-            .map(|o| overlap_area(rect, *o, PLACEMENT_GAP))
-            .sum();
-        let outside = visible.map_or(0.0, |visible| {
-            size.width * size.height - overlap_area(rect, visible, 0.0)
-        });
-        overlap * 1_000_000.0 + outside * 1_000.0 + (padded - overlap)
-    };
-    let mut best = (at(preferred), preferred, f64::INFINITY);
-    for side in [preferred, Side::Top, Side::Right, Side::Bottom, Side::Left] {
-        let rect = at(side);
-        let score = score(rect);
-        if score < best.2 {
-            best = (rect, side, score);
-        }
+    Rect {
+        x,
+        y,
+        width,
+        height,
     }
-    (best.0, best.1)
-}
-
-/// The area `a` shares with `b` grown by `padding` on every side.
-fn overlap_area(a: Rect, b: Rect, padding: f64) -> f64 {
-    let left = a.x.max(b.x - padding);
-    let top = a.y.max(b.y - padding);
-    let right = (a.x + a.width).min(b.x + b.width + padding);
-    let bottom = (a.y + a.height).min(b.y + b.height + padding);
-    (right - left).max(0.0) * (bottom - top).max(0.0)
 }
 
 fn index_panels<'a>(
@@ -442,37 +397,17 @@ mod tests {
     }
 
     #[test]
-    fn a_dropped_connection_end_places_the_port_there_and_avoids_obstacles_and_edges() {
+    fn a_dropped_connection_ends_where_its_new_node_begins() {
         let end = Point { x: 300.0, y: 300.0 };
         let size = PanelSize {
             width: 100.0,
             height: 80.0,
         };
-        let rect = |x, y, width, height| Rect {
-            x,
-            y,
-            width,
-            height,
-        };
-        let open = placement_at_connection_end(end, size, &[], Side::Left, None);
-        assert_eq!(open, (rect(312.0, 260.0, 100.0, 80.0), Side::Left));
-        let obstacle = rect(300.0, 200.0, 200.0, 200.0);
-        let obstructed = placement_at_connection_end(end, size, &[obstacle], Side::Left, None);
-        assert_eq!(obstructed, (rect(188.0, 260.0, 100.0, 80.0), Side::Right));
-        let visible = rect(0.0, 0.0, 340.0, 600.0);
-        let edge = placement_at_connection_end(end, size, &[], Side::Left, Some(visible));
-        assert_eq!(edge, (rect(188.0, 260.0, 100.0, 80.0), Side::Right));
-        // The port lands on the drop point once the relation is drawn.
-        let viewport = CanvasViewport::new(Point { x: 0.0, y: 0.0 }, 1.0, 800.0, 600.0).unwrap();
-        let relation = Relation {
-            from_side: Some(Side::Right),
-            to_side: Some(open.1),
-            ..relation("b")
-        };
-        let curve = viewport
-            .connection(rect(0.0, 260.0, 100.0, 80.0), open.0, &relation)
-            .unwrap();
-        assert_eq!(curve.segments[1][2], end);
+        for side in [Side::Left, Side::Top, Side::Right, Side::Bottom] {
+            let rect = node_at_connection_end(end, size, side);
+            assert_eq!((rect.width, rect.height), (100.0, 80.0));
+            assert_eq!(beside(rect, side, 0.0), end, "{side:?}");
+        }
     }
 
     #[test]

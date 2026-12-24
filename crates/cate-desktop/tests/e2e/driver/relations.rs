@@ -310,3 +310,56 @@ fn a_connection_dragged_from_the_port_joins_the_facing_sides() {
         (saved.len() == 1 && kind(&saved[0]["to"]) == "browser").then_some(())
     });
 }
+
+/// Electron opens a surface there, connected, and one Undo takes back only the
+/// connection.
+#[test]
+fn a_connection_dropped_on_empty_canvas_opens_a_connected_surface() {
+    let mut app = App::start("relation-surface", &[], None);
+    app.key("c");
+    app.click("AXButton", "Add Files Panel");
+    app.wait_element("AXTextField", "Filter files");
+    let tab = app.standing_still("AXRadioButton", "Untitled");
+    // Below the port of the right edge, clear of the toolbar.
+    let port = app.port().center();
+    let end = (port.0 + 90.0, port.1 + 20.0);
+    assert!(end.0 > tab.0);
+    app.drag_from_port(end);
+    assert!(app.outlined().is_empty());
+    app.mouse(MousePhase::Up, MouseButton::Left, end, 1);
+    let surface = app.wait_element("AXGroup", "Open a surface");
+    // Its left edge begins where the connection ended.
+    assert!(
+        surface.x >= end.0 && surface.x < end.0 + 200.0,
+        "{surface:?} {end:?}"
+    );
+    let saved = app.wait_relations(1).remove(0);
+    assert_eq!(
+        (kind(&saved["from"]), kind(&saved["to"])),
+        ("files", "surface")
+    );
+    assert_eq!(
+        (saved["fromSide"].as_str(), saved["toSide"].as_str()),
+        (Some("right"), Some("left"))
+    );
+    // Undo and Redo of the connection leave the surface.
+    app.key("cmd-z");
+    app.wait_relations(0);
+    app.wait_element("AXGroup", "Open a surface");
+    app.key("shift-cmd-z");
+    app.wait_relations(1);
+    // The next key picks its type; the connection stays.
+    app.key("b");
+    app.wait_active("AXTextField", "Web address");
+    app.wait_gone("AXGroup", "Open a surface");
+    assert_eq!(app.wait_relations(1)[0]["to"], saved["to"]);
+    // Three Undos: the type, the connection, the surface.
+    app.click("AXRadioButton", "Browser");
+    app.key("escape");
+    for _ in 0..3 {
+        app.key("cmd-z");
+    }
+    app.wait_gone("AXGroup", "Open a surface");
+    app.wait_gone("AXRadioButton", "Browser");
+    app.wait_relations(0);
+}

@@ -5,8 +5,8 @@ use cate_client::{
 use cate_desktop::LocalReconnectSession;
 use cate_model::{
     Batch, BrowserPanelState, BrowserTabOperation, BrowserZoom, CanvasId, CanvasRectChange,
-    Document, EpochId, NodeId, Operation, PanelId, PanelKind, PanelSize, Rect, ResizeAnchors, Side,
-    node_minimum,
+    Document, EpochId, NodeId, Operation, PanelId, PanelKind, PanelSize, Rect, Relation,
+    RelationId, ResizeAnchors, Side, node_minimum,
 };
 use cate_protocol::DocumentWarning;
 
@@ -318,6 +318,26 @@ pub(super) fn edit_dock(
             discard: Default::default(),
         })
         .map_err(|_| "The layout change could not be queued.")
+}
+
+/// Connects the surface just opened for a connection dropped on empty canvas.
+/// It is an edit of its own, so one Undo takes back the connection and the
+/// next one the surface, as in the legacy app.
+pub(super) fn connect_new_surface(
+    client: Option<&mut LocalReconnectSession>,
+    (id, relation): (RelationId, Relation),
+) -> Result<LocalEditId, &'static str> {
+    client
+        .ok_or("The workspace cannot change its layout right now.")?
+        .submit(Batch {
+            operations: vec![Operation::CompareRelation {
+                id,
+                expected: None,
+                replacement: Some(Box::new(relation)),
+            }],
+            discard: Default::default(),
+        })
+        .map_err(|_| "The connection could not be queued.")
 }
 
 #[cfg(test)]

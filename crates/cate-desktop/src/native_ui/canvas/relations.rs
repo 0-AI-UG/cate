@@ -470,7 +470,7 @@ pub(super) fn list_panels(rows: Vec<MenuRow>, at: At, window: &mut Window, cx: &
     show_menu(menu, window, cx);
 }
 
-fn new_relation_id() -> Option<RelationId> {
+pub(super) fn new_relation_id() -> Option<RelationId> {
     let mut nonce = [0u8; 16];
     cate_foundation::fill_random(&mut nonce).ok()?;
     RelationId::new(format!("relation-{:032x}", u128::from_le_bytes(nonce))).ok()

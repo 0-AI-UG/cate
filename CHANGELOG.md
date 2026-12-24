@@ -354,6 +354,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - Dragging from that port in the Rust desktop draws a curve to the pointer, outlines the panel it would connect to and ends at the side facing the source. Dropping on a panel that is already connected moves the line to the sides that face each other now. Escape cancels.
 
+- A connection dropped on empty canvas in the Rust desktop opens a connected panel right there, which asks for its type, as Electron does. The first Undo takes back the connection, the next one the panel.
+
 - The Rust desktop's canvas moves in one motion: revealing a panel, zooming, fitting, the minimap and the placement picker pan and zoom together, a new target bends the running motion, quick zoom and pan steps add up, and a gesture stops it. A new panel is centred at the zoom you have, and a canvas behind another tab opens where it was sent.
 
 - Lists of values in the Rust desktop's settings and the Browser menu are Cate's own menu: the current value is marked and active when the list opens, and arrow keys, Home, End, Enter and 1 to 9 work as in every other menu. The Browser's Viewport choices are a submenu.

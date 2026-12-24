@@ -24,7 +24,7 @@ use super::{
     layout_session::{
         CanvasArrangementRequest, CanvasGeometryChange, CanvasSharedResize, LayoutEdits,
         LayoutWrites, PageZoom, arrange_canvas, change_canvas_geometry, change_shared_border,
-        edit_dock,
+        connect_new_surface, edit_dock,
     },
     machine_folder::{MachineFolderAction, MachineFolderScreen},
     pull_requests::PullRequestsIntent,
@@ -389,6 +389,14 @@ pub(super) enum Request {
         folder: DesktopWorkspace,
         epoch: EpochId,
         operation: Box<cate_model::Operation>,
+    },
+    /// A connection dropped on empty canvas: the surface that opens there and
+    /// the relation to it.
+    CreateConnectedSurface {
+        folder: DesktopWorkspace,
+        epoch: EpochId,
+        create: Box<cate_model::Operation>,
+        relation: Box<(cate_model::RelationId, cate_model::Relation)>,
     },
     Review {
         folder: DesktopWorkspace,
@@ -3237,6 +3245,19 @@ impl Owner {
                 }) if requested == folder => {
                     notice =
                         layout_edits.track(edit_dock(connection.client_mut(), &epoch, *operation));
+                }
+                Some(Request::CreateConnectedSurface {
+                    folder: requested,
+                    epoch,
+                    create,
+                    relation,
+                }) if requested == folder => {
+                    notice =
+                        layout_edits.track(edit_dock(connection.client_mut(), &epoch, *create));
+                    if notice.is_none() {
+                        notice = layout_edits
+                            .track(connect_new_surface(connection.client_mut(), *relation));
+                    }
                 }
                 Some(Request::ArrangeCanvas {
                     folder: requested,

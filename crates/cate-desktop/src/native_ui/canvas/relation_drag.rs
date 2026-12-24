@@ -1,12 +1,22 @@
 //! A connection dragged from the port of the focused canvas panel (legacy
 //! PanelRelationHandle): a curve follows the pointer, and the panel it would
 //! connect to is outlined. Dropped there it joins the sides that face each
-//! other. Released in place it lists the panels instead.
+//! other; dropped on empty canvas it opens a surface there, whose type is
+//! picked in it. Released in place it lists the panels instead.
 
-use super::WorkspaceCanvas;
-use crate::native_ui::design::ActiveCateTheme;
-use cate_desktop::{CanvasViewport, facing_side, takes_connection};
-use cate_model::{CanvasId, EpochId, NodeId, PanelId, Point, Rect};
+use super::{
+    WorkspaceCanvas,
+    relations::new_relation_id,
+    surface_picker::{fresh_panel, nonce},
+};
+use crate::native_ui::{design::ActiveCateTheme, worker::Request};
+use cate_desktop::{
+    CanvasViewport, facing_side, node_at_connection_end, opposite, takes_connection,
+};
+use cate_model::{
+    CanvasId, DockId, EpochId, NodeId, Operation, PanelId, PlacementTarget, Point, Rect, Relation,
+    SURFACE_DEFINITION,
+};
 use gpui_kit::{
     AnyElement, Bounds, Context, CursorStyle, DispatchPhase, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Subscription, Window, canvas, div, point,
@@ -154,7 +164,78 @@ impl WorkspaceCanvas {
         {
             let sides = (facing_side(source, target), facing_side(target, source));
             self.connect_panels(drag.panel, panel, Some(sides));
+        } else {
+            self.open_connected_surface(drag, source, window, cx);
         }
+    }
+
+    /// Opens a surface where the connection was dropped, connected from the
+    /// dragged panel, and gives it the keys that pick its type.
+    fn open_connected_surface(
+        &mut self,
+        drag: RelationDrag,
+        source: Rect,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = self.scene_point(drag.pointer);
+        let Some(end) = self
+            .viewport(window)
+            .and_then(|viewport| viewport.screen_to_canvas(at))
+        else {
+            return;
+        };
+        let pointer = Rect {
+            x: end.x,
+            y: end.y,
+            width: 0.0,
+            height: 0.0,
+        };
+        let from_side = facing_side(source, pointer);
+        let to_side = opposite(from_side);
+        let Some(suffix) = nonce() else {
+            return;
+        };
+        let (Ok(surface), Ok(node), Ok(stack), Some(relation), Some(record)) = (
+            PanelId::new(format!("surface-{suffix:032x}")),
+            NodeId::new(format!("surface-node-{suffix:032x}")),
+            DockId::new(format!("surface-stack-{suffix:032x}")),
+            new_relation_id(),
+            fresh_panel(&SURFACE_DEFINITION, self.ready_worktree(&drag.panel)),
+        ) else {
+            return;
+        };
+        let create = Operation::CreatePanel {
+            id: surface.clone(),
+            panel: record,
+            target: PlacementTarget::CanvasNode {
+                canvas: drag.canvas,
+                node: node.clone(),
+                stack,
+                rect: node_at_connection_end(end, SURFACE_DEFINITION.default_size, to_side),
+            },
+        };
+        let connection = Relation {
+            from: drag.panel,
+            to: surface.clone(),
+            from_side: Some(from_side),
+            to_side: Some(to_side),
+            waypoint: None,
+        };
+        let request = Request::CreateConnectedSurface {
+            folder: self.folder.clone(),
+            epoch: drag.epoch,
+            create: Box::new(create),
+            relation: Box::new((relation, connection)),
+        };
+        self.layout_send_failed = self.requests.try_send(request).is_err();
+        if self.layout_send_failed {
+            return;
+        }
+        self.select_node(Some(node));
+        self.terminal_focus = None;
+        self.dock_state.surface_focus = Some(surface);
+        self.focus.focus(window, cx);
     }
 
     fn still_dragged(&self, drag: &RelationDrag) -> bool {
