@@ -10,6 +10,7 @@ use objc2::{
     sel,
 };
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSWindow};
+use objc2_core_foundation::CGPoint;
 use std::{
     ffi::CStr,
     io,
@@ -151,6 +152,19 @@ extern "C-unwind" fn private_pasteboard(_: &AnyClass, _: Sel) -> *mut AnyObject 
     std::ptr::with_exposed_provenance_mut(address)
 }
 
+/// A native menu would take the person's pointer and keyboard. None opens; the
+/// app's log says that one was asked for.
+extern "C-unwind" fn no_native_menu(
+    _: &AnyObject,
+    _: Sel,
+    _: *mut AnyObject,
+    _: CGPoint,
+    _: *mut AnyObject,
+) -> Bool {
+    eprintln!("cate-desktop-e2e: a native menu was opened");
+    Bool::NO
+}
+
 pub(super) fn install() -> io::Result<()> {
     main_thread();
     let application = gpui_class(c"GPUIApplication")?;
@@ -275,6 +289,13 @@ pub(super) fn install() -> io::Result<()> {
             c"@@:",
             private_pasteboard,
             extern "C-unwind" fn(&AnyClass, Sel) -> *mut AnyObject
+        );
+        replace!(
+            class!(NSMenu),
+            sel!(popUpMenuPositioningItem:atLocation:inView:),
+            c"B@:@{CGPoint=dd}@",
+            no_native_menu,
+            extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject, CGPoint, *mut AnyObject) -> Bool
         );
     }
     Ok(())

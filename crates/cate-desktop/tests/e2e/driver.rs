@@ -17,6 +17,7 @@ mod saving;
 mod scale;
 mod settings;
 mod shortcuts;
+mod text_menu;
 mod windows;
 
 use super::artifact;

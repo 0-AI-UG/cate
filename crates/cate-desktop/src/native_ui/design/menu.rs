@@ -984,8 +984,13 @@ mod tests {
                 library_menus(&path, found);
             } else if path.extension().is_some_and(|kind| kind == "rs") {
                 let code = fs::read_to_string(&path).unwrap();
-                for name in ["dropdown_", "Popup", ".context_"] {
-                    let menu = [name, if name == "Popup" { "Menu" } else { "menu" }].concat();
+                for (library, menu) in [
+                    ("dropdown_", "menu"),
+                    ("Popup", "Menu"),
+                    (".context_", "menu"),
+                    ("Native", "Menu"),
+                ] {
+                    let menu = [library, menu].concat();
                     if code.contains(&menu) {
                         found.push(format!("{}: {menu}", path.display()));
                     }
