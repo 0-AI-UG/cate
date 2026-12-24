@@ -447,7 +447,7 @@ impl RpcService for CallerService {
                 let source = match &outcome {
                     api::SessionPreparationOutcome::Bound { session } => {
                         if let Some(terminal) = session.terminal {
-                            let catalog = match self.trust.terminal_catalog().await {
+                            let catalog = match self.trust.caller_terminal_catalog().await {
                                 Ok(c) => c,
                                 Err(e) => return auth_error(e),
                             };
@@ -758,7 +758,7 @@ impl RpcService for CallerService {
                         return error(RpcErrorCode::Gone);
                     };
                     if let Some(terminal) = state.terminal {
-                        native = match self.trust.terminal_catalog().await {
+                        native = match self.trust.caller_terminal_catalog().await {
                             Ok(catalog) => catalog
                                 .terminals
                                 .into_iter()

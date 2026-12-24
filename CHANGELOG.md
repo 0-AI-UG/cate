@@ -383,6 +383,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Keyboard shortcuts and menu items such as Settings… work on the Welcome window of the Rust desktop from the start. Before, a new window ignored them until something in it was clicked.
 - A terminal shown from behind another tab in the Rust desktop, such as with Open setup terminal in Settings › Agents, takes the keyboard. Before, typed text went nowhere until the terminal was clicked.
 - VoiceOver reads the totals and models in Usage, the state of each agent in Settings › Agents, why Settings › Power cannot read its settings, and that a settings search found nothing in the Rust desktop.
+- `cate` commands wait a moment while the Rust runtime is busy with other work. Before, one now and then failed with "API operation unavailable", mostly with several agents at once.
 - A click on the tab of a terminal in the Rust desktop keeps the keyboard in that terminal. Before, the next keys went to the canvas until the terminal itself was clicked.
 
 - Backspace and Delete in the title field of a panel in the Rust desktop's sidebar edit the title. Before, they closed the selected workspaces.

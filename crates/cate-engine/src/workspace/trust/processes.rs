@@ -1461,7 +1461,7 @@ impl TrustHandle {
         request: cate_protocol::terminal_rpc::StopRequest,
     ) -> Result<cate_protocol::terminal_rpc::StopReply, crate::TerminalSessionError> {
         let digest = caller::digest(token);
-        self.process_work(move |inner, state| {
+        self.caller_work(move |inner, state| {
             let caller = authorize_caller(
                 inner,
                 state,
@@ -1489,7 +1489,7 @@ impl TrustHandle {
         token: &cate_protocol::CallerToken,
     ) -> Result<cate_protocol::external_api::ControlCursor, TrustedProcessError> {
         let digest = caller::digest(token);
-        self.process_work(move |inner, state| {
+        self.caller_work(move |inner, state| {
             let credential = authorize_caller(
                 inner,
                 state,
@@ -1512,7 +1512,7 @@ impl TrustHandle {
     ) -> Result<cate_protocol::external_api::ControlReply, CallerTargetError> {
         use cate_protocol::external_api as api;
         let digest = caller::digest(token);
-        self.process_work(move |inner, state| {
+        self.caller_work(move |inner, state| {
             {
                 let credential =
                     authorize_caller(inner, state, digest, Some(Some(api::TERMINAL_TYPE)))
@@ -1635,7 +1635,7 @@ impl TrustHandle {
         peer: HookPeer,
     ) -> Result<(), TrustedProcessError> {
         let digest = caller::digest(token);
-        self.process_work(move |inner, state| {
+        self.caller_work(move |inner, state| {
             agent_entry(inner, state, digest, peer)?;
             Ok(())
         })
@@ -1954,7 +1954,7 @@ impl TrustHandle {
         command: Option<Option<cate_protocol::external_api::ApiCommand>>,
     ) -> Result<cate_protocol::terminal_rpc::SessionId, TrustedProcessError> {
         let digest = caller::digest(token);
-        self.process_work(move |inner, state| {
+        self.caller_work(move |inner, state| {
             authorize_caller(inner, state, digest, command)?
                 .session()
                 .ok_or(TrustedProcessError::Unknown)
@@ -1968,7 +1968,7 @@ impl TrustHandle {
         command: cate_protocol::external_api::ApiCommand,
     ) -> Result<cate_protocol::external_api::TargetState, TrustedProcessError> {
         let digest = caller::digest(token);
-        self.process_work(move |inner, state| {
+        self.caller_work(move |inner, state| {
             Ok(authorize_caller(inner, state, digest, Some(Some(command)))?
                 .target
                 .clone())
@@ -1983,7 +1983,7 @@ impl TrustHandle {
         resolved: Result<Option<cate_model::PanelId>, cate_protocol::external_api::TargetRejection>,
     ) -> Result<cate_protocol::external_api::TargetChanged, CallerTargetError> {
         let digest = caller::digest(token);
-        self.process_work(move |inner, state| {
+        self.caller_work(move |inner, state| {
             authorize_caller(
                 inner,
                 state,
@@ -1999,8 +1999,20 @@ impl TrustHandle {
     pub(crate) async fn terminal_catalog(
         &self,
     ) -> Result<cate_protocol::terminal_rpc::TerminalCatalog, TrustedProcessError> {
+        self.terminal_catalog_with_capacity(false).await
+    }
+    /// The same for a `cate` command, which waits for a busy worker.
+    pub(crate) async fn caller_terminal_catalog(
+        &self,
+    ) -> Result<cate_protocol::terminal_rpc::TerminalCatalog, TrustedProcessError> {
+        self.terminal_catalog_with_capacity(true).await
+    }
+    async fn terminal_catalog_with_capacity(
+        &self,
+        wait: bool,
+    ) -> Result<cate_protocol::terminal_rpc::TerminalCatalog, TrustedProcessError> {
         use std::os::unix::process::ExitStatusExt;
-        self.process_work(|inner, state| {
+        self.process_work_with_capacity(wait, |inner, state| {
             let epoch = inner._endpoint.epoch().clone();
             let processes = &mut state.processes;
             processes.programs.retain(|id| {
@@ -3358,6 +3370,15 @@ impl TrustHandle {
         work: impl FnOnce(&Inner, &mut State) -> T + Send + 'static,
     ) -> Result<T, TrustError> {
         self.process_work_with_capacity(false, work).await
+    }
+
+    /// Work for one `cate` command. Nobody repeats a command by itself, so it
+    /// waits in the bounded line instead of failing while the worker is busy.
+    pub(super) async fn caller_work<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Inner, &mut State) -> T + Send + 'static,
+    ) -> Result<T, TrustError> {
+        self.process_work_with_capacity(true, work).await
     }
 
     pub(super) async fn process_work_with_capacity<T: Send + 'static>(

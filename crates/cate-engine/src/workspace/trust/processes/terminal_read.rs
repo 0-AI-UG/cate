@@ -9,7 +9,7 @@ impl TrustHandle {
         terminal: u64,
         lines: Option<u32>,
     ) -> Result<TerminalText, TrustedProcessError> {
-        self.process_work(move |_, state| {
+        self.caller_work(move |_, state| {
             state
                 .processes
                 .entries

@@ -220,4 +220,57 @@ mod tests {
         assert_eq!(credential.target.cursor.revision, u64::MAX);
         assert!(credential.target.target.is_none());
     }
+
+    /// Other work on the trust worker, such as another agent's command, made
+    /// `cate panel list` fail as "API operation unavailable" now and then.
+    #[tokio::test]
+    async fn a_cate_command_waits_for_a_busy_worker() {
+        let fixture = cate_test_support::TestRun::new_in(std::path::Path::new("/tmp")).unwrap();
+        let root = fixture.root().join("p");
+        std::fs::create_dir(&root).unwrap();
+        let runtime = crate::EngineConfig::new(&root, &fixture.root().join("d"))
+            .unwrap()
+            .start_local_terminals()
+            .await
+            .unwrap();
+        let trust = runtime.trust();
+        trust
+            .change(cate_protocol::trust_rpc::TrustChange {
+                expected: trust.current().cursor,
+                trusted: true,
+            })
+            .await
+            .unwrap();
+        let (entered, entry) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel();
+        let worker = trust.clone();
+        let blocking = tokio::spawn(async move {
+            worker
+                .process_work(move |_, _| {
+                    entered.send(()).unwrap();
+                    released
+                        .recv_timeout(std::time::Duration::from_secs(10))
+                        .unwrap();
+                })
+                .await
+        });
+        tokio::task::spawn_blocking(move || {
+            entry
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap()
+        })
+        .await
+        .unwrap();
+        let token = CallerToken::from_bytes([7; 32]);
+        let mut listing = std::pin::pin!(trust.authorize_cli_caller(&token, Some(PANEL_LIST)));
+        let early = tokio::time::timeout(std::time::Duration::from_millis(100), &mut listing).await;
+        assert!(early.is_err(), "gave up on a busy worker: {early:?}");
+        release.send(()).unwrap();
+        blocking.await.unwrap().unwrap();
+        // Answered now: nobody has this token.
+        assert!(matches!(
+            listing.await,
+            Err(crate::workspace::trust::processes::TrustedProcessError::Unknown)
+        ));
+    }
 }

@@ -715,7 +715,7 @@ impl TrustHandle {
         command: api::ApiCommand,
     ) -> Result<Vec<(u64, api::AgentRun)>, RpcError> {
         let digest = caller::digest(token);
-        self.process_work(move |inner, state| {
+        self.caller_work(move |inner, state| {
             let caller = authorize_caller(inner, state, digest, Some(Some(command)))
                 .map_err(caller_error)?;
             if caller.target.cursor.caller.epoch != snapshot.epoch {
@@ -875,7 +875,7 @@ impl TrustHandle {
         + 'static,
     ) -> Result<T, RpcError> {
         let digest = caller::digest(token);
-        self.process_work(move |inner, state| {
+        self.caller_work(move |inner, state| {
             let caller = authorize_caller(inner, state, digest, Some(Some(command)))
                 .map_err(caller_error)?;
             if caller.target.cursor != observed {

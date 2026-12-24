@@ -492,6 +492,11 @@ async fn settings_caller_fixture_process() {
         std::env::var_os("CATE_TEST_SETTINGS_GATE_ROOT").expect("inject private fixture gates"),
     );
     fs::write(directory.join("caller-stage"), "started").unwrap();
+    // Its output goes to a terminal nobody reads, so a panic is told here.
+    let stage = directory.join("caller-stage");
+    std::panic::set_hook(Box::new(move |panic| {
+        let _ = fs::write(&stage, panic.to_string());
+    }));
     let socket = PathBuf::from(
         std::env::var_os("CATE_SOCKET").expect("fixture runtime must inject its socket"),
     );
