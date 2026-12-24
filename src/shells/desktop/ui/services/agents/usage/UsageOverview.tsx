@@ -2,7 +2,7 @@
 // subscription limits of the shown workspace, as its runtime totals them.
 
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { ChevronDown, CircleAlert, CircleDashed } from 'lucide-react'
+import { ChevronDown, CircleAlert, CircleDashed, RotateCw } from 'lucide-react'
 import {
   enumerateDays,
   enumerateHourStarts,
@@ -18,11 +18,11 @@ import {
   type UsageSummary,
 } from '@services/agents/contract'
 import { createUsageReports, type UsageReport } from '@services/agents/client'
-import { LoadingState, PopoverButton } from '../../../kernel/interaction'
+import { LoadingState, PopoverButton, IconButton, Segmented } from '../../../kernel/interaction'
 import { setUiState, useUiState, type UsageMetric, type UsageWindowDays } from '../../../kernel/state'
 import { UsageChart } from './UsageChart'
 import { UsageLimitsSection } from './UsageLimits'
-import { AGENT_COLORS, Metric, RefreshButton, Segmented, agentLabel, agentsWithUsage } from './presentation'
+import { AGENT_COLORS, Metric, agentLabel, agentsWithUsage } from './presentation'
 import { AgentMark } from '../AgentMark'
 
 const METRIC_OPTIONS = [
@@ -128,7 +128,7 @@ export function UsageOverview({ workspace, header }: {
         <Segmented label="Usage metric" value={metric} options={METRIC_OPTIONS} onChange={selectMetric} />
         {/* The period does not apply to Limits; it stays in place, disabled. */}
         <Segmented label="Usage period" value={String(windowDays) as `${UsageWindowDays}`} options={WINDOW_OPTIONS} disabled={showingLimits} onChange={selectWindow} />
-        <RefreshButton label={showingLimits ? 'Refresh limits' : 'Refresh usage'} refreshing={refreshing} onClick={refresh} />
+        <IconButton label={showingLimits ? 'Refresh limits' : 'Refresh usage'} loading={refreshing} onClick={refresh}><RotateCw size={14} /></IconButton>
       </div>
     </div>
   )

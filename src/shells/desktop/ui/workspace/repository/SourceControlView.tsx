@@ -6,7 +6,7 @@ import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore }
 import { GitBranch, Plus, Minus, ArrowUp, ArrowDown, Download, Trash, Archive, X, Check, GitCompareArrows as GitDiff } from 'lucide-react'
 import { RotateCw as ArrowClockwise, ChevronDown as CaretDown, ChevronRight as CaretRight, SquareArrowOutUpRight as BoxArrowUp, History as ClockCounterClockwise } from 'lucide-react'
 import { useRuntime } from '../../kernel/rpc'
-import { Button, LoadingState, SearchField, Spinner, Tooltip } from '../../kernel/interaction'
+import { Button, LoadingState, SearchField, Tooltip, IconButton, TextInput } from '../../kernel/interaction'
 import { errorMessage } from '@kernel/interaction'
 import { pathDisplayName } from '@workspace/files/contract'
 import { GitComparisonView } from './GitComparisonView'
@@ -225,43 +225,33 @@ const BranchPicker: React.FC<{
           <div className="border-y border-subtle bg-surface-1/50 p-3">
             {creating ? (
               <div className="flex gap-1">
-                <input
+                <TextInput
+                  size="sm"
+                  layoutClassName="flex-1 px-2"
+                  aria-label="New branch name"
                   value={newBranchName}
-                  onChange={(e) => setNewBranchName(e.target.value)}
+                  onChange={setNewBranchName}
                   onKeyDown={(e) => { if (e.key === 'Enter') handleCreate(); if (e.key === 'Escape') setCreating(false) }}
-                  className="flex-1 min-w-0 bg-surface-2 border border-subtle rounded-lg px-2 py-1 text-[11px] text-primary placeholder:text-muted focus:outline-none focus:border-subtle"
                   placeholder="New branch name..."
                   autoFocus
                 />
-                <Tooltip label="Create branch">
-                  <button onClick={handleCreate} aria-label="Create branch" className="p-0.5 rounded-lg hover:bg-hover text-success"><Check size={13} /></button>
-                </Tooltip>
-                <Tooltip label="Cancel">
-                  <button onClick={() => setCreating(false)} aria-label="Cancel" className="p-0.5 rounded-lg hover:bg-hover text-muted"><X size={13} /></button>
-                </Tooltip>
+                <IconButton label="Create branch" size={24} tone="success" onClick={handleCreate}><Check size={13} /></IconButton>
+                <IconButton label="Cancel" size={24} tone="muted" onClick={() => setCreating(false)}><X size={13} /></IconButton>
               </div>
             ) : (
               <div className="flex gap-1">
                 <SearchField value={filter} onValueChange={setFilter} placeholder="Filter branches…" containerClassName="flex-1 min-w-0" />
-                <Tooltip label="New branch">
-                  <button
-                    onClick={() => setCreating(true)}
-                    className="p-0.5 rounded-lg hover:bg-hover text-muted hover:text-primary"
-                    aria-label="New branch"
-                  >
-                    <Plus size={13} />
-                  </button>
-                </Tooltip>
-                <Tooltip label="Delete merged local branches">
-                  <button
-                    onClick={() => void handleCleanup()}
-                    disabled={cleaning || localBranches.every((branch) => branch.name === currentBranch)}
-                    className="p-0.5 rounded-lg hover:bg-hover text-muted hover:text-danger disabled:opacity-40"
-                    aria-label="Delete merged local branches"
-                  >
-                    {cleaning ? <Spinner size={13} /> : <Trash size={13} />}
-                  </button>
-                </Tooltip>
+                <IconButton label="New branch" size={32} tone="muted" onClick={() => setCreating(true)}><Plus size={13} /></IconButton>
+                <IconButton
+                  label="Delete merged local branches"
+                  size={32}
+                  tone="danger"
+                  loading={cleaning}
+                  onClick={() => void handleCleanup()}
+                  disabled={cleaning || localBranches.every((branch) => branch.name === currentBranch)}
+                >
+                  <Trash size={13} />
+                </IconButton>
               </div>
             )}
           </div>
@@ -288,18 +278,16 @@ const BranchPicker: React.FC<{
                 {isSelectedCurrent && <span className="text-[9px] text-success flex-shrink-0">current</span>}
                 {!isSelectedCurrent && (
                   <div className="hidden group-hover:flex items-center">
-                    <Tooltip label="Review branch against current">
-                      <button className="p-0.5 rounded-lg hover:bg-hover text-muted hover:text-primary" onClick={(e) => { e.stopPropagation(); onReview(b.name) }} aria-label="Review branch"><GitDiff size={11} /></button>
-                    </Tooltip>
-                    <Tooltip label="Delete branch">
-                      <button
-                        className="p-0.5 rounded-lg hover:bg-hover text-muted hover:text-danger flex-shrink-0"
-                        onClick={(e) => handleDelete(b.name, e)}
-                        aria-label="Delete branch"
-                      >
-                        <Trash size={10} />
-                      </button>
-                    </Tooltip>
+                    <IconButton
+                      label="Review branch"
+                      tooltip="Review branch against current"
+                      size={20}
+                      tone="muted"
+                      onClick={(e) => { e.stopPropagation(); onReview(b.name) }}
+                    >
+                      <GitDiff size={11} />
+                    </IconButton>
+                    <IconButton label="Delete branch" size={20} tone="danger" onClick={(e) => handleDelete(b.name, e)}><Trash size={10} /></IconButton>
                   </div>
                 )}
               </div>
@@ -316,9 +304,15 @@ const BranchPicker: React.FC<{
                 >
                   <GitBranch size={11} className="flex-shrink-0" />
                   <span className="truncate flex-1 min-w-0">{b.name.replace('remotes/', '')}</span>
-                  <Tooltip label="Review branch against current">
-                    <button className="p-0.5 rounded-lg hover:bg-hover text-muted hover:text-primary" onClick={(e) => { e.stopPropagation(); onReview(b.name) }} aria-label="Review branch"><GitDiff size={11} /></button>
-                  </Tooltip>
+                  <IconButton
+                    label="Review branch"
+                    tooltip="Review branch against current"
+                    size={20}
+                    tone="muted"
+                    onClick={(e) => { e.stopPropagation(); onReview(b.name) }}
+                  >
+                    <GitDiff size={11} />
+                  </IconButton>
                 </div>
               ))}
             </>
@@ -606,11 +600,7 @@ export const SourceControlView: React.FC<SourceControlViewProps> = ({ rootPath, 
       {actionError && (
         <div className="flex items-center gap-1 px-2 py-1 bg-danger-tint text-danger text-[11px] flex-shrink-0">
           <span className="flex-1 truncate">{actionError}</span>
-          <Tooltip label="Dismiss">
-            <button onClick={() => setActionError(null)} aria-label="Dismiss" className="p-0.5 hover:bg-hover rounded-lg">
-              <X size={12} />
-            </button>
-          </Tooltip>
+          <IconButton label="Dismiss" size={20} tone="muted" onClick={() => setActionError(null)}><X size={12} /></IconButton>
         </div>
       )}
 
@@ -640,32 +630,10 @@ export const SourceControlView: React.FC<SourceControlViewProps> = ({ rootPath, 
           rows={1}
         />
         <div className="flex gap-1 mt-1.5">
-          <button
-            className="flex-1 inline-flex items-center justify-center gap-1 py-1 rounded-lg text-[11px] font-medium transition-colors disabled:opacity-30 disabled:cursor-not-allowed bg-surface-2 hover:bg-hover text-primary"
-            disabled={!commitMessage.trim() || stagedFiles.length === 0 || committing}
-            onClick={commit}
-          >
-            {committing && <Spinner size={12} />}
-            {committing ? 'Committing' : 'Commit'}
-          </button>
-          <Tooltip label="Stash changes" placement="top">
-            <button
-              className="px-2 py-1 rounded-lg text-[11px] transition-colors bg-surface-2 hover:bg-hover text-secondary"
-              onClick={stash}
-              aria-label="Stash changes"
-            >
-              <Archive size={13} />
-            </button>
-          </Tooltip>
-          <Tooltip label="Pop latest stash" placement="top">
-            <button
-              className="px-2 py-1 rounded-lg text-[11px] transition-colors bg-surface-2 hover:bg-hover text-secondary"
-              onClick={stashPop}
-              aria-label="Pop latest stash"
-            >
-              <BoxArrowUp size={13} />
-            </button>
-          </Tooltip>
+          <Button size="sm" className="flex-1 bg-surface-2" loading={committing} loadingLabel="Committing"
+            disabled={!commitMessage.trim() || stagedFiles.length === 0} onClick={commit}>Commit</Button>
+          <IconButton label="Stash changes" tooltipPlacement="top" onClick={stash}><Archive size={13} /></IconButton>
+          <IconButton label="Pop latest stash" tooltipPlacement="top" onClick={stashPop}><BoxArrowUp size={13} /></IconButton>
         </div>
       </div>
 

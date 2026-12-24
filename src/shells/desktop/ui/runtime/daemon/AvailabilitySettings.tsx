@@ -8,7 +8,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react'
 import { useRuntime } from '../../kernel/rpc'
-import { SecondaryButton, Select, SettingRow, Spinner, Toggle } from '../../kernel/interaction'
+import { SecondaryButton, Select, SettingRow, Spinner, Toggle, Button } from '../../kernel/interaction'
 import { setWorkspaceSetting, useWorkspaceSetting } from '../../kernel/settings'
 import { closeChoiceOf, closeChoiceTriggers, type CloseChoice, type KeepRunningTrigger, type RuntimeNetwork, type RuntimeStatus } from '@runtime/daemon/contract'
 import type { WorkspaceDevice } from '@runtime/pairing/contract'
@@ -107,11 +107,10 @@ export function AvailabilitySettings({ workspaceId, onStop, connected, children 
     ...(choice === 'custom' ? [{ value: 'custom', label: 'Custom' }] : []),
   ]
 
-  const link = 'text-focus-blue hover:underline'
   const hint = paired.length > 0 && choice !== 'always' ? (
     <span className="block text-xs text-warning">
       {deviceNames(paired)} cannot connect once the workspace stops{server ? '' : ` or ${machine} sleeps`}.{' '}
-      <button type="button" className={link} onClick={() => set(closeChoiceTriggers('always'))}>Stay available</button>
+      <Button variant="link" onClick={() => set(closeChoiceTriggers('always'))}>Stay available</Button>
     </span>
   ) : undefined
 

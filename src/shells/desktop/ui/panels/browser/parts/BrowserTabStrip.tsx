@@ -10,7 +10,7 @@ import type { BrowserTab as SessionTab } from '@panels/browser/contract'
 import { BrowserFavicon } from './BrowserFavicon'
 import { faviconForUrl } from '@panels/browser/contract'
 import { clientUi } from '@kernel/interaction'
-import { Tooltip } from '../../../kernel/interaction'
+import { Tooltip, IconButton } from '../../../kernel/interaction'
 
 type BrowserTab = Pick<SessionTab, 'id' | 'url' | 'title'> & { favicon?: string | null; pinned?: boolean }
 
@@ -156,29 +156,13 @@ export function BrowserTabStrip({ tabs, activeTabId, onSelect, onClose, onNewTab
           >
             <BrowserFavicon src={tab.favicon ?? faviconForUrl(tab.url)} size={13} />
             <span className="min-w-0 flex-1 truncate text-[12px]">{labelFor(tab)}</span>
-            <button
-              onClick={(e) => { e.stopPropagation(); onClose(tab.id) }}
-              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-md text-muted transition-opacity hover:bg-hover hover:text-primary ${
-                isActive ? 'opacity-70' : 'opacity-0 group-hover:opacity-100'
-              }`}
-              aria-label="Close tab"
-            >
-              <X size={11} />
-            </button>
+            <IconButton label="Close tab" size={16} tone="muted" onClick={(e) => { e.stopPropagation(); onClose(tab.id) }} className={isActive ? 'opacity-70' : 'opacity-0 group-hover:opacity-100'}><X size={11} /></IconButton>
           </div>
         )
       })}
 
       {/* New tab */}
-      <Tooltip label="New tab">
-        <button
-          onClick={onNewTab}
-          className="flex h-[var(--ctl-h)] w-7 shrink-0 items-center justify-center rounded-[var(--node-tab-radius,6px)] text-muted transition-colors hover:bg-hover hover:text-secondary"
-          aria-label="New tab"
-        >
-          <Plus size={14} />
-        </button>
-      </Tooltip>
+      <IconButton label="New tab" bar tone="muted" onClick={onNewTab}><Plus size={14} /></IconButton>
     </div>
   )
 }

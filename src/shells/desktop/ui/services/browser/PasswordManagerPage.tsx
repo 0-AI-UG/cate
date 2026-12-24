@@ -7,13 +7,18 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Globe, Key, Plus, Trash } from 'lucide-react'
 import { clientUi, errorMessage } from '@kernel/interaction'
-import { InlineNotice, LoadingState, SearchField, Spinner, SecondaryButton, Select } from '../../kernel/interaction'
+import { InlineNotice, LoadingState, SearchField, Spinner, SecondaryButton, Select, IconButton, TextInput, Segmented } from '../../kernel/interaction'
 import { useRuntime } from '../../kernel/rpc'
 import type { BrowserChromeImport, BrowserChromeProfiles, BrowserCredentialSuggestion } from '@services/browser/contract'
 import { browserPageBridge } from '@services/browser/desktop/renderer'
 import { tryClientApp } from '../../app/app'
 
 type PasswordManagerTab = 'passwords' | 'advanced'
+
+const TABS: { value: PasswordManagerTab; label: string }[] = [
+  { value: 'passwords', label: 'Passwords' },
+  { value: 'advanced', label: 'Advanced' },
+]
 
 export function BrowserPasswordManagerPage({ workspaceId }: { workspaceId: string }): JSX.Element {
   const runtime = useRuntime(workspaceId)
@@ -169,19 +174,7 @@ export function BrowserPasswordManagerPage({ workspaceId }: { workspaceId: strin
           <h1 className="text-2xl font-semibold">Password manager</h1>
         </div>
 
-        <div className="mb-8 flex w-fit rounded-xl bg-surface-3 p-1">
-          {(['passwords', 'advanced'] as const).map((value) => (
-            <button
-              key={value}
-              onClick={() => setTab(value)}
-              className={`rounded-lg px-5 py-2 text-sm font-medium capitalize ${
-                tab === value ? 'bg-surface-6 text-primary shadow-sm' : 'text-secondary hover:text-primary'
-              }`}
-            >
-              {value}
-            </button>
-          ))}
-        </div>
+        <div className="mb-8"><Segmented label="Password manager section" value={tab} options={TABS} onChange={setTab} /></div>
 
         {tab === 'passwords' ? (
           <>
@@ -205,33 +198,33 @@ export function BrowserPasswordManagerPage({ workspaceId }: { workspaceId: strin
               >
                 <label className="grid gap-1 text-xs text-muted">
                   Website
-                  <input
+                  <TextInput
                     type="url"
                     required
                     value={manualOrigin}
-                    onChange={(event) => setManualOrigin(event.target.value)}
+                    onChange={setManualOrigin}
                     placeholder="https://example.com"
-                    className="rounded-lg border border-subtle bg-surface-2 px-3 py-2 text-sm text-primary outline-none focus:border-focus-blue"
+                    layoutClassName="w-full px-2"
                   />
                 </label>
                 <label className="grid gap-1 text-xs text-muted">
                   Username
-                  <input
+                  <TextInput
                     value={manualUsername}
-                    onChange={(event) => setManualUsername(event.target.value)}
+                    onChange={setManualUsername}
                     autoComplete="off"
-                    className="rounded-lg border border-subtle bg-surface-2 px-3 py-2 text-sm text-primary outline-none focus:border-focus-blue"
+                    layoutClassName="w-full px-2"
                   />
                 </label>
                 <label className="grid gap-1 text-xs text-muted">
                   Password
-                  <input
+                  <TextInput
                     type="password"
                     required
                     value={manualPassword}
-                    onChange={(event) => setManualPassword(event.target.value)}
+                    onChange={setManualPassword}
                     autoComplete="new-password"
-                    className="rounded-lg border border-subtle bg-surface-2 px-3 py-2 text-sm text-primary outline-none focus:border-focus-blue"
+                    layoutClassName="w-full px-2"
                   />
                 </label>
                 <div className="flex justify-end gap-2">
@@ -265,13 +258,13 @@ export function BrowserPasswordManagerPage({ workspaceId }: { workspaceId: strin
                       {credential.username || 'No username'}
                     </div>
                   </div>
-                  <button
+                  <IconButton
+                    label={`Remove password for ${credential.origin}`}
+                    tone="muted"
                     onClick={() => void removeCredential(credential.id)}
-                    className="rounded-lg p-2 text-muted hover:bg-hover hover:text-primary"
-                    aria-label={`Remove password for ${credential.origin}`}
                   >
                     <Trash size={15} />
-                  </button>
+                  </IconButton>
                 </div>
               ))}
             </div>

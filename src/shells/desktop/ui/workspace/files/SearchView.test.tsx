@@ -90,7 +90,7 @@ describe('the search view', () => {
     await type('files to include', 'src/**, *.ts')
     await type('files to exclude', 'dist/**')
     expect((await nextRun(5)).options).toMatchObject({ includes: ['src/**', '*.ts'], excludes: ['dist/**'], respectIgnore: true })
-    await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Use ignore files"]')!.click())
     expect((await nextRun(6)).options).toMatchObject({ respectIgnore: false })
   })
 

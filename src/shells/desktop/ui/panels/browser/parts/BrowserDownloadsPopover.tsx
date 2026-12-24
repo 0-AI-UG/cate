@@ -1,6 +1,6 @@
 import { useEffect, useRef, type RefObject } from 'react'
 import { CircleCheck as CheckCircle, Download as DownloadSimple, FolderOpen, CircleAlert as WarningCircle, X } from 'lucide-react'
-import { PopoverSurface, useDismissableLayer, useListNavigation, useViewportPopoverPosition } from '../../../kernel/interaction'
+import { PopoverSurface, useDismissableLayer, useListNavigation, useViewportPopoverPosition, IconButton } from '../../../kernel/interaction'
 import type { BrowserDownload } from '@panels/browser/contract'
 
 /** A download as the view shows it; `local` when this client downloaded it
@@ -68,14 +68,7 @@ export function BrowserDownloadsPopover({ downloads, onAction, onClose, triggerR
       >
         <div className="flex h-8 items-center border-b border-subtle px-3">
           <span className="flex-1 text-[13px] font-medium text-primary">Downloads</span>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-md p-1 text-muted hover:bg-hover hover:text-primary"
-            aria-label="Close downloads"
-          >
-            <X size={14} />
-          </button>
+          <IconButton label="Close downloads" size={22} tone="muted" onClick={onClose} className="-mr-1.5"><X size={14} /></IconButton>
         </div>
         <div className="max-h-80 overflow-y-auto p-1">
           {downloads.map((download, index) => {
@@ -106,23 +99,9 @@ export function BrowserDownloadsPopover({ downloads, onAction, onClose, triggerR
                   )}
                 </div></button>
                 {!download.local ? null : active ? (
-                  <button
-                    type="button"
-                    onClick={() => onAction(download, 'cancel')}
-                    className="rounded-md p-1.5 text-muted hover:bg-surface-4 hover:text-primary"
-                    aria-label={`Cancel ${download.filename}`}
-                  >
-                    <X size={14} />
-                  </button>
+                  <IconButton label={`Cancel ${download.filename}`} tone="muted" onClick={() => onAction(download, 'cancel')}><X size={14} /></IconButton>
                 ) : download.state === 'completed' ? (
-                  <button
-                    type="button"
-                    onClick={() => onAction(download, 'show')}
-                    className="rounded-md p-1.5 text-muted hover:bg-surface-4 hover:text-primary"
-                    aria-label={`Show ${download.filename} in folder`}
-                  >
-                    <FolderOpen size={15} />
-                  </button>
+                  <IconButton label={`Show ${download.filename} in folder`} tone="muted" onClick={() => onAction(download, 'show')}><FolderOpen size={15} /></IconButton>
                 ) : null}
               </div>
             )

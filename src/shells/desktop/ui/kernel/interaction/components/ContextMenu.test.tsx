@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { ContextMenuHost, menuPosition, showContextMenu } from './ContextMenu'
+import { ContextMenuHost, menuPosition, showContextMenu, showMenu } from './ContextMenu'
 import { acceleratorLabel } from './Menu'
 import { ListDialog } from './Modal'
 
@@ -102,4 +102,12 @@ it('toggles closed when opened again at the same anchor, and gives focus back', 
   expect(document.querySelector('[role="menu"]')).toBeNull()
   expect(document.activeElement).toBe(button)
   button.remove()
+})
+
+it('Tab in a field of the menu goes on instead of closing it', async () => {
+  await act(async () => { void showMenu([{ type: 'custom', key: 'field', node: <input aria-label="Size" /> }]) })
+  const field = document.querySelector<HTMLInputElement>('[data-context-menu] input')!
+  field.focus()
+  act(() => { field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true })) })
+  expect(document.querySelector('[data-context-menu]')).not.toBeNull()
 })

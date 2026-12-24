@@ -18,7 +18,7 @@ import {
   Image as ImageIcon,
 } from 'lucide-react'
 import { clientUi } from '@kernel/interaction'
-import { Spinner } from '../../kernel/interaction'
+import { Spinner, InlineEditInput } from '../../kernel/interaction'
 import { hasFileRefDrag, joinPath, parentDir, readFileRefDrag, relativeDisplayPath, writeFileRefDrag, type FileEntry } from '@workspace/files/contract'
 import { droppedImport, isOsFileDrag, refDropMode, takeDroppedItems } from './droppedEntries'
 import { setTreeDropDir, useTreeDropDir } from './treeDropDir'
@@ -26,7 +26,6 @@ import type { FileTreeModel } from '@workspace/files/client'
 import type { ContextMenuItem } from '@kernel/interaction/contract'
 import { folderColorClass, lookupNodeDecoration, type GitTree } from './gitStatusDecoration'
 import { canCopyFiles, clipboardFileRefs, copyFileRefs } from './fileClipboard'
-import { InlineEditInput } from './InlineEditInput'
 import { TREE_KEYS } from './treeKeyboardNav'
 import { CreateFileForm } from './CreateFileForm'
 

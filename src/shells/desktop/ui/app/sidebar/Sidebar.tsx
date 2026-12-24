@@ -4,7 +4,7 @@
 
 import React, { useRef, useState } from 'react'
 import { ChartNoAxesCombined, GitPullRequest, Settings as Gear, FileText, type LucideIcon } from 'lucide-react'
-import { CateLogo, Splitter, Tooltip } from '../../kernel/interaction'
+import { CateLogo, Splitter, IconButton } from '../../kernel/interaction'
 import type { ActionId } from '@kernel/interaction/contract'
 import { UpdateButton } from '../chrome/UpdateButton'
 import { useWhatsNewPending } from '../chrome/WhatsNew'
@@ -45,17 +45,16 @@ export function Sidebar({ defaultWidth = 280, minWidth = 220, maxWidth = 400, ov
   const startWidthRef = useRef(0)
 
   const hideButton = (
-    <Tooltip action="toggleSidebar" label="Hide sidebar">
-    <button
-      type="button"
-      className="flex items-center justify-center w-6 h-6 rounded-md text-muted hover:text-secondary hover:bg-hover transition-colors"
+    <IconButton
+      label="Hide sidebar"
+      action="toggleSidebar"
+      size={24}
+      tone="muted"
       style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       onClick={() => useUIStore.getState().setSidebarHidden(true)}
-      aria-label="Hide sidebar"
     >
       <SidebarToggleIcon filled={hidden} />
-    </button>
-    </Tooltip>
+    </IconButton>
   )
 
   const ui = useUIStore.getState
@@ -73,39 +72,42 @@ export function Sidebar({ defaultWidth = 280, minWidth = 220, maxWidth = 400, ov
         }}
       />
       {overlayButtons.filter((b) => hasOverlay(b.view)).map(({ view, label, action, icon: ButtonIcon }) => (
-        <Tooltip key={view} action={action} label={label} placement="top">
-          <button
-            type="button"
-            aria-label={label}
-            onClick={() => ui().openOverlay({ view })}
-            className="pointer-events-auto flex items-center justify-center w-6 h-6 rounded-md text-muted hover:text-secondary hover:bg-hover transition-colors"
-          >
-            <ButtonIcon size={16} className="pointer-events-none" />
-          </button>
-        </Tooltip>
-      ))}
-      <Tooltip action="openSettings" label="Settings" placement="top">
-        <button
-          type="button"
-          aria-label="Settings"
-          aria-pressed={settingsOpen}
-          onClick={() => ui().toggleSettings()}
-          className="pointer-events-auto flex items-center justify-center w-6 h-6 rounded-md text-muted hover:text-secondary hover:bg-hover transition-colors"
+        <IconButton
+          key={view}
+          label={label}
+          action={action}
+          tooltipPlacement="top"
+          size={24}
+          tone="muted"
+          onClick={() => ui().openOverlay({ view })}
+          className="pointer-events-auto"
         >
-          <Gear size={16} className="pointer-events-none" />
-        </button>
-      </Tooltip>
+          <ButtonIcon size={16} className="pointer-events-none" />
+        </IconButton>
+      ))}
+      <IconButton
+        label="Settings"
+        action="openSettings"
+        tooltipPlacement="top"
+        size={24}
+        tone="muted"
+        aria-pressed={settingsOpen}
+        onClick={() => ui().toggleSettings()}
+        className="pointer-events-auto"
+      >
+        <Gear size={16} className="pointer-events-none" />
+      </IconButton>
       <div className="ml-auto flex items-center gap-1 pointer-events-auto">
-        <Tooltip action="whatsNew" label="What's New" placement="top">
-          <button
-            type="button"
-            aria-label="What's New"
-            onClick={whatsNew.open}
-            className={`flex items-center justify-center w-6 h-6 rounded-md hover:bg-hover transition-colors ${whatsNew.pending ? 'text-focus-blue' : 'text-muted hover:text-secondary'}`}
-          >
-            <FileText size={16} className="pointer-events-none" />
-          </button>
-        </Tooltip>
+        <IconButton
+          label="What's New"
+          action="whatsNew"
+          tooltipPlacement="top"
+          size={24}
+          tone={whatsNew.pending ? 'accent' : 'muted'}
+          onClick={whatsNew.open}
+        >
+          <FileText size={16} className="pointer-events-none" />
+        </IconButton>
         <UpdateButton />
       </div>
     </div>

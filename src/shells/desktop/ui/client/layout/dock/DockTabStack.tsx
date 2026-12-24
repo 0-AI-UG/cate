@@ -12,7 +12,7 @@ import {
   type DockStack,
   type PanelRecord,
 } from '@workspace/document/contract'
-import { Tooltip } from '../../../kernel/interaction'
+import { IconButton } from '../../../kernel/interaction'
 import { registerStackCommands } from './actions'
 import { clientStateFor } from '@client/document'
 import { useClientState, useDocument } from '../../document'
@@ -156,7 +156,6 @@ export function DockTabStack({
   // A floating tab bar (a canvas) lets the view show behind it.
   const floating = !compact && !!activeRecord && !!panelDefinition(activeRecord.type)?.chrome?.floatingTabBar
   const flush = !!activeRecord && !!panelDefinition(activeRecord.type)?.chrome?.flushTabBar
-  const buttonSize = compact ? 'w-[22px] h-[22px]' : 'w-6 h-6'
 
   return (
     <div
@@ -227,46 +226,48 @@ export function DockTabStack({
         )}
 
         {activePanelId && (
-          <Tooltip action={splitAllowed ? 'splitRight' : undefined} label={splitAllowed ? 'Split right' : 'Not enough space to split'}>
-            <button
-              className={`flex items-center justify-center self-center rounded-[var(--node-tab-radius,6px)] text-muted hover:text-primary hover:bg-hover cursor-pointer ${buttonSize}`}
-              aria-label="Split Right"
-              disabled={!splitAllowed}
-              style={!splitAllowed ? { opacity: 0.4, cursor: 'not-allowed' } : undefined}
-              onClick={() => actions.splitPanel()}
-            >
-              <Columns size={compact ? 12 : 14} />
-            </button>
-          </Tooltip>
+          <IconButton
+            label="Split Right"
+            action={splitAllowed ? 'splitRight' : undefined}
+            tooltip={splitAllowed ? 'Split right' : 'Not enough space to split'}
+            bar
+            tone="muted"
+            disabled={!splitAllowed}
+            style={!splitAllowed ? { opacity: 0.4, cursor: 'not-allowed' } : undefined}
+            onClick={() => actions.splitPanel()}
+            className="self-center"
+          >
+            <Columns size={compact ? 12 : 14} />
+          </IconButton>
         )}
 
         {(restorable || maximizable) && (
-          <Tooltip action="toggleMaximizedStack" label={restorable ? 'Restore' : 'Maximize'}>
-            <button
-              type="button"
-              aria-label={restorable ? 'Restore' : 'Maximize'}
-              aria-pressed={restorable}
-              className={`flex items-center justify-center self-center rounded-[var(--node-tab-radius,6px)] text-muted hover:text-primary hover:bg-hover cursor-pointer ${buttonSize}`}
-              onMouseDown={(event) => event.stopPropagation()}
-              onClick={toggleMaximized}
-            >
-              {restorable ? <Minimize2 size={compact ? 12 : 14} /> : <Maximize2 size={compact ? 12 : 14} />}
-            </button>
-          </Tooltip>
+          <IconButton
+            label={restorable ? 'Restore' : 'Maximize'}
+            action="toggleMaximizedStack"
+            bar
+            tone="muted"
+            aria-pressed={restorable}
+            onMouseDown={(event) => event.stopPropagation()}
+            onClick={toggleMaximized}
+            className="self-center"
+          >
+            {restorable ? <Minimize2 size={compact ? 12 : 14} /> : <Maximize2 size={compact ? 12 : 14} />}
+          </IconButton>
         )}
 
         {dockable && activePanelId && (
-          <Tooltip action="moveIntoDock" label="Move into Dock">
-            <button
-              type="button"
-              aria-label="Move into Dock"
-              className={`flex items-center justify-center self-center rounded-[var(--node-tab-radius,6px)] text-muted hover:text-primary hover:bg-hover cursor-pointer ${buttonSize}`}
-              onMouseDown={(event) => event.stopPropagation()}
-              onClick={() => moveIntoDock(workspaceId, activePanelId)}
-            >
-              <ArrowUpFromLine size={compact ? 12 : 14} />
-            </button>
-          </Tooltip>
+          <IconButton
+            label="Move into Dock"
+            action="moveIntoDock"
+            bar
+            tone="muted"
+            onMouseDown={(event) => event.stopPropagation()}
+            onClick={() => moveIntoDock(workspaceId, activePanelId)}
+            className="self-center"
+          >
+            <ArrowUpFromLine size={compact ? 12 : 14} />
+          </IconButton>
         )}
 
         {trailingControls && (

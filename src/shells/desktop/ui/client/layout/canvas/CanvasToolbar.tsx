@@ -362,19 +362,16 @@ function CanvasToolbar({ workspaceId, canvasId, canvasPanelId }: CanvasToolbarPr
             </CanvasToolbarButton>
             <div className="w-px h-3 bg-surface-5 mx-0.5 shrink-0" />
             {/* The map toggle doubles as a handle: a drag re-docks the card to the corner the cursor ends in. */}
-            <Tooltip action="toggleMinimap" label={`${minimapOpen ? 'Hide' : 'Show'} minimap`}>
-              <button
-                type="button"
-                onMouseDown={handleMinimapHandleMouseDown}
-                onClick={handleMinimapToggleClick}
-                aria-label={minimapOpen ? 'Hide minimap' : 'Show minimap'}
-                aria-pressed={minimapOpen}
-                style={{ WebkitTapHighlightColor: 'transparent' }}
-                className={`h-7 w-7 shrink-0 flex items-center justify-center rounded-lg hover:bg-hover-strong hover:text-primary active:scale-[0.94] focus:outline-none focus-visible:outline-none transition-colors duration-100 ${minimapOpen ? 'bg-hover-strong text-primary' : 'text-muted'}`}
-              >
-                <MapTrifold size={16} />
-              </button>
-            </Tooltip>
+            <CanvasToolbarButton
+              action="toggleMinimap"
+              label={minimapOpen ? 'Hide minimap' : 'Show minimap'}
+              active={minimapOpen}
+              tooltipPlacement="top"
+              onMouseDown={handleMinimapHandleMouseDown}
+              onClick={handleMinimapToggleClick}
+            >
+              <MapTrifold size={16} />
+            </CanvasToolbarButton>
           </div>
         </div>
       </div>

@@ -21,8 +21,7 @@ import { createContext, forwardRef, useContext, useEffect, useId, useLayoutEffec
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { isTopDialogLayer, useEscapeLayer } from './dialogLayers'
-import { Tooltip } from './Tooltip'
-import { buttonClassName } from './Button'
+import { IconButton, buttonClassName } from './Button'
 import { ESCAPE_KEY, Kbd } from './Keys'
 
 /** The line under a dialog's title (where, which file, which version). */
@@ -226,16 +225,7 @@ export function ModalCard({
           </div>
           {headerActions}
           {close && onClose && (
-            <Tooltip label="Close" keys={ESCAPE_KEY}>
-              <button
-                type="button"
-                onClick={onClose}
-                className="flex items-center justify-center w-5 h-5 -mr-1 rounded-md text-muted hover:text-primary hover:bg-hover transition-colors"
-                aria-label="Close"
-              >
-                <X size={13} />
-              </button>
-            </Tooltip>
+            <IconButton label="Close" keys={ESCAPE_KEY} size={20} tone="muted" onClick={onClose} className="-mr-1"><X size={13} /></IconButton>
           )}
         </div>
       )}

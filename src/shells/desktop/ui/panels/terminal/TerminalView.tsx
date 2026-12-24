@@ -11,10 +11,11 @@
 // The xterm has the PTY's grid (parts/grid); a Fit button fits the PTY to
 // this view when it fits another.
 
+import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useRuntime } from '../../kernel/rpc'
 import { useWorkspaceSetting } from '../../kernel/settings'
-import { Button, ESCAPE_KEY, getActiveTheme, isMacKeyboard, panelMayTakeFocus, SearchField, Spinner, subscribeTheme, Tooltip } from '../../kernel/interaction'
+import { Button, ESCAPE_KEY, getActiveTheme, isMacKeyboard, panelMayTakeFocus, SearchField, Spinner, subscribeTheme, IconButton } from '../../kernel/interaction'
 import { clientUi } from '@kernel/interaction'
 import { storedShortcut } from '@kernel/interaction/contract'
 import type { TerminalBinding } from '@services/terminal/client'
@@ -347,15 +348,9 @@ export default function TerminalView({
             placeholder="Search terminal..."
             containerClassName="flex-1 min-w-0"
           />
-          <Tooltip label="Previous match" keys={PREVIOUS_MATCH_KEY}>
-            <button type="button" aria-label="Previous match" onClick={() => find(query, 'previous')} className="text-secondary hover:text-primary text-xs px-1">↑</button>
-          </Tooltip>
-          <Tooltip label="Next match" keys={NEXT_MATCH_KEY}>
-            <button type="button" aria-label="Next match" onClick={() => find(query, 'next')} className="text-secondary hover:text-primary text-xs px-1">↓</button>
-          </Tooltip>
-          <Tooltip label="Close" keys={ESCAPE_KEY}>
-            <button type="button" aria-label="Close search" onClick={closeSearch} className="text-secondary hover:text-primary text-xs px-1">✕</button>
-          </Tooltip>
+          <IconButton label="Previous match" keys={PREVIOUS_MATCH_KEY} size={24} onClick={() => find(query, 'previous')}><ArrowUp size={13} /></IconButton>
+          <IconButton label="Next match" keys={NEXT_MATCH_KEY} size={24} onClick={() => find(query, 'next')}><ArrowDown size={13} /></IconButton>
+          <IconButton label="Close search" tooltip="Close" keys={ESCAPE_KEY} size={24} onClick={closeSearch}><X size={13} /></IconButton>
         </div>
       )}
       <div ref={fitAreaRef} className="flex min-h-0 flex-1 flex-col">

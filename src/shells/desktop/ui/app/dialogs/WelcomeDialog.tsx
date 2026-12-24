@@ -4,7 +4,7 @@
 // Informational only: there is no choice, just the privacy policy link.
 
 import { useState } from 'react'
-import { CateLogo, Spinner } from '../../kernel/interaction'
+import { CateLogo, Spinner, Button } from '../../kernel/interaction'
 import { clientUi } from '@kernel/interaction'
 import { track } from '../desktop'
 import { TELEMETRY_NOTICE_VERSION, setUiState, useUiState } from '../../kernel/state'
@@ -121,13 +121,7 @@ export function WelcomeDialog(): JSX.Element | null {
           {/* Telemetry notice, informational only. */}
           <p className="text-center text-[12px] text-secondary leading-relaxed">
             Cate collects usage data and crash reports.{' '}
-            <button
-              type="button"
-              onClick={() => openLink(PRIVACY_URL, 'privacy_policy')}
-              className="text-accent hover:underline font-medium"
-            >
-              Privacy Policy
-            </button>
+            <Button variant="link" className="font-medium" onClick={() => openLink(PRIVACY_URL, 'privacy_policy')}>Privacy Policy</Button>
           </p>
 
           <button

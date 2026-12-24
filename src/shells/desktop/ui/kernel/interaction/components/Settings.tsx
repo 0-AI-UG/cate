@@ -2,10 +2,11 @@
 // The settings window provides SettingsSearchContext; outside it
 // every row shows.
 
-import { createContext, useContext, useEffect, useId, useState } from 'react'
-import type { ButtonHTMLAttributes, KeyboardEvent, ReactNode } from 'react'
+import { createContext, useContext, useId } from 'react'
+import type { ButtonHTMLAttributes, ReactNode } from 'react'
 import { Button } from './Button'
 import { DropdownSelect } from './DropdownSelect'
+import { FieldLabelContext } from './Field'
 import { SwitchTrack } from './Switch'
 
 export interface SettingsSearchState {
@@ -30,8 +31,6 @@ export function matchesQuery(text: string | undefined, query: string): boolean {
   return (text ?? '').toLowerCase().includes(query)
 }
 
-const SettingLabelContext = createContext<string | undefined>(undefined)
-
 // -----------------------------------------------------------------------------
 // SettingRow — label + control layout
 // -----------------------------------------------------------------------------
@@ -55,7 +54,7 @@ export function SettingRow({ label, description, keywords, hint, children }: Set
     return null
   }
   return (
-    <SettingLabelContext.Provider value={labelId}>
+    <FieldLabelContext.Provider value={labelId}>
     <div data-srow className="-mx-3 flex min-h-14 items-center justify-between border-b border-subtle px-3 py-2 last:border-b-0">
       <div className="flex flex-col min-w-0">
         <span id={labelId} className="text-[13px] font-medium text-primary">{label}</span>
@@ -64,7 +63,7 @@ export function SettingRow({ label, description, keywords, hint, children }: Set
       </div>
       <div className="flex-shrink-0 ml-4">{children}</div>
     </div>
-    </SettingLabelContext.Provider>
+    </FieldLabelContext.Provider>
   )
 }
 
@@ -116,10 +115,12 @@ interface ToggleProps {
   onChange: (value: boolean) => void
   disabled?: boolean
   label?: string
+  /** Sized for a panel's small text. */
+  small?: boolean
 }
 
-export function Toggle({ checked, onChange, disabled, label }: ToggleProps) {
-  const labelledBy = useContext(SettingLabelContext)
+export function Toggle({ checked, onChange, disabled, label, small }: ToggleProps) {
+  const labelledBy = useContext(FieldLabelContext)
   return (
     <button
       type="button"
@@ -131,123 +132,8 @@ export function Toggle({ checked, onChange, disabled, label }: ToggleProps) {
       onClick={() => onChange(!checked)}
       className="inline-flex shrink-0 rounded-full disabled:opacity-40 disabled:cursor-default"
     >
-      <SwitchTrack on={checked} />
+      <SwitchTrack on={checked} small={small} />
     </button>
-  )
-}
-
-// -----------------------------------------------------------------------------
-// Text input
-// -----------------------------------------------------------------------------
-
-// Shared appearance for settings text inputs. Width (`w-48`) and horizontal
-// padding (`px-2`) are split out so callers can override just those via
-// `layoutClassName` while keeping the surface/border/focus styling identical.
-const TEXT_INPUT_LAYOUT = 'w-48 px-2'
-const TEXT_INPUT_BASE =
-  'bg-surface-5 border border-subtle rounded-md py-1 text-sm text-primary placeholder:text-muted focus:border-focus-blue focus:outline-none'
-
-interface TextInputProps {
-  value: string
-  onChange: (value: string) => void
-  placeholder?: string
-  /** Defaults to 'text'. Use 'password' for secrets. */
-  type?: 'text' | 'password'
-  onKeyDown?: (e: KeyboardEvent<HTMLInputElement>) => void
-  onBlur?: () => void
-  disabled?: boolean
-  /**
-   * Replaces the default width + horizontal padding (`w-48 px-2`). Use to widen
-   * the field (`flex-1`, `w-full`) or shift padding (`pl-7 pr-2`) while keeping
-   * the rest of the styling.
-   */
-  layoutClassName?: string
-  /** Extra classes appended after the base (e.g. `font-mono`). */
-  className?: string
-}
-
-export function TextInput({
-  value,
-  onChange,
-  placeholder,
-  type = 'text',
-  onKeyDown,
-  onBlur,
-  disabled,
-  layoutClassName = TEXT_INPUT_LAYOUT,
-  className,
-}: TextInputProps) {
-  const labelledBy = useContext(SettingLabelContext)
-  return (
-    <input
-      type={type}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      onKeyDown={onKeyDown}
-      onBlur={onBlur}
-      placeholder={placeholder}
-      disabled={disabled}
-      aria-labelledby={labelledBy}
-      className={`${layoutClassName} ${TEXT_INPUT_BASE}${className ? ` ${className}` : ''}`}
-    />
-  )
-}
-
-// -----------------------------------------------------------------------------
-// Number input with stepper
-// -----------------------------------------------------------------------------
-
-interface NumberInputProps {
-  value: number
-  onChange: (value: number) => void
-  min?: number
-  max?: number
-  step?: number
-}
-
-export function NumberInput({ value, onChange, min, max, step = 1 }: NumberInputProps) {
-  const labelledBy = useContext(SettingLabelContext)
-  // Keep a local draft string so the user can freely clear the field and type
-  // intermediate values. We only parse + clamp on commit (blur / Enter), never
-  // on every keystroke — otherwise empty input snaps to 0 and partial values
-  // get clamped mid-type. Sync the draft from the prop whenever it changes
-  // externally (and while not actively editing).
-  const [draft, setDraft] = useState(String(value))
-  const [editing, setEditing] = useState(false)
-
-  useEffect(() => {
-    if (!editing) setDraft(String(value))
-  }, [value, editing])
-
-  const commit = () => {
-    setEditing(false)
-    const v = Number(draft)
-    if (draft.trim() === '' || isNaN(v)) {
-      // Revert to the last valid value.
-      setDraft(String(value))
-      return
-    }
-    const clamped = Math.min(Math.max(v, min ?? -Infinity), max ?? Infinity)
-    setDraft(String(clamped))
-    if (clamped !== value) onChange(clamped)
-  }
-
-  return (
-    <input
-      type="number"
-      value={draft}
-      onFocus={() => setEditing(true)}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') e.currentTarget.blur()
-      }}
-      min={min}
-      max={max}
-      step={step}
-      aria-labelledby={labelledBy}
-      className="w-20 bg-surface-5 border border-subtle rounded-md px-2 py-1 text-sm text-primary text-center focus:border-focus-blue focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-    />
   )
 }
 
@@ -268,7 +154,7 @@ interface SelectProps {
 
 /** A setting's choice: the shared DropdownSelect, labelled by its row. */
 export function Select({ value, onChange, options }: SelectProps) {
-  const labelledBy = useContext(SettingLabelContext)
+  const labelledBy = useContext(FieldLabelContext)
   return (
     <DropdownSelect
       value={value}
@@ -293,7 +179,7 @@ interface SliderProps {
 }
 
 export function Slider({ value, onChange, min, max, step }: SliderProps) {
-  const labelledBy = useContext(SettingLabelContext)
+  const labelledBy = useContext(FieldLabelContext)
   return (
     <input
       type="range"

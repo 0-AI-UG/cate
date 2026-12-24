@@ -15,7 +15,7 @@ import { Split as ArrowsSplit } from 'lucide-react'
 import { useRuntime } from '../../kernel/rpc'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import type { MenuAnchor } from '@kernel/interaction/contract'
-import { ActionBarFlyout, Button, Icon, IconButton, MENU_HEADING, MENU_ROW, MENU_SEPARATOR, MoreButton, Spinner, Tooltip, useActionBarFlyout, useFocusWhileShown, useListNavigation, type ActionBarFlyoutState, type ListNavigation, type ListRowNavProps } from '../../kernel/interaction'
+import { ActionBarFlyout, Button, Icon, IconButton, MENU_HEADING, MENU_ROW, MENU_SEPARATOR, MoreButton, Spinner, Tooltip, useActionBarFlyout, useFocusWhileShown, useListNavigation, type ActionBarFlyoutState, type ListNavigation, type ListRowNavProps, InlineEditInput } from '../../kernel/interaction'
 import { isLiveWorktree, worktreeColor, worktreeLabel, type JoinedWorktree } from '@workspace/repository/contract'
 import { worktreeState, type WorktreeLaunchType } from '@workspace/repository/client'
 import { useRepositoryUi } from './context'
@@ -156,9 +156,7 @@ const WorktreeMenu: React.FC<{
       {error && (
         <div className="px-3 pt-2 flex items-start gap-1.5 text-[11px] text-danger">
           <span className="flex-1 whitespace-pre-line">{error}</span>
-          <button onClick={() => setError(null)} aria-label="Dismiss" className="opacity-60 hover:opacity-100">
-            <X size={11} />
-          </button>
+          <IconButton label="Dismiss" size={18} tone="muted" onClick={() => setError(null)}><X size={11} /></IconButton>
         </div>
       )}
 
@@ -176,12 +174,7 @@ const WorktreeMenu: React.FC<{
             <br />
             This folder isn’t one yet.
           </span>
-          <button
-            onClick={() => void handleInit()}
-            className="px-3 py-1.5 rounded-lg bg-surface-3 hover:bg-surface-4 text-secondary hover:text-primary text-[12px] transition-colors"
-          >
-            Initialize git repository
-          </button>
+          <Button onClick={() => void handleInit()}>Initialize git repository</Button>
         </div>
       ) : creating ? (
         <CreateWorktreeForm
@@ -428,17 +421,15 @@ const WorktreeRow: React.FC<{
     >
       <div className={MENU_ROW} data-menu-item={menuItem} data-key={digit}>
         {renaming ? (
-          <input
+          <InlineEditInput
             autoFocus
             disabled={disabled}
             value={renameValue}
-            onChange={(e) => setRenameValue(e.target.value)}
-            onKeyDown={(e) => {
-              // Back to the list; leaving the field saves the name.
-              if (e.key === 'Enter') e.currentTarget.closest<HTMLElement>('[role="listbox"]')?.focus()
-              if (e.key === 'Escape') setRenaming(false)
-            }}
-            onBlur={commitRename}
+            onChange={setRenameValue}
+            // Back to the list; leaving the field saves the name.
+            onEnter={(field) => field.closest<HTMLElement>('[role="listbox"]')?.focus()}
+            onSubmit={commitRename}
+            onCancel={() => setRenaming(false)}
             className="flex-1 min-w-0 bg-surface-5 rounded px-1 border border-focus outline-none text-primary"
           />
         ) : (

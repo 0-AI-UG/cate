@@ -15,6 +15,7 @@ import { Check, ChevronRight, GripVertical } from 'lucide-react'
 import type { ActionId, MenuAnchor } from '@kernel/interaction/contract'
 import { useFocusWhileShown, useListNavigation } from '../listNavigation'
 import { isMacKeyboard } from '../platform'
+import { isTextEntry } from '../textEntry'
 import { useActionKeyLabel } from '../shortcuts/hooks'
 import { MoreButton } from './MoreButton'
 import { FloatingLayer, POPOVER_SURFACE } from './Popover'
@@ -134,6 +135,12 @@ export interface MenuListProps {
   id?: string
 }
 
+/** Someone is typing in an open submenu: the pointer crossing its parent does
+ *  not take it away. */
+function typingInSubmenu(): boolean {
+  return isTextEntry(document.activeElement) && !!document.activeElement?.closest('[data-menu-submenu]')
+}
+
 export function MenuList({ entries, onPick, label, labelledBy, role = 'menu', autoFocus = true, initialId, onHighlight, onBack, header, typeInto, tail = [], empty, className = '', rowsClassName = '', id: idProp }: MenuListProps): JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   const generatedId = useId()
@@ -200,7 +207,7 @@ export function MenuList({ entries, onPick, label, labelledBy, role = 'menu', au
         aria-expanded={entry.opensView ? false : entry.expanded}
         data-menu-view={entry.opensView ? entry.id : undefined}
         aria-label={entry.ariaLabel}
-        onMouseEnter={() => { if (entry.enabled !== false) { nav.setActive(row); if (entry.submenu?.length) openSub(row, false); else setSub(null) } }}
+        onMouseEnter={() => { if (entry.enabled !== false && !typingInSubmenu()) { nav.setActive(row); if (entry.submenu?.length) openSub(row, false); else setSub(null) } }}
         onMouseDown={entry.onDrag}
         onContextMenu={entry.onMenu && ((event) => { event.preventDefault(); entry.onMenu!() })}
         className={`${MENU_ROW} ${entry.onDrag ? DRAGGABLE_ROW : ''} ${row === nav.active ? 'bg-row-selected' : ''} ${entry.danger ? 'text-danger' : ''}`}

@@ -3,10 +3,10 @@ import { ChevronDown, Download, LogIn } from 'lucide-react'
 import { clientUi } from '@kernel/interaction'
 import type { AgentId, AgentSetupInfo, AgentSetupOperation } from '@services/agents/contract'
 import { useRuntime } from '../../kernel/rpc'
-import { LoadingState, SearchableBlock, Spinner, Tooltip } from '../../kernel/interaction'
+import { LoadingState, SearchableBlock, Spinner, Tooltip, Button } from '../../kernel/interaction'
 import { useAgentAvailability } from './useAgentAvailability'
 import { AgentMark } from './AgentMark'
-import { AgentHookControl, AgentSetupRow, agentSetupActionClass as actionClass, useAgentHookSettings } from './AgentHooksSettings'
+import { AgentHookControl, AgentSetupRow, useAgentHookSettings } from './AgentHooksSettings'
 
 function authenticationLabel(auth: AgentSetupInfo['authentication']): string {
   if (auth.status === 'signed-out') return 'Not signed in'
@@ -101,7 +101,7 @@ export function AgentSetupSettings({ workspaceId, onOpenSetupTerminal }: {
             {open && <div id={`agent-options-${agent.agentId}`} role="region" aria-labelledby={`agent-heading-${agent.agentId}`} className="pb-1">
               {installed && <AgentSetupRow
                 label="Account"
-                action={agent.canLogin ? <button type="button" className={actionClass} disabled={working} onClick={() => { void begin(agent.agentId, 'login') }}><LogIn size={12} />{agent.authentication.status === 'signed-in' ? 'Switch account' : 'Sign in'}</button> : undefined}
+                action={agent.canLogin ? <Button size="sm" disabled={working} onClick={() => { void begin(agent.agentId, 'login') }}><LogIn size={12} />{agent.authentication.status === 'signed-in' ? 'Switch account' : 'Sign in'}</Button> : undefined}
               >
                 {identity}{agent.authentication.plan ? ` · ${agent.authentication.plan}` : ''}
               </AgentSetupRow>}
@@ -109,8 +109,8 @@ export function AgentSetupSettings({ workspaceId, onOpenSetupTerminal }: {
               <AgentSetupRow
                 label={installed ? 'Version' : 'Install'}
                 action={<span className="flex items-center gap-1.5">
-                  {!installed && agent.canInstall && <button type="button" className={actionClass} disabled={working} onClick={() => { void begin(agent.agentId, 'install') }}>Install</button>}
-                  <Tooltip label="Official download"><button type="button" aria-label={`${agent.displayName} download`} className={actionClass} onClick={() => clientUi().openExternal(agent.downloadUrl)}><Download size={12} />Download</button></Tooltip>
+                  {!installed && agent.canInstall && <Button size="sm" disabled={working} onClick={() => { void begin(agent.agentId, 'install') }}>Install</Button>}
+                  <Tooltip label="Official download"><Button size="sm" aria-label={`${agent.displayName} download`} onClick={() => clientUi().openExternal(agent.downloadUrl)}><Download size={12} />Download</Button></Tooltip>
                 </span>}
               >
                 {installed ? <span className="font-mono text-[11px]">{agent.installation.version ?? 'unknown'}</span> : agent.installation.detail ?? 'Not installed'}
@@ -119,8 +119,8 @@ export function AgentSetupSettings({ workspaceId, onOpenSetupTerminal }: {
             {operation && (operation.status === 'running' || operation.status === 'failed') && <div role="status" className="mt-2 flex flex-wrap items-center gap-2 text-xs text-secondary">
               {operation.status === 'running' && <Spinner size={12} />}
               <span>{operation.status === 'running' ? operation.action === 'login' ? 'Signing in' : 'Installing' : operation.message ?? 'Setup failed.'}</span>
-              {operation.panelId && onOpenSetupTerminal && <button type="button" className={actionClass} disabled={pending.includes(agent.agentId)} onClick={() => { void perform(agent.agentId, async () => { if (!await onOpenSetupTerminal(operation.panelId!)) throw new Error('The setup terminal is no longer open. Start setup again to open a new terminal.') }) }}>Open setup terminal</button>}
-              {operation.status === 'running' && <button type="button" className={actionClass} disabled={pending.includes(agent.agentId)} onClick={() => { void perform(agent.agentId, async () => { await runtime.agents.setupCancel({ operationId: operation.id }) }) }}>Cancel</button>}
+              {operation.panelId && onOpenSetupTerminal && <Button size="sm" disabled={pending.includes(agent.agentId)} onClick={() => { void perform(agent.agentId, async () => { if (!await onOpenSetupTerminal(operation.panelId!)) throw new Error('The setup terminal is no longer open. Start setup again to open a new terminal.') }) }}>Open setup terminal</Button>}
+              {operation.status === 'running' && <Button size="sm" disabled={pending.includes(agent.agentId)} onClick={() => { void perform(agent.agentId, async () => { await runtime.agents.setupCancel({ operationId: operation.id }) }) }}>Cancel</Button>}
             </div>}
             {errors[agent.agentId] && <p role="alert" className="mt-2 text-xs text-muted">{errors[agent.agentId]}</p>}
           </div>

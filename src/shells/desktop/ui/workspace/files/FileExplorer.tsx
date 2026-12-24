@@ -6,7 +6,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { RotateCw as ArrowClockwise, FilePlus, FolderPlus, Search as MagnifyingGlass } from 'lucide-react'
 import { clientUi } from '@kernel/interaction'
-import { LoadingState, SearchField, SidebarSectionHeader, SidebarHeaderButton, isTextEntry } from '../../kernel/interaction'
+import { LoadingState, SearchField, SidebarSectionHeader, SidebarHeaderButton, isTextEntry, Button } from '../../kernel/interaction'
 import { joinPath, parentDir, pathDisplayName, readFileRefDrag, type FileEntry as FileTreeNodeType } from '@workspace/files/contract'
 import { VirtualFileRows, type VirtualFileRowsHandle } from './VirtualFileRows'
 import type { FileTreeModel } from '@workspace/files/client'
@@ -540,7 +540,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ resource, rootPath, 
         <div role="alert" className="shrink-0 px-3 py-3 text-xs text-muted">
           <p className="font-medium text-primary">Could not load files</p>
           <p className="mt-1 break-words">{loadError}</p>
-          <button type="button" className="mt-2 rounded-md bg-surface-2 px-3 py-1.5 text-primary hover:bg-hover" onClick={() => void resource.retry()}>Retry</button>
+          <Button size="sm" className="mt-2" onClick={() => void resource.retry()}>Retry</Button>
         </div>
       )}
       {/* Tree content */}

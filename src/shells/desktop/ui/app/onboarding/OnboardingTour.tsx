@@ -8,7 +8,7 @@ import { X } from 'lucide-react'
 import { track } from '../desktop'
 import { TELEMETRY_NOTICE_VERSION, setUiState, useUiState } from '../../kernel/state'
 import { actionSpec } from '@kernel/interaction'
-import { BACKDROP, COMPACT_DIALOG_WIDTH, ListRow, ModalCard, isMacKeyboard, trapDialogFocus, useActionKeyLabel, useEscapeLayer } from '../../kernel/interaction'
+import { BACKDROP, COMPACT_DIALOG_WIDTH, ListRow, ModalCard, isMacKeyboard, trapDialogFocus, useActionKeyLabel, useEscapeLayer, IconButton } from '../../kernel/interaction'
 import { CommandPalettePreview } from '../palette/CommandPalette'
 import { ONBOARDING_STEPS, type OnboardingStep } from './steps'
 import doneHeader from '../assets/done-header.jpg'
@@ -246,9 +246,7 @@ export function OnboardingTour(): JSX.Element | null {
           wrapTitle
           showClose={false}
           headerActions={!hero && (
-            <button type="button" onClick={() => finish('skipped')} className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-primary" aria-label="Skip tour">
-              <X size={13} />
-            </button>
+            <IconButton label="Skip tour" size={20} tone="muted" onClick={() => finish('skipped')}><X size={13} /></IconButton>
           )}
           bodyClassName="relative min-h-0 px-1.5 pb-1.5 pt-0.5"
           hints={[{ keys: ['←', '→'], label: 'Navigate' }, { keys: ['Esc'], label: 'Skip' }]}

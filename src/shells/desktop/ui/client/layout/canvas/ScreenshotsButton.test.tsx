@@ -182,9 +182,9 @@ it('opens screenshots from the shelf and the bar, navigates with the arrows and 
     expect(dialog().querySelector('[aria-label="Download screenshot"]')?.getAttribute('href')).toBe('data:image/png;base64,iVBORw==')
     expect(dialog().querySelector('[aria-label="Download screenshot"]')?.getAttribute('download')).toBe('second.png')
     await act(async () => (dialog().querySelector('[aria-label="Zoom in"]') as HTMLButtonElement).click())
-    expect(dialog().querySelector('[aria-label="Fit screenshot"]')?.textContent).toBe('120%')
-    await act(async () => (dialog().querySelector('[aria-label="Fit screenshot"]') as HTMLButtonElement).click())
-    expect(dialog().querySelector('[aria-label="Fit screenshot"]')?.textContent).toBe('100%')
+    expect(dialog().querySelector('[aria-label="Fit to window"]')?.textContent).toBe('120%')
+    await act(async () => (dialog().querySelector('[aria-label="Fit to window"]') as HTMLButtonElement).click())
+    expect(dialog().querySelector('[aria-label="Fit to window"]')?.textContent).toBe('100%')
     await key('Escape')
     expect(dialog()).toBeNull()
     // The bar button opens the newest, and focus comes back to it.

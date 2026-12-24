@@ -1,7 +1,8 @@
-import { act, type ComponentProps } from 'react'
+import { act, useState, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { installMockClientUi } from '../../../../../../test/clientUi'
+import { stepBrowserZoom } from '@panels/browser/contract'
 import { BrowserMenu } from './BrowserMenu'
 import { ContextMenuHost } from '../../../kernel/interaction'
 
@@ -27,7 +28,6 @@ type Props = ComponentProps<typeof BrowserMenu>
 
 function render(overrides: Partial<Props> = {}): Props {
   const props: Props = {
-    className: '',
     bookmarks: [],
     onNewTab: vi.fn(),
     onNavigate: vi.fn(),
@@ -44,6 +44,25 @@ function render(overrides: Partial<Props> = {}): Props {
   act(() => root.render(<><BrowserMenu {...props} /><ContextMenuHost /></>))
   return props
 }
+
+/** The menu over a zoom and a viewport that change, as the panel holds them. */
+function renderLive(): Props {
+  const props = render()
+  function Live(): JSX.Element {
+    const [zoom, setZoom] = useState(1)
+    const [viewport, setViewport] = useState<Props['viewport']>({ preset: 'compact' })
+    return <BrowserMenu {...props} zoomPercent={Math.round(zoom * 100)} onZoomIn={() => setZoom(stepBrowserZoom(zoom, 1))}
+      viewport={viewport} onViewportChange={(next) => { props.onViewportChange(next); setViewport(next) }} />
+  }
+  act(() => root.render(<><Live /><ContextMenuHost /></>))
+  return props
+}
+
+const typeInto = (field: HTMLInputElement, value: string) => act(async () => {
+  field.focus()
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value)
+  field.dispatchEvent(new Event('input', { bubbles: true }))
+})
 
 const trigger = () => host.querySelector<HTMLButtonElement>('button[aria-label="Browser menu"]')!
 const open = () => act(async () => { trigger().click() })
@@ -122,6 +141,37 @@ describe('BrowserMenu', () => {
     ])
     await act(async () => { options[2].click() })
     expect(props.onViewportChange).toHaveBeenCalledWith(expect.objectContaining({ preset: 'mobile' }))
+  })
+
+  it('takes an exact viewport size in the submenu, from any preset', async () => {
+    const props = renderLive()
+    await open()
+    await act(async () => { row('Viewport').dispatchEvent(new MouseEvent('mouseover', { bubbles: true })) })
+    const field = (label: string) => document.querySelector<HTMLInputElement>(`[data-menu-submenu] input[aria-label="${label}"]`)!
+    expect([field('Viewport width').value, field('Viewport height').value]).toEqual(['1280', '800'])
+
+    await typeInto(field('Viewport width'), '999')
+    expect(field('Viewport width').value).toBe('999')
+    // Crossing the menu on the way to the next field keeps the submenu.
+    act(() => { row('History').dispatchEvent(new MouseEvent('mouseover', { bubbles: true })) })
+    await act(async () => { field('Viewport height').focus() })
+    expect(props.onViewportChange).toHaveBeenLastCalledWith({ preset: 'custom', width: 999, height: 800 })
+
+    // Pressing outside keeps what was typed.
+    await typeInto(field('Viewport height'), '700')
+    await act(async () => { document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 900, clientY: 600 })) })
+    expect(props.onViewportChange).toHaveBeenLastCalledWith({ preset: 'custom', width: 999, height: 700 })
+    expect(menu()).toBeNull()
+  })
+
+  it('follows the zoom while it is open, so each press goes one step further', async () => {
+    renderLive()
+    await open()
+    const press = () => act(async () => { document.body.querySelector<HTMLButtonElement>('button[aria-label="Zoom in"]')!.click() })
+    await press()
+    await press()
+    await press()
+    expect(document.body.querySelector('button[aria-label="Reset zoom"]')!.textContent).toBe('150%')
   })
 
   it('opens right under its button, right edges aligned', async () => {

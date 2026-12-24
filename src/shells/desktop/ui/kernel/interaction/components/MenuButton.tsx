@@ -1,9 +1,10 @@
 // A button that opens a menu: the window's one menu (`showMenu`), under the
-// button on a click, at the pointer on a right click, like every menu.
+// button on a click, at the pointer on a right click, like every menu. The open
+// menu follows `entries`, so a control in it shows what it changed.
 
-import { useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { ActionId } from '@kernel/interaction/contract'
-import { showMenu } from './ContextMenu'
+import { openMenu, type OpenMenu } from './ContextMenu'
 import type { MenuEntry } from './Menu'
 import { menuAnchorOf } from './MoreButton'
 import { Tooltip } from './Tooltip'
@@ -35,12 +36,21 @@ export function MenuButton({ entries, onPick, onClick, label, buttonLabel = labe
   children: ReactNode | ((open: boolean) => ReactNode)
 }): JSX.Element {
   const [open, setOpen] = useState(false)
+  const menu = useRef<OpenMenu | null>(null)
+  // The caller's current `onPick`: it may have rendered since the menu opened.
+  const pick = useRef(onPick)
+  useLayoutEffect(() => {
+    pick.current = onPick
+    menu.current?.update(entries)
+  })
   const show = async (anchor?: ReturnType<typeof menuAnchorOf>) => {
     setOpen(true)
     try {
-      const id = await showMenu(entries, { anchor, label, width, align })
-      if (id) onPick(id)
+      menu.current = openMenu(entries, { anchor, label, width, align })
+      const id = await menu.current.picked
+      if (id) pick.current(id)
     } finally {
+      menu.current = null
       setOpen(false)
     }
   }

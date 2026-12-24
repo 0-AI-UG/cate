@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { Crosshair, GitCompareArrows, Search, X } from 'lucide-react'
-import { LoadingState, MenuButton, MoreIcon, Tooltip } from '../../kernel/interaction'
+import { LoadingState, MenuButton, MoreIcon, Tooltip, IconButton, Button, iconButtonClassName, ICON_BUTTON_OPEN } from '../../kernel/interaction'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { useDocument } from '../../client/document'
 import type { AgentId } from '@services/agents/contract'
@@ -10,7 +10,7 @@ import { agentHostType, hostsAgent, pickPanelPlace, revealPanel } from '@client/
 import { PanelTitle, usePanelTitles } from '../../client/host'
 import { pickReviewTerminal } from './parts/pickTerminal'
 import { ReviewToolbar } from './ReviewToolbar'
-import { ReviewAgentButton, ReviewSearch, ToolbarButton } from './ReviewControls'
+import { ReviewAgentButton, ReviewSearch } from './ReviewControls'
 import { ReviewTree } from './ReviewTree'
 import { closedTerminalDecoration, sourcePanelId, terminalTitle, useAgentPicker, useReviewView, type ReviewSend, type ReviewTerminal } from './useReview'
 
@@ -127,13 +127,16 @@ export default function AgentChangesView({ workspaceId, panelId, snapshot, send 
             onClick={() => void revealPanel(workspaceId, scopedPanel.id)}
             className="flex h-5 min-w-0 items-center rounded px-0.5 text-left hover:text-primary">{scopeTitle}</button>
         </Tooltip> : <span data-review-scope-label title={scopeLabel} className="flex min-w-0 items-center px-0.5">{scopeTitle}</span>}
-        <Tooltip label="Show all recorded edits">
-          <button type="button" aria-label={`Clear review scope: ${scopeLabel}`} disabled={pending}
-            onClick={() => void setPanelScope(null)}
-            className="flex size-5 shrink-0 items-center justify-center rounded text-muted hover:bg-hover hover:text-primary disabled:opacity-40">
-            <X size={12} aria-hidden="true" />
-          </button>
-        </Tooltip>
+        <IconButton
+          label={`Clear review scope: ${scopeLabel}`}
+          tooltip="Show all recorded edits"
+          size={20}
+          tone="muted"
+          disabled={pending}
+          onClick={() => void setPanelScope(null)}
+        >
+          <X size={12} aria-hidden="true" />
+        </IconButton>
       </div> : <Tooltip label="Select source panel on canvas">
         <button type="button" aria-label="Select source panel on canvas" disabled={loading || !panels.some((panel) => hostsAgent(panel.type))}
           onClick={() => void selectPanel()}
@@ -155,11 +158,11 @@ export default function AgentChangesView({ workspaceId, panelId, snapshot, send 
             {index ? ' ' : ''}{part.text}
           </span>)}
         </div>}
-        {!searching && <ToolbarButton label="Search files and terminals" onClick={() => setSearchOpen(true)}><Search size={14} /></ToolbarButton>}
+        {!searching && <IconButton label="Search files and terminals" bar tone="muted" onClick={() => setSearchOpen(true)}><Search size={14} /></IconButton>}
         <RecordedReviewButton workspaceId={workspaceId} panelId={panelId} send={send} busy={agentBusy} disabled={!recorded.files.length} />
         <MenuButton label="More review options" onPick={pickOption}
-          className="w-[var(--ctl-h)] h-[var(--ctl-h)] shrink-0 rounded-[var(--node-tab-radius,6px)] flex items-center justify-center transition-colors text-muted hover:text-primary hover:bg-hover"
-          openClassName="bg-hover-strong text-primary"
+          className={iconButtonClassName({ bar: true, tone: 'muted' })}
+          openClassName={ICON_BUTTON_OPEN}
           entries={[
             { id: 'split', label: 'Side-by-side diff', checked: display.split },
             { id: 'wordDiff', label: 'Word differences', checked: display.wordDiff },
@@ -171,7 +174,7 @@ export default function AgentChangesView({ workspaceId, panelId, snapshot, send 
     />
     {loading && files.length > 0 && <div role="status" className="flex shrink-0 items-center gap-2 px-2 py-1 text-xs text-muted">Loading agent changes</div>}
     {pending && !files.length && <LoadingState label="Loading agent changes" className="p-4 text-xs" />}
-    {error && <p role="alert" className="px-3 py-2 text-xs text-danger">{error} <button type="button" disabled={loading} className="underline disabled:opacity-30" onClick={() => void send({ kind: 'refresh' })}>Retry</button></p>}
+    {error && <p role="alert" className="px-3 py-2 text-xs text-danger">{error} <Button variant="link" disabled={loading} onClick={() => void send({ kind: 'refresh' })}>Retry</Button></p>}
     <div ref={root} data-review-scroll className="relative min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
       {loading && !pending && !files.length && <LoadingState label="Loading recorded changes" className="h-full p-4 text-xs" />}
       {!loading && !error && !files.length && <div data-review-empty role="status" className="flex h-full w-full items-center justify-center px-6 py-8 text-center">

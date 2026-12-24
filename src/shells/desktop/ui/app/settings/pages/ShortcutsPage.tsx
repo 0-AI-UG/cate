@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { ChevronDown, RotateCcw as ArrowCounterClockwise, X } from 'lucide-react'
-import { Tooltip, isMacKeyboard, matchesQuery, setShortcutRecording, useSettingsSearch, useDeclaredActions, useResolvedShortcuts } from '../../../kernel/interaction'
+import { isMacKeyboard, matchesQuery, setShortcutRecording, useSettingsSearch, useDeclaredActions, useResolvedShortcuts, IconButton, Button } from '../../../kernel/interaction'
 import { actionSpec, shortcutRegistry } from '@kernel/interaction'
 import { displayString, eventShortcut, storedShortcut, type ActionId, type StoredShortcut } from '@kernel/interaction/contract'
 
@@ -50,37 +50,24 @@ export function ShortcutsPage(): JSX.Element {
               currentShortcut={shortcuts[action] ?? storedShortcut('')}
               onRecord={(shortcut) => record(action, shortcut)}
             />
-            <Tooltip label="Disable shortcut">
-              <button
-                onClick={() => shortcutRegistry().clear(action)}
-                disabled={!shortcuts[action]?.key}
-                className="w-6 h-6 flex items-center justify-center rounded-[10px] hover:bg-hover text-muted hover:text-secondary disabled:opacity-30 disabled:hover:bg-transparent"
-                aria-label="Disable shortcut"
-              >
-                <X size={12} />
-              </button>
-            </Tooltip>
-            <Tooltip label="Reset to default">
-              <button
-                onClick={() => shortcutRegistry().reset(action)}
-                className="w-6 h-6 flex items-center justify-center rounded-[10px] hover:bg-hover text-muted hover:text-secondary"
-                aria-label="Reset to default"
-              >
-                <ArrowCounterClockwise size={12} />
-              </button>
-            </Tooltip>
+            <IconButton
+              label="Disable shortcut"
+              size={24}
+              tone="muted"
+              onClick={() => shortcutRegistry().clear(action)}
+              disabled={!shortcuts[action]?.key}
+            >
+              <X size={12} />
+            </IconButton>
+            <IconButton label="Reset to default" size={24} tone="muted" onClick={() => shortcutRegistry().reset(action)}><ArrowCounterClockwise size={12} /></IconButton>
           </div>
         </div>
         {conflict?.action === action && others.length > 0 && (
           <div role="alert" className="flex items-center justify-end gap-2 pt-1 text-xs text-warning">
             <span>Also bound to {others.map((id) => actionSpec(id)?.title ?? id).join(', ')}</span>
-            <button
-              type="button"
-              onClick={() => { for (const id of others) shortcutRegistry().clear(id); setConflict(null) }}
-              className="px-1.5 py-0.5 rounded-md border border-subtle text-secondary hover:bg-hover hover:text-primary"
-            >
+            <Button size="sm" onClick={() => { for (const id of others) shortcutRegistry().clear(id); setConflict(null) }}>
               Clear {others.length === 1 ? 'there' : 'those'}
-            </button>
+            </Button>
           </div>
         )}
         </div>

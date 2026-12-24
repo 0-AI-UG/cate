@@ -9,7 +9,6 @@ export { VirtualFileRows, type VirtualFileRowsHandle } from './VirtualFileRows'
 export { CreateFileForm, type CreateFileFormProps } from './CreateFileForm'
 export { SavePathDialog, showSavePathDialog, type SavePathRequest } from './SavePathDialog'
 export { FolderList, type FolderCrumb, type FolderEntry } from './FolderList'
-export { InlineEditInput, type InlineEditInputProps } from './InlineEditInput'
 export { canCopyFiles, copyFileRefs, clipboardFileRefs } from './fileClipboard'
 export { isNavKey, resolveTreeNavAction, type NavRow, type NavAction, type NavKey } from './treeKeyboardNav'
 export {

@@ -1,13 +1,12 @@
 // BrowserMenu: the URL bar's "⋯" and its menu, a `MenuButton`, so it has
 // every menu's keys.
-import { useEffect, useState } from 'react'
-import { Bookmark as BookmarkSimple, History as ClockCounterClockwise, Minus, Monitor, Plus, Settings as Gear, Key } from 'lucide-react'
+import { Bookmark as BookmarkSimple, History as ClockCounterClockwise, Monitor, Plus, Settings as Gear, Key } from 'lucide-react'
 import { clientUi } from '@kernel/interaction'
-import { MenuButton, MoreIcon, type MenuEntry } from '../../../kernel/interaction'
+import { ICON_BUTTON_OPEN, MenuButton, MoreIcon, NumberInput, ZoomControl, iconButtonClassName, type MenuEntry } from '../../../kernel/interaction'
 import type { BrowserBookmark } from '@services/browser/contract'
 import type { BrowserViewport } from '@panels/browser/contract'
 import { BrowserFavicon } from './BrowserFavicon'
-import { BROWSER_VIEWPORT_PRESETS, faviconForUrl } from '@panels/browser/contract'
+import { BROWSER_VIEWPORT_PRESETS, BROWSER_ZOOM_FACTORS, faviconForUrl } from '@panels/browser/contract'
 
 interface Props {
   bookmarks: BrowserBookmark[]
@@ -21,13 +20,13 @@ interface Props {
   onZoomReset: () => void
   viewport: BrowserViewport
   onViewportChange: (viewport: BrowserViewport) => void
-  /** Classes of the "⋯" button. */
-  className: string
 }
 
 const BOOKMARK = 'bookmark:'
 const VIEWPORT = 'viewport:'
 const WIDTH = 224
+const ZOOM_MIN = BROWSER_ZOOM_FACTORS[0] * 100
+const ZOOM_MAX = BROWSER_ZOOM_FACTORS[BROWSER_ZOOM_FACTORS.length - 1] * 100
 
 const VIEWPORT_OPTIONS: { preset: BrowserViewport['preset']; label: string }[] = [
   { preset: 'compact', label: 'Fit panel' },
@@ -48,25 +47,15 @@ export function BrowserMenu({
   onZoomReset,
   viewport,
   onViewportChange,
-  className,
 }: Props): JSX.Element {
-  const [width, setWidth] = useState('')
-  const [height, setHeight] = useState('')
-  useEffect(() => {
-    setWidth(viewport.preset === 'compact' ? '1280' : String(viewport.width))
-    setHeight(viewport.preset === 'compact' ? '800' : String(viewport.height))
-  }, [viewport])
-  const validSize = Number.isSafeInteger(Number(width)) && Number(width) > 0
-    && Number.isSafeInteger(Number(height)) && Number(height) > 0
-
+  // What "Fit panel" becomes when a size is given instead.
+  const size = viewport.preset === 'compact' ? BROWSER_VIEWPORT_PRESETS.desktop : viewport
+  const setSize = (next: { width?: number; height?: number }): void =>
+    onViewportChange({ preset: 'custom', width: size.width, height: size.height, ...next })
   const setPreset = (preset: BrowserViewport['preset']): void => {
     if (preset === 'compact') onViewportChange({ preset: 'compact' })
     else if (preset === 'mobile' || preset === 'desktop') onViewportChange({ preset, ...BROWSER_VIEWPORT_PRESETS[preset] })
-    else onViewportChange({
-      preset: 'custom',
-      width: viewport.preset === 'compact' ? 1280 : viewport.width,
-      height: viewport.preset === 'compact' ? 800 : viewport.height,
-    })
+    else setSize({})
   }
   const pick = (id: string): void => {
     if (id === 'newTab') onNewTab()
@@ -79,68 +68,17 @@ export function BrowserMenu({
   const zoomRow = (
     <div className="flex h-8 items-center gap-3 px-2 text-[13px] text-primary">
       <span className="flex-1">Zoom</span>
-      <div className="flex h-7 items-center overflow-hidden rounded-md border border-subtle bg-surface-2">
-        <button
-          type="button"
-          onClick={onZoomOut}
-          disabled={zoomPercent <= 25}
-          className="flex h-7 w-7 items-center justify-center text-secondary transition-colors hover:bg-hover hover:text-primary focus-visible:bg-hover disabled:opacity-30 disabled:hover:bg-transparent"
-          aria-label="Zoom out"
-        >
-          <Minus size={13} />
-        </button>
-        <button
-          type="button"
-          onClick={onZoomReset}
-          className="h-5 min-w-12 border-x border-subtle px-1.5 text-center text-xs tabular-nums text-primary transition-colors hover:bg-hover focus-visible:bg-hover"
-          aria-label="Reset zoom"
-        >
-          {zoomPercent}%
-        </button>
-        <button
-          type="button"
-          onClick={onZoomIn}
-          disabled={zoomPercent >= 500}
-          className="flex h-7 w-7 items-center justify-center text-secondary transition-colors hover:bg-hover hover:text-primary focus-visible:bg-hover disabled:opacity-30 disabled:hover:bg-transparent"
-          aria-label="Zoom in"
-        >
-          <Plus size={13} />
-        </button>
-      </div>
+      <ZoomControl percent={zoomPercent} min={ZOOM_MIN} max={ZOOM_MAX} onZoomOut={onZoomOut} onZoomIn={onZoomIn} onReset={onZoomReset} />
     </div>
   )
-  // Desktop, mobile and custom take an exact size.
-  const sizeRow = viewport.preset === 'compact' ? null : (
-    <form
-      className="flex items-end gap-1.5 px-2.5 py-1.5"
-      onSubmit={(event) => {
-        event.preventDefault()
-        if (validSize) onViewportChange({ preset: 'custom', width: Number(width), height: Number(height) })
-      }}
-    >
-      <label className="min-w-0 flex-1 text-xs text-secondary">
-        Width
-        <input
-          type="number" min="1" step="1" required value={width}
-          onChange={(event) => setWidth(event.target.value)}
-          className="mt-1 h-7 w-full rounded-md border border-subtle bg-surface-2 px-1.5 text-xs text-primary"
-        />
-      </label>
-      <label className="min-w-0 flex-1 text-xs text-secondary">
-        Height
-        <input
-          type="number" min="1" step="1" required value={height}
-          onChange={(event) => setHeight(event.target.value)}
-          className="mt-1 h-7 w-full rounded-md border border-subtle bg-surface-2 px-1.5 text-xs text-primary"
-        />
-      </label>
-      <button
-        type="submit" disabled={!validSize}
-        className="h-7 rounded-md border border-subtle px-2 text-xs text-primary hover:bg-hover focus-visible:bg-hover disabled:opacity-30"
-      >
-        Apply
-      </button>
-    </form>
+  // Any size but a preset's is a custom one.
+  const sizeRow = (
+    <div role="group" aria-label="Viewport size" className="flex items-center gap-1.5 px-2 py-1 text-[13px] text-primary">
+      <span className="flex-1">Size</span>
+      <NumberInput label="Viewport width" value={size.width} min={1} onChange={(width) => setSize({ width })} widthClassName="w-16" />
+      <span aria-hidden className="text-muted">×</span>
+      <NumberInput label="Viewport height" value={size.height} min={1} onChange={(height) => setSize({ height })} widthClassName="w-16" />
+    </div>
   )
   const icon = 'shrink-0 text-secondary'
   const entries: MenuEntry[] = [
@@ -164,15 +102,18 @@ export function BrowserMenu({
       id: 'viewport',
       label: 'Viewport',
       icon: <Monitor size={15} className={icon} />,
-      submenu: VIEWPORT_OPTIONS.map(({ preset, label }) => ({ id: `${VIEWPORT}${preset}`, label, checked: viewport.preset === preset })),
+      submenu: [
+        ...VIEWPORT_OPTIONS.map(({ preset, label }) => ({ id: `${VIEWPORT}${preset}`, label, checked: viewport.preset === preset })),
+        { type: 'separator' },
+        { type: 'custom', key: 'size', node: sizeRow },
+      ],
     },
-    ...(sizeRow ? [{ type: 'custom' as const, key: 'size', node: sizeRow }] : []),
     { type: 'separator' },
     { id: 'settings', label: 'Browser settings…', icon: <Gear size={15} className={icon} /> },
   ]
 
   return (
-    <MenuButton label="Browser menu" tooltip="Browser menu" entries={entries} onPick={pick} width={WIDTH} className={className} openClassName="bg-hover text-primary">
+    <MenuButton label="Browser menu" tooltip="Browser menu" entries={entries} onPick={pick} width={WIDTH} className={iconButtonClassName({ bar: true })} openClassName={ICON_BUTTON_OPEN}>
       <MoreIcon size={15} />
     </MenuButton>
   )

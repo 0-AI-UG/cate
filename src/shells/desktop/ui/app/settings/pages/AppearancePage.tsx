@@ -5,7 +5,7 @@
 
 import { useState, type ReactNode } from 'react'
 import { Check, Trash, Upload, Download as DownloadSimple, Sparkles as Sparkle } from 'lucide-react'
-import { InlineNotice, SearchableBlock, SecondaryButton, Select, SettingRow, Toggle, Tooltip } from '../../../kernel/interaction'
+import { InlineNotice, SearchableBlock, SecondaryButton, Select, SettingRow, Toggle, Tooltip, IconButton } from '../../../kernel/interaction'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import {
   BUILT_IN_THEMES,
@@ -266,25 +266,16 @@ function ThemeCard({
       <span className="min-w-0 flex-1 truncate text-[12px] text-primary">{theme.name}</span>
       {active && <Check size={12} className="shrink-0 text-focus-blue group-hover:hidden" />}
       <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
-        <Tooltip label="Export theme">
-          <button
-            onClick={(e) => { e.stopPropagation(); onExport() }}
-            className="p-0.5 rounded-lg text-muted hover:text-primary"
-            aria-label="Export theme"
-          >
-            <DownloadSimple size={12} />
-          </button>
-        </Tooltip>
+        <IconButton label="Export theme" size={18} tone="muted" onClick={(e) => { e.stopPropagation(); onExport() }}><DownloadSimple size={12} /></IconButton>
         {onDelete && (
-          <Tooltip label={confirmingDelete ? 'Confirm removal' : 'Remove theme'}>
-            <button
-              onClick={(e) => { e.stopPropagation(); onDelete() }}
-              className="p-0.5 rounded-lg text-muted hover:text-danger"
-              aria-label={confirmingDelete ? 'Confirm removal' : 'Remove theme'}
-            >
-              <Trash size={12} />
-            </button>
-          </Tooltip>
+          <IconButton
+            label={confirmingDelete ? 'Confirm removal' : 'Remove theme'}
+            size={18}
+            tone="danger"
+            onClick={(e) => { e.stopPropagation(); onDelete() }}
+          >
+            <Trash size={12} />
+          </IconButton>
         )}
       </div>
     </CardShell>

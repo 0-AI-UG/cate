@@ -6,7 +6,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Search as MagnifyingGlass, SlidersHorizontal, Eraser } from 'lucide-react'
 import { SearchResultsTree } from './SearchResultsTree'
-import { Spinner, Tooltip } from '../../kernel/interaction'
+import { Spinner, Tooltip, IconButton, TextInput, PaletteTextInput, Toggle } from '../../kernel/interaction'
 import { useGitTree } from './gitTree'
 import { type SearchStore, lineKey } from './searchStore'
 import { SearchStoreContext, useSearchStoreContext as useSearchStore } from './SearchStoreContext'
@@ -118,24 +118,23 @@ function SearchContent({ workspaceId, rootPath, scopeControl, onOpenMatch, focus
       {/* Query input + match-mode toggles */}
       <div className="px-2 py-1.5 flex flex-col gap-1.5">
         <div className="flex items-center gap-1">
-          <div className="flex-1 min-w-0 relative">
-            <MagnifyingGlass size={11} className="absolute left-2 top-1/2 -translate-y-1/2 text-secondary" />
-            <input
-              ref={inputRef}
-              value={query}
-              aria-label="Search"
-              onChange={(e) => setQuery(e.target.value)}
-              onFocus={() => setFocusedField('query')}
-              onBlur={() => setFocusedField(null)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') setQuery('')
-                e.stopPropagation()
-              }}
-              placeholder={focusedField === 'query' ? 'Search' : ''}
-              spellCheck={false}
-              className="w-full bg-surface-2 text-primary text-xs pl-7 pr-[70px] h-7 rounded-lg border border-subtle focus:border-focus outline-none"
-            />
-            <div className="absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+          <PaletteTextInput
+            ref={inputRef}
+            icon={<MagnifyingGlass size={13} />}
+            containerClassName="min-w-0 flex-1 !pr-1"
+            inputClassName="!text-xs"
+            value={query}
+            aria-label="Search"
+            onChange={(e) => setQuery(e.target.value)}
+            onFocus={() => setFocusedField('query')}
+            onBlur={() => setFocusedField(null)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setQuery('')
+              e.stopPropagation()
+            }}
+            placeholder={focusedField === 'query' ? 'Search' : ''}
+            spellCheck={false}
+            trailing={<div className="flex shrink-0 items-center gap-0.5">
               <ToggleBtn active={matchCase} onClick={() => setOptions({ matchCase: !matchCase })} label="Match Case">
                 Aa
               </ToggleBtn>
@@ -145,60 +144,55 @@ function SearchContent({ workspaceId, rootPath, scopeControl, onOpenMatch, focus
               <ToggleBtn active={isRegex} onClick={() => setOptions({ isRegex: !isRegex })} label="Use Regular Expression">
                 .*
               </ToggleBtn>
-            </div>
-          </div>
-          {(hasQuery || files.length > 0) && <Tooltip label="Clear search">
-            <button type="button" aria-label="Clear search" onClick={clearSearch} className="flex shrink-0 items-center justify-center w-6 h-6 rounded-md text-secondary hover:text-primary hover:bg-hover">
-              <Eraser size={14} />
-            </button>
-          </Tooltip>}
-          <Tooltip label="Toggle Search Details">
-            <button
-              type="button"
-              aria-label="Toggle search details"
-              aria-expanded={optionsExpanded}
-              onClick={toggleOptionsExpanded}
-              className={`flex-shrink-0 flex items-center justify-center w-6 h-6 rounded-lg transition-colors ${
-                optionsExpanded ? 'bg-surface-3 text-primary' : 'text-secondary hover:text-primary hover:bg-surface-5'
-              }`}
-            >
-              <SlidersHorizontal size={14} />
-            </button>
-          </Tooltip>
+            </div>}
+          />
+          {(hasQuery || files.length > 0) && <IconButton label="Clear search" size={24} onClick={clearSearch}><Eraser size={14} /></IconButton>}
+          <IconButton
+            label="Toggle search details"
+            tooltip="Toggle Search Details"
+            size={24}
+            active={optionsExpanded}
+            aria-expanded={optionsExpanded}
+            onClick={toggleOptionsExpanded}
+          >
+            <SlidersHorizontal size={14} />
+          </IconButton>
         </div>
 
         {optionsExpanded && (
           <div className="flex flex-col gap-1.5">
             <label className="block">
-              <input
+              <TextInput
+                size="sm"
+                layoutClassName="w-full px-2"
                 value={includes}
                 aria-label="files to include"
-                onChange={(e) => setOptions({ includes: e.target.value })}
+                onChange={(includes) => setOptions({ includes })}
                 onKeyDown={(e) => e.stopPropagation()}
                 onFocus={() => setFocusedField('include')}
                 onBlur={() => setFocusedField(null)}
                 placeholder={focusedField === 'include' ? 'src/**, *.ts' : 'Include'}
                 spellCheck={false}
-                className="min-w-0 w-full h-6 bg-surface-2 text-primary text-[11px] px-2 rounded-md border border-subtle focus:border-focus outline-none"
               />
             </label>
             <label className="block">
-              <input
+              <TextInput
+                size="sm"
+                layoutClassName="w-full px-2"
                 value={excludes}
                 aria-label="files to exclude"
-                onChange={(e) => setOptions({ excludes: e.target.value })}
+                onChange={(excludes) => setOptions({ excludes })}
                 onKeyDown={(e) => e.stopPropagation()}
                 onFocus={() => setFocusedField('exclude')}
                 onBlur={() => setFocusedField(null)}
                 placeholder={focusedField === 'exclude' ? '*.lock, dist/**' : 'Exclude'}
                 spellCheck={false}
-                className="min-w-0 w-full h-6 bg-surface-2 text-primary text-[11px] px-2 rounded-md border border-subtle focus:border-focus outline-none"
               />
             </label>
-            <label className="flex items-center gap-1.5 text-[11px] text-secondary cursor-pointer">
-              <input type="checkbox" checked={respectIgnore} onChange={(e) => setOptions({ respectIgnore: e.target.checked })} className="m-0 h-3 w-3 accent-[var(--focus-blue)]" />
+            <div className="flex items-center justify-between text-[11px] text-secondary">
               Use ignore files
-            </label>
+              <Toggle small label="Use ignore files" checked={respectIgnore} onChange={(on) => setOptions({ respectIgnore: on })} />
+            </div>
           </div>
         )}
       </div>

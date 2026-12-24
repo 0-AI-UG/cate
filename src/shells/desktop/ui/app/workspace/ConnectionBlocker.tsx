@@ -22,7 +22,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { AlertCircle, ChevronRight } from 'lucide-react'
 import { clientUi } from '@kernel/interaction'
-import { BACKDROP, CARD_SURFACE, DIALOG_TOP, ListRow, ListSection, MUTED_TEXT, ModalCard, Spinner, COMPACT_DIALOG_WIDTH, useListNavigation } from '../../kernel/interaction'
+import { BACKDROP, CARD_SURFACE, DIALOG_TOP, ListRow, ListSection, MUTED_TEXT, ModalCard, Spinner, COMPACT_DIALOG_WIDTH, useListNavigation, IconButton } from '../../kernel/interaction'
 import { connectionUsable, type ConnectionState, type WorkspaceConnection } from '@client/connections'
 import { isReconnecting, placementChangesAt } from '@client/workspaces'
 import { machineLabel } from '@runtime/daemon/contract'
@@ -172,9 +172,9 @@ export function StatusCard({ title, message, details, busy = false, actions = []
           <span className="shrink-0 text-[13px] text-primary">{status}</span>
           {message && <span className={`min-w-0 flex-1 truncate text-[12px] ${MUTED_TEXT}`} title={message}>{messageLine}</span>}
           {details && (
-            <button type="button" aria-expanded={expanded} aria-label="Technical details" onClick={() => setExpanded((open) => !open)} className="ml-auto flex shrink-0 rounded p-0.5 text-muted hover:text-primary">
+            <IconButton label="Technical details" size={20} tone="muted" aria-expanded={expanded} onClick={() => setExpanded((open) => !open)} className="ml-auto">
               <ChevronRight size={14} className={`transition-transform ${expanded ? 'rotate-90' : ''}`} />
-            </button>
+            </IconButton>
           )}
         </div>
         {children}

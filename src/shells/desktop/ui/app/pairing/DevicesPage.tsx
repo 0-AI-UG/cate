@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react'
 import QRCode from 'qrcode'
 import { Check, Copy, Trash2 } from 'lucide-react'
 import { useRuntime } from '../../kernel/rpc'
-import { SecondaryButton, SearchableBlock, SettingRow, Spinner } from '../../kernel/interaction'
+import { SecondaryButton, SearchableBlock, SettingRow, Spinner, IconButton, Button } from '../../kernel/interaction'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { setWorkspaceSetting, useWorkspaceSetting, workspaceSettingsFor } from '../../kernel/settings'
 import type { CreatedSecret, PairingMode, WorkspaceDevice } from '@runtime/pairing/contract'
@@ -162,9 +162,7 @@ export function PairingCode({ workspaceId, onSameNetworkProblem, onStale }: {
       )}
       <div className="flex min-w-0 flex-1 flex-col justify-center gap-1.5">
         {expired ? (
-          <button type="button" onClick={() => void create()} disabled={!runtime || busy} className="self-start text-[12px] text-primary hover:underline disabled:opacity-40">
-            New code
-          </button>
+          <Button variant="link" className="self-start text-[12px]" onClick={() => void create()} disabled={!runtime || busy}>New code</Button>
         ) : (
           <span className="text-[12px] text-secondary">Scan with your iPhone camera, or type the code in Join Workspace on another computer</span>
         )}
@@ -173,15 +171,15 @@ export function PairingCode({ workspaceId, onSameNetworkProblem, onStale }: {
             <code className={`min-w-0 break-all font-mono text-[12px] leading-snug select-all ${expired ? 'text-muted line-through' : 'text-primary'}`}>
               {secret.code.toUpperCase()}
             </code>
-            <button
-              type="button"
-              aria-label={copied ? 'Copied' : 'Copy pairing code'}
+            <IconButton
+              label={copied ? 'Copied' : 'Copy pairing code'}
+              size={20}
+              tone="muted"
               disabled={expired || !clientUi().writeClipboard}
               onClick={() => void copyCode()}
-              className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted transition-colors hover:bg-row-selected hover:text-primary disabled:pointer-events-none disabled:opacity-40"
             >
               {copied ? <Check size={12} /> : <Copy size={12} />}
-            </button>
+            </IconButton>
             <span role="status" className="sr-only">{copied ? 'Pairing code copied' : ''}</span>
           </div>
         )}
@@ -254,14 +252,15 @@ export function WorkspaceDevices({ workspaceId }: { workspaceId: string }): JSX.
                     {device.admittedBy !== 'pairing' && <span className="text-muted"> · as this machine&apos;s user</span>}
                   </span>
                   <span className="shrink-0 text-[12px] text-muted">{connected ? 'here now' : relativeTime(device.lastSeen)}</span>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${device.name}`}
+                  <IconButton
+                    label={`Remove ${device.name}`}
+                    size={24}
+                    tone="danger"
                     onClick={() => void revoke(device)}
-                    className="-mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted opacity-0 hover:bg-hover hover:text-danger focus:opacity-100 group-hover/device:opacity-100"
+                    className="-mr-1 opacity-0 focus:opacity-100 group-hover/device:opacity-100"
                   >
                     <Trash2 size={12} />
-                  </button>
+                  </IconButton>
                 </li>
               )
             })}

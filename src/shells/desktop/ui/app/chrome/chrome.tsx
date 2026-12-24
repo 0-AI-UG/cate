@@ -4,7 +4,7 @@
 
 import { createContext, useContext, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { X } from 'lucide-react'
-import { ESCAPE_KEY, Modal, Tooltip } from '../../kernel/interaction'
+import { ESCAPE_KEY, Modal, IconButton } from '../../kernel/interaction'
 import { desktopPort, subscribeDesktopPort } from '../desktop'
 import { useUIStore } from '../state/uiStore'
 
@@ -55,16 +55,15 @@ export function LeftSidebarReopen(): JSX.Element | null {
       className="absolute top-0 left-0 z-40 flex items-center select-none"
       style={{ height: 36, paddingLeft: controls || 8, WebkitAppRegion: 'no-drag' } as CSSProperties}
     >
-      <Tooltip action="toggleSidebar" label="Show sidebar" placement="bottom">
-        <button
-          type="button"
-          aria-label="Show sidebar"
-          onClick={() => useUIStore.getState().setSidebarHidden(false)}
-          className="flex items-center justify-center w-6 h-6 rounded-md text-muted hover:text-primary hover:bg-hover transition-colors"
-        >
-          <SidebarToggleIcon filled />
-        </button>
-      </Tooltip>
+      <IconButton
+        label="Show sidebar"
+        action="toggleSidebar"
+        size={24}
+        tone="muted"
+        onClick={() => useUIStore.getState().setSidebarHidden(false)}
+      >
+        <SidebarToggleIcon filled />
+      </IconButton>
     </div>
   )
 }
@@ -107,16 +106,7 @@ export function OverlayHeader({ title, children, toolbar, fade = true }: {
         <h1 className="min-w-0 flex-1 truncate text-[13.5px] font-medium">{title}</h1>
         {children && <div className="flex shrink-0 items-center gap-2">{children}</div>}
         {close && (
-          <Tooltip label="Close" keys={ESCAPE_KEY}>
-            <button
-              type="button"
-              aria-label="Close"
-              onClick={close}
-              className="flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-primary"
-            >
-              <X size={14} />
-            </button>
-          </Tooltip>
+          <IconButton label="Close" keys={ESCAPE_KEY} tone="muted" onClick={close}><X size={14} /></IconButton>
         )}
       </div>
       {toolbar}

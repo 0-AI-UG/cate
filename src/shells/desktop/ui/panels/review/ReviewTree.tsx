@@ -4,7 +4,7 @@ import { agentHostType, revealPanel } from '@client/host'
 import type { RecordedFileSummary } from '@panels/review/contract'
 import { PanelTitle, type usePanelTitles } from '../../client/host'
 import { VirtualFileRows, type VirtualFileRowsHandle } from '../../workspace/files'
-import { Tooltip } from '../../kernel/interaction'
+import { Tooltip, IconButton } from '../../kernel/interaction'
 import { createDiffReader, RecordedFileBody } from './RecordedFileBody'
 import { closedTerminalDecoration, recordedEditKey, sourcePanelId, terminalFileKey, terminalGroupKey, terminalTitle, type ReviewSend, type ReviewTerminal, type useReviewView } from './useReview'
 
@@ -174,10 +174,7 @@ export function ReviewTree({ workspaceId, scrollRef, files, source, terminals, t
       const title = terminalTitle(sample, id, terminals)
       return <section data-review-group={row.key} onFocus={() => setActive(row.key)}
         className="flex h-8 min-w-0 items-center gap-1 border-b border-subtle bg-surface-1 pl-1 pr-3 text-xs text-secondary">
-        <button {...buttonProps} aria-label={`${action} ${title}`}
-          className="flex size-7 shrink-0 items-center justify-center rounded text-muted hover:bg-hover hover:text-primary">
-          {caret}
-        </button>
+        <IconButton {...buttonProps} label={`${action} ${title}`} tone="muted">{caret}</IconButton>
         <span data-review-group-title className="flex min-w-0 flex-1 items-center">
           {panel ? <Tooltip label={`Go to ${title}`}><button type="button" aria-label={`Go to ${title}`}
             onClick={() => void revealPanel(workspaceId, panel.id)} className="flex h-7 min-w-0 items-center rounded px-1 text-left hover:bg-hover hover:text-primary">
