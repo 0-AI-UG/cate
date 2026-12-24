@@ -269,6 +269,7 @@ fn only_the_name_of_the_shown_workspace_renames_it() {
     app.wait_element("AXWindow", "Usage");
     assert!(app.find("AXTextField", "Workspace name").is_none());
     app.key("escape");
+    app.wait_gone("AXWindow", "Usage");
     app.click_row(&project);
     app.wait_active("AXTextField", "Workspace name");
     app.text("Elsewhere\n");
@@ -276,4 +277,44 @@ fn only_the_name_of_the_shown_workspace_renames_it() {
         app.window()
             .filter(|window| window.title == "Elsewhere \u{b7} Cate")
     });
+}
+
+#[test]
+fn a_rows_menu_and_the_palette_act_on_an_open_workspace() {
+    let mut app = App::launch("sidebar-menu", &[], None, &[], false);
+    app.wait_active("AXButton", "Don't open");
+    app.click("AXButton", "Skills");
+    app.wait_element("AXStaticText", "Open a workspace to browse skills.");
+    app.key("escape");
+    app.wait_gone("AXStaticText", "Open a workspace to browse skills.");
+    app.click("AXButton", "Trust and open");
+    let project = app.project();
+    app.wait_open(&project);
+    app.click("AXButton", "Terminal");
+    app.wait_element("AXButton", "Focus terminal");
+    let beside = app.serve_beside("beside");
+    app.trust_folder(&beside.folder);
+    app.wait_kept(&project);
+
+    let row = app.wait_element("AXButton", &App::row(&project));
+    app.press_at(MouseButton::Right, row.center());
+    app.click("AXMenuItem", "Skills\u{2026}");
+    app.wait_open(&project);
+    app.wait_element("AXWindow", "Skills");
+    app.key("escape");
+    app.wait_gone("AXWindow", "Skills");
+    app.key("cmd-shift-s");
+    app.wait_element("AXWindow", "Share \"project\"");
+    app.key("escape");
+    app.wait_gone("AXWindow", "Share \"project\"");
+
+    app.key("cmd-k");
+    app.wait_active(
+        "AXTextField",
+        "Search commands, workspaces, panels and files",
+    );
+    app.text("Close All Panels");
+    app.wait_element("AXStaticText", "Close All Panels");
+    app.key("enter");
+    app.wait_gone("AXButton", "Reveal Terminal");
 }

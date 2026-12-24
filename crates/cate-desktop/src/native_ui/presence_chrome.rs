@@ -1,5 +1,5 @@
-use super::design::{self, ActiveCateTheme, Glyph, Tipped, ui_px};
-use super::worker::PresenceInput;
+use super::design::{self, ActiveCateTheme, Glyph, Tip, Tipped, ui_px};
+use super::{app_menu::RunCommand, palette::ShellCommand, worker::PresenceInput};
 use cate_client::PresenceView;
 use cate_model::PanelId;
 use cate_protocol::{
@@ -159,7 +159,7 @@ pub(super) fn share_slot(
         } else {
             let label = "Share this workspace";
             slot.aria_label(label)
-                .tip(label)
+                .tip(Tip::new(label).action(Box::new(RunCommand(ShellCommand::ShareWorkspace))))
                 .h(ui_px(20.0))
                 .gap(ui_px(4.0))
                 .px(ui_px(4.0))

@@ -43633,8 +43633,8 @@
             "line": 110,
             "column": 3
           },
-          "path": "crates/cate-desktop/src/native_ui/workspace_opening.rs",
-          "test": "the_opening_view_delays_its_status_card_for_400_milliseconds"
+          "path": "crates/cate-desktop/tests/e2e/driver/sidebar.rs",
+          "test": "choosing_another_workspace_leaves_the_one_that_opens"
         }
       ],
       "targets": [
@@ -51048,7 +51048,7 @@
         },
         {
           "path": "crates/cate-desktop/src/native_ui/editor.rs",
-          "test": "save_as_resolves_only_inside_the_workspace_editor"
+          "test": "save_as_has_its_key_in_an_editor_and_share_everywhere_else"
         },
         {
           "path": "crates/cate-desktop/src/native_ui/files/saving_after_a_crash.rs",
@@ -58382,8 +58382,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/e2e/driver/skills.rs",
-          "test": "the_skills_dialog_asks_for_a_workspace_on_welcome",
-          "gap": "native-skills-catalog-without-workspace"
+          "test": "the_skills_dialog_asks_for_a_workspace_on_welcome"
         },
         {
           "source": {

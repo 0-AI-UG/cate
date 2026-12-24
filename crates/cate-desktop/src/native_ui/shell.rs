@@ -392,6 +392,33 @@ pub(super) fn drag_window(event: &MouseDownEvent, window: &mut Window) {
     }
 }
 
+/// An overlay about a workspace, opened without one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EmptyOverlay {
+    Usage,
+    Skills,
+}
+
+impl EmptyOverlay {
+    /// Its id, title, the label of its Hide button and what it says.
+    fn parts(self) -> [&'static str; 4] {
+        match self {
+            Self::Usage => [
+                "usage-overlay",
+                "Usage",
+                "Hide Usage",
+                "Open a workspace to see usage.",
+            ],
+            Self::Skills => [
+                "skills-overlay",
+                "Skills",
+                "Hide Skills",
+                "Open a workspace to browse skills.",
+            ],
+        }
+    }
+}
+
 impl WorkspacesView {
     pub(super) fn open_pages(&self) -> OpenPages {
         match &self.snapshot.screen {
@@ -945,8 +972,8 @@ impl WorkspacesView {
             self.update_dialog_dismissed = true;
         } else if self.whats_new_open {
             self.whats_new_open = false;
-        } else if self.usage_without_workspace {
-            self.usage_without_workspace = false;
+        } else if self.empty_overlay.is_some() {
+            self.empty_overlay = None;
         } else if shown_page(self.settings_page, self.open_pages()).is_some() {
             let folder = self.workspace_on_canvas().cloned();
             match &self.settings_search {
@@ -1013,8 +1040,11 @@ impl WorkspacesView {
                     self.show_device_settings(Some(SettingsPage::Appearance), cx)
                 }
                 Entry::Command(ShellCommand::OpenUsage) => {
-                    self.usage_without_workspace = true;
+                    self.empty_overlay = Some(EmptyOverlay::Usage);
                     cx.notify();
+                }
+                Entry::Command(ShellCommand::Skills) => {
+                    self.toggle_empty_overlay(EmptyOverlay::Skills, cx)
                 }
                 Entry::Command(ShellCommand::ToggleSidebar) => self.toggle_sidebar(cx),
                 Entry::Workspace { workspace, .. } => self.switch_workspace(workspace, cx),
@@ -1077,6 +1107,9 @@ impl WorkspacesView {
                             canvas.run_menu_command(command, window, cx)
                         });
                     }
+                }
+                ShellCommand::Workspace(command) => {
+                    self.run_workspace_command(&folder, command, window, cx)
                 }
                 ShellCommand::ShowTutorial => self.show_tutorial(window, cx),
                 // Their own actions: the shell root or the focused panel runs them.
@@ -1258,24 +1291,25 @@ impl WorkspacesView {
     ) -> Option<AnyElement> {
         if let Some(page) = self.settings_page.filter(|page| page.is_device()) {
             Some(self.settings_overlay(None, page, settings, cx))
-        } else if self.usage_without_workspace {
+        } else if let Some(empty) = self.empty_overlay {
+            let [id, title, hide, text] = empty.parts();
             Some(
                 self.overlay(
-                    "usage-overlay",
-                    "Usage".into(),
-                    "Hide Usage",
+                    id,
+                    title.into(),
+                    hide,
                     |view, cx| {
-                        view.usage_without_workspace = false;
+                        view.empty_overlay = None;
                         cx.notify();
                     },
                     None,
                     div()
-                        .id("usage-without-workspace")
+                        .id("overlay-without-workspace")
                         .role(Role::Label)
-                        .aria_label("Open a workspace to see usage.")
+                        .aria_label(text)
                         .p_4()
                         .text_color(cx.cate().app.text_muted)
-                        .child("Open a workspace to see usage.")
+                        .child(text)
                         .into_any_element(),
                     cx,
                 ),
@@ -1283,6 +1317,11 @@ impl WorkspacesView {
         } else {
             self.whats_new_open.then(|| self.whats_new_overlay(cx))
         }
+    }
+
+    pub(super) fn toggle_empty_overlay(&mut self, overlay: EmptyOverlay, cx: &mut Context<Self>) {
+        self.empty_overlay = (self.empty_overlay != Some(overlay)).then_some(overlay);
+        cx.notify();
     }
 
     /// This version's notes.

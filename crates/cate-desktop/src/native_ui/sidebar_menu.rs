@@ -66,6 +66,56 @@ enum Item {
     RenameWorkspace,
 }
 
+/// What a row's menu does in its workspace once that is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RowAction {
+    Share,
+    Skills,
+    Settings,
+    CloseAllPanels,
+}
+
+/// The menu's actions on the shown workspace, which the palette lists too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum WorkspaceCommand {
+    Rename,
+    Settings,
+    CopyDirectory,
+    CloseAllPanels,
+    Close,
+}
+
+impl WorkspaceCommand {
+    pub(super) const ALL: [Self; 5] = [
+        Self::Rename,
+        Self::Settings,
+        Self::CopyDirectory,
+        Self::CloseAllPanels,
+        Self::Close,
+    ];
+
+    fn item(self) -> Item {
+        match self {
+            Self::Rename => Item::RenameWorkspace,
+            Self::Settings => Item::WorkspaceSettings,
+            Self::CopyDirectory => Item::CopyDirectory,
+            Self::CloseAllPanels => Item::CloseAllPanels,
+            Self::Close => Item::CloseWorkspace,
+        }
+    }
+
+    pub(super) fn title(self) -> &'static str {
+        self.item().label()
+    }
+
+    /// Whether it can run on the shown `workspace`, as its menu shows it.
+    pub(super) fn available(self, workspace: &DesktopWorkspace, panels: bool) -> bool {
+        workspace_items(true, true, working_directory(workspace).is_some(), panels)
+            .concat()
+            .contains(&(self.item(), true))
+    }
+}
+
 impl Item {
     fn label(self) -> &'static str {
         match self {
@@ -94,23 +144,23 @@ impl Item {
 }
 
 /// A workspace row's menu in Electron's order, each item with whether it is
-/// enabled. Opening another workspace is the row's click; the actions on a
-/// workspace's contents need its canvas on screen, so it is `current`.
+/// enabled. Share opens a closed workspace first; what else acts on a
+/// workspace's contents needs it `open`. All of them show it.
 fn workspace_items(
     shown: bool,
-    current: bool,
+    open: bool,
     directory: bool,
     panels: bool,
 ) -> Vec<Vec<(Item, bool)>> {
     vec![
         vec![(Item::SelectWorkspace, !shown)],
         vec![
-            (Item::Share, current),
-            (Item::Skills, current),
+            (Item::Share, true),
+            (Item::Skills, open),
             (Item::RenameWorkspace, true),
-            (Item::WorkspaceSettings, current),
-            (Item::CopyDirectory, directory),
-            (Item::CloseAllPanels, current && panels),
+            (Item::WorkspaceSettings, open),
+            (Item::CopyDirectory, open && directory),
+            (Item::CloseAllPanels, open && panels),
         ],
         vec![(Item::CloseWorkspace, true)],
     ]
@@ -173,6 +223,16 @@ impl WorkspacesView {
         }
     }
 
+    fn has_panels(&self, workspace: &DesktopWorkspace) -> bool {
+        if self.workspace_on_canvas() == Some(workspace) {
+            return !self.shown_document_panels().is_empty();
+        }
+        let mut kept = self.snapshot.kept.values();
+        kept.find(|kept| kept.workspace == *workspace)
+            .and_then(|kept| kept.document.as_ref())
+            .is_some_and(|document| !document.panels.is_empty())
+    }
+
     fn sidebar_menu_rows(
         &self,
         target: MenuTarget,
@@ -183,9 +243,9 @@ impl WorkspacesView {
                 "Workspace Menu",
                 workspace_items(
                     self.shown_workspace() == Some(workspace),
-                    self.workspace_on_canvas() == Some(workspace),
+                    self.is_open(workspace),
                     working_directory(workspace).is_some(),
-                    !self.shown_document_panels().is_empty(),
+                    self.has_panels(workspace),
                 ),
             ),
             MenuTarget::Panel(panel) => {
@@ -260,38 +320,78 @@ impl WorkspacesView {
             (MenuTarget::Workspace(workspace), Item::SelectWorkspace) => {
                 self.switch_workspace(workspace.clone(), cx)
             }
-            (MenuTarget::Workspace(_), Item::Share) => {
-                self.run_palette_entry(
-                    super::palette::Entry::Command(ShellCommand::ShareWorkspace),
-                    window,
-                    cx,
-                );
+            (MenuTarget::Workspace(workspace), Item::Share) => {
+                self.run_on_row(workspace, RowAction::Share, window, cx)
             }
-            (MenuTarget::Workspace(_), Item::Skills) => {
-                self.run_palette_entry(
-                    super::palette::Entry::Command(ShellCommand::Skills),
-                    window,
-                    cx,
-                );
+            (MenuTarget::Workspace(workspace), Item::Skills) => {
+                self.run_on_row(workspace, RowAction::Skills, window, cx)
             }
-            (MenuTarget::Workspace(folder), Item::WorkspaceSettings) => {
-                self.show_settings(folder, Some(SettingsPage::Availability), cx)
+            (MenuTarget::Workspace(workspace), Item::WorkspaceSettings) => {
+                self.run_on_row(workspace, RowAction::Settings, window, cx)
             }
             (MenuTarget::Workspace(workspace), Item::CopyDirectory) => {
                 if let Some(directory) = working_directory(workspace) {
                     cx.write_to_clipboard(ClipboardItem::new_string(directory));
                 }
             }
-            (MenuTarget::Workspace(_), Item::CloseAllPanels) => {
-                let panels = self.shown_document_panels();
-                if let Some((_, canvas)) = &self.canvas {
-                    canvas.update(cx, |canvas, cx| canvas.close_panels(&panels, window, cx));
-                }
+            (MenuTarget::Workspace(workspace), Item::CloseAllPanels) => {
+                self.run_on_row(workspace, RowAction::CloseAllPanels, window, cx)
             }
             (MenuTarget::Workspace(workspace), Item::CloseWorkspace) => {
                 self.close_workspaces(vec![workspace.clone()], window, cx);
             }
             _ => {}
+        }
+    }
+
+    pub(super) fn run_workspace_command(
+        &mut self,
+        folder: &DesktopWorkspace,
+        command: WorkspaceCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The name is edited in the sidebar.
+        if command == WorkspaceCommand::Rename {
+            self.sidebar_hidden = false;
+        }
+        let target = MenuTarget::Workspace(folder.clone());
+        self.run_sidebar_item(&target, command.item(), window, cx);
+        cx.notify();
+    }
+
+    /// Runs `action` on a row's workspace, which is shown first.
+    fn run_on_row(
+        &mut self,
+        workspace: &DesktopWorkspace,
+        action: RowAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.thread_action(ThreadAction::Row(workspace.clone(), action), window, cx);
+    }
+
+    /// Runs `action` on the shown workspace `folder`.
+    pub(super) fn run_row_action(
+        &mut self,
+        folder: &DesktopWorkspace,
+        action: RowAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let command = |command| super::palette::Entry::Command(command);
+        match action {
+            RowAction::Share => {
+                self.run_palette_entry(command(ShellCommand::ShareWorkspace), window, cx)
+            }
+            RowAction::Skills => self.run_palette_entry(command(ShellCommand::Skills), window, cx),
+            RowAction::Settings => self.show_settings(folder, Some(SettingsPage::Availability), cx),
+            RowAction::CloseAllPanels => {
+                let panels = self.shown_document_panels();
+                if let Some((_, canvas)) = &self.canvas {
+                    canvas.update(cx, |canvas, cx| canvas.close_panels(&panels, window, cx));
+                }
+            }
         }
     }
 
@@ -500,7 +600,7 @@ mod tests {
     }
 
     #[test]
-    fn workspace_menu_follows_the_legacy_order_and_needs_the_shown_workspace() {
+    fn workspace_menu_follows_the_legacy_order_and_acts_on_any_open_workspace() {
         let shown = workspace_items(true, true, true, true);
         let labels: Vec<_> = shown
             .iter()
@@ -527,13 +627,21 @@ mod tests {
             ]
         );
         assert!(!enabled(&shown, Item::SelectWorkspace));
-        let other = workspace_items(false, false, true, false);
-        assert!(enabled(&other, Item::SelectWorkspace));
-        assert!(!enabled(&other, Item::WorkspaceSettings));
-        assert!(!enabled(&other, Item::CloseAllPanels));
-        assert!(enabled(&other, Item::CopyDirectory));
-        assert!(enabled(&other, Item::CloseWorkspace));
-        assert!(enabled(&other, Item::RenameWorkspace));
+        let open = workspace_items(false, true, true, true);
+        let closed = workspace_items(false, false, true, false);
+        assert!(enabled(&open, Item::Share) && enabled(&closed, Item::Share));
+        for item in [
+            Item::Skills,
+            Item::WorkspaceSettings,
+            Item::CopyDirectory,
+            Item::CloseAllPanels,
+        ] {
+            assert!(enabled(&open, item), "{item:?}");
+            assert!(!enabled(&closed, item), "{item:?}");
+        }
+        assert!(enabled(&closed, Item::SelectWorkspace));
+        assert!(enabled(&closed, Item::CloseWorkspace));
+        assert!(enabled(&closed, Item::RenameWorkspace));
         assert!(!enabled(
             &workspace_items(true, true, false, false),
             Item::CopyDirectory

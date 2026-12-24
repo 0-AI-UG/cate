@@ -582,7 +582,7 @@ struct WorkspacesView {
     /// The picker on the welcome screen, or in its popover.
     picker_focus: gpui_kit::FocusHandle,
     /// The Usage overlay, asked for while no workspace shows.
-    usage_without_workspace: bool,
+    empty_overlay: Option<shell::EmptyOverlay>,
     /// A workspace's canvas was not drawn yet.
     canvas_is_new: bool,
     /// Workspaces whose panels the sidebar shows as icons.
@@ -862,7 +862,7 @@ impl WorkspacesView {
             sidebar_focus: cx.focus_handle(),
             screen_focus: cx.focus_handle(),
             picker_focus: cx.focus_handle(),
-            usage_without_workspace: false,
+            empty_overlay: None,
             canvas_is_new: false,
             folded_workspaces: Vec::new(),
             sidebar_anchor: None,
@@ -971,7 +971,7 @@ impl WorkspacesView {
             self.settings_search = None;
             self.palette = None;
             self.whats_new_open = false;
-            self.usage_without_workspace = false;
+            self.empty_overlay = None;
             self.share_local = None;
             self.workspace_settings_inputs = Default::default();
         }
@@ -1516,12 +1516,13 @@ impl Render for WorkspacesView {
         self.focus_trust_question(window, cx);
         // The keyboard goes on to the canvas from the row that was clicked or
         // the screen the workspace opened on.
-        let waiting = [&self.sidebar_focus, &self.screen_focus, &self.picker_focus]
-            .into_iter()
-            .any(|focus| focus.is_focused(window));
-        if std::mem::take(&mut self.canvas_is_new) && waiting {
+        if std::mem::take(&mut self.canvas_is_new) {
             cx.defer_in(window, |view, window, cx| {
-                if let Some((_, canvas)) = &view.canvas {
+                // A title edited in the row keeps the keyboard.
+                let waiting = [&view.sidebar_focus, &view.screen_focus, &view.picker_focus]
+                    .into_iter()
+                    .any(|focus| focus.is_focused(window));
+                if let Some((_, canvas)) = view.canvas.as_ref().filter(|_| waiting) {
                     canvas.update(cx, |canvas, cx| canvas.take_keyboard(window, cx));
                 }
             });

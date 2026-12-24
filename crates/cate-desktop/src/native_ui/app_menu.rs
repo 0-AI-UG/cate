@@ -115,6 +115,11 @@ pub(super) fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-o", RunCommand(ShellCommand::OpenWorkspace), None),
         KeyBinding::new("shift-cmd-o", RunCommand(ShellCommand::OpenFolder), None),
         KeyBinding::new(
+            "shift-cmd-s",
+            RunCommand(ShellCommand::ShareWorkspace),
+            Some(super::editor::NO_EDITOR),
+        ),
+        KeyBinding::new(
             "shift-cmd-g",
             RunCommand(ShellCommand::OpenRepository),
             None,

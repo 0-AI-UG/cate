@@ -8,6 +8,7 @@
 use super::{
     agent_spawn::agent_logo,
     design::{self, ActiveCateTheme, Glyph, Tipped, metrics},
+    sidebar_menu::RowAction,
     sidebar_menu::rename_field,
     worker::{Screen, Snapshot},
 };
@@ -262,8 +263,8 @@ pub(super) enum ThreadAction {
     PanelMenu(DesktopWorkspace, PanelId, Point<Pixels>),
     /// Edits a panel's title in its row.
     RenamePanel(DesktopWorkspace, PanelId),
-    /// Opens Share of a workspace.
-    Share(DesktopWorkspace),
+    /// An action of a workspace's row, which runs once that is shown.
+    Row(DesktopWorkspace, RowAction),
     /// Fold or unfold "Needs attention".
     ToggleAttention,
 }
@@ -330,7 +331,7 @@ impl ThreadSwitch {
         | ThreadAction::AgentSettings(to)
         | ThreadAction::PanelMenu(to, ..)
         | ThreadAction::RenamePanel(to, _)
-        | ThreadAction::Share(to)
+        | ThreadAction::Row(to, _)
         | ThreadAction::Card(to, ..)) = action
         else {
             return None;

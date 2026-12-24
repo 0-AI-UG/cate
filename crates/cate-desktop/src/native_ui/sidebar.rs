@@ -14,13 +14,12 @@ use super::{
     },
     repository::RepositoryTab,
     repository_session::RepositoryScreen,
-    shell::{SettingsPage, drag_window, shown_page},
-    sidebar_menu::{MenuTarget, working_directory},
+    shell::{EmptyOverlay, SettingsPage, drag_window, shown_page},
+    sidebar_menu::{MenuTarget, RowAction, working_directory},
     sidebar_panels::{OpenPanels, PanelMark, folded_icons},
     worker::{RepositoryIntent, Request, SavedWorkspaceAction, Screen, WorkspaceHistory},
     workspace_label,
     workspace_sections::{Section, sections},
-    workspace_share::ShareIntent,
     workspace_usage::UsageIntent,
 };
 use crate::native_ui::design::ui_px;
@@ -815,7 +814,7 @@ impl WorkspacesView {
             others,
             network,
             move |_, window, cx| {
-                let share = ThreadAction::Share(shared.clone());
+                let share = ThreadAction::Row(shared.clone(), RowAction::Share);
                 let _ = view.update(cx, |view, cx| view.thread_action(share, window, cx));
             },
             cx,
@@ -826,7 +825,15 @@ impl WorkspacesView {
     pub(super) fn sidebar(&self, cx: &Context<Self>) -> AnyElement {
         let theme = cx.cate().app.clone();
         let shown = self.shown_workspace();
-        // Legacy `DEFAULT_OVERLAY_BUTTONS`: Repository, then Usage.
+        // Legacy `DEFAULT_OVERLAY_BUTTONS`: Skills, Repository, then Usage.
+        let skills = bind_button_action(
+            design::icon_button("workspace-skills", Glyph::Puzzle, "Skills"),
+            cx,
+            |view, _, cx| match view.workspace_on_canvas().cloned() {
+                Some(folder) => view.toggle_skill_catalog(&folder, cx),
+                None => view.toggle_empty_overlay(EmptyOverlay::Skills, cx),
+            },
+        );
         let repository = match &self.snapshot.screen {
             Screen::Workspace {
                 folder, repository, ..
@@ -852,8 +859,7 @@ impl WorkspacesView {
                 cx,
                 move |view, _, cx| {
                     let Some(folder) = view.workspace_on_canvas().cloned() else {
-                        view.usage_without_workspace = !view.usage_without_workspace;
-                        cx.notify();
+                        view.toggle_empty_overlay(EmptyOverlay::Usage, cx);
                         return;
                     };
                     view.request(
@@ -1093,6 +1099,7 @@ impl WorkspacesView {
                     .px_2()
                     .pt_1()
                     .pb_2()
+                    .child(skills)
                     .children(repository)
                     .child(usage)
                     .child(settings)
@@ -1280,7 +1287,7 @@ impl WorkspacesView {
             | ThreadAction::AgentSettings(workspace)
             | ThreadAction::PanelMenu(workspace, ..)
             | ThreadAction::RenamePanel(workspace, _)
-            | ThreadAction::Share(workspace)
+            | ThreadAction::Row(workspace, _)
             | ThreadAction::Card(workspace, ..) => {
                 // An explicit choice takes over the temporary presentation.
                 self.thread_navigation = None;
@@ -1300,6 +1307,12 @@ impl WorkspacesView {
             ThreadSwitch::needed(&action, &self.snapshot.screen, self.thread_switch.as_ref())
         {
             let target = switch.workspace().clone();
+            if matches!(action, ThreadAction::Row(..)) {
+                // The row's workspace may not be open yet.
+                self.switch_workspace(target, cx);
+                self.thread_switch = Some(switch);
+                return;
+            }
             self.thread_switch = Some(switch);
             self.show_thread_workspace(target, cx);
             return;
@@ -1328,10 +1341,9 @@ impl WorkspacesView {
                 self.thread_switch = None;
                 self.show_settings(&workspace, Some(SettingsPage::Providers), cx);
             }
-            ThreadAction::Share(folder) => {
+            ThreadAction::Row(workspace, action) => {
                 self.thread_switch = None;
-                let intent = ShareIntent::Toggle;
-                self.request(Request::Share { folder, intent }, cx);
+                self.run_row_action(&workspace, action, window, cx);
             }
             ThreadAction::Menu(workspace, panel, at) => {
                 self.open_card_menu(&workspace, &panel, at, window, cx);

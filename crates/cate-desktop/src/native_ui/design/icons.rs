@@ -506,6 +506,7 @@ glyphs! {
     PanelLeft => "panel-left",
     Plus => "plus",
     Power => "power",
+    Puzzle => "puzzle",
     RefreshCw => "refresh-cw",
     RotateCw => "rotate-cw",
     Search => "search",
