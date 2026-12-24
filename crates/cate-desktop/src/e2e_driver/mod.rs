@@ -41,7 +41,13 @@ use objc2::{
 };
 use objc2_app_kit::{NSApplication, NSWindow};
 use objc2_core_foundation::{CGRect, CGSize};
-use std::{ffi::c_void, io, path::PathBuf, sync::mpsc, time::Duration};
+use std::{
+    ffi::c_void,
+    io,
+    path::PathBuf,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
 
 /// Emulates an app in use and starts answering the fixture. Call it once on
 /// the main thread, before the app runs.
@@ -66,7 +72,7 @@ pub(super) fn install() -> io::Result<()> {
         })?;
     std::thread::Builder::new()
         .name("cate-e2e-frames".into())
-        .spawn(draw_while_the_display_sleeps)?;
+        .spawn(draw_without_the_display_link)?;
     Ok(())
 }
 
@@ -173,14 +179,21 @@ fn display_sleeps() -> bool {
 }
 
 /// While the display sleeps, macOS never gives back the drawables a window
-/// presented, so its display link stops after three frames. This thread then
-/// asks for frames at a display's pace, whatever the test does meanwhile:
-/// `displayLayer:` draws without the link. With the display on it does nothing.
-fn draw_while_the_display_sleeps() {
+/// presented, so its display link stops after three frames. With the display
+/// on the same happens now and then to a window behind all others, as a driven
+/// one is: what the app shows then stays old. This thread asks for frames
+/// whatever the test does meanwhile, because `displayLayer:` draws without the
+/// link and starts a new one: at a display's pace while it sleeps, else only
+/// often enough to end such a stop.
+fn draw_without_the_display_link() {
+    const FRAME: Duration = Duration::from_millis(16);
+    const STOPPED: Duration = Duration::from_millis(250);
+    let mut drawn = Instant::now();
     loop {
-        std::thread::sleep(Duration::from_millis(16));
-        if display_sleeps() {
+        std::thread::sleep(FRAME);
+        if display_sleeps() || drawn.elapsed() >= STOPPED {
             on_main(draw_windows);
+            drawn = Instant::now();
         }
     }
 }

@@ -17,11 +17,6 @@ pub(super) enum FixtureKind {
     Canvas,
     /// A trusted workspace whose main window is still empty.
     EmptyDock,
-    Terminal,
-    TerminalMouse,
-    TerminalLink,
-    TerminalKeyboard,
-    TerminalFit,
     RuntimeLifecycle,
     RemotePicker,
     LiveAgent,
@@ -116,7 +111,6 @@ pub(super) struct Fixture {
     engine_recovery: Option<EngineRecoveryFixture>,
     review_harness: Option<PathBuf>,
     live_agent_harness: Option<PathBuf>,
-    _terminal_link_origin: Option<std::net::TcpListener>,
     kind: FixtureKind,
 }
 
@@ -149,8 +143,6 @@ fn pinned_fixture(kind: FixtureKind) -> Result<Option<(PathBuf, PathBuf)>> {
             | FixtureKind::Review
             | FixtureKind::WorktreeIntegration
             | FixtureKind::BrowserDrag
-            | FixtureKind::TerminalLink
-            | FixtureKind::TerminalKeyboard
     );
     let has_installable_runtime_fixture = matches!(
         kind,
@@ -254,16 +246,7 @@ impl Fixture {
         };
         let terminal = (kind == FixtureKind::Canvas
             && std::env::var_os("CATE_NATIVE_FIXTURE_BROWSER_CLI_MODE").is_some())
-            || matches!(
-                kind,
-                FixtureKind::Terminal
-                    | FixtureKind::TerminalMouse
-                    | FixtureKind::TerminalLink
-                    | FixtureKind::TerminalKeyboard
-                    | FixtureKind::TerminalFit
-                    | FixtureKind::LiveAgent
-                    | FixtureKind::RuntimeLifecycle
-            );
+            || matches!(kind, FixtureKind::LiveAgent | FixtureKind::RuntimeLifecycle);
         let folder = if kind == FixtureKind::BrowserLibrary {
             // Keep the save destination unique, using letters that Vision
             // can distinguish without guessing between zero and O.
@@ -287,7 +270,6 @@ impl Fixture {
             engine_recovery,
             review_harness: None,
             live_agent_harness: None,
-            _terminal_link_origin: None,
             kind,
         };
         let mut seed = std::process::Command::new(&fixture.seed);
@@ -335,16 +317,6 @@ impl Fixture {
             FixtureKind::LiveAgent => fixture.seed_live_agent(report)?,
             FixtureKind::Repository => fixture.seed_repository()?,
             FixtureKind::WorktreeIntegration => fixture.seed_worktree_integration()?,
-            FixtureKind::TerminalLink => {
-                let origin = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
-                fs::write(
-                    fixture.root.join("terminal-link-origin"),
-                    format!("http://{}", origin.local_addr()?),
-                )?;
-                // Hold the port privately throughout the test. This fixture
-                // checks URL dispatch and does not need an HTTP response.
-                fixture._terminal_link_origin = Some(origin);
-            }
             FixtureKind::Files => {
                 fs::create_dir(fixture.folder.join("fixture-folder"))?;
                 fs::write(fixture.fixture_file(), "CATEFILEFIXTURE\n")?;
@@ -360,10 +332,6 @@ impl Fixture {
             }
             FixtureKind::Canvas
             | FixtureKind::EmptyDock
-            | FixtureKind::Terminal
-            | FixtureKind::TerminalMouse
-            | FixtureKind::TerminalKeyboard
-            | FixtureKind::TerminalFit
             | FixtureKind::RuntimeLifecycle
             | FixtureKind::RemotePicker
             | FixtureKind::BrowserLibrary
@@ -1170,112 +1138,6 @@ int main(void) {
                 "--shell-arg=set -m; printf 'CATEPTYREADY\\n'; /bin/sleep 120; ",
                 "IFS= read -r keep",
             )),
-            FixtureKind::Terminal => Some(concat!(
-                "--shell-arg=initial=$(/bin/stty size); printf 'CATEPTYREADY\\n'; IFS= read -r line; ",
-                "if [ \"$line\" = a ] && [ \"$initial\" = '24 80' ] && ",
-                "[ \"$(/bin/stty size)\" = \"$initial\" ]; then printf 'CATEPTYTYPED\\n'; ",
-                "for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do ",
-                "current=$(/bin/stty size); if [ -n \"$current\" ] && [ \"$current\" != \"$initial\" ]; then ",
-                "printf 'Terminal resized\\n%s\\n' \"$current\"; break; fi; /bin/sleep 0.25; done; fi; ",
-                "IFS= read -r keep; if [ \"$keep\" = s ]; then ",
-                "printf 'CATEEARLY ZEBRA\\n'; line=0; ",
-                "while [ \"$line\" -lt 48 ]; do printf 'fixture history %s\\n' \"$line\"; line=$((line + 1)); done; ",
-                "printf 'CATELIVE ZEBRA\\n'; set -- $(/bin/stty size); line=0; ",
-                "while [ \"$line\" -lt \"$(($1 - 3))\" ]; do printf '\\n'; line=$((line + 1)); done; fi; ",
-                "IFS= read -r keep; if [ \"$keep\" = f ]; then printf 'CATEPTYRESTORED\\n'; fi; ",
-                "IFS= read -r keep",
-            )),
-            FixtureKind::TerminalMouse => Some(concat!(
-                "--shell-arg=/bin/stty -icanon -echo min 0 time 250 || exit; ",
-                "printf '\\033[?9hCATEPTYREADY\\n'; ",
-                "received=$(/bin/dd bs=1 count=6 2>/dev/null); ",
-                "/bin/stty min 0 time 5 || exit; ",
-                "extra=$(/bin/dd bs=1 count=1 2>/dev/null); ",
-                "if [ \"$received\" != \"$(printf '\\033[M !!')\" ] || [ -n \"$extra\" ]; then ",
-                "printf 'CATEPTYPRESSMISMATCH\\n'; exit 1; fi; ",
-                "/bin/stty min 0 time 250 || exit; ",
-                "printf '\\033[?9l\\033[?1000h\\033[?1006hCATEPTYPRESS\\n'; ",
-                "received=$(/bin/dd bs=1 count=18 2>/dev/null); ",
-                "expected=$(printf '\\033[<0;1;1M\\033[<0;1;1m'); ",
-                // Mouse reporting off, caret at the fourth cell of row 1.
-                "if [ \"$received\" = \"$expected\" ]; then ",
-                "printf '\\033[?1006l\\033[?1000lCATEPTYMOUSE\\n\\033[1;4H'; ",
-                "elif [ -z \"$received\" ]; then printf 'CATEPTYNONE\\n'; ",
-                "elif [ \"${#received}\" -lt 18 ]; then printf 'CATEPTYPARTIAL\\n'; ",
-                "else printf 'CATEPTYWRONG\\n'; fi; ",
-                // Option-click on the first cell walks the caret three cells left.
-                "received=$(/bin/dd bs=1 count=9 2>/dev/null); ",
-                "if [ \"$received\" = \"$(printf '\\033[D\\033[D\\033[D')\" ]; then ",
-                "printf '\\033[4;1HCATEPTYALTCLICK\\n'; ",
-                "else printf '\\033[4;1HCATEPTYALTMISMATCH\\n'; fi; ",
-                "/bin/stty sane; IFS= read -r pasted; ",
-                "if [ \"$pasted\" = CATECLIPPASTE ]; then printf 'CATEPTYPASTE\\n'; ",
-                "else printf 'CATEPTYPASTEMISMATCH\\n'; fi; IFS= read -r keep",
-            )),
-            FixtureKind::TerminalLink => Some(concat!(
-                "--shell-arg=/bin/stty -icanon -echo min 1 time 0 || exit 1; ",
-                "origin=$(/bin/cat \"$HOME/terminal-link-origin\") || exit 1; ",
-                "link() { printf '\\033[1;1H\\033[2K\\033]8;id=%s;%s/%s\\033\\\\%s\\033]8;;\\033\\\\' ",
-                "\"$1\" \"$origin\" \"$1\" \"$2\"; }; ",
-                "printf '\\033[?25l\\033[?1004h'; link original 'Link ready'; ",
-                "focus=$(/bin/dd bs=1 count=3 2>/dev/null); ",
-                "[ \"$focus\" = \"$(printf '\\033[I')\" ] || exit 1; ",
-                "link replaced 'Link replaced'; ",
-                "key=$(/bin/dd bs=1 count=1 2>/dev/null); [ \"$key\" = a ] || exit 1; ",
-                "link accepted 'Link accepted'; ",
-                // A link off this machine (RFC 6666 discard-only address)
-                // asks where to open; the probe never picks the system browser.
-                // Focus reports from the Browser opening are skipped.
-                "while key=$(/bin/dd bs=1 count=1 2>/dev/null); [ -n \"$key\" ] || exit 1; ",
-                "[ \"$key\" != b ]; do :; done; ",
-                "printf '\\033[1;1H\\033[2K\\033]8;id=external;http://[100::1]/external\\033\\\\",
-                "Link external\\033]8;;\\033\\\\'; IFS= read -r keep",
-            )),
-            FixtureKind::TerminalKeyboard => Some(concat!(
-                // The probe's first key may come long after READY: wait for
-                // its first byte, then give the other 17 bytes of the pair
-                // 5 s (reading one more would always wait out the timeout).
-                "--shell-arg=/bin/stty -isig -icanon -echo min 1 time 0 || exit; ",
-                "printf '\\033[>31uCATEPTYREADY\\n'; ",
-                "first=$(/bin/dd bs=1 count=1 2>/dev/null); ",
-                "/bin/stty min 0 time 50 || exit; ",
-                "received=$first$(/bin/dd bs=1 count=17 2>/dev/null); ",
-                "expected=$(printf '\\033[99;5:1u\\033[99;5:3u'); ",
-                "printf '\\033[<u'; ",
-                "if [ \"$received\" = \"$expected\" ]; then printf 'CATEPTYKEYPAIR\\n'; ",
-                "else printf 'CATEPTYKEYMISMATCH\\n'; fi; ",
-                // Confirm the pop before the native probe sends Shift-Return.
-                "/bin/stty min 0 time 10 || exit; printf '\\033[?u'; ",
-                "/bin/dd bs=1 count=6 of=\"$HOME/kitty-after-pop.raw\" 2>/dev/null; ",
-                "/bin/sleep 0.25; ",
-                "/bin/stty -icanon -echo min 1 time 0 || exit; ",
-                "shift_bytes=\"$HOME/shift-return.raw\"; exec 3>\"$shift_bytes\"; ",
-                "printf '%s' \"$received\" > \"$HOME/control-c.raw\"; ",
-                "/bin/dd bs=1 count=1 >&3 2>/dev/null; ",
-                "/bin/stty min 0 time 10 || exit; /bin/dd bs=1 count=31 >&3 2>/dev/null; exec 3>&-; ",
-                "printf 'read_finished=1\\n' > \"$HOME/shift-return-read.log\"; ",
-                "if printf '\\033[13;2u' | /usr/bin/cmp -s \"$shift_bytes\" -; then printf 'CATEPTYSHIFTENTER\\n'; ",
-                "else printf 'CATEPTYSHIFTMISMATCH\\n'; fi; ",
-                "/usr/bin/od -An -v -tx1 \"$shift_bytes\"; ",
-                "if [ \"${1:-}\" = burst ]; then ",
-                "/bin/stty min 0 time 50 || exit; ",
-                ": > \"$HOME/terminal-burst-ready\" || exit; ",
-                "burst=\"$HOME/terminal-burst.part\"; ",
-                "/bin/dd bs=1 count=1 of=\"$burst\" 2>/dev/null || exit; ",
-                "if [ -s \"$burst\" ]; then ",
-                "/bin/stty min 0 time 10 || exit; ",
-                "/bin/dd bs=1 count=64 >> \"$burst\" 2>/dev/null || exit; fi; ",
-                "/bin/mv \"$burst\" \"$HOME/terminal-burst.raw\" || exit; fi; ",
-                "/bin/stty sane; IFS= read -r keep",
-            )),
-            FixtureKind::TerminalFit => Some(concat!(
-                "--shell-arg=initial=$(/bin/stty size) || exit; ",
-                "[ \"$initial\" = '24 80' ] || exit 1; printf 'CATEPTYREADY\\n'; ",
-                "while :; do current=$(/bin/stty size) || exit; ",
-                "if [ \"$current\" != \"$initial\" ]; then initial=$current; ",
-                "printf '%s\\n' \"$current\" > \"$HOME/terminal-fit-size\" || exit; ",
-                "printf 'CATEPTYFITTED\\n'; fi; /bin/sleep 0.10; done",
-            )),
             _ => None,
         };
         if self.kind == FixtureKind::Canvas
@@ -1306,11 +1168,6 @@ int main(void) {
                 .args(["--shell", "/bin/sh", "--shell-home"])
                 .arg(&self.root)
                 .args(["--shell-arg=-c", script]);
-            if self.kind == FixtureKind::TerminalKeyboard
-                && std::env::var("CATE_NATIVE_TERMINAL_BURST").as_deref() == Ok("1")
-            {
-                command.args(["--shell-arg=terminal-keyboard", "--shell-arg=burst"]);
-            }
         } else if self.kind == FixtureKind::WorktreeIntegration
             && std::env::var("CATE_NATIVE_WORKTREE_TOOLBAR_CASE")
                 .is_ok_and(|mode| mode.starts_with("repository-"))

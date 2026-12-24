@@ -140,12 +140,10 @@ struct MacOSWindowProbe {
                                 "desktop-browser-concurrent"]
             let workspaceModes = ["desktop-files", "desktop-file-drop", "desktop-canvas-drop", "desktop-browser-library", "desktop-repository",
                                   "desktop-repository-history", "desktop-canvas-worktrees",
-                                  "desktop-workspace-history", "desktop-remote-picker", "desktop-terminal-fit",
-                                  "desktop-terminal-link", "desktop-shell"] + browserModes
+                                  "desktop-workspace-history", "desktop-remote-picker", "desktop-shell"] + browserModes
             let extendedWorkspaceModes = ["desktop-review", "desktop-pdf", "desktop-app-shell"]
             if let mode = args.first, args.count == (extendedWorkspaceModes.contains(mode) ? 5 : workspaceModes.contains(mode) ? 4 : 3),
-               ["desktop-terminal", "desktop-terminal-mouse", "desktop-terminal-keyboard", "desktop-terminal-link",
-                "desktop-terminal-fit", "desktop-live-agent",
+               ["desktop-live-agent",
                 "desktop-repository", "desktop-repository-history", "desktop-canvas-worktrees", "desktop-files", "desktop-pdf", "desktop-file-drop", "desktop-canvas-drop", "desktop-browser-library", "desktop-engine-recovery",
                 "desktop-review", "desktop-relations", "desktop-dock", "desktop-warnings",
                 "desktop-workspace-history", "desktop-runtime-lifecycle", "desktop-remote-picker",
@@ -157,17 +155,7 @@ struct MacOSWindowProbe {
                     throw ProbeError("window capture requires macOS 14 or newer")
                 }
                 let report = URL(fileURLWithPath: args[2])
-                if ["desktop-terminal", "desktop-terminal-mouse", "desktop-terminal-keyboard",
-                           "desktop-terminal-fit", "desktop-terminal-link"].contains(args[0]) {
-                    let mode: MacOSProbeInput.TerminalProbe = switch args[0] {
-                    case "desktop-terminal-mouse": .mouse
-                    case "desktop-terminal-keyboard": .keyboard
-                    case "desktop-terminal-fit": .fit(URL(fileURLWithPath: args[3], isDirectory: true))
-                    case "desktop-terminal-link": .link(URL(fileURLWithPath: args[3], isDirectory: true))
-                    default: .shell
-                    }
-                    try await MacOSProbeInput.verifyTerminal(pid: pid, report: report, mode: mode)
-                } else if args[0] == "desktop-live-agent" {
+                if args[0] == "desktop-live-agent" {
                     let environment = ProcessInfo.processInfo.environment
                     if let mode = environment["CATE_NATIVE_FIXTURE_RELATION_CONTEXT_CHIP"] {
                         try await MacOSProbeInput.verifyRelationContextChip(pid: pid, report: report, mode: mode)

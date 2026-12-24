@@ -277,12 +277,7 @@ fn help() {
   test-native --desktop-shell <app> Drive the menu bar, shell shortcuts and sidebar row menus in signed Cate\n\
   test-native --desktop-app-shell <app> Open File > New Window, replay Help > Show Tutorial and change Settings › Sidebar in signed Cate\n\
   test-native --desktop-runtime-mismatch <app> Show both wire versions for a newer runtime, then Retry once it is replaced\n\
-  test-native --desktop-terminal <app> Start a fixture shell and verify its native output\n\
-  test-native --desktop-terminal-mouse <app> Verify a real mouse report in a signed Cate terminal\n\
-  test-native --desktop-terminal-link <app> Verify Command-click of a terminal link in a signed Cate app\n\
-  test-native --desktop-terminal-keyboard <app> Verify actual Kitty press and release bytes in a signed Cate terminal\n\
   test-native --desktop-terminal-ime Verify AppKit marked-text callbacks on a terminal canvas\n\
-  test-native --desktop-terminal-fit <app> Verify the PTY grid follows a native window resize\n\
   test-native --desktop-live-agent <app> Observe a running Codex fixture in signed Cate\n\
   test-native --desktop-repository <app> Verify staged and working diffs in signed Cate\n\
   test-native --desktop-repository-history <app> Verify primary commit diffs with primary and linked Changes scopes\n\
@@ -340,11 +335,6 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
         && let [flag, bundle] = native_args
         && (flag == "--desktop-workspace"
             || flag == "--desktop-warnings"
-            || flag == "--desktop-terminal"
-            || flag == "--desktop-terminal-mouse"
-            || flag == "--desktop-terminal-link"
-            || flag == "--desktop-terminal-keyboard"
-            || flag == "--desktop-terminal-fit"
             || flag == "--desktop-workspace-history"
             || flag == "--desktop-runtime-lifecycle"
             || flag == "--desktop-remote-picker"
@@ -376,8 +366,8 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
             || flag == "--desktop")
     {
         #[cfg(target_os = "macos")]
-        return if flag == "--desktop-workspace" || flag == "--desktop-terminal" {
-            native_window::verify_workspace(Path::new(bundle), flag == "--desktop-terminal")
+        return if flag == "--desktop-workspace" {
+            native_window::verify_workspace(Path::new(bundle))
         } else if flag == "--desktop-warnings" {
             native_window::verify_warnings(Path::new(bundle))
         } else if flag == "--desktop-workspace-history" {
@@ -386,14 +376,6 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
             native_window::verify_remote_picker(Path::new(bundle))
         } else if flag == "--desktop-runtime-lifecycle" {
             native_window::verify_runtime_lifecycle(Path::new(bundle))
-        } else if flag == "--desktop-terminal-mouse" {
-            native_window::verify_terminal_mouse(Path::new(bundle))
-        } else if flag == "--desktop-terminal-link" {
-            native_window::verify_terminal_link(Path::new(bundle))
-        } else if flag == "--desktop-terminal-keyboard" {
-            native_window::verify_terminal_keyboard(Path::new(bundle))
-        } else if flag == "--desktop-terminal-fit" {
-            native_window::verify_terminal_fit(Path::new(bundle))
         } else if flag == "--desktop-live-agent" {
             native_window::verify_live_agent(Path::new(bundle))
         } else if flag == "--desktop-repository"

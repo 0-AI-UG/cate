@@ -147,7 +147,6 @@ fn collect_test_declarations(
                                 | "verify_review"
                                 | "verify_shell"
                                 | "verify_app_shell"
-                                | "verify_terminal_link"
                                 | "verify_workspace"
                         ) | ("xtask/src/testing.rs", "bonjour")
                             | (

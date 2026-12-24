@@ -359,21 +359,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ### Fixed
 
 - Markdown previews and pictures fill their pane in the Rust desktop's Files panel again. Before, a Markdown file opened to an empty pane.
-
 - Typing in a detached Editor of the Rust desktop keeps every letter while the main window is empty. Before, the main window's "Open a surface" list took its shortcut letters and opened panels.
-
 - Copy code in a Markdown preview of the Rust desktop says Copied for a moment.
-
 - Undo and Redo in the Rust desktop's Editor go through every step. Before, Redo stopped after one step, and undoing typed text that had been deleted and restored left some of it behind.
 - A search result dragged from the Files panel of the Rust desktop onto a terminal pastes its path, and a matching line pastes `path:line`, as in Electron.
 - Find in Folder in the menu of the Rust desktop's file tree goes to the tree's own name filter, as in Electron, and no longer switches to the content search.
-
 - A folder opened in the Rust desktop's file tree shows its files also when another folder or a menu is opened before they arrived. Before, it could stay empty.
-
 - Dialogs and questions in the Rust desktop tell macOS that they are modal, so VoiceOver stays inside them. A click beside Settings, Usage, Repository, Skills, Share or What's New closes it, as in Electron.
 - Keyboard shortcuts and menu items such as Settings… work on the Welcome window of the Rust desktop from the start. Before, a new window ignored them until something in it was clicked.
 - A terminal shown from behind another tab in the Rust desktop, such as with Open setup terminal in Settings › Agents, takes the keyboard. Before, typed text went nowhere until the terminal was clicked.
 - VoiceOver reads the totals and models in Usage, the state of each agent in Settings › Agents, why Settings › Power cannot read its settings, and that a settings search found nothing in the Rust desktop.
+- A click on the tab of a terminal in the Rust desktop keeps the keyboard in that terminal. Before, the next keys went to the canvas until the terminal itself was clicked.
+
 - Backspace and Delete in the title field of a panel in the Rust desktop's sidebar edit the title. Before, they closed the selected workspaces.
 
 - The panels connected to a terminal scroll sideways in its footer in the Rust desktop when they do not fit, with a plain mouse wheel too. Before, their names were cut short to fit.

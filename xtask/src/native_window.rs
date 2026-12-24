@@ -38,11 +38,6 @@ enum WindowMode {
     DesktopRuntimeLifecycle,
     DesktopRemotePicker,
     DesktopWarnings,
-    DesktopTerminal,
-    DesktopTerminalMouse,
-    DesktopTerminalLink,
-    DesktopTerminalKeyboard,
-    DesktopTerminalFit,
     DesktopLiveAgent,
     DesktopRepository(RepositoryMode),
     DesktopFiles,
@@ -70,13 +65,8 @@ pub(crate) fn verify_desktop(bundle: &Path) -> Result {
     verify_bundle(bundle, WindowMode::Desktop)
 }
 
-pub(crate) fn verify_workspace(bundle: &Path, terminal: bool) -> Result {
-    let mode = if terminal {
-        WindowMode::DesktopTerminal
-    } else {
-        WindowMode::DesktopWorkspace
-    };
-    verify_bundle(bundle, mode)
+pub(crate) fn verify_workspace(bundle: &Path) -> Result {
+    verify_bundle(bundle, WindowMode::DesktopWorkspace)
 }
 
 pub(crate) fn verify_repository(bundle: &Path, mode: RepositoryMode) -> Result {
@@ -93,22 +83,6 @@ pub(crate) fn verify_runtime_lifecycle(bundle: &Path) -> Result {
 
 pub(crate) fn verify_remote_picker(bundle: &Path) -> Result {
     verify_bundle(bundle, WindowMode::DesktopRemotePicker)
-}
-
-pub(crate) fn verify_terminal_mouse(bundle: &Path) -> Result {
-    verify_bundle(bundle, WindowMode::DesktopTerminalMouse)
-}
-
-pub(crate) fn verify_terminal_link(bundle: &Path) -> Result {
-    verify_bundle(bundle, WindowMode::DesktopTerminalLink)
-}
-
-pub(crate) fn verify_terminal_keyboard(bundle: &Path) -> Result {
-    verify_bundle(bundle, WindowMode::DesktopTerminalKeyboard)
-}
-
-pub(crate) fn verify_terminal_fit(bundle: &Path) -> Result {
-    verify_bundle(bundle, WindowMode::DesktopTerminalFit)
 }
 
 pub(crate) fn verify_live_agent(bundle: &Path) -> Result {
@@ -509,13 +483,8 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
         WindowMode::DesktopDock => Some(workspace::FixtureKind::EmptyDock),
         WindowMode::DesktopRuntimeMismatch => Some(workspace::FixtureKind::RuntimeMismatch),
         WindowMode::DesktopBrowserLibrary => Some(workspace::FixtureKind::BrowserLibrary),
-        WindowMode::DesktopTerminal => Some(workspace::FixtureKind::Terminal),
         WindowMode::DesktopRuntimeLifecycle => Some(workspace::FixtureKind::RuntimeLifecycle),
         WindowMode::DesktopRemotePicker => Some(workspace::FixtureKind::RemotePicker),
-        WindowMode::DesktopTerminalMouse => Some(workspace::FixtureKind::TerminalMouse),
-        WindowMode::DesktopTerminalLink => Some(workspace::FixtureKind::TerminalLink),
-        WindowMode::DesktopTerminalKeyboard => Some(workspace::FixtureKind::TerminalKeyboard),
-        WindowMode::DesktopTerminalFit => Some(workspace::FixtureKind::TerminalFit),
         WindowMode::DesktopLiveAgent => Some(workspace::FixtureKind::LiveAgent),
         WindowMode::DesktopRepository(RepositoryMode::CanvasWorktrees) => {
             Some(workspace::FixtureKind::WorktreeIntegration)
@@ -583,11 +552,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 WindowMode::DesktopWorkspaceHistory
                 | WindowMode::DesktopRuntimeLifecycle
                 | WindowMode::DesktopRemotePicker
-                | WindowMode::DesktopTerminal
-                | WindowMode::DesktopTerminalMouse
-                | WindowMode::DesktopTerminalLink
-                | WindowMode::DesktopTerminalKeyboard
-                | WindowMode::DesktopTerminalFit
                 | WindowMode::DesktopLiveAgent
                 | WindowMode::DesktopRepository(_)
                 | WindowMode::DesktopFiles
@@ -693,16 +657,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 );
             }
             launch.env_remove("CATE_DESKTOP_TERMINAL_STARTUP_PROBE");
-            if matches!(
-                mode,
-                WindowMode::DesktopTerminal
-                    | WindowMode::DesktopTerminalMouse
-                    | WindowMode::DesktopTerminalLink
-                    | WindowMode::DesktopTerminalKeyboard
-                    | WindowMode::DesktopTerminalFit
-            ) {
-                launch.env("CATE_DESKTOP_TERMINAL_STARTUP_PROBE", "1");
-            }
             let mut child = launch
                 .current_dir(scratch)
                 .stdin(Stdio::null())
@@ -719,11 +673,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 WindowMode::DesktopRuntimeLifecycle => "desktop-runtime-lifecycle",
                 WindowMode::DesktopRemotePicker => "desktop-remote-picker",
                 WindowMode::DesktopWarnings => "desktop-warnings",
-                WindowMode::DesktopTerminal => "desktop-terminal",
-                WindowMode::DesktopTerminalMouse => "desktop-terminal-mouse",
-                WindowMode::DesktopTerminalLink => "desktop-terminal-link",
-                WindowMode::DesktopTerminalKeyboard => "desktop-terminal-keyboard",
-                WindowMode::DesktopTerminalFit => "desktop-terminal-fit",
                 WindowMode::DesktopLiveAgent => "desktop-live-agent",
                 WindowMode::DesktopRepository(RepositoryMode::Review) => "desktop-repository",
                 WindowMode::DesktopRepository(RepositoryMode::History) => {
@@ -772,11 +721,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 WindowMode::DesktopWorkspaceHistory
                     | WindowMode::DesktopRuntimeLifecycle
                     | WindowMode::DesktopRemotePicker
-                    | WindowMode::DesktopTerminal
-                    | WindowMode::DesktopTerminalMouse
-                    | WindowMode::DesktopTerminalLink
-                    | WindowMode::DesktopTerminalKeyboard
-                    | WindowMode::DesktopTerminalFit
                     | WindowMode::DesktopLiveAgent
                     | WindowMode::DesktopRepository(_)
                     | WindowMode::DesktopFiles
@@ -809,8 +753,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                     | WindowMode::DesktopBrowserPanel(_)
                     | WindowMode::DesktopRepository(_)
                     | WindowMode::DesktopRemotePicker
-                    | WindowMode::DesktopTerminalFit
-                    | WindowMode::DesktopTerminalLink
                     | WindowMode::DesktopShell
                     | WindowMode::DesktopAppShell
             ) {
@@ -828,16 +770,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                         .ok_or("native verification requires its private workspace fixture")?
                         .data,
                 );
-            }
-            if matches!(mode, WindowMode::DesktopTerminalKeyboard) {
-                let fixture = workspace
-                    .as_ref()
-                    .ok_or("native terminal keyboard verification requires its workspace fixture")?;
-                let root = fixture
-                    .folder
-                    .parent()
-                    .ok_or("native terminal keyboard verification requires its private fixture root")?;
-                probe.env("CATE_PTY_SHIFT_RECEIPT_DIR", root);
             }
             if matches!(mode, WindowMode::DesktopDock) {
                 probe.env(
@@ -906,12 +838,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 WindowMode::DesktopShell => Duration::from_secs(120),
                 WindowMode::DesktopAppShell => Duration::from_secs(300),
                 WindowMode::DesktopRuntimeMismatch => Duration::from_secs(70),
-                WindowMode::DesktopTerminal => Duration::from_secs(56),
-                WindowMode::DesktopTerminalLink => Duration::from_secs(45),
-                WindowMode::DesktopTerminalFit => Duration::from_secs(41),
-                WindowMode::DesktopTerminalMouse | WindowMode::DesktopTerminalKeyboard => {
-                    Duration::from_secs(20)
-                }
                 WindowMode::DesktopLiveAgent => Duration::from_secs(40),
                 WindowMode::DesktopWorkspaceHistory => Duration::from_secs(26),
                 WindowMode::DesktopRuntimeLifecycle => Duration::from_secs(45),

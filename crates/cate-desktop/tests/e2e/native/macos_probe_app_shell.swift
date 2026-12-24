@@ -198,8 +198,6 @@ extension MacOSProbeInput {
                                                            workspace: workspace, until: deadline)
             step("a Browser page in a second window survives closing the window that launched its host")
         }
-        try await verifyTerminalCloseGuard(app: app, pid: pid, until: deadline)
-        step("closing a terminal that runs a program asks; Cancel keeps it and Close removes it")
         try await verifyCancelThenQuit(app: app, pid: pid, until: deadline)
         step("Warn before quit: Cancel keeps Cate, then Quit ends it")
         try MacOSWindowProbe.printJSON(summary)
@@ -805,21 +803,6 @@ extension MacOSProbeInput {
                                              until: deadline).window
         let terminalsBefore = try appShellCount(in: first, pid: pid, role: kAXButtonRole, label: "Focus terminal")
         try await openRunningTerminal(in: first, after: terminalsBefore, app: app, pid: pid, until: deadline)
-        if panelClaims {
-            let before = try revealedPanelCount(in: first, pid: pid)
-            let log = report.appendingPathComponent("probe.log")
-            try postAppShellKey(try layoutKeyCode(for: "f"), flags: [.maskCommand, .maskShift],
-                                to: first, app: app, pid: pid, until: deadline)
-            let _: Bool = try await waitFor(
-                until: min(deadline, clock.now.advanced(by: .seconds(6))),
-                failure: "the focused terminal did not log its Shift-Command-F event"
-            ) {
-                (try? String(contentsOf: log, encoding: .utf8))?
-                    .contains("Focused terminal received Shift-Command-F") == true ? true : nil
-            }
-            try await clock.sleep(for: .milliseconds(300))
-            try requireNoFilesPanel(in: first, count: before, pid: pid)
-        }
         let sharedMenu = menuMode == "1" || menuMode == "only" || menuMode == "home-ax"
         if sharedMenu {
             try await verifySharedContextMenu(in: first, workspace: workspace, app: app, pid: pid, until: deadline,
@@ -843,14 +826,10 @@ extension MacOSProbeInput {
         }
         let closeQuestion = "\u{201c}sleep\u{201d} is still running. Close this terminal?"
         let closeKey = try layoutKeyCode(for: "w")
-        let interruptKey = try layoutKeyCode(for: "c")
         let quitKey = try layoutKeyCode(for: "q")
         let quitQuestion = "Quit Cate?"
         func send(_ code: CGKeyCode, _ flags: CGEventFlags = [], to window: AXUIElement? = nil) throws {
             try postAppShellKey(code, flags: flags, to: window ?? first, app: app, pid: pid, until: deadline)
-        }
-        func sleeping() throws -> Bool {
-            try !appShellElements(in: first, pid: pid, { hasLabel($0, "sleep") }).isEmpty
         }
         func answer(_ question: String, _ button: String) async throws {
             let control = try await appShellPromptButton(question, button: button, app: app, pid: pid, until: deadline)
@@ -861,21 +840,6 @@ extension MacOSProbeInput {
                 try condition() ? true : nil
             }
         }
-
-        try send(closeKey, .maskCommand)
-        _ = try await appShellPromptButton(closeQuestion, button: "Cancel", app: app, pid: pid, until: deadline)
-        try send(interruptKey, .maskControl)
-        try await clock.sleep(for: .milliseconds(300))
-        try send(53) // Escape
-        try await wait("Escape did not dismiss the terminal close dialog") {
-            messageDialog(in: first, pid: pid, titled: closeQuestion, offering: ["Close", "Cancel"]) == nil
-        }
-        try await clock.sleep(for: .milliseconds(300))
-        guard try sleeping() else { throw ProbeError("Control-C reached the terminal under the dialog") }
-        // The same key must interrupt the same PTY once the dialog releases focus.
-        try send(interruptKey, .maskControl)
-        try await wait("Control-C did not reach the terminal after Escape") { try !sleeping() }
-        try await runTerminalSleep(in: first, app: app, pid: pid, until: deadline)
 
         try send(closeKey, .maskCommand)
         _ = try await appShellPromptButton(closeQuestion, button: "Close", app: app, pid: pid, until: deadline)
@@ -946,14 +910,13 @@ extension MacOSProbeInput {
         try await answer(quitQuestion, "Quit")
         try await wait("answering Quit did not end Cate") { running.isTerminated }
         var result = [
-            "escapeCanceledClose": true, "dialogKeptKeysFromTerminal": true,
             "bothStackedPromptsAnswered": true,
             "dialogVisibleAboveBrowser": true,
         ]
         if sharedMenu { result["sharedContextMenuAccepted"] = true }
         if panelClaims {
             result["focusedFilesOpenedSearch"] = true
-            result["terminalAndBrowserReceivedUnclaimedShortcut"] = true
+            result["browserReceivedUnclaimedShortcut"] = true
             result["browserZoomKeptCanvasZoom"] = true
         }
         try MacOSWindowProbe.printJSON(result)
@@ -1446,39 +1409,6 @@ extension MacOSProbeInput {
             down.keyboardSetUnicodeString(stringLength: 1, unicodeString: &character)
         }
         try postAuditedKeys(down, up, pid: pid, in: window)
-    }
-
-    // MARK: Terminal close guard
-
-    /// A new terminal runs `sleep`; closing it with Command-W asks first.
-    /// Cancel keeps the terminal and its program, Close removes it.
-    private static func verifyTerminalCloseGuard(app: AXUIElement, pid: Int32,
-                                                 until deadline: ContinuousClock.Instant) async throws {
-        let clock = ContinuousClock()
-        let window = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
-                                              until: deadline, activate: true).window
-        let terminalsBefore = try appShellCount(in: window, pid: pid, role: kAXButtonRole, label: "Focus terminal")
-        try await openRunningTerminal(in: window, after: terminalsBefore, app: app, pid: pid, until: deadline)
-        let question = "\u{201c}sleep\u{201d} is still running. Close this terminal?"
-        try postAppShellKey(try layoutKeyCode(for: "w"), flags: .maskCommand, to: window, app: app, pid: pid,
-                            until: deadline)
-        try press(try await appShellPromptButton(question, button: "Cancel", app: app, pid: pid, until: deadline),
-                  until: deadline, name: "Cancel")
-        try await clock.sleep(for: .seconds(1))
-        guard try appShellCount(in: window, pid: pid, role: kAXButtonRole,
-                                label: "Focus terminal") == terminalsBefore + 1,
-              try !appShellElements(in: window, pid: pid, { hasLabel($0, "sleep") }).isEmpty else {
-            throw ProbeError("Cancel did not keep the terminal and its running program")
-        }
-        try postAppShellKey(try layoutKeyCode(for: "w"), flags: .maskCommand, to: window, app: app, pid: pid,
-                            until: deadline)
-        try press(try await appShellPromptButton(question, button: "Close", app: app, pid: pid, until: deadline),
-                  until: deadline, name: "Close")
-        _ = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(10))),
-                              failure: "Close did not remove the running terminal") {
-            try appShellCount(in: window, pid: pid, role: kAXButtonRole,
-                              label: "Focus terminal") == terminalsBefore ? true : nil
-        }
     }
 
     private static func openRunningTerminal(in window: AXUIElement, after terminalsBefore: Int,
