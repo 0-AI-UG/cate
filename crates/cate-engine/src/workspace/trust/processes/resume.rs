@@ -66,7 +66,7 @@ impl Binding {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Stamp {
     panel: PanelId,
@@ -147,6 +147,10 @@ impl Stamps {
 
     pub(super) fn load(root: &Path, provider: AgentProvider) -> Result<Option<Self>, StoreError> {
         Self::open(root, provider)?.read_only()
+    }
+
+    pub(super) fn panels(self) -> impl Iterator<Item = PanelId> {
+        self.entries.into_iter().map(|stamp| stamp.panel)
     }
 
     pub(super) fn get(&self, panel: &PanelId) -> Option<&Stamp> {

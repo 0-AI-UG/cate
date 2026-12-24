@@ -2106,6 +2106,7 @@ fn executable_launches_a_real_terminal_retries_once_controls_it_and_returns_join
                 &mut write,
                 &mut wire,
                 &screen::ScreenNext {
+                    measured_at: None,
                     history_offset: 0,
                     view: 1,
                     terminal: id,

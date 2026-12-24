@@ -104,6 +104,15 @@ pub(super) fn close_question(name: Option<&str>) -> (String, &'static str) {
     (message, "This stops the running process.")
 }
 
+pub(super) fn restart_question(name: Option<&str>) -> String {
+    match name.map(str::trim).filter(|name| !name.is_empty()) {
+        Some(name) => {
+            format!("\u{201c}{name}\u{201d} is still running. Restart this terminal?")
+        }
+        None => "This terminal is still running. Restart it?".to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

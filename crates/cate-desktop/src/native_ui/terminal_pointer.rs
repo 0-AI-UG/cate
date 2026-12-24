@@ -58,6 +58,42 @@ impl Grid {
         })
     }
 
+    /// The cell next to `position`, also from outside the grid: above it the
+    /// first one, below it the last.
+    pub(super) fn nearest_cell(self, position: Point<Pixels>) -> (u16, u16) {
+        let x = (position.x - self.origin.x).as_f32() / self.advance.as_f32();
+        let y = (position.y - self.origin.y).as_f32() / self.row_height.as_f32();
+        let (rows, cols) = (self.size.rows.max(1), self.size.cols.max(1));
+        if y < 0.0 {
+            return (0, 0);
+        }
+        if y >= f32::from(rows) {
+            return (rows - 1, cols - 1);
+        }
+        (y as u16, (x.max(0.0) as u16).min(cols - 1))
+    }
+
+    /// Lines a drag at `position` scrolls at a time, as xterm.js: none inside
+    /// the shown rows, more the further outside, negative above them.
+    pub(super) fn drag_scroll(self, position: Point<Pixels>) -> i16 {
+        const FURTHEST: f32 = 50.0;
+        const FASTEST: f32 = 15.0;
+        let top = self.origin.y.max(self.clip.top()).as_f32();
+        let bottom = (self.origin.y.as_f32()
+            + f32::from(self.size.rows) * self.row_height.as_f32())
+        .min(self.clip.bottom().as_f32());
+        let y = position.y.as_f32();
+        let outside = if y < top {
+            y - top
+        } else if y > bottom {
+            y - bottom
+        } else {
+            return 0;
+        };
+        let part = outside.clamp(-FURTHEST, FURTHEST) / FURTHEST;
+        (part.signum() + (part * (FASTEST - 1.0)).round()) as i16
+    }
+
     pub(super) fn cell_indices(self, position: Point<Pixels>) -> Option<(u16, u16)> {
         self.cell(position).map(|cell| (cell.row, cell.col))
     }

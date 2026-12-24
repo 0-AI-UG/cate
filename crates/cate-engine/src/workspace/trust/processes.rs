@@ -42,7 +42,8 @@ use caller::Credential;
 pub(crate) use capture::{
     CaptureFailure, CaptureOptions, CaptureOutput, MAX_CAPTURE_BYTES, MAX_CAPTURE_TIME,
 };
-pub const MAX_TRUSTED_PROCESSES: usize = 64;
+/// Running terminals and as many ended ones.
+pub const MAX_TRUSTED_PROCESSES: usize = 2 * MAX_MANAGED_TERMINALS;
 pub const MAX_PTY_IO_BYTES: usize = cate_protocol::terminal_rpc::MAX_INPUT_BYTES;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TrustedProcessId(u64);
@@ -355,6 +356,10 @@ struct AgentEntry {
     confirm_interrupt: Option<interrupt::Confirmation>,
     transcript: Option<conversation::Transcript>,
     resume_binding: Option<resume::Binding>,
+    /// The session the resume store names for this panel, and whether a hook
+    /// came since it was written.
+    stamped: Option<conversation::AgentResumeEvidence>,
+    stamp_due: bool,
     /// Tool calls its hooks reported, for the chat; runtime memory only.
     steps: std::collections::VecDeque<cate_model::AgentStep>,
     steps_since: String,
@@ -418,21 +423,31 @@ impl AgentEntry {
 impl Entry {
     /// What another start needs to continue this agent's session.
     fn resume_stamp(&mut self) -> Option<(AgentProvider, resume::Stamp)> {
-        let (ProcessKind::Agent(provider), Some(agent)) = (self.kind, self.agent.as_mut()) else {
+        let (ProcessKind::Agent(_), Some(agent)) = (self.kind, self.agent.as_mut()) else {
             return None;
         };
         let transcript = agent.transcript.as_mut()?;
-        let transcript = if self.finished {
+        let evidence = if self.finished {
             transcript.resume_evidence()
         } else {
             transcript.running_evidence()
         }?;
+        self.stamp(evidence)
+    }
+
+    fn stamp(
+        &self,
+        evidence: conversation::AgentResumeEvidence,
+    ) -> Option<(AgentProvider, resume::Stamp)> {
+        let (ProcessKind::Agent(provider), Some(agent)) = (self.kind, self.agent.as_ref()) else {
+            return None;
+        };
         let binding = agent.resume_binding.clone()?;
         let screen = self.screen.as_ref()?;
         let panel = agent.session.panel.clone();
         Some((
             provider,
-            resume::Stamp::new(panel, binding, transcript, screen),
+            resume::Stamp::new(panel, binding, evidence, screen),
         ))
     }
 
@@ -440,12 +455,62 @@ impl Entry {
         if !self.leased.load(Ordering::Acquire) {
             return;
         }
-        let Some((provider, stamp)) = self.resume_stamp() else {
+        match self.resume_stamp() {
+            Some((_, stamp)) => self.write_resume_stamp(root, Some(stamp)),
+            None => self.clear_resume_stamp(root),
+        }
+    }
+
+    /// Keeps the session of an agent that runs, so that it continues when the
+    /// runtime stops in whatever way. One that left it has none until its
+    /// hooks prove the next.
+    fn save_running_stamp(&mut self, root: &std::path::Path) {
+        let Some(agent) = self.agent.as_mut().filter(|agent| agent.stamp_due) else {
             return;
         };
-        let panel = stamp.panel().clone();
-        if resume::Stamps::replace(root, provider, &panel, Some(stamp)).is_err() {
-            eprintln!("Could not persist the verified agent resume stamp");
+        agent.stamp_due = false;
+        if !self.leased.load(Ordering::Acquire) {
+            return;
+        }
+        let Some(transcript) = &agent.transcript else {
+            return;
+        };
+        match transcript.proven_evidence() {
+            Some(evidence) if agent.stamped.as_ref() == Some(&evidence) => {}
+            Some(evidence) => {
+                if let Some((_, stamp)) = self.stamp(evidence) {
+                    self.write_resume_stamp(root, Some(stamp));
+                }
+            }
+            None if agent
+                .stamped
+                .as_ref()
+                .is_some_and(|stamped| transcript.left_session(stamped)) =>
+            {
+                self.clear_resume_stamp(root);
+            }
+            None => {}
+        }
+    }
+
+    fn clear_resume_stamp(&mut self, root: &std::path::Path) {
+        if self
+            .agent
+            .as_ref()
+            .is_some_and(|agent| agent.stamped.is_some())
+        {
+            self.write_resume_stamp(root, None);
+        }
+    }
+
+    fn write_resume_stamp(&mut self, root: &std::path::Path, stamp: Option<resume::Stamp>) {
+        let (ProcessKind::Agent(provider), Some(agent)) = (self.kind, self.agent.as_mut()) else {
+            return;
+        };
+        let evidence = stamp.as_ref().map(|stamp| stamp.transcript.clone());
+        match resume::Stamps::replace(root, provider, &agent.session.panel, stamp) {
+            Ok(()) => agent.stamped = evidence,
+            Err(_) => eprintln!("Could not persist the verified agent resume stamp"),
         }
     }
 
@@ -852,6 +917,11 @@ impl Processes {
                     self.closed_agents.forget(&agent.session.panel);
                 }
                 entry.save_resume_stamp(root);
+            } else if !entry.finished {
+                entry.save_running_stamp(root);
+            } else if !previously_finished && entry.leased.load(Ordering::Acquire) {
+                // The person stopped it.
+                entry.clear_resume_stamp(root);
             }
         }
         self.retire_closed();
@@ -906,6 +976,8 @@ impl Inner {
                     confirm_interrupt: None,
                     transcript: Some(transcript),
                     resume_binding: Some(binding),
+                    stamped: Some(stamp.transcript.clone()),
+                    stamp_due: false,
                     steps: Default::default(),
                     steps_since: step_time(),
                     codex_hooks: None,
@@ -963,6 +1035,14 @@ impl Inner {
         let lifetime = state.processes.lifetime();
         self.process_lifetime
             .send_if_modified(|current| std::mem::replace(current, lifetime) != lifetime);
+        let exits = state
+            .processes
+            .entries
+            .iter()
+            .filter(|(_, entry)| entry.finished)
+            .fold((0, 0), |(count, _), (id, _)| (count + 1, id.0));
+        self.process_exits
+            .send_if_modified(|current| std::mem::replace(current, exits) != exits);
         if self.update_agent_activity(state) || processes_changed {
             self.agent_changes.send_replace(());
         }
@@ -1662,6 +1742,7 @@ impl TrustHandle {
                     {
                         inner.agent_changes.send_replace(());
                     }
+                    agent.stamp_due = true;
                     if event.kind == cate_model::AgentHookKind::TurnStart
                         && agent.activity.in_turn()
                         && let Some(transcript) = &mut agent.transcript
@@ -2042,6 +2123,29 @@ impl TrustHandle {
             .map(|state| state.processes.entries.get(&id).map(|entry| entry.finished))
             .map_err(|_| TrustError::Capacity)
     }
+    pub(crate) fn process_exits(&self) -> watch::Receiver<(usize, u64)> {
+        self.inner.process_exits.subscribe()
+    }
+    /// Where the retained screen of an ended terminal stands.
+    pub(crate) async fn finished_cursor(
+        &self,
+        id: TrustedProcessId,
+    ) -> Result<Option<cate_protocol::terminal_screen::Cursor>, TrustError> {
+        self.process_work(move |inner, state| {
+            let entry = state
+                .processes
+                .entries
+                .get(&id)
+                .filter(|entry| entry.finished)?;
+            Some(
+                entry
+                    .visible_screen()?
+                    .info(inner._endpoint.epoch().clone(), id.number())
+                    .cursor,
+            )
+        })
+        .await
+    }
     /// The work closing the terminal would end: a live process other than a
     /// shell at its prompt. Reads the PTY's foreground now.
     pub(crate) fn terminal_work(&self, id: TrustedProcessId) -> Result<TerminalWork, TrustError> {
@@ -2099,12 +2203,31 @@ impl TrustHandle {
             .then_some(provider)
         }))
     }
+    /// The panels whose agent ran, or had just ended, when the runtime
+    /// stopped.
+    pub(crate) async fn stamped_panels(&self) -> std::collections::BTreeSet<PanelId> {
+        self.process_work_with_capacity(true, |inner, state| {
+            RESUME_PROVIDERS
+                .into_iter()
+                .filter(|provider| resumes(state, *provider))
+                .filter_map(|provider| {
+                    resume::Stamps::load(inner._endpoint.paths().directory(), provider)
+                        .ok()
+                        .flatten()
+                })
+                .flat_map(resume::Stamps::panels)
+                .collect()
+        })
+        .await
+        .unwrap_or_default()
+    }
+
     pub(crate) async fn recover_agent_sources(
         &self,
         profiles: BTreeMap<AgentProvider, crate::AgentLaunchProfile>,
         callers: Vec<(CallerScope, Option<crate::WorktreeBindingReservation>)>,
     ) -> Vec<(cate_protocol::terminal_rpc::SessionId, TrustedProcess)> {
-        self.process_work(move |inner, state| {
+        self.process_work_with_capacity(true, move |inner, state| {
             if !inner.verify(state).is_ok_and(|current| current.trusted)
                 || inner.verify_process_root(state).is_err()
             {
@@ -2491,7 +2614,7 @@ impl TrustHandle {
                         .processes
                         .entries
                         .values()
-                        .filter(|entry| entry.screen.is_some())
+                        .filter(|entry| entry.screen.is_some() && !entry.finished)
                         .count()
                         >= MAX_MANAGED_TERMINALS
                     {
@@ -2592,7 +2715,7 @@ impl TrustHandle {
                         return Err(TrustedProcessError::Closing);
                     }
                 }
-                let agent = match kind {
+                let mut agent = match kind {
                     ProcessKind::Agent(provider) => {
                         let session = credential
                             .as_ref()
@@ -2651,6 +2774,8 @@ impl TrustHandle {
                                     provider, &spec, cwd,
                                 ),
                                 resume_binding,
+                                stamped: None,
+                                stamp_due: false,
                                 steps: Default::default(),
                                 steps_since: step_time(),
                                 codex_hooks,
@@ -2684,14 +2809,29 @@ impl TrustHandle {
                             .get_mut(&TrustedProcessId(source.terminal))?
                             .resume_stamp()
                     });
-                    match resumed {
+                    match &resumed {
                         Some((provider, stamp)) => {
-                            state.processes.closed_agents.keep(provider, stamp);
+                            state.processes.closed_agents.keep(*provider, stamp.clone());
                         }
                         None => state.processes.closed_agents.forget(&panel),
                     }
                     let root = inner._endpoint.paths().directory();
                     for provider in RESUME_PROVIDERS {
+                        // It continues after the next restart too.
+                        if let Some((_, stamp)) =
+                            resumed.as_ref().filter(|(resumed, _)| *resumed == provider)
+                        {
+                            resume::Stamps::replace(root, provider, &panel, Some(stamp.clone()))
+                                .map_err(|_| {
+                                    TrustedProcessError::Io(io::Error::other(
+                                        "could not keep the agent resume stamp",
+                                    ))
+                                })?;
+                            if let Some(agent) = &mut agent {
+                                agent.stamped = Some(stamp.transcript.clone());
+                            }
+                            continue;
+                        }
                         if resume::Stamps::load(root, provider)
                             .ok()
                             .flatten()
@@ -2891,7 +3031,7 @@ impl TrustHandle {
     pub(crate) async fn terminal_frame_guarded<T: Send + 'static>(
         &self,
         id: TrustedProcessId,
-        history_offset: u16,
+        position: crate::terminal_screen::ScrollPosition,
         guard: T,
     ) -> Result<(cate_protocol::terminal_screen::Frame, Option<ExitStatus>, T), TrustedProcessError>
     {
@@ -2906,7 +3046,7 @@ impl TrustHandle {
             let frame = entry
                 .visible_screen()
                 .ok_or(TrustedProcessError::Unknown)?
-                .frame_at(inner._endpoint.epoch().clone(), id.0, history_offset)
+                .frame_for(inner._endpoint.epoch().clone(), id.0, position)
                 .map_err(TrustedProcessError::Projection)?;
             Ok((
                 frame,

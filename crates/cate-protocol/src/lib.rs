@@ -56,7 +56,7 @@ pub use document::{
 pub use rpc::{Message, MethodScope, MethodSpec, Reply, RpcError, RpcErrorCode, RpcMethod};
 
 /// Compatibility for the native protocol. This is independent of product releases.
-pub const COMPATIBILITY_VERSION: u32 = 278;
+pub const COMPATIBILITY_VERSION: u32 = 279;
 /// The native protocol is separate from the TypeScript application's wire format.
 pub const PROTOCOL_NAME: &str = "cate-native";
 /// Identity marker in the engine executable's path-free metadata response.
@@ -64,6 +64,8 @@ pub const ENGINE_ARTIFACT: &str = "cate-engine";
 pub const CLI_ARTIFACT: &str = "cate-cli";
 /// Maximum serialized control-envelope payload, excluding the frame header.
 pub const MAX_CONTROL_BYTES: usize = 1024 * 1024;
+/// Requests one connection may have open. Every shown screen keeps one.
+pub const MAX_OPEN_REQUESTS: usize = 32 + screen_rpc::MAX_VIEWS;
 
 /// Diagnostic artifact identity, independent of wire compatibility. An absent ID
 /// is an unidentified development build, not an updatable release identity.

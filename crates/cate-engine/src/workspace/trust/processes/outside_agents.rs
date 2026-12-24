@@ -146,6 +146,8 @@ impl Processes {
                 confirm_interrupt: None,
                 transcript: None,
                 resume_binding: None,
+                stamped: None,
+                stamp_due: false,
                 steps: Default::default(),
                 steps_since: step_time(),
                 codex_hooks: None,

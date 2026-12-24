@@ -475,6 +475,24 @@ fn report_workspace_stop(_: PathBuf, _: PathBuf) -> Result<(), Box<dyn std::erro
     Err("machine workspace stop inspection requires a Unix host".into())
 }
 
+/// macOS lets a process open 256 files at first, fewer than the terminals,
+/// watchers and connections of a large workspace take.
+fn raise_open_files() {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    const WANTED: u64 = 4096;
+    let limit = getrlimit(Resource::Nofile);
+    let wanted = limit.maximum.map_or(WANTED, |most| most.min(WANTED));
+    if limit.current.is_some_and(|now| now < wanted) {
+        let raised = Rlimit {
+            current: Some(wanted),
+            ..limit
+        };
+        if let Err(error) = setrlimit(Resource::Nofile, raised) {
+            eprintln!("cate-engine: the open file limit stays low: {error}");
+        }
+    }
+}
+
 #[cfg(unix)]
 fn serve(
     root: PathBuf,
@@ -556,6 +574,7 @@ fn serve(
         .transpose()?;
     let direct = options.direct.prepare()?;
     let profile = options.profile()?;
+    raise_open_files();
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
@@ -582,6 +601,7 @@ fn serve(
                     .and_then(|engine| Some(engine.parent()?.join("cate")));
                 runtime.enable_agent_discovery(bridge)?;
             }
+            runtime.continue_terminals();
             runtime.enable_model_rates();
             if let Some(program)=login_program {
                 let sessions=runtime.terminal_sessions().expect("composed terminal owner");

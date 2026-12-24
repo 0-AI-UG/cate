@@ -107,6 +107,7 @@ impl Entry {
             return false;
         };
         let proven = transcript.resume_pending() && transcript.retry_resume();
+        agent.stamp_due |= proven;
         if !transcript.watches_interrupt() {
             return proven;
         }

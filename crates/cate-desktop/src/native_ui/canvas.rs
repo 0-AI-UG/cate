@@ -18,9 +18,9 @@ use cate_protocol::{
     terminal_screen::{Frame, Size, modes},
 };
 use gpui_kit::{
-    AccessibleAction, AnyElement, AnyView, ClickEvent, Context, Entity, FocusHandle, IntoElement,
-    KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    RenderImage, Role, Subscription, Task, Window,
+    AccessibleAction, AnyElement, AnyView, App, ClickEvent, Context, Entity, FocusHandle,
+    IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, RenderImage, Role, Subscription, Task, Window,
     component::{
         ActiveTheme, Sizable,
         button::{Button, ButtonVariants},
@@ -87,6 +87,7 @@ mod terminal_ime;
 mod terminal_links;
 mod terminal_navigation;
 mod terminal_open_focus;
+mod terminal_panel_fit;
 mod terminal_scrollback;
 mod terminal_selection;
 mod toolbar;
@@ -193,6 +194,8 @@ pub(super) struct WorkspaceCanvas {
     terminal_link: Option<PendingLink>,
     /// The last drawn surface of each terminal, for its tab menu's fit.
     terminal_surfaces: RefCell<BTreeMap<PanelId, Rc<TerminalSurface>>>,
+    /// The grid each shown terminal was fitted to.
+    terminal_fits: RefCell<BTreeMap<PanelId, terminal_panel_fit::PanelFit>>,
     canvas: Option<CanvasId>,
     selection: BTreeSet<NodeId>,
     focus: FocusHandle,
@@ -314,6 +317,7 @@ impl WorkspaceCanvas {
             terminal_link_hover: None,
             terminal_link: None,
             terminal_surfaces: RefCell::default(),
+            terminal_fits: RefCell::default(),
             canvas: None,
             selection: BTreeSet::new(),
             focus: cx.focus_handle().tab_stop(true),
@@ -400,6 +404,11 @@ impl WorkspaceCanvas {
         });
         self.copy_terminal_clipboards(&terminals, cx);
         self.terminals = terminals;
+        // A terminal shown again takes its panel's grid again.
+        let shown = &self.terminals;
+        self.terminal_fits
+            .get_mut()
+            .retain(|panel, _| shown.get(panel).is_some_and(|pane| pane.frame.is_some()));
         self.reconcile_terminal_caption();
         self.retire_terminal_link_if_replaced();
         if self.terminal_selection.as_ref().is_some_and(|selection| {
@@ -697,7 +706,7 @@ impl WorkspaceCanvas {
             cx.stop_propagation();
             return;
         }
-        if self.terminal_scrollback_key(event, cx) {
+        if self.terminal_select_all_key(event, cx) || self.terminal_scrollback_key(event) {
             cx.stop_propagation();
             return;
         }
@@ -922,7 +931,9 @@ impl WorkspaceCanvas {
                                 return;
                             }
                         }
-                        if !scrolling && view.start_terminal_selection(&surface, event, writable) {
+                        if !scrolling
+                            && view.start_terminal_selection(&surface, event, writable, cx)
+                        {
                             view.focus_terminal(&surface.panel, &node, window, cx);
                             cx.stop_propagation();
                         } else if writable && let Some(grid) = surface.grid.get() {
@@ -1077,43 +1088,72 @@ impl WorkspaceCanvas {
             }
             body = body
                 .relative()
-                .children(terminal_scrollback::scroll_thumb(frame, cx));
+                .children(terminal_scrollback::scroll_thumb(frame, cx))
+                .children(self.terminal_drag_capture(&surface, cx));
             let status_line =
                 self.agent_status_line(id, Some((&surface.panel, &surface.frame.cursor)), cx);
+            let (area, find) = (Rc::default(), Rc::default());
+            let measure_area = terminal_panel_fit::measure(&area);
+            let find_controls = find_controls.map(|controls| {
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(controls)
+                    .child(terminal_panel_fit::measure(&find))
+            });
+            let room = self.terminal_room(id, node.as_ref(), area, find, cx);
+            let fitted = self.terminal_fit_observer(id, &frame.cursor, cx);
+            let screen = body.child(terminal::screen(
+                Arc::clone(frame),
+                highlight,
+                selection,
+                link_hover,
+                Rc::clone(&surface.grid),
+                room,
+                {
+                    let fit = Rc::clone(&surface.fit);
+                    move |size, cx: &mut App| {
+                        fit.set(Some(size));
+                        fitted(size, cx);
+                    }
+                },
+                (self.terminal_focus.as_ref() == Some(id)).then(|| self.focus.clone()),
+                move |caret, window, cx| {
+                    if let Some(scope) = ime_scope
+                        && focus.is_focused(window)
+                        && let Some(discard) = terminal_ime::capture_discard(window, cx)
+                    {
+                        window.handle_input(
+                            &focus,
+                            terminal_ime::Handler {
+                                canvas,
+                                scope,
+                                displayed,
+                                caret,
+                                discard,
+                            },
+                            cx,
+                        );
+                    }
+                },
+            ));
             return div()
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_h_0()
                 .children(find_controls)
-                .child(body.child(terminal::screen(
-                    Arc::clone(frame),
-                    highlight,
-                    selection,
-                    link_hover,
-                    Rc::clone(&surface.grid),
-                    Rc::clone(&surface.fit),
-                    (self.terminal_focus.as_ref() == Some(id)).then(|| self.focus.clone()),
-                    move |caret, window, cx| {
-                        if let Some(scope) = ime_scope
-                            && focus.is_focused(window)
-                            && let Some(discard) = terminal_ime::capture_discard(window, cx)
-                        {
-                            window.handle_input(
-                                &focus,
-                                terminal_ime::Handler {
-                                    canvas,
-                                    scope,
-                                    displayed,
-                                    caret,
-                                    discard,
-                                },
-                                cx,
-                            );
-                        }
-                    },
-                )))
-                .children(status_line)
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .child(measure_area)
+                        .child(screen)
+                        .children(status_line),
+                )
                 .into_any_element();
         }
         // Without a screen the panel keeps the terminal's place and centers

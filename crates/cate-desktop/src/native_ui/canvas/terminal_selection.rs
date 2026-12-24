@@ -1,7 +1,7 @@
 use super::{TerminalSurface, WorkspaceCanvas};
 use crate::native_ui::{
     terminal_pointer::Grid,
-    terminal_session::{TerminalCopyResult, TerminalCopyScope},
+    terminal_session::{TerminalCopyResult, TerminalCopyScope, TerminalScroll},
     worker::Request,
 };
 use cate_model::PanelId;
@@ -16,12 +16,21 @@ use cate_protocol::{
         modes,
     },
 };
-use gpui_kit::{ClipboardItem, Context, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point};
-use std::time::{Duration, Instant};
+use gpui_kit::{
+    AnyElement, ClipboardItem, Context, DispatchPhase, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Task, canvas, prelude::*,
+};
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 use tokio::sync::oneshot;
 
 /// xterm.js `ALT_CLICK_MOVE_CURSOR_TIME`: a longer press is not a click.
 const ALT_CLICK_TIME: Duration = Duration::from_millis(500);
+
+/// xterm.js `DRAG_SCROLL_INTERVAL`.
+const DRAG_SCROLL_INTERVAL: Duration = Duration::from_millis(50);
 
 type CellPoint = (u16, u16);
 
@@ -45,8 +54,11 @@ impl Granularity {
 pub(super) struct Selection {
     panel: PanelId,
     cursor: Cursor,
-    grid: Grid,
     start_position: Point<Pixels>,
+    /// Where a drag last was, and how far it scrolls from there.
+    pointer: Point<Pixels>,
+    drag_scroll: i16,
+    scroller: Option<Task<()>>,
     origin: (TerminalAbsolutePoint, TerminalAbsolutePoint),
     anchors: TerminalAnchoredSelection,
     granularity: Granularity,
@@ -77,8 +89,10 @@ impl Selection {
         Some(Self {
             panel,
             cursor: frame.cursor.clone(),
-            grid,
             start_position: position,
+            pointer: position,
+            drag_scroll: 0,
+            scroller: None,
             origin: (start, end),
             anchors: TerminalAnchoredSelection {
                 generation: frame.metadata.selection_generation,
@@ -93,6 +107,41 @@ impl Selection {
             granularity,
             held: true,
             selected: granularity != Granularity::Cell,
+            alt_click: None,
+        })
+    }
+
+    /// Everything the terminal holds, as xterm.js's `selectAll`.
+    fn all(panel: PanelId, frame: &Frame) -> Option<Self> {
+        let last_row = frame.size.rows.checked_sub(1)?;
+        let start = TerminalAbsolutePoint {
+            line: frame
+                .metadata
+                .scrolled_lines
+                .checked_sub(u64::from(frame.metadata.history_lines))?,
+            col: 0,
+        };
+        let end = TerminalAbsolutePoint {
+            line: frame.metadata.scrolled_lines + u64::from(last_row),
+            col: frame.size.cols.checked_sub(1)?,
+        };
+        Some(Self {
+            panel,
+            cursor: frame.cursor.clone(),
+            start_position: Point::default(),
+            pointer: Point::default(),
+            drag_scroll: 0,
+            scroller: None,
+            origin: (start, end),
+            anchors: TerminalAnchoredSelection {
+                generation: frame.metadata.selection_generation,
+                start,
+                end,
+                kind: TerminalSelectionKind::Linear,
+            },
+            granularity: Granularity::Cell,
+            held: false,
+            selected: true,
             alt_click: None,
         })
     }
@@ -122,11 +171,21 @@ impl Selection {
         &self.panel
     }
 
-    fn extend(&mut self, frame: &Frame, position: Point<Pixels>) -> bool {
-        let Some(cell) = selection_cell(frame, self.grid, position) else {
+    fn extend(&mut self, frame: &Frame, grid: Grid, position: Point<Pixels>) -> bool {
+        self.extend_by(self.granularity, frame, grid, position)
+    }
+
+    fn extend_by(
+        &mut self,
+        granularity: Granularity,
+        frame: &Frame,
+        grid: Grid,
+        position: Point<Pixels>,
+    ) -> bool {
+        let Some(cell) = glyph_cell(frame, grid.nearest_cell(position)) else {
             return false;
         };
-        let Some((first, last)) = self.granularity.bounds(frame, cell) else {
+        let Some((first, last)) = granularity.bounds(frame, cell) else {
             return false;
         };
         let (Some(first), Some(last)) = (absolute_point(frame, first), absolute_point(frame, last))
@@ -337,13 +396,37 @@ impl WorkspaceCanvas {
         surface: &TerminalSurface,
         event: &MouseDownEvent,
         writable: bool,
+        cx: &mut Context<Self>,
     ) -> bool {
+        if event.button == MouseButton::Right {
+            self.select_terminal_word(surface, event.position, cx);
+            return false;
+        }
+        let permitted = permits_selection(&surface.frame, event, writable);
+        if permitted
+            && event.modifiers.shift
+            && let Some(grid) = surface.grid.get()
+            && let Some(selection) = self
+                .terminal_selection
+                .as_mut()
+                .filter(|selection| selection.matches(&surface.panel, &surface.frame))
+        {
+            // Shift-click extends from where the selection, or the last
+            // click, began.
+            selection.extend_by(Granularity::Cell, &surface.frame, grid, event.position);
+            selection.held = true;
+            selection.alt_click = None;
+            self.terminal_copy_task = None;
+            cx.notify();
+            return true;
+        }
         if event.button == MouseButton::Left {
             self.clear_terminal_selection();
         }
-        if !permits_selection(&surface.frame, event, writable) {
+        if !permitted {
             return false;
         }
+        cx.notify();
         self.terminal_selection = surface.grid.get().and_then(|grid| {
             let mut selection = Selection::new(
                 surface.panel.clone(),
@@ -373,16 +456,39 @@ impl WorkspaceCanvas {
         else {
             return false;
         };
-        if !selection.matches(&surface.panel, &surface.frame)
-            || surface.grid.get() != Some(selection.grid)
-        {
+        let Some(grid) = surface
+            .grid
+            .get()
+            .filter(|_| selection.matches(&surface.panel, &surface.frame))
+        else {
             self.clear_terminal_selection();
             cx.notify();
             return true;
-        }
+        };
         selection.held = dragging;
-        if selection.extend(&surface.frame, position) || !dragging {
+        selection.pointer = position;
+        selection.drag_scroll = if dragging {
+            grid.drag_scroll(position)
+        } else {
+            0
+        };
+        if selection.extend(&surface.frame, grid, position) || !dragging {
             cx.notify();
+        }
+        if selection.drag_scroll == 0 {
+            selection.scroller = None;
+        } else if selection.scroller.is_none() {
+            selection.scroller = Some(cx.spawn(async move |view, cx| {
+                loop {
+                    cx.background_executor().timer(DRAG_SCROLL_INTERVAL).await;
+                    if !matches!(
+                        view.update(cx, |view, cx| view.scroll_terminal_drag(cx)),
+                        Ok(true)
+                    ) {
+                        return;
+                    }
+                }
+            }));
         }
         if !dragging
             && !selection.selected
@@ -390,7 +496,7 @@ impl WorkspaceCanvas {
             && selection
                 .alt_click
                 .is_some_and(|pressed| pressed.elapsed() < ALT_CLICK_TIME)
-            && let Some(target) = selection.grid.cell_indices(position)
+            && let Some(target) = grid.cell_indices(position)
             && let Some(bytes) = alt_click_cursor_move(&surface.frame, target)
         {
             // Legacy xterm `altClickMovesCursor`: Option-click sends the
@@ -402,6 +508,159 @@ impl WorkspaceCanvas {
             });
         }
         true
+    }
+
+    /// One step of a drag held above or below the shown rows.
+    fn scroll_terminal_drag(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(selection) = self
+            .terminal_selection
+            .as_mut()
+            .filter(|selection| selection.held && selection.drag_scroll != 0)
+        else {
+            return false;
+        };
+        let panel = selection.panel.clone();
+        let Some(pane) = self.terminals.get(&panel) else {
+            return false;
+        };
+        let grid = self
+            .terminal_surfaces
+            .borrow()
+            .get(&panel)
+            .and_then(|surface| surface.grid.get());
+        let (Some(frame), Some(grid)) = (&pane.frame, grid) else {
+            return false;
+        };
+        if selection.extend(frame, grid, selection.pointer) {
+            cx.notify();
+        }
+        if !pane.scrolling {
+            let cursor = frame.cursor.clone();
+            let rows = TerminalScroll::Rows(-selection.drag_scroll);
+            self.scroll_terminal(&panel, &cursor, rows);
+        }
+        true
+    }
+
+    /// Follows a held drag outside the terminal until the release.
+    pub(super) fn terminal_drag_capture(
+        &self,
+        surface: &Rc<TerminalSurface>,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        self.terminal_selection
+            .as_ref()
+            .filter(|selection| selection.held && selection.panel == surface.panel)?;
+        let moved = {
+            let surface = Rc::clone(surface);
+            cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
+                let dragging = event.pressed_button == Some(MouseButton::Left);
+                if view.move_terminal_selection(&surface, event.position, dragging, cx) {
+                    cx.stop_propagation();
+                }
+            })
+        };
+        let released = {
+            let surface = Rc::clone(surface);
+            cx.listener(move |view, event: &MouseUpEvent, _, cx| {
+                if view.move_terminal_selection(&surface, event.position, false, cx) {
+                    cx.stop_propagation();
+                }
+            })
+        };
+        Some(
+            canvas(
+                |_, _, _| (),
+                move |_, (), window, _| {
+                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                        if phase == DispatchPhase::Capture {
+                            moved(event, window, cx);
+                        }
+                    });
+                    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                        if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                            released(event, window, cx);
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .inset_0()
+            .into_any_element(),
+        )
+    }
+
+    /// xterm.js's `rightClickSelectsWord`, on by default on macOS: a right
+    /// press selects the word under it, unless it is already selected.
+    fn select_terminal_word(
+        &mut self,
+        surface: &TerminalSurface,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let frame = &surface.frame;
+        let Some(grid) = surface.grid.get() else {
+            return;
+        };
+        let Some((row, col)) = selection_cell(frame, grid, position) else {
+            return;
+        };
+        let blank = frame
+            .cells
+            .get(usize::from(row) * usize::from(frame.size.cols) + usize::from(col))
+            .is_none_or(|cell| cell.text.trim().is_empty());
+        let selected = absolute_point(frame, (row, col)).is_some_and(|at| {
+            self.terminal_selection.as_ref().is_some_and(|selection| {
+                selection.selected
+                    && selection.matches(&surface.panel, frame)
+                    && (selection.anchors.start..=selection.anchors.end).contains(&at)
+            })
+        });
+        if blank || selected {
+            return;
+        }
+        if let Some(mut selection) = Selection::new(surface.panel.clone(), frame, grid, position, 2)
+        {
+            selection.held = false;
+            self.clear_terminal_selection();
+            self.terminal_selection = Some(selection);
+            cx.notify();
+        }
+    }
+
+    /// Selects everything in the focused terminal.
+    pub(super) fn select_all_in_terminal(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(panel) = self.terminal_focus.clone() else {
+            return false;
+        };
+        let Some(frame) = self
+            .terminals
+            .get(&panel)
+            .filter(|pane| !pane.failed)
+            .and_then(|pane| pane.frame.as_ref())
+        else {
+            return false;
+        };
+        let selection = Selection::all(panel, frame);
+        self.clear_terminal_selection();
+        self.terminal_selection = selection;
+        cx.notify();
+        true
+    }
+
+    pub(super) fn terminal_select_all_key(
+        &mut self,
+        event: &KeyDownEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let stroke = &event.keystroke;
+        stroke.key == "a"
+            && stroke.modifiers.platform
+            && !stroke.modifiers.control
+            && !stroke.modifiers.alt
+            && !stroke.modifiers.shift
+            && !stroke.modifiers.function
+            && self.select_all_in_terminal(cx)
     }
 
     pub(super) fn selected_terminal_cells(
@@ -653,7 +912,7 @@ mod tests {
             assert_eq!(selection_cell(&frame, grid, motion), Some((1, 3)));
             let mut selection = Selection::new(panel.clone(), &frame, grid, press, 1).unwrap();
             assert!(selection.range(&frame).is_none());
-            assert!(selection.extend(&frame, motion));
+            assert!(selection.extend(&frame, grid, motion));
             let range = selection.range(&frame).unwrap();
             assert_eq!(range.start, TerminalTextPoint { line: -2, col: 1 });
             assert_eq!(range.end, TerminalTextPoint { line: -1, col: 3 });
@@ -672,7 +931,7 @@ mod tests {
         let mut selection =
             Selection::new(panel.clone(), &frame, grid, point(px(33.0), px(14.0)), 1).unwrap();
         assert!(selection.range(&frame).is_none());
-        assert!(selection.extend(&frame, point(px(24.0), px(5.0))));
+        assert!(selection.extend(&frame, grid, point(px(24.0), px(5.0))));
         let result = selection.range(&frame).unwrap();
         assert_eq!(result.start, TerminalTextPoint { line: -2, col: 1 });
         assert_eq!(result.end, TerminalTextPoint { line: -1, col: 3 });
@@ -685,8 +944,53 @@ mod tests {
             selection.range(&frame).unwrap().start,
             TerminalTextPoint { line: -3, col: 1 }
         );
+        // Dropped rows leave the selection; the rest stays selected.
         frame.metadata.scrolled_lines += 2;
+        let kept = selection.range(&frame).unwrap();
+        assert_eq!(kept.start, TerminalTextPoint { line: -4, col: 0 });
+        assert_eq!(kept.end, TerminalTextPoint { line: -4, col: 3 });
+        frame.metadata.scrolled_lines += 1;
         assert!(!selection.matches(&panel, &frame));
+    }
+
+    #[test]
+    fn a_drag_beyond_the_rows_selects_to_the_edge_and_scrolls_faster_further_out() {
+        let panel = PanelId::new("selection-panel").unwrap();
+        let mut frame = frame();
+        let origin = point(px(10.0), px(100.0));
+        let bounds = Bounds::new(origin, size(px(40.0), px(20.0)));
+        let grid = Grid::new(origin, bounds, px(10.0), px(10.0), frame.size);
+        let scroll = |y: f32| grid.drag_scroll(point(px(0.0), px(y)));
+        assert_eq!([scroll(100.0), scroll(110.0), scroll(120.0)], [0, 0, 0]);
+        assert_eq!([scroll(99.0), scroll(121.0)], [-1, 1]);
+        assert_eq!([scroll(75.0), scroll(145.0)], [-8, 8]);
+        assert_eq!([scroll(0.0), scroll(900.0)], [-15, 15]);
+
+        let press = point(px(35.0), px(105.0));
+        let mut selection = Selection::new(panel, &frame, grid, press, 1).unwrap();
+        assert!(selection.extend(&frame, grid, point(px(0.0), px(300.0))));
+        // The view moved on while the drag stays below: more rows join.
+        frame.cursor.viewport = 0;
+        assert!(selection.extend(&frame, grid, point(px(0.0), px(300.0))));
+        let range = selection.range(&frame).unwrap();
+        assert_eq!(range.start, TerminalTextPoint { line: -2, col: 2 });
+        assert_eq!(range.end, TerminalTextPoint { line: 1, col: 3 });
+        // Above, it runs back to the first shown cell.
+        assert!(selection.extend(&frame, grid, point(px(45.0), px(20.0))));
+        frame.cursor.viewport = 3;
+        assert!(selection.extend(&frame, grid, point(px(45.0), px(20.0))));
+        let range = selection.range(&frame).unwrap();
+        assert_eq!(range.start, TerminalTextPoint { line: -3, col: 0 });
+        assert_eq!(range.end, TerminalTextPoint { line: -2, col: 2 });
+    }
+
+    #[test]
+    fn select_all_covers_the_history_and_the_whole_screen() {
+        let frame = frame();
+        let selection = Selection::all(PanelId::new("all").unwrap(), &frame).unwrap();
+        let range = selection.range(&frame).unwrap();
+        assert_eq!(range.start, TerminalTextPoint { line: -3, col: 0 });
+        assert_eq!(range.end, TerminalTextPoint { line: 1, col: 3 });
     }
 
     #[test]
@@ -703,11 +1007,11 @@ mod tests {
         let mut selection =
             Selection::new(panel, &frame, grid, point(px(25.0), px(5.0)), 1).unwrap();
 
-        assert!(selection.extend(&frame, point(px(35.0), px(5.0))));
+        assert!(selection.extend(&frame, grid, point(px(35.0), px(5.0))));
         let range = selection.range(&frame).unwrap();
         assert_eq!(range.start, TerminalTextPoint { line: -2, col: 2 });
         assert_eq!(range.end, TerminalTextPoint { line: -1, col: 0 });
-        assert!(!selection.extend(&frame, point(px(15.0), px(15.0))));
+        assert!(!selection.extend(&frame, grid, point(px(15.0), px(15.0))));
 
         frame.cells[7].flags = LEADING_WIDE_CHAR_SPACER | WRAPLINE;
         assert!(selection_cell(&frame, grid, point(px(35.0), px(15.0))).is_none());
@@ -722,9 +1026,9 @@ mod tests {
         let grid = Grid::new(origin, bounds, px(10.0), px(10.0), frame.size);
         let mut selection =
             Selection::new(panel, &frame, grid, point(px(11.0), px(3.0)), 1).unwrap();
-        assert!(!selection.extend(&frame, point(px(12.0), px(3.0))));
+        assert!(!selection.extend(&frame, grid, point(px(12.0), px(3.0))));
         assert!(selection.range(&frame).is_none());
-        assert!(selection.extend(&frame, point(px(15.0), px(3.0))));
+        assert!(selection.extend(&frame, grid, point(px(15.0), px(3.0))));
         let range = selection.range(&frame).unwrap();
         assert_eq!(range.start, TerminalTextPoint { line: -2, col: 1 });
         assert_eq!(range.start, range.end);
@@ -751,11 +1055,11 @@ mod tests {
         let word = selection.range(&frame).unwrap();
         assert_eq!(word.start, TerminalTextPoint { line: -2, col: 2 });
         assert_eq!(word.end, TerminalTextPoint { line: -1, col: 2 });
-        assert!(selection.extend(&frame, point(px(5.0), px(5.0))));
+        assert!(selection.extend(&frame, grid, point(px(5.0), px(5.0))));
         let extended = selection.range(&frame).unwrap();
         assert_eq!(extended.start, TerminalTextPoint { line: -2, col: 0 });
         assert_eq!(extended.end, word.end);
-        assert!(selection.extend(&frame, point(px(38.0), px(5.0))));
+        assert!(selection.extend(&frame, grid, point(px(38.0), px(5.0))));
         assert_eq!(selection.range(&frame), Some(word));
 
         frame.cells[3].flags &= !WRAPLINE;
@@ -802,17 +1106,17 @@ mod tests {
         assert_eq!(wrapped.kind, TerminalSelectionKind::Lines);
         assert_eq!(wrapped.start, TerminalTextPoint { line: -2, col: 0 });
         assert_eq!(wrapped.end, TerminalTextPoint { line: -1, col: 3 });
-        assert!(!selection.extend(&frame, point(px(25.0), px(5.0))));
-        assert!(selection.extend(&frame, point(px(15.0), px(25.0))));
+        assert!(!selection.extend(&frame, grid, point(px(25.0), px(5.0))));
+        assert!(selection.extend(&frame, grid, point(px(15.0), px(25.0))));
         let across_hard_break = selection.range(&frame).unwrap();
         assert_eq!(across_hard_break.start, wrapped.start);
         assert_eq!(across_hard_break.end, TerminalTextPoint { line: 0, col: 3 });
 
         let mut selection =
             Selection::new(panel, &frame, grid, point(px(25.0), px(25.0)), 3).unwrap();
-        assert!(selection.extend(&frame, point(px(25.0), px(15.0))));
+        assert!(selection.extend(&frame, grid, point(px(25.0), px(15.0))));
         assert_eq!(selection.range(&frame), Some(across_hard_break));
-        assert!(selection.extend(&frame, point(px(15.0), px(35.0))));
+        assert!(selection.extend(&frame, grid, point(px(15.0), px(35.0))));
         let clipped_wrap = selection.range(&frame).unwrap();
         assert_eq!(clipped_wrap.start, TerminalTextPoint { line: 0, col: 0 });
         assert_eq!(clipped_wrap.end, TerminalTextPoint { line: 1, col: 3 });

@@ -1,6 +1,6 @@
 use super::*;
 use crate::terminal_screen::{Cursor, MAX_HISTORY_OFFSET, Size};
-pub const MAX_TERMINAL_TEXT_BYTES: u32 = 2 * 1024 * 1024;
+pub const MAX_TERMINAL_TEXT_BYTES: u32 = 8 * 1024 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TerminalTextPoint {
@@ -10,7 +10,7 @@ pub struct TerminalTextPoint {
 }
 impl TerminalTextPoint {
     pub fn valid(self) -> bool {
-        self.line >= -4096 && self.line < 256 && self.col < 512
+        self.line >= -(MAX_HISTORY_OFFSET as i16) && self.line < 256 && self.col < 512
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +54,8 @@ impl TerminalAnchoredSelection {
         self.start.col < 512 && self.end.col < 512 && self.kind != TerminalSelectionKind::Visible
     }
 
+    /// The selected rows now. Like xterm.js, lines that left the history drop
+    /// off the selection; without any left there is none.
     pub fn resolve(
         &self,
         generation: u64,
@@ -67,7 +69,16 @@ impl TerminalAnchoredSelection {
         let history = u64::from(history_lines);
         let first = scrolled_lines.checked_sub(history)?;
         let limit = scrolled_lines.checked_add(u64::from(size.rows))?;
-        let resolve = |point: TerminalAbsolutePoint| {
+        if self.start.line.max(self.end.line) < first {
+            return None;
+        }
+        let resolve = |mut point: TerminalAbsolutePoint| {
+            if point.line < first {
+                point.line = first;
+                if self.kind != TerminalSelectionKind::Block {
+                    point.col = 0;
+                }
+            }
             if !(first..limit).contains(&point.line) || point.col >= size.cols {
                 return None;
             }

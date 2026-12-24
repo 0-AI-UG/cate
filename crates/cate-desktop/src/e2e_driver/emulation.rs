@@ -122,6 +122,12 @@ extern "C-unwind" fn yes(_: &NSApplication, _: Sel) -> Bool {
     Bool::YES
 }
 
+/// AppKit asks this before a press in an inactive app. GPUI then marks the
+/// press as the one that only activates the window.
+extern "C-unwind" fn plain_mouse_press(_: &AnyObject, _: Sel, _: *mut AnyObject) -> Bool {
+    Bool::YES
+}
+
 extern "C-unwind" fn ignore(_: &NSApplication, _: Sel) {}
 
 extern "C-unwind" fn ignore_flag(_: &NSApplication, _: Sel, _: Bool) {}
@@ -252,6 +258,13 @@ pub(super) fn install() -> io::Result<()> {
             c"B@:",
             yes,
             extern "C-unwind" fn(&NSApplication, Sel) -> Bool
+        );
+        replace!(
+            gpui_class(c"GPUIView")?,
+            sel!(acceptsFirstMouse:),
+            c"B@:@",
+            plain_mouse_press,
+            extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> Bool
         );
         replace!(application, sel!(activate), c"v@:", ignore, App);
         replace!(

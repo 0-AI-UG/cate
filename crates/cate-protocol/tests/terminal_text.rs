@@ -28,7 +28,7 @@ fn terminal_copy_contracts_bound_observed_cells_and_exact_descriptor_scope() {
     wire["text"] = serde_json::json!("untrusted");
     assert!(serde_json::from_value::<TerminalTextRequest>(wire).is_err());
     let mut malformed = selection.clone();
-    malformed.start.line = -4097;
+    malformed.start.line = -10_001;
     assert!(!observed(malformed).valid());
     let mut malformed = selection;
     malformed.end.col = 512;

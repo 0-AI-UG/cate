@@ -42,7 +42,7 @@ fn terminal_search_binds_literal_query_direction_and_exclusive_origin() {
     }
     request.query = ".*".into();
     assert!(request.valid());
-    request.origin.as_mut().unwrap().line = -4097;
+    request.origin.as_mut().unwrap().line = -10_001;
     assert!(!request.valid());
     let mut wire = serde_json::to_value(&request).unwrap();
     wire["text"] = serde_json::json!("not a field");

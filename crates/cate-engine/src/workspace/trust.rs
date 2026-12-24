@@ -115,6 +115,8 @@ struct Inner {
     process_admission: AtomicBool,
     process_activity: watch::Sender<usize>,
     process_lifetime: watch::Sender<ProcessLifetime>,
+    /// Changes when a process ended and its output is complete.
+    process_exits: watch::Sender<(usize, u64)>,
     agent_activity: watch::Sender<Option<cate_protocol::agent_rpc::ActivitySnapshot>>,
     agent_changes: watch::Sender<()>,
     agent_edit_changes: watch::Sender<()>,
@@ -1234,6 +1236,7 @@ impl RuntimeEndpoint {
                     permissions: Vec::new(),
                 }))
                 .0,
+                process_exits: watch::channel((0, 0)).0,
                 agent_changes: watch::channel(()).0,
                 agent_edit_changes: watch::channel(()).0,
                 cleanup_requested: Arc::new(AtomicBool::new(false)),

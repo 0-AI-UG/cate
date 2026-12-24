@@ -287,7 +287,7 @@ fn help() {
   test-native --desktop-terminal-link <app> Verify Command-click of a terminal link in a signed Cate app\n\
   test-native --desktop-terminal-keyboard <app> Verify actual Kitty press and release bytes in a signed Cate terminal\n\
   test-native --desktop-terminal-ime Verify AppKit marked-text callbacks on a terminal canvas\n\
-  test-native --desktop-terminal-fit <app> Verify a native window resize preserves the PTY grid until Fit Terminal\n\
+  test-native --desktop-terminal-fit <app> Verify the PTY grid follows a native window resize\n\
   test-native --desktop-live-agent <app> Observe a running Codex fixture in signed Cate\n\
   test-native --desktop-repository <app> Verify staged and working diffs in signed Cate\n\
   test-native --desktop-repository-history <app> Verify primary commit diffs with primary and linked Changes scopes\n\

@@ -132,7 +132,8 @@ fn choose_packet(
 ) -> Result<Packet, ScreenError> {
     let mut best = Packet::Snapshot(next.snapshot());
     let mut length = encoding.encode(&best)?.len();
-    if previous.size != next.size || previous.cursor.viewport != next.cursor.viewport {
+    // Another place in the same revision has no order a delta could name.
+    if previous.size != next.size || previous.cursor.revision >= next.cursor.revision {
         return Ok(best);
     }
     let direct = delta(previous, next, 0)?;

@@ -50,7 +50,18 @@ pub(super) fn eligible(slot: &Slot) -> bool {
                     matches!(reply.outcome, rpc::LaunchOutcome::Started { .. })
                 })
         });
-    command
+    let resumed = slot
+        .continuation
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+        .is_some_and(|r| {
+            r.kind == Kind::ResumeAgent
+                && r.reply.as_ref().is_some_and(|reply| {
+                    matches!(reply.outcome, rpc::LaunchOutcome::Started { .. })
+                })
+        });
+    (command || resumed)
         && !slot
             .continuation
             .lock()
@@ -62,6 +73,19 @@ pub(super) fn eligible(slot: &Slot) -> bool {
                         && matches!(reply.outcome, rpc::LaunchOutcome::Started { .. })
                 })
             })
+}
+/// Whether the last start of a shell in place of the command was refused.
+pub(super) fn refused(slot: &Slot) -> bool {
+    slot.continuation
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+        .is_some_and(|r| {
+            r.kind == Kind::Shell
+                && r.reply.as_ref().is_some_and(|reply| {
+                    matches!(reply.outcome, rpc::LaunchOutcome::Rejected { .. })
+                })
+        })
 }
 struct Job {
     slot: Arc<Slot>,

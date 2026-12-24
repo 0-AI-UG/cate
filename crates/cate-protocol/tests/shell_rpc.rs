@@ -47,7 +47,7 @@ fn shell_requests_cannot_override_profile_command_and_receipts_bind_generation_a
     reply.launch.session.generation += 1;
     assert!(!reply.matches(&request));
     let mut invalid = request.clone();
-    invalid.history_lines = 4096;
+    invalid.history_lines = cate_protocol::terminal_screen::MAX_HISTORY_OFFSET + 1;
     assert!(!invalid.valid());
     invalid = request.clone();
     invalid.size.rows = 0;

@@ -1561,13 +1561,13 @@ fn runtime_drains_and_parses_managed_terminal_output_through_natural_exit() {
 }
 
 #[test]
-fn managed_screen_capacity_includes_retained_receipts_and_releases_consumed_entries() {
+fn finished_screens_take_no_live_terminal_slot_and_stay_bounded() {
     run(async {
         let (fixture, config) = config();
         let (owner, handle) = authority(&config).await;
         grant(&handle).await;
         let mut receipts = Vec::new();
-        for index in 0..cate_engine::MAX_MANAGED_TERMINALS {
+        for index in 0..MAX_TRUSTED_PROCESSES {
             let process = handle
                 .start_terminal(
                     spec(
@@ -2195,6 +2195,7 @@ fn admitted_screen_feeds_retry_immutably_share_live_changes_and_revoke_on_discon
         };
         let request = rpc::ScreenNext {
             history_offset: 0,
+            measured_at: None,
             view: 1,
             terminal,
             after: None,
@@ -2333,6 +2334,7 @@ fn screen_close_fences_unknown_ids_wakes_waiters_and_delivers_final_joined_exit(
         let mut peer = ScreenPeer::open(&config, Some(34), false).await;
         let request = rpc::ScreenNext {
             history_offset: 0,
+            measured_at: None,
             view: 1,
             terminal,
             after: None,
@@ -2440,6 +2442,7 @@ fn screen_payloads_obey_shared_document_file_bulk_quotas_and_viewer_caps() {
         let mut peer = ScreenPeer::open(&config, Some(35), false).await;
         let first = rpc::ScreenNext {
             history_offset: 0,
+            measured_at: None,
             view: 1,
             terminal,
             after: None,
@@ -2472,14 +2475,18 @@ fn screen_payloads_obey_shared_document_file_bulk_quotas_and_viewer_caps() {
         );
         peer.call::<file_rpc::Release>(&file).await;
         peer.update(&second).await;
-        for view in 3..=8 {
-            assert!(
-                matches!(peer.call::<rpc::Next>(&rpc::ScreenNext{view,..first.clone()}).await,Reply::Error(e)if e.code==RpcErrorCode::ResourceExhausted)
-            );
+        for view in 3..=rpc::MAX_VIEWS as u64 {
+            peer.send::<rpc::Next>(&rpc::ScreenNext {
+                view,
+                ..first.clone()
+            })
+            .await;
         }
-        assert_eq!(monitor.usage().viewers, 8);
+        while monitor.usage().viewers < rpc::MAX_VIEWS {
+            sleep(Duration::from_millis(5)).await;
+        }
         assert!(
-            matches!(peer.call::<rpc::Next>(&rpc::ScreenNext{view:9,..first}).await,Reply::Error(e)if e.code==RpcErrorCode::ResourceExhausted)
+            matches!(peer.call::<rpc::Next>(&rpc::ScreenNext{view:rpc::MAX_VIEWS as u64+1,..first}).await,Reply::Error(e)if e.code==RpcErrorCode::ResourceExhausted)
         );
         drop(peer);
         screen_counts(&monitor, 0).await;
@@ -2520,39 +2527,33 @@ fn global_viewer_capacity_and_cancelled_open_cleanup_are_actual_scope_bounds() {
             sleep(Duration::from_millis(5)).await;
         };
         let mut peers = Vec::new();
-        for key in 40..48 {
+        // The frames stay unread, so most of the requests wait for a turn.
+        for key in 40..44 {
             let mut peer = ScreenPeer::open(&config, Some(key), false).await;
-            for view in 1..=8 {
-                let reply = peer
-                    .call::<rpc::Next>(&rpc::ScreenNext {
-                        history_offset: 0,
-                        view,
-                        terminal,
-                        after: None,
-                        hidden: false,
-                    })
-                    .await;
-                assert!(matches!(
-                    reply,
-                    Reply::Ok(_)
-                        | Reply::Error(cate_protocol::RpcError {
-                            code: RpcErrorCode::ResourceExhausted,
-                            ..
-                        })
-                ));
+            for view in 1..=rpc::MAX_VIEWS as u64 {
+                peer.send::<rpc::Next>(&rpc::ScreenNext {
+                    history_offset: 0,
+                    measured_at: None,
+                    view,
+                    terminal,
+                    after: None,
+                    hidden: false,
+                })
+                .await;
             }
             peers.push(peer);
         }
-        assert_eq!(monitor.usage().viewers, cate_engine::MAX_SCREEN_VIEWERS);
+        screen_counts(&monitor, cate_engine::MAX_SCREEN_VIEWERS).await;
         assert!(monitor.usage().retained_bytes <= cate_engine::MAX_SCREEN_RETAINED_BYTES);
         let mut extra = ScreenPeer::open(&config, Some(48), false).await;
         assert!(
-            matches!(extra.call::<rpc::Next>(&rpc::ScreenNext{history_offset: 0, view:1,terminal,after:None,hidden:false}).await,Reply::Error(e)if e.code==RpcErrorCode::ResourceExhausted)
+            matches!(extra.call::<rpc::Next>(&rpc::ScreenNext{measured_at:None,history_offset: 0, view:1,terminal,after:None,hidden:false}).await,Reply::Error(e)if e.code==RpcErrorCode::ResourceExhausted)
         );
         drop(peers);
         screen_counts(&monitor, 0).await;
         let input = rpc::ScreenNext {
             history_offset: 0,
+            measured_at: None,
             view: 100,
             terminal,
             after: None,
@@ -2613,6 +2614,7 @@ fn native_idle_screen_poll_uses_no_capture_worker_and_does_not_block_document_rp
         let mut peer = ScreenPeer::open(&config, Some(50), false).await;
         let request = rpc::ScreenNext {
             history_offset: 0,
+            measured_at: None,
             view: 1,
             terminal,
             after: None,
@@ -2987,6 +2989,7 @@ fn admitted_terminal_discovery_and_control_retry_without_duplicate_input_or_impl
         let _view = b
             .update(&cate_protocol::screen_rpc::ScreenNext {
                 history_offset: 0,
+                measured_at: None,
                 view: 1,
                 terminal,
                 after: None,
@@ -3639,6 +3642,7 @@ fn recoverable_terminal_close_restores_working_screen_without_running_a_new_proc
             view: 1,
             terminal,
             history_offset: 0,
+            measured_at: None,
             after: None,
             hidden: false,
         };
@@ -4164,6 +4168,7 @@ fn exited_terminal_panels_close_without_discard_and_release_the_final_screen_lea
             view: 1,
             terminal,
             history_offset: 0,
+            measured_at: None,
             after: None,
             hidden: false,
         };
@@ -9582,6 +9587,7 @@ fn admitted_session_launch_and_stop_are_retry_safe_across_disconnect_and_preserv
         let update = peer
             .update(&cate_protocol::screen_rpc::ScreenNext {
                 history_offset: 0,
+                measured_at: None,
                 view: 1,
                 terminal,
                 after: None,
@@ -13731,6 +13737,7 @@ fn shared_scrollback_changes_one_of_eight_views_and_reopens_joined_exit_history(
                 view: 1,
                 terminal,
                 history_offset: 0,
+                measured_at: None,
                 after: None,
                 hidden: false,
             })
@@ -13757,10 +13764,6 @@ fn shared_scrollback_changes_one_of_eight_views_and_reopens_joined_exit_history(
             Reply::Ok(_)
         ));
         assert!(monitor.usage().viewers <= 8);
-        assert_eq!(
-            client.open_screen(terminal),
-            Err(cate_client::ScreenConnectionIssue::Capacity)
-        );
         assert_eq!(
             client.terminal_event(
                 views[0],
@@ -13884,7 +13887,8 @@ fn native_history_feed_binds_offset_and_retries_one_bounded_snapshot() {
         let mut request = rpc::ScreenNext {
             view: 1,
             terminal: live.cursor.terminal,
-            history_offset: 4097,
+            history_offset: 10_001,
+            measured_at: None,
             after: None,
             hidden: false,
         };
@@ -14589,6 +14593,7 @@ async fn continuation_frame(
             view,
             terminal,
             history_offset: 4096,
+            measured_at: None,
             after: None,
             hidden: false,
         })
@@ -14721,6 +14726,7 @@ fn restored_terminal_can_continue_once_with_fresh_receipts_and_retired_source_vi
             view: 1,
             terminal: restored.terminal.unwrap(),
             history_offset: 4096,
+            measured_at: None,
             after: None,
             hidden: false,
         };
@@ -14779,6 +14785,7 @@ fn restored_terminal_can_continue_once_with_fresh_receipts_and_retired_source_vi
             view: 3,
             terminal,
             history_offset: 0,
+            measured_at: None,
             after: None,
             hidden: false,
         };
