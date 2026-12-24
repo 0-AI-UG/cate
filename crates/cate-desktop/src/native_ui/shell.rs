@@ -766,17 +766,14 @@ impl WorkspacesView {
                 let folder = folder.cloned();
                 navigation = navigation.child(
                     div().ml_6().child(bind_button_action(
-                        Button::new(SharedString::from(format!(
-                            "settings-page-{}",
-                            entry.title()
-                        )))
-                        .ghost()
-                        .xsmall()
-                        .w_full()
-                        .label(entry.title())
-                        .child(div().flex_1())
-                        .selected(entry == page)
-                        .accessibility_label(entry.nav_label()),
+                        Button::new(SharedString::from(format!("settings-page-{entry:?}")))
+                            .ghost()
+                            .xsmall()
+                            .w_full()
+                            .label(entry.title())
+                            .child(div().flex_1())
+                            .selected(entry == page)
+                            .accessibility_label(entry.nav_label()),
                         cx,
                         move |view, _, cx| view.show_settings_in(folder.as_ref(), Some(entry), cx),
                     )),
