@@ -100,6 +100,8 @@ pub(super) enum NodeEmphasis {
     Worktree(Hsla),
     /// Offered by the placement picker.
     Eligible,
+    /// The panel a dragged connection would end on.
+    DropTarget,
     Idle,
 }
 
@@ -116,7 +118,7 @@ impl NodeEmphasis {
 
     /// The frame's drop shadow (`SHADOW_UNFOCUSED`) plus the active glow
     /// (`FOCUS_GLOW`) or the selection ring (`SELECTION_RING`).
-    pub fn shadows(self, focus: Hsla) -> Vec<BoxShadow> {
+    pub fn shadows(self, focus: Hsla, zoom: f32) -> Vec<BoxShadow> {
         let shadow = |y: f32, blur: f32, spread: f32, color: Hsla| BoxShadow {
             color,
             offset: point(px(0.0), px(y)),
@@ -149,6 +151,10 @@ impl NodeEmphasis {
             Self::Eligible => shadows.extend([
                 shadow(0.0, 0.0, 3.0, focus),
                 shadow(0.0, 0.0, 8.0, focus.opacity(0.2)),
+            ]),
+            Self::DropTarget => shadows.extend([
+                shadow(0.0, 0.0, 2.0 * zoom, focus.opacity(0.8)),
+                shadow(0.0, 18.0 * zoom, -2.0 * zoom, focus.opacity(0.45)),
             ]),
             Self::Idle => {}
         }
@@ -1170,12 +1176,12 @@ mod tests {
         assert_eq!(NodeEmphasis::of(false, 1), Idle);
         assert_eq!(NodeEmphasis::of(false, 0), Idle);
         let focus = hsla(0.6, 0.2, 0.7, 1.0);
-        assert_eq!(Idle.shadows(focus).len(), 2);
-        let ring = &Selected.shadows(focus)[2];
+        assert_eq!(Idle.shadows(focus, 1.0).len(), 2);
+        let ring = &Selected.shadows(focus, 1.0)[2];
         assert_eq!((ring.spread_radius, ring.blur_radius), (px(2.0), px(0.0)));
         assert_eq!(ring.color, focus);
         assert!(
-            Active.shadows(focus)[2..]
+            Active.shadows(focus, 1.0)[2..]
                 .iter()
                 .all(|glow| glow.color.a < 0.03)
         );

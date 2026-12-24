@@ -63,6 +63,7 @@ mod panel_creation;
 mod panel_drag;
 pub(super) mod peek;
 mod placement_picker;
+mod relation_drag;
 mod relation_port;
 mod relations;
 mod reveal;
@@ -1437,6 +1438,7 @@ impl WorkspaceCanvas {
         else {
             // Only an empty main window draws no canvas.
             self.cancel_relation_bend(cx);
+            self.cancel_relation_drag(cx);
             self.dock_state
                 .node_motion
                 .observe(None, None, &document, std::time::Instant::now());
@@ -1611,6 +1613,7 @@ impl WorkspaceCanvas {
             }
             self.prepare_browser_surfaces(demanded_browsers.iter(), &visible_browsers, window, cx);
             let lens = self.active_lens();
+            let zoom = self.zoom as f32;
             scene = scene.children(projected.into_iter().filter_map(|(id, node, layout_rect)| {
                 let rect = scene_rect(viewport, layout_rect, width, height)?;
                 let frame = self.dock_state.node_motion.frame(id, rect, now);
@@ -1634,7 +1637,9 @@ impl WorkspaceCanvas {
                 let mut shown = Vec::new();
                 self.active_panels(&node.dock, &mut shown);
                 let (outline, recedes) = self.lens_on(&lens, shown.first().copied(), cx);
-                let emphasis = if self.placement_offers(id) {
+                let emphasis = if self.relation_drop_target() == Some(id) {
+                    node_dock::NodeEmphasis::DropTarget
+                } else if self.placement_offers(id) {
                     node_dock::NodeEmphasis::Eligible
                 } else {
                     outline.unwrap_or(emphasis)
@@ -1677,7 +1682,7 @@ impl WorkspaceCanvas {
                         .rounded(px(node_dock::NODE_RADIUS))
                         .border_1()
                         .border_color(border)
-                        .shadow(emphasis.shadows(primary))
+                        .shadow(emphasis.shadows(primary, zoom))
                         .bg(node_background)
                         .when(opacity < 1.0, |frame| frame.opacity(opacity))
                         // A right press inside a node is the panel's own.
@@ -1746,10 +1751,14 @@ impl WorkspaceCanvas {
         // can clear the press state before the gesture claims the event.
         scene = scene.child(self.relation_bend_capture(cx));
         scene = scene.child(self.relation_port_pointer(cx));
+        scene = scene.child(self.relation_drag_capture(cx));
         scene = scene.children(self.render_tool_layer(window, cx));
         scene = scene.children(self.render_placement(window, cx));
         scene = scene.children(self.render_canvas_chrome(window, cx));
         scene = scene.children(self.screenshot_preview(cx));
+        if let Some(viewport) = self.viewport(window) {
+            scene = scene.children(self.render_relation_drag(viewport, cx));
+        }
         self.publish_canvas_demand(demanded, demanded_review, preferred_browser.as_ref());
         let focused = active
             .then(|| {

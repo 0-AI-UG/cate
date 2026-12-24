@@ -103,7 +103,7 @@ impl WorkspaceCanvas {
     fn scene_wheel(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         // The port comes back once the pointer moves.
         self.show_port(None, cx);
-        if self.gesture_active() {
+        if self.gesture_active() || self.dock_state.relation_drag.is_some() {
             cx.stop_propagation();
             return;
         }
@@ -145,7 +145,7 @@ impl WorkspaceCanvas {
     fn scene_pinch(&mut self, event: &PinchEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.show_port(None, cx);
         cx.stop_propagation();
-        if self.gesture_active() {
+        if self.gesture_active() || self.dock_state.relation_drag.is_some() {
             return;
         }
         let Some(viewport) = self.viewport(window) else {

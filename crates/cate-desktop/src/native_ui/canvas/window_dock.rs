@@ -90,7 +90,9 @@ pub(super) struct DockState {
     pub placement: Option<super::placement_picker::PendingPlacement>,
     /// The port of the focused canvas panel.
     pub relation_port: Option<super::relation_port::RelationPort>,
-    /// The open connection targets or connection options menu.
+    /// A connection dragged from it.
+    pub relation_drag: Option<super::relation_drag::RelationDrag>,
+    /// The connection being bent by its midpoint.
     pub relation_bend: Option<super::relations::RelationBend>,
     /// A dragged new-panel button does not also click.
     pub suppress_spawn_click: bool,
@@ -505,6 +507,7 @@ impl Render for WorkspaceCanvas {
             *self.dock_state.canvas_area.borrow_mut() = Some(area);
         } else {
             self.cancel_relation_bend(cx);
+            self.cancel_relation_drag(cx);
             self.prepare_browser_surfaces(browsers.iter(), &browsers, window, cx);
             self.dock_state.scene.set(Bounds::default());
             let active = self.focus.is_focused(window) && window.is_window_active();

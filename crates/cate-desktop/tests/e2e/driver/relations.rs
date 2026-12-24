@@ -9,6 +9,9 @@ type At = (f64, f64);
 /// Long enough for a fade or an answer that must not come.
 const WHILE: std::time::Duration = std::time::Duration::from_millis(400);
 
+/// The opacity of a dragged connection and of the outline of its target.
+const DRAGGED: &str = "cc";
+
 impl App {
     /// A canvas with a Files panel and, focused, a Browser beside it.
     fn start_with_two_panels(name: &'static str) -> Self {
@@ -59,6 +62,41 @@ impl App {
         self.wait_for(&format!("the port to hide {when}"), |app| {
             app.port_dot().is_none().then_some(())
         });
+    }
+
+    /// Presses the port and drags to `to` in small steps.
+    fn drag_from_port(&mut self, to: At) -> At {
+        let port = self.port().center();
+        self.move_to((port.0, port.1 + 1.0));
+        self.wait_port_shown("before the drag");
+        let from = self.port().center();
+        self.mouse(MousePhase::Down, MouseButton::Left, from, 1);
+        for step in 1..=5 {
+            let part = f64::from(step) / 5.0;
+            let at = (
+                from.0 + (to.0 - from.0) * part,
+                from.1 + (to.1 - from.1) * part,
+            );
+            self.mouse(MousePhase::Drag, MouseButton::Left, at, 1);
+        }
+        from
+    }
+
+    /// The curves in this color, as drawn on the canvas.
+    fn curves(&mut self, alpha: &str) -> Vec<DrawnShape> {
+        let shapes = self.shapes().into_iter();
+        let curves =
+            shapes.filter(|shape| shape.kind == ShapeKind::Path && shape.color.ends_with(alpha));
+        curves.collect()
+    }
+
+    /// The glow around the panel a drop would connect to.
+    fn outlined(&mut self) -> Vec<DrawnShape> {
+        let shapes = self.shapes().into_iter();
+        let glows = shapes.filter(|shape| {
+            shape.kind == ShapeKind::Shadow && shape.color.ends_with(DRAGGED) && shape.width > 60.0
+        });
+        glows.collect()
     }
 
     /// The relations the engine has saved.
@@ -216,4 +254,59 @@ fn the_keyboard_opens_the_ports_list() {
     app.key("down");
     app.key("enter");
     app.wait_relations(1);
+}
+
+/// The port also starts a connection to a panel that is dropped on; dropped
+/// there again, the same connection moves to the sides that face now.
+#[test]
+fn a_connection_dragged_from_the_port_joins_the_facing_sides() {
+    let mut app = App::start_with_two_panels("relation-drag");
+    let files = app.standing_still("AXRadioButton", "Untitled");
+    let browser = app.wait_element("AXRadioButton", "Browser").center();
+    let over = (files.0 + 30.0, files.1 + 40.0);
+    let from = app.drag_from_port(over);
+    let line = app.wait_for("the dragged curve", |app| app.curves(DRAGGED).pop());
+    let outline = app.wait_for("one outlined panel", |app| {
+        Some(app.outlined()).filter(|outlines| outlines.len() == 1)
+    });
+    let (top, bottom) = (outline[0].y, outline[0].y + outline[0].height);
+    assert!(top < over.1 && over.1 < bottom, "{outline:?} {over:?}");
+    // The curve ends at the edge of the lower panel, not at the pointer in it.
+    assert!(browser.1 < files.1);
+    assert!(line.y + line.height < top + 1.0, "{line:?} {outline:?}");
+    assert!(app.port_dot().is_none());
+    // Escape leaves everything as it was.
+    app.key("escape");
+    app.wait_for("the curve to go", |app| {
+        app.curves(DRAGGED).is_empty().then_some(())
+    });
+    app.mouse(MousePhase::Up, MouseButton::Left, over, 1);
+    std::thread::sleep(WHILE);
+    assert!(app.relations().is_empty());
+
+    app.click("AXRadioButton", "Browser");
+    app.move_to(from);
+    app.drag_from_port(over);
+    app.mouse(MousePhase::Up, MouseButton::Left, over, 1);
+    let saved = app.wait_relations(1).remove(0);
+    assert_eq!(kind(&saved["to"]), "files");
+    assert_eq!(
+        (saved["fromSide"].as_str(), saved["toSide"].as_str()),
+        (Some("bottom"), Some("top")),
+        "{saved}"
+    );
+    assert!(app.outlined().is_empty());
+
+    // From the other panel the same connection turns around.
+    app.click("AXRadioButton", "Untitled");
+    app.wait_for("the port of the lower panel", |app| {
+        (app.port().y > files.1).then_some(())
+    });
+    let over = (browser.0 + 30.0, browser.1 + 40.0);
+    app.drag_from_port(over);
+    app.mouse(MousePhase::Up, MouseButton::Left, over, 1);
+    app.wait_for("the connection to turn around", |app| {
+        let saved = app.relations();
+        (saved.len() == 1 && kind(&saved[0]["to"]) == "browser").then_some(())
+    });
 }

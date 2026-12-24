@@ -1,8 +1,8 @@
 //! The port beside the focused canvas panel (legacy PanelRelationHandle): of
 //! four places just outside the middle of each edge only the one nearest to
 //! the pointer shows its dot, once the pointer is within reach and no button
-//! is held. A click lists the panels to connect to. Every length here is in
-//! canvas units, so the port grows and shrinks with its panel.
+//! is held. A press on it starts a connection (`relation_drag`). Every length
+//! here is in canvas units, so the port grows and shrinks with its panel.
 
 use super::{WorkspaceCanvas, relations::list_panels};
 use crate::native_ui::{
@@ -37,7 +37,7 @@ pub(super) struct RelationPort {
 
 impl WorkspaceCanvas {
     /// The focused node and its panel, when a connection can start there.
-    fn relation_source(&self) -> Option<(NodeId, PanelId)> {
+    pub(super) fn relation_source(&self) -> Option<(NodeId, PanelId)> {
         if self.selection.len() != 1 || self.dock_state.only_selected || self.gesture_active() {
             return None;
         }
@@ -54,7 +54,12 @@ impl WorkspaceCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(shown) = self.dock_state.relation_port.as_ref() else {
+        let Some(shown) = self
+            .dock_state
+            .relation_port
+            .as_ref()
+            .filter(|_| self.dock_state.relation_drag.is_none())
+        else {
             return;
         };
         let side = self
@@ -185,16 +190,15 @@ impl WorkspaceCanvas {
                     port.occlude()
                         .cursor(CursorStyle::Crosshair)
                         .tooltip(text_tooltip(hint))
-                        .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                            // The canvas keeps the keyboard.
-                            window.prevent_default();
-                            cx.stop_propagation();
-                        })
+                        .on_mouse_down(MouseButton::Left, cx.listener(Self::begin_relation_drag))
                 })
                 .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
-                    if shown || event.is_keyboard() {
+                    if event.is_keyboard()
+                        && let Some((node, panel)) = view.relation_source()
+                        && let Some(port) = view.port_bounds(&node, window)
+                    {
                         cx.stop_propagation();
-                        view.open_connection_targets(window, cx);
+                        view.list_connection_targets(&panel, port, window, cx);
                     }
                 }))
                 .child(mark)
@@ -202,21 +206,23 @@ impl WorkspaceCanvas {
         )
     }
 
-    /// Lists the panels the focused panel can connect to under its port;
-    /// nothing opens without one.
-    fn open_connection_targets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((node, panel)) = self.relation_source() else {
-            return;
-        };
-        let rows = self.connection_rows(&panel, cx);
-        let Some(button) = self.port_bounds(&node, window).filter(|_| !rows.is_empty()) else {
-            return;
-        };
-        list_panels(rows, At::ButtonStart(button), window, cx);
+    /// Lists the panels `panel` can connect to under its port; nothing opens
+    /// without one.
+    pub(super) fn list_connection_targets(
+        &mut self,
+        panel: &PanelId,
+        port: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rows = self.connection_rows(panel, cx);
+        if !rows.is_empty() {
+            list_panels(rows, At::ButtonStart(port), window, cx);
+        }
     }
 
     /// Where the port of `node` is in the window.
-    fn port_bounds(&self, node: &NodeId, window: &Window) -> Option<Bounds<Pixels>> {
+    pub(super) fn port_bounds(&self, node: &NodeId, window: &Window) -> Option<Bounds<Pixels>> {
         let side = self.dock_state.relation_port.as_ref()?.side;
         let rect: Rect = self.canvas()?.nodes.get(node)?.rect;
         let at: Point = self.viewport(window)?.canvas_to_screen(port(rect, side))?;

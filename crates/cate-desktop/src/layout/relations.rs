@@ -165,6 +165,71 @@ fn arrowhead(end: Point, normal: Point, zoom: f64) -> [Point; 3] {
 /// How far beyond the edge a relation's end sits on a declared side.
 const DECLARED_PORT_GAP: f64 = 12.0;
 
+/// From a panel's edge to the end of a connection being dragged.
+const DRAG_GAP: f64 = 8.0;
+/// Around a panel, what still counts as dropping a connection on it.
+const TARGET_SLOP: f64 = 16.0;
+
+/// Whether a connection dropped at `at` ends on `rect`.
+pub fn takes_connection(rect: Rect, at: Point) -> bool {
+    at.x >= rect.x - TARGET_SLOP
+        && at.y >= rect.y - TARGET_SLOP
+        && at.x <= rect.x + rect.width + TARGET_SLOP
+        && at.y <= rect.y + rect.height + TARGET_SLOP
+}
+
+/// The side across from `side`.
+pub fn opposite(side: Side) -> Side {
+    match side {
+        Side::Top => Side::Bottom,
+        Side::Right => Side::Left,
+        Side::Bottom => Side::Top,
+        Side::Left => Side::Right,
+    }
+}
+
+impl CanvasViewport {
+    /// The curve of a connection dragged from `source` to `pointer`, or to
+    /// the facing side of the `target` it would drop on: its start, two
+    /// controls and end on the screen.
+    pub fn dragged_connection(
+        self,
+        source: Rect,
+        target: Option<Rect>,
+        pointer: Point,
+    ) -> Option<[Point; 4]> {
+        let end = target.unwrap_or(Rect {
+            x: pointer.x,
+            y: pointer.y,
+            width: 0.0,
+            height: 0.0,
+        });
+        let from_side = facing_side(source, end);
+        let to_side = target.map_or(opposite(from_side), |target| facing_side(target, source));
+        let start = self.canvas_to_screen(beside(source, from_side, DRAG_GAP))?;
+        let end = self
+            .canvas_to_screen(target.map_or(pointer, |target| beside(target, to_side, DRAG_GAP)))?;
+        let bend = (distance(start, end) * 0.25).min(80.0);
+        Some([
+            start,
+            offset(start, normal(from_side), bend),
+            offset(end, normal(to_side), bend),
+            end,
+        ])
+    }
+}
+
+/// The direction out of a rect through `side`.
+fn normal(side: Side) -> Point {
+    let (x, y) = match side {
+        Side::Left => (-1.0, 0.0),
+        Side::Top => (0.0, -1.0),
+        Side::Right => (1.0, 0.0),
+        Side::Bottom => (0.0, 1.0),
+    };
+    Point { x, y }
+}
+
 /// From a panel's edge to the centre of its port, clear of the resize band.
 const PORT_GAP: f64 = 14.0;
 /// How near the pointer comes to a port that then shows.
@@ -314,22 +379,13 @@ struct Anchor {
 }
 
 fn anchors(rect: Rect, side: Option<Side>) -> impl Iterator<Item = Anchor> {
-    let center = center(rect);
-    [
-        (Side::Left, -1.0, 0.0),
-        (Side::Top, 0.0, -1.0),
-        (Side::Right, 1.0, 0.0),
-        (Side::Bottom, 0.0, 1.0),
-    ]
-    .into_iter()
-    .filter(move |(candidate, _, _)| side.is_none_or(|side| side == *candidate))
-    .map(move |(_, x, y)| Anchor {
-        at: Point {
-            x: center.x + rect.width / 2.0 * x,
-            y: center.y + rect.height / 2.0 * y,
-        },
-        normal: Point { x, y },
-    })
+    [Side::Left, Side::Top, Side::Right, Side::Bottom]
+        .into_iter()
+        .filter(move |candidate| side.is_none_or(|side| side == *candidate))
+        .map(move |side| Anchor {
+            at: beside(rect, side, 0.0),
+            normal: normal(side),
+        })
 }
 
 fn distance(a: Point, b: Point) -> f64 {
@@ -448,6 +504,39 @@ mod tests {
             height: 400.0,
         };
         assert_eq!(nearest_port(large, Point { x: 300.0, y: 200.0 }), None);
+    }
+
+    #[test]
+    fn a_dragged_connection_ends_at_the_pointer_or_the_side_facing_its_source() {
+        let rect = |x| Rect {
+            x,
+            y: 100.0,
+            width: 200.0,
+            height: 100.0,
+        };
+        let viewport = CanvasViewport::new(Point { x: 0.0, y: 0.0 }, 2.0, 2000.0, 800.0).unwrap();
+        let (source, target) = (rect(100.0), rect(700.0));
+        let point = |x, y| Point { x, y };
+        assert_eq!(
+            viewport.dragged_connection(source, None, point(408.0, 150.0)),
+            Some([
+                point(616.0, 300.0),
+                point(666.0, 300.0),
+                point(766.0, 300.0),
+                point(816.0, 300.0)
+            ])
+        );
+        assert_eq!(
+            viewport.dragged_connection(source, Some(target), point(800.0, 120.0)),
+            Some([
+                point(616.0, 300.0),
+                point(696.0, 300.0),
+                point(1304.0, 300.0),
+                point(1384.0, 300.0)
+            ])
+        );
+        assert!(takes_connection(target, point(684.0, 84.0)));
+        assert!(!takes_connection(target, point(683.0, 150.0)));
     }
 
     #[test]
