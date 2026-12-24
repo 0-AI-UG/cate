@@ -1195,16 +1195,24 @@
     },
     {
       "path": "assets/skills/cate-cli/SKILL.md",
-      "sha256": "d047b689aa0793699742aff473d860f0fbf61519101a8686a9cce42c8e2a97c2",
-      "source": "https://raw.githubusercontent.com/0-AI-UG/cate/4ccb5120f4e92b869bfad79887470033a30c3a4b/skills/cate-cli/SKILL.md",
+      "sha256": "e88f2d24f93b3caa99199c5cb7b3fbfdcf1d9f7b7e486079b4668f1571395ec0",
+      "source": "https://raw.githubusercontent.com/0-AI-UG/cate/c143198bf9aad27c7601acd91bf394477d4685a9/skills/cate-cli/SKILL.md",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",
       "license_sha256": "1e585acefe712004c775251ae0146fc72ac59fc776851b0bc227130f429d585c"
     },
     {
       "path": "assets/skills/cate-cli/references/agents.md",
-      "sha256": "eeca1726520d3fa4af02fe66afe6a1f4acb87d62c562b1dc5f01431b49f9155a",
-      "source": "https://raw.githubusercontent.com/0-AI-UG/cate/4ccb5120f4e92b869bfad79887470033a30c3a4b/skills/cate-cli/references/agents.md",
+      "sha256": "73afac6d930d85ed16cdcecb21c1dac860efaac1be288bdcaa8a6bf91e9f3bce",
+      "source": "https://raw.githubusercontent.com/0-AI-UG/cate/c143198bf9aad27c7601acd91bf394477d4685a9/skills/cate-cli/references/agents.md",
+      "license": "MIT",
+      "license_file": "assets/licenses/cate-cli-MIT.txt",
+      "license_sha256": "1e585acefe712004c775251ae0146fc72ac59fc776851b0bc227130f429d585c"
+    },
+    {
+      "path": "assets/skills/cate-cli/references/browser.md",
+      "sha256": "b58faf08759e0493cafdcb04f9751250142df045c71e95dab4b16e1a03978eb5",
+      "source": "https://raw.githubusercontent.com/0-AI-UG/cate/c143198bf9aad27c7601acd91bf394477d4685a9/skills/cate-cli/references/browser.md",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",
       "license_sha256": "1e585acefe712004c775251ae0146fc72ac59fc776851b0bc227130f429d585c"

@@ -3,6 +3,8 @@ use clap::{Arg, ArgAction, Command};
 use std::{collections::BTreeMap, process::ExitCode};
 
 mod browser_page;
+#[cfg(test)]
+mod named_commands;
 mod panel;
 #[cfg(unix)]
 mod serve;
