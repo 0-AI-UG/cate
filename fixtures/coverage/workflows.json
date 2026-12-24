@@ -10167,32 +10167,32 @@
             "line": 57,
             "column": 3
           },
-          "path": "xtask/src/native_window.rs",
-          "test": "verify_terminal_link"
+          "path": "crates/cate-desktop/tests/e2e/driver/terminal_web_links.rs",
+          "test": "a_local_link_opens_in_cate_and_an_outside_one_asks_once"
         },
         {
           "source": {
             "line": 134,
             "column": 3
           },
-          "path": "xtask/src/native_window.rs",
-          "test": "verify_terminal_link"
+          "path": "crates/cate-desktop/tests/e2e/driver/terminal_web_links.rs",
+          "test": "a_local_link_opens_in_cate_and_an_outside_one_asks_once"
         },
         {
           "source": {
             "line": 147,
             "column": 3
           },
-          "path": "xtask/src/native_window.rs",
-          "test": "verify_terminal_link"
+          "path": "crates/cate-desktop/tests/e2e/driver/terminal_web_links.rs",
+          "test": "a_local_link_opens_in_cate_and_an_outside_one_asks_once"
         },
         {
           "source": {
             "line": 156,
             "column": 3
           },
-          "path": "xtask/src/native_window.rs",
-          "test": "verify_terminal_link"
+          "path": "crates/cate-desktop/tests/e2e/driver/terminal_web_links.rs",
+          "test": "a_local_link_opens_in_cate_and_an_outside_one_asks_once"
         },
         {
           "source": {
@@ -52579,9 +52579,8 @@
             "line": 47,
             "column": 3
           },
-          "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
-          "test": "mounted_canvas_pan_over_a_zoomed_terminal_does_not_select_text",
-          "gap": "terminal-canvas-owned-gesture-selection"
+          "path": "crates/cate-desktop/tests/e2e/driver/terminal_program.rs",
+          "test": "panning_with_the_hand_tool_over_a_zoomed_terminal_selects_nothing"
         }
       ],
       "targets": [
@@ -52873,18 +52872,16 @@
             "line": 11,
             "column": 3
           },
-          "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
-          "test": "clicking_the_owned_terminal_tab_keeps_its_live_keyboard",
-          "gap": "terminal-tab-click-keeps-keyboard-ownership"
+          "path": "crates/cate-desktop/tests/e2e/driver/terminal_program.rs",
+          "test": "a_new_terminal_beside_another_takes_the_keys_until_search_does"
         },
         {
           "source": {
             "line": 27,
             "column": 3
           },
-          "path": "crates/cate-desktop/tests/phase2_desktop_drag_runtime.rs",
-          "test": "a_terminal_gains_keyboard_focus_after_mount_and_then_yields_it",
-          "gap": "terminal-open-focus-yields-to-competing-input"
+          "path": "crates/cate-desktop/tests/e2e/driver/terminal_program.rs",
+          "test": "a_new_terminal_beside_another_takes_the_keys_until_search_does"
         }
       ],
       "targets": [

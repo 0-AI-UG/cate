@@ -1,6 +1,6 @@
 //! The terminal's grid follows its panel.
 
-use super::{App, MouseButton, MousePhase};
+use super::{App, DriverRequest, MouseButton, MousePhase, artifact};
 use std::{fs, time::Duration};
 
 /// Writes `rows columns` at the start and after every resize, under a full
@@ -132,4 +132,54 @@ fn a_terminal_on_the_canvas_follows_its_panel_but_not_the_zoom() {
     assert_eq!(resized.len(), 3, "{resized:?}");
     assert_eq!(resized[2].0, fitted[1].0);
     assert!(resized[2].1 > fitted[1].1);
+}
+
+/// The grid follows the window by itself. Fit is for a terminal whose size
+/// something else changed, here a command in it.
+#[test]
+fn a_terminal_follows_its_window_and_fit_undoes_another_size() {
+    let cli = artifact("CATE_E2E_CLI");
+    let script = SIZES.replace(
+        "while :; do",
+        &format!(
+            "while :; do if [ -e \"$HOME/shrink\" ]; then /bin/rm \"$HOME/shrink\"; \
+             '{}' terminal resize --rows 9 --cols 40 > \"$HOME/resized\" 2>&1; fi;",
+            cli.display()
+        ),
+    );
+    let mut app = App::start("terminal-fit-menu", &[], Some(&script));
+    app.click("AXButton", "Terminal");
+    let first = settled(&mut app, 2);
+    let (rows, columns) = first[1];
+    let window = app.window().unwrap();
+    app.driver
+        .send(&DriverRequest::Resize {
+            window: window.id,
+            width: window.width - 100.0,
+            height: window.height,
+        })
+        .unwrap();
+    let narrow = settled(&mut app, 3);
+    assert_eq!(narrow.len(), 3, "one resize: {narrow:?}");
+    assert!(narrow[2].0 == rows && narrow[2].1 < columns, "{narrow:?}");
+
+    fs::write(app.fixture.root().join("home/shrink"), "").unwrap();
+    let small = settled(&mut app, 4);
+    assert_eq!(small[3..], [(9, 40)]);
+    let tab = app.wait_element("AXRadioButton", "Terminal").center();
+    app.press_at(MouseButton::Right, tab);
+    app.click("AXMenuItem", "Fit Terminal to Panel");
+    let fitted = settled(&mut app, 5);
+    assert_eq!(fitted[4..], [narrow[2]]);
+
+    // The same menu renames the tab in place.
+    app.press_at(MouseButton::Right, tab);
+    app.click("AXMenuItem", "Rename Panel");
+    app.wait_active("AXTextField", "Panel title");
+    app.key("cmd-a");
+    app.text("Build output");
+    app.key("enter");
+    app.wait_gone("AXTextField", "Panel title");
+    app.wait_element("AXRadioButton", "Build output");
+    assert_eq!(settled(&mut app, 5), fitted);
 }

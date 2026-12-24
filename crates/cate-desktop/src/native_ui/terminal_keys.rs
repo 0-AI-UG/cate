@@ -254,17 +254,6 @@ fn key_down_on(
         return Some(key(TerminalKey::Character(character), flags, None, None));
     }
     if modifiers.platform {
-        #[cfg(feature = "e2e")]
-        if stroke.key.eq_ignore_ascii_case("f")
-            && modifiers.shift
-            && !modifiers.control
-            && !modifiers.alt
-            && std::env::var_os("CATE_NATIVE_APP_SHELL_PANEL_CLAIMS")
-                .is_some_and(|value| value == "1")
-        {
-            // This macOS chord reaches the focused terminal but has no PTY encoding.
-            eprintln!("Focused terminal received Shift-Command-F");
-        }
         return None;
     }
 
