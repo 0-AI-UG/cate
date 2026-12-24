@@ -58,6 +58,7 @@ mod shell;
 mod shortcuts;
 mod sidebar;
 mod sidebar_menu;
+mod sidebar_panels;
 mod sidebar_selection;
 mod skill_catalog;
 mod skill_sources;

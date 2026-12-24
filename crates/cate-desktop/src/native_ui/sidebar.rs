@@ -1,5 +1,5 @@
 //! The left sidebar (legacy `app/sidebar`): resizable and hideable, with the
-//! Cate header, the agent threads, the workspace list with the shown
+//! Cate header, the agent threads, the workspace list with every open
 //! workspace expanded into its panel tree, and the utilities bar
 //! (Repository, Usage, Settings, What's New, update) at the bottom.
 
@@ -13,6 +13,7 @@ use super::{
     repository_session::RepositoryScreen,
     shell::{SettingsPage, drag_window, shown_page},
     sidebar_menu::MenuTarget,
+    sidebar_panels::OpenPanels,
     worker::{RepositoryIntent, Request, SavedWorkspaceAction, Screen, WorkspaceHistory},
     workspace_label,
     workspace_sections::{Section, sections},
@@ -450,27 +451,14 @@ impl WorkspacesView {
         );
     }
 
+    /// The rows of an open workspace's panels; none while it has none or is
+    /// not connected.
     fn tree_rows(&self, folder: &DesktopWorkspace, cx: &Context<Self>) -> Vec<AnyElement> {
-        let Screen::Workspace {
-            document: Some(document),
-            terminals,
-            ..
-        } = &self.snapshot.screen
-        else {
+        let Some(open) = OpenPanels::of(&self.snapshot, folder) else {
             return Vec::new();
         };
         let theme = cx.cate().app.clone();
-        let root = match folder {
-            DesktopWorkspace::Local(path) => path.to_str(),
-            _ => None,
-        };
-        let tree = panel_tree(&document.document, root, &|panel| {
-            super::canvas::terminal_titled_program(
-                terminals.get(panel)?.foreground.as_ref(),
-                self.snapshot.agent_activity.as_deref(),
-                panel,
-            )
-        });
+        let tree = open.tree();
         let collapsed_keys = self
             .snapshot
             .ui_state
@@ -483,11 +471,14 @@ impl WorkspacesView {
             let folder = folder.clone();
             let toggled = canvas_collapse_key(&folder, &row.panel);
             let panel = row.panel.clone();
-            let menu_panel = row.panel.clone();
-            let rename = self.render_panel_rename(&row.panel, cx);
+            let (menu_folder, menu_panel) = (folder.clone(), row.panel.clone());
+            let rename = (self.workspace_on_canvas() == Some(&folder))
+                .then(|| self.render_panel_rename(&row.panel, cx))
+                .flatten();
             div()
                 .id(ElementId::Name(SharedString::from(format!(
-                    "sidebar-panel-{}",
+                    "sidebar-panel-{}-{}",
+                    workspace_label(&folder),
                     row.panel.as_str()
                 ))))
                 .role(gpui_kit::Role::Button)
@@ -509,17 +500,19 @@ impl WorkspacesView {
                 .hover(|row| row.bg(theme.hover).text_color(theme.text_primary))
                 .cursor_pointer()
                 .on_click(cx.listener(move |view, _, window, cx| {
-                    view.reveal_panel(&folder, &panel, window, cx)
+                    let reveal = agent_threads::ThreadAction::Reveal(folder.clone(), panel.clone());
+                    view.thread_action(reveal, window, cx)
                 }))
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |view, event: &MouseDownEvent, window, cx| {
-                        view.open_sidebar_menu(
-                            MenuTarget::Panel(menu_panel.clone()),
-                            At::Pointer(event.position),
-                            window,
-                            cx,
-                        )
+                        cx.stop_propagation();
+                        let menu = agent_threads::ThreadAction::PanelMenu(
+                            menu_folder.clone(),
+                            menu_panel.clone(),
+                            event.position,
+                        );
+                        view.thread_action(menu, window, cx)
                     }),
                 )
                 .children(disclosure.map(|collapsed| {
@@ -785,7 +778,7 @@ impl WorkspacesView {
         };
         if let Some(folder) = shown.filter(|shown| !listed.contains(shown) && matches(shown)) {
             let row = self.workspace_row(listed.len(), folder, true, true, share.take(), cx);
-            let expanded = Some(self.expanded(folder, cx));
+            let expanded = self.expanded(folder, cx);
             workspaces.push(workspace_card(folder, row, expanded, &theme));
         }
         // One that did not open is shown and still not in use.
@@ -818,7 +811,7 @@ impl WorkspacesView {
                     let current = Some(workspace) == shown;
                     let share = if current { share.take() } else { None };
                     let row = self.workspace_row(index, workspace, current, in_use, share, cx);
-                    let expanded = current.then(|| self.expanded(workspace, cx));
+                    let expanded = self.expanded(workspace, cx);
                     rows.push(workspace_card(workspace, row, expanded, &theme));
                 }
             }
@@ -1003,16 +996,26 @@ impl WorkspacesView {
             .into_any_element()
     }
 
-    /// The shown workspace's panel tree, under its row.
-    fn expanded(&self, folder: &DesktopWorkspace, cx: &Context<Self>) -> AnyElement {
+    /// An open workspace's panel tree, under its row.
+    fn expanded(&self, folder: &DesktopWorkspace, cx: &Context<Self>) -> Option<AnyElement> {
         // Legacy rows hang directly under the workspace row, without a
         // heading.
-        div()
-            .pb_1()
-            .flex()
-            .flex_col()
-            .children(self.tree_rows(folder, cx))
-            .into_any_element()
+        let rows = self.tree_rows(folder, cx);
+        let name = self.snapshot.history.name(folder);
+        (!rows.is_empty()).then(|| {
+            div()
+                .id(SharedString::from(format!(
+                    "sidebar-panels-{}",
+                    workspace_label(folder)
+                )))
+                .role(gpui_kit::Role::Group)
+                .aria_label(SharedString::from(format!("Panels of {name}")))
+                .pb_1()
+                .flex()
+                .flex_col()
+                .children(rows)
+                .into_any_element()
+        })
     }
 
     /// Follows the resize edge while it is dragged.
@@ -1065,6 +1068,7 @@ impl WorkspacesView {
             ThreadAction::Menu(..) => self.end_thread_peek(cx),
             ThreadAction::Reveal(workspace, _)
             | ThreadAction::AgentSettings(workspace)
+            | ThreadAction::PanelMenu(workspace, ..)
             | ThreadAction::Card(workspace, ..) => {
                 // An explicit choice takes over the temporary presentation.
                 self.thread_navigation = None;
@@ -1114,6 +1118,10 @@ impl WorkspacesView {
             }
             ThreadAction::Menu(workspace, panel, at) => {
                 self.open_card_menu(&workspace, &panel, at, window, cx);
+            }
+            ThreadAction::PanelMenu(_, panel, at) => {
+                self.thread_switch = None;
+                self.open_sidebar_menu(MenuTarget::Panel(panel), At::Pointer(at), window, cx);
             }
             ThreadAction::Card(workspace, panel, action) => {
                 self.thread_switch = None;

@@ -148,3 +148,36 @@ fn an_open_workspace_shows_its_live_connection() {
     app.click_row(&project);
     app.wait_open(&project);
 }
+
+#[test]
+fn a_panel_of_another_open_workspace_shows_with_one_click() {
+    let mut app = App::launch("sidebar-panels", &[], None, &[], false);
+    app.click("AXButton", "Trust and open");
+    let project = app.project();
+    app.wait_open(&project);
+    app.key("c");
+    app.wait_element("AXRadioButton", "Canvas");
+    app.click("AXButton", "Add Terminal");
+    let beside = app.serve_beside("beside");
+    app.trust_folder(&beside.folder);
+
+    let panel = app.wait_for("the terminal below its workspace", |app| {
+        app.find_in("Panels of project", "AXButton", "Reveal Terminal")
+    });
+    app.press_at(MouseButton::Left, panel.center());
+    app.wait_open(&project);
+    app.wait_for("the revealed terminal", |app| {
+        app.find("AXButton", "Focus terminal")
+    });
+
+    // Its menu belongs to the panel wherever the window was.
+    app.click_row(&beside.folder);
+    app.wait_open(&beside.folder);
+    let panel = app.wait_for("the terminal below its workspace", |app| {
+        app.find_in("Panels of project", "AXButton", "Reveal Terminal")
+    });
+    app.press_at(MouseButton::Right, panel.center());
+    app.click("AXMenuItem", "Close Panel");
+    app.wait_open(&project);
+    app.wait_gone("AXButton", "Reveal Terminal");
+}
