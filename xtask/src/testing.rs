@@ -630,18 +630,22 @@ pub(crate) fn e2e(args: &[String]) -> Result {
     let mut executables = binaries(
         build,
         Some(BUILD_ID),
-        &["cate-engine", "cate-browser"],
-        &["cate-engine", "cate-browser-host"],
+        &["cate-engine", "cate-cli", "cate-browser"],
+        &["cate-engine", "cate", "cate-browser-host"],
     )?;
     let engine = executables
         .remove("cate-engine")
         .ok_or("Cargo did not report the E2E engine")?;
+    let cli = executables
+        .remove("cate")
+        .ok_or("Cargo did not report the E2E CLI")?;
     let browser = executables
         .remove("cate-browser-host")
         .ok_or("Cargo did not report the E2E browser host")?;
     let mut test = std::process::Command::new(harness);
     test.arg("--test-threads=1")
         .env("CATE_E2E_ENGINE", engine)
+        .env("CATE_E2E_CLI", cli)
         .env("CATE_E2E_BROWSER_HOST", browser);
     if let Some(id) = filter {
         test.args(["--exact", id]);

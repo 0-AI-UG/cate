@@ -1,7 +1,7 @@
 //! What a terminal does when its program ends or it starts again.
 
 use super::{App, MouseButton, MousePhase, artifact};
-use std::{fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
+use std::{fs, os::unix::fs::PermissionsExt, time::Duration};
 
 /// Like Electron: quitting an agent leaves a shell in its terminal.
 #[test]
@@ -71,7 +71,7 @@ fn an_agent_continues_by_itself_after_the_engine_restarts() {
         });
         fs::write(home.join(kind), hook.to_string()).unwrap();
     }
-    let cli = Path::new(&artifact("CATE_E2E_ENGINE")).with_file_name("cate");
+    let cli = artifact("CATE_E2E_CLI");
     let claude = app.fixture.root().join("bin/claude");
     fs::write(
         &claude,
