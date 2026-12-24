@@ -1271,6 +1271,12 @@ impl WorkspaceCanvas {
                 ],
             ));
         }
+        // A terminal behind another tab has no screen yet, and the next update
+        // of the terminals takes the keyboard from it.
+        let screen = self.terminals.get(id).is_some_and(|p| p.frame.is_some());
+        if !screen {
+            self.terminal_open_focus = Some(id.clone());
+        }
         self.terminal_focus = Some(id.clone());
         self.focus.focus(window, cx);
         self.report_terminal_focus(self.focus.is_focused(window) && window.is_window_active());

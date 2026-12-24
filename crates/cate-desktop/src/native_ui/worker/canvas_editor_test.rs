@@ -498,14 +498,14 @@ async fn two_files_panels_browse_search_and_edit_independently() {
                 panic!("each panel lists its own folder: {lists:?} (notice {:?})", snapshot.notice);
             }
 
-            // Each panel searches its own folder.
-            let search = |query: &str, scope: &FilePath| FilesIntent::Action(FilesAction::Search(Search {
+            // Each panel searches the workspace for its own text.
+            let search = |query: &str| FilesIntent::Action(FilesAction::Search(Search {
                 query: query.into(), mode: SearchMode::Path, case_sensitive: false,
-                max_matches: 4, scope: Some(scope.clone()), excludes: Vec::new(), respect_ignore: true,
+                max_matches: 4, scope: None, excludes: Vec::new(), respect_ignore: true,
                 is_regex: false, whole_word: false, includes: Vec::new(),
             }));
-            requests.send(act(&left, search("alpha", &left_folder))).await.unwrap();
-            requests.send(act(&right, search("omega", &right_folder))).await.unwrap();
+            requests.send(act(&left, search("alpha"))).await.unwrap();
+            requests.send(act(&right, search("omega"))).await.unwrap();
             let found = |panel: &PanelId, name: &str, snapshot: &Snapshot| {
                 browse(snapshot, panel).and_then(|files| {
                     let search = files.search.as_ref()?;

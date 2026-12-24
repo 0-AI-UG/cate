@@ -323,7 +323,8 @@ impl Render for MessageDialog {
                             .pb(ui_px(6.0))
                             .children(rows),
                     )
-                    .child(hints.flex_none()),
+                    .child(hints.flex_none())
+                    .map(design::modal),
             )
     }
 }

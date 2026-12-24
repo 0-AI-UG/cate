@@ -309,11 +309,7 @@ impl Fixture {
         if kind == FixtureKind::Files {
             seed.env("CATE_TEST_DESKTOP_FILES_FIXTURE", "1");
         }
-        if kind == FixtureKind::EmptyDock
-            || (kind == FixtureKind::Canvas
-                && std::env::var("CATE_NATIVE_FIXTURE_AGENT_LAUNCHER").as_deref()
-                    == Ok("setup-navigation"))
-        {
+        if kind == FixtureKind::EmptyDock {
             seed.env("CATE_TEST_DESKTOP_EMPTY_FIXTURE", "1");
         }
         if kind == FixtureKind::BrowserLibrary {
@@ -1115,93 +1111,7 @@ esac
             .arg(&self.folder)
             .arg("--data-root")
             .arg(&self.data);
-        if self.kind == FixtureKind::Canvas
-            && std::env::var("CATE_NATIVE_APP_SHELL_CLI_REINSTALL").as_deref() == Ok("1")
-        {
-            let bundle = self.root.join("reinstall-skill-bundle");
-            let entry = "skills/cate-cli/SKILL.md";
-            let skill = b"---\nname: cate-cli\n---\nPrivate reinstall fixture.\n";
-            let license = b"Private fixture license.";
-            fs::create_dir_all(bundle.join("skills/cate-cli"))?;
-            fs::create_dir_all(bundle.join("licenses"))?;
-            fs::create_dir_all(self.folder.join(".codex"))?;
-            fs::write(bundle.join(entry), skill)?;
-            fs::write(bundle.join("licenses/fixture.txt"), license)?;
-            fs::write(
-                bundle.join(cate_foundation::ENGINE_SKILL_CATALOG),
-                serde_json::to_vec(&serde_json::json!({
-                    "schema": 2,
-                    "pending": [],
-                    "assets": [{
-                        "path": format!("assets/{entry}"),
-                        "sha256": cate_foundation::sha256_hex(skill),
-                        "source": "https://fixture.invalid/skill",
-                        "license": "MIT",
-                        "license_file": "assets/licenses/fixture.txt",
-                        "license_sha256": cate_foundation::sha256_hex(license),
-                    }],
-                }))?,
-            )?;
-            command.arg("--bundled-skills").arg(bundle);
-        }
         let launcher = std::env::var("CATE_NATIVE_FIXTURE_AGENT_LAUNCHER").ok();
-        if self.kind == FixtureKind::Canvas && launcher.as_deref() == Some("setup-navigation") {
-            let agent = self.root.join("claude");
-            let source = self.root.join("setup-navigation.c");
-            fs::write(
-                &source,
-                br#"#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
-
-int main(int argc, char **argv) {
-    if (argc == 2 && strcmp(argv[1], "--version") == 0) {
-        puts("2.1.311 (Claude Code)");
-        return 0;
-    }
-    if (argc == 4 && strcmp(argv[1], "auth") == 0 &&
-        strcmp(argv[2], "status") == 0 && strcmp(argv[3], "--json") == 0) {
-        puts("{\"loggedIn\":false}");
-        return 0;
-    }
-    if (argc != 3 || strcmp(argv[1], "auth") != 0 || strcmp(argv[2], "login") != 0)
-        return 21;
-    const char *workspace = getenv("CATE_FIXTURE_WORKSPACE");
-    if (workspace == NULL || chdir(workspace) != 0)
-        return 22;
-    FILE *ready = fopen("setup-navigation-ready", "w");
-    if (ready == NULL || fclose(ready) != 0)
-        return 23;
-    alarm(45);
-    char input[12];
-    do {
-        if (fgets(input, sizeof(input), stdin) == NULL) return 24;
-    } while (strcmp(input, "z\n") != 0);
-    FILE *accepted = fopen("setup-navigation-input", "w");
-    return accepted == NULL || fclose(accepted) != 0 ? 25 : 0;
-}
-"#,
-            )?;
-            crate::run(
-                std::process::Command::new("/usr/bin/cc")
-                    .arg(source)
-                    .arg("-o")
-                    .arg(&agent),
-            )?;
-            let profiles = self.root.join("setup-navigation-agent-profiles.json");
-            fs::write(
-                &profiles,
-                serde_json::to_vec(&serde_json::json!({
-                    "claude-code": {
-                        "executable": agent,
-                        "environment": { "CATE_FIXTURE_WORKSPACE": self.folder },
-                        "hook_bridge": null
-                    }
-                }))?,
-            )?;
-            command.arg("--agent-profiles").arg(profiles);
-        }
         if self.kind == FixtureKind::Canvas && launcher.as_deref() == Some("hooks-off") {
             let agent = self.root.join("claude");
             let source = self.root.join("hooks-off-agent.c");

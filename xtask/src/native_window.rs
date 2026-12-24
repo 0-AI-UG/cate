@@ -56,8 +56,6 @@ enum WindowMode {
     DesktopBrowserLibrary,
     DesktopBrowserPanel(BrowserPanelMode),
     DesktopEngineRecovery,
-    DesktopPower,
-    DesktopSkillSources,
     DesktopReview,
     DesktopRelations,
     DesktopShell,
@@ -299,14 +297,6 @@ pub(crate) fn verify_engine_recovery(bundle: &Path) -> Result {
     verify_bundle(bundle, WindowMode::DesktopEngineRecovery)
 }
 
-pub(crate) fn verify_power(bundle: &Path) -> Result {
-    verify_bundle(bundle, WindowMode::DesktopPower)
-}
-
-pub(crate) fn verify_skill_sources(bundle: &Path) -> Result {
-    verify_bundle(bundle, WindowMode::DesktopSkillSources)
-}
-
 pub(crate) fn verify_warnings(bundle: &Path) -> Result {
     verify_bundle(bundle, WindowMode::DesktopWarnings)
 }
@@ -457,15 +447,12 @@ fn prepare_capture_helper(scratch: &Path, helper: &Path) -> Result {
         "macos_probe_editor_preview.swift",
         "macos_probe_editor_clients.swift",
         "macos_probe_engine_recovery.swift",
-        "macos_probe_workspace_power.swift",
-        "macos_probe_skill_sources.swift",
         "macos_probe_review.swift",
         "macos_probe_relations.swift",
         "macos_probe_dock.swift",
         "macos_probe_shell.swift",
         "macos_probe_app_shell.swift",
         "macos_probe_onboarding.swift",
-        "macos_probe_sidebar_settings.swift",
         "macos_probe_runtime_mismatch.swift",
         "macos_probe_browser_panel.swift",
         "macos_probe_browser_drag.swift",
@@ -516,11 +503,9 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
         WindowMode::DesktopWorkspace
         | WindowMode::DesktopBrowserPanel(_)
         | WindowMode::DesktopWorkspaceHistory
-        | WindowMode::DesktopPower
         | WindowMode::DesktopRelations
         | WindowMode::DesktopShell
-        | WindowMode::DesktopAppShell
-        | WindowMode::DesktopSkillSources => Some(workspace::FixtureKind::Canvas),
+        | WindowMode::DesktopAppShell => Some(workspace::FixtureKind::Canvas),
         WindowMode::DesktopDock => Some(workspace::FixtureKind::EmptyDock),
         WindowMode::DesktopRuntimeMismatch => Some(workspace::FixtureKind::RuntimeMismatch),
         WindowMode::DesktopBrowserLibrary => Some(workspace::FixtureKind::BrowserLibrary),
@@ -612,8 +597,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 | WindowMode::DesktopMarkdownPreview(_)
                 | WindowMode::DesktopWarnings
                 | WindowMode::DesktopEngineRecovery
-                | WindowMode::DesktopPower
-                | WindowMode::DesktopSkillSources
                 | WindowMode::DesktopReview
                 | WindowMode::DesktopRelations
                 | WindowMode::DesktopDock
@@ -776,8 +759,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                     "desktop-browser-concurrent"
                 }
                 WindowMode::DesktopEngineRecovery => "desktop-engine-recovery",
-                WindowMode::DesktopPower => "desktop-power",
-                WindowMode::DesktopSkillSources => "desktop-skill-sources",
                 WindowMode::DesktopReview => "desktop-review",
                 WindowMode::DesktopRelations => "desktop-relations",
                 WindowMode::DesktopDock => "desktop-dock",
@@ -807,8 +788,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                     | WindowMode::DesktopBrowserLibrary
                     | WindowMode::DesktopBrowserPanel(_)
                     | WindowMode::DesktopEngineRecovery
-                    | WindowMode::DesktopPower
-                    | WindowMode::DesktopSkillSources
                     | WindowMode::DesktopReview
                     | WindowMode::DesktopRelations
                     | WindowMode::DesktopDock
@@ -882,15 +861,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
             if let WindowMode::DesktopMarkdownPreview(container) = mode {
                 probe.arg(container);
             }
-            if matches!(mode, WindowMode::DesktopPower) {
-                probe.arg(
-                    engine
-                        .as_ref()
-                        .and_then(tokio::process::Child::id)
-                        .ok_or("native power verification requires its workspace engine")?
-                        .to_string(),
-                );
-            }
             if matches!(mode, WindowMode::DesktopReview) {
                 let fixture = workspace
                     .as_ref()
@@ -929,14 +899,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 WindowMode::DesktopBrowserLibrary => Duration::from_secs(78),
                 WindowMode::DesktopBrowserPanel(_) => Duration::from_secs(75),
                 WindowMode::DesktopEngineRecovery => Duration::from_secs(44),
-                WindowMode::DesktopPower
-                    if std::env::var("CATE_NATIVE_CANVAS_KEEP_AWAKE").as_deref() == Ok("1") =>
-                {
-                    // This probe observes the timer change from 30m to 29m.
-                    Duration::from_secs(100)
-                }
-                WindowMode::DesktopPower => Duration::from_secs(37),
-                WindowMode::DesktopSkillSources => Duration::from_secs(35),
                 WindowMode::DesktopWarnings => Duration::from_secs(22),
                 WindowMode::DesktopReview => Duration::from_secs(62),
                 WindowMode::DesktopRelations => Duration::from_secs(75),

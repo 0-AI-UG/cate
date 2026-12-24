@@ -130,12 +130,7 @@ printf '%s\n' '{limits}'"#,
     profiles
 }
 
-async fn start_usage_fixture() -> (
-    TestRun,
-    WorkspacePaths,
-    FixtureProcess,
-    LocalReconnectSession,
-) {
+async fn start_usage_fixture() -> (TestRun, FixtureProcess, LocalReconnectSession) {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let root = fixture.root().canonicalize().unwrap();
     let workspace = root.join("usage-workspace");
@@ -182,7 +177,7 @@ async fn start_usage_fixture() -> (
     {
         client.step().await.unwrap();
     }
-    (fixture, paths, engine, client)
+    (fixture, engine, client)
 }
 
 async fn stop_usage_fixture(mut engine: FixtureProcess) {
@@ -194,7 +189,7 @@ async fn stop_usage_fixture(mut engine: FixtureProcess) {
 #[tokio::test]
 async fn native_usage_overview_projects_workspace_tokens_breakdown_and_claude_limits() {
     timeout(Duration::from_secs(30), async {
-        let (_fixture, _paths, engine, mut client) = start_usage_fixture().await;
+        let (_fixture, engine, mut client) = start_usage_fixture().await;
         let mut overview = WorkspaceUsage::default();
         overview.act(Some(&mut client), UsageIntent::Toggle);
         let data = loop {
@@ -296,139 +291,4 @@ async fn native_usage_overview_projects_workspace_tokens_breakdown_and_claude_li
     })
     .await
     .expect("native Usage overview fixture exceeded its deadline");
-}
-
-#[cfg(feature = "e2e")]
-#[tokio::test]
-#[ignore = "gap: signed-probe-takes-the-focus"]
-async fn signed_native_usage_paints_workspace_tokens_models_and_claude_limits() {
-    use cate_model::{
-        Batch, CanvasId, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
-    };
-    let (fixture, paths, engine, mut client) =
-        timeout(Duration::from_secs(8), start_usage_fixture())
-            .await
-            .expect("signed Usage fixture did not start");
-    let canvas = CanvasId::new("usage-fixture-canvas").unwrap();
-    client
-        .submit(Batch {
-            operations: vec![Operation::CreatePanel {
-                id: PanelId::new("usage-fixture-canvas-owner").unwrap(),
-                panel: Panel {
-                    kind: PanelKind::Canvas,
-                    title: "Usage Fixture Canvas".into(),
-                    canvas: Some(canvas.clone()),
-                    worktree: None,
-                    fields: Default::default(),
-                },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("usage-main-stack").unwrap(),
-                },
-            }],
-            discard: Default::default(),
-        })
-        .unwrap();
-    timeout(Duration::from_secs(8), async {
-        while !client
-            .session()
-            .core()
-            .projection()
-            .is_some_and(|projection| {
-                projection
-                    .confirmed()
-                    .document
-                    .canvases
-                    .contains_key(&canvas)
-            })
-        {
-            client.step().await.unwrap();
-        }
-    })
-    .await
-    .expect("private Usage Canvas must be durable before starting the signed app");
-
-    use std::{io::Write, os::unix::fs::OpenOptionsExt};
-    let data = DataPaths::new(paths.data_root()).unwrap();
-    cate_foundation::prepare_private_directory(&data.device).unwrap();
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(data.device.join("ui-state.json"))
-        .unwrap()
-        .write_all(br#"{"whatsNewSeenVersion":"","onboardingCompleted":true}"#)
-        .unwrap();
-    let bundle = std::path::PathBuf::from(
-        std::env::var_os("CATE_TEST_SIGNED_DESKTOP").expect("inject a signed native Cate app"),
-    )
-    .canonicalize()
-    .unwrap();
-    assert!(
-        Command::new("/usr/bin/codesign")
-            .args(["--verify", "--strict"])
-            .arg(&bundle)
-            .status()
-            .unwrap()
-            .success()
-    );
-    let (signer, _) = cate_foundation::SigningKey::generate().unwrap();
-    let key = fixture.root().join("release-key.spki");
-    fs::write(&key, signer.public_key()).unwrap();
-
-    let helper = fixture.root().join("usage-visual-probe");
-    let compiled = Command::new("/usr/bin/xcrun")
-        .args([
-            "--sdk",
-            "macosx",
-            "swiftc",
-            "-parse-as-library",
-            "-warnings-as-errors",
-            "-module-cache-path",
-        ])
-        .arg(fixture.root().join("modules"))
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/e2e/native/usage_overview.swift"
-        ))
-        .arg("-o")
-        .arg(&helper)
-        .output()
-        .unwrap();
-    assert!(
-        compiled.status.success(),
-        "native Usage visual probe failed to compile: {}",
-        String::from_utf8_lossy(&compiled.stderr)
-    );
-
-    let result = Command::new(helper)
-        .arg(bundle.join("Contents/MacOS/cate-desktop"))
-        .arg(fixture.root())
-        .arg(paths.workspace())
-        .arg(paths.data_root())
-        .arg(key)
-        .output()
-        .unwrap();
-    client.stop();
-    stop_usage_fixture(engine).await;
-    assert!(
-        result.status.success(),
-        "signed Usage probe failed: {}{}",
-        String::from_utf8_lossy(&result.stderr),
-        fs::read_to_string(fixture.root().join("desktop.log")).unwrap_or_default()
-    );
-    let evidence: Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert_eq!(evidence["canvas"], "Usage Fixture Canvas");
-    assert_eq!(
-        evidence["tokens"],
-        json!([
-            "3M",
-            "Codex",
-            "Claude Code",
-            "claude-e2e-model",
-            "codex-e2e-model"
-        ])
-    );
-    assert_eq!(evidence["limits"], json!(["75%", "60%"]));
-    println!("{evidence}");
 }

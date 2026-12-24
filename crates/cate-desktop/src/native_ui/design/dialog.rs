@@ -3,8 +3,9 @@
 //! gives the keyboard back when it goes away.
 
 use gpui_kit::{
-    App, Context, Div, FocusHandle, Global, SharedString, Stateful, WeakEntity, WeakFocusHandle,
-    Window, WindowId, base::FocusTrapElement, prelude::*,
+    A11ySubtreeBuilder, App, Bounds, Context, Div, Element, ElementId, FocusHandle, Global,
+    GlobalElementId, InspectorElementId, LayoutId, Pixels, Role, SharedString, Stateful,
+    WeakEntity, WeakFocusHandle, Window, WindowId, base::FocusTrapElement, prelude::*,
 };
 
 #[derive(IntoElement)]
@@ -41,7 +42,87 @@ impl RenderOnce for Dialog {
         window.defer(cx, move |window, cx| {
             let _ = drawn.update(cx, |held, cx| held.drawn(window, cx));
         });
-        self.card.focus_trap(self.id, &held.read(cx).focus)
+        modal(self.card.focus_trap(self.id, &held.read(cx).focus))
+    }
+}
+
+/// Tells an assistive tool that nothing behind `card` answers (Electron
+/// `aria-modal`). GPUI has no method for that on an element.
+pub(in crate::native_ui) fn modal<E: Element>(card: E) -> Modal<E> {
+    Modal(card)
+}
+
+pub(in crate::native_ui) struct Modal<E>(E);
+
+impl<E: Element> IntoElement for Modal<E> {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl<E: Element> Element for Modal<E> {
+    type RequestLayoutState = E::RequestLayoutState;
+    type PrepaintState = E::PrepaintState;
+
+    fn id(&self) -> Option<ElementId> {
+        self.0.id()
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        self.0.source_location()
+    }
+
+    fn a11y_role(&self) -> Option<Role> {
+        self.0.a11y_role()
+    }
+
+    fn a11y_synthetic_children(
+        &mut self,
+        prepaint: &mut Self::PrepaintState,
+        builder: &mut A11ySubtreeBuilder,
+    ) {
+        let node = builder.parent_node();
+        self.0.write_a11y_info(node);
+        node.set_modal();
+        self.0.a11y_synthetic_children(prepaint, builder);
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        self.0.request_layout(id, inspector, window, cx)
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        self.0.prepaint(id, inspector, bounds, layout, window, cx)
+    }
+
+    fn paint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        layout: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.0
+            .paint(id, inspector, bounds, layout, prepaint, window, cx);
     }
 }
 

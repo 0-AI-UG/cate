@@ -576,6 +576,8 @@ struct WorkspacesView {
     /// The sidebar workspace list's keyboard focus (Delete closes the
     /// selection).
     sidebar_focus: gpui_kit::FocusHandle,
+    /// Has the keyboard on Welcome while nothing else has it.
+    welcome_focus: gpui_kit::FocusHandle,
     sidebar_anchor: Option<DesktopWorkspace>,
     workspace_rename: Option<sidebar_selection::WorkspaceRename>,
     share_local: Option<workspace_share::ShareLocal>,
@@ -853,6 +855,7 @@ impl WorkspacesView {
             shortcut_conflict: None,
             sidebar_selection: Vec::new(),
             sidebar_focus: cx.focus_handle(),
+            welcome_focus: cx.focus_handle(),
             sidebar_anchor: None,
             workspace_rename: None,
             share_local: None,
@@ -1848,6 +1851,15 @@ impl Render for WorkspacesView {
             // The worker's notice says why the desktop could not start.
             _ => div().into_any_element(),
         };
+        // Without it no shortcut and no menu item would reach the window.
+        if matches!(self.snapshot.screen, Screen::Welcome) && window.focused(cx).is_none() {
+            let focus = self.welcome_focus.clone();
+            window.defer(cx, move |window, cx| {
+                if window.focused(cx).is_none() {
+                    window.focus(&focus, cx);
+                }
+            });
+        }
         // Device settings stay available on Welcome.
         let settings = match (&self.snapshot.screen, self.settings_page) {
             (Screen::Welcome, Some(page)) if page.is_device() => {

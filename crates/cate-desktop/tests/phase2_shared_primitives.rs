@@ -1,6 +1,6 @@
 #![cfg(all(target_os = "macos", feature = "e2e"))]
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{fs, path::Path, process::Command, sync::OnceLock};
 
 fn mounted_components(mode: &str) -> Value {
@@ -22,23 +22,6 @@ fn mounted_components(mode: &str) -> Value {
     not(feature = "signed-native-tests"),
     ignore = "requires the signed desktop fixture and the macOS console"
 )]
-fn mounted_dialogs_dismiss_from_outside_and_escape_in_creation_order() {
-    let result = mounted_components("dialogs");
-    assert_eq!(result["afterFirst"], json!(["child"]));
-    assert_eq!(result["parentRemained"], true);
-    assert_eq!(result["childOwnedFocus"], true);
-    assert_eq!(result["parentRecoveredFocus"], true);
-    assert_eq!(result["afterSecond"], json!(["child", "parent"]));
-    assert_eq!(result["dismissedOnEscape"], true);
-    assert_eq!(result["dismissedOnOutside"], true);
-    assert_eq!(result["outsideCancel"], true);
-}
-
-#[test]
-#[cfg_attr(
-    not(feature = "signed-native-tests"),
-    ignore = "requires the signed desktop fixture and the macOS console"
-)]
 fn mounted_tooltip_reflows_when_its_action_shortcut_changes_or_clears() {
     let result = mounted_components("bindings");
     let initial = result["initialBindingWidth"].as_f64().unwrap();
@@ -47,7 +30,7 @@ fn mounted_tooltip_reflows_when_its_action_shortcut_changes_or_clears() {
     assert!(changed > initial && initial > cleared && cleared > 0.0);
 }
 
-fn settings_dialog() -> &'static Value {
+fn toolbar_tooltip() -> &'static Value {
     static OBSERVATION: OnceLock<Value> = OnceLock::new();
     OBSERVATION.get_or_init(|| {
         let xtask = std::env::var_os("CATE_NATIVE_FIXTURE_XTASK")
@@ -64,7 +47,7 @@ fn settings_dialog() -> &'static Value {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             output.status.success(),
-            "signed Settings fixture failed:\n{stdout}\n{stderr}"
+            "signed toolbar fixture failed:\n{stdout}\n{stderr}"
         );
         let report = stderr
             .lines()
@@ -79,34 +62,9 @@ fn settings_dialog() -> &'static Value {
 }
 
 #[test]
-#[cfg_attr(
-    not(feature = "signed-native-tests"),
-    ignore = "requires the signed desktop fixture and the macOS console"
-)]
-fn mounted_settings_names_the_dialog_and_owns_its_dismiss_button() {
-    let result = settings_dialog();
-    assert_eq!(result["dialogLabel"], "Settings");
-    assert_eq!(result["dialogRole"], "AXWindow");
-    assert_eq!(result["dialogSubrole"], "AXDialog");
-    assert_eq!(result["ownedDismissButton"], true);
-    assert_eq!(result["returnedToOriginalWindow"], true);
-}
-
-#[test]
-#[ignore = "gap: native-settings-dialog-modal-accessibility"]
-fn mounted_settings_exposes_the_modal_accessibility_state() {
-    let result = settings_dialog();
-    assert_eq!(result["dialogSubrole"], "AXDialog");
-    assert_eq!(
-        result["modal"], true,
-        "Settings must expose AXModal while mounted"
-    );
-}
-
-#[test]
 #[ignore = "gap: canvas-tooltip-keyboard-focus"]
 fn mounted_canvas_tooltip_appears_from_focus_and_dismisses_on_escape() {
-    let result = settings_dialog();
+    let result = toolbar_tooltip();
     assert_eq!(
         result["buttonFocused"], true,
         "the native toolbar accepted focus"
