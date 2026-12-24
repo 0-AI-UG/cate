@@ -534,3 +534,47 @@ fn the_control_in_the_middle_of_a_line_bends_and_removes_the_connection() {
     app.key("shift-cmd-z");
     app.wait_relations(0);
 }
+
+#[test]
+fn relations_switched_off_hide_their_connections() {
+    let mut app = App::start_connected("relation-switch");
+    app.wait_line(true);
+    let saved = app.relations();
+    let switch = |app: &mut App| {
+        app.click("AXButton", "Settings");
+        app.click("AXButton", "Tools settings");
+        app.click("AXButton", "Workspace Canvas Settings");
+        let switch = app.wait_for("the switch", |app| {
+            app.elements()
+                .into_iter()
+                .find(|element| element.label == "Panel relations" && element.enabled)
+        });
+        app.press_at(MouseButton::Left, switch.center());
+        app.wait_for("the saved switch", |app| {
+            app.elements().into_iter().find(|element| {
+                element.label == "Panel relations"
+                    && element.enabled
+                    && element.value != switch.value
+            })
+        });
+        app.key("escape");
+        app.wait_gone("AXWindow", "Settings");
+    };
+    switch(&mut app);
+    app.wait_for("the line to go", |app| {
+        app.curves("").is_empty().then_some(())
+    });
+    app.wait_gone("AXButton", "Remove connection");
+    app.wait_gone("AXButton", "Connect panel");
+    let tab = app.wait_element("AXRadioButton", "Browser").center();
+    app.press_at(MouseButton::Right, tab);
+    app.wait_element("AXMenuItem", "Rename Panel");
+    assert!(app.find("AXMenuItem", "Connect to").is_none());
+    app.key("escape");
+    app.wait_gone("AXMenuItem", "Rename Panel");
+    // The connections are kept.
+    assert_eq!(app.relations(), saved);
+    switch(&mut app);
+    app.wait_line(true);
+    app.wait_element("AXButton", "Connect panel");
+}

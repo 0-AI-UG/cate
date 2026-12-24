@@ -358,6 +358,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - Connection lines in the Rust desktop run from edge to edge, scale with the zoom and light up with the panels they join under the pointer. The control in the middle shows only near the pointer: a click removes the connection, a drag bends it. The menu it opened is gone.
 
+- Settings, Canvas of a workspace has the "Panel relations" switch in the Rust desktop. Off, ports, connection lines and "Connect to" are gone; the connections are kept.
+
 - The Rust desktop's canvas moves in one motion: revealing a panel, zooming, fitting, the minimap and the placement picker pan and zoom together, a new target bends the running motion, quick zoom and pan steps add up, and a gesture stops it. A new panel is centred at the zoom you have, and a canvas behind another tab opens where it was sent.
 
 - Lists of values in the Rust desktop's settings and the Browser menu are Cate's own menu: the current value is marked and active when the list opens, and arrow keys, Home, End, Enter and 1 to 9 work as in every other menu. The Browser's Viewport choices are a submenu.

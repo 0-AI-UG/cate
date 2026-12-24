@@ -218,7 +218,11 @@ impl WorkspaceCanvas {
                 ),
             })
         });
-        let connected = relation_graph_panels(&relation_graph(&self.document, panel, false));
+        let connected = if self.relations_enabled {
+            relation_graph_panels(&relation_graph(&self.document, panel, false))
+        } else {
+            Default::default()
+        };
         if hooks.is_none() && lines.is_none() && connected.is_empty() {
             return None;
         }

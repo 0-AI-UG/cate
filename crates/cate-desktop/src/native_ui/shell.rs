@@ -49,6 +49,8 @@ pub(super) enum SettingsPage {
     Worktrees,
     GitHub,
     Terminal,
+    /// What this workspace's canvases do; `Canvas` is about this device.
+    WorkspaceCanvas,
     Availability,
     General,
     Appearance,
@@ -75,13 +77,14 @@ enum Scope {
 
 impl SettingsPage {
     /// Legacy order: the workspace's pages first, agents first.
-    pub(super) const ALL: [Self; 14] = [
+    pub(super) const ALL: [Self; 15] = [
         Self::Providers,
         Self::Skills,
         Self::Cli,
         Self::Worktrees,
         Self::GitHub,
         Self::Terminal,
+        Self::WorkspaceCanvas,
         Self::Availability,
         Self::General,
         Self::Appearance,
@@ -107,7 +110,7 @@ impl SettingsPage {
             Self::Editor => "Editor",
             Self::Browser => "Browser",
             Self::Shortcuts => "Shortcuts",
-            Self::Canvas => "Canvas",
+            Self::Canvas | Self::WorkspaceCanvas => "Canvas",
         }
     }
 
@@ -144,6 +147,7 @@ impl SettingsPage {
                 "pull requests",
             ],
             Self::Terminal => &["terminal", "scrollback", "history", "lines"],
+            Self::WorkspaceCanvas => &["canvas", "panel relations", "connect panels"],
             Self::Availability => &["availability", "power", "runtime", "stop", "sleep", "awake"],
             Self::General => &["general", "quit", "warn", "confirm"],
             Self::Appearance => &[
@@ -185,6 +189,7 @@ impl SettingsPage {
     fn nav_label(self) -> &'static str {
         match self {
             Self::Terminal => "Terminal Settings",
+            Self::WorkspaceCanvas => "Workspace Canvas Settings",
             Self::Availability => "Power",
             // Unique beside the canvas's Editor and Browser tabs.
             Self::Editor => "Editor Settings",
@@ -202,6 +207,7 @@ impl SettingsPage {
             Self::Worktrees => "Hide Worktrees",
             Self::GitHub => "Hide GitHub",
             Self::Terminal => "Hide Terminal Settings",
+            Self::WorkspaceCanvas => "Hide Workspace Canvas Settings",
             Self::Availability => "Hide Power",
             Self::General => "Hide General",
             Self::Appearance => "Hide Appearance",
@@ -218,7 +224,11 @@ impl SettingsPage {
         match self {
             Self::Providers | Self::Skills | Self::Cli => Glyph::Sparkles,
             Self::Worktrees | Self::GitHub => Glyph::GitBranch,
-            Self::Terminal | Self::Editor | Self::Browser | Self::Shortcuts => Glyph::Wrench,
+            Self::Terminal
+            | Self::WorkspaceCanvas
+            | Self::Editor
+            | Self::Browser
+            | Self::Shortcuts => Glyph::Wrench,
             Self::Availability => Glyph::Server,
             Self::General | Self::Appearance | Self::Notifications => Glyph::Settings2,
             Self::Canvas => Glyph::LayoutDashboard,
@@ -253,6 +263,7 @@ impl SettingsPage {
             | Self::Worktrees
             | Self::GitHub
             | Self::Terminal
+            | Self::WorkspaceCanvas
             | Self::Availability => Scope::Workspace,
             _ => Scope::Device,
         }
@@ -262,7 +273,11 @@ impl SettingsPage {
         match self {
             Self::Providers | Self::Skills | Self::Cli => "Agents",
             Self::Worktrees | Self::GitHub => "Source control",
-            Self::Terminal | Self::Editor | Self::Browser | Self::Shortcuts => "Tools",
+            Self::Terminal
+            | Self::WorkspaceCanvas
+            | Self::Editor
+            | Self::Browser
+            | Self::Shortcuts => "Tools",
             Self::Availability => "Runtime",
             Self::General | Self::Appearance | Self::Notifications => "General",
             Self::Canvas => "Layout",
@@ -315,6 +330,7 @@ pub(super) struct OpenPages {
     pub cli: bool,
     pub worktrees: bool,
     pub terminal: bool,
+    pub canvas: bool,
     pub availability: bool,
     pub browser: bool,
 }
@@ -327,6 +343,7 @@ impl OpenPages {
             SettingsPage::Cli => Some(self.cli),
             SettingsPage::Worktrees => Some(self.worktrees),
             SettingsPage::Terminal => Some(self.terminal),
+            SettingsPage::WorkspaceCanvas => Some(self.canvas),
             SettingsPage::Availability => Some(self.availability),
             SettingsPage::Browser => Some(self.browser),
             _ => None,
@@ -388,6 +405,7 @@ impl WorkspacesView {
                 cli: workspace_settings.viewing(SettingsViewer::Cli),
                 worktrees: workspace_settings.viewing(SettingsViewer::Worktrees),
                 terminal: workspace_settings.viewing(SettingsViewer::Terminal),
+                canvas: workspace_settings.viewing(SettingsViewer::Canvas),
                 availability: power.open,
                 browser: workspace_settings.viewing(SettingsViewer::Browser),
             },
@@ -465,6 +483,10 @@ impl WorkspacesView {
                     SettingsPage::Terminal => Request::WorkspaceSettings {
                         folder,
                         intent: WorkspaceSettingsIntent::Toggle(SettingsViewer::Terminal),
+                    },
+                    SettingsPage::WorkspaceCanvas => Request::WorkspaceSettings {
+                        folder,
+                        intent: WorkspaceSettingsIntent::Toggle(SettingsViewer::Canvas),
                     },
                     SettingsPage::Availability => Request::Power {
                         folder,
@@ -671,6 +693,7 @@ impl WorkspacesView {
             | SettingsPage::Worktrees
             | SettingsPage::GitHub
             | SettingsPage::Terminal
+            | SettingsPage::WorkspaceCanvas
             | SettingsPage::Availability => return None,
         })
     }
@@ -1431,6 +1454,7 @@ mod tests {
         cli: false,
         worktrees: false,
         terminal: false,
+        canvas: false,
         availability: false,
         browser: false,
     };
@@ -1511,6 +1535,10 @@ mod tests {
                 ("Worktrees", "Hide Worktrees"),
                 ("GitHub", "Hide GitHub"),
                 ("Terminal Settings", "Hide Terminal Settings"),
+                (
+                    "Workspace Canvas Settings",
+                    "Hide Workspace Canvas Settings"
+                ),
                 ("Power", "Hide Power"),
                 ("General", "Hide General"),
                 ("Appearance", "Hide Appearance"),

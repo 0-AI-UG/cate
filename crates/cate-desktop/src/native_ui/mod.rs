@@ -1224,9 +1224,11 @@ impl WorkspacesView {
             browser,
             saved_passwords,
             worktree_lifecycle,
+            workspace_settings,
             ..
         } = &self.snapshot.screen
         {
+            let relations = workspace_settings.relations_enabled();
             if let Some((previous, canvas)) = &self.canvas
                 && previous == folder
             {
@@ -1242,6 +1244,7 @@ impl WorkspacesView {
                     );
                     canvas.update_snapping(snapping, cx);
                     canvas.update_grid_style(grid_style, cx);
+                    canvas.update_relations_enabled(relations, cx);
                     canvas.update_wallpaper(wallpaper.as_ref(), cx);
                     canvas.update_placement_picker(placement_picker);
                     canvas.set_drop_document(
@@ -1287,6 +1290,7 @@ impl WorkspacesView {
                     }
                     canvas.update_snapping(snapping, cx);
                     canvas.update_grid_style(grid_style, cx);
+                    canvas.update_relations_enabled(relations, cx);
                     canvas.update_wallpaper(wallpaper.as_ref(), cx);
                     canvas.update_placement_picker(placement_picker);
                     canvas.set_drop_document(
@@ -1517,6 +1521,7 @@ impl Render for WorkspacesView {
                 worktrees: workspace_settings
                     .viewing(workspace_settings::SettingsViewer::Worktrees),
                 terminal: workspace_settings.viewing(workspace_settings::SettingsViewer::Terminal),
+                canvas: workspace_settings.viewing(workspace_settings::SettingsViewer::Canvas),
                 availability: power.open,
                 browser: workspace_settings.viewing(workspace_settings::SettingsViewer::Browser),
             };
@@ -1539,6 +1544,9 @@ impl Render for WorkspacesView {
                         folder,
                         cx,
                     )),
+                    shell::SettingsPage::WorkspaceCanvas => {
+                        Some(workspace_settings::canvas(workspace_settings, folder, cx))
+                    }
                     shell::SettingsPage::GitHub => Some(github_account::render(github, folder, cx)),
                     shell::SettingsPage::Terminal => {
                         let scrollback = Some(workspace_settings::render_terminal(

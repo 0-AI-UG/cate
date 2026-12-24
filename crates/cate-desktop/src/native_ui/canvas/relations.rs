@@ -121,7 +121,9 @@ pub(super) struct RelationLines {
     left: Option<RelationId>,
 }
 
-/// A canvas's lines, their midpoint controls and the nodes they outline.
+/// A canvas's lines, their midpoint controls and the nodes they outline;
+/// nothing while relations are off.
+#[derive(Default)]
 pub(super) struct RelationLayer {
     pub lines: Option<AnyElement>,
     pub controls: Vec<AnyElement>,
@@ -140,6 +142,10 @@ impl WorkspaceCanvas {
         window: &Window,
         cx: &Context<Self>,
     ) -> RelationLayer {
+        if !self.relations_enabled {
+            self.dock_state.relation_lines = RelationLines::default();
+            return RelationLayer::default();
+        }
         let document = Arc::clone(&self.document);
         let shown = |stack: &DockId| self.active_tabs.get(stack);
         let lit = highlighted(&document, canvas_shown, &self.selection, shown);
@@ -532,10 +538,22 @@ impl WorkspaceCanvas {
             .collect()
     }
 
-    /// Whether `panel` exists and takes part in relations.
+    pub(in crate::native_ui) fn update_relations_enabled(
+        &mut self,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.relations_enabled != enabled {
+            self.relations_enabled = enabled;
+            cx.notify();
+        }
+    }
+
+    /// Whether relations are on and `panel` takes part in them.
     pub(super) fn may_connect(&self, panel: &PanelId) -> bool {
         let record = self.document.panels.get(panel);
-        self.editable_epoch().is_some()
+        self.relations_enabled
+            && self.editable_epoch().is_some()
             && record.is_some_and(|record| record.kind.takes_part_in_relations())
     }
 
