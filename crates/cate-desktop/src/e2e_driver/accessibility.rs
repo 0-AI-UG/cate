@@ -41,6 +41,8 @@ fn collect(window: &NSWindow, object: &AnyObject, depth: usize, elements: &mut V
         // AccessKit publishes a control's name as its title.
         let title: Option<Retained<AnyObject>> = read!(accessibilityTitle, None);
         let value: Option<Retained<AnyObject>> = read!(accessibilityValue, None);
+        let subrole: Option<Retained<AnyObject>> = read!(accessibilitySubrole, None);
+        let help: Option<Retained<AnyObject>> = read!(accessibilityHelp, None);
         let frame: CGRect = read!(accessibilityFrame, CGRect::ZERO);
         let frame = window.convertRectFromScreen(frame);
         elements.push(Element {
@@ -48,12 +50,16 @@ fn collect(window: &NSWindow, object: &AnyObject, depth: usize, elements: &mut V
             role: text(role),
             label: text(label.or(title)),
             value: text(value),
+            subrole: text(subrole),
+            help: text(help),
             x: frame.origin.x,
             y: content_size(window).1 - frame.origin.y - frame.size.height,
             width: frame.size.width,
             height: frame.size.height,
             focused: read!(isAccessibilityFocused, false),
             enabled: read!(isAccessibilityEnabled, false),
+            selected: read!(isAccessibilitySelected, false),
+            modal: read!(isAccessibilityModal, false),
         });
         read!(accessibilityChildren, None)
     };

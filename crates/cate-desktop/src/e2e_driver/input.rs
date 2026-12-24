@@ -1,7 +1,7 @@
 //! Builds events and hands them to `NSApplication sendEvent:`, where AppKit
 //! itself delivers real ones. Nothing is posted to the global event stream.
 
-use super::{application, content_size, string};
+use super::{application, content_size, main_display_height, string};
 use cate_desktop::e2e_channel::driver::{MouseButton, MousePhase};
 use objc2::{
     class,
@@ -77,7 +77,7 @@ pub(super) fn mouse(
     button: MouseButton,
     (x, y): (f64, f64),
     clicks: isize,
-    command: bool,
+    held: &str,
 ) -> Result<(), String> {
     let kind = match (phase, button) {
         (MousePhase::Move, _) => NSEventType::MouseMoved,
@@ -87,6 +87,9 @@ pub(super) fn mouse(
         (MousePhase::Down, MouseButton::Right) => NSEventType::RightMouseDown,
         (MousePhase::Drag, MouseButton::Right) => NSEventType::RightMouseDragged,
         (MousePhase::Up, MouseButton::Right) => NSEventType::RightMouseUp,
+        (MousePhase::Down, MouseButton::Middle) => NSEventType::OtherMouseDown,
+        (MousePhase::Drag, MouseButton::Middle) => NSEventType::OtherMouseDragged,
+        (MousePhase::Up, MouseButton::Middle) => NSEventType::OtherMouseUp,
     };
     let location = CGPoint::new(x, content_size(window).1 - y);
     let pressure: f32 = if matches!(phase, MousePhase::Down | MousePhase::Drag) {
@@ -94,11 +97,11 @@ pub(super) fn mouse(
     } else {
         0.0
     };
-    let modifiers = if command {
-        NSEventModifierFlags::Command
-    } else {
-        NSEventModifierFlags::empty()
-    };
+    let mut flags = 0;
+    for key in held.split('-').filter(|key| !key.is_empty()) {
+        flags |= modifier(key).ok_or_else(|| format!("unknown modifier in {held}"))?;
+    }
+    let modifiers = NSEventModifierFlags::from_bits_retain(flags as usize);
     // SAFETY: The standard constructor for a mouse event.
     let event: Option<Retained<NSEvent>> = unsafe {
         msg_send![class!(NSEvent), mouseEventWithType: kind,
@@ -112,20 +115,25 @@ pub(super) fn mouse(
             pressure: pressure]
     };
     let mut event = event.ok_or("AppKit built no mouse event")?;
-    if button == MouseButton::Right && phase != MousePhase::Move {
-        // The constructor leaves the button number of a right click at 0,
-        // which GPUI reads as a left click.
+    let number = match button {
+        MouseButton::Left => 0,
+        MouseButton::Right => 1,
+        MouseButton::Middle => 2,
+    };
+    if number != 0 && phase != MousePhase::Move {
+        // The constructor leaves the button number at 0, which GPUI reads as
+        // a left click.
         // SAFETY: The event owns the `CGEventRef` it returns, and the new
         // event copies it.
         event = unsafe {
             let raw: *mut CgEvent = msg_send![&*event, CGEvent];
             if raw.is_null() {
-                return Err("the right click has no system event".into());
+                return Err("the click has no system event".into());
             }
-            CGEventSetIntegerValueField(raw, BUTTON_NUMBER, 1);
+            CGEventSetIntegerValueField(raw, BUTTON_NUMBER, number);
             let event: Option<Retained<NSEvent>> =
                 msg_send![class!(NSEvent), eventWithCGEvent: raw];
-            event.ok_or("AppKit built no right click")?
+            event.ok_or("AppKit built no click")?
         };
     }
     if phase == MousePhase::Move {
@@ -213,13 +221,8 @@ unsafe fn event_at(
     let height = content_size(window).1;
     // SAFETY: Standard accessors; the event is released once.
     unsafe {
-        let screens: Retained<AnyObject> = msg_send![class!(NSScreen), screens];
-        let main: Option<Retained<AnyObject>> = msg_send![&*screens, firstObject];
-        let event: Option<Retained<NSEvent>> = main.and_then(|main| {
-            let frame: objc2_core_foundation::CGRect = msg_send![&*main, frame];
-            CGEventSetLocation(raw, CGPoint::new(x, frame.size.height - (height - y)));
-            msg_send![class!(NSEvent), eventWithCGEvent: raw]
-        });
+        CGEventSetLocation(raw, CGPoint::new(x, main_display_height() - (height - y)));
+        let event: Option<Retained<NSEvent>> = msg_send![class!(NSEvent), eventWithCGEvent: raw];
         CFRelease(raw.cast());
         event.ok_or_else(|| "AppKit built no event".into())
     }
@@ -231,6 +234,17 @@ const CONTROL: u64 = 1 << 18;
 const SHIFT: u64 = 1 << 17;
 /// Arrow and function keys carry these, as on a real keyboard.
 const FUNCTION: u64 = (1 << 23) | (1 << 21);
+
+/// AppKit and CoreGraphics number the modifiers alike.
+fn modifier(key: &str) -> Option<u64> {
+    Some(match key {
+        "cmd" => COMMAND,
+        "alt" => OPTION,
+        "ctrl" => CONTROL,
+        "shift" => SHIFT,
+        _ => return None,
+    })
+}
 
 fn named(key: &str) -> Option<(u16, u64)> {
     Some(match key {
@@ -244,6 +258,10 @@ fn named(key: &str) -> Option<(u16, u64)> {
         "right" => (124, FUNCTION),
         "down" => (125, FUNCTION),
         "up" => (126, FUNCTION),
+        "home" => (115, FUNCTION),
+        "end" => (119, FUNCTION),
+        "pageup" => (116, FUNCTION),
+        "pagedown" => (121, FUNCTION),
         _ => return None,
     })
 }
@@ -252,13 +270,7 @@ pub(super) fn key(chord: &str) -> Result<(), String> {
     let mut flags = 0;
     let mut rest = chord;
     while let Some((modifier, key)) = rest.split_once('-').filter(|(_, key)| !key.is_empty()) {
-        flags |= match modifier {
-            "cmd" => COMMAND,
-            "alt" => OPTION,
-            "ctrl" => CONTROL,
-            "shift" => SHIFT,
-            _ => return Err(format!("unknown modifier in {chord}")),
-        };
+        flags |= self::modifier(modifier).ok_or_else(|| format!("unknown modifier in {chord}"))?;
         rest = key;
     }
     let (code, extra) = named(rest)

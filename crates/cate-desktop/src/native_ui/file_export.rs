@@ -140,7 +140,7 @@ impl ExportStorage {
             directory: data_root.join("file-exports"),
             lease: None,
             files: Vec::new(),
-            opener: PathBuf::from("/usr/bin/open"),
+            opener: PathBuf::from("open"),
         }
     }
 

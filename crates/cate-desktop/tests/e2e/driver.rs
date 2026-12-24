@@ -10,7 +10,9 @@ mod file_copy;
 mod file_find;
 mod file_search;
 mod file_switch;
+mod inputs;
 mod menus;
+mod outside;
 mod overlays;
 mod questions;
 mod saving;
@@ -46,8 +48,13 @@ struct App {
     desktop: Child,
     engine: FixtureProcess,
     serve: Command,
+    /// Requests to the rest of the Mac that no test step expected yet.
+    outside: Vec<String>,
     fixture: TestRun,
 }
+
+/// Stands in for programs that would reach the person's other apps.
+const TOOL: &str = "#!/bin/sh\necho \"${0##*/} $*\" >> \"${0%/*}/../tools.log\"\n";
 
 impl App {
     /// Opens a trusted workspace holding `files`. Its terminals run `script`
@@ -82,11 +89,16 @@ impl App {
         let base = Path::new("/tmp").canonicalize().unwrap();
         let fixture = TestRun::new_in(&base).unwrap();
         let root = fixture.root();
-        for folder in ["project", "home", "engines", "device", "bin"] {
+        for folder in ["project", "home", "engines", "device", "bin", "tools"] {
             fs::DirBuilder::new()
                 .mode(0o700)
                 .create(root.join(folder))
                 .unwrap();
+        }
+        for tool in ["open", "pbcopy", "pbpaste", "osascript"] {
+            let path = root.join("tools").join(tool);
+            fs::write(&path, TOOL).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
         }
         let project = root.join("project");
         for (file, contents) in files {
@@ -119,7 +131,7 @@ impl App {
             .args(["--shell", "/bin/sh", "--shell-home"])
             .arg(root.join("home"))
             .arg(format!(
-                "--shell-env=PATH=/usr/bin:/bin:{}/bin",
+                "--shell-env=PATH={0}/tools:/usr/bin:/bin:{0}/bin",
                 root.display()
             ));
         if let Some(script) = script {
@@ -133,6 +145,8 @@ impl App {
         // Development control ends the app when its input closes, also when
         // this test dies, and trusts only a project inside the data root.
         launch
+            .env("PATH", format!("{}/tools:/usr/bin:/bin", root.display()))
+            // With a data root of its own the app never uses the Keychain.
             .env("CATE_DESKTOP_DATA_ROOT", root)
             .env("CATE_DESKTOP_DEV_CONTROL", "1")
             .env("CATE_DESKTOP_ENGINE_ROOT", root.join("engines"))
@@ -162,8 +176,42 @@ impl App {
             desktop,
             engine,
             serve,
+            outside: Vec::new(),
             fixture,
         }
+    }
+
+    /// Reads what the app and its programs asked of the rest of the Mac.
+    fn read_outside(&mut self) -> io::Result<()> {
+        self.outside.extend(self.driver.outside()?);
+        let log = self.fixture.root().join("tools.log");
+        let read = log.with_extension("read");
+        if log.exists() {
+            fs::rename(&log, &read)?;
+            let lines = fs::read_to_string(&read)?;
+            self.outside.extend(lines.lines().map(str::to_owned));
+        }
+        Ok(())
+    }
+
+    /// Waits for this request to the rest of the Mac, such as `open <url>`,
+    /// `reveal <path>` or `minimize`. One that no step expects fails the test.
+    fn expect_outside(&mut self, request: &str) {
+        self.wait_for(&format!("the request {request:?}"), |app| {
+            app.read_outside().unwrap();
+            let at = app.outside.iter().position(|seen| seen == request)?;
+            Some(app.outside.remove(at))
+        });
+    }
+
+    /// Waits for this panel, `open panel <button>` or `save panel <name>`, and
+    /// picks these paths. None is Cancel.
+    fn answer_panel(&mut self, panel: &str, paths: &[&Path]) {
+        self.expect_outside(panel);
+        let paths = paths.iter().map(|path| path.to_str().unwrap().to_owned());
+        self.driver
+            .send(&DriverRequest::AnswerPanel(paths.collect()))
+            .unwrap();
     }
 
     /// Kills the engine and starts it again, as after a crash.
@@ -227,7 +275,19 @@ impl App {
         })
     }
 
-    fn mouse(&mut self, phase: MousePhase, button: MouseButton, (x, y): (f64, f64), clicks: isize) {
+    fn mouse(&mut self, phase: MousePhase, button: MouseButton, at: (f64, f64), clicks: isize) {
+        self.mouse_with("", phase, button, at, clicks);
+    }
+
+    /// With these keys held, such as `cmd` or `alt-shift`.
+    fn mouse_with(
+        &mut self,
+        held: &str,
+        phase: MousePhase,
+        button: MouseButton,
+        (x, y): (f64, f64),
+        clicks: isize,
+    ) {
         let window = self.window().expect("a key window for the pointer").id;
         self.driver
             .send(&DriverRequest::Mouse {
@@ -237,35 +297,24 @@ impl App {
                 x,
                 y,
                 clicks,
-                command: false,
+                held: held.into(),
             })
             .unwrap();
     }
 
-    fn command_click(&mut self, (x, y): (f64, f64)) {
-        let window = self.window().expect("a key window for the pointer").id;
-        for (phase, clicks) in [
-            (MousePhase::Move, 0),
-            (MousePhase::Down, 1),
-            (MousePhase::Up, 1),
-        ] {
-            let press = DriverRequest::Mouse {
-                window,
-                phase,
-                button: MouseButton::Left,
-                x,
-                y,
-                clicks,
-                command: true,
-            };
-            self.driver.send(&press).unwrap();
-        }
+    /// One click with these keys held.
+    fn click_with(&mut self, held: &str, button: MouseButton, at: (f64, f64)) {
+        self.mouse_with(held, MousePhase::Move, button, at, 0);
+        self.mouse_with(held, MousePhase::Down, button, at, 1);
+        self.mouse_with(held, MousePhase::Up, button, at, 1);
+    }
+
+    fn command_click(&mut self, at: (f64, f64)) {
+        self.click_with("cmd", MouseButton::Left, at);
     }
 
     fn press_at(&mut self, button: MouseButton, at: (f64, f64)) {
-        self.mouse(MousePhase::Move, button, at, 0);
-        self.mouse(MousePhase::Down, button, at, 1);
-        self.mouse(MousePhase::Up, button, at, 1);
+        self.click_with("", button, at);
     }
 
     /// Opens `notes.txt` in a Files panel with the keyboard in its Editor.
@@ -331,6 +380,21 @@ impl App {
     }
 }
 
+impl App {
+    /// Fails a test that reached the person's Mac without expecting it.
+    fn check_outside(&self) {
+        let requests = self.outside.join(", ");
+        if std::thread::panicking() {
+            eprintln!("requests to the rest of the Mac: [{requests}]");
+        } else {
+            assert!(
+                requests.is_empty(),
+                "unexpected requests to the rest of the Mac: {requests}"
+            );
+        }
+    }
+}
+
 impl Drop for App {
     fn drop(&mut self) {
         if std::thread::panicking() {
@@ -339,12 +403,14 @@ impl Drop for App {
                 Err(error) => eprintln!("could not keep driver evidence: {error}"),
             }
         }
+        // A test that made the app quit has read its requests before.
+        let _ = self.read_outside();
         // Closing the input asks the app to quit.
         drop(self.desktop.stdin.take());
         let deadline = Instant::now() + PATIENCE;
         while Instant::now() < deadline {
             if matches!(self.desktop.try_wait(), Ok(Some(_))) {
-                return;
+                return self.check_outside();
             }
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -353,6 +419,7 @@ impl Drop for App {
         if !std::thread::panicking() {
             panic!("the desktop under test did not quit");
         }
+        self.check_outside();
     }
 }
 
@@ -380,7 +447,7 @@ fn describe(elements: &[Element]) -> String {
     for element in elements {
         let _ = writeln!(
             text,
-            "{:indent$}{} {:?} value={:?} [{} {} {} {}]{}{}",
+            "{:indent$}{} {:?} value={:?} [{} {} {} {}]{}{}{}{} {} help={:?}",
             "",
             element.role,
             element.label,
@@ -391,6 +458,10 @@ fn describe(elements: &[Element]) -> String {
             element.height,
             if element.focused { " focused" } else { "" },
             if element.enabled { "" } else { " disabled" },
+            if element.selected { " selected" } else { "" },
+            if element.modal { " modal" } else { "" },
+            element.subrole,
+            element.help,
             indent = element.depth * 2,
         );
     }
@@ -468,10 +539,10 @@ fn terminal_receives_text_control_c_and_arrows_at_the_pty() {
     app.wait_for("the terminal's shell", |_| typed.exists().then_some(()));
     app.click("AXButton", "Focus terminal");
     app.text("ls -la\n");
-    for key in ["ctrl-c", "up", "down", "left", "right"] {
+    for key in ["ctrl-c", "up", "down", "left", "right", "home", "end"] {
         app.key(key);
     }
-    let expected = b"ls -la\r\x03\x1b[A\x1b[B\x1b[D\x1b[C";
+    let expected = b"ls -la\r\x03\x1b[A\x1b[B\x1b[D\x1b[C\x1b[H\x1b[F";
     let deadline = Instant::now() + PATIENCE;
     loop {
         let received = fs::read(&typed).unwrap();

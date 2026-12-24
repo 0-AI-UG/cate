@@ -1,17 +1,34 @@
 //! The in-process test driver of `cate-desktop-e2e`. It reads the app's own
 //! accessibility tree and delivers `NSEvent`s through `NSApplication`, so a
 //! test needs neither the keyboard focus nor the pointer of the person using
-//! the Mac. It proves nothing about real window activation and ordering, input
-//! methods and keyboard layouts, the shared clipboard, drags to other apps,
-//! assistive tools, or the signed and sandboxed app: those need the signed
-//! native probes.
+//! the Mac. What the app asks of the rest of the Mac is recorded and does not
+//! happen; a test fails on a request it did not expect (`outside`). It proves
+//! nothing about real window activation and ordering, input methods and
+//! keyboard layouts, the shared clipboard, drags to other apps, assistive
+//! tools, or the signed and sandboxed app.
 #![allow(unsafe_code)] // AppKit messaging and method replacement.
+
+/// Replaces an Objective-C method in this process.
+macro_rules! replace {
+    ($class:expr, $selector:expr, $types:expr, $function:expr, $signature:ty) => {
+        let function: $signature = $function;
+        let function = std::mem::transmute::<$signature, objc2::runtime::Imp>(function);
+        let types: &std::ffi::CStr = $types;
+        objc2::ffi::class_replaceMethod(
+            std::ptr::from_ref::<objc2::runtime::AnyClass>($class).cast_mut(),
+            $selector,
+            function,
+            types.as_ptr(),
+        );
+    };
+}
 
 mod accessibility;
 mod capture;
 mod colors;
 mod emulation;
 mod input;
+mod outside;
 
 pub(super) use colors::attach;
 
@@ -22,6 +39,7 @@ use objc2::{
     runtime::{AnyClass, AnyObject},
 };
 use objc2_app_kit::{NSApplication, NSWindow};
+use objc2_core_foundation::{CGRect, CGSize};
 use std::{ffi::c_void, io, path::PathBuf, sync::mpsc, time::Duration};
 
 /// Emulates an app in use and starts answering the fixture. Call it once on
@@ -75,9 +93,9 @@ fn answer(request: DriverRequest) -> Answer {
             x,
             y,
             clicks,
-            command,
+            held,
         } => find(window)
-            .and_then(|window| input::mouse(&window, phase, button, (x, y), clicks, command))
+            .and_then(|window| input::mouse(&window, phase, button, (x, y), clicks, &held))
             .map(|()| DriverReply::Done),
         DriverRequest::Scroll {
             window,
@@ -110,6 +128,22 @@ fn answer(request: DriverRequest) -> Answer {
             window.performClose(None);
             DriverReply::Done
         }),
+        DriverRequest::Resize {
+            window,
+            width,
+            height,
+        } => find(window).map(|window| {
+            window.setContentSize(CGSize::new(width, height));
+            DriverReply::Done
+        }),
+        DriverRequest::Clipboard => Ok(DriverReply::Clipboard(emulation::clipboard())),
+        DriverRequest::SetClipboard(text) => {
+            emulation::set_clipboard(&text).map(|()| DriverReply::Done)
+        }
+        DriverRequest::Outside => Ok(DriverReply::Outside(outside::take())),
+        DriverRequest::AnswerPanel(paths) => {
+            outside::answer_panel(paths).map(|()| DriverReply::Done)
+        }
         DriverRequest::Colors {
             window,
             x,
@@ -175,6 +209,7 @@ fn find(id: isize) -> Result<Retained<NSWindow>, String> {
 
 fn describe(window: &NSWindow) -> DriverWindow {
     let (width, height) = content_size(window);
+    let (x, y) = content_origin(window);
     // SAFETY: Standard accessors, on the main thread.
     let (title, active): (Option<Retained<AnyObject>>, bool) = unsafe {
         let current: Retained<AnyObject> =
@@ -184,6 +219,8 @@ fn describe(window: &NSWindow) -> DriverWindow {
     DriverWindow {
         id: window.windowNumber(),
         title: title.map_or_else(String::new, |title| string(&title)),
+        x,
+        y,
         width,
         height,
         focused_element: accessibility::focused(window),
@@ -197,6 +234,27 @@ fn content_size(window: &NSWindow) -> (f64, f64) {
         let size = view.frame().size;
         (size.width, size.height)
     })
+}
+
+/// The content's top left corner, from the top left of the main display.
+fn content_origin(window: &NSWindow) -> (f64, f64) {
+    let content = window.contentRectForFrameRect(window.frame());
+    (
+        content.origin.x,
+        main_display_height() - content.origin.y - content.size.height,
+    )
+}
+
+fn main_display_height() -> f64 {
+    // SAFETY: Standard accessors; the first screen is the main display.
+    unsafe {
+        let screens: Retained<AnyObject> = msg_send![class!(NSScreen), screens];
+        let main: Option<Retained<AnyObject>> = msg_send![&*screens, firstObject];
+        main.map_or(0.0, |main| {
+            let frame: CGRect = msg_send![&*main, frame];
+            frame.size.height
+        })
+    }
 }
 
 fn application() -> Retained<NSApplication> {

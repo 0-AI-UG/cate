@@ -2,15 +2,16 @@
 //! the windows stay behind everyone else's. Replaces methods in this process
 //! only; nothing here reaches the window server.
 
-use super::{application, later_on_main, main_thread};
+use super::{application, later_on_main, main_thread, outside, string};
 use objc2::{
-    class, ffi, msg_send,
+    class, msg_send,
     rc::Retained,
-    runtime::{AnyClass, AnyObject, Bool, Imp, Sel},
+    runtime::{AnyClass, AnyObject, Bool, Sel},
     sel,
 };
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSWindow};
 use objc2_core_foundation::CGPoint;
+use objc2_foundation::NSString;
 use std::{
     ffi::CStr,
     io,
@@ -23,6 +24,7 @@ use std::{
 /// The window that plays the key window. Only compared, never dereferenced.
 static KEY: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
 const VISIBLE: usize = 1 << 1;
+const PLAIN_TEXT: &str = "public.utf8-plain-text";
 
 /// This app's visible windows.
 pub(super) fn windows() -> Vec<Retained<NSWindow>> {
@@ -146,8 +148,12 @@ extern "C-unwind" fn accessory_policy(this: &NSApplication, _: Sel, _: isize) ->
     }
 }
 
-/// Copying in a test must not replace what the person copied.
 extern "C-unwind" fn private_pasteboard(_: &AnyClass, _: Sel) -> *mut AnyObject {
+    pasteboard()
+}
+
+/// Copying in a test must not replace what the person copied.
+fn pasteboard() -> *mut AnyObject {
     static PASTEBOARD: OnceLock<usize> = OnceLock::new();
     let address = *PASTEBOARD.get_or_init(|| {
         // SAFETY: A standard constructor; the app keeps the one object for good.
@@ -158,8 +164,28 @@ extern "C-unwind" fn private_pasteboard(_: &AnyClass, _: Sel) -> *mut AnyObject 
     std::ptr::with_exposed_provenance_mut(address)
 }
 
-/// A native menu would take the person's pointer and keyboard. None opens; the
-/// app's log says that one was asked for.
+/// The text on the app's own pasteboard.
+pub(super) fn clipboard() -> String {
+    let kind = NSString::from_str(PLAIN_TEXT);
+    // SAFETY: The pasteboard lives for good; a standard accessor.
+    let text: Option<Retained<AnyObject>> =
+        unsafe { msg_send![pasteboard(), stringForType: &*kind] };
+    text.map_or_else(String::new, |text| string(&text))
+}
+
+pub(super) fn set_clipboard(text: &str) -> Result<(), String> {
+    let (text, kind) = (NSString::from_str(text), NSString::from_str(PLAIN_TEXT));
+    // SAFETY: The pasteboard lives for good; standard calls.
+    let written: bool = unsafe {
+        let _: isize = msg_send![pasteboard(), clearContents];
+        msg_send![pasteboard(), setString: &*text, forType: &*kind]
+    };
+    written
+        .then_some(())
+        .ok_or_else(|| "the pasteboard took no text".into())
+}
+
+/// A native menu would take the person's pointer and keyboard.
 extern "C-unwind" fn no_native_menu(
     _: &AnyObject,
     _: Sel,
@@ -167,7 +193,7 @@ extern "C-unwind" fn no_native_menu(
     _: CGPoint,
     _: *mut AnyObject,
 ) -> Bool {
-    eprintln!("cate-desktop-e2e: a native menu was opened");
+    outside::record("native menu");
     Bool::NO
 }
 
@@ -184,19 +210,6 @@ pub(super) fn install() -> io::Result<()> {
     // SAFETY: Every function below has the signature its encoding states,
     // which is the one AppKit declares. No window or app exists yet.
     unsafe {
-        macro_rules! replace {
-            ($class:expr, $selector:expr, $types:expr, $function:expr, $signature:ty) => {
-                let function: $signature = $function;
-                let function = std::mem::transmute::<$signature, Imp>(function);
-                let types: &CStr = $types;
-                ffi::class_replaceMethod(
-                    std::ptr::from_ref::<AnyClass>($class).cast_mut(),
-                    $selector,
-                    function,
-                    types.as_ptr(),
-                );
-            };
-        }
         type Window = extern "C-unwind" fn(&NSWindow, Sel);
         type WindowSender = extern "C-unwind" fn(&NSWindow, Sel, *mut AnyObject);
         type App = extern "C-unwind" fn(&NSApplication, Sel);
@@ -310,6 +323,7 @@ pub(super) fn install() -> io::Result<()> {
             no_native_menu,
             extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject, CGPoint, *mut AnyObject) -> Bool
         );
+        outside::install(application);
     }
     Ok(())
 }
