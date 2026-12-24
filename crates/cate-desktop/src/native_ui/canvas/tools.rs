@@ -255,6 +255,9 @@ impl WorkspaceCanvas {
         cx: &mut Context<Self>,
     ) {
         cx.stop_propagation();
+        if self.on_a_line() {
+            return;
+        }
         self.begin_button_pan(event, window, cx);
     }
 

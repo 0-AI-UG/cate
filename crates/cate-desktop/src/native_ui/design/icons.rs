@@ -500,7 +500,6 @@ glyphs! {
     Laptop => "laptop",
     LayoutDashboard => "layout-dashboard",
     Library => "library",
-    Link2 => "link-2",
     Lock => "lock",
     LockOpen => "lock-open",
     Palette => "palette",

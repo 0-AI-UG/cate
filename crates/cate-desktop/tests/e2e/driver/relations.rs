@@ -11,6 +11,8 @@ const WHILE: std::time::Duration = std::time::Duration::from_millis(400);
 
 /// The opacity of a dragged connection and of the outline of its target.
 const DRAGGED: &str = "cc";
+/// The opacity of the outline of a connected panel.
+const CONNECTED: &str = "66";
 
 impl App {
     /// A canvas with a Files panel and, focused, a Browser beside it.
@@ -24,8 +26,25 @@ impl App {
         app.key("enter");
         app.wait_active("AXTextField", "Web address");
         app.key("cmd-1");
-        app.standing_still("AXRadioButton", "Browser");
+        app.settled("Browser");
         app
+    }
+
+    /// Where the tab `name` is once the canvas has stood still for a while: a
+    /// new panel's camera may start late.
+    fn settled(&mut self, name: &str) -> At {
+        let (mut last, mut same) = (None, 0);
+        self.wait_for("the canvas to settle", |app| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let tab = app.find("AXRadioButton", name)?;
+            let at = (tab.x, tab.y, tab.width);
+            same = if last.replace(at) == Some(at) {
+                same + 1
+            } else {
+                0
+            };
+            (same == 6).then(|| tab.center())
+        })
     }
 
     fn move_to(&mut self, at: At) {
@@ -70,6 +89,13 @@ impl App {
         self.move_to((port.0, port.1 + 1.0));
         self.wait_port_shown("before the drag");
         let from = self.port().center();
+        self.drag(from, to);
+        from
+    }
+
+    /// Presses and drags in small steps, without the release.
+    fn drag(&mut self, from: At, to: At) {
+        self.move_to(from);
         self.mouse(MousePhase::Down, MouseButton::Left, from, 1);
         for step in 1..=5 {
             let part = f64::from(step) / 5.0;
@@ -79,7 +105,68 @@ impl App {
             );
             self.mouse(MousePhase::Drag, MouseButton::Left, at, 1);
         }
-        from
+    }
+
+    /// Two panels side by side, the focused Browser at the left, connected.
+    fn start_connected(name: &'static str) -> Self {
+        let mut app = Self::start_with_two_panels(name);
+        for (tab, way) in [("Untitled", 200.0), ("Browser", -200.0)] {
+            let tab = app.settled(tab);
+            // The free part of the tab bar moves the panel.
+            let bar = (tab.0 + 150.0, tab.1);
+            app.drag(bar, (bar.0 + way, bar.1));
+            app.mouse(MousePhase::Up, MouseButton::Left, (bar.0 + way, bar.1), 1);
+        }
+        app.settled("Browser");
+        let port = app.port().center();
+        app.move_to((port.0, port.1 + 1.0));
+        app.wait_port_shown("before the click");
+        app.press_at(MouseButton::Left, port);
+        app.click("AXMenuItem", "Untitled");
+        app.wait_relations(1);
+        app
+    }
+
+    /// Clicks empty canvas, below the left panel.
+    fn click_canvas(&mut self) {
+        let tab = self.wait_element("AXRadioButton", "Browser").center();
+        let files = self.wait_element("AXTextField", "Filter files");
+        self.press_at(MouseButton::Left, (tab.0, files.y + 120.0));
+        self.wait_gone("AXButton", "Connect panel");
+    }
+
+    /// The colour of the only line and how many panels it outlines, once
+    /// these are the last ones no more.
+    fn wait_line(&mut self, lit: bool) -> String {
+        self.wait_for(&format!("one line, lit up: {lit}"), |app| {
+            let shapes = app.shapes();
+            let outlines = shapes.iter().filter(|shape| {
+                shape.kind == ShapeKind::Shadow && shape.color.ends_with(CONNECTED)
+            });
+            let outlined = outlines.count() > 0;
+            let paths = shapes.iter().filter(|shape| shape.kind == ShapeKind::Path);
+            let mut colors = paths.map(|path| path.color.clone()).collect::<Vec<_>>();
+            colors.dedup();
+            (colors.len() == 1 && outlined == lit).then(|| colors.remove(0))
+        })
+    }
+
+    /// The box of the control in the middle of the line, while it shows.
+    fn midpoint_box(&mut self) -> Option<DrawnShape> {
+        let control = self.find("AXButton", "Remove connection")?;
+        let (x, y) = control.center();
+        self.shapes().into_iter().find(|shape| {
+            shape.kind == ShapeKind::Area
+                && shape.color.ends_with("cc")
+                && (shape.x + shape.width / 2.0 - x).abs() < 0.6
+                && (shape.y + shape.height / 2.0 - y).abs() < 0.6
+        })
+    }
+
+    fn wait_midpoint(&mut self, shown: bool) {
+        self.wait_for(&format!("the control to show: {shown}"), |app| {
+            (app.midpoint_box().is_some() == shown).then_some(())
+        });
     }
 
     /// The curves in this color, as drawn on the canvas.
@@ -142,7 +229,7 @@ fn a_focused_panel_shows_the_port_nearest_to_the_pointer() {
     app.click("AXButton", "Add Files Panel");
     app.wait_element("AXTextField", "Filter files");
     app.click("AXButton", "Reset Zoom");
-    app.standing_still("AXRadioButton", "Untitled");
+    app.settled("Untitled");
     assert!(app.find("AXButton", "Relation Grip").is_none());
     let mut sizes = Vec::new();
     for zoom in [1.0, 0.9] {
@@ -189,10 +276,12 @@ fn a_focused_panel_shows_the_port_nearest_to_the_pointer() {
         app.mouse(MousePhase::Drag, MouseButton::Left, (x, y - 31.0), 1);
         app.wait_port_hidden("while a button is held");
         app.mouse(MousePhase::Up, MouseButton::Left, at, 1);
+        // That press on empty canvas took the focus from the panel.
+        app.wait_gone("AXButton", "Connect panel");
         if zoom == 1.0 {
             app.click("AXRadioButton", "Untitled");
             app.click("AXButton", "Zoom Out");
-            app.standing_still("AXRadioButton", "Untitled");
+            app.settled("Untitled");
         }
     }
     let ((width, height), (small_width, small_height)) = (sizes[0], sizes[1]);
@@ -261,7 +350,7 @@ fn the_keyboard_opens_the_ports_list() {
 #[test]
 fn a_connection_dragged_from_the_port_joins_the_facing_sides() {
     let mut app = App::start_with_two_panels("relation-drag");
-    let files = app.standing_still("AXRadioButton", "Untitled");
+    let files = app.settled("Untitled");
     let browser = app.wait_element("AXRadioButton", "Browser").center();
     let over = (files.0 + 30.0, files.1 + 40.0);
     let from = app.drag_from_port(over);
@@ -319,7 +408,7 @@ fn a_connection_dropped_on_empty_canvas_opens_a_connected_surface() {
     app.key("c");
     app.click("AXButton", "Add Files Panel");
     app.wait_element("AXTextField", "Filter files");
-    let tab = app.standing_still("AXRadioButton", "Untitled");
+    let tab = app.settled("Untitled");
     // Below the port of the right edge, clear of the toolbar.
     let port = app.port().center();
     let end = (port.0 + 90.0, port.1 + 20.0);
@@ -356,10 +445,92 @@ fn a_connection_dropped_on_empty_canvas_opens_a_connected_surface() {
     // Three Undos: the type, the connection, the surface.
     app.click("AXRadioButton", "Browser");
     app.key("escape");
-    for _ in 0..3 {
-        app.key("cmd-z");
-    }
+    app.key("cmd-z");
+    app.wait_element("AXGroup", "Open a surface");
+    app.key("cmd-z");
+    app.wait_relations(0);
+    app.key("cmd-z");
     app.wait_gone("AXGroup", "Open a surface");
-    app.wait_gone("AXRadioButton", "Browser");
+}
+
+#[test]
+fn a_line_lights_up_with_its_panels_under_the_pointer_and_for_its_selected_source() {
+    let mut app = App::start_connected("relation-line");
+    let zoom = app.port().width / 20.0;
+    let lit = app.wait_line(true);
+    app.click_canvas();
+    let idle = app.wait_line(false);
+    assert_ne!(lit, idle);
+    // It leaves the lower edge of the left panel straight down.
+    let line = app.curves("").remove(0);
+    let on_line = (line.x + 1.0, line.y + 16.0 * zoom);
+    app.move_to(on_line);
+    assert_eq!(app.wait_line(true), lit);
+    app.move_to((on_line.0 - 20.0 * zoom, on_line.1));
+    assert_eq!(app.wait_line(false), idle);
+    // The target knows nothing of the source, so it lights nothing up. A
+    // press on the line leaves it selected.
+    app.click("AXRadioButton", "Untitled");
+    app.port();
+    assert_eq!(app.wait_line(false), idle);
+    app.move_to(on_line);
+    app.wait_line(true);
+    app.press_at(MouseButton::Left, on_line);
+    std::thread::sleep(WHILE);
+    app.port();
+    // On a panel that lies over it, the pointer is not on the line.
+    app.click_canvas();
+    app.move_to((line.x + 1.0, line.y - 4.0 * zoom));
+    std::thread::sleep(WHILE);
+    app.wait_line(false);
+}
+
+#[test]
+fn the_control_in_the_middle_of_a_line_bends_and_removes_the_connection() {
+    let mut app = App::start_connected("relation-midpoint");
+    let control = app.wait_element("AXButton", "Remove connection");
+    assert_eq!(control.help, "Click to remove, drag to bend");
+    app.wait_midpoint(false);
+    let middle = control.center();
+    let zoom = control.width / 18.0;
+    app.move_to((middle.0, middle.1 + 23.0 * zoom));
+    app.wait_midpoint(true);
+    app.move_to((middle.0, middle.1 + 26.0 * zoom));
+    app.wait_midpoint(false);
+    let before = app.relations();
+    let bent = (middle.0 + 30.0, middle.1 - 40.0);
+    app.move_to(middle);
+    app.wait_midpoint(true);
+    app.drag(middle, bent);
+    app.wait_for("the line to follow the pointer", |app| {
+        let (x, y) = app.find("AXButton", "Remove connection")?.center();
+        ((x - bent.0).abs() < 1.0 && (y - bent.1).abs() < 1.0).then_some(())
+    });
+    std::thread::sleep(WHILE);
+    assert_eq!(app.relations(), before);
+    app.mouse(MousePhase::Up, MouseButton::Left, bent, 1);
+    let waypoint = |app: &mut App, bent: bool| {
+        app.wait_for(&format!("a saved waypoint: {bent}"), |app| {
+            let saved = app.relations();
+            (saved.len() == 1 && saved[0]["waypoint"].is_object() == bent).then_some(())
+        });
+    };
+    waypoint(&mut app, true);
+    app.key("cmd-z");
+    waypoint(&mut app, false);
+    // A click removes it at once.
+    app.wait_for("the line to go back", |app| {
+        let (x, y) = app.find("AXButton", "Remove connection")?.center();
+        ((x - middle.0).abs() < 1.0 && (y - middle.1).abs() < 1.0).then_some(())
+    });
+    app.move_to(middle);
+    app.wait_midpoint(true);
+    app.press_at(MouseButton::Left, middle);
+    app.wait_relations(0);
+    app.wait_gone("AXButton", "Remove connection");
+    app.key("cmd-z");
+    app.wait_relations(1);
+    app.wait_element("AXButton", "Remove connection");
+    app.key("shift-cmd-z");
     app.wait_relations(0);
 }

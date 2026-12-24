@@ -98,6 +98,8 @@ pub(super) enum NodeEmphasis {
     Peeked,
     /// Of the checkout the canvas lens is on, in its color.
     Worktree(Hsla),
+    /// Connected to a selected panel, or an end of the line under the pointer.
+    Connected,
     /// Offered by the placement picker.
     Eligible,
     /// The panel a dragged connection would end on.
@@ -152,6 +154,7 @@ impl NodeEmphasis {
                 shadow(0.0, 0.0, 3.0, focus),
                 shadow(0.0, 0.0, 8.0, focus.opacity(0.2)),
             ]),
+            Self::Connected => shadows.push(shadow(0.0, 0.0, zoom, focus.opacity(0.4))),
             Self::DropTarget => shadows.extend([
                 shadow(0.0, 0.0, 2.0 * zoom, focus.opacity(0.8)),
                 shadow(0.0, 18.0 * zoom, -2.0 * zoom, focus.opacity(0.45)),

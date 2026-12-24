@@ -92,6 +92,7 @@ pub(super) struct DockState {
     pub relation_port: Option<super::relation_port::RelationPort>,
     /// A connection dragged from it.
     pub relation_drag: Option<super::relation_drag::RelationDrag>,
+    pub relation_lines: super::relations::RelationLines,
     /// The connection being bent by its midpoint.
     pub relation_bend: Option<super::relations::RelationBend>,
     /// A dragged new-panel button does not also click.

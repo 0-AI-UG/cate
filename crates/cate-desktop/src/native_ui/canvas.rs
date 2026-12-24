@@ -1477,6 +1477,10 @@ impl WorkspaceCanvas {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|view, event: &MouseDownEvent, window, cx| {
+                    view.dock_state.suppress_click = view.on_a_line();
+                    if view.on_a_line() {
+                        return;
+                    }
                     view.focus.focus(window, cx);
                     view.begin_background_drag(event, window, cx);
                 }),
@@ -1516,20 +1520,8 @@ impl WorkspaceCanvas {
                 .map(|(id, rect)| (id.clone(), rect))
                 .collect();
             let preview = |id: &NodeId| previews.get(id).copied();
-            let lit = relations::highlighted(&self.document, canvas, &self.selection, |stack| {
-                self.active_tabs.get(stack)
-            });
-            let (relation_paths, relation_labels) = relations::render(
-                viewport.projected_relations(canvas, &self.document, preview, |stack| {
-                    self.active_tabs.get(stack)
-                }),
-                &lit,
-                viewport,
-                (width, height),
-                self,
-                cx,
-            );
-            scene = scene.children(relation_paths);
+            let relations = self.render_relations(viewport, canvas, &previews, window, cx);
+            scene = scene.children(relations.lines).children(relations.controls);
             let mut projected: Vec<_> = viewport
                 .projected_node_rects(canvas, preview)
                 .map(|(id, node, rect)| (id, (node, rect)))
@@ -1617,8 +1609,15 @@ impl WorkspaceCanvas {
             scene = scene.children(projected.into_iter().filter_map(|(id, node, layout_rect)| {
                 let rect = scene_rect(viewport, layout_rect, width, height)?;
                 let frame = self.dock_state.node_motion.frame(id, rect, now);
-                let emphasis =
-                    node_dock::NodeEmphasis::of(self.selection.contains(id), self.selection.len());
+                let emphasis = match node_dock::NodeEmphasis::of(
+                    self.selection.contains(id),
+                    self.selection.len(),
+                ) {
+                    node_dock::NodeEmphasis::Idle if relations.connected.contains(id) => {
+                        node_dock::NodeEmphasis::Connected
+                    }
+                    emphasis => emphasis,
+                };
                 let dimmed = emphasis != node_dock::NodeEmphasis::Active;
                 let peeked = self
                     .dock_state
@@ -1734,7 +1733,6 @@ impl WorkspaceCanvas {
                     }),
             );
             scene = scene.children(self.render_relation_port(viewport, window, cx));
-            scene = scene.children(relation_labels);
             // On-screen terminals come first when screens run out.
             for node in offscreen {
                 for panel in self.shown_panels_of_kind(&node.dock, PanelKind::Terminal) {

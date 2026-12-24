@@ -12,7 +12,7 @@ fn endpoint(x: f64) -> Rect {
 }
 
 #[test]
-fn a_declared_connection_disappears_off_canvas_and_returns_with_the_drag_preview() {
+fn a_declared_connection_follows_its_dragged_node_also_out_of_view() {
     let source_node = NodeId::new("source-node").unwrap();
     let source = PanelId::new("terminal").unwrap();
     let target = PanelId::new("browser").unwrap();
@@ -52,48 +52,24 @@ fn a_declared_connection_disappears_off_canvas_and_returns_with_the_drag_preview
         ..Document::default()
     };
     let viewport = CanvasViewport::new(Point { x: 0.0, y: 0.0 }, 2.0, 2400.0, 1000.0).unwrap();
+    let point = |x, y| Point { x, y };
     for (delta, expected_start) in [
-        (Point { x: 0.0, y: 0.0 }, Some(Point { x: 904.0, y: 380.0 })),
-        (
-            Point { x: 80.0, y: 100.0 },
-            Some(Point { x: 984.0, y: 480.0 }),
-        ),
-        (
-            Point {
-                x: -1000.0,
-                y: 100.0,
-            },
-            None,
-        ),
-        (
-            Point { x: 120.0, y: 70.0 },
-            Some(Point {
-                x: 1024.0,
-                y: 450.0,
-            }),
-        ),
+        (point(0.0, 0.0), point(880.0, 380.0)),
+        (point(80.0, 100.0), point(960.0, 480.0)),
+        (point(-1000.0, 100.0), point(-120.0, 480.0)),
+        (point(120.0, 70.0), point(1000.0, 450.0)),
     ] {
         let preview = viewport.translate_node(original, delta).unwrap();
         let visible: Vec<_> = viewport
             .visible_relations_with_preview(&canvas, &document, Some((&source_node, preview)))
             .collect();
-        let Some(expected_start) = expected_start else {
-            assert!(visible.is_empty());
-            continue;
-        };
         let [shown] = visible.as_slice() else {
             panic!("one path for the visible endpoints");
         };
         assert_eq!(shown.id, &link);
         assert_eq!(shown.relation, &relation);
         assert_eq!(shown.curve.start, expected_start);
-        assert_eq!(
-            shown.curve.segments[1][2],
-            Point {
-                x: 1376.0,
-                y: 380.0
-            }
-        );
+        assert_eq!(shown.curve.segments[3][2], point(1400.0, 380.0));
     }
     assert_eq!(canvas.nodes[&source_node].rect, original);
     assert_eq!(document.relations[&link], relation);
@@ -278,7 +254,7 @@ async fn a_relation_waypoint_edit_is_undoable_without_losing_its_direction() {
                     .unwrap();
                 assert_eq!(projected.curve.midpoint, cursor);
                 assert_eq!(projected.curve.start, curve.start);
-                assert_eq!(projected.curve.segments[1][2], curve.segments[1][2]);
+                assert_eq!(projected.curve.segments[3][2], curve.segments[3][2]);
                 assert_eq!(confirmed.relations[&id], relation);
             }
             let committed = preview.relations[&id].clone();
