@@ -1,7 +1,11 @@
 //! A workspace whose connection breaks, and how it comes back.
 
-use super::{App, MouseButton, start_engine};
-use std::time::{Duration, Instant};
+use super::{App, MouseButton, start_desktop, start_engine};
+use std::{
+    fs,
+    process::Command,
+    time::{Duration, Instant},
+};
 
 #[test]
 fn a_dropped_workspace_cannot_be_used_until_it_is_back_and_says_so_in_one_line() {
@@ -77,4 +81,51 @@ fn a_detached_window_of_a_dropped_workspace_cannot_be_used_either() {
     app.wait_focused("AXTextArea File contents");
     app.text("on ");
     app.wait_shown("on end\n", true);
+}
+
+/// Its runtime ran on, so the next launch connects to it again by itself.
+#[test]
+fn a_launch_connects_again_to_a_listed_workspace_that_runs() {
+    let mut app = App::start("launch-connects", &[], None);
+    let project = app.project();
+    let other = app.fixture.root().join("other");
+    fs::create_dir(&other).unwrap();
+    let mut serve = Command::new(app.serve.get_program());
+    serve
+        .env_clear()
+        .current_dir(app.fixture.root())
+        .args(app.serve.get_args().map(|arg| {
+            if arg == project.as_os_str() {
+                other.as_os_str()
+            } else {
+                arg
+            }
+        }));
+    let mut runtime = start_engine(&mut serve);
+    app.wait_for("the running folder", |app| {
+        app.find_in("Running in background", "AXButton", "Open other")
+    });
+    app.click("AXButton", "Open other");
+    app.click("AXButton", "Trust and open");
+    let listed = |app: &mut App, section: &str| {
+        let elements = app.elements();
+        let start = elements.iter().position(|e| e.label == section)?;
+        elements[start + 1..]
+            .iter()
+            .take_while(|e| e.depth > elements[start].depth)
+            .any(|e| e.label.ends_with("/other"))
+            .then_some(())
+    };
+    app.wait_for("the opened folder", |app| listed(app, "Workspaces"));
+
+    // The app dies, so it leaves no workspace.
+    app.desktop.kill().unwrap();
+    app.desktop.wait().unwrap();
+    (app.driver, app.desktop) = start_desktop(app.fixture.root(), true);
+    app.wait_element("AXButton", "Settings");
+    app.wait_for("the workspace to be in use again", |app| {
+        listed(app, "Workspaces")
+    });
+    assert!(listed(&mut app, "Not open").is_none());
+    runtime.kill().unwrap();
 }

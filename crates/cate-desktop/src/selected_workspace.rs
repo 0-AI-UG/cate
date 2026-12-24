@@ -1,4 +1,4 @@
-use crate::local_workspace::LocalWorkspaceStart;
+use crate::local_workspace::{LocalWorkspaceStart, attach_local_workspace};
 use crate::{
     ConnectionProblem, DeviceEnginePins, DeviceSshMachines, DocumentTransportError,
     EngineFeedPoller, IdleUpdateProgress, IdleUpdateResult, LocalDocumentSession,
@@ -220,21 +220,9 @@ impl LocalWorkspaceHost {
                 idle_grace,
             )
             .await?;
-        Ok(LocalSelectedWorkspace {
-            paths: paths.clone(),
-            client: Some(client),
-            selection,
-            public_key,
-            idle_grace,
-            checked: None,
-            feed_updates: None,
-            history: None,
-            seen_feed: None,
-            update: None,
-            busy: None,
-            recover: None,
-            skipped_release: None,
-        })
+        Ok(LocalSelectedWorkspace::with_client(
+            paths, client, selection, public_key, idle_grace,
+        ))
     }
 
     /// Open using the poller's device selection and receive subsequent
@@ -265,6 +253,51 @@ impl LocalWorkspaceHost {
 }
 
 impl LocalSelectedWorkspace {
+    fn with_client(
+        paths: &WorkspacePaths,
+        client: LocalReconnectSession,
+        selection: Selection,
+        public_key: [u8; 44],
+        idle_grace: Duration,
+    ) -> Self {
+        Self {
+            paths: paths.clone(),
+            client: Some(client),
+            selection,
+            public_key,
+            idle_grace,
+            checked: None,
+            feed_updates: None,
+            history: None,
+            seen_feed: None,
+            update: None,
+            busy: None,
+            recover: None,
+            skipped_release: None,
+        }
+    }
+
+    /// Connects to the runtime already serving `paths` and starts none.
+    pub(crate) async fn attach_selected<
+        F: Future<Output = io::Result<DeviceEnginePins>> + Send + 'static,
+    >(
+        paths: &WorkspacePaths,
+        pins: impl Fn() -> F + Send + Sync + 'static,
+        public_key: [u8; 44],
+        recovery: PathBuf,
+        declaration: ClientDeclaration,
+        idle_grace: Duration,
+    ) -> Result<Self, DocumentTransportError> {
+        let client = attach_local_workspace(paths, recovery, declaration).await?;
+        Ok(Self::with_client(
+            paths,
+            client,
+            Arc::new(move || Box::pin(pins())),
+            public_key,
+            idle_grace,
+        ))
+    }
+
     pub(crate) fn runtime_id(&self) -> &str {
         self.paths.runtime_id()
     }

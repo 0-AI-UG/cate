@@ -184,6 +184,7 @@ pub(super) async fn run_device(
     if let Some(cache) = archive_pruning {
         device.start_engine_archive_pruning(cache, std::time::Duration::from_secs(86_400))?;
     }
+    device.workspaces().reconnect_running_once();
     let ssh_hosts = tokio::task::spawn_blocking(|| {
         ssh_config_home()
             .as_deref()

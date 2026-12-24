@@ -1,4 +1,6 @@
-use super::phase2_desktop_app_opening::{open_after_trust, start_fixture_runtime};
+use super::phase2_desktop_app_opening::{
+    open_after_trust, start_fixture_runtime, start_fixture_runtime_with,
+};
 use super::*;
 use crate::native_ui::files_session::FilesScreen;
 use cate_model::{DockId, Operation};
@@ -336,6 +338,102 @@ async fn an_exited_local_runtime_starts_again_by_itself_and_keeps_its_unsaved_dr
     tokio::time::timeout(Duration::from_secs(70), recovered_workspace(true))
         .await
         .expect("native workspace restart and draft recovery deadline");
+}
+
+#[tokio::test]
+async fn a_launch_keeps_the_workspaces_that_ran_on_and_starts_none() {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let data = fixture.root().join("d");
+        for folder in ["home", "p", "ended"] {
+            fs::create_dir(fixture.root().join(folder)).unwrap();
+        }
+        let running = fixture.root().join("p").canonicalize().unwrap();
+        let ended = fixture.root().join("ended").canonicalize().unwrap();
+        let mut device = lifecycle_test::fixture_device(fixture.root(), data.clone()).await;
+        let mut runtimes = Vec::new();
+        for root in [&running, &ended] {
+            // Long, so that only leaving on purpose ends them.
+            let options = ["--idle-timeout-seconds".as_ref(), "60".as_ref()];
+            runtimes.push(start_fixture_runtime_with(fixture.root(), root, &data, &options).await);
+            let workspaces = device.workspaces();
+            let mut opened = Box::pin(workspaces.open(root)).await.unwrap();
+            let listed = DesktopWorkspace::Local(root.clone());
+            let mut answered = false;
+            while !(workspaces.history().list().await.unwrap().sidebar).contains(&listed) {
+                let client = opened.client_mut().unwrap();
+                let session = client.session();
+                let asked = session.core().state() == cate_client::DocumentConnectionState::Live
+                    && session.trust().is_some_and(|trust| {
+                        trust.state() == cate_client::TrustState::AwaitingDecision
+                    });
+                if asked && !answered {
+                    client.decide_trust(true).unwrap();
+                    answered = true;
+                }
+                opened.step(workspaces.host()).await.unwrap();
+            }
+            let client = opened.client_mut().unwrap();
+            client.stop();
+            client.persist().await.unwrap();
+        }
+        let mut gone = runtimes.pop().unwrap();
+        gone.kill().unwrap();
+        gone.wait().await.unwrap();
+
+        let before = device.workspaces().history().list().await.unwrap();
+        let (_requests, incoming) = mpsc::channel(8);
+        let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
+        let (_drafts, drafts) = watch::channel(EditorDrafts::new());
+        let (updates, mut snapshots) = watch::channel(Snapshot::starting());
+        let (shutdown, closing) = watch::channel(false);
+        let mut owner = Owner {
+            incoming,
+            demanded_canvas,
+            presence_input: watch::channel(None).1,
+            drafts,
+            editor_generation: 0,
+            ssh_launcher: fixture.root().join("unused-ssh"),
+            ssh_helper: std::env::current_exe().unwrap(),
+            ssh_prompt_root: fixture.root().to_owned(),
+            ssh_scope: None,
+            ssh_releases: None,
+            exports: None,
+            updates,
+            closing,
+            quit_blockers: Default::default(),
+        };
+        device.workspaces().reconnect_running_once();
+        let actions = async {
+            {
+                let shown = snapshots
+                    .wait_for(|state| {
+                        state.kept.values().any(|kept| {
+                            kept.connection == cate_desktop::OpenConnection::Connected
+                                && kept.activity.is_some()
+                        })
+                    })
+                    .await
+                    .unwrap();
+                assert!(matches!(shown.screen, Screen::Welcome));
+                let kept: Vec<_> = shown.kept.values().map(|kept| &kept.workspace).collect();
+                assert_eq!(kept, [&DesktopWorkspace::Local(running.clone())]);
+            }
+            // Nobody opened it now, so the latest workspace stays the latest.
+            let after = device.workspaces().history().list().await.unwrap();
+            assert_eq!(after, before);
+            // Another window of this launch has nothing left to reconnect.
+            assert!(!device.workspaces().takes_running());
+            shutdown.send_replace(true);
+        };
+        let (finished, ()) = tokio::join!(Box::pin(owner.drive(device.workspaces())), actions);
+        finished.unwrap();
+        // Quitting left the last client's workspace: its runtime ends.
+        assert!(runtimes.pop().unwrap().wait().await.unwrap().success());
+        assert!(device.finish_exit().await.unwrap().is_empty());
+    })
+    .await
+    .expect("reconnecting running workspaces deadline");
 }
 
 #[tokio::test]

@@ -241,6 +241,7 @@ impl DesktopDevice {
         let workspaces = DesktopWorkspaces {
             closed: false,
             connection_hints: super::ConnectionHints::default(),
+            reconnects_running: Default::default(),
             history,
             data,
             pins,
@@ -346,10 +347,13 @@ impl DesktopDevice {
 
 mod running_here;
 pub use running_here::RunningHere;
+mod attach;
 
 pub struct DesktopWorkspaces {
     closed: bool,
     connection_hints: super::ConnectionHints,
+    /// One window of this launch still has to reconnect what runs.
+    reconnects_running: std::sync::atomic::AtomicBool,
     history: DeviceWorkspaceHistory,
     data: DataPaths,
     pins: DeviceEnginePins,
@@ -909,7 +913,8 @@ impl DesktopWorkspaces {
                         return Err(changed_workspace().into());
                     }
                     let mut workspace =
-                        Box::pin(self.open_local_paths(paths, resume.cloned())).await?;
+                        Box::pin(self.open_local_paths(paths, LocalOpen::Start(resume.cloned())))
+                            .await?;
                     workspace.track_history(publish);
                     Ok(DesktopWorkspaceConnection::Local(Box::new(workspace)))
                 }
@@ -1084,7 +1089,7 @@ impl DesktopWorkspaces {
     ) -> Result<LocalSelectedWorkspace, DocumentTransportError> {
         self.ensure_open()?;
         let paths = self.resolve_local(workspace).await?;
-        self.open_local_paths(paths, None).await
+        self.open_local_paths(paths, LocalOpen::Start(None)).await
     }
 
     /// An explicit Start for the stopped epoch shown by the desktop.
@@ -1098,7 +1103,7 @@ impl DesktopWorkspaces {
         if paths.workspace() != workspace {
             return Err(changed_workspace().into());
         }
-        Box::pin(self.open_local_paths(paths, Some(stopped.epoch.clone()))).await
+        Box::pin(self.open_local_paths(paths, LocalOpen::Start(Some(stopped.epoch.clone())))).await
     }
 
     async fn resolve_local(&self, workspace: &Path) -> io::Result<WorkspacePaths> {
@@ -1117,63 +1122,90 @@ impl DesktopWorkspaces {
     async fn open_local_paths(
         &self,
         paths: WorkspacePaths,
-        resume: Option<cate_model::EpochId>,
+        open: LocalOpen,
     ) -> Result<LocalSelectedWorkspace, DocumentTransportError> {
         let recovery = self.data.device.join("documents").join(paths.runtime_id());
         let pins = self.pins.clone();
         let bundled = self.bundled_engine.clone();
         let release_key = self.release_key;
         let startup_paths = paths.clone();
-        let mut workspace = self
-            .host
-            .open_selected_for(
-                &paths,
-                move || {
-                    let pins = pins.clone();
-                    let bundled = bundled.clone();
-                    let paths = startup_paths.clone();
-                    async move {
-                        if let Some(bundled) = bundled {
-                            let deadline =
-                                Instant::now().checked_add(bundled.timeout).ok_or_else(|| {
-                                    io::Error::new(
-                                        io::ErrorKind::InvalidInput,
-                                        "invalid bundled engine timeout",
-                                    )
-                                })?;
-                            pins.seed_bundled_archive(
-                                paths,
-                                bundled.archive,
-                                bundled.legacy_asset_root,
-                                release_key,
-                                deadline,
+        let selection = move || {
+            let pins = pins.clone();
+            let bundled = bundled.clone();
+            let paths = startup_paths.clone();
+            async move {
+                if let Some(bundled) = bundled {
+                    let deadline =
+                        Instant::now().checked_add(bundled.timeout).ok_or_else(|| {
+                            io::Error::new(
+                                io::ErrorKind::InvalidInput,
+                                "invalid bundled engine timeout",
                             )
-                            .await?;
-                        }
-                        Ok(pins)
-                    }
-                },
-                release_key,
-                LocalWorkspaceStart {
+                        })?;
+                    pins.seed_bundled_archive(
+                        paths,
+                        bundled.archive,
+                        bundled.legacy_asset_root,
+                        release_key,
+                        deadline,
+                    )
+                    .await?;
+                }
+                Ok(pins)
+            }
+        };
+        let mut workspace = match open {
+            LocalOpen::Start(resume) => {
+                let start = LocalWorkspaceStart {
                     recovery,
                     resume,
                     bonjour_helper: None,
                     browser_passwords_keychain: false,
                     shell: None,
-                },
-                self.declaration.clone(),
-                self.idle_grace,
-            )
-            .await?;
+                };
+                let mut workspace = self
+                    .host
+                    .open_selected_for(
+                        &paths,
+                        selection,
+                        release_key,
+                        start,
+                        self.declaration.clone(),
+                        self.idle_grace,
+                    )
+                    .await?;
+                let history = self.history.clone();
+                workspace.track_history(async move {
+                    history
+                        .remember_open(DesktopWorkspace::Local(paths.workspace().to_owned()))
+                        .await
+                });
+                workspace
+            }
+            // Nobody opened it, so it does not become the latest one.
+            LocalOpen::Attach => {
+                LocalSelectedWorkspace::attach_selected(
+                    &paths,
+                    selection,
+                    release_key,
+                    recovery,
+                    self.declaration.clone(),
+                    self.idle_grace,
+                )
+                .await?
+            }
+        };
         workspace.track_feed(self.feed_updates.clone());
-        let history = self.history.clone();
-        workspace.track_history(async move {
-            history
-                .remember_open(DesktopWorkspace::Local(paths.workspace().to_owned()))
-                .await
-        });
         Ok(workspace)
     }
+}
+
+enum LocalOpen {
+    /// Starts a runtime when none runs; one stopped on purpose only with its
+    /// epoch.
+    Start(Option<cate_model::EpochId>),
+    /// Only a runtime that runs already.
+    Attach,
 }
 
 pub struct PreparedWorkspace<'a> {

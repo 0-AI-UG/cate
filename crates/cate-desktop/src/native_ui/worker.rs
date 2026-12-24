@@ -1167,11 +1167,14 @@ impl Owner {
             self.updates.clone(),
             in_front,
         );
+        let reconnect =
+            kept::reconnect_running(open.connections(), workspaces, self.updates.subscribe());
         let result = tokio::select! {
             result = self.drive_screens(workspaces, browser_updates, terminal_palette, &mut open) => result,
             never = observe => match never {},
             never = kept => match never {},
             never = running => match never {},
+            never = reconnect => match never {},
         };
         result.and(open.finish(self.quit_blockers.restarting()).await)
     }

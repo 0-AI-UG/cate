@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ### Added
 
 - An open workspace of the Rust desktop keeps trying to reconnect for as long as it is open, at least every 30 seconds. After sleep or a network change it checks its connection at once. A runtime on this Mac that died starts again by itself.
+- The Rust desktop connects at launch to the listed workspaces that kept running and that this device trusts, so their agents show in the sidebar at once. It starts none.
 - A workspace of the Rust desktop that lost its connection shows one line, Reconnecting, with when it was last connected, and after a minute the full card. Its panels, also those in detached windows, take no typing and no clicks until it is back; then the keyboard returns to where it was. These cards are used with the arrow keys, Enter and the digits.
 - A right click in the Rust desktop's Editor opens Cate's own menu with Cut, Copy, Paste and Select All. Plain text fields no longer open the native macOS menu.
 - The cards under Needs attention in the Rust desktop have their own menu: Review Changes, Dismiss, Rename and Close Agent. A dismissed agent comes back once it has worked and waits again; a question stays until it is answered. The menu closes when its card goes.
