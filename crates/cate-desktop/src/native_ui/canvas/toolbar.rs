@@ -3,26 +3,27 @@
 //! collapses to one expandable button on a narrow canvas, and a corner card
 //! with the zoom controls and the minimap. Dragging the minimap toggle moves
 //! the card to another corner; dragging a new-panel button onto the canvas
-//! places the panel there. Resting on New terminal opens the agents it can
-//! start as, like the legacy spawn flyout. The worktree button opens the
-//! Worktrees menu (see `worktree_menu`).
+//! places the panel there. Resting on New terminal, Worktrees, Keep Awake or
+//! the screenshots opens their card (see `flyouts`).
 
 use super::{
     WorkspaceCanvas, ZOOM_STEP,
     camera::center_of,
-    menu_flyout::Flyout,
+    flyouts::Flyout,
+    menu_commands::CanvasCommand,
     node_dock::active_panels,
     surface_picker::{creatable_surfaces, panel_opening},
     tools::{CanvasTool, SpawnKind},
 };
 use crate::native_ui::{
     bind_button_action,
-    design::{ActiveCateTheme, CateTheme, Glyph, menu_covers, menu_shows, ui_px, ui_scale},
+    design::{ActiveCateTheme, CateTheme, Glyph, Tip, Tipped, ui_px, ui_scale},
     worker::Request,
 };
 use cate_model::{
     Dock, DockId, Document, EDITOR_DEFINITION, PanelDefinition, PanelId, PanelKind, PanelOpen,
     Point, Rect, TERMINAL_DEFINITION, WorktreeId, WorktreeStatus, canvas::Minimap,
+    interaction::CanvasAction,
 };
 use gpui_kit::{
     AnyElement, Context, Hsla, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, Role,
@@ -30,14 +31,14 @@ use gpui_kit::{
     base::{Disableable, FocusTrapElement, Selectable},
     canvas,
     component::{
-        Icon, Sizable,
+        Icon,
         button::{Button, ButtonVariants},
     },
     div,
     prelude::*,
     px,
 };
-use std::{collections::BTreeMap, rc::Rc, time::Duration};
+use std::{collections::BTreeMap, rc::Rc};
 
 pub(super) fn toolbar_spawns() -> impl Iterator<Item = SpawnKind> {
     creatable_surfaces(true, true)
@@ -67,62 +68,6 @@ fn file_tree_terminal_worktree(
         .then(|| Some(checkout.clone()))
 }
 
-/// Legacy hover intent: open after a short rest, close after a short grace
-/// so the pointer can travel from the button into the pop-over.
-const HOVER_OPEN: Duration = Duration::from_millis(140);
-const HOVER_CLOSE: Duration = Duration::from_millis(180);
-
-/// Which part of a hover pop-over the pointer is over.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum HoverPart {
-    Trigger,
-    Menu,
-}
-
-/// A pop-over that opens on rest over its trigger and stays open while the
-/// pointer is over the trigger or the pop-over itself.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct HoverIntent {
-    pub open: bool,
-    trigger: bool,
-    menu: bool,
-}
-
-impl HoverIntent {
-    /// Records a hover change and returns the delay after which [`settle`]
-    /// should run, or `None` when nothing is due.
-    ///
-    /// [`settle`]: Self::settle
-    pub(super) fn hover(&mut self, part: HoverPart, hovered: bool) -> Option<Duration> {
-        match part {
-            HoverPart::Trigger => self.trigger = hovered,
-            HoverPart::Menu => self.menu = hovered,
-        }
-        let wanted = self.trigger || self.menu;
-        match (self.open, wanted) {
-            (false, true) => Some(HOVER_OPEN),
-            (true, false) => Some(HOVER_CLOSE),
-            _ => None,
-        }
-    }
-
-    /// Applies the hover after its delay; returns whether `open` changed.
-    pub(super) fn settle(&mut self) -> bool {
-        let wanted = self.trigger || self.menu;
-        let changed = self.open != wanted;
-        self.open = wanted;
-        if !wanted {
-            self.menu = false;
-        }
-        changed
-    }
-
-    /// A pick or a drag closes the pop-over at once.
-    pub(super) fn close(&mut self) {
-        *self = Self::default();
-    }
-}
-
 /// Distance of the floating cards from the canvas's bottom edge.
 const CONTROLS_BOTTOM: f32 = 6.0;
 const CARD_WIDTH_CLOSED: f32 = 148.0;
@@ -133,8 +78,7 @@ const MAP_HEIGHT: f64 = 84.0;
 const CARD_INSET: f32 = 16.0;
 /// Space between the toolbar and the zoom card.
 const CARD_GAP: f32 = 8.0;
-/// The compact toolbar's resting button.
-const COMPACT_BUTTON: f32 = 28.0;
+const TOOL: f32 = 28.0;
 
 /// Whether the centred toolbar fits between the canvas edges and a bottom
 /// corner card, in unscaled points; an unmeasured toolbar counts as fitting.
@@ -157,16 +101,29 @@ fn glyph(path: &'static str) -> Icon {
     Icon::default().path(path)
 }
 
-/// A square toolbar button. An empty tooltip shows none.
-fn tool_button(id: &'static str, icon: &'static str, tooltip: &str, label: &str) -> Button {
+/// The size of every button of the toolbar and the zoom card.
+pub(super) fn tool_size(button: Button) -> Button {
+    button.size(ui_px(TOOL)).rounded(px(8.0))
+}
+
+/// A square toolbar button.
+fn tool_button(id: &'static str, icon: &'static str, label: &str, tip: Tip) -> Button {
     Button::new(id)
         .ghost()
-        .small()
-        .icon(glyph(icon))
-        .when(!tooltip.is_empty(), |button| {
-            button.tooltip(tooltip.to_owned())
-        })
+        .map(tool_size)
+        .icon(glyph(icon).size(ui_px(16.0)))
         .accessibility_label(label.to_owned())
+        .tip(tip)
+}
+
+/// A hover label with the key of `command`.
+fn tip_for(text: &'static str, command: CanvasCommand) -> Tip {
+    Tip::new(text).action(command.action())
+}
+
+/// Above the horizontal toolbar, to the right of the compact column.
+fn beside_bar(tip: Tip, horizontal: bool) -> Tip {
+    if horizontal { tip.top() } else { tip.right() }
 }
 
 /// A press on the map, which is laid out in unscaled points.
@@ -273,21 +230,29 @@ impl WorkspaceCanvas {
         }
     }
 
-    fn render_toolbar(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
-        let theme = &cx.cate().app;
-        let open = self.minimap_open();
-        let card_width = if open {
+    /// Whether the toolbar is a bar, not one button that opens a column.
+    pub(super) fn toolbar_horizontal(&self, window: &Window, cx: &Context<Self>) -> bool {
+        let scale = ui_scale(cx);
+        toolbar_fits(
+            self.scene_dimensions(window).0 as f32 / scale,
+            self.dock_state.flyouts.bar.get().size.width.as_f32() / scale,
+            self.dock_state.minimap_corner,
+            self.zoom_card_width(),
+        )
+    }
+
+    fn zoom_card_width(&self) -> f32 {
+        if self.minimap_open() {
             CARD_WIDTH_OPEN
         } else {
             CARD_WIDTH_CLOSED
-        };
-        let scale = ui_scale(cx);
-        let horizontal = toolbar_fits(
-            self.scene_dimensions(window).0 as f32 / scale,
-            self.dock_state.toolbar_width.get() / scale,
-            self.dock_state.minimap_corner,
-            card_width,
-        );
+        }
+    }
+
+    fn render_toolbar(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
+        let theme = &cx.cate().app;
+        let horizontal = self.toolbar_horizontal(window, cx);
+        let tip = |text, command| beside_bar(tip_for(text, command), horizontal);
         let divider = || {
             let line = div().flex_none().bg(theme.surface[5]);
             if horizontal {
@@ -302,8 +267,11 @@ impl WorkspaceCanvas {
             tool_button(
                 "canvas-select-tool",
                 "icons/mouse-pointer-2.svg",
-                "Select tool",
                 "Select Tool",
+                tip(
+                    "Select tool",
+                    CanvasCommand::Action(CanvasAction::SelectTool),
+                ),
             )
             .selected(tool == CanvasTool::Select),
             cx,
@@ -313,8 +281,8 @@ impl WorkspaceCanvas {
             tool_button(
                 "canvas-hand-tool",
                 "icons/hand.svg",
-                "Hand tool",
                 "Hand Tool",
+                tip("Hand tool", CanvasCommand::Action(CanvasAction::HandTool)),
             )
             .selected(tool == CanvasTool::Hand),
             cx,
@@ -327,8 +295,8 @@ impl WorkspaceCanvas {
                 tool_button(
                     "canvas-add-files",
                     "icons/file-text.svg",
-                    "New files panel",
                     "Add Files Panel",
+                    tip("New files panel", CanvasCommand::NewFilesPanel),
                 ),
                 cx,
             ),
@@ -339,8 +307,8 @@ impl WorkspaceCanvas {
                 tool_button(
                     "canvas-add-browser",
                     "icons/globe.svg",
-                    "New browser",
                     "Add Browser Panel",
+                    tip("New browser", CanvasCommand::NewBrowser),
                 ),
                 cx,
             ),
@@ -350,16 +318,16 @@ impl WorkspaceCanvas {
                 tool_button(
                     "canvas-add-review",
                     Glyph::GitCompare.path(),
-                    "New review",
                     "Add Review Panel",
+                    beside_bar(Tip::new("New review"), horizontal),
                 ),
                 cx,
             ),
         });
-        let worktrees = Some(self.worktree_menu(editable, horizontal, cx));
+        let worktrees = Some(self.worktree_menu(editable, horizontal, window, cx));
         // Keep Awake ends the horizontal bar and starts the compact column.
         let keep_awake = self.keep_awake_button(horizontal, window, cx);
-        let screenshots = self.screenshot_button(horizontal, cx);
+        let screenshots = self.screenshot_button(horizontal, window, cx);
         let mut items = [select.into_any_element(), hand.into_any_element()]
             .into_iter()
             .chain(worktrees)
@@ -383,7 +351,7 @@ impl WorkspaceCanvas {
             .flex_none()
             .items_center();
         if horizontal {
-            let measured = Rc::clone(&self.dock_state.toolbar_width);
+            let bar = Rc::clone(&self.dock_state.flyouts.bar);
             return div()
                 .absolute()
                 .left_0()
@@ -397,10 +365,9 @@ impl WorkspaceCanvas {
                         .p_1()
                         .child(
                             canvas(
-                                |_, _, _| (),
-                                move |area, (), window, _| {
-                                    let width = area.size.width.as_f32();
-                                    if measured.replace(width) != width {
+                                move |area, _, _| bar.replace(area).size.width != area.size.width,
+                                |_, resized, window, _| {
+                                    if resized {
                                         window.refresh();
                                     }
                                 },
@@ -417,26 +384,38 @@ impl WorkspaceCanvas {
         // in a column above it.
         let corner = self.dock_state.minimap_corner;
         let right = if corner.bottom() && corner.right() {
-            CONTROLS_BOTTOM + card_width + CARD_GAP
+            CONTROLS_BOTTOM + self.zoom_card_width() + CARD_GAP
         } else {
             CARD_INSET
         };
-        let expanded = self.dock_state.toolbar_pinned;
+        // The worktrees keep it expanded until they close.
+        let pinned = self.dock_state.toolbar_pinned;
+        let expanded = pinned || self.worktrees_open();
         let toggle = bind_button_action(
             Button::new("canvas-toolbar-toggle")
                 .ghost()
-                .small()
-                .icon(glyph(match tool {
-                    CanvasTool::Select => "icons/mouse-pointer-2.svg",
-                    CanvasTool::Hand => "icons/hand.svg",
-                }))
+                .map(tool_size)
+                .icon(
+                    glyph(match tool {
+                        CanvasTool::Select => "icons/mouse-pointer-2.svg",
+                        CanvasTool::Hand => "icons/hand.svg",
+                    })
+                    .size(ui_px(16.0)),
+                )
                 .selected(expanded)
-                .tooltip(if expanded {
-                    "Collapse toolbar"
-                } else {
-                    "Expand toolbar"
-                })
-                .accessibility_label("Toolbar".to_owned()),
+                .accessibility_label("Toolbar")
+                .expanded(expanded)
+                .tip(
+                    tip_for(
+                        if pinned {
+                            "Collapse toolbar"
+                        } else {
+                            "Expand toolbar"
+                        },
+                        CanvasCommand::Action(CanvasAction::ToggleCanvasToolbar),
+                    )
+                    .left(),
+                ),
             cx,
             |view, _, cx| {
                 view.dock_state.toolbar_pinned = !view.dock_state.toolbar_pinned;
@@ -464,7 +443,7 @@ impl WorkspaceCanvas {
                     .id("canvas-toolbar-compact")
                     .occlude()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .size(ui_px(COMPACT_BUTTON))
+                    .size(ui_px(TOOL))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -473,7 +452,7 @@ impl WorkspaceCanvas {
             .into_any_element()
     }
 
-    /// New terminal, with the agents menu that opens while the pointer rests.
+    /// New terminal, with the agents that open while the pointer rests.
     fn terminal_spawn(
         &self,
         editable: bool,
@@ -481,105 +460,67 @@ impl WorkspaceCanvas {
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
-        // The agents menu opens where the tooltip would be.
-        let shows_agents = menu_shows(Flyout::Agents.id(), window, cx);
+        let tip = tip_for("New terminal", CanvasCommand::NewTerminal);
         let button = self.spawn_button(
             SpawnKind::Terminal,
             editable,
             tool_button(
                 "canvas-add-terminal",
                 "icons/square-terminal.svg",
-                if shows_agents { "" } else { "New terminal" },
                 "Add Terminal",
+                // The agents open where the label would be.
+                beside_bar(tip, horizontal).suppressed(self.flyout_shows(
+                    Flyout::Agents,
+                    window,
+                    cx,
+                )),
             ),
             cx,
         );
-        div()
-            .id("canvas-terminal-spawn")
-            .relative()
-            .flex_none()
-            .on_hover(cx.listener(move |view, hovered: &bool, window, cx| {
-                let trigger = HoverPart::Trigger;
-                view.hover_flyout(Flyout::Agents, trigger, *hovered, horizontal, window, cx);
-            }))
+        self.flyout_trigger(Flyout::Agents, button, cx)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|view, _, window, cx| {
-                    view.close_flyout(Flyout::Agents, window, cx);
-                }),
+                cx.listener(|view, _, window, cx| view.close_flyout(window, cx)),
             )
-            .child(button)
-            .child(Self::track_flyout_button(&self.dock_state.agent_flyout))
             .into_any_element()
     }
 
-    /// The toolbar's worktree button and its list: above the button on the
-    /// horizontal toolbar, to its left on the compact column.
-    fn worktree_menu(&self, editable: bool, horizontal: bool, cx: &Context<Self>) -> AnyElement {
-        let open = self.dock_state.toolbar_worktrees && editable;
+    /// The toolbar's worktree button and its card. A press shows the card at
+    /// once; only its key closes it again.
+    fn worktree_menu(
+        &self,
+        editable: bool,
+        horizontal: bool,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let open = self.worktrees_open();
         let button = bind_button_action(
             tool_button(
                 "canvas-worktrees",
                 Glyph::Split.path(),
-                "Worktrees",
                 "New Terminal in Worktree",
+                beside_bar(Tip::new("Worktrees"), horizontal).suppressed(open),
             )
             .selected(open || self.focused_checkout().is_some())
+            .expanded(open)
             .disabled(!editable),
             cx,
-            |view, window, cx| {
-                view.toggle_worktree_menu(window, cx);
-                cx.notify();
-            },
+            |view, window, cx| view.open_flyout(Flyout::Worktrees, window, cx),
         );
-        let list = open.then(|| {
-            // The card is wider than its holder, which is as wide as the button.
+        let content = || {
             let card = self
-                .render_worktree_menu(cx)
-                .on_mouse_down_out(cx.listener(|view, event: &MouseDownEvent, window, cx| {
-                    // Neither a question the list asked nor a row's menu is
-                    // a press elsewhere.
-                    if window.has_active_prompt() || menu_covers(event.position, window, cx) {
-                        return;
-                    }
-                    view.close_worktree_menu(window, cx);
-                    cx.notify();
-                }))
+                .render_worktree_menu(horizontal, window, cx)
                 .on_key_down(cx.listener(Self::worktree_menu_key));
-            let card = match self.dock_state.worktree_menu.focus.as_ref() {
-                Some(focus) => card
-                    .focus_trap("canvas-worktree-menu-focus", focus)
-                    .into_any_element(),
-                None => card.into_any_element(),
-            };
-            let holder = div()
-                .absolute()
-                .flex()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-            if horizontal {
-                holder
-                    .left_0()
-                    .right_0()
-                    .bottom(gpui_kit::relative(1.0))
-                    .pb(ui_px(10.0))
-                    .justify_center()
-                    .child(card)
-            } else {
-                holder
-                    .top_0()
-                    .bottom_0()
-                    .right(gpui_kit::relative(1.0))
-                    .pr(ui_px(10.0))
-                    .items_center()
-                    .child(card)
+            match self.dock_state.worktree_menu.focus.as_ref() {
+                Some(focus) => div()
+                    .id("canvas-worktree-card")
+                    .child(card.focus_trap("canvas-worktree-menu-focus", focus)),
+                None => card,
             }
-        });
-        div()
-            .id("canvas-worktree-button")
-            .relative()
-            .flex_none()
-            .child(button)
-            .children(list)
+        };
+        self.flyout_trigger(Flyout::Worktrees, button, cx)
+            .children(self.flyout_card(Flyout::Worktrees, horizontal, content, cx))
             .into_any_element()
     }
 
@@ -680,21 +621,35 @@ impl WorkspaceCanvas {
         let theme = &cx.cate().app;
         let open = self.minimap_open();
         let zoom_out = bind_button_action(
-            tool_button("canvas-zoom-out", "icons/minus.svg", "Zoom out", "Zoom Out"),
+            tool_button(
+                "canvas-zoom-out",
+                "icons/minus.svg",
+                "Zoom Out",
+                tip_for("Zoom out", CanvasCommand::Action(CanvasAction::ZoomOut)).top(),
+            ),
             cx,
             |view, window, cx| view.zoom_by(-ZOOM_STEP, window, cx),
         );
         let zoom_in = bind_button_action(
-            tool_button("canvas-zoom-in", "icons/plus.svg", "Zoom in", "Zoom In"),
+            tool_button(
+                "canvas-zoom-in",
+                "icons/plus.svg",
+                "Zoom In",
+                tip_for("Zoom in", CanvasCommand::Action(CanvasAction::ZoomIn)).top(),
+            ),
             cx,
             |view, window, cx| view.zoom_by(ZOOM_STEP, window, cx),
         );
+        let map_label = if open { "Hide minimap" } else { "Show minimap" };
         let map_toggle = bind_button_action(
             tool_button(
                 "canvas-minimap-toggle",
                 "icons/map.svg",
-                if open { "Hide minimap" } else { "Show minimap" },
-                if open { "Hide minimap" } else { "Show minimap" },
+                map_label,
+                tip_for(
+                    map_label,
+                    CanvasCommand::Action(CanvasAction::ToggleMinimap),
+                ),
             )
             .selected(open),
             cx,
@@ -949,30 +904,6 @@ mod tests {
                 SpawnKind::Review,
             ]
         );
-    }
-
-    #[test]
-    fn the_agents_pop_over_opens_on_rest_and_survives_the_trip_into_it() {
-        let mut hover = HoverIntent::default();
-        assert_eq!(hover.hover(HoverPart::Trigger, true), Some(HOVER_OPEN));
-        assert!(hover.settle());
-        assert!(hover.open);
-        // Leaving the button for the pop-over keeps it open.
-        assert_eq!(hover.hover(HoverPart::Trigger, false), Some(HOVER_CLOSE));
-        assert_eq!(hover.hover(HoverPart::Menu, true), None);
-        assert!(!hover.settle());
-        assert!(hover.open);
-        assert_eq!(hover.hover(HoverPart::Menu, false), Some(HOVER_CLOSE));
-        assert!(hover.settle());
-        assert!(!hover.open);
-        // A pass over the button that leaves before the rest never opens.
-        hover.hover(HoverPart::Trigger, true);
-        hover.hover(HoverPart::Trigger, false);
-        assert!(!hover.settle());
-        hover.hover(HoverPart::Trigger, true);
-        hover.settle();
-        hover.close();
-        assert_eq!(hover, HoverIntent::default());
     }
 
     #[test]

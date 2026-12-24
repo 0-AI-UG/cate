@@ -5,7 +5,8 @@
 use super::{
     WorkspacesView,
     background::Background,
-    bind_button_action, design,
+    bind_button_action,
+    design::{self, Tipped},
     worker::Request,
     workspace_settings::{WorkspaceSettingsIntent, WorkspaceSettingsScreen},
 };
@@ -228,7 +229,7 @@ fn reinstall_button(
         } else {
             "Reinstall skill"
         })
-        .tooltip("Replace installed copies with the bundled skill")
+        .tip("Replace installed copies with the bundled skill")
         .loading(reinstall.running)
         .disabled(reinstall.running);
     bind_button_action(button, cx, move |view, _, cx| {

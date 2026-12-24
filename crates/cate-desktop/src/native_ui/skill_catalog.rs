@@ -1,4 +1,4 @@
-use super::design::{self, At, Glyph, Menu, MenuRow, Picked};
+use super::design::{self, At, Glyph, Menu, MenuRow, Picked, Tipped};
 use super::{WorkspacesView, bind_button_action, shell::SettingsPage, worker::Request};
 use cate_client::{DocumentConnectionId, ReconnectState};
 use cate_desktop::{
@@ -583,7 +583,7 @@ pub(super) fn render(
                             if installed { "Agents for" } else { "Install" },
                             entry.name
                         ))
-                        .tooltip("Install for an agent in this workspace")
+                        .tip("Install for an agent in this workspace")
                         .selected(open)
                         .loading(working)
                         .disabled(!screen.connected || working),
@@ -713,7 +713,7 @@ pub(super) fn render(
                 .xsmall()
                 .label("Add a skill source")
                 .icon(design::icon(Glyph::ExternalLink))
-                .tooltip("Suggest a missing skill for the catalog")
+                .tip("Suggest a missing skill for the catalog")
                 .on_click(|_, _, cx| cx.open_url(SKILL_SOURCES_URL)),
         );
     let catalog = div()

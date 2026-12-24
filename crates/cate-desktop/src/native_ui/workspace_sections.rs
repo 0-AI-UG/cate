@@ -5,7 +5,7 @@
 use super::{
     WorkspacesView,
     agent_threads::matches_search,
-    design::{self, ActiveCateTheme, At, Glyph, metrics::TEXT_XS, ui_px},
+    design::{self, ActiveCateTheme, At, Glyph, Tipped, metrics::TEXT_XS, ui_px},
     leaving::stop_warning,
     sidebar_menu::MenuTarget,
     worker::{Request, RunningIntent},
@@ -13,9 +13,9 @@ use super::{
 };
 use cate_desktop::{DesktopWorkspace, OpenConnection, OpenWorkspace};
 use gpui_kit::{
-    AnyElement, AnyView, App, Context, IntoElement, MouseButton, MouseDownEvent, PromptLevel, Role,
-    SharedString, Window,
-    component::{Sizable, spinner::Spinner, tooltip::Tooltip},
+    AnyElement, Context, IntoElement, MouseButton, MouseDownEvent, PromptLevel, Role, SharedString,
+    Window,
+    component::{Sizable, spinner::Spinner},
     div,
     prelude::*,
     px,
@@ -43,13 +43,6 @@ pub(super) fn placement_changes_at(connection: OpenConnection, now: Instant) -> 
 
 fn in_use(connection: OpenConnection, now: Instant) -> bool {
     connection == OpenConnection::Connected || placement_changes_at(connection, now).is_some()
-}
-
-pub(super) fn text_tooltip(
-    text: impl Into<SharedString>,
-) -> impl Fn(&mut Window, &mut App) -> AnyView {
-    let text = text.into();
-    move |window, cx| Tooltip::new(text.clone()).build(window, cx)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,10 +167,10 @@ impl WorkspacesView {
             })
             .cursor_pointer()
             .when(section == Section::Background, |header| {
-                header.tooltip(text_tooltip(
+                header.tip(
                     "These workspaces still run on this computer, but are not open here. \
                      Open one to use it, or stop it.",
-                ))
+                )
             })
             .hover(|header| header.text_color(theme.text_primary))
             .on_click(cx.listener(move |view, _, _, cx| {
@@ -238,7 +231,7 @@ impl WorkspacesView {
                 .role(Role::Image)
                 .aria_label(label)
                 .flex_none()
-                .tooltip(text_tooltip(label))
+                .tip(label)
                 .child(mark)
                 .into_any_element(),
         )
@@ -309,7 +302,7 @@ impl WorkspacesView {
                     }
                 }),
             )
-            .tooltip(text_tooltip(root.display().to_string()))
+            .tip(root.display().to_string())
             .child(
                 design::icon(Glyph::Folder)
                     .size(ui_px(15.0))

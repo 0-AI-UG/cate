@@ -246,7 +246,7 @@ fn applied_scrollback_lines_are_saved_and_can_be_changed_back() {
             settings.get("terminalScrollback")?.as_u64()
         })
     };
-    app.open_settings("Tools settings", "Terminal");
+    app.open_settings("Tools settings", "Terminal Settings");
     let default = app.wait_element(LINES.0, LINES.1).value;
     for lines in ["250", &default] {
         app.click(LINES.0, LINES.1);

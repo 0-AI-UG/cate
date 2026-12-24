@@ -5,10 +5,7 @@
 //! here is in canvas units, so the port grows and shrinks with its panel.
 
 use super::{WorkspaceCanvas, relations::list_panels};
-use crate::native_ui::{
-    design::{ActiveCateTheme, At},
-    workspace_sections::text_tooltip,
-};
+use crate::native_ui::design::{ActiveCateTheme, At, Tipped};
 use cate_desktop::{CanvasViewport, nearest_port, port};
 use cate_model::{NodeId, PanelId, Point, Rect, Side};
 use gpui_kit::{
@@ -189,7 +186,7 @@ impl WorkspaceCanvas {
                 .when(shown, |port| {
                     port.occlude()
                         .cursor(CursorStyle::Crosshair)
-                        .tooltip(text_tooltip(hint))
+                        .tip(hint)
                         .on_mouse_down(MouseButton::Left, cx.listener(Self::begin_relation_drag))
                 })
                 .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {

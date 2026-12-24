@@ -86,7 +86,7 @@ impl Render for DetachedWindow {
         };
         let id = self.window.clone();
         let body = canvas.update(cx, |canvas, cx| canvas.render_detached(&id, window, cx));
-        root.child(body).children(design::menu_layer(window, cx))
+        root.child(body).child(design::top_layer(window, cx))
     }
 }
 

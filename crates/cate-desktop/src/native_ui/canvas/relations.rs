@@ -7,10 +7,9 @@
 
 use super::WorkspaceCanvas;
 use crate::native_ui::{
-    design::{ActiveCateTheme, At, Glyph, Menu, MenuRow, Picked, show_menu},
+    design::{ActiveCateTheme, At, Glyph, Menu, MenuRow, Picked, Tipped, show_menu},
     relation_session::RelationChange,
     worker::Request,
-    workspace_sections::text_tooltip,
 };
 use cate_desktop::{CanvasRelation, CanvasViewport, ConnectionCurve};
 use cate_model::{
@@ -362,7 +361,7 @@ impl WorkspaceCanvas {
                         CursorStyle::OpenHand
                     })
                     .hover(move |control| control.text_color(primary))
-                    .when(!dragged, |control| control.tooltip(text_tooltip(HINT)))
+                    .when(!dragged, |control| control.tip(HINT))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |view, event, window, cx| {

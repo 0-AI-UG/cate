@@ -48559,9 +48559,8 @@
             "line": 72,
             "column": 3
           },
-          "path": "crates/cate-desktop/tests/phase2_shared_primitives.rs",
-          "test": "mounted_canvas_tooltip_appears_from_focus_and_dismisses_on_escape",
-          "gap": "canvas-tooltip-keyboard-focus"
+          "path": "crates/cate-desktop/tests/e2e/driver/hover.rs",
+          "test": "a_label_shows_at_once_where_tab_brings_the_keyboard_and_follows_the_window"
         },
         {
           "source": {
@@ -48595,6 +48594,46 @@
           },
           "path": "crates/cate-desktop/tests/e2e/driver/settings_pages.rs",
           "test": "settings_is_a_modal_dialog_that_closes_from_the_top"
+        },
+        {
+          "source": {
+            "line": 124,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/hover.rs",
+          "test": "the_key_in_a_label_follows_the_shortcut_settings"
+        },
+        {
+          "source": {
+            "line": 142,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/keys.rs",
+          "test": "a_key_is_written_as_on_the_keyboard_of_the_person"
+        },
+        {
+          "source": {
+            "line": 160,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/tip/tests.rs",
+          "test": "a_label_stays_inside_every_edge_of_the_window"
+        },
+        {
+          "source": {
+            "line": 187,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/tip/tests.rs",
+          "test": "a_label_takes_the_other_side_only_where_that_one_has_room"
+        },
+        {
+          "source": {
+            "line": 187,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/hover.rs",
+          "test": "a_label_shows_at_once_where_tab_brings_the_keyboard_and_follows_the_window"
         }
       ],
       "targets": [
@@ -48864,8 +48903,20 @@
       "source_sha256": "f85183eb6e26f4f84bb7cbceffe30109d21e91c1f8a4079058e125f4f9a10036",
       "status": "pending",
       "owner": "cate-desktop",
-      "scenarios": [],
-      "targets": [],
+      "suite": "native desktop",
+      "scenarios": [
+        {
+          "source": {
+            "line": 57,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/hover_cards.rs",
+          "test": "a_menu_and_a_question_from_the_worktrees_hold_them"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "95968eb956d45d11f62a737b6f014da25c3cc117",
       "source_scenarios": [
         {
@@ -48904,9 +48955,30 @@
     {
       "id": "src/shells/desktop/ui/kernel/interaction/components/layerOwnership.test.tsx",
       "source_sha256": "c69eda2e5d43dd9bc35ac81dc15b8caac39a05ecb735adedbeeab8d346f59688",
-      "status": "pending",
-      "scenarios": [],
-      "targets": [],
+      "status": "covered",
+      "owner": "cate-desktop native shared controls",
+      "suite": "native desktop",
+      "scenarios": [
+        {
+          "source": {
+            "line": 59,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/hover_cards.rs",
+          "test": "a_menu_and_a_question_from_the_worktrees_hold_them"
+        },
+        {
+          "source": {
+            "line": 65,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/hover_cards.rs",
+          "test": "a_menu_and_a_question_from_the_worktrees_hold_them"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "8783aa11ecf89f16b32ff75cd8b7a7cc2a4c3944",
       "source_scenarios": [
         {
@@ -48929,8 +49001,29 @@
       "id": "src/shells/desktop/ui/kernel/interaction/controls.test.ts",
       "source_sha256": "da40d0b7a3b5bfdf99527b1c889b7c5566b99fc81fdb4b22bab05b37438ecaf8",
       "status": "pending",
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop native shared controls",
+      "suite": "native desktop",
+      "scenarios": [
+        {
+          "source": {
+            "line": 55,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/menu.rs",
+          "test": "every_menu_is_cates_own_and_none_is_the_ui_librarys"
+        },
+        {
+          "source": {
+            "line": 68,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/menu.rs",
+          "test": "every_hover_label_is_cates_own_and_none_is_the_ui_librarys"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "8783aa11ecf89f16b32ff75cd8b7a7cc2a4c3944",
       "source_scenarios": [
         {

@@ -208,14 +208,17 @@ fn keep_awake_is_switched_by_its_key_and_timed_from_the_canvas_button() {
         app.wait_element("AXMenuItem", item);
     }
     assert!(app.find("AXMenuItem", "Turn off").is_none());
-    app.click("AXMenuItem", "Keep awake for 30m");
+    // The card slides out of the bar.
+    let item = app.standing_still("AXMenuItem", "Keep awake for 30m");
+    app.press_at(MouseButton::Left, item);
     app.wait_element("AXButton", "Keep awake: 30m remaining");
     app.wait_awake(true);
     app.wait_gone("AXMenu", MENU);
 
     rest(&mut app, away);
     rest(&mut app, button);
-    app.click("AXMenuItem", "Turn off");
+    let item = app.standing_still("AXMenuItem", "Turn off");
+    app.press_at(MouseButton::Left, item);
     app.wait_element("AXButton", "Keep awake: off");
     app.wait_awake(false);
     // A press switches it without the menu.

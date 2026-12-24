@@ -1,6 +1,6 @@
 use super::{
     bind_button_action,
-    design::{self, Glyph, MenuButton, MenuRow},
+    design::{self, Glyph, MenuButton, MenuRow, Tipped},
     pull_requests::{PullRequestsIntent, PullRequestsScreen},
     repository_diff,
 };
@@ -1473,7 +1473,7 @@ impl RepositoryPane {
                     .small()
                     .w_full()
                     .accessibility_label(label.clone())
-                    .when_some(tooltip, |button, tooltip| button.tooltip(tooltip))
+                    .when_some(tooltip, |button, tooltip| button.tip(tooltip))
                     .selected(expanded)
                     .child(
                         div()

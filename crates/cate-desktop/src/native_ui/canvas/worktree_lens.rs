@@ -89,7 +89,7 @@ impl WorkspaceCanvas {
             focused: self.focused_checkout(),
             hovered: hovered
                 .filter(|(source, _)| match source {
-                    LensSource::MenuRow => self.dock_state.toolbar_worktrees,
+                    LensSource::MenuRow => self.worktrees_open(),
                     LensSource::Tab(panel) => self.document.panels.contains_key(panel),
                 })
                 .map(|(_, key)| key.clone()),

@@ -3,33 +3,11 @@
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 mod native {
     use gpui_kit::{
-        ActivationPolicy, AppContext as _, Bounds, Context, IntoElement, KeyBinding,
-        ParentElement as _, Render, Styled as _, Window, WindowBounds, WindowOptions, actions,
-        base::Root,
-        component::{ElementExt as _, button::Button, tooltip::Tooltip},
-        div, platform, point, px, size,
+        ActivationPolicy, AppContext as _, Bounds, Context, IntoElement, ParentElement as _,
+        Render, Styled as _, Window, WindowBounds, WindowOptions, base::Root,
+        component::button::Button, div, platform, point, px, size,
     };
-    use serde_json::{Value, json};
-    use std::{cell::Cell, rc::Rc, time::Duration};
-
-    actions!(shared_primitives, [OpenFixtureTerminal]);
-
-    struct ShortcutTooltip {
-        tooltip: gpui_kit::AnyView,
-        width: Rc<Cell<f32>>,
-    }
-
-    impl Render for ShortcutTooltip {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let width = self.width.clone();
-            div().size_full().flex().items_start().child(
-                div()
-                    .flex_none()
-                    .child(self.tooltip.clone())
-                    .on_prepaint(move |bounds, _, _| width.set(bounds.size.width.as_f32())),
-            )
-        }
-    }
+    use std::time::Duration;
 
     struct LoadingControl;
 
@@ -87,56 +65,30 @@ mod native {
             eprintln!("shared primitives fixture timed out");
             std::process::exit(1);
         });
-        platform::application().with_assets(ControlsAssets).run(move |cx| {
-            cx.set_activation_policy(ActivationPolicy::Accessory);
-            gpui_kit::init(cx);
-            cx.set_reduce_motion(true);
-            cx.activate(true);
-            let executor = cx.background_executor().clone();
-            let settle = Duration::from_millis(220);
-            if mode == "bindings" {
-                let width = Rc::new(Cell::new(0.0));
-                cx.bind_keys([KeyBinding::new("cmd-t", OpenFixtureTerminal, None)]);
-                cx.open_window(window_options(), |window, cx| {
-                    let tooltip = Tooltip::new("Terminal").action(&OpenFixtureTerminal, None).build(window, cx);
-                    cx.new(|_| ShortcutTooltip { tooltip, width: width.clone() })
-                }).unwrap();
-                cx.spawn(async move |cx| {
-                    executor.timer(settle).await;
-                    let initial = width.get();
-                    cx.update(|cx| {
-                        cx.clear_key_bindings();
-                        cx.bind_keys([KeyBinding::new("alt-cmd-shift-backspace", OpenFixtureTerminal, None)]);
-                    });
-                    executor.timer(settle).await;
-                    let changed = width.get();
-                    cx.update(|cx| cx.clear_key_bindings());
-                    executor.timer(settle).await;
-                    print_and_quit(cx, json!({
-                        "initialBindingWidth": initial, "changedBindingWidth": changed, "clearedBindingWidth": width.get()
-                    }));
-                }).detach();
-                return;
-            }
-            if mode == "loading" {
-                cx.open_window(window_options(), |window, cx| {
-                    let control = cx.new(|_| LoadingControl);
-                    cx.new(|cx| Root::new(control, window, cx))
-                }).unwrap();
-                let timer = executor.timer(Duration::from_secs(5));
-                cx.spawn(async move |cx| {
-                    timer.await;
-                    cx.update(|cx| cx.quit());
-                }).detach();
-                return;
-            }
-            panic!("no such fixture mode: {mode}");
-        });
-    }
-
-    fn print_and_quit(cx: &gpui_kit::AsyncApp, evidence: Value) {
-        println!("{evidence}");
-        cx.update(|cx| cx.quit());
+        platform::application()
+            .with_assets(ControlsAssets)
+            .run(move |cx| {
+                cx.set_activation_policy(ActivationPolicy::Accessory);
+                gpui_kit::init(cx);
+                cx.set_reduce_motion(true);
+                cx.activate(true);
+                if mode == "loading" {
+                    let executor = cx.background_executor().clone();
+                    cx.open_window(window_options(), |window, cx| {
+                        let control = cx.new(|_| LoadingControl);
+                        cx.new(|cx| Root::new(control, window, cx))
+                    })
+                    .unwrap();
+                    let timer = executor.timer(Duration::from_secs(5));
+                    cx.spawn(async move |cx| {
+                        timer.await;
+                        cx.update(|cx| cx.quit());
+                    })
+                    .detach();
+                    return;
+                }
+                panic!("no such fixture mode: {mode}");
+            });
     }
 }
 

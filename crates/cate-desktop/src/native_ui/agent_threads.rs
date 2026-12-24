@@ -7,7 +7,7 @@
 
 use super::{
     agent_spawn::agent_logo,
-    design::{self, ActiveCateTheme, Glyph, metrics},
+    design::{self, ActiveCateTheme, Glyph, Tipped, metrics},
     sidebar_menu::rename_field,
     worker::{Screen, Snapshot},
 };
@@ -18,10 +18,7 @@ use cate_model::{AgentProvider, AgentStatus, Document, PanelId};
 use cate_protocol::agent_rpc::ActivityEntry;
 use gpui_kit::{
     AnyElement, App, ElementId, Entity, IntoElement, MouseButton, Pixels, Point, SharedString,
-    Window,
-    component::{input::InputState, tooltip::Tooltip},
-    div, img,
-    prelude::*,
+    Window, component::input::InputState, div, img, prelude::*,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -454,7 +451,7 @@ pub(super) fn render(
             .text_size(ui_px(13.0))
             .text_color(theme.text_secondary)
             .hover(|row| row.bg(theme.surface[2]).text_color(theme.text_primary))
-            .tooltip(|window, cx| Tooltip::new("Open agent settings").build(window, cx))
+            .tip("Open agent settings")
             .on_click(move |_, window, cx| {
                 act(ThreadAction::AgentSettings(workspace.clone()), window, cx);
             })

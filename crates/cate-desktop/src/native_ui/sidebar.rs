@@ -6,7 +6,7 @@
 use super::{
     WorkspacesView, agent_threads, app_updates, bind_button_action,
     design::{
-        self, ActiveCateTheme, At, Glyph,
+        self, ActiveCateTheme, At, Glyph, Tipped,
         metrics::{HEADER_HEIGHT, RADIUS, ROW_HEIGHT, TEXT_MD, WINDOW_CONTROLS_INSET},
     },
     repository::RepositoryTab,
@@ -15,7 +15,7 @@ use super::{
     sidebar_menu::MenuTarget,
     worker::{RepositoryIntent, Request, SavedWorkspaceAction, Screen, WorkspaceHistory},
     workspace_label,
-    workspace_sections::{Section, sections, text_tooltip},
+    workspace_sections::{Section, sections},
     workspace_share::ShareIntent,
     workspace_usage::UsageIntent,
 };
@@ -377,7 +377,7 @@ fn place_pill(
         .py(ui_px(2.0))
         .text_size(ui_px(10.0))
         .text_color(theme.text_secondary)
-        .tooltip(text_tooltip(title))
+        .tip(title)
         .child(design::icon(glyph).size(ui_px(10.0)).flex_none())
         .child(div().min_w_0().truncate().child(name));
     Some(pill.into_any_element())

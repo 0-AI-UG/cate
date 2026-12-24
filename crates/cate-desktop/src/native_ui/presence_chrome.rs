@@ -1,11 +1,11 @@
-use super::design::{ActiveCateTheme, ui_px};
+use super::design::{ActiveCateTheme, Tipped, ui_px};
 use super::worker::{PresenceInput, PresenceScreen};
 use cate_client::PresenceView;
 use cate_model::PanelId;
 use cate_protocol::presence_rpc::{Attention, MAX_VIEWED_PANELS};
 use gpui_kit::{
-    AnyElement, App, ClickEvent, FontWeight, IntoElement, Role, SharedString, Window,
-    component::tooltip::Tooltip, div, prelude::*,
+    AnyElement, App, ClickEvent, FontWeight, IntoElement, Role, SharedString, Window, div,
+    prelude::*,
 };
 use std::collections::BTreeSet;
 use tokio::sync::watch;
@@ -162,7 +162,7 @@ pub(super) fn share_slot(
             .id("workspace-share-slot")
             .role(Role::Button)
             .aria_label(SharedString::from(label.clone()))
-            .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+            .tip(label)
             .flex_none()
             .flex()
             .items_center()

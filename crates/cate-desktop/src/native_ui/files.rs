@@ -1,5 +1,5 @@
 use super::{
-    design::{self, At, Glyph, Menu, MenuRow, Picked, metrics::ROW_HEIGHT},
+    design::{self, At, Glyph, Menu, MenuRow, Picked, Tipped, metrics::ROW_HEIGHT},
     file_drop::MAX_DROP_FILES,
     files_session::FilesDragTransfer,
     repository::file_path_label,
@@ -3327,7 +3327,7 @@ impl Render for FilesPane {
                             Button::new(option.id())
                                 .label(option.label())
                                 .accessibility_label(option.name())
-                                .tooltip(option.name())
+                                .tip(option.name())
                                 .selected(self.options.get(option))
                                 .disabled(!self.snapshot.content_search_allowed)
                                 .on_click(cx.listener(move |view, _, _, cx| {

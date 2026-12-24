@@ -17,6 +17,8 @@ mod file_search;
 mod file_switch;
 mod files;
 mod files_open;
+mod hover;
+mod hover_cards;
 mod inputs;
 mod markdown;
 mod menus;
@@ -462,6 +464,7 @@ fn start_desktop(root: &Path, trusted: bool) -> (DriverClient, Child) {
         .env("PATH", format!("{}/tools:/usr/bin:/bin", root.display()))
         // With a data root of its own the app never uses the Keychain.
         .env("CATE_DESKTOP_DATA_ROOT", root)
+        .env("CATE_DESKTOP_SCREENSHOT_DIRECTORY", root.join("captures"))
         .env("CATE_DESKTOP_DEV_CONTROL", "1")
         .env("CATE_DESKTOP_ENGINE_ROOT", root.join("engines"))
         .env("CATE_DESKTOP_RELEASE_KEY", root.join("engine-release.spki"))
@@ -632,6 +635,7 @@ fn open_worktrees_menu(app: &mut App) {
     });
     app.key("alt-cmd-w");
     app.wait_element("AXButton", "Create new worktree\u{2026}");
+    app.standing_still("AXMenu", "Worktrees");
 }
 
 #[test]

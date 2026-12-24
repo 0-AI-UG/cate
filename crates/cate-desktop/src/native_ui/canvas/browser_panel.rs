@@ -3,8 +3,8 @@ use crate::native_ui::{
     app_menu::OpenDetachedBrowserSettings,
     bind_button_action, browser_tabs,
     design::{
-        ActiveCateTheme, Glyph, MenuButton, MenuRow, RowIcon, button, dialog_has_keyboard, icon,
-        menu_open, metrics,
+        ActiveCateTheme, Glyph, MenuButton, MenuRow, RowIcon, Tipped, button, dialog_has_keyboard,
+        icon, menu_open, metrics,
     },
     editor::MarkdownWebLink,
     layout_session::PageZoom,
@@ -1804,7 +1804,7 @@ impl WorkspaceCanvas {
             .ghost()
             .small()
             .icon(Icon::default().path("icons/ellipsis-vertical.svg"))
-            .tooltip("Browser menu")
+            .tip("Browser menu")
             .accessibility_label("Browser menu");
         // Edits the tabs while they are still as the menu showed them.
         let edit = {

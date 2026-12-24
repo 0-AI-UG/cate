@@ -2,9 +2,9 @@
 //! bar and the shown tab's content, split dividers, and the grab strip of a
 //! split node. Ported from the legacy CanvasNode, DockTabStack and DockTabBar.
 
-use super::{WorkspaceCanvas, agent_status::agent_title};
+use super::{WorkspaceCanvas, agent_status::agent_title, tab_menu::PanelAction};
 use crate::native_ui::{
-    design::{Glyph, ui_px},
+    design::{Glyph, Tip, Tipped, ui_px},
     worker::Request,
 };
 use cate_model::{
@@ -634,6 +634,7 @@ impl WorkspaceCanvas {
                 control_button(
                     format!("canvas-node-into-dock-{}", node.as_str()),
                     "Move into Dock",
+                    Tip::new("Move into Dock").action(PanelAction::MoveIntoDock.command()),
                     "⇡",
                     muted,
                 )
@@ -654,6 +655,7 @@ impl WorkspaceCanvas {
                 .role(Role::Button)
                 .aria_label(if locked { "Unlock" } else { "Lock" })
                 .aria_selected(locked)
+                .tip(if locked { "Unlock" } else { "Lock" })
                 .flex_none()
                 .flex()
                 .items_center()
@@ -836,6 +838,11 @@ impl WorkspaceCanvas {
                         .id(format!("dock-tab-close-{}", panel.as_str()))
                         .role(Role::Button)
                         .aria_label("Close panel")
+                        .tip(if active {
+                            Tip::new("Close panel").action(PanelAction::Close.command())
+                        } else {
+                            "Close panel".into()
+                        })
                         .flex_none()
                         .px_1()
                         .rounded_md()
@@ -1107,6 +1114,7 @@ fn split_ratios<'a>(dock: &'a Dock, split: &DockId) -> Option<&'a Vec<f64>> {
 fn control_button(
     id: String,
     label: &'static str,
+    tip: Tip,
     glyph: &'static str,
     color: gpui_kit::Hsla,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
@@ -1125,6 +1133,7 @@ fn control_button(
         .cursor_pointer()
         .hover(|button| button.opacity(0.7))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .tip(tip)
         .child(glyph)
 }
 

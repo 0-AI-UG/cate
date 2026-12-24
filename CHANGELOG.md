@@ -360,6 +360,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - Settings, Canvas of a workspace has the "Panel relations" switch in the Rust desktop. Off, ports, connection lines and "Connect to" are gone; the connections are kept.
 
+- Resting on a control in the Rust desktop shows Cate's own label, the same everywhere: with the key as it is set in Settings, on the side with room, gone on a press, on Escape and while the control's own card or menu is open. Arriving with Tab shows it too.
+
+- The canvas toolbar in the Rust desktop opens its cards while the pointer rests, as Electron does: agents, worktrees, keep awake and screenshots slide out of the bar one at a time, or stand beside the compact bar. A menu or question opened from a card keeps it open.
+
 - The Rust desktop's canvas moves in one motion: revealing a panel, zooming, fitting, the minimap and the placement picker pan and zoom together, a new target bends the running motion, quick zoom and pan steps add up, and a gesture stops it. A new panel is centred at the zoom you have, and a canvas behind another tab opens where it was sent.
 
 - Lists of values in the Rust desktop's settings and the Browser menu are Cate's own menu: the current value is marked and active when the list opens, and arrow keys, Home, End, Enter and 1 to 9 work as in every other menu. The Browser's Viewport choices are a submenu.

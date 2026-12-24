@@ -5,7 +5,7 @@
 use super::super::WorkspaceCanvas;
 use crate::native_ui::{
     bind_button_action,
-    design::{self, ActiveCateTheme, Glyph, ui_px},
+    design::{self, ActiveCateTheme, Glyph, Tipped, ui_px},
     repository::file_path_label,
     worktree_lifecycle::{BasesScreen, WorktreeBusy, WorktreeIntent},
 };
@@ -355,7 +355,7 @@ impl WorkspaceCanvas {
                     .xsmall()
                     .icon(design::icon(Glyph::Check))
                     .loading(creating)
-                    .tooltip(start)
+                    .tip(start)
                     .accessibility_label(start)
                     .disabled(creating || !ready),
                 cx,
@@ -369,7 +369,7 @@ impl WorkspaceCanvas {
                     .ghost()
                     .xsmall()
                     .icon(design::icon(Glyph::Close))
-                    .tooltip("Cancel")
+                    .tip("Cancel")
                     .accessibility_label("Cancel"),
                 cx,
                 |view, window, cx| {
@@ -462,7 +462,7 @@ impl WorkspaceCanvas {
                     .xsmall()
                     .icon(design::icon(Glyph::RefreshCw))
                     .loading(bases.loading)
-                    .tooltip("Refresh branches and pull requests")
+                    .tip("Refresh branches and pull requests")
                     .accessibility_label("Refresh branches and pull requests"),
                 cx,
                 |view, _, cx| {

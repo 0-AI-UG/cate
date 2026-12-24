@@ -4,7 +4,7 @@
 //! draw the same copy, no larger than a 4K screen.
 
 use super::{WorkspacesView, bind_button_action, design, worker::Request};
-use crate::native_ui::design::{ActiveCateTheme, ui_px};
+use crate::native_ui::design::{ActiveCateTheme, Tipped, ui_px};
 use cate_desktop::CanvasWallpaper;
 use gpui_kit::{
     AnyElement, App, Context, Global, Image, ImageFormat, ObjectFit, PathPromptOptions,
@@ -225,7 +225,7 @@ impl WorkspacesView {
                 .overflow_hidden()
                 .selected(selected)
                 .toggled(selected)
-                .tooltip(name)
+                .tip(name)
                 .accessibility_label(format!("Canvas wallpaper: {name}"))
                 .text_color(cx.cate().app.text_muted)
                 .when(selected, |button| {

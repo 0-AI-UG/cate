@@ -1848,11 +1848,13 @@ impl Render for WorkspacesView {
                 .children(palette)
                 .children(update_dialog)
                 .children(tour)
-                .children(design::menu_layer(window, cx))
+                .child(design::top_layer(window, cx))
                 .into_any_element();
         }
         if let Some(surface) = self.opening_surface(cx) {
-            return self.opening_frame(surface, machine_folder.into_iter().chain(ssh_prompt), cx);
+            let top = design::top_layer(window, cx);
+            let over = machine_folder.into_iter().chain(ssh_prompt).chain([top]);
+            return self.opening_frame(surface, over, cx);
         }
         let body = match &self.snapshot.screen {
             Screen::Welcome => self.welcome_picker(cx),
@@ -1875,11 +1877,9 @@ impl Render for WorkspacesView {
             }
             _ => None,
         };
-        self.screen_frame(
-            body,
-            settings.into_iter().chain(machine_folder).chain(ssh_prompt),
-            cx,
-        )
+        let top = design::top_layer(window, cx);
+        let over = settings.into_iter().chain(machine_folder).chain(ssh_prompt);
+        self.screen_frame(body, over.chain([top]), cx)
     }
 }
 

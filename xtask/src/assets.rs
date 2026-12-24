@@ -185,10 +185,6 @@ fn collect_test_declarations(
                                 "returning_to_a_canvas_restores_its_remembered_zoom_and_terminal_position"
                                     | "command_t_creates_a_terminal_only_on_the_active_secondary_canvas"
                             )
-                            | (
-                                "crates/cate-desktop/tests/phase2_shared_primitives.rs",
-                                "mounted_tooltip_reflows_when_its_action_shortcut_changes_or_clears"
-                            )
                     );
                 // These exact file-root tests are selected by test-installed-agents.
                 let installed_gate = at_file_root
@@ -682,10 +678,6 @@ mod tests {
             (
                 "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
                 "signed_development_startup_leaves_the_legacy_usage_queue_untouched",
-            ),
-            (
-                "crates/cate-desktop/tests/phase2_shared_primitives.rs",
-                "mounted_tooltip_reflows_when_its_action_shortcut_changes_or_clears",
             ),
             (
                 "crates/cate-browser/tests/phase2_browser_ax_controls.rs",

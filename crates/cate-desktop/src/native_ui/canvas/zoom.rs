@@ -1,6 +1,9 @@
-use super::{MAX_ZOOM, MIN_ZOOM, WorkspaceCanvas, camera::center_of, canvas_bounds};
-use crate::native_ui::design::{ActiveCateTheme, ui_px};
-use cate_model::{Canvas, Rect};
+use super::{
+    MAX_ZOOM, MIN_ZOOM, WorkspaceCanvas, camera::center_of, canvas_bounds,
+    menu_commands::CanvasCommand,
+};
+use crate::native_ui::design::{ActiveCateTheme, Tip, Tipped, ui_px};
+use cate_model::{Canvas, Rect, interaction::CanvasAction};
 use gpui_kit::{AnyElement, Context, IntoElement, MouseButton, Role, Window, div, prelude::*};
 
 /// Canvas points Zoom to Fit and Zoom to Selection leave around the panels.
@@ -91,9 +94,11 @@ impl WorkspaceCanvas {
             .text_color(theme.text_muted)
             .cursor_pointer()
             .hover(move |button| button.bg(hover))
-            .tooltip(|window, cx| {
-                gpui_kit::component::tooltip::Tooltip::new("Reset zoom").build(window, cx)
-            })
+            .tip(
+                Tip::new("Reset zoom")
+                    .action(CanvasCommand::Action(CanvasAction::ZoomReset).action())
+                    .top(),
+            )
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|view, _, window, cx| view.set_zoom(1.0, window, cx)))
             .child(percent)

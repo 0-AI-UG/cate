@@ -2,7 +2,7 @@ use super::{
     bind_button_action,
     browser_favicons::{BrowserFavicons, thumbnail},
     browser_traversal::Direction,
-    design::{ActiveCateTheme, Glyph, icon, icon_button, metrics},
+    design::{ActiveCateTheme, Glyph, Tip, Tipped, icon, icon_button, metrics},
     layout_session::PageZoom,
 };
 use crate::native_ui::design::ui_px;
@@ -279,7 +279,7 @@ pub(super) fn render<T: 'static>(
             .ghost()
             .h(ui_px(TAB_HEIGHT))
             .accessibility_label(accessible)
-            .tooltip(label.clone())
+            .tip(label.clone())
             .selected(is_active);
         selection = match favicons.and_then(|(icons, attachment)| icons.tab(attachment, panel, tab))
         {
@@ -488,10 +488,13 @@ pub(super) fn render<T: 'static>(
                 tab.url.as_str()
             };
             let edit_panel = panel.clone();
-            let reload_button = icon_button("browser-reload", Glyph::RotateCw, "Reload")
-                .tooltip("Reload (⌘R)")
-                .flex_none()
-                .disabled(reload_generation.is_none());
+            let reload_button = icon_button(
+                "browser-reload",
+                Glyph::RotateCw,
+                Tip::new("Reload").action(Box::new(ReloadPage)),
+            )
+            .flex_none()
+            .disabled(reload_generation.is_none());
             let reload_button = if let Some(generation) = reload_generation {
                 bind(reload_button, BrowserTabsAction::Reload(generation))
             } else {
@@ -511,17 +514,23 @@ pub(super) fn render<T: 'static>(
                     .border_b_1()
                     .border_color(border)
                     .child(bind(
-                        icon_button("browser-back", Glyph::ArrowLeft, "Back")
-                            .tooltip("Back (⌘[)")
-                            .flex_none()
-                            .disabled(!writable || !traversal.back),
+                        icon_button(
+                            "browser-back",
+                            Glyph::ArrowLeft,
+                            Tip::new("Back").action(Box::new(GoBack)),
+                        )
+                        .flex_none()
+                        .disabled(!writable || !traversal.back),
                         BrowserTabsAction::Traverse(Direction::Back),
                     ))
                     .child(bind(
-                        icon_button("browser-forward", Glyph::ArrowRight, "Forward")
-                            .tooltip("Forward (⌘])")
-                            .flex_none()
-                            .disabled(!writable || !traversal.forward),
+                        icon_button(
+                            "browser-forward",
+                            Glyph::ArrowRight,
+                            Tip::new("Forward").action(Box::new(GoForward)),
+                        )
+                        .flex_none()
+                        .disabled(!writable || !traversal.forward),
                         BrowserTabsAction::Traverse(Direction::Forward),
                     ))
                     .child(reload_button)

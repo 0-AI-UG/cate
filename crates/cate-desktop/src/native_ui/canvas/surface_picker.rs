@@ -7,9 +7,11 @@
 //! Ported from the legacy SurfaceView, SurfaceChoiceList, NewTabButton and
 //! EmptyDockChooser.
 
-use super::{WorkspaceCanvas, window_dock::find_stack};
+use super::{WorkspaceCanvas, tab_menu::PanelAction, window_dock::find_stack};
 use crate::native_ui::{
-    design::{self, ActiveCateTheme, At, Glyph, Menu, MenuRow, Picked, show_menu, ui_px},
+    design::{
+        self, ActiveCateTheme, At, Glyph, Menu, MenuRow, Picked, Tip, Tipped, show_menu, ui_px,
+    },
     worker::Request,
 };
 use cate_model::{
@@ -525,6 +527,7 @@ impl WorkspaceCanvas {
                 .id(format!("dock-new-tab-{}", stack.as_str()))
                 .role(Role::Button)
                 .aria_label("New Tab")
+                .tip("New Tab")
                 .flex_none()
                 .size(ui_px(side))
                 .flex()
@@ -569,6 +572,11 @@ impl WorkspaceCanvas {
                 .id(format!("dock-split-right-{}", stack.as_str()))
                 .role(Role::Button)
                 .aria_label("Split Right")
+                .tip(if allowed {
+                    Tip::new("Split right").action(PanelAction::SplitRight.command())
+                } else {
+                    "Not enough space to split".into()
+                })
                 .flex_none()
                 .size(ui_px(side))
                 .flex()

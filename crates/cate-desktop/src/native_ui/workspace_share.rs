@@ -10,7 +10,7 @@
 use super::{
     WorkspacesView, bind_button_action,
     design::{
-        self, ActiveCateTheme, Glyph,
+        self, ActiveCateTheme, Glyph, Tipped,
         metrics::{TEXT_MD, TEXT_XS},
         ui_px,
     },
@@ -33,7 +33,6 @@ use gpui_kit::{
     component::{
         ActiveTheme, Selectable, Sizable,
         button::{Button, ButtonVariants},
-        tooltip::Tooltip,
     },
     div, fill, point,
     prelude::*,
@@ -1149,7 +1148,7 @@ fn devices(
                 .id(("share-device", index))
                 .group(format!("share-device-{index}"))
                 .role(Role::ListItem)
-                .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+                .tip(tooltip)
                 .min_h(ui_px(28.0))
                 .flex()
                 .items_center()

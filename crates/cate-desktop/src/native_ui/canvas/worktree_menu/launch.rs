@@ -5,7 +5,10 @@ use super::{
     super::{WorkspaceCanvas, toolbar::toolbar_spawns, tools::SpawnKind},
     MenuRow,
 };
-use crate::native_ui::{bind_button_action, design::Glyph};
+use crate::native_ui::{
+    bind_button_action,
+    design::{Glyph, Tipped},
+};
 use cate_model::{Document, WorktreeId};
 use gpui_kit::{
     AnyElement, Context, MouseButton, MouseDownEvent, Role,
@@ -91,7 +94,7 @@ impl WorkspaceCanvas {
                 .ghost()
                 .xsmall()
                 .icon(Icon::default().path(launch_icon(kind)))
-                .tooltip(label)
+                .tip(label)
                 .accessibility_label(launch_label(row, kind))
                 .role(Role::MenuItem)
                 .disabled(!enabled),
@@ -101,7 +104,7 @@ impl WorkspaceCanvas {
                 if std::mem::take(&mut view.dock_state.suppress_spawn_click) {
                     return;
                 }
-                view.close_worktree_menu(window, cx);
+                view.close_flyout(window, cx);
                 view.in_checkout(Some(pressed.clone()), |view| view.spawn(kind, window, cx));
                 cx.notify();
             },
