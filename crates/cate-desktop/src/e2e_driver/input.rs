@@ -1,7 +1,7 @@
 //! Builds events and hands them to `NSApplication sendEvent:`, where AppKit
 //! itself delivers real ones. Nothing is posted to the global event stream.
 
-use super::{application, content_size, main_display_height, string};
+use super::{application, content_size, emulation, main_display_height, string};
 use cate_desktop::e2e_channel::driver::{MouseButton, MousePhase};
 use objc2::{
     class,
@@ -140,10 +140,7 @@ pub(super) fn mouse(
         // AppKit delivers moves through the view's tracking area, which
         // follows the real pointer.
         let view = window.firstResponder().ok_or("no view receives the move")?;
-        // SAFETY: Every responder implements `mouseMoved:`.
-        unsafe {
-            let () = msg_send![&*view, mouseMoved: &*event];
-        }
+        emulation::deliver_move(&view, &event);
     } else {
         application().sendEvent(&event);
     }
