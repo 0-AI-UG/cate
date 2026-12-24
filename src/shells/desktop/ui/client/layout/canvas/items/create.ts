@@ -31,7 +31,7 @@ function showNewItem(store: CanvasViewStore): void {
 }
 
 /** Places an item through the canvas's placement (straight to its best spot
- *  with the picker off), then selects it and edits its text. */
+ *  with only one recommended), then selects it and edits its text. */
 function placeItem(store: CanvasViewStore, kind: CanvasItemKind, create: (point: Point) => string | null, point?: Point): void {
   const place = (at: Point): string | null => {
     const id = create(at)
@@ -50,7 +50,7 @@ function placeItem(store: CanvasViewStore, kind: CanvasItemKind, create: (point:
     subject: { kind },
     availability: 'new',
     existing: [],
-    pick: canvasSetting('placementPicker'),
+    spots: canvasSetting('placementSpots'),
     place: (at) => {
       const id = place(at)
       if (id) showNewItem(store)

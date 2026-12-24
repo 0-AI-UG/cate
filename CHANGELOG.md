@@ -31,6 +31,7 @@ This beta adds areas, notes and skills to the canvas, turns drawn lines into the
 - **Window layouts** belong to each device. Splitting or arranging a window no longer changes it for everyone else in the workspace. (#889)
 - **Worktree menu**: one line and one status per worktree, only the actions that apply, and one field that finds pull requests and branches or names a new branch. (#889)
 - **Worktree colors** are easier to tell apart. Existing worktrees keep theirs. (#900)
+- **Recommended spots** in Settings > Canvas is now a number from 0 to 6: 1 places something new at the best spot, 0 lets you click where it goes, and you can pan and zoom while you do. It replaces the on/off setting and starts at 6. (#902)
 - **Canvas movement** glides in one motion for reveals, zoom buttons, fit and keyboard navigation. (#891)
 - **Browser viewport size** is set in the Viewport submenu and applies as you leave a field. (#889)
 - **Buttons and fields** look and behave the same across panels, settings and menus, and the PDF viewer can reset its zoom. (#889)

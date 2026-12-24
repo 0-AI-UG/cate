@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Button } from './Button'
 import { CARD_SURFACE, DIALOG_TOP, ListDialog, Modal } from './Modal'
 import { POPOVER_SURFACE, useDismissableLayer } from './Popover'
+import { SettingRow, Slider } from './Settings'
 import { Tooltip } from './Tooltip'
 import { storedShortcut } from '@kernel/interaction/contract'
 import { createMemoryShortcutRegistry, installShortcutRegistry } from '@kernel/interaction'
@@ -32,6 +33,20 @@ function render(node: ReactNode): void {
 }
 
 describe('shared UI primitives', () => {
+  it('a slider is named by its row and says its value in words', () => {
+    const onChange = vi.fn()
+    render(<SettingRow label="Spots"><Slider value={1} onChange={onChange} min={0} max={6} step={1} format={(v) => v === 1 ? 'Best spot' : String(v)} /></SettingRow>)
+    const slider = host.querySelector<HTMLInputElement>('input[type="range"]')!
+    expect(document.getElementById(slider.getAttribute('aria-labelledby')!)?.textContent).toBe('Spots')
+    expect(slider.getAttribute('aria-valuetext')).toBe('Best spot')
+    expect(host.textContent).toContain('Best spot')
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(slider, '4')
+      slider.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(onChange).toHaveBeenCalledWith(4)
+  })
+
   it('keeps popup surfaces aligned with the Cate menu treatment', () => {
     expect(POPOVER_SURFACE).toContain('rounded-lg')
     expect(POPOVER_SURFACE).toContain('border-white/[0.08]')

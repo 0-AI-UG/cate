@@ -132,6 +132,7 @@ export default function Canvas({ workspaceId, canvasId, canvasPanelId, children,
   const canvasRef = useRef<HTMLDivElement>(null)
   const worldRef = useRef<HTMLDivElement>(null)
   const topOverlayRef = useRef<HTMLDivElement>(null)
+  const placementRef = useRef<HTMLDivElement>(null)
   const topOverlayWorldRef = useRef<HTMLDivElement | null>(null)
   const [topOverlayWorld, setTopOverlayWorld] = useState<HTMLDivElement | null>(null)
   const setTopOverlayWorldRef = useCallback((element: HTMLDivElement | null) => {
@@ -244,11 +245,10 @@ export default function Canvas({ workspaceId, canvasId, canvasPanelId, children,
   const handleWheelRef = useRef(handleWheel)
   handleWheelRef.current = handleWheel
   useEffect(() => {
-    const el = canvasRef.current
-    if (!el) return
     const onWheel = (e: WheelEvent) => handleWheelRef.current(e as unknown as React.WheelEvent<HTMLDivElement>)
-    el.addEventListener('wheel', onWheel, { capture: true, passive: false })
-    return () => el.removeEventListener('wheel', onWheel, { capture: true })
+    const surfaces = [canvasRef.current, placementRef.current]
+    for (const el of surfaces) el?.addEventListener('wheel', onWheel, { capture: true, passive: false })
+    return () => { for (const el of surfaces) el?.removeEventListener('wheel', onWheel, { capture: true }) }
   }, [])
 
   // The canvas-space pointer anchors placement recommendations. rAF throttled
@@ -414,7 +414,17 @@ export default function Canvas({ workspaceId, canvasId, canvasPanelId, children,
         >
           <div ref={setTopOverlayWorldRef} data-canvas-top-overlay-world style={OVERLAY_WORLD_STYLE}>
             <Marquee />
-            <PlacementLayer canvasRef={canvasRef} />
+            {/* Over the canvas while something is placed: it still pans and zooms. */}
+            <div
+              ref={placementRef}
+              className="contents"
+              onMouseDown={(e) => { if (e.button !== 0) handleMouseDown(e) }}
+              onMouseMove={handleMouseMove}
+              onMouseUp={handleMouseUp}
+              onContextMenu={handleContextMenu}
+            >
+              <PlacementLayer canvasRef={canvasRef} />
+            </div>
           </div>
           {overlayChildren}
         </div>,

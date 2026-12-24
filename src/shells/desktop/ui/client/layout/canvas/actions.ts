@@ -76,8 +76,8 @@ export interface CanvasPlaceOptions {
 }
 
 /** Picks a spot for a new panel of `type` the way `createPanelOnCanvas` does
- *  (as `planPlacement` plans it: the picker when that setting is on and the
- *  canvas has nodes, else straight to the planned spot)
+ *  (as `planPlacement` plans it: the picker unless one spot is asked for or
+ *  the canvas is empty, else straight to the planned spot)
  *  and hands it to `make`, which creates the panel there and answers whether
  *  it did. `make` may run later, once the person picked. */
 export function placeOnCanvas(
@@ -107,7 +107,7 @@ export function placeOnCanvas(
     availability: 'new',
     existing: [],
     size,
-    pick: canvasSetting('placementPicker'),
+    spots: canvasSetting('placementSpots'),
     // The planned spots are already free and grid aligned.
     place: (point, nodeSize) => place(point, nodeSize, true),
     onCancelled: () => {},

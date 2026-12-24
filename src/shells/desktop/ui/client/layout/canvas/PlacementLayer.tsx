@@ -1,7 +1,7 @@
 // One canvas overlay for every placement of a panel, a note or an area:
 // recommended new positions, free placement, eligible existing panels, or any combination.
 
-import React, { useEffect, useMemo, useRef } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { grownRegions } from '@workspace/canvas/contract'
 import { useDocument } from '../../document'
@@ -103,9 +103,36 @@ const PlacementLayer: React.FC<{ canvasRef?: React.RefObject<HTMLDivElement | nu
 
   const moveRaf = useRef(0)
   const lastClient = useRef<{ x: number; y: number; el: HTMLElement } | null>(null)
-  useEffect(() => () => {
-    if (moveRaf.current) cancelAnimationFrame(moveRaf.current)
-  }, [])
+  const toCanvas = useCallback((clientX: number, clientY: number, element: HTMLElement) => {
+    const container = canvasRef?.current
+      ?? element.closest('[data-canvas-container]') as HTMLElement | null
+    if (!container) return null
+    const rect = container.getBoundingClientRect()
+    return api.getState().viewToCanvas({ x: clientX - rect.left, y: clientY - rect.top })
+  }, [api, canvasRef])
+  const followPointer = useCallback(() => {
+    if (moveRaf.current) return
+    moveRaf.current = requestAnimationFrame(() => {
+      moveRaf.current = 0
+      const latest = lastClient.current
+      if (!latest || !api.getState().pendingPlacement?.freeArmed) return
+      const point = toCanvas(latest.x, latest.y, latest.el)
+      if (point) api.getState().updatePlacementCursor(point)
+    })
+  }, [api, toCanvas])
+  // The spot stays under the pointer while the canvas pans and zooms.
+  useEffect(() => {
+    const stop = api.subscribe((state, previous) => {
+      if (state.pendingPlacement?.freeArmed && (state.zoomLevel !== previous.zoomLevel || state.viewportOffset !== previous.viewportOffset)) followPointer()
+    })
+    return () => {
+      stop()
+      if (moveRaf.current) cancelAnimationFrame(moveRaf.current)
+      moveRaf.current = 0
+    }
+  }, [api, followPointer])
+  const placing = pending !== null
+  useEffect(() => { if (!placing) lastClient.current = null }, [placing])
 
   // The offered existing panels are outlined by the nodes themselves.
   const eligibleKey = [...new Set(pending?.existing.map((candidate) => candidate.nodeId) ?? [])].join('\n')
@@ -117,24 +144,10 @@ const PlacementLayer: React.FC<{ canvasRef?: React.RefObject<HTMLDivElement | nu
   if (!pending) return null
 
   const armed = pending.freeArmed
-  const toCanvas = (clientX: number, clientY: number, element: HTMLElement) => {
-    const container = canvasRef?.current
-      ?? element.closest('[data-canvas-container]') as HTMLElement | null
-    if (!container) return null
-    const rect = container.getBoundingClientRect()
-    return api.getState().viewToCanvas({ x: clientX - rect.left, y: clientY - rect.top })
-  }
-  const flushMove = () => {
-    moveRaf.current = 0
-    const latest = lastClient.current
-    if (!latest || !api.getState().pendingPlacement?.freeArmed) return
-    const point = toCanvas(latest.x, latest.y, latest.el)
-    if (point) api.getState().updatePlacementCursor(point)
-  }
   const onSurfaceMove = (event: React.MouseEvent<HTMLDivElement>) => {
     if (!armed) return
     lastClient.current = { x: event.clientX, y: event.clientY, el: event.currentTarget }
-    if (!moveRaf.current) moveRaf.current = requestAnimationFrame(flushMove)
+    followPointer()
   }
   const onSurfaceClick = (event: React.MouseEvent<HTMLDivElement>) => {
     event.stopPropagation()
@@ -410,7 +423,7 @@ export function PlacementHint({ canvasRef }: { canvasRef: React.RefObject<HTMLDi
     }}>
       <span>
         {armed ? (
-          <>Click anywhere to place<Dot /><Kbd>F</Kbd> to go back<Dot /><Kbd>Esc</Kbd> to cancel</>
+          <>Click anywhere to place{count > 0 && <><Dot /><Kbd>F</Kbd> to go back</>}<Dot /><Kbd>Esc</Kbd> to cancel</>
         ) : pending.availability !== 'new' ? (
           <>Choose {pending.availability === 'both' ? 'a new or existing' : 'an existing'} {pending.subject.kind === 'panel' ? pending.subject.type : ''} panel<Dot /><Kbd>1</Kbd>{count > 1 ? <>–<Kbd>{Math.min(count, 9)}</Kbd></> : null}{pending.availability === 'both' ? <><Dot /><Kbd>F</Kbd> anywhere</> : null}<Dot /><Kbd>Esc</Kbd> to cancel</>
         ) : (

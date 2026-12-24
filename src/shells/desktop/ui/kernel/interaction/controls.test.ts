@@ -8,7 +8,7 @@
 //   spells a key, and a button never carries a native `title`;
 // - every button that is only an icon by `IconButton`, and every text field by
 //   the shared fields (`TextInput`, `NumberInput`, `SearchField`,
-//   `PaletteTextInput`, `ListField`, `InlineEditInput`).
+//   `PaletteTextInput`, `ListField`, `InlineEditInput`), every slider by `Slider`.
 // These checks keep a hand-drawn menu, a second three-dots icon, a native
 // tooltip or a hard-coded key from coming back.
 
@@ -66,10 +66,10 @@ const OWN_ICON_BUTTONS = [
   'workspace/relations/RelationRemoveMark.tsx', 'renderer/WindowChrome.tsx',
 ]
 
-it('draws text fields only with the shared fields', () => {
+it('draws text fields and sliders only with the shared ones', () => {
   const offenders = views.flatMap(({ path, text }) => path.startsWith('kernel/interaction/') || OWN_FIELDS.includes(path) ? [] :
     openingTags(text, /<input(?=[\s>])/g)
-      .filter(({ attrs }) => !/\stype="(file|color|range)"/.test(attrs))
+      .filter(({ attrs }) => !/\stype="(file|color)"/.test(attrs))
       .map(({ line }) => `${path}:${line}`))
   expect(offenders).toEqual([])
 })

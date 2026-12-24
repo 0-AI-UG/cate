@@ -102,6 +102,49 @@ describe('CanvasView', () => {
     expect(selected()).toBeUndefined()
   })
 
+  it('pans and zooms while the person points at a spot of their own, which stays under the pointer', async () => {
+    act(() => root.render(<CanvasView workspaceId="ws" canvasId="c1" canvasPanelId="canvas-panel" />))
+    await frames()
+    const store = canvasViewFor('ws', 'c1')!
+    const state = () => store.getState()
+    act(() => {
+      state().setContainerSize({ width: 1000, height: 800 })
+      state().setZoomAndOffset(1, { x: 0, y: 0 })
+      state().beginPlacement({ subject: { kind: 'panel', type: 'terminal' }, availability: 'new', existing: [], spots: 0, onCancelled: () => {} })
+    })
+    const surface = document.querySelector('[data-placement-surface]')!
+    const at = { bubbles: true, cancelable: true, clientX: 600, clientY: 600 }
+    act(() => { surface.dispatchEvent(new MouseEvent('mousemove', at)) })
+    await frames()
+    /** Off the pointer by no more than the snap to the grid. */
+    const underPointer = () => {
+      const { point, size } = state().pendingPlacement!.freeGhost!
+      const pointer = state().viewToCanvas({ x: 600, y: 600 })
+      expect(Math.abs(point.x + size.width / 2 - pointer.x)).toBeLessThanOrEqual(20)
+      expect(Math.abs(point.y + size.height / 2 - pointer.y)).toBeLessThanOrEqual(20)
+    }
+    underPointer()
+    act(() => { surface.dispatchEvent(new WheelEvent('wheel', { ...at, ctrlKey: true, deltaY: 40 })) })
+    await frames(40)
+    expect(state().zoomLevel).toBeLessThan(0.7)
+    underPointer()
+    const before = state().viewportOffset
+    act(() => { surface.dispatchEvent(new WheelEvent('wheel', { ...at, deltaX: 0, deltaY: 150 })) })
+    await frames()
+    expect(state().viewportOffset.y).toBe(before.y - 150)
+    underPointer()
+    // A right drag pans too.
+    const dragged = state().viewportOffset
+    act(() => {
+      surface.dispatchEvent(new MouseEvent('mousedown', { ...at, button: 2 }))
+      surface.dispatchEvent(new MouseEvent('mousemove', { ...at, clientX: 540 }))
+    })
+    await frames()
+    act(() => { surface.dispatchEvent(new MouseEvent('mouseup', { ...at, clientX: 540, button: 2 })) })
+    expect(state().viewportOffset.x).toBe(dragged.x - 60)
+    expect(state().pendingPlacement).not.toBeNull()
+  })
+
   it('mounts the nodes and moves the world with the viewport', async () => {
     act(() => root.render(<CanvasView workspaceId="ws" canvasId="c1" canvasPanelId="canvas-panel" />))
     await frames()
