@@ -1,8 +1,15 @@
 //! A workspace whose connection breaks, and how it comes back.
 
-use super::{App, MouseButton, start_desktop, start_engine};
+use super::{App, MouseButton, TOOL, start_desktop, start_engine};
+use cate_foundation::{
+    paths::{DataPaths, WorkspacePaths},
+    prepare_private_directory,
+};
+use cate_protocol::VersionInfo;
+use cate_transport::{LocalListener, NegotiatedConnection};
 use std::{
     fs,
+    path::Path,
     process::Command,
     time::{Duration, Instant},
 };
@@ -107,7 +114,7 @@ fn a_launch_connects_again_to_a_listed_workspace_that_runs() {
     });
     app.click("AXButton", "Open other");
     app.click("AXButton", "Trust and open");
-    let listed = |app: &mut App, section: &str| {
+    let in_section = |app: &mut App, section: &str| {
         let elements = app.elements();
         let start = elements.iter().position(|e| e.label == section)?;
         elements[start + 1..]
@@ -116,7 +123,7 @@ fn a_launch_connects_again_to_a_listed_workspace_that_runs() {
             .any(|e| e.label.ends_with("/other"))
             .then_some(())
     };
-    app.wait_for("the opened folder", |app| listed(app, "Workspaces"));
+    app.wait_for("the opened folder", |app| in_section(app, "Workspaces"));
 
     // The app dies, so it leaves no workspace.
     app.desktop.kill().unwrap();
@@ -124,8 +131,173 @@ fn a_launch_connects_again_to_a_listed_workspace_that_runs() {
     (app.driver, app.desktop) = start_desktop(app.fixture.root(), true);
     app.wait_element("AXButton", "Settings");
     app.wait_for("the workspace to be in use again", |app| {
-        listed(app, "Workspaces")
+        in_section(app, "Workspaces")
     });
-    assert!(listed(&mut app, "Not open").is_none());
+    assert!(in_section(&mut app, "Not open").is_none());
     runtime.kill().unwrap();
+}
+
+/// The device's list with only this workspace in it.
+fn listed(workspace: &str) -> String {
+    format!(r#"{{"format":3,"history":{{"recent":[{workspace}],"sidebar":[{workspace}]}}}}"#)
+}
+
+/// An SSH machine that cannot be reached: the workspace keeps its place and
+/// says why. The card is used with the keyboard.
+#[test]
+fn a_failed_ssh_open_says_why_and_tries_again_from_the_keyboard() {
+    let list = listed(r#"{"target":{"kind":"ssh","command":"ssh box"},"folder":"/srv/shop"}"#);
+    let mut app = App::start_with(
+        "ssh-open-fails",
+        &[],
+        None,
+        &[("local-workspace-history.json", &list)],
+    );
+    let ssh = app.fixture.root().join("tools/ssh");
+    let calls = app.fixture.root().join("ssh-calls");
+    let script = format!(
+        "#!/bin/sh\necho call >> '{}'\n\
+         echo 'ssh: connect to host box port 22: Connection refused' >&2\nexit 255\n",
+        calls.display()
+    );
+    fs::write(&ssh, script).unwrap();
+    let asked = || fs::read_to_string(&calls).map_or(0, |calls| calls.lines().count());
+
+    let row = app.wait_for("the listed workspace", |app| {
+        let rows = app.elements();
+        rows.into_iter()
+            .find(|e| e.role == "AXButton" && e.label.contains("/srv/shop"))
+    });
+    app.press_at(MouseButton::Left, row.center());
+    app.wait_element("AXGroup", "Could not start");
+    app.wait_element(
+        "AXStaticText",
+        "The runtime did not start: box could not be reached over SSH.",
+    );
+    let before = asked();
+    assert!(before > 0);
+    app.key("enter");
+    app.wait_for("another try", |_| (asked() > before).then_some(()));
+    app.wait_element("AXGroup", "Could not start");
+    // The second row closes the workspace, so it leaves the list.
+    app.key("2");
+    app.wait_for("the workspace to be closed", |app| {
+        let gone =
+            |e: &super::Element| !e.label.contains("/srv/shop") && e.label != "Could not start";
+        app.elements().iter().all(gone).then_some(())
+    });
+    fs::write(&ssh, TOOL).unwrap();
+}
+
+#[test]
+fn a_paired_workspace_that_lost_its_pairing_asks_for_a_new_code() {
+    let list = listed(&format!(r#"{{"scope":{:?}}}"#, [7u8; 32]));
+    let mut app = App::start_with(
+        "not-paired",
+        &[],
+        None,
+        &[("local-workspace-history.json", &list)],
+    );
+    let row = app.wait_for("the paired workspace", |app| {
+        let rows = app.elements();
+        rows.into_iter()
+            .find(|e| e.role == "AXButton" && e.label.contains("0707"))
+    });
+    app.press_at(MouseButton::Left, row.center());
+    app.wait_element("AXGroup", "Not paired");
+    app.wait_element("AXStaticText", "Pair again with a new code.");
+    app.wait_element("AXButton", "Close Workspace");
+    app.click("AXButton", "Pair again\u{2026}");
+    app.wait_element("AXTextField", "Pairing code");
+}
+
+/// Answers for the runtime of `project` with a newer wire version, until the
+/// returned guard goes.
+fn newer_runtime(root: &Path) -> tokio::sync::oneshot::Sender<()> {
+    let data = DataPaths::new(root).unwrap();
+    let paths = WorkspacePaths::new(&root.join("project"), &data).unwrap();
+    prepare_private_directory(paths.directory()).unwrap();
+    let (guard, gone) = tokio::sync::oneshot::channel::<()>();
+    let (ready, is_ready) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let listener = LocalListener::bind(&paths.socket()).unwrap();
+            ready.send(()).unwrap();
+            let serve = async {
+                loop {
+                    let stream = listener.accept().await.unwrap();
+                    let current = VersionInfo::default();
+                    let newer = VersionInfo {
+                        product: "99.0.0".into(),
+                        compatibility: current.compatibility + 1,
+                        ..current
+                    };
+                    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+                    let _ = NegotiatedConnection::accept(stream, newer, deadline).await;
+                }
+            };
+            tokio::select! {
+                () = serve => {}
+                _ = gone => {}
+            }
+        });
+    });
+    is_ready.recv().unwrap();
+    guard
+}
+
+/// The card has both versions and the way to an update. Once the versions
+/// fit, the workspace opens.
+#[test]
+fn a_newer_runtime_asks_for_a_cate_update() {
+    let mut newer = None;
+    let mut real = None;
+    let mut app = App::launch_prepared("newer-runtime", &[], None, &[], true, |root, serve| {
+        newer = Some(newer_runtime(root));
+        let mut standing_by = Command::new("/bin/sh");
+        standing_by.args(["-c", "echo '{}'; exec /bin/sleep 600"]);
+        real = Some(std::mem::replace(serve, standing_by));
+    });
+    app.wait_element("AXGroup", "Update Cate");
+    app.wait_element("AXStaticText", "project");
+    let ours = VersionInfo::default().product;
+    app.wait_element("AXStaticText", &format!("{ours} \u{2192} 99.0.0"));
+    app.click("AXButton", "Check for updates\u{2026}");
+    app.wait_element("AXStaticText", "Update Cate manually");
+    app.key("enter");
+
+    drop(newer);
+    app.engine.kill().unwrap();
+    app.engine = start_engine(real.as_mut().unwrap());
+    app.restart_desktop();
+    app.wait_workspace();
+}
+
+#[test]
+fn a_folder_that_is_gone_offers_to_close_it() {
+    let list = listed(&format!("{:?}", b"/gone/bakery"));
+    let mut app = App::start_with(
+        "folder-gone",
+        &[],
+        None,
+        &[("local-workspace-history.json", &list)],
+    );
+    let row = app.wait_for("the listed workspace", |app| {
+        let rows = app.elements();
+        rows.into_iter()
+            .find(|e| e.role == "AXButton" && e.label.contains("bakery"))
+    });
+    app.press_at(MouseButton::Left, row.center());
+    app.wait_element("AXGroup", "Folder not found");
+    // Closing is the first answer here.
+    app.key("enter");
+    app.wait_for("the workspace to be closed", |app| {
+        let gone =
+            |e: &super::Element| !e.label.contains("bakery") && e.label != "Folder not found";
+        app.elements().iter().all(gone).then_some(())
+    });
 }

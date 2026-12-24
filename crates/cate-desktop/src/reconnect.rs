@@ -159,8 +159,9 @@ impl ConnectionProblem {
     }
 
     /// Map a failed workspace open when it is a connection failure: an
-    /// incompatible, unreachable or unresponsive runtime. Other open errors
-    /// (configuration, storage, overlap) keep their own presentation.
+    /// incompatible, unreachable, unresponsive or refusing runtime, a missing
+    /// folder or an overlap. Other open errors (configuration, storage) say
+    /// only what they are.
     pub fn from_open_error(error: &DocumentTransportError) -> Option<Self> {
         if let DocumentTransportError::Incompatible(runtime) = error {
             return Some(Self::Incompatible {
@@ -172,6 +173,12 @@ impl ConnectionProblem {
             return Some(Self::Overlap {
                 requested: overlap.requested.clone(),
                 active: overlap.active.clone(),
+            });
+        }
+        if let DocumentTransportError::MachineWorkspaceOverlap(overlap) = error {
+            return Some(Self::Overlap {
+                requested: overlap.requested.clone().into(),
+                active: overlap.active.clone().into(),
             });
         }
         if let DocumentTransportError::Io(failure) = error
@@ -188,10 +195,12 @@ impl ConnectionProblem {
                 detail: error.to_string(),
                 explanation: network_explanation(error),
             }),
-            reason @ ConnectionFailure::Timeout => Some(Self::Failed {
-                reason,
-                detail: error.to_string(),
-            }),
+            reason @ (ConnectionFailure::Timeout | ConnectionFailure::Denied) => {
+                Some(Self::Failed {
+                    reason,
+                    detail: error.to_string(),
+                })
+            }
             _ => None,
         }
     }

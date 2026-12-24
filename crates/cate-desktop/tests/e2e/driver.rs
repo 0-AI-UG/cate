@@ -141,7 +141,7 @@ impl App {
                 .create(root.join(folder))
                 .unwrap();
         }
-        for tool in ["open", "pbcopy", "pbpaste", "osascript"] {
+        for tool in ["open", "pbcopy", "pbpaste", "osascript", "ssh"] {
             let path = root.join("tools").join(tool);
             fs::write(&path, TOOL).unwrap();
             fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
@@ -469,6 +469,9 @@ fn start_desktop(root: &Path, trusted: bool) -> (DriverClient, Child) {
         .env("CATE_DESKTOP_DEV_CONTROL", "1")
         .env("CATE_DESKTOP_ENGINE_ROOT", root.join("engines"))
         .env("CATE_DESKTOP_RELEASE_KEY", root.join("engine-release.spki"))
+        // Never the person's own `ssh`, keys and machines.
+        .env("CATE_DESKTOP_SSH", root.join("tools/ssh"))
+        .env("CATE_DESKTOP_SSH_PROMPT_ROOT", root)
         .arg("--workspace")
         .arg(root.join("project"))
         .stdin(Stdio::piped())

@@ -13,7 +13,8 @@ use super::{
     worker::{BLOCKED_STATUS, Request, RuntimeUpdateControl, STOPPED_STATUS, Screen},
     workspace_sections::RECONNECT_GRACE,
 };
-use cate_desktop::{ConnectionOutage, DesktopWorkspace};
+use cate_client::ConnectionFailure;
+use cate_desktop::{ConnectionOutage, ConnectionProblem, DesktopWorkspace};
 use gpui_kit::{
     AnyElement, Context, FocusHandle, IntoElement, ParentElement, Styled, Task, Window, div,
     prelude::*, relative,
@@ -22,6 +23,13 @@ use std::time::{Duration, Instant, SystemTime};
 
 /// A dip shorter than this shows nothing (Electron `GRACE_MS`).
 pub(super) const GRACE: Duration = Duration::from_millis(400);
+
+/// Said on a card that asks for an update.
+const OTHERS_USABLE: &str = "Other workspaces stay usable";
+
+fn update_line(from: &str, to: &str) -> String {
+    format!("{from} \u{2192} {to}")
+}
 
 /// How often "Last connected 5 minutes ago" is looked at again.
 const AGE: Duration = Duration::from_secs(30);
@@ -140,15 +148,12 @@ impl WorkspacesView {
             return None;
         };
         let mut shown = if let Some(problem) = connection_problem.as_deref() {
-            let view = connection_problem::describe(problem);
-            Status {
-                title: view.title.into(),
-                message: Some(view.message),
-                lines: view.versions.into_iter().flatten().collect(),
-                details: view.detail,
-                actions: self.retry_or_close(folder),
-                ..Status::default()
-            }
+            let folder = folder.clone();
+            let retry = StatusAction::new("workspace-retry-connection", "Try again", {
+                let folder = folder.clone();
+                move |view, _, cx| view.request(Request::RetryConnection(folder.clone()), cx)
+            });
+            self.problem_status(&folder, problem, retry)
         } else if let Some(prompt) = engine_recovery.clone() {
             // Legacy has no engine rollback; this is its "Could not start"
             // state, whose Try again restores the engine that started.
@@ -202,9 +207,13 @@ impl WorkspacesView {
             return None;
         }
         let compact = stage == OutageStage::Line;
-        let view = connection_problem::offline(age, &outage.problem);
+        let view = connection_problem::offline(age, &outage.problem, folder);
         Some(Status {
-            title: if compact { "Reconnecting" } else { view.title }.into(),
+            title: if compact {
+                "Reconnecting".into()
+            } else {
+                view.title.into()
+            },
             message: Some(view.message),
             details: view.detail,
             busy: compact,
@@ -212,6 +221,72 @@ impl WorkspacesView {
             actions: self.retry_or_close(folder),
             ..Status::default()
         })
+    }
+
+    /// What is wrong and what helps, for a shown workspace and for one that did
+    /// not open. `retry` tries that one again.
+    pub(super) fn problem_status(
+        &self,
+        folder: &DesktopWorkspace,
+        problem: &ConnectionProblem,
+        retry: StatusAction,
+    ) -> Status {
+        let view = connection_problem::describe(problem, folder);
+        let close = self.close_workspace_action(folder);
+        let mut status = Status {
+            title: view.title.into(),
+            message: Some(view.message),
+            details: view.detail,
+            ..Status::default()
+        };
+        status.actions = match problem {
+            ConnectionProblem::Incompatible { desktop, runtime }
+                if connection_problem::newer(desktop, runtime) =>
+            {
+                status.message = Some(self.snapshot.history.name(folder));
+                status.lines = vec![update_line(&desktop.product, &runtime.product)];
+                status.note = Some(OTHERS_USABLE);
+                vec![StatusAction::new(
+                    "check-for-updates",
+                    "Check for updates\u{2026}",
+                    |view, window, cx| view.check_for_updates(window, cx),
+                )]
+            }
+            // The folder lies inside the running workspace: open that one.
+            ConnectionProblem::Overlap { requested, active } if requested.starts_with(active) => {
+                let running = active.clone();
+                let open = StatusAction::new(
+                    "open-running-workspace",
+                    format!("Open {}", connection_problem::folder_name(active)),
+                    move |view, _, cx| view.request(Request::Open(running.clone()), cx),
+                );
+                vec![open, close]
+            }
+            ConnectionProblem::Overlap { .. } => vec![close],
+            ConnectionProblem::FolderMissing { .. } => vec![close, retry],
+            ConnectionProblem::Failed {
+                reason: ConnectionFailure::Denied,
+                ..
+            } if matches!(folder, DesktopWorkspace::Direct { .. }) => {
+                let pair = StatusAction::new(
+                    "pair-workspace-again",
+                    "Pair again\u{2026}",
+                    |view, _, cx| view.pair_again(cx),
+                );
+                vec![pair, close]
+            }
+            _ => vec![retry, close],
+        };
+        status
+    }
+
+    /// The field for a new code. A workspace that did not open gives way to
+    /// Welcome, which has it.
+    fn pair_again(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.snapshot.screen, Screen::Workspace { .. }) {
+            self.request(Request::Back, cx);
+        }
+        self.show_join_field(zeroize::Zeroizing::default(), cx);
     }
 
     fn retry_or_close(&self, folder: &DesktopWorkspace) -> Vec<StatusAction> {

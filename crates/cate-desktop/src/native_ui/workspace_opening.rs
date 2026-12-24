@@ -8,7 +8,6 @@ use super::{
     WorkspacesView,
     canvas::Covered,
     connection_blocker::GRACE,
-    connection_problem,
     design::{
         self, ActiveCateTheme, kbd,
         list_nav::{ListKey, ListNav},
@@ -199,41 +198,11 @@ impl WorkspacesView {
 
     /// The open that ended in a connection problem.
     fn open_failed(&self, folder: &DesktopWorkspace, problem: &ConnectionProblem) -> Status {
-        let view = connection_problem::describe(problem);
-        let retry = {
-            let folder = folder.clone();
-            StatusAction::new("retry-workspace-open", "Try again", move |view, _, cx| {
-                view.request(Request::RetryOpen(folder.clone()), cx)
-            })
-        };
-        let close = self.close_workspace_action(folder);
-        let actions = match problem {
-            // The folder lies inside the running workspace: open that one.
-            ConnectionProblem::Overlap { requested, active } if requested.starts_with(active) => {
-                let running = active.clone();
-                let name = running.file_name().map_or_else(
-                    || running.display().to_string(),
-                    |name| name.to_string_lossy().into_owned(),
-                );
-                let open = StatusAction::new(
-                    "open-running-workspace",
-                    format!("Open {name}"),
-                    move |view, _, cx| view.request(Request::Open(running.clone()), cx),
-                );
-                vec![open, close]
-            }
-            ConnectionProblem::Overlap { .. } => vec![close],
-            ConnectionProblem::FolderMissing { .. } => vec![close, retry],
-            _ => vec![retry, close],
-        };
-        Status {
-            title: view.title.into(),
-            message: Some(view.message),
-            lines: view.versions.into_iter().flatten().collect(),
-            details: view.detail,
-            actions,
-            ..Status::default()
-        }
+        let reopen = folder.clone();
+        let retry = StatusAction::new("retry-workspace-open", "Try again", move |view, _, cx| {
+            view.request(Request::RetryOpen(reopen.clone()), cx)
+        });
+        self.problem_status(folder, problem, retry)
     }
 
     /// Asks a new trust question: it takes the keyboard once, when it shows.

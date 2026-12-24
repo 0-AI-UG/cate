@@ -963,7 +963,7 @@ impl DesktopWorkspaces {
                     .await?
                     .ok_or_else(|| {
                         io::Error::new(
-                            io::ErrorKind::NotFound,
+                            io::ErrorKind::PermissionDenied,
                             "saved workspace pairing is missing",
                         )
                     })?;

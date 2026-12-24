@@ -61,6 +61,8 @@ pub(super) struct Status {
     /// The first action ends work or covers what the person was typing in, so
     /// Enter picks it only once a row was chosen.
     pub deliberate: bool,
+    /// Said beside the keys (Electron's dialog footer).
+    pub note: Option<&'static str>,
     /// The main one first.
     pub actions: Vec<StatusAction>,
 }
@@ -288,7 +290,7 @@ impl WorkspacesView {
                         .child(rows)
                         .children(details),
                 )
-                .children((!actions.is_empty()).then(|| hints(actions.len(), cx)))
+                .children((!actions.is_empty()).then(|| hints(actions.len(), status.note, cx)))
         };
         content
             .id("connection-status-card")
@@ -422,7 +424,7 @@ impl WorkspacesView {
 }
 
 /// The keys the list takes.
-fn hints(rows: usize, cx: &App) -> impl IntoElement {
+fn hints(rows: usize, note: Option<&'static str>, cx: &App) -> impl IntoElement {
     let hint = |key: String, label: &'static str| {
         div()
             .flex()
@@ -448,4 +450,5 @@ fn hints(rows: usize, cx: &App) -> impl IntoElement {
         .when(rows > 1, |hints| {
             hints.child(hint(format!("1\u{2013}{}", rows.min(9)), "Pick"))
         })
+        .children(note.map(|note| div().flex_1().text_right().truncate().child(note)))
 }

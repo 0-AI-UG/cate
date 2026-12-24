@@ -539,12 +539,17 @@ impl WorkspacesView {
 
     /// Gives the keyboard back after its element went away: the nearest
     /// focusable ancestor, else the shown canvas. The shell's actions (menu
-    /// bar, shortcuts) dispatch from there.
+    /// bar, shortcuts) dispatch from there. Without either nobody has it, so
+    /// what shows next (a card on the way to a workspace) can take it.
     pub(super) fn restore_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(target) = window.focus_lost_restore_target(cx) {
             window.focus(&target, cx);
-        } else if let Some((_, canvas)) = &self.canvas {
+        } else if let (super::Screen::Workspace { .. }, Some((_, canvas))) =
+            (&self.snapshot.screen, &self.canvas)
+        {
             canvas.update(cx, |canvas, cx| canvas.take_keyboard(window, cx));
+        } else {
+            window.blur(cx);
         }
     }
 

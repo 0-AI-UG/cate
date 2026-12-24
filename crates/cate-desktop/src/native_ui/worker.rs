@@ -945,6 +945,21 @@ fn recovery_held_elsewhere(error: &io::Error) -> bool {
     false
 }
 
+/// Any failed open, as what its card says.
+fn open_failure_of(error: io::Error) -> OpenFailure {
+    let held = recovery_held_elsewhere(&error);
+    match error.downcast::<OpenFailure>() {
+        Ok(failure) => failure,
+        Err(error) => OpenFailure {
+            problem: cate_desktop::ConnectionProblem::Failed {
+                reason: cate_client::ConnectionFailure::Configuration,
+                detail: error.to_string(),
+            },
+            notice: held.then(|| "This workspace is open in too many Cate windows.".into()),
+        },
+    }
+}
+
 fn open_failure(problem: cate_desktop::ConnectionProblem, notice: Option<String>) -> io::Error {
     io::Error::other(OpenFailure { problem, notice })
 }
@@ -1504,6 +1519,12 @@ impl Owner {
                     Request::RetryOpen(folder) if failed_open.as_ref() == Some(&folder) => {
                         let intent = match &folder {
                             DesktopWorkspace::Local(_) => WorkspaceOpen::Folder(None),
+                            // Not saved yet, if its first open failed.
+                            DesktopWorkspace::Remote { .. }
+                                if !self.updates.borrow().history.listed.contains(&folder) =>
+                            {
+                                WorkspaceOpen::Folder(None)
+                            }
                             DesktopWorkspace::Remote { .. } | DesktopWorkspace::Direct { .. } => {
                                 WorkspaceOpen::Saved
                             }
@@ -1625,7 +1646,18 @@ impl Owner {
                     }
                     Err(error) => {
                         self.close_ssh_scope().await;
-                        self.show(Screen::Welcome, Some(error.to_string()));
+                        let reason = error.to_string();
+                        self.show(
+                            Screen::OpeningFailed {
+                                folder: opened.clone(),
+                                problem: Box::new(cate_desktop::ConnectionProblem::Unreachable {
+                                    detail: reason.clone(),
+                                    explanation: Some(reason),
+                                }),
+                            },
+                            None,
+                        );
+                        failed_open = Some(opened);
                         continue;
                     }
                 }
@@ -1691,16 +1723,17 @@ impl Owner {
                         self.updates
                             .send_modify(|snapshot| snapshot.join_error = Some(failure));
                         self.show(Screen::Welcome, None);
-                    } else if let Some(failure) = error
-                        .get_ref()
-                        .and_then(|cause| cause.downcast_ref::<OpenFailure>())
-                    {
+                    } else {
+                        let failure = open_failure_of(error);
                         // Legacy: an opened folder is listed before it
                         // connects, so a refused nested folder keeps its row
                         // (and its card) until it is closed.
                         let list_notice = if matches!(
-                            failure.problem,
-                            cate_desktop::ConnectionProblem::Overlap { .. }
+                            (&failure.problem, &opened),
+                            (
+                                cate_desktop::ConnectionProblem::Overlap { .. },
+                                DesktopWorkspace::Local(_)
+                            )
                         ) {
                             workspaces
                                 .history()
@@ -1715,18 +1748,11 @@ impl Owner {
                         self.show(
                             Screen::OpeningFailed {
                                 folder: opened.clone(),
-                                problem: Box::new(failure.problem.clone()),
+                                problem: Box::new(failure.problem),
                             },
-                            failure.notice.clone().or(list_notice),
+                            failure.notice.or(list_notice),
                         );
                         failed_open = Some(opened);
-                    } else if recovery_held_elsewhere(&error) {
-                        self.show(
-                            Screen::Welcome,
-                            Some("This workspace is open in too many Cate windows.".into()),
-                        );
-                    } else {
-                        self.show(Screen::Welcome, Some(error.to_string()));
                     }
                     stopped_workspace
                 }

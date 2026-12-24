@@ -5055,8 +5055,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/direct_runtime/desktop_join.rs",
-          "test": "a_revoked_paired_desktop_reports_refusal_instead_of_retrying",
-          "gap": "paired-desktop-revocation-refusal"
+          "test": "a_revoked_paired_desktop_reports_refusal_instead_of_retrying"
         }
       ],
       "targets": [
@@ -5804,8 +5803,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/direct_runtime/desktop_join.rs",
-          "test": "a_revoked_paired_desktop_reports_refusal_instead_of_retrying",
-          "gap": "paired-desktop-revocation-refusal"
+          "test": "a_revoked_paired_desktop_reports_refusal_instead_of_retrying"
         }
       ],
       "targets": [
@@ -43066,6 +43064,30 @@
           },
           "path": "crates/cate-desktop/src/native_ui/connection_blocker.rs",
           "test": "a_dropped_connection_shows_after_400_milliseconds_and_becomes_a_card_after_a_minute"
+        },
+        {
+          "source": {
+            "line": 124,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/connections.rs",
+          "test": "a_failed_ssh_open_says_why_and_tries_again_from_the_keyboard"
+        },
+        {
+          "source": {
+            "line": 148,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/connections.rs",
+          "test": "a_folder_that_is_gone_offers_to_close_it"
+        },
+        {
+          "source": {
+            "line": 92,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/connections.rs",
+          "test": "a_newer_runtime_asks_for_a_cate_update"
         }
       ],
       "targets": [
@@ -43210,6 +43232,14 @@
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_newer_runtime.rs",
           "test": "a_compatible_newer_runtime_stays_editable_and_is_ineligible_for_a_downgrade"
+        },
+        {
+          "source": {
+            "line": 225,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/connections.rs",
+          "test": "a_newer_runtime_asks_for_a_cate_update"
         }
       ],
       "targets": [
