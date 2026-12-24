@@ -55,11 +55,11 @@ fn strict_packets_round_trip_and_reject_unknown_duplicate_and_oversized_data() {
     assert_eq!(Packet::decode(&bytes).unwrap(), packet);
     let duplicate = String::from_utf8(bytes.clone())
         .unwrap()
-        .replace("\"format\":3", "\"format\":3,\"format\":3");
+        .replace("\"format\":4", "\"format\":4,\"format\":4");
     assert!(Packet::decode(duplicate.as_bytes()).is_err());
     let unknown = String::from_utf8(bytes)
         .unwrap()
-        .replace("\"format\":3", "\"format\":3,\"unknown\":true");
+        .replace("\"format\":4", "\"format\":4,\"unknown\":true");
     assert!(Packet::decode(unknown.as_bytes()).is_err());
     assert_eq!(
         Packet::decode(&vec![b' '; MAX_PACKET_BYTES + 1]),
@@ -239,7 +239,7 @@ fn binary_golden_delta_has_one_absolute_scope_and_refuses_noncanonical_or_ambigu
     let mut d = delta(&f);
     d.to.revision = 1;
     let packet = Packet::Delta(d);
-    let golden = b"CTS\x03\x01\x01e\x01\x00\x00\x01\x00\x00\x00";
+    let golden = b"CTS\x04\x01\x01e\x01\x00\x00\x01\x00\x00\x00\x00";
     assert_eq!(packet.encode_binary().unwrap(), golden);
     assert_eq!(Packet::decode_binary(golden).unwrap(), packet);
     for scroll in [-255, -128, -1, 0, 1, 127, 255] {
@@ -284,23 +284,23 @@ fn binary_golden_delta_has_one_absolute_scope_and_refuses_noncanonical_or_ambigu
     overflow.push(2);
     overflow.extend(&golden[8..]);
     invalid.push(overflow);
-    let mut bad_bool = golden[..12].to_vec();
+    let mut bad_bool = golden[..13].to_vec();
     bad_bool.extend([1, 0, 0, 0, 2, 0]);
     invalid.push(bad_bool);
-    let mut too_many = golden[..13].to_vec();
+    let mut too_many = golden[..14].to_vec();
     too_many.extend([0x81, 0x80, 1]);
     invalid.push(too_many);
     for bytes in invalid {
         assert!(Packet::decode_binary(&bytes).is_err(), "bytes {bytes:?}");
     }
-    let mut cell = golden[..13].to_vec();
+    let mut cell = golden[..14].to_vec();
     cell.extend([1, 0, 1, 1, 0, 1, b'x']);
     assert!(Packet::decode_binary(&cell).is_ok());
     let mut unknown_mask = cell.clone();
-    unknown_mask[17] = 32;
+    unknown_mask[18] = 32;
     assert!(Packet::decode_binary(&unknown_mask).is_err());
     let mut explicit_default = cell.clone();
-    explicit_default[17] = 1;
+    explicit_default[18] = 1;
     explicit_default.extend([0, 0x80, 2]);
     assert!(Packet::decode_binary(&explicit_default).is_err());
     assert!(Packet::decode_binary(&vec![0; MAX_PACKET_BYTES + 1]).is_err());
@@ -381,36 +381,48 @@ fn binary_decoder_mutation_corpus_never_panics_and_accepts_only_canonical_record
 }
 
 #[test]
-fn history_offsets_bind_format_three_frames_and_cannot_cross_delta_baselines() {
+fn history_offsets_bind_format_four_frames_and_cannot_cross_delta_baselines() {
     let mut f = frame();
-    f.metadata.history_lines = 4096;
-    f.metadata.scrolled_lines = 4096;
-    f.cursor.viewport = 4096;
+    f.metadata.history_lines = MAX_HISTORY_OFFSET;
+    f.metadata.scrolled_lines = u64::from(MAX_HISTORY_OFFSET);
+    f.cursor.viewport = MAX_HISTORY_OFFSET;
     assert!(f.valid());
     let p = Packet::Snapshot(f.snapshot());
     let encoded = p.encode_binary().unwrap();
-    assert_eq!(&encoded[..4], b"CTS\x03");
+    assert_eq!(&encoded[..4], b"CTS\x04");
     assert_eq!(Packet::decode_binary(&encoded).unwrap(), p);
     let mut old = encoded.clone();
     old[3] = 2;
     assert!(Packet::decode_binary(&old).is_err());
-    f.cursor.viewport = 4097;
+    f.cursor.viewport = MAX_HISTORY_OFFSET + 1;
     assert!(!f.valid());
     assert!(!f.snapshot().valid());
-    f.cursor.viewport = 4096;
+    f.cursor.viewport = MAX_HISTORY_OFFSET;
     let mut d = delta(&f);
-    d.to.viewport = 0;
+    d.to.viewport = MAX_HISTORY_OFFSET + 1;
     assert!(!d.valid_header());
+    // Scrolled-back lines move away from the live screen as output arrives.
+    d.from.viewport = MAX_HISTORY_OFFSET - 1;
+    d.to.viewport = MAX_HISTORY_OFFSET;
+    d.metadata.history_lines = Some(MAX_HISTORY_OFFSET);
+    let moved = Packet::Delta(d);
+    assert_eq!(
+        Packet::decode_binary(&moved.encode_binary().unwrap()).unwrap(),
+        moved
+    );
     let mut request = cate_protocol::screen_rpc::ScreenNext {
         view: 1,
         terminal: 1,
-        history_offset: 4096,
+        history_offset: MAX_HISTORY_OFFSET,
+        measured_at: None,
         after: Some(f.cursor.clone()),
         hidden: false,
     };
     assert!(request.valid());
-    request.history_offset = 4097;
+    request.history_offset = MAX_HISTORY_OFFSET + 1;
     assert!(!request.valid());
     request.history_offset = 4;
+    assert!(request.valid());
+    request.history_offset = 0;
     assert!(!request.valid());
 }

@@ -238,29 +238,26 @@ impl WorkspaceCanvas {
                 let right = place.panels.get(place.index + 1..).unwrap_or(&[]);
                 closable(self, right, |_| true)
             }),
-            PanelAction::Rename
+            PanelAction::RestartTerminal
+            | PanelAction::Rename
             | PanelAction::Close
             | PanelAction::MoveIntoDock
             | PanelAction::MoveToWindow => true,
         }
     }
 
-    /// The fit a terminal's shown grid asks for, while the PTY can take it.
+    /// The grid the panel holds, for its terminal.
     fn terminal_fit_request(&self, panel: &PanelId) -> Option<Request> {
         let pane = self.terminals.get(panel)?;
         let frame = pane.frame.as_ref()?;
         let surface = self.terminal_surfaces.borrow().get(panel).cloned()?;
         let size = surface.fit.get()?;
-        (pane.writable
-            && !pane.scrolling
-            && frame.cursor.viewport == 0
-            && surface.frame.cursor == frame.cursor
-            && size != frame.size)
-            .then(|| Request::FitTerminal {
-                panel: panel.clone(),
-                cursor: frame.cursor.clone(),
-                size,
-            })
+        Some(Request::FitTerminal {
+            panel: panel.clone(),
+            epoch: frame.cursor.epoch.clone(),
+            terminal: frame.cursor.terminal,
+            size,
+        })
     }
 
     /// Runs `action` on `panel`, whatever offered it.
@@ -286,6 +283,7 @@ impl WorkspaceCanvas {
                     let _ = self.requests.try_send(request);
                 }
             }
+            PanelAction::RestartTerminal => self.restart_terminal(panel, window, cx),
             PanelAction::Rename => self.begin_tab_rename(panel, window, cx),
             PanelAction::Close => self.close(std::slice::from_ref(panel), window, cx),
             PanelAction::CloseOthers => {
@@ -572,6 +570,7 @@ impl TabContext {
     fn offers(self, action: PanelAction) -> bool {
         match action {
             PanelAction::FitTerminal => self.kind == PanelKind::Terminal,
+            PanelAction::RestartTerminal => self.editable && self.kind == PanelKind::Terminal,
             PanelAction::CopyPath | PanelAction::CopyRelativePath => true,
             PanelAction::MoveIntoDock => self.editable && self.on_canvas && self.dock_beside_canvas,
             PanelAction::MoveToWindow => self.editable && self.kind != PanelKind::Canvas,
@@ -620,6 +619,7 @@ pub(super) fn collect_panels(dock: &Dock, out: &mut Vec<PanelId>) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::native_ui) enum PanelAction {
     FitTerminal,
+    RestartTerminal,
     CopyPath,
     CopyRelativePath,
     Rename,
@@ -633,11 +633,11 @@ pub(in crate::native_ui) enum PanelAction {
     CloseAll,
 }
 
-pub(in crate::native_ui) const PANEL_ACTION_COUNT: usize = 12;
+pub(in crate::native_ui) const PANEL_ACTION_COUNT: usize = 13;
 
 /// Every panel action in menu order.
 const PANEL_ACTIONS: &[&[PanelAction]] = &[
-    &[PanelAction::FitTerminal],
+    &[PanelAction::FitTerminal, PanelAction::RestartTerminal],
     &[PanelAction::CopyPath, PanelAction::CopyRelativePath],
     &[PanelAction::Rename, PanelAction::Close],
     &[PanelAction::MoveIntoDock, PanelAction::MoveToWindow],
@@ -654,6 +654,7 @@ impl PanelAction {
     pub(in crate::native_ui) const fn title(self) -> &'static str {
         match self {
             Self::FitTerminal => "Fit Terminal to Panel",
+            Self::RestartTerminal => "Restart Terminal",
             Self::CopyPath => "Copy Path",
             Self::CopyRelativePath => "Copy Relative Path",
             Self::Rename => "Rename Panel",
@@ -702,7 +703,7 @@ mod tests {
         assert_eq!(
             offered(tab(PanelKind::Terminal)),
             vec![
-                vec![FitTerminal],
+                vec![FitTerminal, RestartTerminal],
                 vec![CopyPath, CopyRelativePath],
                 vec![Rename, Close],
                 vec![MoveToWindow],

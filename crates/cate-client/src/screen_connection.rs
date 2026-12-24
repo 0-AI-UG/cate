@@ -2,11 +2,12 @@ use crate::{ScreenAttachment, ScreenProjection};
 use cate_model::EpochId;
 use cate_protocol::{
     BulkHandle, Message, Reply, RpcError, RpcErrorCode, RpcMethod, screen_rpc as rpc,
-    terminal_screen::{Cursor, Frame, MAX_PACKET_BYTES, Packet},
+    terminal_screen::{Cursor, Frame, MAX_PACKET_BYTES, Packet, Snapshot},
 };
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, time::Duration};
-pub const MAX_CLIENT_SCREENS: usize = 8;
+pub const MAX_CLIENT_SCREENS: usize = rpc::MAX_VIEWS;
+const CAPACITY_RETRY_SLOTS: usize = 8;
 const CAPACITY_RETRY_SPACING_MS: u64 = 20;
 
 fn retry_delay(attempt: u8) -> Duration {
@@ -77,8 +78,12 @@ enum Closing {
 }
 struct View {
     remote: u64,
+    /// What the open feed was asked for.
     history_offset: u16,
+    measured_at: Option<u64>,
+    /// Where the view is, or should go once the feed reopens.
     desired_offset: u16,
+    desired_measured_at: Option<u64>,
     terminal: u64,
     epoch: EpochId,
     projection: ScreenProjection,
@@ -183,7 +188,9 @@ impl ScreenConnection {
             View {
                 remote,
                 history_offset,
+                measured_at: None,
                 desired_offset: history_offset,
+                desired_measured_at: None,
                 terminal,
                 epoch,
                 projection,
@@ -256,6 +263,13 @@ impl ScreenConnection {
             .checked_add(1)
             .ok_or(ScreenConnectionIssue::IdExhausted)?;
         view.desired_offset = offset;
+        // Output may arrive before the feed reopens. Without a frame yet,
+        // the offset still counts from the one the last request named.
+        view.desired_measured_at = view
+            .projection
+            .frame()
+            .map(|frame| frame.metadata.scrolled_lines)
+            .or(view.desired_measured_at);
         if view.closing == Some(Closing::Viewport) {
             return Ok(true);
         }
@@ -285,6 +299,7 @@ impl ScreenConnection {
             .map_err(|_| ScreenConnectionIssue::IdExhausted)?;
         view.remote = remote;
         view.history_offset = view.desired_offset;
+        view.measured_at = view.desired_measured_at.filter(|_| view.desired_offset > 0);
         view.offer = None;
         view.pending = None;
         view.retry = None;
@@ -384,7 +399,7 @@ impl ScreenConnection {
         // scratch or bulk capacity. Spread retries without serializing the
         // independent long polls that may go idle.
         let slot = self.next_capacity_retry_slot;
-        self.next_capacity_retry_slot = (slot + 1) % MAX_CLIENT_SCREENS;
+        self.next_capacity_retry_slot = (slot + 1) % CAPACITY_RETRY_SLOTS;
         delay + Duration::from_millis(slot as u64 * CAPACITY_RETRY_SPACING_MS)
     }
     pub fn take_retries(&mut self) -> Vec<ScreenRetry> {
@@ -446,6 +461,7 @@ impl ScreenConnection {
                         rpc,
                         &rpc::ScreenNext {
                             history_offset: view.history_offset,
+                            measured_at: view.measured_at,
                             view: view.remote,
                             terminal: view.terminal,
                             after: view.projection.cursor().cloned(),
@@ -532,7 +548,7 @@ impl ScreenConnection {
                         | rpc::ScreenReply::Update { view, cursor, .. } => (*view, cursor),
                     };
                     if number != view.remote
-                        || cursor.viewport > view.history_offset
+                        || (view.history_offset == 0 && cursor.viewport != 0)
                         || cursor.epoch != view.epoch
                         || cursor.terminal != view.terminal
                     {
@@ -693,20 +709,23 @@ impl ScreenConnection {
             return Err(ScreenConnectionIssue::MalformedReply);
         }
         let view = self.views.get_mut(&fetch.view).expect("fetch view");
-        let history_lines = match &packet {
-            Packet::Snapshot(snapshot) => snapshot.metadata.history_lines,
-            Packet::Delta(delta) => delta
-                .metadata
-                .history_lines
-                .or_else(|| view.projection.frame().map(|f| f.metadata.history_lines))
-                .ok_or(ScreenConnectionIssue::MalformedReply)?,
-        };
-        if cursor.viewport != view.history_offset.min(history_lines) {
-            return Err(ScreenConnectionIssue::MalformedReply);
+        // The first frame shows the lines the offset named, or the oldest
+        // ones left. Later frames keep them, also across a resize.
+        if let Packet::Snapshot(Snapshot { metadata, .. }) = &packet
+            && view.projection.frame().is_none()
+        {
+            let moved = view
+                .measured_at
+                .map_or(0, |then| metadata.scrolled_lines.saturating_sub(then));
+            let expected = u64::from(view.history_offset).saturating_add(moved);
+            if u64::from(cursor.viewport) != expected.min(u64::from(metadata.history_lines)) {
+                return Err(ScreenConnectionIssue::MalformedReply);
+            }
         }
         view.projection
             .install(view.projection_id, packet)
             .map_err(|_| ScreenConnectionIssue::MalformedReply)?;
+        view.desired_offset = fetch.cursor.viewport;
         view.offer = None;
         view.downloads = 0;
         view.exit = fetch.exit;

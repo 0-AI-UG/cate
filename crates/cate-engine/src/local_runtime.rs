@@ -284,6 +284,12 @@ impl LocalRuntime {
             .0
             .enable_agent_discovery(hook_bridge)
     }
+    /// A shell follows every command and agent that ends, as in Electron.
+    pub fn continue_terminals(&self) {
+        if let Some(terminals) = &self.terminals {
+            terminals.0.continue_automatically();
+        }
+    }
     /// Price agent usage with public model rates, downloaded once a day.
     pub fn enable_model_rates(&self) {
         self.trust().enable_model_rates();
@@ -366,7 +372,7 @@ impl LocalRuntime {
         }
         self.complete_explicit_start().await?;
         if let Some(terminals) = &self.terminals {
-            terminals.0.recover_agent_sources().await;
+            terminals.0.recover_agents().await;
         }
         let Self {
             document,
@@ -513,6 +519,7 @@ impl LocalRuntime {
         let mut owner_finished = None;
         let mut idle_failure = None;
         let resource_drain = resources.clone();
+        let continued_sessions = service_sessions.clone();
         let served = endpoint
             .clone()
             .serve_resources(
@@ -590,6 +597,12 @@ impl LocalRuntime {
                         result = idle => { idle_failure = result.err(); },
                         result = reaper_trust.drive_processes() => { idle_failure = result.err().map(io::Error::other); },
                         () = caption_trust.drive_agent_captions(caption_document) => {},
+                        () = async {
+                            match &continued_sessions {
+                                Some(sessions) => sessions.drive_continuations().await,
+                                None => std::future::pending().await,
+                            }
+                        } => {},
                         result = &mut task => { owner_finished = Some(result); },
                     }
                     None

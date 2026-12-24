@@ -57,6 +57,7 @@ async fn answer<M: RpcMethod>(peer: &mut ScreenPeer, request: u64) -> M::Output 
 /// Types a command that leaves `note` in the home folder, and sees it printed.
 async fn use_terminal(workspace: &mut Workspace, terminal: u64, sequence: u64, note: &str) {
     let mut view = ScreenNext {
+        measured_at: None,
         view: 1,
         terminal,
         history_offset: 0,

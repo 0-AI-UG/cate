@@ -1,6 +1,6 @@
 use crate::{
     BulkCapture, BulkPublication, BulkResourceError, BulkSession, ScreenPublisher, TrustError,
-    TrustHandle, TrustedProcessError, TrustedProcessId,
+    TrustHandle, TrustedProcessError, TrustedProcessId, terminal_screen::ScrollPosition,
 };
 use cate_protocol::{
     Reply, RpcError, RpcErrorCode, RpcMethod, screen_rpc as rpc, terminal_screen::ScreenEncoding,
@@ -16,10 +16,14 @@ use std::{
     time::Duration,
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
-pub const MAX_SCREEN_VIEWERS: usize = 64;
+/// Four clients that show every terminal of the workspace.
+pub const MAX_SCREEN_VIEWERS: usize = 4 * PER_CONTROL;
 pub const MAX_SCREEN_RETAINED_BYTES: usize = 128 * 1024 * 1024;
 pub const SCREEN_SCRATCH_BYTES: usize = 64 * 1024 * 1024;
-const PER_CONTROL: usize = 8;
+const PER_CONTROL: usize = rpc::MAX_VIEWS;
+/// How long a screen waits for the frames before it, and how often it asks.
+const TURN_WAIT: Duration = Duration::from_secs(3);
+const TURN_POLL: Duration = Duration::from_millis(10);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScreenFeedUsage {
     pub viewers: usize,
@@ -115,6 +119,7 @@ impl Drop for Charge {
 }
 struct State {
     publisher: ScreenPublisher,
+    position: ScrollPosition,
     publication: Option<BulkPublication>,
     reply: Option<rpc::ScreenReply>,
     changes: Option<watch::Receiver<crate::terminal_screen::ScreenRevision>>,
@@ -128,6 +133,7 @@ fn screen_retired(open: Option<&watch::Receiver<bool>>) -> bool {
 struct Slot {
     terminal: u64,
     history_offset: u16,
+    measured_at: Option<u64>,
     open: AtomicBool,
     busy: AtomicBool,
     closed: watch::Sender<bool>,
@@ -163,6 +169,7 @@ struct Preparation {
 }
 struct PreparedInput {
     frame: cate_protocol::terminal_screen::Frame,
+    position: ScrollPosition,
     exit: Option<std::process::ExitStatus>,
     slot: Arc<Slot>,
     publisher: crate::BulkPublisher,
@@ -180,6 +187,7 @@ impl PreparedInput {
         }
         let mut candidate = state.publisher.clone();
         let cursor = self.frame.cursor.clone();
+        let position = self.position.shown(&self.frame);
         candidate.prepare(self.frame).map_err(|_| Failure::Busy)?;
         let bytes = candidate
             .pending_bytes()
@@ -204,6 +212,7 @@ impl PreparedInput {
         }
         state.charge.resize(candidate.retained_bytes())?;
         state.publisher = candidate;
+        state.position = position;
         state.publication = Some(publication);
         state.reply = Some(reply.clone());
         Ok(reply)
@@ -275,10 +284,11 @@ impl Failure {
 impl ScreenService {
     /// The view's slot, and whether the request just made it visible.
     fn admit(&self, request: &rpc::ScreenNext) -> Result<Arc<Slot>, Failure> {
-        let mut views = self.views.try_lock().map_err(|_| Failure::Busy)?;
+        let mut views = self.views.lock().map_err(|_| Failure::Internal)?;
         if let Some(slot) = views.entries.get(&request.view) {
             return if slot.terminal == request.terminal
                 && slot.history_offset == request.history_offset
+                && slot.measured_at == request.measured_at
             {
                 Ok(slot.clone())
             } else {
@@ -295,11 +305,13 @@ impl ScreenService {
         let slot = Arc::new(Slot {
             terminal: request.terminal,
             history_offset: request.history_offset,
+            measured_at: request.measured_at,
             open: AtomicBool::new(true),
             busy: AtomicBool::new(false),
             closed: watch::channel(false).0,
             state: Mutex::new(State {
                 publisher: ScreenPublisher::with_encoding(ScreenEncoding::Binary),
+                position: ScrollPosition::new(request.history_offset, request.measured_at),
                 publication: None,
                 reply: None,
                 changes: None,
@@ -316,7 +328,7 @@ impl ScreenService {
         Ok(slot)
     }
     fn close(&self, view: u64) -> Result<bool, Failure> {
-        let mut views = self.views.try_lock().map_err(|_| Failure::Busy)?;
+        let mut views = self.views.lock().map_err(|_| Failure::Internal)?;
         views.high_water = views.high_water.max(view);
         if let Some(slot) = views.entries.remove(&view) {
             slot.close();
@@ -342,8 +354,22 @@ impl ScreenService {
         }
         let bulk = self.bulk.as_ref().ok_or(Failure::Unauthorized)?;
         let slot = self.admit(&request)?;
-        let busy = slot.lease()?;
-        let result = self.next_owned(&request, bulk, slot.clone(), busy).await;
+        let mut busy = slot.lease()?;
+        let mut turn = None;
+        let result = loop {
+            let result = self.next_owned(&request, bulk, slot.clone(), busy).await;
+            if !matches!(result, Err(Failure::Busy)) {
+                break result;
+            }
+            // Many screens change at once, and a connection reads two frames
+            // at a time: the others wait here instead of being refused.
+            let deadline = *turn.get_or_insert_with(|| tokio::time::Instant::now() + TURN_WAIT);
+            if tokio::time::Instant::now() >= deadline {
+                break result;
+            }
+            tokio::time::sleep(TURN_POLL).await;
+            busy = slot.lease()?;
+        };
         if matches!(result, Err(Failure::Gone | Failure::Internal)) {
             self.retire(request.view, &slot);
         }
@@ -358,7 +384,7 @@ impl ScreenService {
     ) -> Result<rpc::ScreenReply, Failure> {
         let publisher = bulk.publisher();
         let mut closed = slot.closed.subscribe();
-        let (baseline, changes, screen_open) = {
+        let (baseline, position, changes, screen_open) = {
             let mut state = slot.state.try_lock().map_err(|_| Failure::Busy)?;
             if screen_retired(state.screen_open.as_ref()) {
                 return Err(Failure::Gone);
@@ -389,6 +415,7 @@ impl ScreenService {
             }
             (
                 state.publisher.acknowledged_cursor().cloned(),
+                state.position,
                 state.changes.clone(),
                 state.screen_open.clone(),
             )
@@ -473,7 +500,7 @@ impl ScreenService {
         let (frame, exit, guard) = self
             .feeds
             .trust
-            .terminal_frame_guarded(id, slot.history_offset, guard)
+            .terminal_frame_guarded(id, position, guard)
             .await
             .map_err(Failure::from)?;
         let Preparation {
@@ -484,6 +511,7 @@ impl ScreenService {
         let view = request.view;
         let input = PreparedInput {
             frame,
+            position,
             exit,
             slot,
             publisher,

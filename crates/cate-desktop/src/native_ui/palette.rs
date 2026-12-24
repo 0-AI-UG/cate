@@ -517,6 +517,7 @@ fn workspace_commands(views: Views, document: Option<&Document>) -> Vec<ShellCom
         ShellCommand::Canvas(CanvasCommand::Redo),
         ShellCommand::Skills,
         ShellCommand::Canvas(CanvasCommand::Panel(PanelAction::FitTerminal)),
+        ShellCommand::Canvas(CanvasCommand::Panel(PanelAction::RestartTerminal)),
     ]);
     candidates.extend(
         cate_model::interaction::CANVAS_ACTIONS

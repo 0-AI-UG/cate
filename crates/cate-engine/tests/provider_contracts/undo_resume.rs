@@ -1,4 +1,4 @@
-//! Undo of a closed agent terminal, for each provider with a CLI that records
+//! Undo of a closed agent terminal and a restart of the runtime, for each provider with a CLI that records
 //! how it was started. No real agent, account or session takes part.
 use super::*;
 use std::process::Command;
@@ -10,6 +10,8 @@ const LEAF: &str = "last-entry";
 /// its turn, `end.json`. `typed` gets every byte a resumed agent receives.
 const AGENT: &str = r#"#!/bin/sh
 set -eu
+# The runtime asks Codex about its hooks this way.
+if [ "${1-}" = app-server ]; then exit 0; fi
 cd "$PWD"
 { pwd -P; for arg in "$@"; do printf '%s\n' "$arg"; done; echo --; } >> "$CATE_FIXTURE/starts"
 report() {
@@ -26,7 +28,9 @@ if [ $# = 0 ]; then
     while :; do /bin/sleep 0.05; done
 fi
 /bin/stty raw -echo
-exec /bin/cat >> "$CATE_FIXTURE/typed"
+/bin/cat >> "$CATE_FIXTURE/typed" < /dev/tty &
+while [ ! -f "$CATE_FIXTURE/quit" ]; do /bin/sleep 0.05; done
+kill $!
 "#;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -50,6 +54,11 @@ async fn undo_continues_the_session_of_a_closed_opencode() {
     check(AgentProvider::OpenCode).await;
 }
 
+#[tokio::test]
+async fn undo_continues_the_session_of_a_closed_codex() {
+    check(AgentProvider::Codex).await;
+}
+
 async fn check(provider: AgentProvider) {
     for closed in [Closed::Idle, Closed::InItsTurn] {
         timeout(Duration::from_secs(30), undo_twice(provider, closed))
@@ -65,13 +74,9 @@ fn session_id(provider: AgentProvider) -> &'static str {
     }
 }
 
-/// The agent's own store for the session, the variable that names it, and the
+/// The session in the agent's own store, where it is by default, and the
 /// arguments that continue the session.
-fn store(
-    provider: AgentProvider,
-    root: &Path,
-    workspace: &Path,
-) -> (PathBuf, (&'static str, PathBuf), [String; 2]) {
+fn store(provider: AgentProvider, root: &Path, workspace: &Path) -> (PathBuf, [String; 2]) {
     let session = session_id(provider);
     match provider {
         AgentProvider::ClaudeCode => {
@@ -79,7 +84,7 @@ fn store(
                 .to_str()
                 .unwrap()
                 .replace(|character: char| !character.is_ascii_alphanumeric(), "-");
-            let home = root.join("claude-home");
+            let home = root.join(".claude");
             let file = home.join(format!("projects/{bucket}/{session}.jsonl"));
             fs::create_dir_all(file.parent().unwrap()).unwrap();
             let user = serde_json::json!({
@@ -89,10 +94,10 @@ fn store(
             });
             fs::write(&file, format!("{user}\n")).unwrap();
             let args = ["--resume".into(), session.into()];
-            (file, ("CLAUDE_CONFIG_DIR", home), args)
+            (file, args)
         }
         AgentProvider::Pi => {
-            let home = root.join("pi-home");
+            let home = root.join(".pi/agent");
             let file = home.join(format!("sessions/project/date_{session}.jsonl"));
             fs::create_dir_all(file.parent().unwrap()).unwrap();
             let header = serde_json::json!({
@@ -104,10 +109,11 @@ fn store(
             });
             fs::write(&file, format!("{header}\n{entry}\n")).unwrap();
             let args = ["--session".into(), file.to_str().unwrap().into()];
-            (file, ("PI_CODING_AGENT_DIR", home), args)
+            (file, args)
         }
         AgentProvider::OpenCode => {
-            let file = root.join("opencode.db");
+            let file = root.join(".local/share/opencode/opencode.db");
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
             let db = rusqlite::Connection::open(&file).unwrap();
             db.execute_batch(
                 "CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT, parent_id TEXT, time_created INTEGER, title TEXT);
@@ -121,9 +127,19 @@ fn store(
             )
             .unwrap();
             let args = ["--session".into(), session.into()];
-            (file.clone(), ("OPENCODE_DB", file), args)
+            (file, args)
         }
-        AgentProvider::Codex => unreachable!("resume.rs covers Codex"),
+        AgentProvider::Codex => {
+            let home = root.join(".codex");
+            let file = home.join(format!("sessions/rollout-cate-{session}.jsonl"));
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let header = serde_json::json!({
+                "type": "session_meta", "payload": {"id": session, "cwd": workspace}
+            });
+            fs::write(&file, format!("{header}\n")).unwrap();
+            let args = ["resume".into(), session.into()];
+            (file, args)
+        }
     }
 }
 
@@ -162,16 +178,29 @@ fn hooks(provider: AgentProvider, workspace: &Path, file: &Path) -> [serde_json:
                 status("idle".into()),
             ]
         }
-        AgentProvider::Codex => unreachable!("resume.rs covers Codex"),
+        AgentProvider::Codex => ["SessionStart", "UserPromptSubmit", "Stop"].map(|kind| {
+            serde_json::json!({
+                "hook_event_name": kind, "source": "startup", "session_id": session,
+                "turn_id": "fixture-turn", "cwd": workspace, "transcript_path": file
+            })
+        }),
     }
 }
 
-async fn undo_twice(provider: AgentProvider, closed: Closed) {
-    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+/// A folder with the agent, its store and what it reports.
+struct Prepared {
+    root: PathBuf,
+    workspace: PathBuf,
+    file: PathBuf,
+    resume: [String; 2],
+    profile: AgentLaunchProfile,
+}
+
+fn prepare(fixture: &TestRun, provider: AgentProvider, closed: Closed) -> Prepared {
     let root = fixture.root().canonicalize().unwrap();
     let workspace = root.join("p");
     fs::create_dir(&workspace).unwrap();
-    let (file, (variable, home), resume) = store(provider, &root, &workspace);
+    let (file, resume) = store(provider, &root, &workspace);
     let cli = std::env::var("CATE_TEST_CLI").expect("injected CLI artifact");
     for (name, hook) in ["start", "turn", "end"]
         .into_iter()
@@ -196,12 +225,29 @@ async fn undo_twice(provider: AgentProvider, closed: Closed) {
         executable,
         hook_bridge: Some(PathBuf::from(&cli)),
         environment: BTreeMap::from([
-            (variable.into(), home.to_str().unwrap().into()),
             ("HOME".into(), root.to_str().unwrap().into()),
             ("CATE_FIXTURE".into(), root.to_str().unwrap().into()),
             ("CATE_FIXTURE_CLI".into(), cli),
         ]),
     };
+    Prepared {
+        root,
+        workspace,
+        file,
+        resume,
+        profile,
+    }
+}
+
+async fn undo_twice(provider: AgentProvider, closed: Closed) {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let Prepared {
+        root,
+        workspace,
+        file,
+        resume,
+        profile,
+    } = prepare(&fixture, provider, closed);
 
     let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
     let mut runtime = config.start_local_terminals().await.unwrap();
@@ -308,4 +354,320 @@ async fn wait_settled(peer: &mut Peer) -> rpc::SessionInfo {
     })
     .await
     .expect("the returned terminal settles")
+}
+
+#[tokio::test]
+async fn a_restarted_runtime_continues_the_session_of_claude_code() {
+    check_restart(AgentProvider::ClaudeCode).await;
+}
+
+#[tokio::test]
+async fn a_restarted_runtime_continues_the_session_of_codex() {
+    check_restart(AgentProvider::Codex).await;
+}
+
+#[tokio::test]
+async fn a_restarted_runtime_continues_the_session_of_opencode() {
+    check_restart(AgentProvider::OpenCode).await;
+}
+
+#[tokio::test]
+async fn a_restarted_runtime_continues_the_session_of_pi() {
+    check_restart(AgentProvider::Pi).await;
+}
+
+async fn check_restart(provider: AgentProvider) {
+    for stopped in [Closed::Idle, Closed::InItsTurn] {
+        timeout(Duration::from_secs(60), restart(provider, stopped))
+            .await
+            .unwrap_or_else(|_| panic!("{provider:?} stopped {stopped:?}: deadline"));
+    }
+}
+
+/// The agent runs when the runtime stops, continues in the next runtime and
+/// in the one after it, and not once it ended by itself.
+async fn restart(provider: AgentProvider, stopped: Closed) {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let prepared = prepare(&fixture, provider, stopped);
+    let (root, workspace) = (&prepared.root, &prepared.workspace);
+    let config = EngineConfig::new(workspace, &root.join("d")).unwrap();
+    let starts = || fs::read_to_string(root.join("starts")).unwrap_or_default();
+    let mut expected = format!("{}\n--\n", workspace.display());
+    let resumed = format!(
+        "{}\n{}\n{}\n--\n",
+        workspace.display(),
+        prepared.resume[0],
+        prepared.resume[1]
+    );
+    for run in 0..4 {
+        let shell = cate_engine::TerminalShellProfile {
+            preferred: Some(cate_engine::ShellCandidate {
+                program: "/bin/sh".into(),
+                args: Vec::new(),
+            }),
+            fallbacks: Vec::new(),
+            home: root.clone(),
+            terminal_type: "xterm-256color".into(),
+            environment: BTreeMap::new(),
+        };
+        let mut runtime = config
+            .start_local_terminals_with_shell(shell)
+            .await
+            .unwrap();
+        runtime
+            .configure_agent_launches(BTreeMap::from([(provider, prepared.profile.clone())]))
+            .unwrap();
+        runtime.continue_terminals();
+        let trust = runtime.trust();
+        if run == 0 {
+            let expected = trust.current().cursor;
+            let change = TrustChange {
+                expected,
+                trusted: true,
+            };
+            trust.change(change).await.unwrap();
+        }
+        let (stop, stopping) = oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopping.await;
+        }));
+        let mut peer = Peer::open(&config).await;
+        if run == 0 {
+            let contract = contracts()
+                .into_iter()
+                .find(|contract| contract.provider == provider)
+                .unwrap();
+            let epoch = snapshot(&mut peer).await.epoch;
+            create_panels(&mut peer, epoch, &[contract]).await;
+            let session = peer.call::<rpc::Sessions>(&()).await.sessions.remove(0).id;
+            let launched = peer
+                .call::<rpc::LaunchAgent>(&launch(provider, session))
+                .await;
+            assert!(
+                matches!(launched.outcome, rpc::LaunchOutcome::Started { .. }),
+                "{launched:?}"
+            );
+            wait_file(&root.join("ready")).await;
+            // The runtime writes down the session a moment after the hook.
+            sleep(Duration::from_millis(500)).await;
+        } else if run < 3 {
+            let row = wait_settled(&mut peer).await;
+            assert_eq!(
+                row.state,
+                rpc::SessionState::Running,
+                "{provider:?} stopped {stopped:?}, run {run}"
+            );
+            expected += &resumed;
+            timeout(WAIT, async {
+                while starts().len() < expected.len() {
+                    sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the agent continues");
+        } else {
+            // The agent of the last run had ended, so its terminal is empty.
+            let row = wait_settled(&mut peer).await;
+            assert_eq!(row.state, rpc::SessionState::Idle, "{provider:?}");
+        }
+        assert_eq!(starts(), expected, "{provider:?} stopped {stopped:?}");
+        if run == 2 {
+            let row = retry_capacity::<rpc::Sessions>(&mut peer, &())
+                .await
+                .sessions
+                .remove(0);
+            fs::write(root.join("quit"), []).unwrap();
+            // A shell follows the agent that ended.
+            timeout(WAIT, async {
+                loop {
+                    let now = retry_capacity::<rpc::Sessions>(&mut peer, &())
+                        .await
+                        .sessions
+                        .remove(0);
+                    if now.state == rpc::SessionState::Running && now.terminal != row.terminal {
+                        break;
+                    }
+                    sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("a shell follows the agent");
+        }
+        drop((peer, trust));
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    }
+}
+
+/// The runtime writes the session down while the agent runs, and forgets it
+/// when the person stops the agent.
+#[tokio::test]
+async fn an_agent_the_person_stopped_has_no_session_to_continue() {
+    timeout(Duration::from_secs(30), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let provider = AgentProvider::ClaudeCode;
+        let prepared = prepare(&fixture, provider, Closed::Idle);
+        let config = EngineConfig::new(&prepared.workspace, &prepared.root.join("d")).unwrap();
+        let mut runtime = config.start_local_terminals().await.unwrap();
+        runtime
+            .configure_agent_launches(BTreeMap::from([(provider, prepared.profile)]))
+            .unwrap();
+        let trust = runtime.trust();
+        let expected = trust.current().cursor;
+        let change = TrustChange {
+            expected,
+            trusted: true,
+        };
+        trust.change(change).await.unwrap();
+        let (stop, stopped) = oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut peer = Peer::open(&config).await;
+        let contract = contracts()
+            .into_iter()
+            .find(|contract| contract.provider == provider)
+            .unwrap();
+        let epoch = snapshot(&mut peer).await.epoch;
+        create_panels(&mut peer, epoch, &[contract]).await;
+        let session = peer.call::<rpc::Sessions>(&()).await.sessions.remove(0).id;
+        peer.call::<rpc::LaunchAgent>(&launch(provider, session.clone()))
+            .await;
+        let store = config.runtime.directory().join("claude-resume.json");
+        let kept = || -> usize {
+            let state: serde_json::Value =
+                serde_json::from_slice(&fs::read(&store).unwrap()).unwrap();
+            state["entries"].as_array().unwrap().len()
+        };
+        wait_file(&store).await;
+        assert_eq!(kept(), 1);
+        let request = rpc::StopRequest {
+            session,
+            operation: 1,
+            discard: true,
+        };
+        peer.call::<rpc::Stop>(&request).await;
+        while kept() != 0 {
+            sleep(Duration::from_millis(10)).await;
+        }
+        drop((peer, trust));
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    })
+    .await
+    .expect("stopped agent fixture deadline");
+}
+
+/// As the app runs it: the engine is a process of its own that is killed, and
+/// the agent is only on the PATH of the login shell.
+#[tokio::test]
+async fn a_killed_engine_finds_its_agent_after_the_login_and_continues_it() {
+    timeout(Duration::from_secs(60), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let provider = AgentProvider::ClaudeCode;
+        let prepared = prepare(&fixture, provider, Closed::InItsTurn);
+        let (root, workspace) = (&prepared.root, &prepared.workspace);
+        let config = EngineConfig::new(workspace, &root.join("d")).unwrap();
+        let bin = root.join("bin");
+        fs::create_dir(&bin).unwrap();
+        let mut wrapper = String::from("#!/bin/sh\n");
+        for (key, value) in &prepared.profile.environment {
+            wrapper += &format!("export {key}='{value}'\n");
+        }
+        wrapper += &format!("exec '{}' \"$@\"\n", prepared.profile.executable.display());
+        let agent = bin.join("claude");
+        fs::write(&agent, wrapper).unwrap();
+        fs::set_permissions(&agent, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(
+            root.join(".profile"),
+            format!("export PATH=\"{}:$PATH\"\n", bin.display()),
+        )
+        .unwrap();
+        let serve = || {
+            tokio::process::Command::new(
+                std::env::var_os("CATE_TEST_ENGINE").expect("injected engine artifact"),
+            )
+            .env_clear()
+            .arg("serve")
+            .arg(workspace)
+            .arg("--data-root")
+            .arg(root.join("d"))
+            .args(["--shell", "/bin/sh", "--shell-arg=-l", "--shell-home"])
+            .arg(root)
+            .args(["--shell-env=PATH=/usr/bin:/bin"])
+            .args(["--login-environment-program", "/usr/bin/env"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap()
+        };
+        let starts = || fs::read_to_string(root.join("starts")).unwrap_or_default();
+
+        // Claude Code writes its transcript a moment after its first hooks.
+        let late = root.join("late-transcript");
+        fs::rename(&prepared.file, &late).unwrap();
+        let mut engine = serve();
+        let mut peer = open_when_ready(&config).await;
+        let trust = peer.call::<cate_protocol::trust_rpc::Snapshot>(&()).await;
+        let changed = peer
+            .call::<cate_protocol::trust_rpc::Change>(&TrustChange {
+                expected: trust.cursor,
+                trusted: true,
+            })
+            .await;
+        assert!(changed.trusted);
+        let contract = contracts()
+            .into_iter()
+            .find(|contract| contract.provider == provider)
+            .unwrap();
+        let epoch = snapshot(&mut peer).await.epoch;
+        create_panels(&mut peer, epoch, &[contract]).await;
+        while retry_capacity::<rpc::AgentProviders>(&mut peer, &())
+            .await
+            .is_empty()
+        {
+            sleep(Duration::from_millis(50)).await;
+        }
+        let session = peer.call::<rpc::Sessions>(&()).await.sessions.remove(0).id;
+        let launched =
+            retry_capacity::<rpc::LaunchAgent>(&mut peer, &launch(provider, session)).await;
+        assert!(
+            matches!(launched.outcome, rpc::LaunchOutcome::Started { .. }),
+            "{launched:?}"
+        );
+        wait_file(&root.join("ready")).await;
+        let first = starts();
+        fs::rename(&late, &prepared.file).unwrap();
+        wait_file(&config.runtime.directory().join("claude-resume.json")).await;
+        drop(peer);
+        engine.kill().await.unwrap();
+
+        let _engine = serve();
+        let mut peer = open_when_ready(&config).await;
+        let row = wait_settled(&mut peer).await;
+        assert_eq!(row.state, rpc::SessionState::Running);
+        while starts().len() <= first.len() {
+            sleep(Duration::from_millis(10)).await;
+        }
+        sleep(Duration::from_millis(100)).await;
+        assert_eq!(
+            starts(),
+            format!(
+                "{first}{}\n{}\n{}\n--\n",
+                workspace.display(),
+                prepared.resume[0],
+                prepared.resume[1]
+            )
+        );
+    })
+    .await
+    .expect("killed engine fixture deadline");
+}
+
+async fn open_when_ready(config: &EngineConfig) -> Peer {
+    while connect_local(&config.runtime.socket()).await.is_err() {
+        sleep(Duration::from_millis(20)).await;
+    }
+    Peer::open(config).await
 }

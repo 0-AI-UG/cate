@@ -8,29 +8,34 @@
          const MOUSE_MODE              = Self::MOUSE_REPORT_CLICK.bits() | Self::MOUSE_MOTION.bits() | Self::MOUSE_DRAG.bits();
          const KITTY_KEYBOARD_PROTOCOL = Self::DISAMBIGUATE_ESC_CODES.bits()
                                        | Self::REPORT_EVENT_TYPES.bits()
-@@ -299,6 +300,12 @@
+@@ -299,7 +300,16 @@
      ///
      /// Range going from top to bottom of the terminal, indexed from the top of the viewport.
      scroll_region: Range<Line>,
 +
 +    /// Lines moved above the live viewport, including evicted lines.
 +    scrolled_lines: u64,
-+
+ 
 +    /// Retires absolute selection coordinates on changes that remap rows.
 +    selection_generation: u64,
- 
++
++    /// Changes when the history changed other than by lines scrolled into it.
++    history_generation: u64,
++
      /// Modified terminal colors.
      colors: Colors,
-@@ -441,6 +448,8 @@
+ 
+@@ -441,6 +451,9 @@
              selection: Default::default(),
              title: Default::default(),
              mode: Default::default(),
 +            scrolled_lines: 0,
 +            selection_generation: 0,
++            history_generation: 0,
          }
      }
  
-@@ -536,12 +545,12 @@
+@@ -536,12 +549,12 @@
              Some(Selection { ty: SelectionType::Block, .. }) => {
                  for line in (start.line.0..end.line.0).map(Line::from) {
                      res += self
@@ -45,7 +50,7 @@
              },
              Some(Selection { ty: SelectionType::Lines, .. }) => {
                  res = self.bounds_to_string(start, end) + "\n";
-@@ -562,10 +571,22 @@
+@@ -562,18 +575,31 @@
              let start_col = if line == start.line { start.column } else { Column(0) };
              let end_col = if line == end.line { end.column } else { self.last_column() };
  
@@ -54,8 +59,8 @@
          }
  
          res.strip_suffix('\n').map(str::to_owned).unwrap_or(res)
-+    }
-+
+     }
+ 
 +    /// Copy complete viewport rows with concealed glyphs represented by blank cells.
 +    pub fn visible_rows_to_string(&self, top: Line, bottom: Line) -> String {
 +        let mut text = String::new();
@@ -66,10 +71,11 @@
 +            text.pop();
 +        }
 +        text
-     }
- 
++    }
++
      /// Convert a single line in the grid to a String.
-@@ -574,6 +595,7 @@
+     fn line_to_string(
+         &self,
          line: Line,
          mut cols: Range<Column>,
          include_wrapped_wide: bool,
@@ -77,7 +83,7 @@
      ) -> String {
          let mut text = String::new();
  
-@@ -581,7 +603,7 @@
+@@ -581,7 +607,7 @@
          let line_length = cmp::min(grid_line.line_length(), cols.end + 1);
  
          // Include wide char when trailing spacer is selected.
@@ -86,7 +92,7 @@
              cols.start -= 1;
          }
  
-@@ -598,11 +620,19 @@
+@@ -598,11 +624,19 @@
                  }
              }
  
@@ -107,13 +113,24 @@
                  // Push cells primary character.
                  text.push(cell.c);
  
-@@ -651,6 +681,15 @@
+@@ -651,6 +685,26 @@
          &mut self.grid
      }
  
 +    /// The absolute top of the live viewport and its selection generation.
 +    pub fn selection_coordinates(&self) -> (u64, u64) {
 +        (self.scrolled_lines, self.selection_generation)
++    }
++
++    /// The count of scrolled lines and the generation of the retained history.
++    /// Within one generation every line counted entered the active history.
++    pub fn history_coordinates(&self) -> (u64, u64) {
++        (self.scrolled_lines, self.history_generation)
++    }
++
++    fn retire_history_coordinates(&mut self) {
++        self.history_generation = self.history_generation.saturating_add(1);
++        self.retire_selection_coordinates();
 +    }
 +
 +    fn retire_selection_coordinates(&mut self) {
@@ -123,7 +140,7 @@
      /// Resize terminal to new dimensions.
      pub fn resize<S: Dimensions>(&mut self, size: S) {
          let old_cols = self.columns();
-@@ -676,6 +715,11 @@
+@@ -676,6 +730,11 @@
          let is_alt = self.mode.contains(TermMode::ALT_SCREEN);
          self.grid.resize(!is_alt, num_lines, num_cols);
          self.inactive_grid.resize(is_alt, num_lines, num_cols);
@@ -131,19 +148,19 @@
 +            .scrolled_lines
 +            .max(self.grid.history_size() as u64)
 +            .max(self.inactive_grid.history_size() as u64);
-+        self.retire_selection_coordinates();
++        self.retire_history_coordinates();
  
          // Invalidate selection and tabs only when necessary.
          if old_cols != num_cols {
-@@ -712,6 +756,7 @@
+@@ -712,6 +771,7 @@
  
      /// Swap primary and alternate screen buffer.
      pub fn swap_alt(&mut self) {
-+        self.retire_selection_coordinates();
++        self.retire_history_coordinates();
          if !self.mode.contains(TermMode::ALT_SCREEN) {
              // Set alt screen cursor to the current primary screen cursor.
              self.inactive_grid.cursor = self.grid.cursor.clone();
-@@ -747,6 +792,10 @@
+@@ -747,6 +807,10 @@
  
          let region = origin..self.scroll_region.end;
  
@@ -154,21 +171,21 @@
          // Scroll selection.
          self.selection =
              self.selection.take().and_then(|s| s.rotate(self, &region, -(lines as i32)));
-@@ -773,6 +822,13 @@
-         lines = cmp::min(lines, (self.scroll_region.end - self.scroll_region.start).0 as usize);
+@@ -774,6 +838,13 @@
  
          let region = origin..self.scroll_region.end;
-+
+ 
 +        if region.start == 0 {
 +            self.scrolled_lines = self.scrolled_lines.saturating_add(lines as u64);
 +        }
 +        if lines != 0 && (region.start != 0 || region.end.0 as usize != self.screen_lines()) {
 +            self.retire_selection_coordinates();
 +        }
- 
++
          // Scroll selection.
          self.selection = self.selection.take().and_then(|s| s.rotate(self, &region, lines as i32));
-@@ -798,6 +854,7 @@
+ 
+@@ -798,6 +869,7 @@
          self.set_scrolling_region(1, None);
  
          // Clear grid.
@@ -176,7 +193,7 @@
          self.grid.reset_region(..);
          self.mark_fully_damaged();
      }
-@@ -1101,7 +1158,9 @@
+@@ -1101,7 +1173,9 @@
              }
          }
  
@@ -187,7 +204,7 @@
              self.write_at_cursor(c);
          } else {
              if self.grid.cursor.point.column + 1 >= columns {
-@@ -1786,12 +1845,14 @@
+@@ -1786,12 +1860,14 @@
                  self.selection = self.selection.take().filter(|s| !s.intersects_range(range));
              },
              ansi::ClearMode::All => {
@@ -203,17 +220,17 @@
  
                      // Compute number of lines scrolled by clearing the viewport.
                      let lines = self.grid.display_offset().saturating_sub(old_offset);
-@@ -1802,7 +1863,8 @@
+@@ -1802,7 +1878,8 @@
  
                  self.selection = None;
              },
 -            ansi::ClearMode::Saved if self.history_size() > 0 => {
 +            ansi::ClearMode::Saved => {
-+                self.retire_selection_coordinates();
++                self.retire_history_coordinates();
                  self.grid.clear_history();
  
                  self.vi_mode_cursor.point.line =
-@@ -1810,8 +1872,6 @@
+@@ -1810,8 +1887,6 @@
  
                  self.selection = self.selection.take().filter(|s| !s.intersects_range(..Line(0)));
              },
@@ -222,15 +239,15 @@
          }
  
          self.mark_fully_damaged();
-@@ -1833,6 +1893,7 @@
+@@ -1833,6 +1908,7 @@
      /// Reset all important fields in the term struct.
      #[inline]
      fn reset_state(&mut self) {
-+        self.retire_selection_coordinates();
++        self.retire_history_coordinates();
          if self.mode.contains(TermMode::ALT_SCREEN) {
              mem::swap(&mut self.grid, &mut self.inactive_grid);
          }
-@@ -1950,6 +2011,10 @@
+@@ -1950,6 +2026,10 @@
              },
              NamedPrivateMode::ShowCursor => self.mode.insert(TermMode::SHOW_CURSOR),
              NamedPrivateMode::CursorKeys => self.mode.insert(TermMode::APP_CURSOR),
@@ -241,7 +258,7 @@
              // Mouse protocols are mutually exclusive.
              NamedPrivateMode::ReportMouseClicks => {
                  self.mode.remove(TermMode::MOUSE_MODE);
-@@ -2013,6 +2078,10 @@
+@@ -2013,6 +2093,10 @@
              },
              NamedPrivateMode::ShowCursor => self.mode.remove(TermMode::SHOW_CURSOR),
              NamedPrivateMode::CursorKeys => self.mode.remove(TermMode::APP_CURSOR),
@@ -252,7 +269,7 @@
              NamedPrivateMode::ReportMouseClicks => {
                  self.mode.remove(TermMode::MOUSE_REPORT_CLICK);
                  self.event_proxy.send_event(Event::MouseCursorDirty);
-@@ -2055,6 +2124,9 @@
+@@ -2055,6 +2139,9 @@
                      style.blinking.into()
                  },
                  NamedPrivateMode::ShowCursor => self.mode.contains(TermMode::SHOW_CURSOR).into(),
@@ -364,7 +381,7 @@
      /// Completely reset the grid state.
 --- a/README.md
 +++ b/README.md
-@@ -112,3 +112,10 @@
+@@ -112,3 +112,11 @@
  Alacritty is released under the [Apache License, Version 2.0].
  
  [Apache License, Version 2.0]: https://github.com/alacritty/alacritty/blob/master/LICENSE-APACHE
@@ -373,5 +390,6 @@
 +
 +The patched terminal records X10 mouse press mode alongside the existing
 +tracking modes. It also exposes a monotonic count of rows scrolled above
-+the viewport and a selection generation that changes when the grid can
-+no longer resolve those row coordinates.
++the viewport, a selection generation that changes when the grid can
++no longer resolve those row coordinates, and a history generation that
++changes when the retained history changed other than by scrolling.

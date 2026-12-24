@@ -50,7 +50,7 @@ pub(super) fn active_panels<'a>(
 }
 
 /// Compact tab bar of a node's stack.
-const NODE_TAB_BAR: f64 = 26.0;
+pub(super) const NODE_TAB_BAR: f64 = 26.0;
 /// The strip a split node is grabbed by; a stack node is grabbed by its tab bar.
 const GRAB_STRIP: f64 = 22.0;
 /// Legacy node corner radius.

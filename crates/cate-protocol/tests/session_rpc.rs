@@ -60,7 +60,11 @@ fn session_lifecycle_contracts_bound_commands_catalogs_and_explicit_stop_progres
     r.args = vec!["\0".into()];
     assert!(!r.valid());
     r.args.clear();
-    r.history_lines = 4096;
+    r.size.rows = 256;
+    r.size.cols = 200;
+    r.history_lines = cate_protocol::terminal_screen::MAX_HISTORY_OFFSET;
+    assert!(r.valid(), "the longest history at a large size");
+    r.history_lines += 1;
     assert!(!r.valid());
     r.history_lines = 0;
     r.size.rows = 0;

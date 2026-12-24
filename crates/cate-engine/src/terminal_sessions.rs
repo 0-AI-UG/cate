@@ -101,8 +101,11 @@ struct Slot {
     /// Created by `cate agent start`: only its agent may launch here, so a
     /// viewer's automatic shell start cannot take the new terminal first.
     agent_reserved: AtomicBool,
-    /// Undo brought the panel back and the agent that ran in it continues.
+    /// The panel came back, by Undo or with the runtime, and the agent that
+    /// ran in it continues.
     returning: AtomicBool,
+    /// An agent's installer or sign-in, whose end Settings reads.
+    setup: AtomicBool,
 }
 impl Slot {
     fn caller(&self) -> crate::workspace::CallerScope {
@@ -130,6 +133,7 @@ impl Slot {
             restored_command: false,
             agent_reserved: AtomicBool::new(false),
             returning: AtomicBool::new(false),
+            setup: AtomicBool::new(false),
             status: Mutex::new(if unsupported {
                 Status::Unsupported
             } else {
@@ -190,6 +194,8 @@ struct State {
     busy: bool,
     stopped: bool,
     overflow: bool,
+    /// A shell follows every command and agent that ends.
+    continues: bool,
 }
 impl State {
     /// The host catalog, or the providers last discovered on the shell's PATH.
@@ -700,6 +706,16 @@ impl TerminalSessions {
             history_lines: request.terminal.history_lines,
             palette: request.terminal.palette,
         };
+        if let Some(slot) = self
+            .0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .sessions
+            .get(&wire.session.panel)
+            .filter(|slot| slot.id == wire.session)
+        {
+            slot.setup.store(true, Ordering::Release);
+        }
         self.launch_authorized_kind(wire, None, LaunchKind::Command)
             .await
     }
@@ -762,6 +778,7 @@ impl TerminalSessions {
             busy: false,
             stopped: false,
             overflow: false,
+            continues: false,
         })))
     }
     pub(crate) fn bind(&self, trust: TrustHandle, document: &Document) {
@@ -790,6 +807,9 @@ impl TerminalSessions {
             }
         }
         state.trust = Some(trust);
+    }
+    pub(crate) fn continue_automatically(&self) {
+        self.0.lock().unwrap_or_else(|p| p.into_inner()).continues = true;
     }
     pub(crate) fn bind_document_handle(&self, document: crate::DocumentHandle) {
         self.0.lock().unwrap_or_else(|p| p.into_inner()).document = Some(document);
@@ -862,7 +882,8 @@ impl TerminalSessions {
         caller
     }
 
-    pub(crate) async fn recover_agent_sources(&self) {
+    /// `wait`: how long a checkout may take to be known.
+    pub(crate) async fn recover_agent_sources(&self, wait: std::time::Duration) {
         let Some((trust, profiles, slots)) = ({
             let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
             state
@@ -894,6 +915,7 @@ impl TerminalSessions {
             return;
         }
         let mut callers = Vec::new();
+        let deadline = std::time::Instant::now() + wait;
         for slot in &slots {
             let idle = matches!(
                 *slot.status.lock().unwrap_or_else(|p| p.into_inner()),
@@ -902,7 +924,16 @@ impl TerminalSessions {
             if !idle {
                 continue;
             }
-            let Ok(binding) = self.bind_launch_worktree(slot).await else {
+            let binding = loop {
+                match self.bind_launch_worktree(slot).await {
+                    // Worktrees are read right after a start.
+                    Err(TerminalSessionError::Busy) if std::time::Instant::now() < deadline => {
+                        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                    }
+                    binding => break binding,
+                }
+            };
+            let Ok(binding) = binding else {
                 continue;
             };
             let caller = self.durable_caller(slot, false).await;

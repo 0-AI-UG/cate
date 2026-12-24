@@ -31,6 +31,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - `cate browser press` takes any key with modifiers (`a`, `Shift+Tab`, `Meta+a`) and `cate browser scroll up|down|left|right` scrolls the page or an element by viewports in the Rust desktop. What an agent copies or cuts with a shortcut stays out of the system clipboard and is what its next paste inserts.
 
 - The Cate CLI skill of the Rust desktop names only commands that exist, and has a reference for the browser commands.
+- An agent that ran when the Rust runtime stopped, by an update, a restart or a crash, continues its session by itself: Claude Code, Codex, OpenCode and Pi.
+
+- A workspace of the Rust runtime can run 64 terminals at once instead of 8, and the desktop shows all of them.
+
+- In a terminal of the Rust desktop, a selection can reach beyond the screen: drag above or below the rows to scroll and select on, or press Cmd+A for everything. Scrolling keeps the selection.
+
+- Terminals in the Rust runtime keep the scrollback you set, up to 10,000 lines, at any width. A terminal you scrolled back stays on its lines while output arrives.
+
+- Restart Terminal, in a terminal's tab menu and the command palette of the Rust desktop, opens a fresh shell in the terminal's checkout. It asks first when a program runs there.
+
+- When an agent or a command ends in a terminal, the Rust runtime opens a shell below its output, so the terminal stays usable. A shell you leave with `exit` stays ended.
+
+- A terminal in the Rust desktop takes the size of its panel when it is shown, and again when the panel, the font or the interface size changes or Find opens. Canvas zoom scales the picture and leaves the size alone.
 
 - Settings › Shortcuts in the Rust desktop changes the canvas keys too: zoom, navigation, panning, arrangement, selection and tools. A changed zoom key also zooms a focused Browser's page. Command with the arrow keys and Control-Space now reach a focused terminal or text field. A shortcut that another action already has says "Also bound to" that action and offers to clear it there.
 

@@ -1365,17 +1365,10 @@ int main(void) {
             FixtureKind::TerminalFit => Some(concat!(
                 "--shell-arg=initial=$(/bin/stty size) || exit; ",
                 "[ \"$initial\" = '24 80' ] || exit 1; printf 'CATEPTYREADY\\n'; ",
-                "while [ ! -f \"$HOME/terminal-fit-request\" ]; do ",
-                "current=$(/bin/stty size) || exit; ",
-                "if [ \"$current\" != \"$initial\" ]; then ",
-                "printf '%s\\n' \"$current\" > \"$HOME/terminal-fit-unexpected\"; exit 1; fi; ",
-                "if [ -f \"$HOME/terminal-fit-window\" ] && [ ! -f \"$HOME/terminal-fit-unchanged\" ]; then ",
-                "printf '%s\\n' \"$current\" > \"$HOME/terminal-fit-unchanged\" || exit; fi; ",
-                "/bin/sleep 0.10; done; ",
                 "while :; do current=$(/bin/stty size) || exit; ",
-                "if [ \"$current\" != \"$initial\" ]; then ",
-                "printf '%s\\n' \"$current\" > \"$HOME/terminal-fit-applied\" || exit; ",
-                "printf 'CATEPTYFITTED\\n'; break; fi; /bin/sleep 0.10; done; IFS= read -r keep",
+                "if [ \"$current\" != \"$initial\" ]; then initial=$current; ",
+                "printf '%s\\n' \"$current\" > \"$HOME/terminal-fit-size\" || exit; ",
+                "printf 'CATEPTYFITTED\\n'; fi; /bin/sleep 0.10; done",
             )),
             // Files' "Open in Integrated Terminal" shell records the first
             // input it receives: a Files row dropped on it pastes its path.

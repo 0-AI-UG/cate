@@ -542,7 +542,8 @@ impl WorkspaceCanvas {
             |_, _, _| (),
             move |bounds, (), window, _| {
                 if root.replace(bounds) != bounds {
-                    window.refresh();
+                    // A window that draws ignores a refresh.
+                    window.on_next_frame(|window, _| window.refresh());
                 }
                 let bounds = bounds.intersect(&window.content_mask().bounds);
                 // Keep capture installed in the mouse-down frame and use actual

@@ -76,7 +76,6 @@ async fn watcher_keeps_its_original_terminal_feed_and_observes_every_paced_line(
 }
 
 #[tokio::test]
-#[ignore = "gap: shared-session-offline-peer-pty-replacement"]
 async fn an_offline_peer_rejoins_the_new_pty_after_the_other_peer_restarts_it() {
     let mut fixture = SharedTerminal::start().await;
     let previous = fixture.terminal;
@@ -84,31 +83,13 @@ async fn an_offline_peer_rejoins_the_new_pty_after_the_other_peer_restarts_it() 
     wait_screen(&mut fixture.b, fixture.b_screen, "retired-42").await;
     fixture.b.stop();
     assert!(matches!(fixture.b.state(), ReconnectState::Stopped));
-    assert!(matches!(
-        stop_shell(&mut fixture.a, &fixture.session, 1, true).await,
-        terminal::StopOutcome::Stopped { terminal, .. } if terminal == previous
-    ));
-    let ended = await_session(&mut fixture.a, &terminal_panel(), |entry| {
-        entry.state == terminal::SessionState::Exited && entry.terminal == Some(previous)
-    })
-    .await;
-    assert_eq!(ended.id, fixture.session);
-    let request = fixture
+    let session = restart_panel(&mut fixture.a, &fixture.session).await;
+    let action = fixture
         .a
-        .launch_terminal_shell(shell_request(&fixture.session, 2));
-    let (fresh, diagnostic) = match request {
-        Ok(action) => {
-            let result = action_result(&mut fixture.a, action).await.result;
-            match result {
-                Ok(SessionActionOutcome::Shell {
-                    outcome: terminal::LaunchOutcome::Started { terminal },
-                    ..
-                }) => (Some(terminal), String::new()),
-                other => (None, format!("{other:?}")),
-            }
-        }
-        Err(reason) => (None, format!("{reason:?}")),
-    };
+        .launch_terminal_shell(shell_request(&session, 1))
+        .unwrap();
+    let fresh = launched(action_result(&mut fixture.a, action).await);
+    assert_ne!(fresh, previous);
     fixture.b.retry().unwrap();
     timeout(WAIT, async {
         while !fixture.b.session().workspace_ready()
@@ -119,31 +100,18 @@ async fn an_offline_peer_rejoins_the_new_pty_after_the_other_peer_restarts_it() 
     })
     .await
     .expect("offline peer did not reconnect before observing terminal sessions");
-    let resumed = await_session(&mut fixture.b, &terminal_panel(), |entry| {
-        entry.terminal == Some(fresh.unwrap_or(previous))
-            && entry.state
-                == if fresh.is_some() {
-                    terminal::SessionState::Running
-                } else {
-                    terminal::SessionState::Exited
-                }
+    await_session(&mut fixture.b, &terminal_panel(), |entry| {
+        entry.id == session
+            && entry.terminal == Some(fresh)
+            && entry.state == terminal::SessionState::Running
     })
     .await;
-    if let Some(terminal) = fresh {
-        assert_ne!(terminal, previous);
-        let screen = fixture.b.open_screen(terminal).unwrap();
-        let cursor = wait_screen(&mut fixture.b, screen, PROMPT.trim_end()).await;
-        assert_eq!(cursor.terminal, terminal);
-        let resumed = fixture.b.session().screens().frame(screen).unwrap();
-        assert!(!frame_text(resumed).contains("retired-42"));
-    } else {
-        assert_eq!(resumed.id, fixture.session);
-    }
+    let screen = fixture.b.open_screen(fresh).unwrap();
+    let cursor = wait_screen(&mut fixture.b, screen, PROMPT.trim_end()).await;
+    assert_eq!(cursor.terminal, fresh);
+    let resumed = fixture.b.session().screens().frame(screen).unwrap();
+    assert!(!frame_text(resumed).contains("retired-42"));
     fixture.finish().await;
-    assert!(
-        fresh.is_some(),
-        "the reconnecting peer could see only the retired PTY: {diagnostic}"
-    );
 }
 
 #[tokio::test]
