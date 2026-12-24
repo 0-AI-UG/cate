@@ -308,7 +308,6 @@ function CanvasNode({ workspaceId, canvasId, nodeId, isFocused }: CanvasNodeProp
     emphasis,
     isWholeNodeDragSource,
     worktreeColor: worktreeTint,
-    worktreeDim,
   })
 
   if (!node) return null
@@ -460,6 +459,9 @@ function CanvasNode({ workspaceId, canvasId, nodeId, isFocused }: CanvasNodeProp
             />
           </div>
         </div>
+        {/* The lens is on another worktree: this node recedes, still opaque,
+            so no wallpaper shows through its content. */}
+        {worktreeDim && <div aria-hidden data-worktree-dim style={{ position: 'absolute', inset: 0, zIndex: 2, backgroundColor: 'var(--canvas-bg)', opacity: 0.5, pointerEvents: 'none' }} />}
       </div>
 
       {/* The relation port sits outside the node, so it is a sibling of the

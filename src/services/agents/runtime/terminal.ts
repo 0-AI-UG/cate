@@ -7,7 +7,8 @@
 
 import path from 'node:path'
 import { createJsonStateFile } from '@kernel/state/node'
-import { TERMINAL_RESTORE_LAUNCH } from '@services/terminal/contract'
+import { isRpcError } from '@kernel/rpc/contract'
+import { TERMINAL_RESTORE_LAUNCH, type LaunchIntent } from '@services/terminal/contract'
 import type { TerminalService } from '@services/terminal/runtime'
 import type { PanelRecord } from '@workspace/document/contract'
 import {
@@ -18,6 +19,7 @@ import {
   agentAttentionNotification,
   agentForLaunchCommand,
   agentLaunchCommand,
+  agentPhase,
   agentPromptInput,
   isAgentId,
   matchAgentDef,
@@ -66,18 +68,43 @@ export interface TerminalAgents extends AgentTerminals {
   terminalOf(panelId: string): string | null
   /** A panel's PTY exited. */
   onExit(listener: (panelId: string, exitCode: number) => void): () => void
+  /** Moving a panel's session to another checkout (`AgentsRuntime`). */
+  movable(panelId: string): MovableAgent | null
+  move(panelId: string, agent: MovableAgent, checkouts: SessionMove): LaunchIntent
   dispose(): void
+}
+
+/** A panel's running agent, which goes along to another checkout. */
+export interface MovableAgent {
+  agentId: AgentId
+  agentName: string
+  /** At its prompt: moving it interrupts nothing. */
+  ready: boolean
+  /** Its session continues there. Without one (no turn yet, or Cate does not
+   *  know it) the agent starts anew. */
+  resumes: boolean
 }
 
 export interface TerminalAgentsOptions {
   /** `agents/stamps.json`: each terminal panel's resume stamp. */
   stampsFile: string
+  /** The environment the agent CLIs run with. */
+  env(): NodeJS.ProcessEnv
 }
 
+/** The checkouts a session moved between. */
+interface SessionMove { from: string; to: string }
+
 /** A stamp with the panel checkout it was taken in: a panel moved to another
- *  checkout does not resume it. */
-type StoredStamp = TerminalResumeStamp & { binding: string }
+ *  checkout does not resume it, unless its session was moved along. `moved`:
+ *  it was, and no turn ran since the one in `from`. */
+type StoredStamp = TerminalResumeStamp & { binding: string; moved?: SessionMove }
 type StampsFile = Record<string, StoredStamp>
+
+/** Told with the first prompt after a move: the conversation is full of paths
+ *  in the old checkout. */
+const movedSessionNote = ({ from, to }: SessionMove): string =>
+  `This session was moved to another checkout of the repository. It worked in ${from} and now works in ${to}. Read and edit files only under ${to}; earlier paths under ${from} refer to the old checkout, whose uncommitted changes are not here.`
 
 const bindingOf = (record: PanelRecord | undefined): string =>
   JSON.stringify([record?.worktreeId ?? null, typeof record?.fields.cwd === 'string' ? record.fields.cwd : null])
@@ -93,6 +120,7 @@ function normalizeStamps(parsed: unknown): StampsFile {
       sessionId: stamp.sessionId,
       cwd: stamp.cwd,
       binding: stamp.binding,
+      ...(typeof stamp.moved?.from === 'string' && typeof stamp.moved.to === 'string' ? { moved: { from: stamp.moved.from, to: stamp.moved.to } } : {}),
     }
   }
   return out
@@ -107,6 +135,8 @@ interface TerminalInfo {
   /** Could take a prompt at the last scan. */
   receivable?: boolean
   resumedSession?: TerminalResumeStamp
+  /** The move of its session, until its agent was told. */
+  moved?: SessionMove
 }
 
 /** How long a sent prompt has to start a turn before the send reports it was
@@ -123,6 +153,8 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
   const { hooks, presence, promptContext, document, notifications } = agents
   const terminals = new Map<string, TerminalInfo>()
   const processSessions = new Map<string, AgentSession>()
+  /** Settles once the agent a moved session ran in is gone, by panel. */
+  const leaving = new Map<string, Promise<void>>()
   let disposed = false
   const panelTerminal = new Map<string, string>()
   const stampsFile = createJsonStateFile<StampsFile>({ file: options.stampsFile, defaults: {}, normalize: normalizeStamps })
@@ -201,10 +233,13 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       const panelId = panelOf(terminalId)
       if (!panelId) return null
       if (sessionId) resets.observe(terminalId, { agentId, sessionId })
+      const info = terminals.get(terminalId)
+      const moved = info?.moved && info.moved.from !== info.moved.to ? movedSessionNote(info.moved) : null
+      if (info) info.moved = undefined
       const attachments = attachmentContext.get(terminalId)
       attachmentContext.delete(terminalId)
       const relations = await promptContext.consume(panelId)
-      return [relations, attachments].filter(Boolean).join('\n\n') || null
+      return [moved, relations, attachments].filter(Boolean).join('\n\n') || null
     })
   }
 
@@ -245,10 +280,10 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       ? AGENT_DEFS[(spawn.launch.params as { agentId: AgentId }).agentId]
       : agentForLaunchCommand(spawn.executable)
     const saved = spawn.panelId ? stampsFile.get()[spawn.panelId] : undefined
-    const resumedSession = spawn.launch?.kind === TERMINAL_RESTORE_LAUNCH.kind && saved
-      && saved.binding === bindingOf(document.panel(spawn.panelId!)) && AGENT_DEFS[saved.agentId].resume.opensAtPrompt
-      ? saved : undefined
-    terminals.set(spawn.terminalId, { panelId: spawn.panelId, cwd, resumedSession })
+    const restored = spawn.launch?.kind === TERMINAL_RESTORE_LAUNCH.kind && saved
+      && saved.binding === bindingOf(document.panel(spawn.panelId!)) ? saved : undefined
+    const resumedSession = restored && AGENT_DEFS[restored.agentId].resume.opensAtPrompt ? restored : undefined
+    terminals.set(spawn.terminalId, { panelId: spawn.panelId, cwd, resumedSession, moved: restored?.moved })
     if (spawn.panelId) panelTerminal.set(spawn.panelId, spawn.terminalId)
     hooks.registerChangeTerminal(spawn.terminalId, { cwd, panelId: spawn.panelId ?? undefined })
     const config = agents.settings.agentHookInjection()
@@ -269,11 +304,28 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
   }))
 
   // A restored terminal panel types its stamped session's resume command,
-  // unless the panel moved to another checkout since.
-  offs.push(terminal.registerLaunchIntent(TERMINAL_RESTORE_LAUNCH.kind, (_params, { panelId }) => {
+  // unless the panel moved to another checkout since without its session. A
+  // moved one waits for its old process: two must not write one session.
+  offs.push(terminal.registerLaunchIntent(TERMINAL_RESTORE_LAUNCH.kind, async (_params, { panelId }) => {
+    if (panelId) await leaving.get(panelId)
     const stamp = panelId ? stampsFile.get()[panelId] : undefined
     if (!stamp || stamp.binding !== bindingOf(document.panel(panelId!))) return {}
-    const command = resumeCommandForAgent(stamp.agentId, stamp.sessionId)
+    if (stamp.moved) {
+      try {
+        await hooks.relocateSession(stamp.agentId, stamp.sessionId, stamp.moved.to, options.env())
+      } catch (error) {
+        if (isRpcError(error, 'untrusted')) throw error
+        // Resumed now it would work in the old checkout. The stamp stays, so
+        // the panel's next restore tries again.
+        const agentName = AGENT_DEFS[stamp.agentId].displayName
+        notifications.publish({
+          kind: 'runtime.warning', panelId: panelId!, title: `${agentName} could not move to the other worktree`,
+          body: `Its session ${stamp.sessionId} is kept. ${error instanceof Error ? error.message : String(error)}`,
+        })
+        return {}
+      }
+    }
+    const command = resumeCommandForAgent(stamp.agentId, stamp.sessionId, stamp.moved !== undefined)
     return command ? { input: command } : {}
   }))
 
@@ -344,6 +396,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     }
     const hook = presence.presenceFor(scan.terminalId, scan.tree)
     if (hook.endedAgentPid !== undefined) {
+      if (info) info.moved = undefined
       hookAgent.delete(scan.terminalId)
       hookFiles.delete(scan.terminalId)
       processSessions.delete(scan.terminalId)
@@ -354,7 +407,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     const opened = openTerminalAgent(scan.activity, hook.agentId, hook.agentPresent)
     const agentId = opened?.id ?? hook.agentId
     const wasPresent = status.present(scan.terminalId)
-    status.notePresence(scan.terminalId, hook.agentPresent || opened !== null, !hook.agentPresent, agentId, bootsSilently(scan.terminalId, agentId), scan.cursorShown)
+    status.notePresence(scan.terminalId, hook.agentPresent || opened !== null, !hook.agentPresent, agentId, bootsSilently(scan.terminalId, agentId), scan.readsInput)
     if (hook.endedAgentPid !== undefined || (wasPresent && !status.present(scan.terminalId))) hooks.changeAgentGone(scan.terminalId)
     if (status.present(scan.terminalId) && agentId && hookAgent.get(scan.terminalId) !== agentId) hooksMissing(scan.terminalId, agentId)
     // An agent can come to take a prompt without a status change (a resume).
@@ -456,8 +509,12 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     void runsOutside(terminalId, cwd).then(async (outside) => {
       const installed = !outside && await hooks.hooksInstalled(cwd, agentId)
       if (hookFiles.get(terminalId) !== entry || hookAgent.get(terminalId) === agentId) return
-      // A CLI with no trust of its own runs what is installed.
-      const trust = !installed ? undefined : HOOK_TRUST_READERS[agentId] ? await hooks.hookTrust(cwd, agentId, terminalId) : 'trusted'
+      // A CLI that reports as it opens but has not is unconfirmed, whatever
+      // holds it (its folder trust dialog). A silent one with no trust of its
+      // own runs what is installed.
+      const trust = !installed ? undefined
+        : HOOK_TRUST_READERS[agentId] ? await hooks.hookTrust(cwd, agentId, terminalId)
+        : AGENT_HOOK_SPECS[agentId].reportsAtLaunch ? 'unknown' : 'trusted'
       if (hookFiles.get(terminalId) !== entry) return
       entry.installed = installed
       entry.outside = outside
@@ -613,6 +670,28 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     onConversationReset(listener) {
       resetListeners.add(listener)
       return () => { resetListeners.delete(listener) }
+    },
+    movable(panelId) {
+      const current = state(panelId)
+      if (!current?.present || !current.agentId) return null
+      const stamp = stampsFile.get()[panelId]
+      const resumes = !!stamp && stamp.agentId === current.agentId && stamp.binding === bindingOf(document.panel(panelId))
+        && resumeCommandForAgent(stamp.agentId, stamp.sessionId, true) !== null
+      return { agentId: current.agentId, agentName: AGENT_DEFS[current.agentId].displayName, ready: agentPhase(current) === 'attention', resumes }
+    },
+    move(panelId, { agentId, resumes }, { from, to }) {
+      if (!resumes) return { kind: AGENT_LAUNCH.start, params: { agentId } }
+      const terminalId = liveTerminal(panelId)
+      if (terminalId) {
+        const gone = presence.exited(terminalId).finally(() => { if (leaving.get(panelId) === gone) leaving.delete(panelId) })
+        leaving.set(panelId, gone)
+      }
+      stampsFile.update((all) => {
+        const stamp = all[panelId]
+        // Its conversation is from where its last turn ran.
+        return { ...all, [panelId]: { ...stamp, binding: bindingOf(document.panel(panelId)), moved: { from: stamp.moved?.from ?? from, to } } }
+      })
+      return TERMINAL_RESTORE_LAUNCH
     },
     onExit(listener) {
       exitListeners.add(listener)

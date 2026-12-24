@@ -34,6 +34,11 @@ export interface AgentDef {
     /** Argv (after `command`) that re-attaches to `sessionId` on a terminal
      *  restore, or null when this CLI cannot resume by id. */
     args: ((sessionId: string) => string[] | null) | null
+    /** Argv that continues `sessionId` in the current directory when it ran
+     *  in another checkout, once its store relocated it where that has to
+     *  (`AgentSessionStore.relocate`). Every agent has it, verified by the
+     *  live moved-session scenario. */
+    movedArgs: (sessionId: string) => string[]
     /** Whether a session is resumable when its session-start hook arrives.
      *  False when the CLI announces an id before persisting anything, so the
      *  session is only stamped from its first turn event. */
@@ -70,7 +75,12 @@ export const AGENT_DEFS: Record<AgentId, AgentDef> = {
     displayName: 'Claude Code',
     command: 'claude',
     // Claude announces an id before its transcript exists.
-    resume: { args: (sid) => ['--resume', sid], fromSessionStart: false },
+    resume: {
+      args: (sid) => ['--resume', sid],
+      // A plain resume may go back to the checkout the session ran in.
+      movedArgs: (sid) => ['--resume', sid, '--fork-session'],
+      fromSessionStart: false,
+    },
     sessionStore: '.claude/projects',
     startArgs: [],
     interruptKeys: ['escape'],
@@ -82,7 +92,13 @@ export const AGENT_DEFS: Record<AgentId, AgentDef> = {
     id: 'codex',
     displayName: 'Codex',
     command: 'codex',
-    resume: { args: (sid) => ['resume', sid], fromSessionStart: true, opensAtPrompt: true },
+    resume: {
+      args: (sid) => ['resume', sid],
+      // Without a directory it asks which of the two to use.
+      movedArgs: (sid) => ['resume', sid, '-C', '.'],
+      fromSessionStart: true,
+      opensAtPrompt: true,
+    },
     sessionStore: '.codex/sessions',
     startArgs: [],
     interruptKeys: ['ctrl-c'],
@@ -94,7 +110,9 @@ export const AGENT_DEFS: Record<AgentId, AgentDef> = {
     id: 'opencode',
     displayName: 'OpenCode',
     command: 'opencode',
-    resume: { args: (sid) => ['--session', sid], fromSessionStart: true },
+    // A session works in the directory its record names, whatever it is
+    // opened with: its store relocates it first.
+    resume: { args: (sid) => ['--session', sid], movedArgs: (sid) => ['--session', sid], fromSessionStart: true },
     sessionStore: '.local/share/opencode/opencode.db',
     startArgs: [],
     interruptKeys: ['escape', 'escape'],
@@ -106,7 +124,7 @@ export const AGENT_DEFS: Record<AgentId, AgentDef> = {
     id: 'pi',
     displayName: 'Pi',
     command: 'pi',
-    resume: { args: (sid) => ['--session', sid], fromSessionStart: false },
+    resume: { args: (sid) => ['--session', sid], movedArgs: (sid) => ['--fork', sid], fromSessionStart: false },
     sessionStore: '.pi/agent/sessions',
     startArgs: [],
     interruptKeys: ['escape'],
@@ -162,13 +180,15 @@ export function matchAgentDef(procName: string): AgentDef | null {
 const SAFE_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
 
 /** The full shell command that resumes `sessionId`, or null when the agent
- *  cannot resume by id (or the id is not a bare token). */
+ *  cannot resume by id (or the id is not a bare token). `moved`: the session
+ *  ran in another checkout and continues in the shell's directory. */
 export function resumeCommandForAgent(
   agentId: string,
   sessionId: string,
+  moved = false,
 ): string | null {
   const def = agentDef(agentId)
-  const args = def?.resume.args
+  const args = moved ? def?.resume.movedArgs : def?.resume.args
   if (!def || !args || !SAFE_SESSION_ID.test(sessionId)) return null
   const argv = args(sessionId)
   return argv ? [def.command, ...argv].join(' ') : null

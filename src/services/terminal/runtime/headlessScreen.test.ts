@@ -17,19 +17,22 @@ describe('HeadlessScreen.read', () => {
   })
 })
 
-describe('HeadlessScreen.cursorShown', () => {
-  it('follows the cursor mode, alone or among others, across split writes', async () => {
+describe('HeadlessScreen.readsInput', () => {
+  it('needs the cursor shown and pastes taken, alone or among other modes, across split writes', async () => {
     const screen = new HeadlessScreen(80, 5, 100)
     const after = async (...writes: string[]) => {
       for (const data of writes) screen.write(data)
       await settle(screen)
-      return screen.cursorShown
+      return screen.readsInput
     }
-    expect(screen.cursorShown).toBe(true)
+    // A shell that runs a command, or a program still starting.
+    expect(screen.readsInput).toBe(false)
     expect(await after('\x1b[?1049h\x1b[?25l')).toBe(false)
     expect(await after('\x1b[?2004h')).toBe(false)
     expect(await after('\x1b[?2', '5h')).toBe(true)
     expect(await after('\x1b[?1000;25l')).toBe(false)
+    expect(await after('\x1b[?25h')).toBe(true)
+    expect(await after('\x1b[?2004l')).toBe(false)
     screen.dispose()
   })
 })

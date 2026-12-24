@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -136,5 +137,44 @@ describe.runIf(nodeSqliteAvailable)('OpenCode session conversation', () => {
     await expect(openCodeSessionStore.conversation(context())).resolves.toBeNull()
     await createConversationDatabase(false)
     await expect(openCodeSessionStore.conversation(context())).resolves.toEqual([])
+  })
+})
+
+// The stub stands for the CLI; the live moved-session test runs the real one.
+describe.skipIf(process.platform === 'win32')('relocating a session', () => {
+  const stub = (script: string) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cate-opencode-stub-'))
+    fs.writeFileSync(path.join(dir, 'opencode'), `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+    const to = path.join(dir, 'to')
+    fs.mkdirSync(to)
+    return { dir, to: fs.realpathSync(to), env: { PATH: `${dir}:/usr/bin:/bin`, STUB: dir } }
+  }
+
+  it('imports its own export from the new directory and leaves no copy behind', async () => {
+    const { dir, to, env } = stub(`echo "$1 $(pwd -P)" >> "$STUB/calls"
+if [ "$1" = export ]; then echo "session $2"; else cp "$2" "$STUB/imported"; echo "$2" > "$STUB/file"; fi`)
+    await openCodeSessionStore.relocate!('ses_1', to, env)
+    expect(fs.readFileSync(path.join(dir, 'calls'), 'utf8')).toBe(`export ${to}\nimport ${to}\n`)
+    expect(fs.readFileSync(path.join(dir, 'imported'), 'utf8')).toBe('session ses_1\n')
+    expect(fs.existsSync(path.dirname(fs.readFileSync(path.join(dir, 'file'), 'utf8').trim()))).toBe(false)
+    fs.rmSync(dir, { recursive: true })
+  })
+
+  it("stays out of the person's config, whose plugin install it would leave locked", async () => {
+    const { dir, to, env } = stub('echo "$OPENCODE_DISABLE_PROJECT_CONFIG $XDG_CONFIG_HOME $XDG_STATE_HOME $XDG_DATA_HOME" >> "$STUB/env"')
+    await openCodeSessionStore.relocate!('ses_1', to, { ...env, XDG_CONFIG_HOME: '/mine/config', XDG_STATE_HOME: '/mine/state', XDG_DATA_HOME: '/mine/data' })
+    for (const line of fs.readFileSync(path.join(dir, 'env'), 'utf8').trim().split('\n')) {
+      expect(line).toMatch(/^1 .*cate-opencode-.*\/config .*cate-opencode-.*\/state \/mine\/data$/)
+    }
+    fs.rmSync(dir, { recursive: true })
+  })
+
+  it('rejects when either step fails, and imports nothing without an export', async () => {
+    const failing = stub('echo "$1" >> "$STUB/calls"; echo "Session not found" >&2; exit 1')
+    await expect(openCodeSessionStore.relocate!('ses_1', failing.to, failing.env)).rejects.toThrow('opencode export failed (1): Session not found')
+    expect(fs.readFileSync(path.join(failing.dir, 'calls'), 'utf8')).toBe('export\n')
+    const half = stub('[ "$1" = export ]')
+    await expect(openCodeSessionStore.relocate!('ses_1', half.to, half.env)).rejects.toThrow('opencode import failed (1)')
+    for (const { dir } of [failing, half]) fs.rmSync(dir, { recursive: true })
   })
 })

@@ -96,6 +96,17 @@ describe('resumeCommandForAgent', () => {
     expect(resumeCommandForAgent('pi', uuid)).toBe(`pi --session ${uuid}`)
   })
 
+  // Verified live by movedSession.itest.ts.
+  it('builds the command that continues a session in another checkout', () => {
+    const uuid = '11111111-1111-4111-8111-111111111111'
+    expect(resumeCommandForAgent('claude-code', uuid, true)).toBe(`claude --resume ${uuid} --fork-session`)
+    expect(resumeCommandForAgent('codex', uuid, true)).toBe(`codex resume ${uuid} -C .`)
+    expect(resumeCommandForAgent('pi', uuid, true)).toBe(`pi --fork ${uuid}`)
+    // Relocated by its session store first.
+    expect(resumeCommandForAgent('opencode', 'ses_abc123', true)).toBe('opencode --session ses_abc123')
+    expect(resumeCommandForAgent('claude-code', 'abc; rm -rf ~', true)).toBeNull()
+  })
+
   it('returns null for unknown agent ids', () => {
     expect(resumeCommandForAgent('nonsense', 'abc')).toBeNull()
   })

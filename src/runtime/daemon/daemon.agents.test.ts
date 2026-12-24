@@ -12,7 +12,8 @@ import { createCapabilityProxy } from '@kernel/rpc/client'
 import { settingsCapability } from '@kernel/settings/contract'
 import { sessionCapability } from '@panels/framework/contract'
 import { MAIN_WINDOW } from '@workspace/document/contract'
-import type { AgentId } from '@services/agents/contract'
+import { vcsCapability } from '@workspace/repository/contract'
+import { AGENT_DEFS, type AgentId } from '@services/agents/contract'
 import { buildCliInstall, runCate, startCliDaemon, until, type CliDaemon } from '../../test/cliDaemon'
 import { installFakeAgents, type FakeAgents } from '../../test/fakeAgents'
 
@@ -150,16 +151,20 @@ describe.skipIf(process.platform === 'win32')('cate agent', () => {
     expect(agents.prompts(agentId)).toEqual(['clean up [approve]', 'then this'])
   }, 60_000)
 
-  it('Claude Code: the first prompt waits for its folder dialog', async () => {
+  it('Claude Code: the first prompt waits for its folder dialog, which it says needs an answer', async () => {
     agents.set('claude-folder-dialog', true)
     const id = await start('claude-code', 'after the dialog')
     await until(async () => (await screen(id)).includes('Do you trust the files'), 'the dialog')
-    expect(await cate('wait', id, '--wait-timeout', '5000')).toMatchObject({ code: 1 })
+    const waited = await json<{ agents: Summary[]; timedOut: boolean }>('wait', id, '--wait-timeout', '60000')
+    expect(waited).toMatchObject({ timedOut: false, agents: [{
+      canReceivePrompt: false, blocked: expect.stringContaining('agent-integration-unconfirmed'), prompts: [{ text: 'after the dialog', state: 'queued' }],
+    }] })
     expect(agents.events('claude-code').map((entry) => entry.event)).toEqual(['launch'])
     await press(id, 'enter')
-    await ok('wait', id, '--wait-timeout', '30000')
+    await until(() => agents.prompts('claude-code').length > 0, 'the first prompt', 30_000)
     expect(agents.prompts('claude-code')).toEqual(['after the dialog'])
-  }, 60_000)
+    expect((await stateOf(id))?.blocked).toBeUndefined()
+  }, 90_000)
 
   it('Codex: says its hooks need approval, and sends the first prompt once they are approved', async () => {
     agents.set('codex-trusted', false)
@@ -195,7 +200,7 @@ describe.skipIf(process.platform === 'win32')('cate agent', () => {
   it('a first prompt waits for the input of a CLI that starts slowly', async () => {
     agents.set('slow-start', true)
     const id = await start('opencode', 'the task')
-    await ok('wait', id, '--wait-timeout', '30000')
+    await ok('wait', id, '--wait-timeout', '45000')
     expect(agents.prompts('opencode')).toEqual(['the task'])
   }, 60_000)
 
@@ -230,6 +235,62 @@ describe.skipIf(process.platform === 'win32')('cate agent', () => {
     expect(agents.events('pi')[0].cwd).toBe(path.join(root, '.cate', 'worktrees', 'side-work'))
     expect([agents.prompts('claude-code'), agents.prompts('pi')]).toEqual([['in this terminal'], ['in a worktree']])
   }, 90_000)
+
+  it.each(ALL)('%s: takes its session along when its panel switches worktree, there and back', async (agentId) => {
+    const id = await start(agentId, '--new-worktree', 'side-work', 'in the worktree')
+    await ok('wait', id, '--wait-timeout', '30000')
+    const side = path.join(root, '.cate', 'worktrees', 'side-work')
+    const worktreeId = (await workspace!.panel(id))!.worktreeId!
+    const launches = () => agents.events(agentId).filter((entry) => entry.event === 'launch')
+    const contexts = () => agents.events(agentId).filter((entry) => entry.event === 'prompt').map((entry) => entry.context ?? '')
+    const move = (to: string | null, discard?: boolean) =>
+      workspace!.op(id, { kind: 'switchWorktree', worktreeId: to, ...(discard ? { discard } : {}) })
+
+    // At its prompt: nothing is asked.
+    await move(null)
+    expect((await workspace!.panel(id))!.worktreeId ?? null).toBeNull()
+    await until(() => launches().length === 2, 'the agent in the root')
+    expect(launches()[1]).toMatchObject({ cwd: root, worksIn: root })
+    await until(async () => (await stateOf(id))?.canReceivePrompt, 'its prompt')
+    await ok('send', id, 'in the root')
+    await ok('wait', id, '--wait-timeout', '30000')
+    expect(contexts()[1]).toContain(`It worked in ${side} and now works in ${root}`)
+
+    // At work: it asks, and touches nothing until told to go on.
+    await ok('send', id, 'long work [hold]')
+    await until(async () => (await stateOf(id))?.state === 'running', 'the long turn')
+    await expect(move(worktreeId)).rejects.toMatchObject({ code: 'dirty', data: { resumes: true } })
+    expect(launches()).toHaveLength(2)
+    await move(worktreeId, true)
+    await until(() => launches().length === 3, 'the agent back in the worktree')
+    expect(launches()[2]).toMatchObject({ cwd: side, worksIn: side })
+    await until(async () => (await stateOf(id))?.canReceivePrompt, 'its prompt again')
+    await ok('send', id, 'back again')
+    await ok('wait', id, '--wait-timeout', '30000')
+    expect(contexts()[2]).not.toContain('moved to another checkout')
+    expect(contexts()[3]).toContain(`It worked in ${root} and now works in ${side}`)
+
+    // One conversation throughout.
+    const texts = (await json<{ messages: { text: string }[] }>('read', id)).messages.map((message) => message.text)
+    expect(texts).toEqual(expect.arrayContaining(['in the worktree', 'Did: in the worktree', 'in the root', 'Did: in the root', 'long work [hold]', 'back again', 'Did: back again']))
+    expect(agents.events(agentId).map((entry) => entry.event)).not.toContain('busy-input')
+  }, 120_000)
+
+  it.each(ALL)('%s: opened by hand and not prompted yet, starts anew where its panel switches to', async (agentId) => {
+    const tree = await createCapabilityProxy(workspace!.client, vcsCapability).worktreeCreate({ branch: 'other' })
+    await shell('hand')
+    await type('hand', AGENT_DEFS[agentId].command)
+    await press('hand', 'enter')
+    await until(async () => (await stateOf('hand'))?.canReceivePrompt, 'the agent')
+    await workspace!.op('hand', { kind: 'switchWorktree', worktreeId: tree.id })
+    const launches = () => agents.events(agentId).filter((entry) => entry.event === 'launch')
+    await until(() => launches().length === 2, 'the agent in the worktree')
+    expect(launches()[1]).toMatchObject({ cwd: tree.path, argv: [] })
+    await until(async () => (await stateOf('hand'))?.canReceivePrompt, 'its prompt')
+    await ok('send', 'hand', 'first words')
+    await ok('wait', 'hand', '--wait-timeout', '30000')
+    expect(agents.prompts(agentId)).toEqual(['first words'])
+  }, 60_000)
 
   it('refuses a terminal whose program only just started', async () => {
     await shell('idle')

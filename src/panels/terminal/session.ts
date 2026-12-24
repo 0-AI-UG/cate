@@ -17,6 +17,7 @@ import type { Json, PanelRecord } from '@workspace/document/contract'
 import type { FlowContent } from '@workspace/relations/contract'
 import { TERMINAL_RESTORE_LAUNCH, type LaunchIntent, type TerminalStatus } from '@services/terminal/contract'
 import type { TerminalService } from '@services/terminal/runtime'
+import type { AgentsRuntime } from '@services/agents/runtime'
 import { PanelSession, type OpHandlers, type SessionKit, type DisposeReason } from '@panels/framework/runtime'
 import { terminalApi } from './contract/api'
 import { sequenceForKeys } from './contract/keys'
@@ -36,6 +37,8 @@ export interface TerminalSessionDeps {
   terminal: SessionTerminalService
   /** Canonical workspace root: the cwd of a terminal bound to no checkout. */
   root: string
+  /** Takes a running agent along with its panel. */
+  agents: Pick<AgentsRuntime, 'movable' | 'move'>
   /** A one-shot launch for the panel's first spawn (a started agent). */
   takeLaunch?(panelId: string): LaunchIntent | undefined
 }
@@ -135,9 +138,14 @@ export class TerminalSession extends PanelSession<TerminalSnapshot, TerminalOp> 
       const path = worktreeId ? this.kit.document.get().worktrees[worktreeId]?.path : this.deps.root
       if (!path) throw new RpcError('gone', `no worktree ${worktreeId}`)
       await this.refreshCloseBlocker()
-      this.requireIdle(discard)
+      const agent = this.deps.agents.movable(this.panelId)
+      if (!agent || (!agent.ready && !agent.resumes)) this.requireIdle(discard)
+      else if (!agent.ready && !discard) {
+        throw new RpcError('dirty', `${agent.agentName} is working in ${this.record.title}`, { processName: agent.agentName, resumes: true })
+      }
+      const from = this.checkoutCwd()
       this.bind(worktreeId, path)
-      await this.respawn({ cwd: path })
+      await this.respawn({ cwd: path, ...(agent ? { launch: this.deps.agents.move(this.panelId, agent, { from, to: path }) } : {}) })
     },
   }
 
