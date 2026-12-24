@@ -29,7 +29,7 @@ use tokio::{sync::oneshot, time::Instant};
 
 /// How long a dropped connection stays in use, so a short break (sleep, a
 /// network change, an app update) does not move its workspace.
-const RECONNECT_GRACE: Duration = Duration::from_secs(60);
+pub(super) const RECONNECT_GRACE: Duration = Duration::from_secs(60);
 
 /// When `connection`'s placement changes by time alone.
 pub(super) fn placement_changes_at(connection: OpenConnection, now: Instant) -> Option<Instant> {

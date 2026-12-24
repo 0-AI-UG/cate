@@ -468,6 +468,10 @@ impl WorkspacesView {
     /// Whether the focused panel can take an action meant for one panel;
     /// other commands decide for themselves.
     fn can_run(&self, command: ShellCommand, window: &Window, cx: &App) -> bool {
+        // A covered workspace takes no command (Electron `inert`).
+        if matches!(command, ShellCommand::Canvas(_)) && self.covered() {
+            return false;
+        }
         match (command, &self.canvas) {
             (ShellCommand::Canvas(command), Some((_, canvas))) => {
                 canvas.read(cx).can_take(command, window, cx)

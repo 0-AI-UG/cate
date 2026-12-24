@@ -8966,6 +8966,14 @@
         },
         {
           "source": {
+            "line": 17,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/connection_problem.rs",
+          "test": "an_offline_workspace_says_when_it_was_last_connected_and_why_it_is_not"
+        },
+        {
+          "source": {
             "line": 34,
             "column": 3
           },
@@ -43034,6 +43042,30 @@
           "path": "crates/cate-desktop/src/native_ui/worker/remote_test.rs",
           "test": "opening_a_workspace_reports_the_machine_runtime_upload_progress",
           "gap": "desktop-connection-blocker-machine-upload-progress"
+        },
+        {
+          "source": {
+            "line": 69,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/connections.rs",
+          "test": "a_dropped_workspace_cannot_be_used_until_it_is_back_and_says_so_in_one_line"
+        },
+        {
+          "source": {
+            "line": 157,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/connections.rs",
+          "test": "a_dropped_workspace_cannot_be_used_until_it_is_back_and_says_so_in_one_line"
+        },
+        {
+          "source": {
+            "line": 82,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/connection_blocker.rs",
+          "test": "a_dropped_connection_shows_after_400_milliseconds_and_becomes_a_card_after_a_minute"
         }
       ],
       "targets": [

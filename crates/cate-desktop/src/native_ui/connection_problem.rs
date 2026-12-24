@@ -4,6 +4,7 @@
 
 use cate_client::ConnectionFailure;
 use cate_desktop::ConnectionProblem;
+use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ProblemView {
@@ -154,6 +155,48 @@ pub(super) fn describe(problem: &ConnectionProblem) -> ProblemView {
     }
 }
 
+/// "5 minutes ago", coarse.
+fn relative_time(age: Duration) -> String {
+    let rounded = |value: u64, unit: u64| (value + unit / 2) / unit;
+    let ago = |count: u64, unit: &str| {
+        let plural = if count == 1 { "" } else { "s" };
+        format!("{count} {unit}{plural} ago")
+    };
+    let seconds = age.as_secs();
+    let minutes = rounded(seconds, 60);
+    let hours = rounded(minutes, 60);
+    if seconds < 60 {
+        "just now".into()
+    } else if minutes < 60 {
+        ago(minutes, "minute")
+    } else if hours < 24 {
+        ago(hours, "hour")
+    } else {
+        ago(rounded(hours, 24), "day")
+    }
+}
+
+/// A workspace that worked `age` ago and cannot be reached now.
+pub(super) fn offline(age: Duration, problem: &ConnectionProblem) -> ProblemView {
+    let view = describe(problem);
+    if matches!(problem, ConnectionProblem::FolderMissing { .. }) {
+        return view;
+    }
+    let reason = match problem {
+        ConnectionProblem::Unreachable {
+            explanation: Some(explanation),
+            ..
+        } => format!(" {}.", explanation.trim_end_matches('.')),
+        _ => String::new(),
+    };
+    ProblemView {
+        title: "Offline",
+        message: format!("Last connected {}.{reason}", relative_time(age)),
+        versions: None,
+        detail: view.detail,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,6 +276,34 @@ mod tests {
             assert!(!view.title.is_empty() && !view.message.is_empty());
             assert_eq!(view.detail.as_deref(), Some("Details: x"));
         }
+    }
+
+    #[test]
+    fn an_offline_workspace_says_when_it_was_last_connected_and_why_it_is_not() {
+        let seconds = |seconds| Duration::from_secs(seconds);
+        for (age, text) in [
+            (seconds(5), "just now"),
+            (seconds(60), "1 minute ago"),
+            (seconds(5 * 60 + 10), "5 minutes ago"),
+            (seconds(2 * 3600), "2 hours ago"),
+            (seconds(26 * 3600), "1 day ago"),
+        ] {
+            assert_eq!(relative_time(age), text);
+        }
+        let unreachable = |explanation: Option<&str>| ConnectionProblem::Unreachable {
+            detail: "document transport: Connection refused".into(),
+            explanation: explanation.map(Into::into),
+        };
+        let view = offline(seconds(7200), &unreachable(None));
+        assert_eq!(
+            (view.title, view.message.as_str()),
+            ("Offline", "Last connected 2 hours ago.")
+        );
+        let view = offline(seconds(7200), &unreachable(Some("Cate Connect is down.")));
+        assert_eq!(
+            view.message,
+            "Last connected 2 hours ago. Cate Connect is down."
+        );
     }
 
     #[test]

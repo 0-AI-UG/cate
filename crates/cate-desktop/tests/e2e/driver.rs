@@ -5,6 +5,7 @@ mod agent_setup;
 mod availability;
 mod browser_focus;
 mod canvas;
+mod connections;
 mod detached;
 mod editor;
 mod editor_conflicts;

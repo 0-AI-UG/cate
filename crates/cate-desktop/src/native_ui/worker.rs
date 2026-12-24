@@ -816,6 +816,8 @@ pub(super) enum Screen {
         engine_recovery: Option<Box<EngineRecoveryPrompt>>,
         /// A connection that stopped retrying; Retry reconnects.
         connection_problem: Option<Box<cate_desktop::ConnectionProblem>>,
+        /// The connection broke and is being made again.
+        outage: Option<Box<cate_desktop::ConnectionOutage>>,
         document: Option<Arc<CanvasDocument>>,
         terminals: TerminalPanes,
         review: Arc<ReviewScreens>,
@@ -2190,6 +2192,7 @@ impl Owner {
         let mut published_notice = None;
         let mut published_recovery = None;
         let mut published_connection_problem: Option<Box<cate_desktop::ConnectionProblem>> = None;
+        let mut published_outage: Option<Box<cate_desktop::ConnectionOutage>> = None;
         let mut hints = workspaces.connection_hints().subscribe();
         let mut refresh = tokio::time::interval(std::time::Duration::from_secs(1));
         refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -2530,6 +2533,7 @@ impl Owner {
                 client.session().files().attachment()
             });
             let connection_problem = connection.connection_problem();
+            let outage = connection.client().and_then(LocalReconnectSession::outage);
             if let Some(projection) = connection
                 .client()
                 .and_then(|client| client.session().core().projection())
@@ -2588,6 +2592,7 @@ impl Owner {
                 || published_notice != notice
                 || published_recovery.as_deref() != engine_recovery
                 || published_connection_problem.as_deref() != connection_problem.as_ref()
+                || published_outage.as_deref() != outage.as_ref()
             {
                 published_status = Some(status);
                 if canvas_changed {
@@ -2605,6 +2610,7 @@ impl Owner {
                 published_notice.clone_from(&notice);
                 published_recovery = engine_recovery.cloned().map(Box::new);
                 published_connection_problem = connection_problem.map(Box::new);
+                published_outage = outage.map(Box::new);
                 published_terminals = Arc::clone(terminals.panes());
                 published_repository = repository.screen().clone();
                 if published_worktree_lifecycle.as_ref() != worktree_lifecycle.screen() {
@@ -2648,6 +2654,7 @@ impl Owner {
                         status,
                         engine_recovery: published_recovery.clone(),
                         connection_problem: published_connection_problem.clone(),
+                        outage: published_outage.clone(),
                         document: published_document.clone(),
                         terminals: Arc::clone(&published_terminals),
                         review: Arc::clone(&published_review),

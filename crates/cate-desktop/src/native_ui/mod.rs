@@ -62,6 +62,7 @@ mod sidebar_selection;
 mod skill_catalog;
 mod skill_sources;
 mod ssh_prompt;
+mod status_card;
 mod terminal;
 mod terminal_caption_session;
 mod terminal_file_link;
@@ -596,8 +597,9 @@ struct WorkspacesView {
     picker_open: bool,
     /// The workspace picker popover over a workspace (Open Workspace…).
     workspace_picker_open: bool,
-    /// The blocking card's technical details are expanded.
-    blocker_details_open: bool,
+    /// The card that says why a workspace cannot be used, while one shows.
+    status_card: status_card::StatusCard,
+    cover: connection_blocker::Cover,
     /// The imported theme whose Remove theme was pressed once (Appearance).
     theme_removal: Option<String>,
     wallpaper: canvas_wallpaper::Wallpaper,
@@ -870,7 +872,8 @@ impl WorkspacesView {
             presence_activation: None,
             picker_open: false,
             workspace_picker_open: false,
-            blocker_details_open: false,
+            status_card: status_card::StatusCard::new(cx),
+            cover: connection_blocker::Cover::new(cx),
             theme_removal: None,
             wallpaper: Default::default(),
             opening_grace: None,
@@ -943,6 +946,7 @@ impl WorkspacesView {
 
     fn apply_snapshot(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
         self.follow_opening(&snapshot.screen, cx);
+        self.follow_outage(&snapshot.screen, cx);
         // A workspace that opens folds the picker and its fields (legacy
         // `closeWorkspacePicker` after joining or picking).
         if matches!(
@@ -1504,6 +1508,8 @@ impl Render for WorkspacesView {
         };
         let machine_folder = self.machine_folder_dialog(window, cx);
         self.focus_trust_question(window, cx);
+        let status = self.cover_status().or_else(|| self.opening_status());
+        self.follow_status_card(status.as_ref(), window, cx);
         let palette_sections = self.palette.is_some().then(|| self.palette_sections(cx));
         if let Screen::Workspace {
             folder,
@@ -1730,7 +1736,7 @@ impl Render for WorkspacesView {
             let tour_canvas = self.tour.track_canvas();
             let theme = cx.cate().app.clone();
             let sidebar = (!self.sidebar_hidden).then(|| self.sidebar(folder, cx));
-            let blocker = self.connection_blocker(cx);
+            let blocker = self.connection_blocker(status.as_ref(), cx);
             let main = div()
                 .flex_1()
                 .min_w_0()
@@ -1851,7 +1857,7 @@ impl Render for WorkspacesView {
                 .child(design::top_layer(window, cx))
                 .into_any_element();
         }
-        if let Some(surface) = self.opening_surface(cx) {
+        if let Some(surface) = self.opening_surface(status.as_ref(), cx) {
             let top = design::top_layer(window, cx);
             let over = machine_folder.into_iter().chain(ssh_prompt).chain([top]);
             return self.opening_frame(surface, over, cx);
