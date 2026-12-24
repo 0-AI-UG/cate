@@ -585,6 +585,8 @@ struct WorkspacesView {
     usage_without_workspace: bool,
     /// A workspace's canvas was not drawn yet.
     canvas_is_new: bool,
+    /// Workspaces whose panels the sidebar shows as icons.
+    folded_workspaces: Vec<DesktopWorkspace>,
     sidebar_anchor: Option<DesktopWorkspace>,
     workspace_rename: Option<sidebar_selection::WorkspaceRename>,
     share_local: Option<workspace_share::ShareLocal>,
@@ -862,6 +864,7 @@ impl WorkspacesView {
             picker_focus: cx.focus_handle(),
             usage_without_workspace: false,
             canvas_is_new: false,
+            folded_workspaces: Vec::new(),
             sidebar_anchor: None,
             workspace_rename: None,
             share_local: None,

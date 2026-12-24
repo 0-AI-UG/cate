@@ -205,3 +205,26 @@ fn a_panels_row_renames_on_a_double_click_and_closes_on_a_middle_click() {
     app.wait_element("AXGroup", "Open a surface");
     app.wait_gone("AXButton", "Reveal Server");
 }
+
+#[test]
+fn a_folded_workspace_shows_its_panels_as_icons() {
+    let mut app = App::launch("sidebar-fold", &[], None, &[], false);
+    app.click("AXButton", "Trust and open");
+    let project = app.project();
+    app.wait_open(&project);
+    app.click("AXButton", "Terminal");
+    app.wait_element("AXButton", "Focus terminal");
+    let beside = app.serve_beside("beside");
+    app.trust_folder(&beside.folder);
+
+    // Folding is not choosing it.
+    app.click("AXButton", "Collapse workspace");
+    app.wait_element("AXGroup", "1 panels");
+    app.wait_gone("AXGroup", "Panels of project");
+    app.wait_open(&beside.folder);
+    app.click("AXButton", "Reveal Terminal");
+    app.wait_open(&project);
+    app.wait_element("AXGroup", "1 panels");
+    app.click("AXButton", "Expand workspace");
+    app.wait_element("AXGroup", "Panels of project");
+}

@@ -16,7 +16,7 @@ use super::{
     repository_session::RepositoryScreen,
     shell::{SettingsPage, drag_window, shown_page},
     sidebar_menu::MenuTarget,
-    sidebar_panels::OpenPanels,
+    sidebar_panels::{OpenPanels, PanelMark, folded_icons},
     worker::{RepositoryIntent, Request, SavedWorkspaceAction, Screen, WorkspaceHistory},
     workspace_label,
     workspace_sections::{Section, sections},
@@ -319,6 +319,22 @@ fn kind_glyph(kind: PanelKind) -> Glyph {
     }
 }
 
+/// The panel's kind, or the logo of the agent that runs there.
+fn panel_icon(kind: PanelKind, mark: &PanelMark) -> AnyElement {
+    match mark.agent {
+        Some(provider) => img(agent_logo(provider))
+            .id("sidebar-panel-agent")
+            .role(gpui_kit::Role::Image)
+            .aria_label(provider.definition().display_name)
+            .size(ui_px(11.0))
+            .flex_none()
+            .into_any_element(),
+        None => design::icon(kind_glyph(kind))
+            .size(ui_px(11.0))
+            .into_any_element(),
+    }
+}
+
 /// A workspace that is not on this computer: its glyph and what its pill says.
 fn elsewhere(workspace: &DesktopWorkspace) -> Option<(Glyph, &'static str)> {
     match workspace {
@@ -482,7 +498,8 @@ impl WorkspacesView {
             // Softened toward the text color, as in the panel's tab.
             let tint = mark
                 .worktree
-                .and_then(|key| cx.cate().worktree_color(&key))
+                .as_deref()
+                .and_then(|key| cx.cate().worktree_color(key))
                 .map(|tint| super::canvas::mix(tint, theme.text_primary, 0.6));
             let rename = (self.workspace_on_canvas() == Some(&folder))
                 .then(|| self.render_panel_rename(&row.panel, cx))
@@ -569,19 +586,7 @@ impl WorkspacesView {
                             view.toggle_tree_collapsed(&toggled, cx);
                         }))
                 }))
-                .child(match mark.agent {
-                    Some(provider) => img(agent_logo(provider))
-                        .id("sidebar-panel-agent")
-                        .role(gpui_kit::Role::Image)
-                        .aria_label(provider.definition().display_name)
-                        .size(ui_px(11.0))
-                        .flex_none()
-                        .into_any_element(),
-                    None => design::icon(kind_glyph(row.kind))
-                        .size(ui_px(11.0))
-                        .text_color(theme.text_muted)
-                        .into_any_element(),
-                })
+                .child(panel_icon(row.kind, &mark))
                 .child(rename.unwrap_or_else(|| {
                     let title = div()
                         .id("sidebar-panel-title")
@@ -653,6 +658,7 @@ impl WorkspacesView {
         let target = workspace.clone();
         let menu_target = workspace.clone();
         let dropped = workspace.clone();
+        let folded = self.folded(workspace);
         let selected = !current && self.sidebar_selection.contains(workspace);
         let drop_line = theme.accent.opacity(0.6);
         let drag = super::sidebar_selection::WorkspaceDrag {
@@ -713,7 +719,29 @@ impl WorkspacesView {
                     )
                 }),
             )
-            .child(workspace_glyph(workspace, &theme))
+            .when_some(folded, |row, folded| row.aria_expanded(!folded))
+            .child(match folded {
+                None => workspace_glyph(workspace, &theme).into_any_element(),
+                Some(folded) => {
+                    let workspace = workspace.clone();
+                    div()
+                        .id(("sidebar-workspace-fold", index))
+                        .role(gpui_kit::Role::Button)
+                        .aria_label(if folded {
+                            "Expand workspace"
+                        } else {
+                            "Collapse workspace"
+                        })
+                        .flex_none()
+                        .cursor_pointer()
+                        .child(workspace_glyph(&workspace, &theme))
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            cx.stop_propagation();
+                            view.toggle_folded(&workspace, cx);
+                        }))
+                        .into_any_element()
+                }
+            })
             .child(
                 self.render_workspace_rename(workspace, cx)
                     .unwrap_or_else(|| {
@@ -837,7 +865,7 @@ impl WorkspacesView {
         };
         if let Some(folder) = shown.filter(|shown| !listed.contains(shown) && matches(shown)) {
             let row = self.workspace_row(listed.len(), folder, true, true, share.take(), cx);
-            let expanded = self.expanded(folder, cx);
+            let expanded = self.below_row(folder, cx);
             workspaces.push(workspace_card(folder, row, expanded, &theme));
         }
         // One that did not open is shown and still not in use.
@@ -870,7 +898,7 @@ impl WorkspacesView {
                     let current = Some(workspace) == shown;
                     let share = if current { share.take() } else { None };
                     let row = self.workspace_row(index, workspace, current, in_use, share, cx);
-                    let expanded = self.expanded(workspace, cx);
+                    let expanded = self.below_row(workspace, cx);
                     rows.push(workspace_card(workspace, row, expanded, &theme));
                 }
             }
@@ -1053,6 +1081,97 @@ impl WorkspacesView {
                     .on_drag(SidebarResize, |_, _, _, cx| cx.new(|_| SidebarResize)),
             )
             .into_any_element()
+    }
+
+    /// Whether an open workspace's panels are folded; None when there are none
+    /// to show.
+    fn folded(&self, workspace: &DesktopWorkspace) -> Option<bool> {
+        let tree = OpenPanels::of(&self.snapshot, workspace)?.tree();
+        (!tree.main.is_empty() || !tree.detached.is_empty())
+            .then(|| self.folded_workspaces.contains(workspace))
+    }
+
+    fn toggle_folded(&mut self, workspace: &DesktopWorkspace, cx: &mut Context<Self>) {
+        let folded = self.folded_workspaces.len();
+        self.folded_workspaces.retain(|other| other != workspace);
+        if self.folded_workspaces.len() == folded {
+            self.folded_workspaces.push(workspace.clone());
+        }
+        cx.notify();
+    }
+
+    /// What an open workspace shows under its row: its panel tree, or its
+    /// panels as icons while it is folded.
+    fn below_row(&self, workspace: &DesktopWorkspace, cx: &Context<Self>) -> Option<AnyElement> {
+        if self.folded(workspace)? {
+            self.panel_icons(workspace, cx)
+        } else {
+            self.expanded(workspace, cx)
+        }
+    }
+
+    fn panel_icons(&self, workspace: &DesktopWorkspace, cx: &Context<Self>) -> Option<AnyElement> {
+        let theme = cx.cate().app.clone();
+        let open = OpenPanels::of(&self.snapshot, workspace)?;
+        let tree = open.tree();
+        let (icons, more) = folded_icons(&tree);
+        let count = tree.main.len() + tree.detached.len();
+        let icons = icons.iter().map(|row| {
+            let (folder, panel) = (workspace.clone(), row.panel.clone());
+            let mark = open.mark(&row.panel);
+            let button = div()
+                .id(SharedString::from(format!(
+                    "sidebar-icon-{}",
+                    row.panel.as_str()
+                )))
+                .role(gpui_kit::Role::Button)
+                .aria_label(SharedString::from(format!("Reveal {}", row.title)))
+                .size(ui_px(20.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(ui_px(RADIUS))
+                .cursor_pointer()
+                .when(mark.agent.is_none(), |icon| icon.opacity(0.8))
+                .hover(|icon| {
+                    icon.opacity(1.0)
+                        .bg(theme.hover)
+                        .text_color(theme.text_primary)
+                })
+                .tip(row.title.clone())
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    let reveal = ThreadAction::Reveal(folder.clone(), panel.clone());
+                    view.thread_action(reveal, window, cx)
+                }))
+                .child(panel_icon(row.kind, &mark));
+            super::canvas::agent_title(
+                div().flex_none().child(button),
+                &row.panel,
+                (false, mark.busy),
+                cx,
+            )
+        });
+        Some(
+            div()
+                .id(SharedString::from(format!(
+                    "sidebar-icons-{}",
+                    workspace_label(workspace)
+                )))
+                .role(gpui_kit::Role::Group)
+                .aria_label(SharedString::from(format!("{count} panels")))
+                .flex()
+                .items_center()
+                .gap(ui_px(2.0))
+                .pl(ui_px(7.0))
+                .pr(ui_px(10.0))
+                .pb(ui_px(6.0))
+                .text_color(theme.text_muted)
+                .children(icons)
+                .when(more > 0, |icons| {
+                    icons.child(div().text_size(ui_px(11.0)).child(format!("+{more}")))
+                })
+                .into_any_element(),
+        )
     }
 
     /// An open workspace's panel tree, under its row.

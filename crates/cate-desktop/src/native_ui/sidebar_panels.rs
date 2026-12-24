@@ -3,7 +3,7 @@
 
 use super::{
     canvas::{folder_root, panel_agent, terminal_titled_program, tint_key},
-    sidebar::{PanelTree, panel_tree},
+    sidebar::{PanelTree, TreeRow, panel_tree},
     terminal_session::TerminalPanes,
     worker::{Screen, Snapshot},
 };
@@ -107,6 +107,16 @@ impl<'a> OpenPanels<'a> {
         let root = folder_root(self.workspace);
         panel_tree(self.document, root, &|panel| self.program(panel))
     }
+}
+
+/// A folded workspace shows this many panels.
+const ICONS: usize = 8;
+
+/// The panels a folded workspace shows as icons, and how many more it has.
+/// Those in other windows are not among them.
+pub(super) fn folded_icons(tree: &PanelTree) -> (&[TreeRow], usize) {
+    let shown = tree.main.len().min(ICONS);
+    (&tree.main[..shown], tree.main.len() - shown)
 }
 
 #[cfg(test)]
@@ -269,5 +279,23 @@ mod tests {
         document.worktrees.insert(feature, worktree);
         let mark = OpenPanels::kept(&open).unwrap().mark(&panel);
         assert_eq!(mark.worktree.as_deref(), Some("green"));
+    }
+
+    #[test]
+    fn a_folded_workspace_shows_eight_panels_and_counts_the_rest() {
+        let row = |index: usize| TreeRow {
+            panel: PanelId::new(format!("p{index}")).unwrap(),
+            title: String::new(),
+            kind: PanelKind::Terminal,
+            depth: 0,
+        };
+        for (panels, shown, more) in [(1, 1, 0), (8, 8, 0), (10, 8, 2)] {
+            let tree = PanelTree {
+                main: (0..panels).map(row).collect(),
+                detached: vec![row(99)],
+            };
+            let (icons, rest) = folded_icons(&tree);
+            assert_eq!((icons.len(), rest), (shown, more));
+        }
     }
 }
