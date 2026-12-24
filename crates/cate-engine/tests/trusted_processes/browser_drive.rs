@@ -72,10 +72,7 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
                             worktree: None,
                             fields: BTreeMap::new(),
                         },
-                        target: PlacementTarget::Tab {
-                            stack: DockId::new("main").unwrap(),
-                            index: 1,
-                        },
+                        target: PlacementTarget::window(cate_model::WindowId::main()),
                     },
                     Operation::EditBrowser {
                         id: browser.clone(),

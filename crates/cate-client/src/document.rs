@@ -1,7 +1,9 @@
 mod checkpoint;
 mod layout_history;
+mod window_layouts;
 pub use checkpoint::MAX_DOCUMENT_CHECKPOINT_BYTES;
 pub use layout_history::{LayoutHistoryDirection, LayoutHistoryState};
+pub use window_layouts::WindowDocks;
 
 use cate_model::{
     Batch, BrowserPanelState, BrowserTabOperation, ClientId, Document, EpochId, Operation, PanelId,
@@ -16,6 +18,7 @@ use std::{
     error::Error,
     fmt,
     io::{self, Write},
+    sync::Arc,
 };
 
 const MAX_EDITS: usize = 256;
@@ -121,6 +124,7 @@ pub struct DocumentProjection {
     durable_hint: u64,
     needs_snapshot: bool,
     layout: Box<layout_history::LayoutHistory>,
+    windows: Box<window_layouts::WindowLayouts>,
 }
 
 impl DocumentProjection {
@@ -139,6 +143,7 @@ impl DocumentProjection {
             next_edit: 1,
             needs_snapshot: false,
             layout: Box::default(),
+            windows: Box::default(),
         })
     }
     pub fn confirmed(&self) -> &DocumentSnapshot {
@@ -149,6 +154,22 @@ impl DocumentProjection {
     }
     pub fn visible(&self) -> &Document {
         &self.visible
+    }
+    /// Draws the document's windows from now on: each gets a layout of this
+    /// client's own, from what the device `saved`.
+    pub fn arrange_windows(&mut self, saved: WindowDocks) {
+        self.windows.arrange(saved);
+        self.windows.sync(&self.visible, !self.needs_snapshot);
+    }
+    /// How this client arranges the windows of the visible document; empty for
+    /// a client that draws none.
+    pub fn window_docks(&self) -> &Arc<WindowDocks> {
+        self.windows.docks()
+    }
+    /// Does an edit that only concerns this client's window layouts. False when
+    /// it is one for the document, to be submitted.
+    pub fn edit_window(&mut self, operation: &Operation) -> bool {
+        self.windows.edit(&self.visible, operation)
     }
     pub fn needs_snapshot(&self) -> bool {
         self.needs_snapshot
@@ -227,7 +248,18 @@ impl DocumentProjection {
         });
     }
 
-    pub fn submit(&mut self, batch: Batch) -> Result<LocalEditId, ProjectionError> {
+    /// A target may name a stack or split of this client's window layouts:
+    /// the edit then names the window, and the panel shows there.
+    pub fn submit(&mut self, mut batch: Batch) -> Result<LocalEditId, ProjectionError> {
+        self.windows.settle(&self.visible, &mut batch);
+        let submitted = self.submit_settled(batch);
+        if submitted.is_err() {
+            self.windows.forget_spots();
+        }
+        submitted
+    }
+
+    fn submit_settled(&mut self, batch: Batch) -> Result<LocalEditId, ProjectionError> {
         if self.needs_snapshot {
             return Err(ProjectionError::ResyncRequired);
         }
@@ -266,6 +298,7 @@ impl DocumentProjection {
         });
         self.bytes += bytes;
         self.visible = visible;
+        self.windows.sync(&self.visible, true);
         Ok(id)
     }
 
@@ -924,6 +957,7 @@ impl DocumentProjection {
             expected = expected.and_then(|counter| counter.checked_add(1));
         }
         self.visible = visible;
+        self.windows.sync(&self.visible, !self.needs_snapshot);
     }
 }
 

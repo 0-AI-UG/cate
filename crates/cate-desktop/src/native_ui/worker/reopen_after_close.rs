@@ -3,7 +3,7 @@
 //! out or gone.
 
 use super::{phase2_desktop_app_opening::open_after_trust, *};
-use cate_model::{DockId, Operation, Panel, PlacementTarget, WindowId};
+use cate_model::{Operation, Panel, PlacementTarget, WindowId};
 use cate_transport::machine::{MachineTarget, SshTarget};
 use std::os::unix::fs::PermissionsExt;
 
@@ -16,7 +16,6 @@ async fn add_panel(
     folder: &DesktopWorkspace,
     round: usize,
 ) -> PanelId {
-    let stack = DockId::new("reopen-stack").unwrap();
     let id = PanelId::new(format!("reopen-{round}")).unwrap();
     let epoch = {
         let shown = snapshots
@@ -36,12 +35,12 @@ async fn add_panel(
         document.layout.as_ref().unwrap().epoch.clone()
     };
     let target = if round == 0 {
+        PlacementTarget::window(WindowId::main())
+    } else {
         PlacementTarget::Window {
             window: WindowId::main(),
-            stack,
+            place: cate_model::WindowPlace::First,
         }
-    } else {
-        PlacementTarget::Tab { stack, index: 0 }
     };
     let panel = Panel {
         kind: PanelKind::Terminal,

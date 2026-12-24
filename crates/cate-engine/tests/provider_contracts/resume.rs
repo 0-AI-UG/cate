@@ -1500,10 +1500,7 @@ async fn prepare_managed_worktree(peer: &mut Peer) -> ManagedResumeWorktree {
                         worktree: Some(id.clone()),
                         fields: BTreeMap::new(),
                     },
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("main").unwrap(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 }],
                 discard: Default::default(),
             },

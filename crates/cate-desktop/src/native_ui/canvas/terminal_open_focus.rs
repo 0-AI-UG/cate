@@ -97,7 +97,7 @@ impl WorkspaceCanvas {
 mod tests {
     use super::{Opened, opened};
     use cate_model::{
-        Batch, DockId, Document, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
+        Batch, Document, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
     };
 
     fn panel(kind: PanelKind) -> Panel {
@@ -130,10 +130,7 @@ mod tests {
             Operation::CreatePanel {
                 id: id.clone(),
                 panel: panel(PanelKind::Surface),
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("stack-a").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             },
         );
         assert_eq!(opened(&document, &id, true), Opened::Wait);

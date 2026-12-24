@@ -48,10 +48,7 @@ fn bounded_local_node_state_keeps_live_and_recent_undo_records() {
                     worktree: None,
                     fields: Default::default(),
                 },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("main").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             }]),
             |_| Ok(()),
         )

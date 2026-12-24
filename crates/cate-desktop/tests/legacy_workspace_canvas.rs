@@ -321,10 +321,7 @@ fn native_connection_uses_the_declared_port_after_explicit_panel_placement() {
             Operation::CreatePanel {
                 id: PanelId::new("canvas-owner").unwrap(),
                 panel: panel(PanelKind::Canvas, "Canvas", Some(canvas.clone())),
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("main").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             },
             create_node(&source, rect(0.0, 260.0, 100.0, 80.0)),
             create_node(&target, rect(target_x, 260.0, 100.0, 80.0)),
@@ -392,10 +389,7 @@ fn a_canvas_browser_remains_projected_when_panned_beyond_the_margin() {
     let mut operations = vec![Operation::CreatePanel {
         id: PanelId::new("canvas-owner").unwrap(),
         panel: panel(PanelKind::Canvas, "Canvas", Some(canvas_id.clone())),
-        target: PlacementTarget::Window {
-            window: WindowId::main(),
-            stack: DockId::new("main").unwrap(),
-        },
+        target: PlacementTarget::window(WindowId::main()),
     }];
     for (name, kind, x) in [
         ("selected", PanelKind::Editor, 5000.0),

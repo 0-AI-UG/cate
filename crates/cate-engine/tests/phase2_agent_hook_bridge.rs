@@ -15,7 +15,7 @@ mod review_sources;
 
 use cate_engine::{AgentLaunchProfile, EngineConfig, ShellCandidate, TerminalShellProfile};
 use cate_model::{
-    AgentHookMode, AgentProvider, AgentStatus, Batch, ClientId, DockId, Operation, Panel, PanelId,
+    AgentHookMode, AgentProvider, AgentStatus, Batch, ClientId, Operation, Panel, PanelId,
     PanelKind, PlacementTarget, WindowId,
 };
 use cate_protocol::{
@@ -107,15 +107,7 @@ impl Peer {
 }
 
 async fn add_terminal(doc: &cate_engine::DocumentHandle, panel_id: &PanelId, counter: u64) {
-    let stack = DockId::new("main").unwrap();
-    let target = if counter == 1 {
-        PlacementTarget::Window {
-            window: WindowId::main(),
-            stack,
-        }
-    } else {
-        PlacementTarget::Tab { stack, index: 1 }
-    };
+    let target = PlacementTarget::window(WindowId::main());
     let initial = doc.snapshot().await.unwrap();
     doc.apply(DocumentMutation {
         epoch: initial.epoch.clone(),

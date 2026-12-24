@@ -471,30 +471,22 @@ mod tests {
             .unwrap();
     }
 
-    fn main_dock(document: &Document) -> &Dock {
-        document.windows[&WindowId::main()].dock.as_ref().unwrap()
+    /// Moves `id` in a window's layout, as a client drops it there.
+    fn move_in(layout: &mut Dock, id: &PanelId, target: &PlacementTarget) {
+        *layout = layout.clone().placed(id, target).unwrap();
+    }
+
+    fn stack(id: &str, panels: &[&str]) -> Dock {
+        Dock::Stack {
+            id: dock(id),
+            panels: panels.iter().map(|id| panel(id)).collect(),
+        }
     }
 
     #[test]
-    fn placements_reorder_move_and_split_through_the_document() {
-        let mut document = Document::default();
+    fn placements_reorder_move_and_split_in_a_window_layout() {
         let s = dock("s");
-        create(
-            &mut document,
-            "a",
-            PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: s.clone(),
-            },
-        );
-        create(
-            &mut document,
-            "b",
-            PlacementTarget::Tab {
-                stack: s.clone(),
-                index: 1,
-            },
-        );
+        let mut layout = stack("s", &["a", "b"]);
         let panels = vec![panel("a"), panel("b")];
         let tab = DockDropTarget::Tab { stack: s.clone() };
         // The last tab on its own bar stays put.
@@ -503,15 +495,9 @@ mod tests {
             None
         );
         let moved = drop_placement(&panel("a"), &panels, &tab, dock("n"), dock("p")).unwrap();
-        apply(
-            &mut document,
-            Operation::MovePanel {
-                id: panel("a"),
-                target: moved,
-            },
-        );
+        move_in(&mut layout, &panel("a"), &moved);
         assert_eq!(
-            main_dock(&document),
+            &layout,
             &Dock::Stack {
                 id: s.clone(),
                 panels: vec![panel("b"), panel("a")],
@@ -523,15 +509,9 @@ mod tests {
         };
         let panels = vec![panel("b"), panel("a")];
         let placement = drop_placement(&panel("a"), &panels, &split, dock("n"), dock("p")).unwrap();
-        apply(
-            &mut document,
-            Operation::MovePanel {
-                id: panel("a"),
-                target: placement,
-            },
-        );
+        move_in(&mut layout, &panel("a"), &placement);
         assert_eq!(
-            main_dock(&document),
+            &layout,
             &Dock::Split {
                 id: dock("p"),
                 axis: Axis::Horizontal,
@@ -557,7 +537,6 @@ mod tests {
 
     #[test]
     fn dock_drag_inserts_on_each_side_and_flattens_the_matching_axis() {
-        let main = WindowId::main();
         let original = dock("original");
         let target = dock("target");
         let root = dock("root");
@@ -566,35 +545,15 @@ mod tests {
         let dragged = panel("dragged");
         let a = panel("a");
         let b = panel("b");
-        let mut document = Document::default();
-        create(
-            &mut document,
-            "a",
-            PlacementTarget::Window {
-                window: main,
-                stack: original.clone(),
-            },
-        );
-        create(
-            &mut document,
-            "dragged",
-            PlacementTarget::Tab {
-                stack: original.clone(),
-                index: 1,
-            },
-        );
-        create(
-            &mut document,
-            "b",
-            PlacementTarget::Split {
-                stack: original.clone(),
-                new_stack: target.clone(),
-                split: root.clone(),
-                axis: Axis::Horizontal,
-                ratio: 0.5,
-                before: false,
-            },
-        );
+        let layout = Dock::Split {
+            id: root.clone(),
+            axis: Axis::Horizontal,
+            ratios: vec![0.5, 0.5],
+            children: vec![
+                stack("original", &["a", "dragged"]),
+                stack("target", &["b"]),
+            ],
+        };
 
         for (side, expected_root_children, expected_inner) in [
             (
@@ -618,7 +577,7 @@ mod tests {
                 Some(vec![target.clone(), new_stack.clone()]),
             ),
         ] {
-            let mut observed = document.clone();
+            let mut observed = layout.clone();
             let placement = drop_placement(
                 &dragged,
                 std::slice::from_ref(&b),
@@ -630,45 +589,46 @@ mod tests {
                 new_split.clone(),
             )
             .unwrap();
-            apply(
-                &mut observed,
-                Operation::MovePanel {
-                    id: dragged.clone(),
-                    target: placement,
-                },
-            );
-            let outer = observed.split_layout(&root).unwrap();
-            assert_eq!(outer.axis, Axis::Horizontal);
-            assert_eq!(outer.children, expected_root_children);
+            move_in(&mut observed, &dragged, &placement);
+            let split = |id: &DockId| match observed.find(id).unwrap() {
+                Dock::Split {
+                    axis,
+                    ratios,
+                    children,
+                    ..
+                } => (
+                    *axis,
+                    ratios.clone(),
+                    children.iter().map(Dock::id).cloned().collect::<Vec<_>>(),
+                ),
+                Dock::Stack { .. } => panic!("{id:?} is a stack"),
+            };
+            let (axis, ratios, children) = split(&root);
+            assert_eq!(axis, Axis::Horizontal);
+            assert_eq!(children, expected_root_children);
             if let Some(children) = expected_inner {
-                let inner = observed.split_layout(&new_split).unwrap();
-                assert_eq!(inner.axis, Axis::Vertical);
-                assert_eq!(inner.children, children);
-                assert_eq!(inner.ratios, [0.5, 0.5]);
-            } else {
-                assert_eq!(outer.ratios, [1.0 / 3.0; 3]);
-            }
-            let placements = observed.placements().unwrap();
-            for (panel, stack) in [(&a, &original), (&b, &target), (&dragged, &new_stack)] {
-                assert!(
-                    matches!(&placements[panel], Placement::Window { stack: actual, index: 0, .. } if actual == stack)
+                assert_eq!(
+                    split(&new_split),
+                    (Axis::Vertical, vec![0.5, 0.5], children)
                 );
+            } else {
+                assert_eq!(ratios, [1.0 / 3.0; 3]);
+            }
+            for (panel, stack) in [(&a, &original), (&b, &target), (&dragged, &new_stack)] {
+                assert_eq!(observed.stack_of(panel), Some((stack, 0)));
             }
         }
     }
 
     #[test]
-    fn dock_drag_moves_between_window_stacks_and_canvas_nodes() {
+    fn dock_drag_moves_between_windows_and_canvas_nodes() {
         let mut document = Document::default();
         let canvas = CanvasId::new("canvas").unwrap();
-        let main = dock("main");
-        let sidebar = dock("sidebar");
         let first = NodeId::new("first").unwrap();
         let second = NodeId::new("second").unwrap();
         let first_stack = dock("first-stack");
         let second_stack = dock("second-stack");
         let dragged = panel("dragged");
-        let dock_panel = panel("dock-panel");
         let node_panel = panel("node-panel");
         apply(
             &mut document,
@@ -681,31 +641,18 @@ mod tests {
                     worktree: None,
                     fields: Default::default(),
                 },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: main.clone(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             },
         );
         create(
             &mut document,
             "dragged",
-            PlacementTarget::Tab {
-                stack: main.clone(),
-                index: 1,
-            },
+            PlacementTarget::window(WindowId::main()),
         );
         create(
             &mut document,
             "dock-panel",
-            PlacementTarget::Split {
-                stack: main.clone(),
-                new_stack: sidebar.clone(),
-                split: dock("main-split"),
-                axis: Axis::Horizontal,
-                ratio: 0.5,
-                before: false,
-            },
+            PlacementTarget::window(WindowId::main()),
         );
         create(
             &mut document,
@@ -757,23 +704,6 @@ mod tests {
                 },
             );
         };
-        let mut dock_tab = document.clone();
-        move_to_dock(
-            &mut dock_tab,
-            std::slice::from_ref(&dock_panel),
-            DockDropTarget::Tab {
-                stack: sidebar.clone(),
-            },
-        );
-        assert_eq!(
-            dock_tab.placements().unwrap()[&dragged],
-            Placement::Window {
-                window: WindowId::main(),
-                stack: sidebar.clone(),
-                index: 1,
-            }
-        );
-
         let node_rect = rect(40.0, 800.0, 480.0, 320.0);
         apply(
             &mut document,
@@ -840,87 +770,58 @@ mod tests {
             }
         );
 
-        let mut back = document.clone();
-        move_to_dock(
-            &mut back,
-            std::slice::from_ref(&dock_panel),
-            DockDropTarget::Tab {
-                stack: sidebar.clone(),
-            },
-        );
-        assert_eq!(
-            back.placements().unwrap()[&dragged],
-            Placement::Window {
-                window: WindowId::main(),
-                stack: sidebar.clone(),
-                index: 1,
-            }
-        );
-        assert!(!back.canvases[&canvas].nodes.contains_key(&second));
-        move_to_dock(
-            &mut document,
-            std::slice::from_ref(&dock_panel),
-            DockDropTarget::Split {
-                stack: sidebar,
-                side: Side::Top,
-            },
-        );
-        assert_eq!(
-            document.placements().unwrap()[&dragged],
-            Placement::Window {
-                window: WindowId::main(),
-                stack: dock("drop-stack"),
-                index: 0,
-            }
-        );
-        assert_eq!(
-            document.split_layout(&dock("drop-split")).unwrap().axis,
-            Axis::Vertical
-        );
+        let main = WindowId::main();
+        for (target, index) in [
+            (PlacementTarget::window(main.clone()), 2),
+            (
+                PlacementTarget::after(main.clone(), panel("canvas-panel")),
+                1,
+            ),
+        ] {
+            let mut back = document.clone();
+            apply(
+                &mut back,
+                Operation::MovePanel {
+                    id: dragged.clone(),
+                    target,
+                },
+            );
+            assert_eq!(
+                back.placements().unwrap()[&dragged],
+                Placement::Window {
+                    window: main.clone(),
+                    index,
+                }
+            );
+            assert!(!back.canvases[&canvas].nodes.contains_key(&second));
+        }
     }
 
     #[test]
-    fn a_drop_into_an_emptied_main_window_opens_a_stack_there() {
-        // Legacy dock rules: the whole window dock is a target too, into a
-        // new stack of an empty window.
+    fn a_panel_leaves_an_emptied_main_window_and_comes_back() {
         let mut document = Document::default();
         create(
             &mut document,
             "a",
-            PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: dock("s"),
-            },
+            PlacementTarget::window(WindowId::main()),
         );
         let detached = WindowId::new("detached").unwrap();
         apply(
             &mut document,
             Operation::MovePanel {
                 id: panel("a"),
-                target: PlacementTarget::Window {
-                    window: detached.clone(),
-                    stack: dock("d"),
-                },
+                target: PlacementTarget::window(detached.clone()),
             },
         );
-        assert_eq!(document.windows[&WindowId::main()].dock, None);
+        assert!(document.window_panels(&WindowId::main()).is_empty());
         apply(
             &mut document,
             Operation::MovePanel {
                 id: panel("a"),
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: dock("back"),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             },
         );
-        assert_eq!(
-            main_dock(&document),
-            &Dock::Stack {
-                id: dock("back"),
-                panels: vec![panel("a")],
-            }
-        );
+        assert_eq!(document.window_panels(&WindowId::main()), [panel("a")]);
         // The emptied detached window goes with the move.
         assert!(!document.windows.contains_key(&detached));
     }
@@ -947,8 +848,8 @@ mod tests {
         assert_eq!(resolve_window_edge(point(50.0, 300.0), window), None);
     }
 
-    fn split_main(document: &mut Document, id: &str, side: Side) {
-        let root = main_dock(document).clone();
+    fn split_main(layout: &mut Dock, id: &str, side: Side) {
+        let root = layout.clone();
         let (target, panels) = window_edge_drop(&root, side);
         let placement = drop_placement(
             &panel(id),
@@ -958,38 +859,14 @@ mod tests {
             dock(&format!("{id}-split")),
         )
         .unwrap();
-        apply(
-            document,
-            Operation::MovePanel {
-                id: panel(id),
-                target: placement,
-            },
-        );
+        move_in(layout, &panel(id), &placement);
     }
 
     #[test]
     fn a_window_edge_drop_splits_the_whole_dock() {
-        let mut document = Document::default();
-        create(
-            &mut document,
-            "a",
-            PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: dock("s"),
-            },
-        );
-        for (id, index) in [("b", 1), ("c", 2)] {
-            create(
-                &mut document,
-                id,
-                PlacementTarget::Tab {
-                    stack: dock("s"),
-                    index,
-                },
-            );
-        }
+        let mut layout = stack("s", &["a", "b", "c"]);
         // Left of a single stack: a horizontal root split, the panel first.
-        split_main(&mut document, "b", Side::Left);
+        split_main(&mut layout, "b", Side::Left);
         let left_and_rest = Dock::Split {
             id: dock("b-split"),
             axis: Axis::Horizontal,
@@ -1005,11 +882,11 @@ mod tests {
                 },
             ],
         };
-        assert_eq!(main_dock(&document), &left_and_rest);
+        assert_eq!(&layout, &left_and_rest);
         // Bottom of that split: the new stack spans both columns.
-        split_main(&mut document, "c", Side::Bottom);
+        split_main(&mut layout, "c", Side::Bottom);
         assert_eq!(
-            main_dock(&document),
+            &layout,
             &Dock::Split {
                 id: dock("c-split"),
                 axis: Axis::Vertical,
@@ -1040,9 +917,9 @@ mod tests {
         // Moving the bottom panel to the left edge collapses the vertical
         // split first; the root it splits is then the horizontal one, which
         // stays flat with equal panes.
-        split_main(&mut document, "c", Side::Left);
+        split_main(&mut layout, "c", Side::Left);
         assert_eq!(
-            main_dock(&document),
+            &layout,
             &Dock::Split {
                 id: dock("b-split"),
                 axis: Axis::Horizontal,

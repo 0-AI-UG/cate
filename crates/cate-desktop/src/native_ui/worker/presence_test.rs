@@ -4,7 +4,7 @@ use cate_foundation::{
     device_id,
     paths::{DataPaths, WorkspacePaths},
 };
-use cate_model::{Batch, ClientId, DockId, Operation, Panel, PlacementTarget, WindowId};
+use cate_model::{Batch, ClientId, Operation, Panel, PlacementTarget, WindowId};
 use cate_protocol::{
     ClientDeclaration, ClientFeature,
     presence_rpc::{Attention, PresenceSnapshot},
@@ -98,10 +98,7 @@ async fn workspace_presence_shares_exact_focus_and_retires_old_attachments() {
                             worktree: None,
                             fields: Default::default(),
                         },
-                        target: PlacementTarget::Window {
-                            window: WindowId::main(),
-                            stack: DockId::new("presence-fixture-dock").unwrap(),
-                        },
+                        target: PlacementTarget::window(WindowId::main()),
                     }],
                     discard: Default::default(),
                 })

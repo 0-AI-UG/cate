@@ -2,7 +2,7 @@
 
 use cate_engine::{DocumentGuard, DocumentInitial, DocumentTask, EngineConfig};
 use cate_model::{
-    Batch, Change, ClientId, DockId, Document, DocumentError, Operation, Panel, PanelId, PanelKind,
+    Batch, Change, ClientId, Document, DocumentError, Operation, Panel, PanelId, PanelKind,
     PlacementTarget, WindowId,
 };
 use cate_protocol::{DocumentMutation, DocumentWarning, OperationKey};
@@ -162,7 +162,6 @@ async fn dependent_relation_batch_is_validated_once_and_duplicate_does_not_repea
     };
     let source = PanelId::new("source").unwrap();
     let destination = PanelId::new("destination").unwrap();
-    let stack = DockId::new("stack").unwrap();
     let create = |id, target| Operation::CreatePanel {
         id,
         panel: Panel {
@@ -180,10 +179,7 @@ async fn dependent_relation_batch_is_validated_once_and_duplicate_does_not_repea
             1,
             vec![create(
                 source.clone(),
-                PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: stack.clone(),
-                },
+                PlacementTarget::window(WindowId::main()),
             )],
         ))
         .await
@@ -215,7 +211,7 @@ async fn dependent_relation_batch_is_validated_once_and_duplicate_does_not_repea
         vec![
             create(
                 destination.clone(),
-                PlacementTarget::Tab { stack, index: 1 },
+                PlacementTarget::window(WindowId::main()),
             ),
             add_relation,
         ],
@@ -299,10 +295,7 @@ async fn seeded_clients_converge_through_retained_changes_full_snapshots_and_dup
                         worktree: None,
                         fields: Default::default(),
                     },
-                    target: PlacementTarget::Window {
-                        stack: DockId::new("stack").unwrap(),
-                        window: WindowId::main(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 }
             } else {
                 Operation::SetTitle {

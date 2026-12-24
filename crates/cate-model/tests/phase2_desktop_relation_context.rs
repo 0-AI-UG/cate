@@ -1,6 +1,6 @@
 use cate_model::{
-    BROWSER_DEFINITION, Batch, DockId, Document, Operation, Panel, PanelId, PanelKind,
-    PanelRegistry, PlacementTarget, Relation, RelationId, TERMINAL_DEFINITION, WindowId,
+    BROWSER_DEFINITION, Batch, Document, Operation, Panel, PanelId, PanelKind, PanelRegistry,
+    PlacementTarget, Relation, RelationId, TERMINAL_DEFINITION, WindowId,
 };
 
 #[test]
@@ -9,7 +9,6 @@ fn an_attached_terminal_persists_each_explicit_relation_context_mode() {
     let mut document = Document::default();
     let source = PanelId::new("source").unwrap();
     let docs = PanelId::new("docs").unwrap();
-    let stack = DockId::new("main").unwrap();
     let panel = |kind, title: &str| Panel {
         kind,
         title: title.into(),
@@ -24,15 +23,12 @@ fn an_attached_terminal_persists_each_explicit_relation_context_mode() {
                     Operation::CreatePanel {
                         id: source.clone(),
                         panel: panel(PanelKind::Terminal, "Terminal"),
-                        target: PlacementTarget::Window {
-                            window: WindowId::main(),
-                            stack: stack.clone(),
-                        },
+                        target: PlacementTarget::window(WindowId::main()),
                     },
                     Operation::CreatePanel {
                         id: docs.clone(),
                         panel: panel(PanelKind::Browser, "Docs"),
-                        target: PlacementTarget::Tab { stack, index: 1 },
+                        target: PlacementTarget::window(WindowId::main()),
                     },
                     Operation::CompareRelation {
                         id: RelationId::new("attached-docs").unwrap(),

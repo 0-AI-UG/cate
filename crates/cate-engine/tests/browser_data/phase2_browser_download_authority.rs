@@ -1,6 +1,6 @@
 use super::*;
 use cate_model::{
-    Batch, ClientId, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
+    Batch, ClientId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
 };
 use cate_protocol::{DocumentMutation, DocumentRpcResult, OperationKey, document_rpc as document};
 
@@ -117,10 +117,7 @@ async fn publish_panel(peer: &mut Peer, panel: &PanelId, url: &str) -> rpc::Brow
                         .into_iter()
                         .collect(),
                 },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("fixture-dock").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             }],
             discard: Default::default(),
         },

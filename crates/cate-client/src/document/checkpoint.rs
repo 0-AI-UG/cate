@@ -166,6 +166,7 @@ impl DocumentProjection {
         }
         let mut projection = Self {
             layout: Box::default(),
+            windows: Box::default(),
             client,
             visible: saved.confirmed.document.clone(),
             confirmed: saved.confirmed,

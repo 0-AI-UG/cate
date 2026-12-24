@@ -34,13 +34,7 @@ fn add_canvas(document: &mut Document, id: &CanvasId, canvas: Canvas) {
     );
     document.canvases.insert(id.clone(), canvas);
     let window = document.windows.get_mut(&WindowId::main()).unwrap();
-    let Dock::Stack { panels, .. } = window.dock.get_or_insert_with(|| Dock::Stack {
-        id: DockId::new("main-stack").unwrap(),
-        panels: vec![],
-    }) else {
-        unreachable!("the fixture keeps its Canvas owners in the main stack");
-    };
-    panels.push(panel);
+    window.panels.push(panel);
 }
 
 fn document() -> (Document, CanvasId, RelationId) {

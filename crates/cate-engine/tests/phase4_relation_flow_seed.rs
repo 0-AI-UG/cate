@@ -54,10 +54,7 @@ async fn seed_native_desktop_canvas_fixture() {
             canvas: Some(canvas.clone()),
             ..panel(PanelKind::Canvas, "Fixture Canvas")
         },
-        target: PlacementTarget::Window {
-            window: WindowId::main(),
-            stack: DockId::new("main-stack").unwrap(),
-        },
+        target: PlacementTarget::window(WindowId::main()),
     }];
     for (id, kind, title, x, y) in [
         ("sender", PanelKind::Terminal, "Flow sender", 40.0, 40.0),

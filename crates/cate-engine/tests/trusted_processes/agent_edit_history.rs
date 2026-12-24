@@ -1253,7 +1253,7 @@ async fn update_worktree_fixture(config: &EngineConfig, operations: Vec<Operatio
 #[ignore = "fixture producer for signed desktop Review verification"]
 fn seed_native_desktop_review_history() {
     use cate_model::{
-        DockId, Panel, PanelId, PanelKind, PlacementTarget, Worktree, WorktreeId, WorktreeStatus,
+        Panel, PanelId, PanelKind, PlacementTarget, Worktree, WorktreeId, WorktreeStatus,
     };
     run(async {
         let root =
@@ -1312,8 +1312,7 @@ fn seed_native_desktop_review_history() {
                 ("empty", "Review Empty Terminal"),
             ]
             .into_iter()
-            .enumerate()
-            .map(|(index, (id, title))| Operation::CreatePanel {
+            .map(|(id, title)| Operation::CreatePanel {
                 id: PanelId::new(id).unwrap(),
                 panel: Panel {
                     kind: PanelKind::Terminal,
@@ -1322,10 +1321,7 @@ fn seed_native_desktop_review_history() {
                     worktree: None,
                     fields: Default::default(),
                 },
-                target: PlacementTarget::Tab {
-                    stack: DockId::new("main-stack").unwrap(),
-                    index: index + 1,
-                },
+                target: PlacementTarget::window(cate_model::WindowId::main()),
             })
             .collect(),
             discard: Default::default(),

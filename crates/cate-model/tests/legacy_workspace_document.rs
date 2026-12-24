@@ -1,7 +1,7 @@
 use cate_model::{
-    Axis, Batch, CanvasId, Dock, DockId, Document, DocumentError, NodeId, Operation, Panel,
-    PanelId, PanelKind, Placement, PlacementTarget, Rect, Relation, RelationId, WindowId, Worktree,
-    WorktreeId, WorktreeStatus,
+    Axis, Batch, CanvasId, DockId, Document, DocumentError, NodeId, Operation, Panel, PanelId,
+    PanelKind, Placement, PlacementTarget, Rect, Relation, RelationId, WindowId, WindowPlace,
+    Worktree, WorktreeId, WorktreeStatus,
 };
 use serde_json::json;
 
@@ -36,6 +36,22 @@ fn apply(document: &mut Document, operations: Vec<Operation>) {
         .unwrap();
 }
 
+fn main_window() -> PlacementTarget {
+    PlacementTarget::window(WindowId::main())
+}
+
+fn after(panel: &str) -> PlacementTarget {
+    PlacementTarget::after(WindowId::main(), panel_id(panel))
+}
+
+fn first(window: &str) -> PlacementTarget {
+    PlacementTarget::Window {
+        window: WindowId::new(window).unwrap(),
+        place: WindowPlace::First,
+    }
+}
+
+/// A tab of the dock in a canvas node.
 fn tab(stack: &str, index: usize) -> PlacementTarget {
     PlacementTarget::Tab {
         stack: dock_id(stack),
@@ -43,10 +59,13 @@ fn tab(stack: &str, index: usize) -> PlacementTarget {
     }
 }
 
-fn main_stack(stack: &str) -> PlacementTarget {
-    PlacementTarget::Window {
-        window: WindowId::main(),
+/// A second node of the canvas in `window_and_canvas`, its dock being `stack`.
+fn anchor_node(stack: &str) -> PlacementTarget {
+    PlacementTarget::CanvasNode {
+        canvas: CanvasId::new("canvas").unwrap(),
+        node: NodeId::new("anchor-node").unwrap(),
         stack: dock_id(stack),
+        rect: rect(),
     }
 }
 
@@ -100,26 +119,37 @@ fn inserting_tabs_preserves_explicit_first_middle_and_end_positions() {
     apply(
         &mut document,
         vec![
-            create("a", main_stack("main-stack")),
-            create("c", tab("main-stack", 1)),
-            create("b", tab("main-stack", 1)),
-            create("first", tab("main-stack", 0)),
-            create("last", tab("main-stack", 4)),
+            create("a", main_window()),
+            create("c", main_window()),
+            create("b", after("a")),
+            create(
+                "first",
+                PlacementTarget::Window {
+                    window: WindowId::main(),
+                    place: WindowPlace::First,
+                },
+            ),
+            create("last", after("c")),
         ],
     );
-    let Dock::Stack { panels, .. } = document.windows[&WindowId::main()].dock.as_ref().unwrap()
-    else {
-        panic!("expected a stack")
-    };
-    assert_eq!(panels, &["first", "a", "b", "c", "last"].map(panel_id));
+    assert_eq!(
+        document.window_panels(&WindowId::main()),
+        ["first", "a", "b", "c", "last"].map(panel_id)
+    );
 }
 
 #[test]
 fn missing_placement_and_record_targets_leave_no_partial_change() {
     let mut document = Document::default();
-    apply(&mut document, vec![create("a", main_stack("main-stack"))]);
+    apply(&mut document, vec![create("a", main_window())]);
     for change in [
-        create("extra", tab("missing-stack", 0)),
+        create(
+            "extra",
+            PlacementTarget::Tab {
+                stack: dock_id("missing-stack"),
+                index: 0,
+            },
+        ),
         create(
             "extra",
             split("missing-split", "other", "split", Axis::Vertical, false),
@@ -135,7 +165,7 @@ fn missing_placement_and_record_targets_leave_no_partial_change() {
         ),
         Operation::MovePanel {
             id: panel_id("missing"),
-            target: tab("main-stack", 0),
+            target: main_window(),
         },
         Operation::ReplacePanel {
             id: panel_id("missing"),
@@ -162,9 +192,9 @@ fn vanished_document_targets_have_a_distinct_disposition_from_invalid_edits() {
             create(
                 "right",
                 split(
-                    "main-stack",
+                    "node-stack",
                     "right-stack",
-                    "main-split",
+                    "node-split",
                     Axis::Horizontal,
                     false,
                 ),
@@ -208,18 +238,18 @@ fn vanished_document_targets_have_a_distinct_disposition_from_invalid_edits() {
         (
             "insert into missing stack",
             vec![create("new", tab("missing", 0))],
-            vec![create("main", tab("main-stack", 0))],
+            vec![create("main", main_window())],
         ),
         (
             "insert into missing canvas",
             vec![create("new", missing_canvas)],
-            vec![create("main", tab("main-stack", 0))],
+            vec![create("main", main_window())],
         ),
         (
             "move absent panel",
             vec![Operation::MovePanel {
                 id: panel_id("missing"),
-                target: tab("main-stack", 0),
+                target: main_window(),
             }],
             vec![Operation::MovePanel {
                 id: panel_id("canvas-panel"),
@@ -260,7 +290,7 @@ fn vanished_document_targets_have_a_distinct_disposition_from_invalid_edits() {
                 ratios: vec![1.0, 1.0],
             }],
             vec![Operation::SetSplitRatios {
-                split: dock_id("main-split"),
+                split: dock_id("node-split"),
                 ratios: vec![1.0, -1.0],
             }],
         ),
@@ -366,14 +396,19 @@ fn panel_field_edits_keep_other_properties_and_allow_an_explicit_unset() {
 #[test]
 fn transverse_split_nests_with_the_requested_leading_or_trailing_order() {
     for before in [true, false] {
-        let mut document = Document::default();
+        let mut document = window_and_canvas();
         apply(
             &mut document,
             vec![
-                create("a", main_stack("stack-a")),
                 create(
                     "b",
-                    split("stack-a", "stack-b", "horizontal", Axis::Horizontal, false),
+                    split(
+                        "node-stack",
+                        "stack-b",
+                        "horizontal",
+                        Axis::Horizontal,
+                        false,
+                    ),
                 ),
                 create(
                     "c",
@@ -382,7 +417,7 @@ fn transverse_split_nests_with_the_requested_leading_or_trailing_order() {
             ],
         );
         let outer = document.split_layout(&dock_id("horizontal")).unwrap();
-        assert_eq!(outer.children, [dock_id("stack-a"), dock_id("vertical")]);
+        assert_eq!(outer.children, [dock_id("node-stack"), dock_id("vertical")]);
         assert_eq!(outer.axis, Axis::Horizontal);
         let inner = document.split_layout(&dock_id("vertical")).unwrap();
         let expected = if before {
@@ -404,18 +439,15 @@ fn window_and_canvas() -> Document {
     apply(
         &mut document,
         vec![
-            create("main", main_stack("main-stack")),
+            create("main", main_window()),
             create(
                 "detached",
-                PlacementTarget::Window {
-                    window: WindowId::new("detached").unwrap(),
-                    stack: dock_id("detached-stack"),
-                },
+                PlacementTarget::window(WindowId::new("detached").unwrap()),
             ),
             Operation::CreatePanel {
                 id: panel_id("canvas-panel"),
                 panel: canvas_panel,
-                target: tab("detached-stack", 1),
+                target: PlacementTarget::window(WindowId::new("detached").unwrap()),
             },
             create(
                 "node-panel",
@@ -443,7 +475,6 @@ fn placements_locate_canvas_children_and_detached_tabs_after_a_round_trip() {
         locations[&panel_id("main")],
         Placement::Window {
             window: WindowId::main(),
-            stack: dock_id("main-stack"),
             index: 0,
         }
     );
@@ -453,7 +484,6 @@ fn placements_locate_canvas_children_and_detached_tabs_after_a_round_trip() {
             locations[&panel_id(id)],
             Placement::Window {
                 window: detached.clone(),
-                stack: dock_id("detached-stack"),
                 index,
             }
         );
@@ -477,7 +507,7 @@ fn placements_locate_canvas_children_and_detached_tabs_after_a_round_trip() {
     assert!(!locations.contains_key(&panel_id("missing")));
     assert_eq!(
         serde_json::to_value(&reopened.windows[&detached]).unwrap(),
-        json!({"dock":{"kind":"stack", "id":"detached-stack", "panels":["detached","canvas-panel"]}})
+        json!({"panels":["detached","canvas-panel"]})
     );
 }
 
@@ -488,29 +518,21 @@ fn a_canvas_child_moves_beside_its_detached_owner_and_round_trips_in_tab_order()
     let canvas = CanvasId::new("canvas").unwrap();
     let owner = panel_id("canvas-panel");
     let child = panel_id("node-panel");
-    let main_dock = document.windows[&WindowId::main()].dock.clone();
+    let main_window = document.windows[&WindowId::main()].clone();
     apply(
         &mut document,
-        vec![create("trailing", tab("detached-stack", 2))],
+        vec![create(
+            "trailing",
+            PlacementTarget::window(detached.clone()),
+        )],
     );
     let before = document.placements().unwrap();
-    let Placement::Window {
-        window,
-        stack,
-        index,
-    } = &before[&owner]
-    else {
-        panic!("the Canvas owner must have a window tab");
-    };
-    assert_eq!(window, &detached);
+    assert!(matches!(&before[&owner], Placement::Window { window, .. } if window == &detached));
     assert_eq!(document.panels[&owner].canvas, Some(canvas.clone()));
     assert!(
         matches!(before[&child], Placement::Canvas { canvas: ref placed, .. } if placed == &canvas)
     );
-    let target = PlacementTarget::Tab {
-        stack: stack.clone(),
-        index: index + 1,
-    };
+    let target = PlacementTarget::after(detached.clone(), owner);
     apply(
         &mut document,
         vec![Operation::MovePanel {
@@ -522,7 +544,7 @@ fn a_canvas_child_moves_beside_its_detached_owner_and_round_trips_in_tab_order()
     let reopened: Document =
         serde_json::from_slice(&serde_json::to_vec(&document).unwrap()).unwrap();
     assert_eq!(reopened, document);
-    assert_eq!(reopened.windows[&WindowId::main()].dock, main_dock);
+    assert_eq!(reopened.windows[&WindowId::main()], main_window);
     assert!(reopened.canvases[&canvas].nodes.is_empty());
     let order = ["detached", "canvas-panel", "node-panel", "trailing"];
     let locations = reopened.placements().unwrap();
@@ -531,7 +553,6 @@ fn a_canvas_child_moves_beside_its_detached_owner_and_round_trips_in_tab_order()
             locations[&panel_id(id)],
             Placement::Window {
                 window: detached.clone(),
-                stack: dock_id("detached-stack"),
                 index,
             }
         );
@@ -539,23 +560,19 @@ fn a_canvas_child_moves_beside_its_detached_owner_and_round_trips_in_tab_order()
 }
 
 #[test]
-fn window_and_canvas_docks_preserve_native_depth_first_stack_and_tab_order() {
+fn a_canvas_nodes_dock_preserves_native_depth_first_stack_and_tab_order() {
     use cate_model::canvas::dock_frames_with;
 
     let mut document = window_and_canvas();
     apply(
         &mut document,
         vec![
-            create("main-first-tab", tab("main-stack", 0)),
             create(
-                "main-right-panel",
-                split(
-                    "main-stack",
-                    "main-right",
-                    "main-split",
-                    Axis::Horizontal,
-                    false,
-                ),
+                "canvas-first-tab",
+                PlacementTarget::Tab {
+                    stack: dock_id("node-stack"),
+                    index: 0,
+                },
             ),
             create(
                 "canvas-leading-panel",
@@ -569,50 +586,21 @@ fn window_and_canvas_docks_preserve_native_depth_first_stack_and_tab_order() {
             ),
         ],
     );
-    let main_dock = document.windows[&WindowId::main()].dock.as_ref().unwrap();
-    let detached = WindowId::new("detached").unwrap();
-    let detached_dock = document.windows[&detached].dock.as_ref().unwrap();
     let canvas = CanvasId::new("canvas").unwrap();
     let node = &document.canvases[&canvas].nodes[&NodeId::new("node").unwrap()];
-    for (dock, bounds, stacks, tabs) in [
-        (
-            main_dock,
-            rect(),
-            &["main-stack", "main-right"][..],
-            &["main-first-tab", "main", "main-right-panel"][..],
-        ),
-        (
-            detached_dock,
-            rect(),
-            &["detached-stack"][..],
-            &["detached", "canvas-panel"][..],
-        ),
-        (
-            &node.dock,
-            node.rect,
-            &["node-leading", "node-stack"][..],
-            &["canvas-leading-panel", "node-panel"][..],
-        ),
-    ] {
-        let frames = dock_frames_with(dock, bounds, None);
-        assert_eq!(
-            frames
-                .stacks
-                .iter()
-                .map(|frame| frame.stack.as_str())
-                .collect::<Vec<_>>(),
-            stacks
-        );
-        assert_eq!(
-            frames
-                .stacks
-                .iter()
-                .flat_map(|frame| frame.panels)
-                .map(PanelId::as_str)
-                .collect::<Vec<_>>(),
-            tabs
-        );
-    }
+    let frames = dock_frames_with(&node.dock, node.rect, None);
+    assert_eq!(
+        frames
+            .stacks
+            .iter()
+            .map(|frame| frame.stack.as_str())
+            .collect::<Vec<_>>(),
+        ["node-leading", "node-stack"]
+    );
+    assert_eq!(
+        node.dock.panels().map(PanelId::as_str).collect::<Vec<_>>(),
+        ["canvas-leading-panel", "canvas-first-tab", "node-panel"]
+    );
 }
 
 #[test]
@@ -623,7 +611,7 @@ fn persisted_document_shape_and_placement_corruption_are_rejected() {
         ("/panels/main/fields", json!(null)),
         (
             "/windows/detached",
-            json!({"dock":null,"bounds":{"x":1,"y":1}}),
+            json!({"panels":["detached","canvas-panel"],"bounds":{"x":1,"y":1}}),
         ),
     ] {
         let mut broken = valid.clone();
@@ -637,11 +625,11 @@ fn persisted_document_shape_and_placement_corruption_are_rejected() {
     extra_key["activeCanvasId"] = json!("canvas");
     assert!(serde_json::from_value::<Document>(extra_key).is_err());
     for (path, replacement) in [
-        ("/windows/main/dock/panels", json!(["main", "main"])),
-        ("/windows/main/dock", json!(null)),
+        ("/windows/main/panels", json!(["main", "main"])),
+        ("/windows/main/panels", json!([])),
         (
-            "/windows/main/dock",
-            json!({"kind":"split", "id":"one", "axis":"horizontal", "ratios":[1], "children":[{"kind":"stack","id":"main-stack","panels":["main"]}]}),
+            "/canvases/canvas/nodes/node/dock",
+            json!({"kind":"split", "id":"one", "axis":"horizontal", "ratios":[1], "children":[{"kind":"stack","id":"node-stack","panels":["node-panel"]}]}),
         ),
         (
             "/canvases/canvas/nodes/node/dock/panels",
@@ -701,7 +689,7 @@ fn worktree_metadata_can_be_replaced_and_removed_atomically_with_its_binding() {
     let mut document = Document::default();
     let worktree = WorktreeId::new("checkout").unwrap();
     let panel = panel_id("a");
-    apply(&mut document, vec![create("a", main_stack("main-stack"))]);
+    apply(&mut document, vec![create("a", main_window())]);
     let unbound = document.clone();
     let creating = Worktree {
         path: "/workspace/checkout".into(),
@@ -808,11 +796,11 @@ fn seeded_mixed_batches_preserve_invariants_and_roll_back_failures() {
         apply(
             &mut document,
             vec![
-                create("main-anchor", tab("main-stack", 1)),
+                create("main-anchor", anchor_node("anchor-stack")),
                 create(
                     "split-anchor",
                     split(
-                        "main-stack",
+                        "anchor-stack",
                         "secondary",
                         "anchor-split",
                         Axis::Vertical,
@@ -827,22 +815,22 @@ fn seeded_mixed_batches_preserve_invariants_and_roll_back_failures() {
             let document_before = document.clone();
             let id = panel_id("main");
             let change = match (random >> 32) % 21 {
-                0 => vec![create(&name, tab("main-stack", 0))],
+                0 => vec![create(&name, tab("anchor-stack", 0))],
                 1 => vec![Operation::SetTitle { id, title: name }],
                 2 => vec![Operation::MovePanel {
                     id,
-                    target: tab("detached-stack", 0),
+                    target: first("detached"),
                 }],
                 3 => vec![Operation::MovePanel {
                     id,
-                    target: tab("main-stack", 0),
+                    target: main_window(),
                 }],
-                4 => vec![create(&name, tab("main-stack", 0)), remove("missing")],
+                4 => vec![create(&name, tab("anchor-stack", 0)), remove("missing")],
                 5 => vec![remove("missing")],
                 6 => vec![create(
                     &name,
                     split(
-                        "main-stack",
+                        "anchor-stack",
                         &format!("stack-{step}"),
                         &format!("split-{step}"),
                         Axis::Horizontal,
@@ -885,10 +873,7 @@ fn seeded_mixed_batches_preserve_invariants_and_roll_back_failures() {
                 13 => vec![Operation::SetPanelWorktree { id, worktree: None }],
                 14 => vec![create(
                     "scratch-panel",
-                    PlacementTarget::Window {
-                        window: scratch.clone(),
-                        stack: dock_id("scratch-tabs"),
-                    },
+                    PlacementTarget::window(scratch.clone()),
                 )],
                 15 => vec![Operation::CloseWindow {
                     window: scratch.clone(),
@@ -969,11 +954,11 @@ fn seeded_panel_move_inverses_restore_stack_split_canvas_and_window_placements()
         apply(
             &mut document,
             vec![
-                create("main-anchor", tab("main-stack", 1)),
+                create("main-anchor", anchor_node("anchor-stack")),
                 create(
                     "split-anchor",
                     split(
-                        "main-stack",
+                        "anchor-stack",
                         "secondary",
                         "horizontal",
                         Axis::Horizontal,
@@ -986,10 +971,14 @@ fn seeded_panel_move_inverses_restore_stack_split_canvas_and_window_placements()
             random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
             let id = panel_id(if step % 2 == 0 { "main" } else { "node-panel" });
             let before = document.clone();
-            let target = match (random >> 32) % 6 {
-                0 => tab("main-stack", 0),
+            let target = match (random >> 32) % 7 {
+                6 => PlacementTarget::after(
+                    WindowId::new("detached").unwrap(),
+                    panel_id("canvas-panel"),
+                ),
+                0 => tab("anchor-stack", 0),
                 1 => tab("secondary", 0),
-                2 => tab("detached-stack", 0),
+                2 => first("detached"),
                 3 => PlacementTarget::CanvasNode {
                     canvas: CanvasId::new("canvas").unwrap(),
                     node: NodeId::new(format!("move-node-{step}")).unwrap(),
@@ -999,10 +988,7 @@ fn seeded_panel_move_inverses_restore_stack_split_canvas_and_window_placements()
                         ..rect()
                     },
                 },
-                4 => PlacementTarget::Window {
-                    window: WindowId::new(format!("move-window-{step}")).unwrap(),
-                    stack: DockId::new(format!("move-window-stack-{step}")).unwrap(),
-                },
+                4 => PlacementTarget::window(WindowId::new(format!("move-window-{step}")).unwrap()),
                 _ => split(
                     "secondary",
                     &format!("inner-stack-{step}"),

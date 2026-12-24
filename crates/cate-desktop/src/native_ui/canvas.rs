@@ -130,6 +130,7 @@ struct TerminalSurface {
 pub(super) struct WorkspaceCanvas {
     folder: cate_desktop::DesktopWorkspace,
     document: Arc<Document>,
+    windows: Arc<cate_client::WindowDocks>,
     layout: Option<LayoutControls>,
     layout_send_failed: bool,
     terminal_caption: Option<terminal_caption::TerminalCaptionEdit>,
@@ -211,6 +212,8 @@ pub(super) struct WorkspaceCanvas {
 #[derive(Debug, PartialEq)]
 pub(super) struct CanvasDocument {
     pub document: Arc<Document>,
+    /// How this client arranges the document's windows.
+    pub windows: Arc<cate_client::WindowDocks>,
     pub layout: Option<LayoutControls>,
     pub file_attachment: Option<cate_client::FileAttachment>,
     pub open_file: Option<CanvasFileOpen>,
@@ -266,6 +269,7 @@ impl WorkspaceCanvas {
         let mut view = Self {
             folder,
             document: Arc::clone(&document.document),
+            windows: Arc::clone(&document.windows),
             layout: document.layout.clone(),
             layout_send_failed: false,
             terminal_caption: None,
@@ -350,6 +354,7 @@ impl WorkspaceCanvas {
             &mut self.browser_selection,
         );
         let document_changed = !Arc::ptr_eq(&self.document, &document.document);
+        let windows_changed = !Arc::ptr_eq(&self.windows, &document.windows);
         if let Some(open) = &document.open_file
             && self.file_open_seen != Some(open.request)
         {
@@ -358,6 +363,7 @@ impl WorkspaceCanvas {
             cx.notify();
         }
         if !document_changed
+            && !windows_changed
             && self.layout == document.layout
             && Arc::ptr_eq(&self.terminals, &terminals)
             && Arc::ptr_eq(&self.review, &review)
@@ -372,6 +378,7 @@ impl WorkspaceCanvas {
             self.layout_send_failed = false;
             self.layout.clone_from(&document.layout);
         }
+        self.windows = Arc::clone(&document.windows);
         if document_changed {
             self.document = Arc::clone(&document.document);
             self.browser_open_focus

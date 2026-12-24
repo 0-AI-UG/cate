@@ -2,7 +2,7 @@ use super::*;
 use crate::native_ui::worker::{CanvasDemand, lifecycle_test::fixture_device};
 use cate_client::{DocumentConnectionState, TrustState};
 use cate_desktop::DesktopWorkspace;
-use cate_model::{Batch, DockId, Panel, PanelKind, PlacementTarget, WindowId};
+use cate_model::{Batch, Panel, PanelKind, PlacementTarget, WindowId};
 use cate_test_support::TestRun;
 use std::{fs, path::Path};
 
@@ -42,7 +42,6 @@ async fn eight_browser_surfaces_share_one_workspace_and_retire_only_the_replaced
             ..Default::default()
         };
         let mut operations = Vec::new();
-        let dock = DockId::new("surface-registry").unwrap();
         for index in 0..MAX_RETAINED_PAGE_SLOTS {
             let id = PanelId::new(format!("surface-{index}")).unwrap();
             operations.push(Operation::CreatePanel {
@@ -56,17 +55,7 @@ async fn eight_browser_surfaces_share_one_workspace_and_retire_only_the_replaced
                         .into_iter()
                         .collect(),
                 },
-                target: if index == 0 {
-                    PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: dock.clone(),
-                    }
-                } else {
-                    PlacementTarget::Tab {
-                        stack: dock.clone(),
-                        index,
-                    }
-                },
+                target: PlacementTarget::window(WindowId::main()),
             });
             canvas.browser.push(BrowserCanvasDemand {
                 attachment,

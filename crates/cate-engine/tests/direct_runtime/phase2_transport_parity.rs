@@ -40,19 +40,7 @@ async fn create_panel<S: AsyncRead + AsyncWrite + Unpin>(
 ) -> PanelId {
     let id = PanelId::new(name.clone()).unwrap();
     let snapshot = author.snapshot().await;
-    let stack = DockId::new("transport-fixture").unwrap();
-    let count = snapshot.document.panels.len();
-    let target = if count == 0 {
-        PlacementTarget::Window {
-            window: WindowId::main(),
-            stack,
-        }
-    } else {
-        PlacementTarget::Tab {
-            stack,
-            index: count,
-        }
-    };
+    let target = PlacementTarget::window(WindowId::main());
     let result = author
         .call::<document::Apply>(&DocumentMutation {
             epoch: snapshot.epoch,

@@ -54,20 +54,16 @@ fn two_canvases() -> TwoCanvases {
         PanelId::new("child-a").unwrap(),
         PanelId::new("child-b").unwrap(),
     ];
-    let stack = DockId::new("main-stack").unwrap();
     let mut operations = vec![
         Operation::CreatePanel {
             id: from_owner.clone(),
             panel: panel(PanelKind::Canvas, Some(from.clone())),
-            target: PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: stack.clone(),
-            },
+            target: PlacementTarget::window(WindowId::main()),
         },
         Operation::CreatePanel {
             id: to_owner.clone(),
             panel: panel(PanelKind::Canvas, Some(to.clone())),
-            target: PlacementTarget::Tab { stack, index: 1 },
+            target: PlacementTarget::window(WindowId::main()),
         },
     ];
     operations.extend(children.iter().map(|child| Operation::CreatePanel {

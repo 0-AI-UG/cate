@@ -107,10 +107,7 @@ async fn a_terminal_created_after_discovery_mounts_without_a_refresh_tick() {
                         worktree: None,
                         fields: Default::default(),
                     },
-                    target: PlacementTarget::Tab {
-                        stack: DockId::new("main").unwrap(),
-                        index: 1,
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 }],
                 discard: Default::default(),
             })
@@ -334,13 +331,11 @@ async fn attaching_a_second_workspace_keeps_the_first_native_terminal_view() {
 #[tokio::test]
 async fn the_native_dock_close_guard_requires_consent_for_only_the_running_tab() {
     use crate::native_ui::canvas::terminal_close_asks;
-    use cate_model::Dock;
 
     timeout(Duration::from_secs(20), async {
         let mut fresh = fresh_with(Some("printf 'busy-shell-ready\\n'; exec /bin/sh -i")).await;
         let target = fresh.panel.clone();
         let other = PanelId::new("other-docked-terminal").unwrap();
-        let stack = DockId::new("main").unwrap();
         fresh
             .client
             .submit(Batch {
@@ -353,10 +348,7 @@ async fn the_native_dock_close_guard_requires_consent_for_only_the_running_tab()
                         worktree: None,
                         fields: Default::default(),
                     },
-                    target: PlacementTarget::Tab {
-                        stack: stack.clone(),
-                        index: 1,
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 }],
                 discard: Default::default(),
             })
@@ -384,11 +376,8 @@ async fn the_native_dock_close_guard_requires_consent_for_only_the_running_tab()
             .confirmed();
         let window = WindowId::main();
         assert_eq!(
-            initial.document.windows[&window].dock,
-            Some(Dock::Stack {
-                id: stack.clone(),
-                panels: vec![target.clone(), other.clone()],
-            })
+            initial.document.window_panels(&window),
+            [target.clone(), other.clone()]
         );
         let other_record = initial.document.panels[&other].clone();
         assert!(terminal_close_asks(views.panes().get(&target)).is_some());
@@ -417,13 +406,7 @@ async fn the_native_dock_close_guard_requires_consent_for_only_the_running_tab()
             .document;
         assert!(!document.panels.contains_key(&target));
         assert_eq!(document.panels[&other], other_record);
-        assert_eq!(
-            document.windows[&window].dock,
-            Some(Dock::Stack {
-                id: stack,
-                panels: vec![other]
-            })
-        );
+        assert_eq!(document.window_panels(&window), [other]);
         fresh.stop().await;
     })
     .await

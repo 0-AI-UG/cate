@@ -90,10 +90,7 @@ impl Workspace {
 }
 
 fn target() -> PlacementTarget {
-    PlacementTarget::Window {
-        window: WindowId::main(),
-        stack: DockId::new("shared-session").unwrap(),
-    }
+    PlacementTarget::window(WindowId::main())
 }
 
 async fn observe_terminal(

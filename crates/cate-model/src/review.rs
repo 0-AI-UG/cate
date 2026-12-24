@@ -107,10 +107,7 @@ mod tests {
                 worktree: None,
                 fields: Default::default(),
             },
-            target: PlacementTarget::Window {
-                window: WindowId::new(id.as_str()).unwrap(),
-                stack: crate::DockId::new(id.as_str()).unwrap(),
-            },
+            target: PlacementTarget::window(WindowId::new(id.as_str()).unwrap()),
         };
         apply(create(&review, PanelKind::Review)).unwrap();
         apply(create(&other, PanelKind::Terminal)).unwrap();

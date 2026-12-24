@@ -8,8 +8,8 @@ use cate_engine::{
     DocumentHandle, EngineConfig, ShellCandidate, TerminalSessions, TerminalShellProfile,
 };
 use cate_model::{
-    Axis, Batch, CanvasId, ClientId, Dock, DockId, Document, NodeId, Operation, Panel, PanelId,
-    PanelKind, Placement, PlacementTarget, Rect, Relation, RelationId, WindowId,
+    Axis, Batch, CanvasId, ClientId, Dock, DockId, NodeId, Operation, Panel, PanelId, PanelKind,
+    Placement, PlacementTarget, Rect, Relation, RelationId, WindowId,
 };
 use cate_protocol::{
     ClientDeclaration, DocumentCommandError, DocumentMutation, OperationKey,
@@ -250,6 +250,7 @@ async fn connect(config: &EngineConfig, name: &str, key: u8) -> LocalReconnectSe
         },
     );
     session.enable_trust().unwrap();
+    session.arrange_windows(Default::default());
     timeout(Duration::from_secs(8), async {
         while session.session().core().state() != DocumentConnectionState::Live
             || !session.session().workspace_ready()
@@ -332,10 +333,7 @@ fn create_canvas(id: &str, canvas: &str, target: PlacementTarget) -> Operation {
 }
 
 fn main_target() -> PlacementTarget {
-    PlacementTarget::Window {
-        window: WindowId::main(),
-        stack: dock_id("main-stack"),
-    }
+    PlacementTarget::window(WindowId::main())
 }
 
 fn rect(x: f64, y: f64) -> Rect {
@@ -356,15 +354,10 @@ fn canvas_target(node: &str, stack: &str, rect: Rect) -> PlacementTarget {
     }
 }
 
-fn main_dock(document: &Document) -> &Dock {
-    document.windows[&WindowId::main()].dock.as_ref().unwrap()
-}
-
-fn stacks(dock: &Dock) -> usize {
-    match dock {
-        Dock::Stack { .. } => 1,
-        Dock::Split { children, .. } => children.iter().map(stacks).sum(),
-    }
+/// How `client` arranges the main window.
+fn main_dock(client: &LocalReconnectSession) -> &Dock {
+    let projection = client.session().core().projection().unwrap();
+    &projection.window_docks()[&WindowId::main()]
 }
 
 #[tokio::test]
@@ -481,39 +474,53 @@ async fn a_peer_rename_and_stack_leave_two_ordered_tabs_in_one_canvas_node() {
 }
 
 #[tokio::test]
-async fn peers_share_dock_split_ratios_canvas_to_dock_moves_and_collapse() {
+async fn two_clients_split_and_arrange_one_window_differently_and_share_its_panels() {
     let mut pair = Pair::start().await;
     pair.start_canvas().await;
-    let split = dock_id("split");
-    let right = dock_id("right");
+    let split = |beside: &Dock, stack: &str, axis| PlacementTarget::Split {
+        stack: beside.id().clone(),
+        new_stack: dock_id(stack),
+        split: dock_id(&format!("{stack}-split")),
+        axis,
+        ratio: 0.5,
+        before: false,
+    };
+    // A opens a panel beside the canvas; B gets it as a tab.
+    let beside = split(main_dock(&pair.a), "right", Axis::Horizontal);
     pair.change(
         Peer::A,
-        vec![create(
-            "right-panel",
-            PanelKind::Surface,
-            PlacementTarget::Split {
-                stack: dock_id("main-stack"),
-                new_stack: right.clone(),
-                split: split.clone(),
-                axis: Axis::Horizontal,
-                ratio: 0.5,
-                before: false,
-            },
-        )],
+        vec![create("right-panel", PanelKind::Surface, beside)],
     )
     .await;
-    assert_eq!(stacks(main_dock(&confirmed(&pair.b).document)), 2);
-    pair.change(
-        Peer::B,
-        vec![Operation::SetSplitRatios {
-            split,
-            ratios: vec![0.7, 0.3],
-        }],
-    )
-    .await;
-    assert!(
-        matches!(main_dock(&confirmed(&pair.a).document), Dock::Split { ratios, .. } if ratios == &[0.7, 0.3])
+    assert_eq!(main_dock(&pair.a).stacks().len(), 2);
+    assert_eq!(main_dock(&pair.b).stacks().len(), 1);
+    let document = confirmed(&pair.a).clone();
+    assert_eq!(
+        document.document.window_panels(&WindowId::main()),
+        [panel_id("first-canvas"), panel_id("right-panel")]
     );
+
+    // Each arranges on its own; nothing of it reaches the runtime.
+    assert!(pair.a.edit_window(&Operation::SetSplitRatios {
+        split: dock_id("right-split"),
+        ratios: vec![0.7, 0.3],
+    }));
+    let below = split(main_dock(&pair.b), "below", Axis::Vertical);
+    assert!(pair.b.edit_window(&Operation::MovePanel {
+        id: panel_id("right-panel"),
+        target: below,
+    }));
+    let (of_a, of_b) = (main_dock(&pair.a).clone(), main_dock(&pair.b).clone());
+    assert!(
+        matches!(&of_a, Dock::Split { axis: Axis::Horizontal, ratios, .. } if ratios == &[0.7, 0.3])
+    );
+    assert!(
+        matches!(&of_b, Dock::Split { axis: Axis::Vertical, ratios, .. } if ratios == &[0.5, 0.5])
+    );
+    assert_eq!(*pair.owner.snapshot().await.unwrap(), document);
+
+    // A panel dropped from the canvas joins the window for both, each at its
+    // own place, and leaves again for both.
     pair.change(
         Peer::A,
         vec![create(
@@ -528,39 +535,37 @@ async fn peers_share_dock_split_ratios_canvas_to_dock_moves_and_collapse() {
         vec![Operation::MovePanel {
             id: panel_id("moving"),
             target: PlacementTarget::Tab {
-                stack: right.clone(),
-                index: 1,
+                stack: main_dock(&pair.b).stacks()[0].0.clone(),
+                index: 0,
             },
         }],
     )
     .await;
-    let document = &confirmed(&pair.a).document;
+    let shared = &confirmed(&pair.a).document;
     assert_eq!(
-        document.placements().unwrap()[&panel_id("moving")],
+        shared.placements().unwrap()[&panel_id("moving")],
         Placement::Window {
             window: WindowId::main(),
-            stack: right,
-            index: 1
+            index: 2
         }
     );
-    assert!(
-        !document.canvases[&canvas_id("canvas")]
-            .nodes
-            .contains_key(&node_id("moving-node"))
-    );
+    assert!(shared.canvases[&canvas_id("canvas")].nodes.is_empty());
+    let shown = |client, id: &str| {
+        let (stack, index) = main_dock(client).stack_of(&panel_id(id)).unwrap();
+        (stack.clone(), index)
+    };
+    assert_eq!(shown(&pair.a, "moving"), (dock_id("right"), 1));
+    assert_eq!(shown(&pair.b, "moving").1, 0);
+    assert_eq!(shown(&pair.b, "moving").0, shown(&pair.b, "first-canvas").0);
     pair.change(
         Peer::B,
-        vec![
-            Operation::RemovePanel {
-                id: panel_id("right-panel"),
-            },
-            Operation::RemovePanel {
-                id: panel_id("moving"),
-            },
-        ],
+        vec![Operation::RemovePanel {
+            id: panel_id("moving"),
+        }],
     )
     .await;
-    assert_eq!(stacks(main_dock(&confirmed(&pair.a).document)), 1);
+    assert_eq!(main_dock(&pair.a), &of_a);
+    assert_eq!(main_dock(&pair.b), &of_b);
     pair.finish().await;
 }
 
@@ -573,10 +578,7 @@ async fn a_secondary_canvas_appears_in_the_peers_dock_and_is_removed_there() {
         vec![create_canvas(
             "second-canvas",
             "secondary",
-            PlacementTarget::Tab {
-                stack: dock_id("main-stack"),
-                index: 1,
-            },
+            PlacementTarget::window(WindowId::main()),
         )],
     )
     .await;
@@ -586,7 +588,6 @@ async fn a_secondary_canvas_appears_in_the_peers_dock_and_is_removed_there() {
         before.document.placements().unwrap()[&panel_id("second-canvas")],
         Placement::Window {
             window: WindowId::main(),
-            stack: dock_id("main-stack"),
             index: 1
         }
     );
@@ -641,16 +642,12 @@ async fn detaching_and_closing_a_window_updates_both_durable_projections() {
     )
     .await;
     let window = WindowId::new("detached-window").unwrap();
-    let stack = dock_id("detached-stack");
     let id = panel_id("detached-panel");
     pair.change(
         Peer::A,
         vec![Operation::MovePanel {
             id: id.clone(),
-            target: PlacementTarget::Window {
-                window: window.clone(),
-                stack: stack.clone(),
-            },
+            target: PlacementTarget::window(window.clone()),
         }],
     )
     .await;
@@ -658,7 +655,6 @@ async fn detaching_and_closing_a_window_updates_both_durable_projections() {
         confirmed(&pair.b).document.placements().unwrap()[&id],
         Placement::Window {
             window: window.clone(),
-            stack,
             index: 0
         }
     );
@@ -799,10 +795,10 @@ async fn surface_replacement_keeps_identity_and_the_runtime_rejects_a_nested_can
 }
 
 #[tokio::test]
-async fn five_shared_dock_stacks_keep_the_primary_canvas_and_collapse_after_cleanup() {
+async fn five_panes_of_one_client_keep_the_primary_canvas_and_collapse_after_cleanup() {
     let mut pair = Pair::start().await;
     pair.start_canvas().await;
-    let mut root = dock_id("main-stack");
+    let mut root = main_dock(&pair.a).id().clone();
     let mut added = Vec::new();
     for (index, axis) in [
         Axis::Horizontal,
@@ -837,17 +833,17 @@ async fn five_shared_dock_stacks_keep_the_primary_canvas_and_collapse_after_clea
         });
     }
     let document = &confirmed(&pair.b).document;
-    assert_eq!(stacks(main_dock(document)), 5);
+    assert_eq!(main_dock(&pair.a).stacks().len(), 5);
+    assert_eq!(main_dock(&pair.b).stacks().len(), 1);
     assert_eq!(
         document.placements().unwrap()[&panel_id("first-canvas")],
         Placement::Window {
             window: WindowId::main(),
-            stack: dock_id("main-stack"),
             index: 0
         }
     );
     pair.change(Peer::A, added).await;
-    assert_eq!(stacks(main_dock(&confirmed(&pair.b).document)), 1);
+    assert_eq!(main_dock(&pair.a).stacks().len(), 1);
     pair.finish().await;
 }
 
@@ -1154,7 +1150,6 @@ async fn an_observing_peer_cannot_undo_the_authors_move() {
 async fn moving_a_canvas_panel_into_its_dock_inserts_it_beside_the_canvas_and_retires_the_node() {
     let mut pair = Pair::start().await;
     pair.start_canvas().await;
-    let stack = dock_id("main-stack");
     let canvas = canvas_id("canvas");
     let moving_node = node_id("moving-node");
     let moved = panel_id("moving");
@@ -1164,10 +1159,7 @@ async fn moving_a_canvas_panel_into_its_dock_inserts_it_beside_the_canvas_and_re
             create(
                 "neighbor",
                 PanelKind::Surface,
-                PlacementTarget::Tab {
-                    stack: stack.clone(),
-                    index: 1,
-                },
+                PlacementTarget::window(WindowId::main()),
             ),
             create(
                 "moving",
@@ -1179,42 +1171,32 @@ async fn moving_a_canvas_panel_into_its_dock_inserts_it_beside_the_canvas_and_re
     .await;
     let before = &confirmed(&pair.b).document;
     assert_eq!(
-        main_dock(before),
-        &Dock::Stack {
-            id: stack.clone(),
-            panels: vec![panel_id("first-canvas"), panel_id("neighbor")]
-        }
+        before.window_panels(&WindowId::main()),
+        [panel_id("first-canvas"), panel_id("neighbor")]
     );
     assert!(before.canvases[&canvas].nodes.contains_key(&moving_node));
     pair.change(
         Peer::B,
         vec![Operation::MovePanel {
             id: moved.clone(),
-            target: PlacementTarget::Tab {
-                stack: stack.clone(),
-                index: 1,
-            },
+            target: PlacementTarget::after(WindowId::main(), panel_id("first-canvas")),
         }],
     )
     .await;
     for client in [&pair.a, &pair.b] {
         let doc = &confirmed(client).document;
         assert_eq!(
-            main_dock(doc),
-            &Dock::Stack {
-                id: stack.clone(),
-                panels: vec![
-                    panel_id("first-canvas"),
-                    moved.clone(),
-                    panel_id("neighbor")
-                ]
-            }
+            doc.window_panels(&WindowId::main()),
+            [
+                panel_id("first-canvas"),
+                moved.clone(),
+                panel_id("neighbor")
+            ]
         );
         assert_eq!(
             doc.placements().unwrap()[&moved],
             Placement::Window {
                 window: WindowId::main(),
-                stack: stack.clone(),
                 index: 1
             }
         );
@@ -1548,14 +1530,7 @@ async fn moving_a_panel_between_canvas_panes_retires_only_the_emptied_source_nod
     pair.change(
         Peer::A,
         vec![
-            create_canvas(
-                "cv",
-                "C",
-                PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: dock_id("s1"),
-                },
-            ),
+            create_canvas("cv", "C", PlacementTarget::window(WindowId::main())),
             create(
                 "n1",
                 PanelKind::Terminal,
@@ -1571,18 +1546,7 @@ async fn moving_a_panel_between_canvas_panes_retires_only_the_emptied_source_nod
                     },
                 ),
             ),
-            create_canvas(
-                "cv2",
-                "D",
-                PlacementTarget::Split {
-                    stack: dock_id("s1"),
-                    new_stack: dock_id("s2"),
-                    split: dock_id("sp"),
-                    axis: Axis::Horizontal,
-                    ratio: 0.5,
-                    before: false,
-                },
-            ),
+            create_canvas("cv2", "D", PlacementTarget::window(WindowId::main())),
             create(
                 "target-sentinel",
                 PanelKind::Terminal,
@@ -1598,22 +1562,8 @@ async fn moving_a_panel_between_canvas_panes_retires_only_the_emptied_source_nod
     .await;
     let before = confirmed(&pair.b).clone();
     assert_eq!(
-        main_dock(&before.document),
-        &Dock::Split {
-            id: dock_id("sp"),
-            axis: Axis::Horizontal,
-            ratios: vec![0.5, 0.5],
-            children: vec![
-                Dock::Stack {
-                    id: dock_id("s1"),
-                    panels: vec![panel_id("cv")]
-                },
-                Dock::Stack {
-                    id: dock_id("s2"),
-                    panels: vec![panel_id("cv2")]
-                },
-            ],
-        }
+        before.document.window_panels(&WindowId::main()),
+        [panel_id("cv"), panel_id("cv2")]
     );
     let moved = panel_id("n1");
     let terminal = pair

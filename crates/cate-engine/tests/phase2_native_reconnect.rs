@@ -313,9 +313,7 @@ async fn a_once_live_desktop_redials_after_the_runtime_stops_answering() {
     assert!(client.failure().unwrap().to_string().contains("deadline"));
     assert!(discarded.load(Ordering::SeqCst) != 0);
 
-    use cate_model::{
-        Batch, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
-    };
+    use cate_model::{Batch, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId};
     let queued = PanelId::new("offline-editor").unwrap();
     client
         .submit(Batch {
@@ -328,10 +326,7 @@ async fn a_once_live_desktop_redials_after_the_runtime_stops_answering() {
                     fields: Default::default(),
                     worktree: None,
                 },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("queued-stack").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             }],
             discard: Default::default(),
         })

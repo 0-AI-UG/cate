@@ -37,25 +37,17 @@ impl Document {
         let mut placements = BTreeMap::new();
         let mut docks = BTreeSet::new();
         for (id, window) in &self.windows {
-            if let Some(dock) = &window.dock {
-                visit(dock, 0, &mut docks, &mut |panel, stack, index| {
-                    if placements
-                        .insert(
-                            panel.clone(),
-                            Placement::Window {
-                                window: id.clone(),
-                                stack: stack.clone(),
-                                index,
-                            },
-                        )
-                        .is_some()
-                    {
-                        return Err(invalid("panel has multiple placements"));
-                    }
-                    Ok(())
-                })?;
-            } else if id != &WindowId::main() {
+            if window.panels.is_empty() && id != &WindowId::main() {
                 return Err(invalid("empty detached window"));
+            }
+            for (index, panel) in window.panels.iter().enumerate() {
+                let placement = Placement::Window {
+                    window: id.clone(),
+                    index,
+                };
+                if placements.insert(panel.clone(), placement).is_some() {
+                    return Err(invalid("panel has multiple placements"));
+                }
             }
         }
         let mut nodes = BTreeSet::new();
@@ -171,7 +163,7 @@ impl Document {
     }
 }
 
-fn visit(
+pub(super) fn visit(
     dock: &Dock,
     depth: usize,
     ids: &mut BTreeSet<DockId>,

@@ -3,8 +3,8 @@ use cate_client::{
     DocumentConnectionState as State, DocumentOutbound, EditState, ProjectionError,
 };
 use cate_model::{
-    Batch, ClientId, DockId, Document, EpochId, Operation, Panel, PanelId, PanelKind,
-    PlacementTarget, WindowId,
+    Batch, ClientId, Document, EpochId, Operation, Panel, PanelId, PanelKind, PlacementTarget,
+    WindowId,
 };
 use cate_protocol::{
     DocumentAck, DocumentCommandError, DocumentEvent, DocumentFeedFailure, DocumentFeedItem,
@@ -29,13 +29,7 @@ fn snapshot(epoch: &str) -> DocumentSnapshot {
     }
 }
 fn create() -> Batch {
-    create_panel(
-        "panel",
-        PlacementTarget::Window {
-            window: WindowId::main(),
-            stack: DockId::new("main").unwrap(),
-        },
-    )
+    create_panel("panel", PlacementTarget::window(WindowId::main()))
 }
 fn create_panel(panel: &str, target: PlacementTarget) -> Batch {
     Batch {
@@ -1342,15 +1336,7 @@ fn malformed_resume_blocks_without_changing_cached_intent_and_explicit_retry_use
 fn durable_recovery_keeps_the_checkpoint_and_replays_the_exact_key_after_verification() {
     use cate_protocol::{DocumentResumeState, DocumentResumed, DocumentWarning};
 
-    let create_tab = |name| {
-        create_panel(
-            name,
-            PlacementTarget::Tab {
-                stack: DockId::new("main").unwrap(),
-                index: 1,
-            },
-        )
-    };
+    let create_tab = |name| create_panel(name, PlacementTarget::window(WindowId::main()));
     let client = ClientId::new("me").unwrap();
     let mut durable = snapshot("first");
     durable.document.apply_batch(&create(), |_| Ok(())).unwrap();

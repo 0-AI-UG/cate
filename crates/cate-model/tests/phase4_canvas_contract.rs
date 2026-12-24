@@ -21,10 +21,7 @@ fn automatic_placement_uses_the_most_recent_document_node_with_reverse_sorted_id
     let mut operations = vec![Operation::CreatePanel {
         id: PanelId::new("canvas-panel").unwrap(),
         panel: panel(PanelKind::Canvas, Some(canvas.clone())),
-        target: PlacementTarget::Window {
-            window: WindowId::main(),
-            stack: DockId::new("main").unwrap(),
-        },
+        target: PlacementTarget::window(WindowId::main()),
     }];
     for (name, x, y) in [("z-first", 0.0, 0.0), ("a-newest", 5000.0, 5000.0)] {
         operations.push(Operation::CreatePanel {

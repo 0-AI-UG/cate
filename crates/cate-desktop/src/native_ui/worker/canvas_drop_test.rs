@@ -83,6 +83,7 @@ async fn a_canvas_drop_answers_own_files_as_they_are_and_copies_the_rest() {
                 // A drop on a canvas the window no longer shows.
                 let stale = Arc::new(CanvasDocument {
                     document: Arc::clone(&canvas.document),
+                    windows: Arc::clone(&canvas.windows),
                     layout: canvas.layout.clone(),
                     file_attachment: canvas.file_attachment,
                     open_file: None,

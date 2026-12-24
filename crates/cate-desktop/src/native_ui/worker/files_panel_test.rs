@@ -4,9 +4,7 @@
 
 use super::*;
 use crate::native_ui::files_session::FilesScreen;
-use cate_model::{
-    DockId, Document, Operation, Panel, Placement, PlacementTarget, WindowId, WorktreeId,
-};
+use cate_model::{Operation, Panel, PlacementTarget, WindowId, WorktreeId};
 use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,
@@ -16,11 +14,7 @@ const DEADLINE: Duration = Duration::from_secs(15);
 static NEXT_PANEL: AtomicU64 = AtomicU64::new(0);
 
 /// A Files panel in the main window's dock.
-fn files_panel(
-    document: &Document,
-    path: Option<&FilePath>,
-    worktree: Option<WorktreeId>,
-) -> (PanelId, Operation) {
+fn files_panel(path: Option<&FilePath>, worktree: Option<WorktreeId>) -> (PanelId, Operation) {
     let number = NEXT_PANEL.fetch_add(1, Ordering::Relaxed);
     let id = PanelId::new(format!("files-panel-{number}")).unwrap();
     let fields = path
@@ -35,25 +29,9 @@ fn files_panel(
             worktree,
             fields,
         },
-        target: main_window_target(document, &format!("files-panel-stack-{number}")),
+        target: PlacementTarget::window(WindowId::main()),
     };
     (id, operation)
-}
-
-/// A tab in the main window's dock, or its first dock `stack`.
-pub(super) fn main_window_target(document: &Document, stack: &str) -> PlacementTarget {
-    document
-        .placements()
-        .unwrap()
-        .into_values()
-        .find_map(|placement| match placement {
-            Placement::Window { stack, .. } => Some(PlacementTarget::Tab { stack, index: 0 }),
-            _ => None,
-        })
-        .unwrap_or_else(|| PlacementTarget::Window {
-            window: WindowId::main(),
-            stack: DockId::new(stack).unwrap(),
-        })
 }
 
 fn shown_document<'a>(
@@ -94,10 +72,7 @@ fn shows(snapshot: &Snapshot, panel: &PanelId) -> bool {
         .is_some_and(|files| !matches!(files, FilesScreen::Unavailable | FilesScreen::Closed))
 }
 
-async fn editable(
-    snapshots: &mut watch::Receiver<Snapshot>,
-    folder: &DesktopWorkspace,
-) -> (EpochId, Arc<Document>) {
+async fn editable(snapshots: &mut watch::Receiver<Snapshot>, folder: &DesktopWorkspace) -> EpochId {
     let shown = tokio::time::timeout(
         DEADLINE,
         snapshots.wait_for(|snapshot| {
@@ -111,8 +86,7 @@ async fn editable(
     .unwrap()
     .clone();
     let document = shown_document(&shown, folder).unwrap();
-    let epoch = document.layout.as_ref().unwrap().epoch.clone();
-    (epoch, Arc::clone(&document.document))
+    document.layout.as_ref().unwrap().epoch.clone()
 }
 
 /// A new Files panel without a file: its own session shows its tree.
@@ -131,8 +105,8 @@ pub(super) async fn open_worktree_files_panel(
     folder: &DesktopWorkspace,
     worktree: Option<WorktreeId>,
 ) -> PanelId {
-    let (epoch, document) = editable(snapshots, folder).await;
-    let (panel, operation) = files_panel(&document, None, worktree);
+    let epoch = editable(snapshots, folder).await;
+    let (panel, operation) = files_panel(None, worktree);
     requests
         .send(Request::CreateCanvasEditor {
             folder: folder.clone(),
@@ -173,7 +147,7 @@ pub(super) async fn open_asked_file(
     folder: &DesktopWorkspace,
     after: Option<u64>,
 ) -> PanelId {
-    let (epoch, document) = editable(snapshots, folder).await;
+    let epoch = editable(snapshots, folder).await;
     let shown = tokio::time::timeout(
         DEADLINE,
         snapshots.wait_for(|snapshot| {
@@ -187,7 +161,7 @@ pub(super) async fn open_asked_file(
     let open = shown_document(&shown, folder)
         .and_then(|document| document.open_file.clone())
         .unwrap();
-    let (panel, operation) = files_panel(&document, Some(&open.path), open.worktree);
+    let (panel, operation) = files_panel(Some(&open.path), open.worktree);
     requests
         .send(Request::OpenCanvasFile {
             folder: folder.clone(),

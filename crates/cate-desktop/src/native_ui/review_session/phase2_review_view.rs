@@ -154,7 +154,6 @@ async fn empty_recorded_history_does_not_offer_an_unrecorded_terminal_as_a_histo
     let mut client = open(&paths, "review-empty-source", 109, true).await;
     let review_panel = PanelId::new("review-empty-history").unwrap();
     let terminal = PanelId::new("empty-terminal").unwrap();
-    let stack = DockId::new("main-stack").unwrap();
     let panel = |kind, title: &str| Panel {
         kind,
         title: title.into(),
@@ -168,15 +167,12 @@ async fn empty_recorded_history_does_not_offer_an_unrecorded_terminal_as_a_histo
                 Operation::CreatePanel {
                     id: review_panel.clone(),
                     panel: panel(PanelKind::Review, "Agent changes"),
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: stack.clone(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 },
                 Operation::CreatePanel {
                     id: terminal.clone(),
                     panel: panel(PanelKind::Terminal, "Shell"),
-                    target: PlacementTarget::Tab { stack, index: 1 },
+                    target: PlacementTarget::window(WindowId::main()),
                 },
             ],
             discard: Default::default(),

@@ -1,7 +1,7 @@
 use cate_model::{
-    Batch, CANVAS_DEFINITION, CanvasId, DockId, Document, DocumentError, EDITOR_DEFINITION,
-    Operation, Panel, PanelId, PanelKind, PanelRegistry, PlacementTarget, Point, Relation,
-    RelationId, SURFACE_DEFINITION, Side, TERMINAL_DEFINITION, WindowId,
+    Batch, CANVAS_DEFINITION, CanvasId, Document, DocumentError, EDITOR_DEFINITION, Operation,
+    Panel, PanelId, PanelKind, PanelRegistry, PlacementTarget, Point, Relation, RelationId,
+    SURFACE_DEFINITION, Side, TERMINAL_DEFINITION, WindowId,
 };
 use serde_json::json;
 
@@ -23,7 +23,6 @@ fn apply(document: &mut Document, operations: Vec<Operation>) -> Result<(), Docu
 
 fn workspace() -> Document {
     let mut document = Document::default();
-    let stack = DockId::new("root").unwrap();
     apply(
         &mut document,
         [
@@ -33,8 +32,7 @@ fn workspace() -> Document {
             ("canvas", PanelKind::Canvas),
         ]
         .into_iter()
-        .enumerate()
-        .map(|(index, (name, kind))| Operation::CreatePanel {
+        .map(|(name, kind)| Operation::CreatePanel {
             id: panel_id(name),
             panel: Panel {
                 kind,
@@ -43,17 +41,7 @@ fn workspace() -> Document {
                 worktree: None,
                 fields: Default::default(),
             },
-            target: if index == 0 {
-                PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: stack.clone(),
-                }
-            } else {
-                PlacementTarget::Tab {
-                    stack: stack.clone(),
-                    index,
-                }
-            },
+            target: PlacementTarget::window(WindowId::main()),
         })
         .collect(),
     )
@@ -266,10 +254,7 @@ fn a_relation_loop_is_accepted_and_a_reverse_duplicate_is_refused() {
                 worktree: None,
                 fields: Default::default(),
             },
-            target: PlacementTarget::Tab {
-                stack: DockId::new("root").unwrap(),
-                index: 4,
-            },
+            target: PlacementTarget::window(WindowId::main()),
         }],
     )
     .unwrap();
@@ -366,7 +351,6 @@ fn an_exact_relation_can_change_geometry_and_be_removed_without_touching_endpoin
 }
 
 fn workspace_for_relation_pair(from: PanelKind, to: PanelKind) -> Document {
-    let stack = DockId::new("pair").unwrap();
     let panel = |kind, title: &str| Panel {
         kind,
         title: title.into(),
@@ -381,15 +365,12 @@ fn workspace_for_relation_pair(from: PanelKind, to: PanelKind) -> Document {
             Operation::CreatePanel {
                 id: panel_id("from"),
                 panel: panel(from, "from"),
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: stack.clone(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             },
             Operation::CreatePanel {
                 id: panel_id("to"),
                 panel: panel(to, "to"),
-                target: PlacementTarget::Tab { stack, index: 1 },
+                target: PlacementTarget::window(WindowId::main()),
             },
         ],
     )

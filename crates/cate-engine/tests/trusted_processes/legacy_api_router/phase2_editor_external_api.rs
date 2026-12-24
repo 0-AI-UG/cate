@@ -1,5 +1,5 @@
 use super::*;
-use cate_model::{Batch, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget};
+use cate_model::{Batch, Operation, Panel, PanelId, PanelKind, PlacementTarget};
 use cate_protocol::{DocumentRpcResult, file_rpc};
 
 async fn reveal_document_value<T: serde::de::DeserializeOwned>(
@@ -186,10 +186,7 @@ fn authenticated_terminal_caller_can_read_the_existing_editor_and_reveal_its_lin
                         worktree: None,
                         fields: [("filePath".into(), serde_json::to_value(&path).unwrap())].into(),
                     },
-                    target: PlacementTarget::Tab {
-                        stack: DockId::new("main").unwrap(),
-                        index: 1,
-                    },
+                    target: PlacementTarget::window(cate_model::WindowId::main()),
                 }],
                 discard: Default::default(),
             },

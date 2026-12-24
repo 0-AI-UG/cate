@@ -10,7 +10,7 @@ use cate_engine::{
 };
 use cate_foundation::NativePtySize;
 use cate_model::{
-    Batch, ClientId, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
+    Batch, ClientId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
     settings::SettingsTable,
 };
 use cate_protocol::{
@@ -386,7 +386,6 @@ async fn start_caller_fixture(
 async fn the_same_caller_in_a_terminal_created_by_either_client_follows_the_other_clients_cli_settings()
  {
     let mut pair = SharedSettings::start().await;
-    let dock = DockId::new("shared-cli-dock").unwrap();
     for (index, label) in ["a", "b"].into_iter().enumerate() {
         let (author, peer) = if index == 0 {
             (&mut pair.a, &mut pair.b)
@@ -394,17 +393,7 @@ async fn the_same_caller_in_a_terminal_created_by_either_client_follows_the_othe
             (&mut pair.b, &mut pair.a)
         };
         let id = PanelId::new(format!("caller-from-{label}")).unwrap();
-        let target = if index == 0 {
-            PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: dock.clone(),
-            }
-        } else {
-            PlacementTarget::Tab {
-                stack: dock.clone(),
-                index,
-            }
-        };
+        let target = PlacementTarget::window(WindowId::main());
         author
             .submit(Batch {
                 operations: vec![Operation::CreatePanel {

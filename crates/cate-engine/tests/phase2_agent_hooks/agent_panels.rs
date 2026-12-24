@@ -108,7 +108,7 @@ async fn live_agent_panels_publish_only_changed_provider_state_and_remove_closed
                         canvas: None,
                         worktree: None,
                     },
-                    target: PlacementTarget::Tab { stack: DockId::new("main").unwrap(), index: 2 },
+                    target: PlacementTarget::window(cate_model::WindowId::main()),
                 }],
                 discard: Default::default(),
             },

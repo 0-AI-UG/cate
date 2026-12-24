@@ -138,10 +138,7 @@ async fn ten_opened_workspace_runtimes_have_individual_resident_memory_samples()
                             worktree: None,
                             fields: Default::default(),
                         },
-                        target: PlacementTarget::Window {
-                            window: WindowId::main(),
-                            stack: DockId::new("memory-dock").unwrap(),
-                        },
+                        target: PlacementTarget::window(WindowId::main()),
                     }],
                     discard: Default::default(),
                 })
@@ -295,10 +292,7 @@ async fn five_large_editor_buffers_are_sampled_then_closed_and_reopened_from_dis
                     worktree: None,
                     fields: Default::default(),
                 },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("editor-memory-dock").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             }],
         )
         .await;

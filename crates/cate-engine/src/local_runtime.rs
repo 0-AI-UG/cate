@@ -1135,7 +1135,7 @@ mod tests {
 
     #[tokio::test]
     async fn adopting_a_worktree_publishes_one_ready_document_record() {
-        use cate_model::{Batch, ClientId, DockId, Operation, Panel, PanelId, PanelKind};
+        use cate_model::{Batch, ClientId, Operation, Panel, PanelId, PanelKind};
         use cate_model::{PlacementTarget, WindowId};
         use cate_protocol::repository_rpc::{
             AdoptWorktreeRequest, ForgetWorktreeRequest, LinkedCheckout, WorktreeRecord,
@@ -1293,10 +1293,7 @@ mod tests {
                         worktree: Some(adopted.clone()),
                         fields: Default::default(),
                     },
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("fixture").unwrap(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 }],
             ))
             .await

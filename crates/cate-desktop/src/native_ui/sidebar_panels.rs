@@ -123,7 +123,7 @@ pub(super) fn folded_icons(tree: &PanelTree) -> (&[TreeRow], usize) {
 mod tests {
     use super::*;
     use cate_model::{
-        Batch, DockId, EpochId, Operation, Panel, PanelKind, PlacementTarget, WindowId, Worktree,
+        Batch, EpochId, Operation, Panel, PanelKind, PlacementTarget, WindowId, Worktree,
         WorktreeId, WorktreeStatus,
     };
     use cate_protocol::{
@@ -146,10 +146,7 @@ mod tests {
                 worktree: None,
                 fields: Default::default(),
             },
-            target: PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("main-stack").unwrap(),
-            },
+            target: PlacementTarget::window(WindowId::main()),
         };
         let batch = Batch {
             operations: vec![operation],

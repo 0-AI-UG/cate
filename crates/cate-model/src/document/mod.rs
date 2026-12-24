@@ -1,7 +1,10 @@
+mod dock;
 mod operations;
 mod shared_resize;
 mod validation;
-pub use operations::{Batch, Change, Discard, Operation, PlacementTarget, SplitLayout, discards};
+pub use operations::{
+    Batch, Change, Discard, Operation, PlacementTarget, SplitLayout, WindowPlace, discards,
+};
 mod closure_history;
 mod placement_history;
 pub use closure_history::{PanelClosure, TerminalCloseReceipt};
@@ -136,10 +139,12 @@ pub enum Dock {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// The panels a window has, in the order they joined it. How they are split
+/// and arranged is each client's own.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Window {
-    pub dock: Option<Dock>,
+    pub panels: Vec<PanelId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -372,7 +377,7 @@ impl Default for Document {
     fn default() -> Self {
         Self {
             panels: BTreeMap::new(),
-            windows: BTreeMap::from([(WindowId::main(), Window { dock: None })]),
+            windows: BTreeMap::from([(WindowId::main(), Window::default())]),
             canvases: BTreeMap::new(),
             relations: BTreeMap::new(),
             worktrees: BTreeMap::new(),
@@ -385,7 +390,7 @@ impl Default for Document {
 pub enum Placement {
     Window {
         window: WindowId,
-        stack: DockId,
+        /// Position in the window's list.
         index: usize,
     },
     Canvas {
@@ -416,10 +421,7 @@ mod creation_tests {
         let mut operations = vec![Operation::CreatePanel {
             id: PanelId::new("canvas-panel").unwrap(),
             panel: panel(PanelKind::Canvas, Some(canvas.clone())),
-            target: PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("root").unwrap(),
-            },
+            target: PlacementTarget::window(WindowId::main()),
         }];
         for (index, id) in ["z", "m", "a"].into_iter().enumerate() {
             operations.push(Operation::CreatePanel {

@@ -257,7 +257,7 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delive
                         id: browser,
                         panel: Panel { kind: PanelKind::Browser, title: "Attachment browser".into(),
                             fields: BTreeMap::new(), canvas: None, worktree: None },
-                        target: PlacementTarget::Tab { stack: DockId::new("main").unwrap(), index: 2 },
+                        target: PlacementTarget::window(cate_model::WindowId::main()),
                     },
                     Operation::AddRelation { id: id.clone(), relation: relation.clone() },
                 ], discard: Default::default() },

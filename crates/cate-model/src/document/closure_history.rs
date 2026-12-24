@@ -1,8 +1,4 @@
-use super::{
-    operations::without_panels,
-    placement_history::{Root, same_dock},
-    *,
-};
+use super::{dock::without_panels, placement_history::Root, *};
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -72,13 +68,10 @@ impl PanelClosure {
                     .values()
                     .all(|node| without_panels(node.dock.clone(), &selected).is_none())
             })
-            && self.roots.iter().all(|root| {
-                let (closed, open) = root.docks();
-                let surviving = open
-                    .cloned()
-                    .and_then(|dock| without_panels(dock, &selected));
-                surviving.as_ref() != open && same_dock(closed, surviving.as_ref())
-            })
+            && self
+                .roots
+                .iter()
+                .all(|root| root.moves_only(&selected) && root.starts_without(&selected))
     }
 }
 
@@ -153,7 +146,8 @@ impl Document {
                 .map(PlacementRootChange::reversed)
                 .collect()
         };
-        if roots.iter().any(|root| !root.matches(self)) {
+        let selected = |id: &PanelId| closure.panels.contains_key(id);
+        if roots.iter().any(|root| !root.matches(self, &selected)) {
             return Ok(());
         }
         let mut candidate = self.clone();
@@ -216,7 +210,7 @@ impl Document {
                 .retain(|_, relation| !closure.incident(relation));
         }
         for root in &roots {
-            root.restore(&mut candidate);
+            root.restore(&mut candidate, &selected);
         }
         // Validate dock structure before inspecting the restoration payload.
         if candidate.validate().is_err() {

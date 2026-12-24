@@ -55,7 +55,7 @@ mod document_connection;
 mod reconnect;
 pub use document::{
     DocumentProjection, EditIssue, EditState, LayoutHistoryDirection, LayoutHistoryState,
-    LocalEditId, MAX_DOCUMENT_CHECKPOINT_BYTES, PendingEdit, ProjectionError,
+    LocalEditId, MAX_DOCUMENT_CHECKPOINT_BYTES, PendingEdit, ProjectionError, WindowDocks,
 };
 pub use document_connection::{
     DocumentBulkFetch, DocumentBulkKind, DocumentBulkUpload, DocumentConnection,

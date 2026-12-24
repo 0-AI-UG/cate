@@ -1,6 +1,6 @@
 use super::*;
 use cate_model::{
-    Batch, BrowserTabOperation, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget,
+    Batch, BrowserTabOperation, Operation, Panel, PanelId, PanelKind, PlacementTarget,
 };
 use cate_protocol::{
     Reply, RpcMethod,
@@ -45,10 +45,7 @@ fn authenticated_ax_snapshot_preserves_the_reported_page_failure() {
                             worktree: None,
                             fields: Default::default(),
                         },
-                        target: PlacementTarget::Tab {
-                            stack: DockId::new("main").unwrap(),
-                            index: 1,
-                        },
+                        target: PlacementTarget::window(cate_model::WindowId::main()),
                     },
                     Operation::EditBrowser {
                         id: browser.clone(),

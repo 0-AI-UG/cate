@@ -208,25 +208,18 @@ fn window_stack_frames<'a>(
     frames
 }
 
-fn canvas_host_stack(document: &Document, canvas: Option<&CanvasId>) -> Option<(DockId, usize)> {
-    fn find(dock: &Dock, panel: &PanelId) -> Option<(DockId, usize)> {
-        match dock {
-            Dock::Stack { id, panels } => panels
-                .iter()
-                .position(|candidate| candidate == panel)
-                .map(|index| (id.clone(), index)),
-            Dock::Split { children, .. } => children.iter().find_map(|child| find(child, panel)),
-        }
-    }
+fn canvas_host_stack(
+    document: &Document,
+    windows: &cate_client::WindowDocks,
+    canvas: Option<&CanvasId>,
+) -> Option<(DockId, usize)> {
     let panel = document
         .panels
         .iter()
         .find(|(_, record)| record.canvas.is_some() && record.canvas.as_ref() == canvas)?
         .0;
-    find(
-        document.windows.get(&WindowId::main())?.dock.as_ref()?,
-        panel,
-    )
+    let (stack, index) = windows.get(&WindowId::main())?.stack_of(panel)?;
+    Some((stack.clone(), index))
 }
 
 impl WorkspaceCanvas {
@@ -258,10 +251,7 @@ impl WorkspaceCanvas {
     }
 
     pub(super) fn main_dock(&self) -> Option<&Dock> {
-        self.document
-            .windows
-            .get(&WindowId::main())
-            .and_then(|window| window.dock.as_ref())
+        self.windows.get(&WindowId::main())
     }
 
     /// The main window's stacks in dock-local coordinates.
@@ -298,7 +288,7 @@ impl WorkspaceCanvas {
 
     /// The window stack holding the drawn canvas, and the canvas's index in it.
     pub(super) fn canvas_host_stack(&self) -> Option<(DockId, usize)> {
-        canvas_host_stack(&self.document, self.canvas.as_ref())
+        canvas_host_stack(&self.document, &self.windows, self.canvas.as_ref())
     }
 
     /// A newly selected canvas becomes the shown tab of its stack.
@@ -464,11 +454,8 @@ impl Render for WorkspaceCanvas {
             .on_drop(Self::file_drop_listener(cx))
             .child(self.node_drag_capture(cx));
         let document = Arc::clone(&self.document);
-        let Some(dock) = document
-            .windows
-            .get(&WindowId::main())
-            .and_then(|window| window.dock.as_ref())
-        else {
+        let windows = Arc::clone(&self.windows);
+        let Some(dock) = windows.get(&WindowId::main()) else {
             self.dock_state.demand = DockDemand::default();
             self.dock_state.canvas_visible = self.canvas().is_some();
             if !self.dock_state.canvas_visible {

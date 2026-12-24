@@ -354,7 +354,7 @@ fn desktop_blocks_replay_on_quarantine_until_durable_history_is_restored() {
             desktop.step().await.unwrap();
         }
         desktop.stop();
-        let queued = desktop.submit(resume_tab("queued-offline", "", 1)).unwrap();
+        let queued = desktop.submit(resume_tab("queued-offline", "")).unwrap();
         desktop.persist().await.unwrap();
         let checkpoint = fs::read(&checkpoint_path).unwrap();
         let backup_path = runtime.fixture.root().join("document-backup.json");
@@ -585,19 +585,13 @@ fn desktop_stateless_window_close_undo_restores_canvas_children_and_relations() 
                 outside,
                 PanelKind::Surface,
                 None,
-                PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("main-tabs").unwrap(),
-                },
+                PlacementTarget::window(WindowId::main()),
             ),
             panel(
                 PanelId::new("owner").unwrap(),
                 PanelKind::Canvas,
                 Some(canvas.clone()),
-                PlacementTarget::Window {
-                    window: detached.clone(),
-                    stack: DockId::new("detached-tabs").unwrap(),
-                },
+                PlacementTarget::window(detached.clone()),
             ),
             panel(
                 inside.clone(),
@@ -674,7 +668,6 @@ fn desktop_title_and_relation_undo_preserves_peer_relation_replacement() {
         let runtime = Runtime::new().await;
         let mut a = layout_client(&runtime, "metadata-a", 90).await;
         let mut b = layout_client(&runtime, "metadata-b", 91).await;
-        let stack = DockId::new("metadata-dock").unwrap();
         let from = PanelId::new("from").unwrap();
         let to = PanelId::new("to").unwrap();
         let id = RelationId::new("connection").unwrap();
@@ -694,14 +687,8 @@ fn desktop_title_and_relation_undo_preserves_peer_relation_replacement() {
             discard: Default::default(),
         };
         a.submit(batch(vec![
-            panel(
-                from.clone(),
-                PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: stack.clone(),
-                },
-            ),
-            panel(to.clone(), PlacementTarget::Tab { stack, index: 1 }),
+            panel(from.clone(), PlacementTarget::window(WindowId::main())),
+            panel(to.clone(), PlacementTarget::window(WindowId::main())),
         ]))
         .unwrap();
         await_layout_sequence(&mut a, 1).await;
@@ -826,7 +813,6 @@ fn desktop_mixed_layout_undo_preserves_a_peers_split_resize_and_redoes_only_geom
         let runtime = Runtime::new().await;
         let mut a = layout_client(&runtime, "mixed-a", 88).await;
         let mut b = layout_client(&runtime, "mixed-b", 89).await;
-        let left = DockId::new("left").unwrap();
         let split = DockId::new("split").unwrap();
         let moving = PanelId::new("moving").unwrap();
         let canvas = CanvasId::new("canvas").unwrap();
@@ -854,26 +840,10 @@ fn desktop_mixed_layout_undo_preserves_a_peers_split_resize_and_redoes_only_geom
         };
         a.submit(batch(vec![
             panel(
-                "fixed",
-                PanelKind::Surface,
-                None,
-                PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: left.clone(),
-                },
-            ),
-            panel(
                 "canvas",
                 PanelKind::Canvas,
                 Some(canvas.clone()),
-                PlacementTarget::Split {
-                    stack: left.clone(),
-                    new_stack: DockId::new("right").unwrap(),
-                    split: split.clone(),
-                    axis: Axis::Horizontal,
-                    ratio: 0.5,
-                    before: false,
-                },
+                PlacementTarget::window(WindowId::main()),
             ),
             panel(
                 "inside",
@@ -887,13 +857,23 @@ fn desktop_mixed_layout_undo_preserves_a_peers_split_resize_and_redoes_only_geom
                 },
             ),
             panel(
+                "beside",
+                PanelKind::Surface,
+                None,
+                PlacementTarget::Split {
+                    stack: DockId::new("canvas-dock").unwrap(),
+                    new_stack: DockId::new("right").unwrap(),
+                    split: split.clone(),
+                    axis: Axis::Horizontal,
+                    ratio: 0.5,
+                    before: false,
+                },
+            ),
+            panel(
                 "moving",
                 PanelKind::Surface,
                 None,
-                PlacementTarget::Window {
-                    window: WindowId::new("detached").unwrap(),
-                    stack: DockId::new("detached-dock").unwrap(),
-                },
+                PlacementTarget::window(WindowId::new("detached").unwrap()),
             ),
         ]))
         .unwrap();
@@ -916,10 +896,7 @@ fn desktop_mixed_layout_undo_preserves_a_peers_split_resize_and_redoes_only_geom
             size(vec![3.0, 1.0]),
             Operation::MovePanel {
                 id: moving,
-                target: PlacementTarget::Tab {
-                    stack: left,
-                    index: 1,
-                },
+                target: PlacementTarget::window(WindowId::main()),
             },
             geometry(resized),
         ]))
@@ -945,7 +922,11 @@ fn desktop_mixed_layout_undo_preserves_a_peers_split_resize_and_redoes_only_geom
         let peer_state = confirmed(&b).clone();
         connect_layout_client(&mut a, &runtime, "mixed-a", 88).await;
         await_layout_sequence(&mut a, 6).await;
-        assert_eq!(confirmed(&a).windows, peer_state.windows);
+        assert_eq!(confirmed(&a).windows, original.windows);
+        assert_eq!(
+            confirmed(&a).canvases[&canvas].nodes[&node].dock,
+            peer_state.canvases[&canvas].nodes[&node].dock
+        );
         assert_eq!(
             confirmed(&a).canvases[&canvas].nodes[&node].rect,
             Rect { y: 90.0, ..rect }
@@ -961,7 +942,7 @@ fn desktop_mixed_layout_undo_preserves_a_peers_split_resize_and_redoes_only_geom
 }
 
 #[test]
-fn desktop_batch_placement_undo_restores_all_roots_or_preserves_the_entire_peer_edit() {
+fn desktop_batch_placement_undo_restores_all_windows_beside_a_peers_move() {
     use cate_client::LayoutHistoryDirection as Direction;
     use cate_model::Document;
 
@@ -980,11 +961,7 @@ fn desktop_batch_placement_undo_restores_all_roots_or_preserves_the_entire_peer_
         let left = PanelId::new("left").unwrap();
         let right = PanelId::new("right").unwrap();
         let peer = PanelId::new("peer").unwrap();
-        let stack = DockId::new("main-tabs").unwrap();
-        let window = |window: &WindowId, stack: DockId| PlacementTarget::Window {
-            window: window.clone(),
-            stack,
-        };
+        let window = |window: &WindowId| PlacementTarget::window(window.clone());
         let panel = |id, target| Operation::CreatePanel {
             id,
             target,
@@ -998,19 +975,10 @@ fn desktop_batch_placement_undo_restores_all_roots_or_preserves_the_entire_peer_
         };
         a.submit(Batch {
             operations: vec![
-                panel(PanelId::new("fixed").unwrap(), window(&main, stack.clone())),
-                panel(
-                    left.clone(),
-                    window(&first, DockId::new("first-tab").unwrap()),
-                ),
-                panel(
-                    right.clone(),
-                    window(&second, DockId::new("second-tab").unwrap()),
-                ),
-                panel(
-                    peer.clone(),
-                    window(&peer_window, DockId::new("peer-tab").unwrap()),
-                ),
+                panel(PanelId::new("fixed").unwrap(), window(&main)),
+                panel(left.clone(), window(&first)),
+                panel(right.clone(), window(&second)),
+                panel(peer.clone(), window(&peer_window)),
             ],
             discard: Default::default(),
         })
@@ -1020,15 +988,12 @@ fn desktop_batch_placement_undo_restores_all_roots_or_preserves_the_entire_peer_
         a.submit(Batch {
             operations: vec![
                 Operation::MovePanel {
-                    id: left,
-                    target: PlacementTarget::Tab {
-                        stack: stack.clone(),
-                        index: 1,
-                    },
+                    id: left.clone(),
+                    target: window(&main),
                 },
                 Operation::MovePanel {
                     id: right,
-                    target: PlacementTarget::Tab { stack, index: 2 },
+                    target: window(&main),
                 },
             ],
             discard: Default::default(),
@@ -1051,18 +1016,22 @@ fn desktop_batch_placement_undo_restores_all_roots_or_preserves_the_entire_peer_
         a.disconnect();
         b.submit(Batch {
             operations: vec![Operation::MovePanel {
-                id: peer,
-                target: window(&first, DockId::new("new-peer-tab").unwrap()),
+                id: peer.clone(),
+                target: window(&first),
             }],
             discard: Default::default(),
         })
         .unwrap();
         await_layout_sequence(&mut b, 5).await;
-        let with_peer = confirmed(&b).clone();
         connect_layout_client(&mut a, &runtime, "batch-a", 85).await;
         await_layout_sequence(&mut a, 6).await;
-        assert_eq!(*confirmed(&a), with_peer);
-        assert!(!a.core().projection().unwrap().layout_history().can_redo);
+        let restored = confirmed(&a);
+        assert_eq!(restored.window_panels(&main), original.window_panels(&main));
+        assert_eq!(
+            restored.window_panels(&second),
+            original.window_panels(&second)
+        );
+        assert_eq!(restored.window_panels(&first), [left, peer]);
         a.disconnect();
         b.disconnect();
         runtime.stop().await;
@@ -1070,12 +1039,16 @@ fn desktop_batch_placement_undo_restores_all_roots_or_preserves_the_entire_peer_
 }
 
 #[test]
-fn desktop_placement_undo_restores_a_collapsed_split_and_preserves_peer_moves() {
+fn desktop_placement_undo_restores_this_clients_split_and_preserves_peer_moves() {
     use cate_client::LayoutHistoryDirection as Direction;
     use cate_model::{Axis, Document};
 
     fn confirmed(session: &LocalDocumentSession) -> &Document {
         &session.core().projection().unwrap().confirmed().document
+    }
+
+    fn shown<'a>(session: &'a LocalDocumentSession, window: &WindowId) -> &'a cate_model::Dock {
+        &session.core().projection().unwrap().window_docks()[window]
     }
 
     run(async {
@@ -1085,15 +1058,9 @@ fn desktop_placement_undo_restores_a_collapsed_split_and_preserves_peer_moves() 
         let main = WindowId::main();
         let detached = WindowId::new("detached").unwrap();
         let unrelated = WindowId::new("peer-window").unwrap();
-        let left = DockId::new("left").unwrap();
-        let right = DockId::new("right").unwrap();
-        let split = DockId::new("split").unwrap();
         let moving = PanelId::new("move").unwrap();
         let peer = PanelId::new("peer").unwrap();
-        let window = |window: &WindowId, stack: DockId| PlacementTarget::Window {
-            window: window.clone(),
-            stack,
-        };
+        let window = |window: &WindowId| PlacementTarget::window(window.clone());
         let panel = |id, target| Operation::CreatePanel {
             id,
             target,
@@ -1107,67 +1074,65 @@ fn desktop_placement_undo_restores_a_collapsed_split_and_preserves_peer_moves() 
         };
         a.submit(Batch {
             operations: vec![
-                panel(PanelId::new("fixed").unwrap(), window(&main, left.clone())),
-                panel(
-                    moving.clone(),
-                    PlacementTarget::Split {
-                        stack: left,
-                        new_stack: right,
-                        split,
-                        axis: Axis::Horizontal,
-                        ratio: 0.375,
-                        before: false,
-                    },
-                ),
-                panel(
-                    peer.clone(),
-                    window(&unrelated, DockId::new("peer-stack").unwrap()),
-                ),
+                panel(PanelId::new("fixed").unwrap(), window(&main)),
+                panel(peer.clone(), window(&unrelated)),
             ],
             discard: Default::default(),
         })
         .unwrap();
         await_layout_sequence(&mut a, 1).await;
+        // This client splits its main window; the document only lists panels.
+        a.arrange_windows(Default::default());
+        let left = shown(&a, &main).id().clone();
+        a.submit(Batch {
+            operations: vec![panel(
+                moving.clone(),
+                PlacementTarget::Split {
+                    stack: left,
+                    new_stack: DockId::new("right").unwrap(),
+                    split: DockId::new("split").unwrap(),
+                    axis: Axis::Horizontal,
+                    ratio: 0.375,
+                    before: false,
+                },
+            )],
+            discard: Default::default(),
+        })
+        .unwrap();
+        await_layout_sequence(&mut a, 2).await;
+        let arranged = shown(&a, &main).clone();
+        assert_eq!(arranged.stacks().len(), 2);
         let original = confirmed(&a).windows[&main].clone();
         let move_panel = |id, target| Batch {
             operations: vec![Operation::MovePanel { id, target }],
             discard: Default::default(),
         };
-        let detached_stack = DockId::new("detached-stack").unwrap();
-        a.submit(move_panel(
-            moving.clone(),
-            window(&detached, detached_stack.clone()),
-        ))
-        .unwrap();
-        await_layout_sequence(&mut a, 2).await;
+        a.submit(move_panel(moving.clone(), window(&detached)))
+            .unwrap();
+        await_layout_sequence(&mut a, 3).await;
         assert_ne!(confirmed(&a).windows[&main], original);
         let detached_document = confirmed(&a).clone();
 
         a.submit_layout_history(Direction::Undo).unwrap();
-        await_layout_sequence(&mut a, 3).await;
+        await_layout_sequence(&mut a, 4).await;
         assert_eq!(confirmed(&a).windows[&main], original);
+        assert_eq!(shown(&a, &main), &arranged);
         assert!(!confirmed(&a).windows.contains_key(&detached));
         a.submit_layout_history(Direction::Redo).unwrap();
-        await_layout_sequence(&mut a, 4).await;
+        await_layout_sequence(&mut a, 5).await;
         assert_eq!(*confirmed(&a), detached_document);
 
-        await_layout_sequence(&mut b, 4).await;
+        await_layout_sequence(&mut b, 5).await;
         a.submit_layout_history(Direction::Undo).unwrap();
         a.disconnect();
-        b.submit(move_panel(
-            peer,
-            PlacementTarget::Tab {
-                stack: detached_stack,
-                index: 1,
-            },
-        ))
-        .unwrap();
-        await_layout_sequence(&mut b, 5).await;
-        let with_peer_move = confirmed(&b).clone();
+        b.submit(move_panel(peer.clone(), window(&detached)))
+            .unwrap();
+        await_layout_sequence(&mut b, 6).await;
         connect_layout_client(&mut a, &runtime, "placement-a", 83).await;
-        await_layout_sequence(&mut a, 6).await;
-        assert_eq!(*confirmed(&a), with_peer_move);
-        assert!(!a.core().projection().unwrap().layout_history().can_redo);
+        await_layout_sequence(&mut a, 7).await;
+        assert_eq!(confirmed(&a).windows[&main], original);
+        assert_eq!(shown(&a, &main), &arranged);
+        assert_eq!(confirmed(&a).window_panels(&detached), [peer]);
         a.disconnect();
         b.disconnect();
         runtime.stop().await;
@@ -1203,10 +1168,7 @@ fn desktop_geometry_undo_preserves_a_peers_new_coordinate_and_redoes_only_its_ow
                 Operation::CreatePanel {
                     id: PanelId::new("root").unwrap(),
                     panel: panel(PanelKind::Canvas, Some(canvas.clone())),
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("main").unwrap(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 },
                 Operation::CreatePanel {
                     id: PanelId::new("child").unwrap(),
@@ -1507,10 +1469,7 @@ fn desktop_shared_border_resize_replays_and_undoes_as_one_guarded_operation() {
             Operation::CreatePanel {
                 id: PanelId::new("root").unwrap(),
                 panel: panel(PanelKind::Canvas, Some(canvas.clone())),
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("main").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             },
             create_node(&left, base),
             create_node(&right, neighbor),
@@ -1709,10 +1668,7 @@ fn desktop_canvas_arrangement_is_atomic_through_undo_and_peer_edits() {
             Operation::CreatePanel {
                 id: PanelId::new("root").unwrap(),
                 panel: panel(PanelKind::Canvas, Some(canvas.clone())),
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("main").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             },
             create_node(&first, base),
             create_node(&second, original),
@@ -1811,10 +1767,7 @@ fn batch(id: &str, data: &str) -> Batch {
                 worktree: None,
                 fields: BTreeMap::from([("data".into(), json!(data))]),
             },
-            target: PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("main").unwrap(),
-            },
+            target: PlacementTarget::window(WindowId::main()),
         }],
         discard: Default::default(),
     }
@@ -2136,9 +2089,9 @@ fn receiver_lag_requires_resync_and_never_continues_past_missing_events() {
             if index > 0
                 && let Operation::CreatePanel { target, .. } = &mut created.operations[0]
             {
-                *target = PlacementTarget::Tab {
-                    stack: DockId::new("main").unwrap(),
-                    index: 0,
+                *target = PlacementTarget::Window {
+                    window: WindowId::main(),
+                    place: cate_model::WindowPlace::First,
                 };
             }
             runtime
@@ -2278,10 +2231,7 @@ fn bulk_subscription_installs_a_large_atomic_snapshot_then_delivers_following_ev
             if index > 0
                 && let Operation::CreatePanel { target, .. } = &mut changes.operations[0]
             {
-                *target = PlacementTarget::Tab {
-                    stack: DockId::new("main").unwrap(),
-                    index,
-                };
+                *target = PlacementTarget::window(WindowId::main());
             }
             runtime
                 .document
@@ -2585,10 +2535,7 @@ fn cancelled_bulk_event_capture_retries_the_same_event_and_cursor_over_native_so
         let overhead = serde_json::to_vec(&batch("second", "")).unwrap().len();
         let mut changes = batch("second", &"y".repeat(1024 * 1024 - overhead - 16));
         if let Operation::CreatePanel { target, .. } = &mut changes.operations[0] {
-            *target = PlacementTarget::Tab {
-                stack: DockId::new("main").unwrap(),
-                index: 1,
-            };
+            *target = PlacementTarget::window(WindowId::main());
         }
         runtime
             .document
@@ -2921,7 +2868,7 @@ fn resume_rpc_retries_exact_metadata_then_follows_the_live_tail_and_falls_back()
         runtime
             .document
             .handle
-            .apply(mutation(&current, 2, resume_tab("live", "tail", 1)))
+            .apply(mutation(&current, 2, resume_tab("live", "tail")))
             .await
             .unwrap();
         let poll: DocumentPollReply = decoded(
@@ -2989,7 +2936,7 @@ fn native_controller_resumes_large_retained_changes_and_observes_writes_during_d
                     if counter == 1 {
                         batch("large-1", &"x".repeat(600 * 1024))
                     } else {
-                        resume_tab("large-2", &"x".repeat(600 * 1024), 1)
+                        resume_tab("large-2", &"x".repeat(600 * 1024))
                     },
                 ))
                 .await
@@ -3016,11 +2963,7 @@ fn native_controller_resumes_large_retained_changes_and_observes_writes_during_d
         runtime
             .document
             .handle
-            .apply(mutation(
-                &before,
-                3,
-                resume_tab("during-download", "live", 2),
-            ))
+            .apply(mutation(&before, 3, resume_tab("during-download", "live")))
             .await
             .unwrap();
         runtime.document.handle.flush().await.unwrap();
@@ -3041,15 +2984,12 @@ fn native_controller_resumes_large_retained_changes_and_observes_writes_during_d
     });
 }
 
-fn resume_tab(id: &str, data: &str, index: usize) -> Batch {
+fn resume_tab(id: &str, data: &str) -> Batch {
     let mut batch = batch(id, data);
     let Operation::CreatePanel { target, .. } = &mut batch.operations[0] else {
         unreachable!()
     };
-    *target = PlacementTarget::Tab {
-        stack: DockId::new("main").unwrap(),
-        index,
-    };
+    *target = PlacementTarget::window(WindowId::main());
     batch
 }
 

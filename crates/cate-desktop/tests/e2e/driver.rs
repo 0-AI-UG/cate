@@ -22,6 +22,7 @@ mod files_open;
 mod hover;
 mod hover_cards;
 mod inputs;
+mod layouts;
 mod markdown;
 mod menus;
 mod outside;

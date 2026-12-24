@@ -2,8 +2,7 @@
 
 use cate_engine::{DocumentTask, EngineConfig, PanelDocumentGuard};
 use cate_model::{
-    Batch, ClientId, DockId, EpochId, Operation, Panel, PanelId, PanelKind, PlacementTarget,
-    WindowId,
+    Batch, ClientId, EpochId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
 };
 use cate_protocol::{
     DocumentCommandError as Error, DocumentEvent, DocumentMutation, OperationKey,
@@ -72,10 +71,7 @@ fn create(id: &str) -> Operation {
             worktree: None,
             fields: Default::default(),
         },
-        target: PlacementTarget::Window {
-            window: WindowId::main(),
-            stack: DockId::new("stack").unwrap(),
-        },
+        target: PlacementTarget::window(WindowId::main()),
     }
 }
 

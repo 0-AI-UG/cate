@@ -1,7 +1,7 @@
 use super::*;
 use cate_client::{ConnectionFailure, ReconnectState};
 use cate_desktop::{LocalDocumentSession, LocalReconnectProgress, LocalReconnectSession};
-use cate_model::{Batch, ClientId, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget};
+use cate_model::{Batch, ClientId, Operation, Panel, PanelId, PanelKind, PlacementTarget};
 use cate_protocol::{
     DocumentRpcResult, Reply, RpcMethod, VersionInfo,
     browser_data_rpc::{DrivenPage, DrivenPages, PageAction, PageOperationOutcome},
@@ -156,10 +156,7 @@ fn the_same_page_driver_routes_requests_after_wire_replacement_and_reconnect() {
                             worktree: None,
                             fields: Default::default(),
                         },
-                        target: PlacementTarget::Tab {
-                            stack: DockId::new("main").unwrap(),
-                            index: 1
-                        },
+                        target: PlacementTarget::window(cate_model::WindowId::main()),
                     }],
                     discard: Default::default(),
                 }

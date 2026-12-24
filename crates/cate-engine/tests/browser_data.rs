@@ -113,7 +113,7 @@ impl Peer {
 #[tokio::test]
 async fn driven_visits_require_the_current_connection_and_page_lease() {
     use cate_model::{
-        Batch, BrowserTabOperation, ClientId, DockId, Operation, Panel, PanelId, PanelKind,
+        Batch, BrowserTabOperation, ClientId, Operation, Panel, PanelId, PanelKind,
         PlacementTarget, WindowId,
     };
     use cate_protocol::{
@@ -178,10 +178,7 @@ async fn driven_visits_require_the_current_connection_and_page_lease() {
                         .into_iter()
                         .collect(),
                 },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("main").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             },
         );
         assert!(matches!(

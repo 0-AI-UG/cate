@@ -99,18 +99,12 @@ fn fixture() -> DocumentProjection {
                 Operation::CreatePanel {
                     id: panel_id("tab"),
                     panel: panel("before", PanelKind::Browser),
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: dock_id("tabs"),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 },
                 Operation::CreatePanel {
                     id: panel_id("show-canvas"),
                     panel: canvas_panel,
-                    target: PlacementTarget::Tab {
-                        stack: dock_id("tabs"),
-                        index: 1,
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 },
                 Operation::CreatePanel {
                     id: panel_id("x"),
@@ -211,9 +205,9 @@ fn split_and_detached_fixture(split_kind: PanelKind) -> DocumentProjection {
                 id: panel_id("split-panel"),
                 panel: panel("Split fixture", split_kind),
                 target: PlacementTarget::Split {
-                    stack: dock_id("tabs"),
+                    stack: dock_id("x-tabs"),
                     new_stack: dock_id("split-tabs"),
-                    split: dock_id("main-split"),
+                    split: dock_id("node-split"),
                     axis: Axis::Horizontal,
                     ratio: 0.3,
                     before: false,
@@ -222,10 +216,7 @@ fn split_and_detached_fixture(split_kind: PanelKind) -> DocumentProjection {
             Operation::CreatePanel {
                 id: panel_id("detached-panel"),
                 panel: panel("Detached fixture", PanelKind::Surface),
-                target: PlacementTarget::Window {
-                    window: WindowId::new("detached").unwrap(),
-                    stack: dock_id("detached-tabs"),
-                },
+                target: PlacementTarget::window(WindowId::new("detached").unwrap()),
             },
         ],
     );
@@ -364,7 +355,7 @@ fn undo_restores_the_closed_window_split_ratio_node_extent_and_replaced_record()
             window: WindowId::new("detached").unwrap(),
         },
         Operation::SetSplitRatios {
-            split: dock_id("main-split"),
+            split: dock_id("node-split"),
             ratios: vec![0.55, 0.45],
         },
         geometry("y", 540.0, 40.0),
@@ -396,10 +387,7 @@ fn undo_reverses_creation_move_and_removal_in_one_atomic_document_batch() {
             },
             Operation::MovePanel {
                 id: panel_id("temporary"),
-                target: PlacementTarget::Tab {
-                    stack: dock_id("tabs"),
-                    index: 2,
-                },
+                target: PlacementTarget::window(WindowId::main()),
             },
             Operation::RemovePanel {
                 id: panel_id("split-panel"),
@@ -549,10 +537,7 @@ fn ordinary_creation_replacement_and_worktree_changes_each_have_an_inverse() {
         Operation::CreatePanel {
             id: panel_id("new"),
             panel: panel("new", PanelKind::Surface),
-            target: PlacementTarget::Tab {
-                stack: dock_id("tabs"),
-                index: 2,
-            },
+            target: PlacementTarget::window(WindowId::main()),
         },
         Operation::ReplacePanel {
             id: panel_id("tab"),
@@ -605,18 +590,12 @@ fn seeded_layout_history_round_trips_mixed_confirmed_operation_types() {
                 0 => Operation::CreatePanel {
                     id: panel_id(&value),
                     panel: panel(&value, PanelKind::Surface),
-                    target: PlacementTarget::Tab {
-                        stack: dock_id("tabs"),
-                        index: 2,
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 },
                 1 => Operation::MovePanel {
                     id: panel_id("y"),
                     target: if document.canvases[&canvas].nodes.contains_key(&moving_node) {
-                        PlacementTarget::Tab {
-                            stack: dock_id("tabs"),
-                            index: 1,
-                        }
+                        PlacementTarget::window(WindowId::main())
                     } else {
                         PlacementTarget::CanvasNode {
                             canvas: canvas.clone(),
@@ -633,9 +612,9 @@ fn seeded_layout_history_round_trips_mixed_confirmed_operation_types() {
                     id: split_panel.clone(),
                     panel: panel(&value, PanelKind::Surface),
                     target: PlacementTarget::Split {
-                        stack: dock_id("tabs"),
+                        stack: dock_id("x-tabs"),
                         new_stack: dock_id("split-tabs"),
-                        split: dock_id("main-split"),
+                        split: dock_id("node-split"),
                         axis: Axis::Horizontal,
                         ratio: 0.3,
                         before: false,
@@ -649,7 +628,7 @@ fn seeded_layout_history_round_trips_mixed_confirmed_operation_types() {
                     },
                 },
                 4 if document.panels.contains_key(&split_panel) => Operation::SetSplitRatios {
-                    split: dock_id("main-split"),
+                    split: dock_id("node-split"),
                     ratios: vec![f64::from(step + 1), 120.0],
                 },
                 4 | 5 => geometry("x", f64::from(step + 1), 30.0),
@@ -659,10 +638,7 @@ fn seeded_layout_history_round_trips_mixed_confirmed_operation_types() {
                 6 => Operation::CreatePanel {
                     id: panel_id("detached-panel"),
                     panel: panel(&value, PanelKind::Surface),
-                    target: PlacementTarget::Window {
-                        window: detached.clone(),
-                        stack: dock_id("detached-tabs"),
-                    },
+                    target: PlacementTarget::window(detached.clone()),
                 },
                 7 if document.relations.contains_key(&link) => Operation::CompareRelation {
                     id: link.clone(),
@@ -791,10 +767,7 @@ fn stateless_panel_creation_undoes_and_redoes_but_resource_creation_does_not() {
         .submit(batch(vec![Operation::CreatePanel {
             id: panel_id("new"),
             panel: panel("new", PanelKind::Surface),
-            target: PlacementTarget::Tab {
-                stack: dock_id("tabs"),
-                index: 2,
-            },
+            target: PlacementTarget::window(WindowId::main()),
         }]))
         .unwrap();
     accept_local(&mut client);
@@ -815,10 +788,7 @@ fn stateless_panel_creation_undoes_and_redoes_but_resource_creation_does_not() {
         .submit(batch(vec![Operation::CreatePanel {
             id: panel_id("shell"),
             panel: panel("shell", PanelKind::Terminal),
-            target: PlacementTarget::Tab {
-                stack: dock_id("tabs"),
-                index: 2,
-            },
+            target: PlacementTarget::window(WindowId::main()),
         }]))
         .unwrap();
     accept_local(&mut client);

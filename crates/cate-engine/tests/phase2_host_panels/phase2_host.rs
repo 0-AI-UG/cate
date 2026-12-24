@@ -56,7 +56,6 @@ async fn the_canvas_owner_and_its_child_can_each_anchor_a_distinct_terminal_node
     let existing = panel("existing-child");
     let canvas = CanvasId::new("primary-canvas").unwrap();
     let other_canvas = CanvasId::new("unrelated-canvas").unwrap();
-    let root_stack = DockId::new("fixture-tabs").unwrap();
     let original_node = NodeId::new("original-node").unwrap();
     let original = Rect {
         x: 100.0,
@@ -72,19 +71,13 @@ async fn the_canvas_owner_and_its_child_can_each_anchor_a_distinct_terminal_node
                 owner.clone(),
                 PanelKind::Canvas,
                 Some(canvas.clone()),
-                PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: root_stack.clone(),
-                },
+                PlacementTarget::window(WindowId::main()),
             ),
             create(
                 other.clone(),
                 PanelKind::Canvas,
                 Some(other_canvas.clone()),
-                PlacementTarget::Tab {
-                    stack: root_stack,
-                    index: 1,
-                },
+                PlacementTarget::window(WindowId::main()),
             ),
             create(
                 existing.clone(),
@@ -179,7 +172,6 @@ async fn the_canvas_owner_and_its_child_can_each_anchor_a_distinct_terminal_node
 async fn renaming_one_docked_panel_changes_only_its_title_and_preserves_tab_positions() {
     let (_fixture, _, runtime) = workspace_runtime().await;
     let document = runtime.document_handle();
-    let stack = DockId::new("rename-dock").unwrap();
     let exact = panel("rename-terminal");
     let neighbor = panel("other-terminal");
     apply(
@@ -190,16 +182,13 @@ async fn renaming_one_docked_panel_changes_only_its_title_and_preserves_tab_posi
                 exact.clone(),
                 PanelKind::Terminal,
                 None,
-                PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: stack.clone(),
-                },
+                PlacementTarget::window(WindowId::main()),
             ),
             create(
                 neighbor.clone(),
                 PanelKind::Terminal,
                 None,
-                PlacementTarget::Tab { stack, index: 1 },
+                PlacementTarget::window(WindowId::main()),
             ),
         ],
     )

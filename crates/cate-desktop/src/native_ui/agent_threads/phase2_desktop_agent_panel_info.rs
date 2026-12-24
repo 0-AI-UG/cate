@@ -5,8 +5,8 @@ use crate::native_ui::{
 };
 use cate_desktop::AgentNotificationSnapshot;
 use cate_model::{
-    AgentProvider, AgentStatus, Batch, DockId, Document, EpochId, Operation, Panel, PanelId,
-    PanelKind, PlacementTarget, WindowId,
+    AgentProvider, AgentStatus, Batch, Document, EpochId, Operation, Panel, PanelId, PanelKind,
+    PlacementTarget, WindowId,
 };
 use cate_protocol::{
     agent_rpc::{ActivityCursor, ActivityEntry, ActivitySnapshot},
@@ -78,10 +78,7 @@ fn an_exited_agent_keeps_the_finished_status_and_retires_its_provider_identity()
                         worktree: None,
                         fields: Default::default(),
                     },
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("main-stack").unwrap(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 }],
                 discard: Default::default(),
             },

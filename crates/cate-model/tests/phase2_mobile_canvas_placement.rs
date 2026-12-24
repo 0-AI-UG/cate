@@ -59,10 +59,7 @@ fn canvas_target(canvas: CanvasId, rect: Rect) -> PlacementTarget {
 }
 
 fn default_dock() -> PlacementTarget {
-    PlacementTarget::Window {
-        window: WindowId::main(),
-        stack: DockId::new("root").unwrap(),
-    }
+    PlacementTarget::window(WindowId::main())
 }
 
 #[test]
@@ -79,11 +76,8 @@ fn explicit_default_dock_placement_creates_no_canvas_node() {
 
     assert!(document.canvases.is_empty());
     assert_eq!(
-        document.windows[&WindowId::main()].dock,
-        Some(Dock::Stack {
-            id: DockId::new("root").unwrap(),
-            panels: vec![PanelId::new("terminal").unwrap()],
-        })
+        document.window_panels(&WindowId::main()),
+        [PanelId::new("terminal").unwrap()]
     );
 }
 

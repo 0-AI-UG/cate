@@ -28,8 +28,8 @@ mod resume;
 
 use cate_engine::{AgentLaunchProfile, EngineConfig};
 use cate_model::{
-    AgentProvider, AgentStatus, Batch, ClientId, DockId, EpochId, Operation, Panel, PanelId,
-    PanelKind, PlacementTarget, WindowId,
+    AgentProvider, AgentStatus, Batch, ClientId, EpochId, Operation, Panel, PanelId, PanelKind,
+    PlacementTarget, WindowId,
 };
 use cate_protocol::{
     ClientDeclaration, DocumentMutation, DocumentRpcResult, Message, OperationKey, Reply,
@@ -506,11 +506,9 @@ fn panel(provider: AgentProvider) -> PanelId {
 }
 
 async fn create_panels(peer: &mut Peer, epoch: EpochId, contracts: &[Contract]) {
-    let stack = DockId::new("main").unwrap();
     let operations = contracts
         .iter()
-        .enumerate()
-        .map(|(index, contract)| Operation::CreatePanel {
+        .map(|contract| Operation::CreatePanel {
             id: panel(contract.provider),
             panel: Panel {
                 kind: PanelKind::Terminal,
@@ -519,17 +517,7 @@ async fn create_panels(peer: &mut Peer, epoch: EpochId, contracts: &[Contract]) 
                 worktree: None,
                 fields: BTreeMap::new(),
             },
-            target: if index == 0 {
-                PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: stack.clone(),
-                }
-            } else {
-                PlacementTarget::Tab {
-                    stack: stack.clone(),
-                    index,
-                }
-            },
+            target: PlacementTarget::window(WindowId::main()),
         })
         .collect();
     let applied = peer

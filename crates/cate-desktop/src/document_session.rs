@@ -474,7 +474,15 @@ impl LocalDocumentSession {
         scope: String,
         directory: PathBuf,
     ) -> Result<Self, DocumentTransportError> {
-        let (recovery, core) = DocumentRecovery::open(directory, scope, client).await?;
+        Self::open_slot(client, scope, directory, None).await
+    }
+    async fn open_slot(
+        client: ClientId,
+        scope: String,
+        directory: PathBuf,
+        shared: Option<PathBuf>,
+    ) -> Result<Self, DocumentTransportError> {
+        let (recovery, core) = DocumentRecovery::open(directory, shared, scope, client).await?;
         let mut session = Self::with_core(core);
         session.recovery = Some(recovery);
         Ok(session)
@@ -490,6 +498,7 @@ impl LocalDocumentSession {
         scope: String,
         directory: PathBuf,
     ) -> Result<Self, DocumentTransportError> {
+        let main = directory.clone();
         let mut free = None;
         for slot in 0..MAX_WINDOW_SLOTS {
             let (client, directory) = if slot == 0 {
@@ -505,11 +514,13 @@ impl LocalDocumentSession {
             // A slot never used holds nothing to replay; create it only to use it.
             if slot > 0 && !tokio::fs::try_exists(&directory).await? {
                 if free.is_none() {
-                    free = Some(Self::open_recoverable(client, scope.clone(), directory).await?);
+                    let shared = Some(main.clone());
+                    free = Some(Self::open_slot(client, scope.clone(), directory, shared).await?);
                 }
                 continue;
             }
-            match Self::open_recoverable(client, scope.clone(), directory).await {
+            let shared = (slot > 0).then(|| main.clone());
+            match Self::open_slot(client, scope.clone(), directory, shared).await {
                 Ok(session) if session.has_unconfirmed_edits() => return Ok(session),
                 Ok(session) => {
                     free.get_or_insert(session);
@@ -2228,6 +2239,20 @@ impl LocalDocumentSession {
             )?;
         }
         Ok(())
+    }
+    /// Arranges the document's windows in this session; one with recovery
+    /// storage does so by itself, from what it saved.
+    pub fn arrange_windows(&mut self, saved: cate_client::WindowDocks) {
+        self.core.arrange_windows(saved);
+    }
+    /// Does an edit that only changes how this client arranges a window.
+    /// False when the edit is one for the document.
+    pub fn edit_window(&mut self, operation: &cate_model::Operation) -> bool {
+        let edited = self.core.edit_window(operation);
+        if edited {
+            self.changed();
+        }
+        edited
     }
     pub fn submit(&mut self, batch: Batch) -> Result<LocalEditId, DocumentConnectionIssue> {
         let id = self.core.submit(batch)?;

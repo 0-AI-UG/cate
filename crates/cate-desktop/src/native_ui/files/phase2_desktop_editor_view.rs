@@ -170,11 +170,8 @@ fn create(id: &str, kind: PanelKind, target: PlacementTarget) -> Operation {
     }
 }
 
-fn main_window(stack: &str) -> PlacementTarget {
-    PlacementTarget::Window {
-        window: WindowId::main(),
-        stack: DockId::new(stack).unwrap(),
-    }
+fn main_window() -> PlacementTarget {
+    PlacementTarget::window(WindowId::main())
 }
 
 #[tokio::test]
@@ -184,7 +181,7 @@ async fn a_close_while_disconnected_keeps_the_panel_and_asks_again_after_the_rec
     let panel = PanelId::new("note").unwrap();
     client
         .submit(Batch {
-            operations: vec![create("note", PanelKind::Editor, main_window("tabs"))],
+            operations: vec![create("note", PanelKind::Editor, main_window())],
             discard: Default::default(),
         })
         .unwrap();
@@ -337,7 +334,7 @@ async fn a_close_while_disconnected_keeps_the_panel_and_asks_again_after_the_rec
 async fn undo_brings_back_a_closed_canvas_with_every_kind_of_panel_on_it() {
     let workspace = Workspace::start(&[("note.txt", b"base\n")]).await;
     let (mut client, _files) = workspace.open(true).await;
-    let mut operations = vec![create("canvas", PanelKind::Canvas, main_window("tabs"))];
+    let mut operations = vec![create("canvas", PanelKind::Canvas, main_window())];
     let kinds = [
         ("note", PanelKind::Editor),
         ("web", PanelKind::Browser),

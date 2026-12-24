@@ -100,10 +100,7 @@ impl SharedReview {
                             canvas: Some(canvas()),
                             ..panel(PanelKind::Canvas, "Canvas")
                         },
-                        target: PlacementTarget::Window {
-                            window: WindowId::main(),
-                            stack: DockId::new("main").unwrap(),
-                        },
+                        target: PlacementTarget::window(WindowId::main()),
                     },
                     Operation::CreatePanel {
                         id: review_panel(),

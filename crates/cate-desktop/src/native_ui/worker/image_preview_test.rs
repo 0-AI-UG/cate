@@ -156,7 +156,7 @@ async fn workspace_webp_preview_and_markdown_links_use_admitted_files() {
                     document.layout.as_ref().unwrap().epoch.clone(),
                     state.preview_scope.as_ref().unwrap().clone(),
                     state.text.as_ref().unwrap().clone(),
-                    files_panel_test::main_window_target(&document.document, "markdown-browser-stack"),
+                    PlacementTarget::window(WindowId::main()),
                 )
             };
             let address = web_url(web).unwrap();
@@ -355,10 +355,10 @@ async fn drop_search_file_into_layout(
     location: SearchDropTarget,
     contents: &str,
 ) -> bool {
-    use cate_model::{CanvasId, Dock, NodeId, Placement, Rect};
+    use cate_model::{CanvasId, NodeId, Placement, Rect};
 
     let main = WindowId::main();
-    let (epoch, root_stack, tab_index, dock_target) = {
+    let (epoch, tab_index) = {
         let state = snapshots.borrow();
         let Screen::Workspace {
             document: Some(document),
@@ -368,31 +368,8 @@ async fn drop_search_file_into_layout(
             unreachable!()
         };
         let epoch = document.layout.as_ref().unwrap().epoch.clone();
-        let (stack, index, target) = match &document.document.windows[&main].dock {
-            None => {
-                let stack = DockId::new("search-fixture-main").unwrap();
-                (
-                    stack.clone(),
-                    0,
-                    PlacementTarget::Window {
-                        window: main.clone(),
-                        stack,
-                    },
-                )
-            }
-            Some(Dock::Stack { id, panels }) => (
-                id.clone(),
-                panels.len(),
-                PlacementTarget::Tab {
-                    stack: id.clone(),
-                    index: panels.len(),
-                },
-            ),
-            Some(Dock::Split { .. }) => {
-                panic!("the private Search fixture should start with an unsplit dock")
-            }
-        };
-        (epoch, stack, index, target)
+        let index = document.document.window_panels(&main).len();
+        (epoch, index)
     };
     let canvas = CanvasId::new("search-fixture-canvas").unwrap();
     let editor_stack = DockId::new("search-fixture-editor-stack").unwrap();
@@ -416,7 +393,7 @@ async fn drop_search_file_into_layout(
                     worktree: None,
                     fields: Default::default(),
                 },
-                target: dock_target,
+                target: PlacementTarget::window(main.clone()),
             }),
         })
         .await
@@ -440,13 +417,9 @@ async fn drop_search_file_into_layout(
             },
         ),
         SearchDropTarget::Dock => (
-            PlacementTarget::Tab {
-                stack: root_stack.clone(),
-                index: tab_index + 1,
-            },
+            PlacementTarget::window(main.clone()),
             Placement::Window {
                 window: main,
-                stack: root_stack,
                 index: tab_index + 1,
             },
         ),

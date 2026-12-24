@@ -136,10 +136,7 @@ async fn seed(config: &EngineConfig) {
                         serde_json::json!("x".repeat(500_000)),
                     )]),
                 },
-                target: cate_model::PlacementTarget::Window {
-                    window: cate_model::WindowId::main(),
-                    stack: cate_model::DockId::new("main").unwrap(),
-                },
+                target: cate_model::PlacementTarget::window(cate_model::WindowId::main()),
             }],
             discard: Default::default(),
         },
@@ -744,13 +741,10 @@ exec /bin/sh -c "$4"
 fn machine_workspace_session_transfers_bulk_and_reconnects_to_the_live_runtime() {
     use cate_client::ReconnectState;
     use cate_desktop::{DocumentTransportProgress, LocalReconnectProgress};
-    use cate_model::{
-        Batch, ClientId, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget,
-    };
+    use cate_model::{Batch, ClientId, Operation, Panel, PanelId, PanelKind, PlacementTarget};
 
     run(async {
         let (fixture, config) = fixture();
-        let stack = DockId::new("main").unwrap();
         let operations = (0..90)
             .map(|index| Operation::CreatePanel {
                 id: PanelId::new(format!("seed-{index}")).unwrap(),
@@ -761,17 +755,7 @@ fn machine_workspace_session_transfers_bulk_and_reconnects_to_the_live_runtime()
                     worktree: None,
                     fields: Default::default(),
                 },
-                target: if index == 0 {
-                    PlacementTarget::Window {
-                        window: cate_model::WindowId::main(),
-                        stack: stack.clone(),
-                    }
-                } else {
-                    PlacementTarget::Tab {
-                        stack: stack.clone(),
-                        index,
-                    }
-                },
+                target: PlacementTarget::window(cate_model::WindowId::main()),
             })
             .collect();
         seed_document(
@@ -832,10 +816,7 @@ fn machine_workspace_session_transfers_bulk_and_reconnects_to_the_live_runtime()
                 worktree: None,
                 fields: Default::default(),
             },
-            target: PlacementTarget::Tab {
-                stack: DockId::new("main").unwrap(),
-                index: 1,
-            },
+            target: PlacementTarget::window(cate_model::WindowId::main()),
         };
         let mut batch = Batch {
             operations: vec![
@@ -937,7 +918,7 @@ fn machine_workspace_updates_only_after_staging_and_confirms_a_fresh_epoch() {
     use cate_client::ReconnectState;
     use cate_desktop::{IdleUpdateProgress as Progress, IdleUpdateResult as Outcome};
     use cate_model::{
-        Batch, ClientId, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
+        Batch, ClientId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
     };
 
     async fn live(driver: &mut cate_desktop::LocalReconnectSession) {
@@ -1005,10 +986,7 @@ fn machine_workspace_updates_only_after_staging_and_confirms_a_fresh_epoch() {
                         worktree: None,
                         fields: Default::default(),
                     },
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("main").unwrap(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 }],
                 discard: Default::default(),
             })

@@ -20,10 +20,7 @@ async fn seed_review(fixture: &TestRun, paths: &WorkspacePaths, panel: &PanelId)
                     worktree: None,
                     fields: Default::default(),
                 },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("main-stack").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             }],
             discard: Default::default(),
         })

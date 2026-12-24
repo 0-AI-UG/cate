@@ -1,11 +1,22 @@
-use cate_client::{DocumentConnection, DocumentConnectionIssue, MAX_DOCUMENT_CHECKPOINT_BYTES};
+use cate_client::{
+    DocumentConnection, DocumentConnectionIssue, MAX_DOCUMENT_CHECKPOINT_BYTES, WindowDocks,
+};
 use cate_foundation::{
-    FileLockMode, JsonStore, PrivateFileLock, StoreError, prepare_private_directory,
+    FileLockMode, JsonStore, Load, PrivateFileLock, StoreError, prepare_private_directory,
 };
 use cate_model::ClientId;
 use serde_json::value::RawValue;
-use std::{error::Error, fmt, io, path::PathBuf};
+use std::{
+    error::Error,
+    fmt, io,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use tokio::task::JoinHandle;
+
+/// Where a client keeps how it arranges the windows, beside its checkpoint.
+const WINDOW_LAYOUTS: &str = "window-layouts.json";
+const MAX_WINDOW_LAYOUTS_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug)]
 pub enum DocumentRecoveryError {
@@ -42,6 +53,8 @@ struct Owner {
     // The actual blocking operation retains this lease even if its caller exits.
     _lease: PrivateFileLock,
     store: JsonStore<Box<RawValue>>,
+    /// None when its file cannot be used: layouts are then not kept.
+    layouts: Option<JsonStore<WindowDocks>>,
 }
 type Save = JoinHandle<(Owner, Result<(), StoreError>)>;
 
@@ -50,11 +63,16 @@ pub(crate) struct DocumentRecovery {
     owner: Option<Owner>,
     saving: Option<Save>,
     dirty: bool,
+    /// The window layouts as last saved.
+    layouts: Arc<WindowDocks>,
     stopped: bool,
 }
 impl DocumentRecovery {
+    /// `shared` names the directory whose window layouts a client that has none
+    /// of its own starts from.
     pub(crate) async fn open(
         directory: PathBuf,
+        shared: Option<PathBuf>,
         scope: String,
         client: ClientId,
     ) -> Result<(Self, DocumentConnection), DocumentRecoveryError> {
@@ -65,7 +83,7 @@ impl DocumentRecovery {
             )));
         }
         let saved_scope = scope.clone();
-        let (owner, core) = tokio::task::spawn_blocking(move || {
+        let (owner, core, layouts) = tokio::task::spawn_blocking(move || {
             prepare_private_directory(&directory).map_err(DocumentRecoveryError::Io)?;
             let lease = PrivateFileLock::try_acquire(
                 &directory.join("document-recovery.lock"),
@@ -80,19 +98,26 @@ impl DocumentRecovery {
                 |_| true,
             )
             .map_err(DocumentRecoveryError::Store)?;
-            let core = match store.load_strict().map_err(DocumentRecoveryError::Store)? {
+            let mut core = match store.load_strict().map_err(DocumentRecoveryError::Store)? {
                 None => DocumentConnection::new(client),
                 Some(value) => {
                     DocumentConnection::restore(client, &saved_scope, value.get().as_bytes())
                         .map_err(DocumentRecoveryError::Checkpoint)?
                 }
             };
+            let (layouts, saved) = window_layouts(&directory);
+            let saved = saved
+                .or_else(|| layout_store(&shared?)?.load_strict().ok()?)
+                .unwrap_or_default();
+            core.arrange_windows(saved.clone());
             Ok::<_, DocumentRecoveryError>((
                 Owner {
                     _lease: lease,
                     store,
+                    layouts,
                 },
                 core,
+                Arc::new(saved),
             ))
         })
         .await
@@ -103,6 +128,7 @@ impl DocumentRecovery {
                 owner: Some(owner),
                 saving: None,
                 dirty: false,
+                layouts,
                 stopped: false,
             },
             core,
@@ -120,7 +146,16 @@ impl DocumentRecovery {
         if self.stopped {
             return Err(DocumentRecoveryError::Stopped);
         }
-        if self.saving.is_none() && self.dirty && core.projection().is_some() {
+        if self.saving.is_none()
+            && self.dirty
+            && let Some(projection) = core.projection()
+        {
+            let docks = Arc::clone(projection.window_docks());
+            let layouts = (!projection.needs_snapshot() && *docks != *self.layouts)
+                .then(|| Arc::clone(&docks));
+            if layouts.is_some() {
+                self.layouts = docks;
+            }
             let bytes = core
                 .checkpoint(&self.scope)
                 .map_err(DocumentRecoveryError::Checkpoint)?;
@@ -132,6 +167,13 @@ impl DocumentRecovery {
                         RawValue::from_string(json).map_err(|_| StoreError::InvalidValue)
                     })
                     .and_then(|value| owner.store.save(&value));
+                // Losing how windows were split is no reason to stop.
+                if let Some(layouts) = layouts
+                    && let Some(store) = &mut owner.layouts
+                    && let Err(error) = store.save(&layouts)
+                {
+                    eprintln!("cate-desktop: window layouts were not saved: {error}");
+                }
                 (owner, result)
             }));
             self.dirty = false;
@@ -155,5 +197,23 @@ impl DocumentRecovery {
             }
         }
         Ok(true)
+    }
+}
+
+fn layout_store(directory: &Path) -> Option<JsonStore<WindowDocks>> {
+    let path = directory.join(WINDOW_LAYOUTS);
+    JsonStore::new(&path, MAX_WINDOW_LAYOUTS_BYTES, |_| true).ok()
+}
+
+/// The window layouts kept in `directory`. An unreadable file is set aside and
+/// counts as none.
+fn window_layouts(directory: &Path) -> (Option<JsonStore<WindowDocks>>, Option<WindowDocks>) {
+    let Some(mut store) = layout_store(directory) else {
+        return (None, None);
+    };
+    match store.load() {
+        Ok(Load::Value(saved)) => (Some(store), Some(saved)),
+        Ok(_) => (Some(store), None),
+        Err(_) => (None, None),
     }
 }

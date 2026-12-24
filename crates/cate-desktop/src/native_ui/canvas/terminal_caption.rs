@@ -158,10 +158,7 @@ mod tests {
             Operation::CreatePanel {
                 id: PanelId::new("canvas-panel").unwrap(),
                 panel: panel(PanelKind::Canvas, Some(canvas.clone())),
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("window-stack").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             },
         );
         for (id, kind) in [
@@ -192,10 +189,7 @@ mod tests {
             Operation::CreatePanel {
                 id: PanelId::new("docked-terminal").unwrap(),
                 panel: panel(PanelKind::Terminal, None),
-                target: PlacementTarget::Tab {
-                    stack: DockId::new("window-stack").unwrap(),
-                    index: 1,
-                },
+                target: PlacementTarget::window(WindowId::main()),
             },
         );
         let session = |panel: &str| SessionId {

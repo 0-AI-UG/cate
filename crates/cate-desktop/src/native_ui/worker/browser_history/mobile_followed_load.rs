@@ -3,8 +3,8 @@ use cate_client::{DocumentConnectionState, TrustState};
 use cate_desktop::LocalDocumentSession;
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
 use cate_model::{
-    Batch, BrowserTab, BrowserTabOperation, ClientId, DockId, Operation, Panel, PanelKind,
-    PlacementTarget, WindowId,
+    Batch, BrowserTab, BrowserTabOperation, ClientId, Operation, Panel, PanelKind, PlacementTarget,
+    WindowId,
 };
 use cate_protocol::{ClientDeclaration, browser_history_rpc::HistoryQuery};
 use cate_test_support::{FixtureProcess, TestRun};
@@ -91,10 +91,7 @@ async fn the_native_browser_reports_local_visits_and_does_not_publish_a_followed
                     worktree: None,
                     fields: [("url".into(), serde_json::json!("http://localhost:3000/"))].into(),
                 },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("browser-stack").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             }))
             .unwrap();
         while confirmed_tab(&owner, &panel).is_none() {

@@ -962,10 +962,7 @@ async fn serve_mobile_swift_direct_fixture() {
                                     worktree: None,
                                     fields: Default::default(),
                                 },
-                                target: PlacementTarget::Window {
-                                    window: WindowId::main(),
-                                    stack: DockId::new("fixture-mobile-stack").unwrap(),
-                                },
+                                target: PlacementTarget::window(WindowId::main()),
                             },
                             None,
                         )
@@ -1096,11 +1093,7 @@ async fn serve_mobile_swift_direct_fixture() {
                                         worktree: binding,
                                         fields: Default::default(),
                                     },
-                                    target: PlacementTarget::Window {
-                                        window: WindowId::main(),
-                                        stack: DockId::new("fixture-mobile-terminal-stack")
-                                            .unwrap(),
-                                    },
+                                    target: PlacementTarget::window(WindowId::main()),
                                 },
                                 Operation::CreatePanel {
                                     id: primary_panel.clone(),
@@ -1111,11 +1104,7 @@ async fn serve_mobile_swift_direct_fixture() {
                                         worktree: None,
                                         fields: Default::default(),
                                     },
-                                    target: PlacementTarget::Tab {
-                                        stack: DockId::new("fixture-mobile-terminal-stack")
-                                            .unwrap(),
-                                        index: 1,
-                                    },
+                                    target: PlacementTarget::window(WindowId::main()),
                                 },
                             ];
                             if std::env::var("CATE_MOBILE_TEST_BROWSER_ENTRYPOINT").as_deref()
@@ -1130,11 +1119,7 @@ async fn serve_mobile_swift_direct_fixture() {
                                         worktree: None,
                                         fields: Default::default(),
                                     },
-                                    target: PlacementTarget::Tab {
-                                        stack: DockId::new("fixture-mobile-terminal-stack")
-                                            .unwrap(),
-                                        index: 2,
-                                    },
+                                    target: PlacementTarget::window(WindowId::main()),
                                 });
                             }
                             mutate_swift_fixture_panels(peer, 3, operations, None).await;
@@ -1270,11 +1255,7 @@ async fn serve_mobile_swift_direct_fixture() {
                                         worktree: None,
                                         fields: Default::default(),
                                     },
-                                    target: PlacementTarget::Window {
-                                        window: WindowId::main(),
-                                        stack: DockId::new("fixture-mobile-conversation-stack")
-                                            .unwrap(),
-                                    },
+                                    target: PlacementTarget::window(WindowId::main()),
                                 },
                                 None,
                             )
@@ -1471,10 +1452,7 @@ async fn serve_mobile_swift_direct_fixture() {
                                         worktree: None,
                                         fields: Default::default(),
                                     },
-                                    target: PlacementTarget::Window {
-                                        window: WindowId::main(),
-                                        stack: DockId::new("fixture-mobile-resume-stack").unwrap(),
-                                    },
+                                    target: PlacementTarget::window(WindowId::main()),
                                 },
                                 None,
                             )
@@ -1554,11 +1532,7 @@ async fn serve_mobile_swift_direct_fixture() {
                                         worktree: None,
                                         fields: Default::default(),
                                     },
-                                    target: PlacementTarget::Window {
-                                        window: WindowId::main(),
-                                        stack: DockId::new("fixture-mobile-foreground-stack")
-                                            .unwrap(),
-                                    },
+                                    target: PlacementTarget::window(WindowId::main()),
                                 },
                                 None,
                             )
@@ -1597,7 +1571,6 @@ async fn serve_mobile_swift_direct_fixture() {
                             .unwrap();
                             // Agent edit history is readable only in a trusted workspace.
                             set_swift_fixture_trust(peer, true).await;
-                            let stack = DockId::new("fixture-mobile-viewer-stack").unwrap();
                             mutate_swift_fixture_document(
                                 peer,
                                 "swift-fixture-viewers",
@@ -1619,10 +1592,7 @@ async fn serve_mobile_swift_direct_fixture() {
                                             )]
                                             .into(),
                                         },
-                                        target: PlacementTarget::Window {
-                                            window: WindowId::main(),
-                                            stack: stack.clone(),
-                                        },
+                                        target: PlacementTarget::window(WindowId::main()),
                                     },
                                     Operation::CreatePanel {
                                         id: PanelId::new("fixture-mobile-review").unwrap(),
@@ -1633,7 +1603,7 @@ async fn serve_mobile_swift_direct_fixture() {
                                             worktree: None,
                                             fields: Default::default(),
                                         },
-                                        target: PlacementTarget::Tab { stack, index: 1 },
+                                        target: PlacementTarget::window(WindowId::main()),
                                     },
                                 ],
                                 None,
@@ -1789,10 +1759,7 @@ async fn mobile_direct_submission_preserves_the_terminal_rectangle_centered_at_t
                 worktree: None,
                 fields: Default::default(),
             },
-            target: PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("mobile-root-dock").unwrap(),
-            },
+            target: PlacementTarget::window(WindowId::main()),
         },
         None,
     )
@@ -1947,7 +1914,6 @@ async fn mobile_workspace_open_waits_for_authenticated_document_sync() {
 
     let mut writer = local(&config, &host).await;
     let existing_terminal = PanelId::new("mobile-terminal-before-reconnect").unwrap();
-    let stack = DockId::new("mobile-reconnect-stack").unwrap();
     mutate_swift_fixture_panel(
         &mut writer,
         1,
@@ -1960,10 +1926,7 @@ async fn mobile_workspace_open_waits_for_authenticated_document_sync() {
                 worktree: None,
                 fields: Default::default(),
             },
-            target: PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: stack.clone(),
-            },
+            target: PlacementTarget::window(WindowId::main()),
         },
         None,
     )
@@ -2157,7 +2120,7 @@ async fn mobile_workspace_open_waits_for_authenticated_document_sync() {
                     worktree: None,
                     fields: Default::default(),
                 },
-                target: PlacementTarget::Tab { stack, index: 1 },
+                target: PlacementTarget::window(WindowId::main()),
             }],
             discard: Default::default(),
         },
@@ -2363,10 +2326,7 @@ async fn mobile_direct_observes_desktop_and_mobile_browser_navigation_in_order()
                         worktree: None,
                         fields: Default::default(),
                     },
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("mobile-browser-stack").unwrap(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 },
                 navigate(0, initial_url),
             ],
@@ -2506,10 +2466,7 @@ async fn mobile_direct_reveal_stays_out_of_the_vault_after_a_browser_tab_and_pan
                     worktree: None,
                     fields: Default::default(),
                 },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("mobile-login-stack").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             },
             Operation::EditBrowser {
                 id: panel.clone(),

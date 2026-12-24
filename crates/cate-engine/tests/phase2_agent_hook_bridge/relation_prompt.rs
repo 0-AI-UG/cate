@@ -186,9 +186,9 @@ async fn codex_relation_replies(
         let relation = |from: &PanelId, to: &PanelId| Relation {
             from: from.clone(), to: to.clone(), from_side: None, to_side: None, waypoint: None,
         };
-        let place = |id: &PanelId, title: &str, kind, index, fields| Operation::CreatePanel {
+        let place = |id: &PanelId, title: &str, kind, _index, fields| Operation::CreatePanel {
             id: id.clone(), panel: Panel { kind, title: title.into(), fields, canvas: None, worktree: None },
-            target: PlacementTarget::Tab { stack: DockId::new("main").unwrap(), index },
+            target: PlacementTarget::window(cate_model::WindowId::main()),
         };
         let mut operations = vec![place(&browser_id, title, PanelKind::Browser, 1, BTreeMap::new())];
         let mut discard = std::collections::BTreeMap::new();
@@ -395,10 +395,7 @@ async fn attach_browser_to_agent(
                         canvas: None,
                         worktree: None,
                     },
-                    target: PlacementTarget::Tab {
-                        stack: DockId::new("main").unwrap(),
-                        index: 1,
-                    },
+                    target: PlacementTarget::window(cate_model::WindowId::main()),
                 },
                 Operation::AddRelation {
                     id: relation_id.clone(),
@@ -673,7 +670,7 @@ async fn a_native_prompt_flushes_connected_editors_and_stops_on_a_conflict() {
                                 canvas: None,
                                 worktree: None,
                             },
-                            target: PlacementTarget::Tab { stack: DockId::new("main").unwrap(), index: 1 },
+                            target: PlacementTarget::window(cate_model::WindowId::main()),
                         },
                         Operation::AddRelation { id: id.clone(), relation: relation.clone() },
                     ],
@@ -818,10 +815,7 @@ async fn a_connected_browser_is_not_an_agent_prompt_target() {
                             canvas: None,
                             worktree: None,
                         },
-                        target: PlacementTarget::Tab {
-                            stack: DockId::new("main").unwrap(),
-                            index: 2,
-                        },
+                        target: PlacementTarget::window(cate_model::WindowId::main()),
                     },
                     Operation::AddRelation {
                         id: edge_id.clone(),

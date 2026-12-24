@@ -294,12 +294,13 @@ pub(super) fn change_canvas_geometry(
         .map_err(|_| "The canvas geometry change could not be queued.")
 }
 
-/// Submits a dock edit from a drag, a divider or a tab close.
+/// Submits a dock edit from a drag, a divider or a tab close. `None`: it only
+/// changed how this client arranges a window.
 pub(super) fn edit_dock(
     client: Option<&mut LocalReconnectSession>,
     epoch: &EpochId,
     operation: Operation,
-) -> Result<LocalEditId, &'static str> {
+) -> Result<Option<LocalEditId>, &'static str> {
     let client = client
         .filter(|client| editable_epoch(client) == Some(epoch))
         .ok_or("The workspace cannot change its layout right now.")?;
@@ -312,11 +313,15 @@ pub(super) fn edit_dock(
     if !dock_edit_allowed(document, &operation) {
         return Err("That panel layout changed before the edit could be applied.");
     }
+    if client.edit_window(&operation) {
+        return Ok(None);
+    }
     client
         .submit(Batch {
             operations: vec![operation],
             discard: Default::default(),
         })
+        .map(Some)
         .map_err(|_| "The layout change could not be queued.")
 }
 
@@ -563,10 +568,13 @@ pub(super) struct LayoutEdits(Vec<LocalEditId>);
 impl LayoutEdits {
     /// Watches a submitted edit and returns the notice of one that could not
     /// be queued at all.
-    pub fn track(&mut self, submitted: Result<LocalEditId, &'static str>) -> Option<String> {
+    pub fn track(
+        &mut self,
+        submitted: Result<impl Into<Option<LocalEditId>>, &'static str>,
+    ) -> Option<String> {
         match submitted {
             Ok(edit) => {
-                self.0.push(edit);
+                self.0.extend(edit.into());
                 None
             }
             Err(error) => Some(error.into()),
@@ -746,15 +754,12 @@ mod browser_tests {
         let detached = cate_model::WindowId::new("detached").unwrap();
         document
             .windows
-            .insert(detached.clone(), cate_model::Window { dock: None });
+            .insert(detached.clone(), cate_model::Window::default());
 
         let create = |id: &PanelId, kind| Operation::CreatePanel {
             id: id.clone(),
             panel: panel(kind),
-            target: cate_model::PlacementTarget::Window {
-                window: detached.clone(),
-                stack: cate_model::DockId::new("new").unwrap(),
-            },
+            target: cate_model::PlacementTarget::window(detached.clone()),
         };
         let fresh = PanelId::new("fresh").unwrap();
         assert!(dock_edit_allowed(
@@ -884,32 +889,28 @@ mod history_and_split_tests {
             worktree: None,
             fields: Default::default(),
         };
-        let apply = |document: &mut Document, operation: Operation| {
-            assert!(dock_edit_allowed(document, &operation));
-            document
-                .apply_batch(
-                    &Batch {
-                        operations: vec![operation],
-                        discard: Default::default(),
-                    },
-                    |_| Ok(()),
-                )
-                .unwrap();
-        };
         let mut document = Document::default();
-        let stack = DockId::new("stack-first").unwrap();
-        apply(
-            &mut document,
-            Operation::CreatePanel {
-                id: PanelId::new("terminal").unwrap(),
-                panel: panel(TERMINAL_DEFINITION.kind),
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: stack.clone(),
-                },
-            },
+        let create = |id: &str, kind, target| Operation::CreatePanel {
+            id: PanelId::new(id).unwrap(),
+            panel: panel(kind),
+            target,
+        };
+        let terminal = create(
+            "terminal",
+            TERMINAL_DEFINITION.kind,
+            PlacementTarget::window(WindowId::main()),
         );
-        let dock = document.windows[&WindowId::main()].dock.clone().unwrap();
+        assert!(dock_edit_allowed(&document, &terminal));
+        let batch = Batch {
+            operations: vec![terminal],
+            discard: Default::default(),
+        };
+        document.apply_batch(&batch, |_| Ok(())).unwrap();
+        let stack = DockId::new("stack-first").unwrap();
+        let dock = cate_model::Dock::Stack {
+            id: stack.clone(),
+            panels: document.window_panels(&WindowId::main()).to_vec(),
+        };
         assert!(can_split_stack(
             &document.panels,
             &dock,
@@ -918,32 +919,25 @@ mod history_and_split_tests {
             900.0,
             600.0
         ));
-        apply(
-            &mut document,
-            Operation::CreatePanel {
-                id: PanelId::new("surface").unwrap(),
-                panel: panel(SURFACE_DEFINITION.kind),
-                target: PlacementTarget::Split {
-                    stack: stack.clone(),
-                    new_stack: DockId::new("stack-second").unwrap(),
-                    split: DockId::new("split-second").unwrap(),
-                    axis: Axis::Horizontal,
-                    ratio: 0.5,
-                    before: false,
-                },
-            },
-        );
-        assert!(matches!(
-            document.windows[&WindowId::main()].dock,
-            Some(cate_model::Dock::Split { ref children, .. }) if children.len() == 2
-        ));
+        let split = PlacementTarget::Split {
+            stack,
+            new_stack: DockId::new("stack-second").unwrap(),
+            split: DockId::new("split-second").unwrap(),
+            axis: Axis::Horizontal,
+            ratio: 0.5,
+            before: false,
+        };
+        let surface = create("surface", SURFACE_DEFINITION.kind, split.clone());
+        assert!(dock_edit_allowed(&document, &surface));
+        let dock = dock.placed(&PanelId::new("surface").unwrap(), &split);
+        assert_eq!(dock.unwrap().stacks().len(), 2);
     }
 }
 
 #[cfg(test)]
 mod rejected_edit_tests {
     use super::*;
-    use cate_model::{ClientId, DockId, Panel, PanelId, PlacementTarget, WindowId};
+    use cate_model::{ClientId, Panel, PanelId, PlacementTarget, WindowId};
     use cate_protocol::{DocumentCommandError, DocumentSnapshot};
 
     impl EditJournal for DocumentProjection {
@@ -979,7 +973,7 @@ mod rejected_edit_tests {
     #[test]
     fn a_rejected_layout_edit_is_withdrawn_so_later_edits_are_sent() {
         let mut document = Document::default();
-        for (index, id) in ["a", "b"].into_iter().enumerate() {
+        for id in ["a", "b"] {
             document
                 .apply_batch(
                     &batch(Operation::CreatePanel {
@@ -991,17 +985,7 @@ mod rejected_edit_tests {
                             worktree: None,
                             fields: Default::default(),
                         },
-                        target: if index == 0 {
-                            PlacementTarget::Window {
-                                window: WindowId::main(),
-                                stack: DockId::new("stack").unwrap(),
-                            }
-                        } else {
-                            PlacementTarget::Tab {
-                                stack: DockId::new("stack").unwrap(),
-                                index,
-                            }
-                        },
+                        target: PlacementTarget::window(WindowId::main()),
                     }),
                     |_| Ok(()),
                 )
@@ -1025,7 +1009,9 @@ mod rejected_edit_tests {
         let mut edits = LayoutEdits::default();
         assert_eq!(
             edits
-                .track(Err("The layout change could not be queued."))
+                .track(Err::<LocalEditId, _>(
+                    "The layout change could not be queued."
+                ))
                 .as_deref(),
             Some("The layout change could not be queued.")
         );

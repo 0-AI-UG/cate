@@ -64,13 +64,13 @@ fn split_workspace() -> Document {
             (
                 WindowId::main(),
                 Window {
-                    dock: Some(stack("main-stack", &["c1", "b1"])),
+                    panels: ["c1", "b1"].map(|id| PanelId::new(id).unwrap()).to_vec(),
                 },
             ),
             (
                 WindowId::new("other").unwrap(),
                 Window {
-                    dock: Some(stack("other-stack", &["c2"])),
+                    panels: ["c2"].map(|id| PanelId::new(id).unwrap()).to_vec(),
                 },
             ),
         ]
@@ -171,7 +171,9 @@ fn the_sidebar_keeps_document_order_within_primary_and_secondary_worktrees() {
         windows: [(
             WindowId::main(),
             Window {
-                dock: Some(stack("main-stack", &["a", "b", "c", "d", "e"])),
+                panels: ["a", "b", "c", "d", "e"]
+                    .map(|id| PanelId::new(id).unwrap())
+                    .to_vec(),
             },
         )]
         .into(),
@@ -337,7 +339,7 @@ fn sidebar_workspace_modifiers_build_the_same_selection_without_opening_a_row() 
 #[test]
 fn the_sidebar_reflects_forward_backward_and_unchanged_panel_insertions() {
     use cate_model::{
-        Batch, Operation, PlacementTarget,
+        Batch, Operation, PlacementTarget, WindowPlace,
         canvas::{DockDropTarget, drop_placement},
     };
 
@@ -352,7 +354,7 @@ fn the_sidebar_reflects_forward_backward_and_unchanged_panel_insertions() {
         windows: [(
             WindowId::main(),
             Window {
-                dock: Some(dock.clone()),
+                panels: dock.panels().cloned().collect(),
             },
         )]
         .into(),
@@ -376,24 +378,15 @@ fn the_sidebar_reflects_forward_backward_and_unchanged_panel_insertions() {
         }
     );
 
+    let place = |place| PlacementTarget::Window {
+        window: WindowId::main(),
+        place,
+    };
+    let after = |id| place(WindowPlace::After(panel_id(id)));
     for (dragged, target, expected) in [
-        ("a", append, ["b", "c", "a"]),
-        (
-            "c",
-            PlacementTarget::Tab {
-                stack: id.clone(),
-                index: 0,
-            },
-            ["c", "a", "b"],
-        ),
-        (
-            "b",
-            PlacementTarget::Tab {
-                stack: id.clone(),
-                index: 1,
-            },
-            ["a", "b", "c"],
-        ),
+        ("a", after("c"), ["b", "c", "a"]),
+        ("c", place(WindowPlace::First), ["c", "a", "b"]),
+        ("b", after("b"), ["a", "b", "c"]),
     ] {
         let mut document = original.clone();
         let removed = document

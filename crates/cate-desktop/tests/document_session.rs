@@ -1229,10 +1229,7 @@ fn a_second_window_cannot_take_or_release_the_page_another_window_drives() {
                             json!("https://example.test/shared"),
                         )]),
                     },
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("main").unwrap(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 }],
                 discard: Default::default(),
             })
@@ -1336,10 +1333,7 @@ fn native_page_driver_session_claims_records_and_releases_a_tab() {
                         worktree: None,
                         fields: BTreeMap::from([("url".into(), json!(url))]),
                     },
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("main").unwrap(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 }],
                 discard: Default::default(),
             })
@@ -1893,10 +1887,7 @@ fn native_workspace_sessions_publish_and_read_completed_browser_downloads() {
                         worktree: None,
                         fields: BTreeMap::new(),
                     },
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("main").unwrap(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 }],
                 discard: Default::default(),
             })
@@ -2169,10 +2160,7 @@ fn create() -> Batch {
                 worktree: None,
                 fields: BTreeMap::new(),
             },
-            target: PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("main").unwrap(),
-            },
+            target: PlacementTarget::window(WindowId::main()),
         }],
         discard: Default::default(),
     }

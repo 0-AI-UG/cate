@@ -91,10 +91,7 @@ async fn desktop_relation_edits_refuse_canvas_and_surface_in_both_directions() {
             &owner,
             PanelKind::Canvas,
             Some(canvas.clone()),
-            PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("main").unwrap(),
-            },
+            PlacementTarget::window(WindowId::main()),
         )];
         for (panel, kind, x) in [
             (&terminal, PanelKind::Terminal, 0.0),
