@@ -8,7 +8,7 @@ use cate_model::{
     PlacementTarget, WindowId,
 };
 use cate_protocol::{
-    ClientDeclaration, Message, RpcMethod,
+    ClientDeclaration, Message, Reply, RpcError, RpcErrorCode, RpcMethod,
     agent_rpc::{
         EditChanges, EditChangesRequest, EditCheckout, EditCoverage, EditDiff, EditDiffRequest,
         EditFile, EditHistoryCursor, ReadEditChanges, ReadEditDiff, RecordedEdit,
@@ -132,6 +132,69 @@ fn review_lists_all_files_without_loading_diffs_before_expansion() {
         Some(Message::Cancel { id: 1 })
     );
     assert!(client.agent_review().take_request().is_none());
+}
+
+#[test]
+fn every_open_file_gets_its_diff_and_a_failed_one_fails_alone() {
+    let (panel, mut client, mut session, record) = review();
+    let requests: Vec<_> = record
+        .files
+        .iter()
+        .map(|file| EditDiffRequest {
+            record: record.id,
+            path: file.changed.path.clone(),
+            page: 0,
+        })
+        .collect();
+    for request in &requests {
+        let row = session.screen.file_row(request);
+        session.act(&mut client, &panel, ReviewAction::Toggle(row));
+    }
+    let failed = &requests[3];
+    for read in 1..=requests.len() {
+        let Some(Message::Request { id, .. }) = client.agent_review().take_request() else {
+            panic!("only {read} of the open files are read");
+        };
+        let (edit, _) = session.in_flight.clone().unwrap();
+        let RowKey::Edit(_, path) = &edit else {
+            panic!("{edit:?} is no edit");
+        };
+        let fails = *path == failed.path;
+        let reply = if fails {
+            Reply::Error(RpcError {
+                code: RpcErrorCode::Internal,
+                message: "no diff".into(),
+            })
+        } else {
+            let mut files = record.files.iter();
+            let diff = EditDiff {
+                file: files
+                    .find(|file| file.changed.path == *path)
+                    .unwrap()
+                    .clone(),
+                page: 0,
+                pages: 1,
+                sections: Vec::new(),
+                fragment: None,
+            };
+            ReadEditDiff::reply(&diff).unwrap()
+        };
+        client.agent_review().receive(id, reply);
+        session.take_reply(&mut client, &panel);
+        let state = &session.screen.diffs[&edit].state;
+        assert_eq!(matches!(state, DiffState::Failed), fails);
+        assert_eq!(matches!(state, DiffState::Shown(_)), !fails);
+    }
+    assert!(session.screen.error.is_none());
+    assert_eq!(session.screen.open_edits().len(), 21);
+
+    let edit = RowKey::Edit(failed.record, failed.path.clone());
+    session.act(&mut client, &panel, ReviewAction::Reload(edit.clone()));
+    assert_eq!(session.screen.diffs[&edit].state, DiffState::Loading);
+    assert_eq!(
+        client.agent_review().take_request(),
+        Some(ReadEditDiff::request(22, failed).unwrap())
+    );
 }
 
 #[test]

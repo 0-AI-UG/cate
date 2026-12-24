@@ -290,6 +290,23 @@ impl WorkspaceCanvas {
         cx.notify();
     }
 
+    /// "Refresh Review" while a Review panel is the focused one.
+    pub(super) fn refresh_focused_review(
+        &mut self,
+        _: &review::RefreshReview,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let focused = self.focused_panel().filter(|panel| {
+            let record = self.document.panels.get(panel);
+            record.is_some_and(|record| record.kind == PanelKind::Review)
+        });
+        match focused {
+            Some(panel) => self.review_action(panel, ReviewAction::Refresh),
+            None => cx.propagate(),
+        }
+    }
+
     fn focus_review(&mut self, panel: &PanelId, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self.review_trees.get_mut().get(panel);
         if let Some(focus) = shown.and_then(|shown| shown.focus.clone()) {

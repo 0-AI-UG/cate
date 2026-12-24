@@ -22,9 +22,11 @@ use gpui_kit::{
         ActiveTheme, Sizable,
         button::{Button, ButtonVariants},
         input::{Input, InputState},
+        spinner::Spinner,
     },
     div, img, list,
     prelude::*,
+    px,
 };
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
@@ -59,7 +61,8 @@ actions!(
         LastRow,
         OpenRow,
         CloseRow,
-        PressRow
+        PressRow,
+        RefreshReview
     ]
 );
 
@@ -118,7 +121,7 @@ pub(super) fn render(
             None => listed().map_or("This terminal", |row| row.label.as_str()),
         }
     });
-    let summary = screen.loaded.then(|| {
+    let summary = (screen.loaded && !screen.loading).then(|| {
         let count = |count: usize, one: &str, many: &str| {
             format!("{count} {}", if count == 1 { one } else { many })
         };
@@ -199,6 +202,16 @@ pub(super) fn render(
                     .child(summary),
             )
         })
+        .when(screen.loading && view.search.is_none(), |bar| {
+            bar.child(
+                div()
+                    .id("review-loading")
+                    .role(Role::Status)
+                    .aria_label("Loading changes")
+                    .flex_none()
+                    .child(Spinner::new().with_size(px(14.0))),
+            )
+        })
         .when(view.search.is_none(), |bar| {
             let canvas = cx.entity().downgrade();
             let opening = panel.clone();
@@ -218,49 +231,51 @@ pub(super) fn render(
             screen.folds.any_file_open(),
             cx,
         ));
-    let empty = (screen.loaded && screen.error.is_none() && view.tree.rows.is_empty()).then(|| {
-        let (title, detail) = if view
-            .search
-            .is_some_and(|search| !search.read(cx).value().trim().is_empty())
-        {
-            (
-                "No matching changes",
-                "Try another file path or terminal name.",
-            )
-        } else if scope.is_some() {
-            (
-                "No matching changes",
-                "Clear the review scope to see all recorded edits.",
-            )
-        } else {
-            (
-                "No recorded changes yet",
-                "Recorded agent edits will appear here.",
-            )
-        };
-        div()
-            .id("review-empty")
-            .role(Role::Status)
-            .flex_1()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_2()
-            .px_6()
-            .py_8()
-            .child(design::icon(Glyph::GitCompare).text_color(muted))
-            .child(
+    let empty =
+        (screen.loaded && !screen.loading && screen.error.is_none() && view.tree.rows.is_empty())
+            .then(|| {
+                let (title, detail) = if view
+                    .search
+                    .is_some_and(|search| !search.read(cx).value().trim().is_empty())
+                {
+                    (
+                        "No matching changes",
+                        "Try another file path or terminal name.",
+                    )
+                } else if scope.is_some() {
+                    (
+                        "No matching changes",
+                        "Clear the review scope to see all recorded edits.",
+                    )
+                } else {
+                    (
+                        "No recorded changes yet",
+                        "Recorded agent edits will appear here.",
+                    )
+                };
                 div()
-                    .id("review-empty-title")
-                    .role(Role::Label)
-                    .aria_value(title)
-                    .text_sm()
-                    .font_medium()
-                    .child(title),
-            )
-            .child(div().text_xs().text_color(muted).child(detail))
-    });
+                    .id("review-empty")
+                    .role(Role::Status)
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .px_6()
+                    .py_8()
+                    .child(design::icon(Glyph::GitCompare).text_color(muted))
+                    .child(
+                        div()
+                            .id("review-empty-title")
+                            .role(Role::Label)
+                            .aria_value(title)
+                            .text_sm()
+                            .font_medium()
+                            .child(title),
+                    )
+                    .child(div().text_xs().text_color(muted).child(detail))
+            });
     let body = div()
         .id(format!("review-{}", panel.as_str()))
         .flex_1()
@@ -268,7 +283,7 @@ pub(super) fn render(
         .flex()
         .flex_col()
         .on_scroll(|_, _, cx| cx.stop_propagation())
-        .when(!screen.loaded && screen.error.is_none(), |pane| {
+        .when(screen.loading && view.tree.rows.is_empty(), |pane| {
             pane.child(
                 div()
                     .id("review-status")
@@ -280,6 +295,20 @@ pub(super) fn render(
             )
         })
         .when_some(empty, |pane, empty| pane.child(empty))
+        .when(!view.tree.rows.is_empty() && screen.loading, |pane| {
+            pane.child(
+                div()
+                    .id("review-status")
+                    .role(Role::Status)
+                    .aria_label("Loading agent changes")
+                    .flex_none()
+                    .px_2()
+                    .py_1()
+                    .text_xs()
+                    .text_color(muted)
+                    .child("Loading agent changes"),
+            )
+        })
         .when(!view.tree.rows.is_empty(), |pane| {
             let shown = panel.clone();
             pane.child(
@@ -320,6 +349,12 @@ pub(super) fn render(
         .flex_col()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(|_, _, cx| cx.stop_propagation())
+        .on_action({
+            let panel = panel.clone();
+            cx.listener(move |view, _: &RefreshReview, _, _| {
+                view.review_action(panel.clone(), ReviewAction::Refresh);
+            })
+        })
         .child(toolbar)
         .when_some(screen.error, |pane, error| {
             pane.child(

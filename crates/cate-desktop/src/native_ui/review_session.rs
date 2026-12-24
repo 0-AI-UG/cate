@@ -358,6 +358,30 @@ impl ReviewSession {
         let Some(client) = client else {
             return;
         };
+        self.take_reply(client, panel);
+        match client.agent_review().take_observation(panel) {
+            Some(Ok(changes)) => self.install(changes),
+            Some(Err(error)) if error.code == RpcErrorCode::Unauthorized => {
+                client.agent_review().cancel(panel);
+                self.known.clear();
+                self.cursor = None;
+                self.in_flight = None;
+                self.screen.records = Arc::default();
+                self.screen.loaded = false;
+                self.screen.sources = Arc::default();
+                self.screen.loading = false;
+                self.screen.error = Some("Workspace trust is required to review agent edits.");
+                self.recorded.clear();
+                return;
+            }
+            _ => {}
+        }
+        self.sources(client);
+    }
+
+    /// Takes the answer to the last read. A diff that cannot be read says so
+    /// at its own file only.
+    fn take_reply(&mut self, client: &mut LocalReconnectSession, panel: &PanelId) {
         if let Some(reply) = client.agent_review().take_reply(panel) {
             let loaded = self.in_flight.take();
             match reply {
@@ -395,24 +419,6 @@ impl ReviewSession {
             }
             self.load_next_diff(client, panel);
         }
-        match client.agent_review().take_observation(panel) {
-            Some(Ok(changes)) => self.install(changes),
-            Some(Err(error)) if error.code == RpcErrorCode::Unauthorized => {
-                client.agent_review().cancel(panel);
-                self.known.clear();
-                self.cursor = None;
-                self.in_flight = None;
-                self.screen.records = Arc::default();
-                self.screen.loaded = false;
-                self.screen.sources = Arc::default();
-                self.screen.loading = false;
-                self.screen.error = Some("Workspace trust is required to review agent edits.");
-                self.recorded.clear();
-                return;
-            }
-            _ => {}
-        }
-        self.sources(client);
     }
 
     fn observe(&self, client: &mut LocalReconnectSession, panel: &PanelId) {

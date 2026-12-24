@@ -326,3 +326,45 @@ fn the_keyboard_moves_through_review() {
     });
     app.wait_focused("AXButton Collapse Claude Code");
 }
+
+#[test]
+fn a_refresh_keeps_the_list_while_it_reads() {
+    let mut app = App::start_for_review("review-refresh", &[("a.txt", "one\n")]);
+    let mut agent = app.start_agent(1);
+    agent.edit(&mut app, "a.txt", "one\n", "1\n");
+    app.open_review();
+    let rows = [
+        ("Collapse Claude Code", ""),
+        ("Expand a.txt", "Uncommitted +1 −1"),
+    ];
+    app.wait_review_rows(&rows);
+    app.press_review_row(1);
+    app.wait_focused("AXButton Collapse a.txt");
+    app.press_review_row(1);
+    app.wait_focused("AXButton Expand a.txt");
+
+    // A runtime that does not answer yet leaves the rows and says so.
+    let runtime = app.engine.id().to_string();
+    let signal = |name: &str| {
+        let sent = std::process::Command::new("/bin/kill")
+            .args([name, &runtime])
+            .status();
+        assert!(sent.unwrap().success());
+    };
+    app.key("cmd-k");
+    app.wait_element("AXWindow", "Command palette");
+    app.text("Refresh Review");
+    app.wait_element("AXStaticText", "Review: Refresh Review");
+    signal("-STOP");
+    app.key("enter");
+    let loading = |app: &mut App| {
+        let mut elements = app.elements().into_iter();
+        elements.any(|element| element.label == "Loading agent changes")
+    };
+    app.wait_for("the loading line", |app| loading(app).then_some(()));
+    app.wait_review_rows(&rows);
+    signal("-CONT");
+    app.wait_text_shown("1 terminal · 1 file · 1 edit");
+    assert!(!loading(&mut app));
+    app.wait_review_rows(&rows);
+}

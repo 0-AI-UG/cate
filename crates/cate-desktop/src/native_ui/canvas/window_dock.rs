@@ -460,6 +460,7 @@ impl Render for WorkspaceCanvas {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
             .on_key_up(cx.listener(Self::key_up))
+            .on_action(cx.listener(Self::refresh_focused_review))
             .on_drop(Self::file_drop_listener(cx))
             .child(self.node_drag_capture(cx));
         let document = Arc::clone(&self.document);
