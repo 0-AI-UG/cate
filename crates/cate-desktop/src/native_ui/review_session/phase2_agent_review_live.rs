@@ -88,10 +88,7 @@ async fn select_live_review_source(
         .clone();
     review.act(client, panel, ReviewAction::Source(Some(source.clone())));
     settle_review(review, client, panel, |screen| {
-        screen
-            .page
-            .as_ref()
-            .is_some_and(|page| page.records.is_empty())
+        screen.source.as_ref() == Some(&source) && screen.shown().next().is_none()
     })
     .await;
     eprintln!("Review settled the empty source before the hook");
@@ -120,26 +117,13 @@ async fn desktop_review_updates_from_an_agent_hook_while_git_status_stays_identi
     let mut review = ReviewSessions::default();
     let source = select_live_review_source(&mut review, &mut client, &panel).await;
     let before = fixture_git(&paths, &["status", "--porcelain=v1", "-z"]);
-    let initial_revision = review
-        .screen()
-        .panel(&panel)
-        .unwrap()
-        .page
-        .as_ref()
-        .unwrap()
-        .cursor
-        .revision;
     fs::write(paths.workspace().join("request-live-review"), b"").unwrap();
     let observed = timeout(WAIT, async {
         loop {
             review.reconcile(Some(&mut client), std::slice::from_ref(&panel), true);
             let screen = review.screen().panel(&panel).unwrap();
             assert!(screen.error.is_none());
-            if screen
-                .page
-                .as_ref()
-                .is_some_and(|page| !page.records.is_empty())
-            {
+            if screen.shown().next().is_some() {
                 return;
             }
             review.observe(&mut client);
@@ -152,18 +136,12 @@ async fn desktop_review_updates_from_an_agent_hook_while_git_status_stays_identi
         "live Review did not receive the hook after the fixture write (file present: {})",
         paths.workspace().join("live-review.txt").is_file()
     );
-    let after = review
-        .screen()
-        .panel(&panel)
-        .unwrap()
-        .page
-        .as_ref()
-        .unwrap();
-    assert_eq!(after.cursor.revision, initial_revision + 1);
-    assert_eq!(after.records.len(), 1);
-    assert_eq!(after.records[0].source.panel, source);
+    let after = review.screen().panel(&panel).unwrap();
+    let shown: Vec<_> = after.shown().collect();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].source.panel, source);
     assert_eq!(
-        after.records[0].files[0].changed.path,
+        shown[0].files[0].changed.path,
         cate_protocol::file_rpc::FilePath::Utf8("live-review.txt".into())
     );
     assert_eq!(
@@ -297,11 +275,10 @@ async fn desktop_review_retains_and_groups_committed_edits_from_a_clean_checkout
     })
     .await
     .expect("both authenticated edits must reach Review before commit");
-    let records = review.screen().panel(&panel).unwrap().page.clone().unwrap();
+    let screen = review.screen().panel(&panel).unwrap();
     assert!(
-        records
-            .records
-            .iter()
+        screen
+            .shown()
             .all(|edit| edit.source.panel == source && edit.commit().is_none())
     );
 
@@ -333,13 +310,12 @@ async fn desktop_review_retains_and_groups_committed_edits_from_a_clean_checkout
             review.reconcile(Some(&mut client), std::slice::from_ref(&panel), true);
             let screen = review.screen().panel(&panel).unwrap();
             assert!(screen.error.is_none());
-            if screen.page.as_ref().is_some_and(|page| {
-                page.records.len() == 2
-                    && page.records.iter().all(|edit| {
-                        edit.source.panel == source
-                            && edit.commit().is_some_and(|commit| commit.id == hash)
-                    })
-            }) {
+            if screen.shown().count() == 2
+                && screen.shown().all(|edit| {
+                    edit.source.panel == source
+                        && edit.commit().is_some_and(|commit| commit.id == hash)
+                })
+            {
                 return;
             }
             review.observe(&mut client);
@@ -348,7 +324,8 @@ async fn desktop_review_retains_and_groups_committed_edits_from_a_clean_checkout
     })
     .await
     .expect("the clean checkout must still qualify both historical real edits");
-    let committed = review.screen().panel(&panel).unwrap().page.clone().unwrap();
+    let screen = review.screen().panel(&panel).unwrap();
+    let committed: Vec<_> = screen.shown().cloned().collect();
     client.stop();
     stop_engine(runtime).await;
 
@@ -356,12 +333,9 @@ async fn desktop_review_retains_and_groups_committed_edits_from_a_clean_checkout
     let mut client = open(&paths, "agent-clean-review-reopened", 104, false).await;
     let mut review = ReviewSessions::default();
     settle_review(&mut review, &mut client, &panel, |screen| {
-        screen.page.as_ref().is_some_and(|page| {
-            committed
-                .records
-                .iter()
-                .all(|record| page.records.contains(record))
-        })
+        committed
+            .iter()
+            .all(|record| screen.records.contains(record))
     })
     .await;
     assert!(fixture_git(&paths, &["status", "--porcelain=v1", "-z"]).is_empty());
@@ -383,7 +357,7 @@ async fn native_review_loads_an_authenticated_thousand_row_diff_in_bounded_displ
     let mut client = open(&paths, "agent-review-large-diff", 105, false).await;
     let mut review = ReviewSessions::default();
     let path = FilePath::Utf8("live-review.txt".into());
-    let record_matches = |record: &&cate_protocol::agent_rpc::RecordedEdit| {
+    let record_matches = |record: &cate_protocol::agent_rpc::RecordedEdit| {
         record.files.iter().any(|file| file.changed.path == path)
     };
     fs::write(paths.workspace().join("request-live-review"), b"").unwrap();
@@ -396,11 +370,7 @@ async fn native_review_loads_an_authenticated_thousand_row_diff_in_bounded_displ
                 screen.source.is_none(),
                 "new Review must show recorded edits by default"
             );
-            if let Some(record) = screen
-                .page
-                .as_ref()
-                .and_then(|page| page.records.iter().find(record_matches))
-            {
+            if let Some(record) = screen.records.iter().find(|record| record_matches(record)) {
                 return record.id;
             }
             review.observe(&mut client);
@@ -458,26 +428,11 @@ async fn native_review_loads_an_authenticated_thousand_row_diff_in_bounded_displ
         ReviewAction::Source(Some(other_source.clone())),
     );
     settle_review(&mut review, &mut client, &panel, |screen| {
-        screen.source.as_ref() == Some(&other_source)
-            && screen.page.as_ref().is_some_and(|page| {
-                !page.records.is_empty()
-                    && page
-                        .records
-                        .iter()
-                        .all(|record| record.source.panel == other_source)
-            })
+        screen.source.as_ref() == Some(&other_source) && screen.shown().next().is_some()
     })
     .await;
     let screen = review.screen().panel(&panel).unwrap();
-    assert!(
-        !screen
-            .page
-            .as_ref()
-            .unwrap()
-            .records
-            .iter()
-            .any(|record| record.id == id)
-    );
+    assert!(!screen.shown().any(|record| record.id == id));
     assert!(
         screen
             .sources

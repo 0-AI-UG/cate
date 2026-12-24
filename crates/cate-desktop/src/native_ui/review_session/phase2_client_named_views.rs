@@ -48,15 +48,14 @@ fn review_panels_keep_independent_diff_pages_and_collapse_state_without_republis
         path: file.changed.path.clone(),
         page: 0,
     };
-    let page = EditHistoryPage {
+    let history = EditChanges {
         cursor: EditHistoryCursor {
             epoch: epoch.clone(),
             revision: 1,
         },
         records: vec![record.clone()],
-        next: None,
-        incomplete: false,
-        lines: vec![],
+        removed: Vec::new(),
+        more: false,
     };
     let mut reviews = ReviewSessions::default();
     reviews.reconcile(None, &[first.clone(), second.clone()], true);
@@ -72,7 +71,7 @@ fn review_panels_keep_independent_diff_pages_and_collapse_state_without_republis
     for id in [&first, &second] {
         let session = reviews.sessions.get_mut(id).unwrap();
         session.epoch = Some(epoch.clone());
-        session.install_page(page.clone());
+        session.install(history.clone());
         Arc::make_mut(&mut session.screen.folds).toggle(row.clone());
         session.set_diff(edit.clone(), 0, DiffState::Shown(diff.clone()));
     }
@@ -89,9 +88,9 @@ fn review_panels_keep_independent_diff_pages_and_collapse_state_without_republis
     assert!(!Arc::ptr_eq(&paged, &original_first));
     assert!(Arc::ptr_eq(&shown(&reviews, &second), &original_second));
 
-    // The same page read again changes nothing.
+    // The same records read again changes nothing.
     let session = reviews.sessions.get_mut(&first).unwrap();
-    session.install_page(page.clone());
+    session.install(history.clone());
     reviews.sync();
     assert!(Arc::ptr_eq(&shown(&reviews, &first), &paged));
     assert!(Arc::ptr_eq(&shown(&reviews, &second), &original_second));

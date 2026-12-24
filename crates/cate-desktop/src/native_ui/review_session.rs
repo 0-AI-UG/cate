@@ -7,8 +7,8 @@ use cate_model::{Batch, EpochId, Operation, PanelId, PanelKind, WorktreeId};
 use cate_protocol::{
     RpcErrorCode,
     agent_rpc::{
-        EditCheckout, EditDiff, EditDiffRequest, EditHistoryPage, EditHistoryPoll,
-        EditHistoryRequest, MAX_EDIT_HISTORY_PAGE, RecordedEdit,
+        EditChanges, EditChangesRequest, EditCheckout, EditDiff, EditDiffRequest,
+        EditHistoryCursor, RecordedEdit,
     },
 };
 use std::{
@@ -21,8 +21,6 @@ mod phase2_desktop_panels_review;
 #[cfg(test)]
 mod phase2_shared_review;
 
-const MAX_HISTORY_PAGES: usize = 128;
-
 pub(super) enum ReviewAction {
     /// Shows the edits of one terminal, or of all.
     Source(Option<PanelId>),
@@ -31,8 +29,6 @@ pub(super) enum ReviewAction {
     Refresh,
     /// Legacy "Collapse all files": closes every file and edit.
     CollapseAll,
-    Older(Arc<EditHistoryPage>),
-    Newer(Arc<EditHistoryPage>),
     /// Turns to another page of an open edit's diff.
     DiffPage {
         edit: RowKey,
@@ -110,14 +106,12 @@ pub(super) struct ReviewScreen {
     pub panel: Option<PanelId>,
     pub source: Option<PanelId>,
     pub sources: Arc<Vec<ReviewSource>>,
-    pub page: Option<Arc<EditHistoryPage>>,
-    /// The records of `page`.
+    /// Every edit recorded in the checkout, newest first, once `loaded`.
     pub records: Arc<Vec<Arc<RecordedEdit>>>,
+    pub loaded: bool,
     pub folds: Arc<Folds>,
     /// The diff of every edit that was opened, by [`RowKey::Edit`].
     pub diffs: Arc<BTreeMap<RowKey, OpenDiff>>,
-    /// The shown history page, counted from the newest.
-    pub history_page: usize,
     pub loading: bool,
     pub error: Option<&'static str>,
 }
@@ -146,6 +140,15 @@ impl ReviewScreen {
         }
     }
 
+    /// The edits of the picked terminal, or of all.
+    pub(super) fn shown(&self) -> impl Iterator<Item = &Arc<RecordedEdit>> {
+        let source = self.source.as_ref();
+        let within = move |record: &&Arc<RecordedEdit>| {
+            source.is_none_or(|source| record.source.panel == *source)
+        };
+        self.records.iter().filter(within)
+    }
+
     /// The name a record's terminal goes by.
     pub(super) fn title<'a>(&'a self, record: &'a RecordedEdit) -> &'a str {
         self.sources
@@ -159,7 +162,7 @@ impl ReviewScreen {
     /// The edits whose diff is open, top to bottom.
     fn open_edits(&self) -> Vec<(RowKey, EditDiffRequest)> {
         Tree::new(
-            self.records.iter(),
+            self.shown(),
             |_, _| true,
             self.source.is_some(),
             &self.folds,
@@ -283,7 +286,10 @@ struct ReviewSession {
     checkout: Option<WorktreeId>,
     /// The source picked in each checkout (Electron's `worktreeStates`).
     picked: BTreeMap<Option<WorktreeId>, PanelId>,
-    cursors: Vec<u64>,
+    /// Every record of the checkout, as far as it was read.
+    known: BTreeMap<u64, Arc<RecordedEdit>>,
+    /// Where reading goes on.
+    cursor: Option<EditHistoryCursor>,
     /// The terminals whose edits were read, each with its last recorded title.
     recorded: Vec<(PanelId, Option<String>)>,
     /// The edit and page whose diff the one reply slot is loading.
@@ -332,14 +338,15 @@ impl ReviewSession {
                 ..Default::default()
             };
             self.checkout = checkout;
-            self.cursors.clear();
+            self.known.clear();
+            self.cursor = None;
             self.recorded.clear();
             self.in_flight = None;
             if let Some(client) = client.as_deref_mut() {
                 client.agent_review().cancel(panel);
                 client.agent_review().cancel_observation(panel);
                 if self.screen.panel.is_some() {
-                    self.history(client, panel);
+                    self.read(client, panel, false);
                     let _ = client.refresh_terminal_sessions();
                 }
             }
@@ -354,9 +361,12 @@ impl ReviewSession {
         if let Some(reply) = client.agent_review().take_reply(panel) {
             let loaded = self.in_flight.take();
             match reply {
-                Ok(AgentReviewReply::History(page)) => {
-                    self.screen.loading = false;
-                    self.install_page(page);
+                Ok(AgentReviewReply::Changes(changes)) => {
+                    let more = changes.more;
+                    self.install(changes);
+                    if more {
+                        self.read(client, panel, false);
+                    }
                 }
                 Ok(AgentReviewReply::Diff(diff)) => {
                     if let Some((edit, page)) = loaded
@@ -370,6 +380,9 @@ impl ReviewSession {
                         self.set_diff(edit, page, DiffState::Failed);
                     }
                     _ => {
+                        // Read from the beginning the next time.
+                        self.known.clear();
+                        self.cursor = None;
                         self.screen.loading = false;
                         self.screen.error = Some(match error.code {
                             RpcErrorCode::Unauthorized => {
@@ -383,10 +396,14 @@ impl ReviewSession {
             self.load_next_diff(client, panel);
         }
         match client.agent_review().take_observation(panel) {
-            Some(Ok(page)) => self.install_page(page),
+            Some(Ok(changes)) => self.install(changes),
             Some(Err(error)) if error.code == RpcErrorCode::Unauthorized => {
                 client.agent_review().cancel(panel);
-                self.clear_history();
+                self.known.clear();
+                self.cursor = None;
+                self.in_flight = None;
+                self.screen.records = Arc::default();
+                self.screen.loaded = false;
                 self.screen.sources = Arc::default();
                 self.screen.loading = false;
                 self.screen.error = Some("Workspace trust is required to review agent edits.");
@@ -399,17 +416,12 @@ impl ReviewSession {
     }
 
     fn observe(&self, client: &mut LocalReconnectSession, panel: &PanelId) {
-        let Some(page) = &self.screen.page else {
-            return;
-        };
-        if self.screen.panel.is_some() && review_epoch(client) == self.epoch.as_ref() {
-            client.agent_review().observe(
-                panel,
-                EditHistoryPoll {
-                    page: self.history_request(),
-                    after: page.cursor.clone(),
-                },
-            );
+        if self.screen.loaded
+            && !self.screen.loading
+            && self.screen.panel.is_some()
+            && review_epoch(client) == self.epoch.as_ref()
+        {
+            client.agent_review().observe(panel, self.request(false));
         }
     }
 
@@ -441,8 +453,8 @@ impl ReviewSession {
                     None => self.picked.remove(&self.checkout),
                 };
                 self.screen.source = source;
-                self.cursors.clear();
-                self.history(client, panel);
+                self.release_diffs(client, panel);
+                self.load_next_diff(client, panel);
             }
             ReviewAction::Toggle(row) => {
                 Arc::make_mut(&mut self.screen.folds).toggle(row);
@@ -450,22 +462,8 @@ impl ReviewSession {
                 self.load_next_diff(client, panel);
             }
             ReviewAction::Refresh => {
-                self.cursors.clear();
-                self.history(client, panel);
+                self.read(client, panel, true);
                 let _ = client.refresh_terminal_sessions();
-            }
-            ReviewAction::Older(page)
-                if self.observes_page(&page) && self.cursors.len() < MAX_HISTORY_PAGES =>
-            {
-                if let Some(next) = page.next {
-                    self.cursors.push(next);
-                    self.history(client, panel);
-                }
-            }
-            ReviewAction::Newer(page)
-                if self.observes_page(&page) && self.cursors.pop().is_some() =>
-            {
-                self.history(client, panel);
             }
             ReviewAction::CollapseAll => {
                 Arc::make_mut(&mut self.screen.folds).collapse_files();
@@ -482,7 +480,6 @@ impl ReviewSession {
                     self.load_next_diff(client, panel);
                 }
             }
-            _ => {}
         }
     }
 
@@ -508,13 +505,6 @@ impl ReviewSession {
         } else {
             self.screen.error = Some("Review could not move to the agent's worktree.");
         }
-    }
-
-    fn observes_page(&self, page: &Arc<EditHistoryPage>) -> bool {
-        self.screen
-            .page
-            .as_ref()
-            .is_some_and(|current| Arc::ptr_eq(current, page))
     }
 
     /// Requests the diff of the first open edit that has none yet.
@@ -566,59 +556,63 @@ impl ReviewSession {
         }
     }
 
-    fn history(&mut self, client: &mut LocalReconnectSession, panel: &PanelId) {
-        self.clear_history();
+    /// Reads what the history holds after the cursor. With `refresh`, Git is
+    /// looked at first.
+    fn read(&mut self, client: &mut LocalReconnectSession, panel: &PanelId, refresh: bool) {
         self.screen.error = None;
-        self.screen.history_page = self.cursors.len();
         self.screen.loading = true;
+        self.in_flight = None;
         client.agent_review().cancel_observation(panel);
         client
             .agent_review()
-            .submit(panel, AgentReviewQuery::History(self.history_request()));
+            .submit(panel, AgentReviewQuery::Changes(self.request(refresh)));
     }
 
-    fn history_request(&self) -> EditHistoryRequest {
-        EditHistoryRequest {
+    fn request(&self, refresh: bool) -> EditChangesRequest {
+        EditChangesRequest {
             checkout: Some(EditCheckout::of(self.checkout.as_ref())),
-            source: self.screen.source.clone(),
-            before: self.cursors.last().copied(),
-            limit: MAX_EDIT_HISTORY_PAGE,
+            after: self.cursor.clone(),
+            refresh,
         }
     }
 
-    fn clear_history(&mut self) {
-        self.screen.page = None;
-        self.screen.records = Arc::default();
-        self.in_flight = None;
-    }
-
-    fn install_page(&mut self, page: EditHistoryPage) {
-        if self.epoch.as_ref() != Some(&page.cursor.epoch)
-            || self
-                .screen
-                .page
-                .as_ref()
-                .is_some_and(|current| current.cursor.revision >= page.cursor.revision)
-        {
+    /// Shows the history as soon as all of it was read.
+    fn install(&mut self, changes: EditChanges) {
+        if self.epoch.as_ref() != Some(&changes.cursor.epoch) {
             return;
         }
+        let changed = !changes.records.is_empty() || !changes.removed.is_empty();
+        for id in &changes.removed {
+            self.known.remove(id);
+        }
+        for record in changes.records {
+            self.known.insert(record.id, Arc::new(record));
+        }
+        self.cursor = Some(changes.cursor);
+        if changes.more {
+            return;
+        }
+        self.screen.loading = false;
+        let complete = self.known.len() == self.screen.records.len();
+        if self.screen.loaded && !changed && complete {
+            return;
+        }
+        self.screen.loaded = true;
         // Newest first: the first title of a terminal is its last one.
-        let mut recorded: Vec<(PanelId, Option<String>)> = Vec::new();
-        let read = page
-            .records
-            .iter()
-            .map(|record| (&record.source.panel, &record.source_title));
-        let known = self.recorded.iter().map(|(panel, title)| (panel, title));
-        for (panel, title) in read.chain(known) {
-            match recorded.iter_mut().find(|(known, _)| known == panel) {
-                Some((_, known)) if known.is_none() => known.clone_from(title),
-                Some(_) => {}
-                None => recorded.push((panel.clone(), title.clone())),
+        let mut titles: BTreeMap<&PanelId, usize> = BTreeMap::new();
+        self.recorded.clear();
+        for record in self.known.values().rev() {
+            let place = *titles.entry(&record.source.panel).or_insert_with(|| {
+                let panel = record.source.panel.clone();
+                self.recorded.push((panel, None));
+                self.recorded.len() - 1
+            });
+            let title = &mut self.recorded[place].1;
+            if title.is_none() {
+                title.clone_from(&record.source_title);
             }
         }
-        self.recorded = recorded;
-        self.screen.records = Arc::new(page.records.iter().cloned().map(Arc::new).collect());
-        self.screen.page = Some(Arc::new(page));
+        self.screen.records = Arc::new(self.known.values().rev().cloned().collect());
     }
 
     fn sources(&mut self, client: &LocalReconnectSession) {
@@ -783,16 +777,15 @@ mod tests {
         }
     }
 
-    fn page(revision: u64, records: Vec<RecordedEdit>) -> EditHistoryPage {
-        EditHistoryPage {
+    fn changes(revision: u64, records: Vec<RecordedEdit>) -> EditChanges {
+        EditChanges {
             cursor: EditHistoryCursor {
                 epoch: EpochId::new("review-session").unwrap(),
                 revision,
             },
             records,
-            next: None,
-            incomplete: false,
-            lines: Vec::new(),
+            removed: Vec::new(),
+            more: false,
         }
     }
 
@@ -804,24 +797,34 @@ mod tests {
     }
 
     #[test]
-    fn pagination_requires_the_exact_displayed_history_page() {
-        let history = page(1, vec![record(1, "source", None)]);
+    fn the_history_shows_once_all_of_it_was_read_and_then_follows_each_change() {
         let mut session = session();
-        session.install_page(history.clone());
-        let observed = session.screen.page.clone().unwrap();
-        assert!(session.observes_page(&observed));
-        assert!(!session.observes_page(&Arc::new(history.clone())));
-        let mut refreshed = history;
-        refreshed.cursor.revision += 1;
-        session.install_page(refreshed);
-        assert!(!session.observes_page(&observed));
-        assert!(session.observes_page(session.screen.page.as_ref().unwrap()));
+        let mut part = changes(1, vec![record(1, "one", None)]);
+        part.more = true;
+        session.install(part);
+        assert!(!session.screen.loaded && session.screen.records.is_empty());
+        session.install(changes(2, vec![record(2, "two", None)]));
+        let ids = |session: &ReviewSession| -> Vec<u64> {
+            session.screen.shown().map(|record| record.id).collect()
+        };
+        assert!(session.screen.loaded);
+        assert_eq!(ids(&session), [2, 1]);
+        session.screen.source = Some(PanelId::new("one").unwrap());
+        assert_eq!(ids(&session), [1]);
+        session.screen.source = None;
+        let before = session.screen.records.clone();
+        session.install(changes(2, vec![]));
+        assert!(Arc::ptr_eq(&session.screen.records, &before));
+        let mut change = changes(4, vec![record(3, "one", None)]);
+        change.removed = vec![2];
+        session.install(change);
+        assert_eq!(ids(&session), [3, 1]);
     }
 
     #[test]
     fn a_closed_terminal_keeps_the_title_recorded_with_its_edits() {
         let mut session = session();
-        session.install_page(page(
+        session.install(changes(
             2,
             vec![
                 record(2, "named", Some("Fix checkout races")),
@@ -829,7 +832,7 @@ mod tests {
             ],
         ));
         // A later page without that terminal still remembers its title.
-        session.install_page(page(3, vec![record(3, "untitled", None)]));
+        session.install(changes(3, vec![record(3, "untitled", None)]));
         let known = |panel: &str, title: Option<&str>| {
             (PanelId::new(panel).unwrap(), title.map(str::to_owned))
         };
@@ -848,7 +851,7 @@ mod tests {
     fn a_new_commit_keeps_the_open_diff_and_its_page() {
         let mut session = session();
         let mut edit = record(1, "source", None);
-        session.install_page(page(1, vec![edit.clone()]));
+        session.install(changes(1, vec![edit.clone()]));
         let request = EditDiffRequest {
             record: 1,
             path: edit.files[0].changed.path.clone(),
@@ -866,7 +869,7 @@ mod tests {
         let key = RowKey::Edit(1, request.path.clone());
         session.set_diff(key, 2, DiffState::Shown(diff.clone()));
         edit.files[0].commit = Some(commit("0123456789abcdef0123456789abcdef01234567"));
-        session.install_page(page(2, vec![edit.clone()]));
+        session.install(changes(2, vec![edit.clone()]));
         assert_eq!(session.screen.records[0].as_ref(), &edit);
         assert!(Arc::ptr_eq(
             session.screen.shown_diff(&request).unwrap(),

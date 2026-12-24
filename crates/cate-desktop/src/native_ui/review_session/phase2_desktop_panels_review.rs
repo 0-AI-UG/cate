@@ -10,9 +10,8 @@ use cate_model::{
 use cate_protocol::{
     ClientDeclaration, Message, RpcMethod,
     agent_rpc::{
-        EditCheckout, EditCoverage, EditDiff, EditDiffRequest, EditFile, EditHistory,
-        EditHistoryCursor, EditHistoryPage, EditHistoryRequest, MAX_EDIT_HISTORY_PAGE,
-        ReadEditDiff, RecordedEdit,
+        EditChanges, EditChangesRequest, EditCheckout, EditCoverage, EditDiff, EditDiffRequest,
+        EditFile, EditHistoryCursor, ReadEditChanges, ReadEditDiff, RecordedEdit,
     },
     file_rpc::FilePath,
     repository_rpc::{ChangeKind, ChangedFile, DiffSide, FileDiff},
@@ -66,13 +65,7 @@ fn review() -> (PanelId, LocalReconnectSession, ReviewSession, RecordedEdit) {
         screen: ReviewScreen {
             panel: Some(panel.clone()),
             records: Arc::new(vec![Arc::new(record.clone())]),
-            page: Some(Arc::new(EditHistoryPage {
-                cursor: EditHistoryCursor { epoch, revision: 1 },
-                records: vec![record.clone()],
-                next: None,
-                incomplete: false,
-                lines: Vec::new(),
-            })),
+            loaded: true,
             ..Default::default()
         },
         ..Default::default()
@@ -81,26 +74,26 @@ fn review() -> (PanelId, LocalReconnectSession, ReviewSession, RecordedEdit) {
 }
 
 #[test]
-fn review_history_waits_for_a_reply_without_publishing_an_empty_page() {
+fn a_refresh_keeps_the_list_until_its_reply() {
     let (panel, mut client, mut session, record) = review();
-    let original = session.screen.page.as_ref().unwrap();
-    assert_eq!(original.records, [record]);
+    let shown = [Arc::new(record)];
+    assert_eq!(*session.screen.records, shown);
     assert!(!session.screen.loading);
 
     session.act(&mut client, &panel, ReviewAction::Refresh);
     assert!(session.screen.loading);
-    assert!(session.screen.page.is_none());
+    assert!(session.screen.loaded);
+    assert_eq!(*session.screen.records, shown);
     assert!(session.screen.error.is_none());
     assert_eq!(
         client.agent_review().take_request(),
         Some(
-            EditHistory::request(
+            ReadEditChanges::request(
                 1,
-                &EditHistoryRequest {
+                &EditChangesRequest {
                     checkout: Some(EditCheckout::Primary),
-                    source: None,
-                    before: None,
-                    limit: MAX_EDIT_HISTORY_PAGE,
+                    after: None,
+                    refresh: true,
                 },
             )
             .unwrap()
@@ -117,10 +110,7 @@ fn review_lists_all_files_without_loading_diffs_before_expansion() {
         path: FilePath::Utf8("file20.ts".into()),
         page: 0,
     };
-    assert_eq!(
-        session.screen.page.as_ref().unwrap().records[0].files.len(),
-        21
-    );
+    assert_eq!(session.screen.records[0].files.len(), 21);
     assert!(client.agent_review().take_request().is_none());
 
     let row = session.screen.file_row(&request);
@@ -136,10 +126,7 @@ fn review_lists_all_files_without_loading_diffs_before_expansion() {
 
     session.act(&mut client, &panel, ReviewAction::Toggle(row.clone()));
     assert!(!session.screen.folds.is_open(&row));
-    assert_eq!(
-        session.screen.page.as_ref().unwrap().records[0].files.len(),
-        21
-    );
+    assert_eq!(session.screen.records[0].files.len(), 21);
     assert_eq!(
         client.agent_review().take_request(),
         Some(Message::Cancel { id: 1 })
@@ -202,9 +189,6 @@ fn review_can_request_a_terminal_source_without_recorded_edits() {
     assert!(
         session
             .screen
-            .page
-            .as_ref()
-            .unwrap()
             .records
             .iter()
             .all(|edit| edit.source != source)
@@ -220,22 +204,10 @@ fn review_can_request_a_terminal_source_without_recorded_edits() {
         ReviewAction::Source(Some(source.panel.clone())),
     );
     assert_eq!(session.screen.source, Some(source.panel.clone()));
-    assert!(session.screen.loading);
-    assert_eq!(
-        client.agent_review().take_request(),
-        Some(
-            EditHistory::request(
-                1,
-                &EditHistoryRequest {
-                    checkout: Some(EditCheckout::Primary),
-                    source: Some(source.panel),
-                    before: None,
-                    limit: MAX_EDIT_HISTORY_PAGE,
-                },
-            )
-            .unwrap()
-        )
-    );
+    // The whole history is here: picking a terminal reads nothing.
+    assert!(!session.screen.loading);
+    assert_eq!(session.screen.shown().count(), 0);
+    assert!(client.agent_review().take_request().is_none());
 }
 
 #[tokio::test]
@@ -304,31 +276,30 @@ async fn review_closed_source_uses_the_terminal_title_after_panel_removal() {
         ..closed.clone()
     };
     let history = |revision, records| {
-        EditHistory::reply(&EditHistoryPage {
+        ReadEditChanges::reply(&EditChanges {
             cursor: EditHistoryCursor {
                 epoch: epoch.clone(),
                 revision,
             },
             records,
-            next: None,
-            incomplete: false,
-            lines: Vec::new(),
+            removed: Vec::new(),
+            more: false,
         })
         .unwrap()
     };
-    let take_history = |client: &mut LocalReconnectSession, source| {
+    let take_history = |client: &mut LocalReconnectSession| {
         let Some(Message::Request { id, method, params }) = client.agent_review().take_request()
         else {
             panic!("expected Review history request");
         };
-        assert_eq!(method, EditHistory::SPEC.name);
-        assert_eq!(EditHistory::decode_params(params).unwrap().source, source);
+        assert_eq!(method, ReadEditChanges::SPEC.name);
+        assert_eq!(ReadEditChanges::decode_params(params).unwrap().after, None);
         id
     };
 
     let mut review = ReviewSession::default();
     review.reconcile(Some(&mut client), &review_panel, true);
-    let initial = take_history(&mut client, None);
+    let initial = take_history(&mut client);
     let other_record = RecordedEdit {
         id: 2,
         source: other.clone(),
@@ -345,14 +316,10 @@ async fn review_closed_source_uses_the_terminal_title_after_panel_removal() {
         &review_panel,
         ReviewAction::Source(Some(other.panel.clone())),
     );
-    let filtered = take_history(&mut client, Some(other.panel.clone()));
-    client
-        .agent_review()
-        .receive(filtered, history(2, Vec::new()));
-    review.reconcile(Some(&mut client), &review_panel, true);
     let screen = review.screen();
     assert_eq!(screen.source.as_ref(), Some(&other.panel));
-    assert!(screen.page.as_ref().unwrap().records.is_empty());
+    assert!(screen.shown().all(|edit| edit.source == other));
+    assert_eq!(screen.shown().count(), 1);
     let row = screen
         .sources
         .iter()
@@ -365,7 +332,9 @@ async fn review_closed_source_uses_the_terminal_title_after_panel_removal() {
         &review_panel,
         ReviewAction::Source(Some(selected)),
     );
-    take_history(&mut client, Some(closed.panel));
+    let screen = review.screen();
+    assert!(screen.shown().all(|edit| edit.source == closed));
+    assert_eq!(screen.shown().count(), 1);
 
     client.stop();
     stop_engine(runtime).await;

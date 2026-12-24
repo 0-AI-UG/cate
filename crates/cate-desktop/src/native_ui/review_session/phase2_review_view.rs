@@ -14,7 +14,7 @@ async fn recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_l
     review.reconcile(Some(&mut client), mounted, true);
     let opening = review.screen().panel(&panel).unwrap();
     assert!(opening.loading);
-    assert!(opening.page.is_none());
+    assert!(!opening.loaded);
     assert!(!opening.folds.any_file_open());
     assert!(opening.source.is_none());
     settle_review(&mut review, &mut client, &panel, |screen| {
@@ -36,16 +36,13 @@ async fn recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_l
         .panel
         .clone();
     let record = initial
-        .page
-        .as_ref()
-        .unwrap()
         .records
         .iter()
         .find(|record| !record.files.is_empty())
         .unwrap();
     // A provider label can only come from a recorded contribution. The live
     // shell is still selectable as a terminal source, even with no edits.
-    let records = &initial.page.as_ref().unwrap().records;
+    let records = &initial.records;
     let contributors = records
         .iter()
         .map(|record| (record.source.panel.as_str(), record.provider.clone()))
@@ -106,15 +103,8 @@ async fn recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_l
     );
     let filtering = review.screen().panel(&panel).unwrap();
     assert_eq!(filtering.source.as_ref(), Some(&empty_source));
-    assert!(filtering.loading);
-    assert!(filtering.page.is_none());
-    settle_review(&mut review, &mut client, &panel, |screen| {
-        screen
-            .page
-            .as_ref()
-            .is_some_and(|page| page.records.is_empty())
-    })
-    .await;
+    // The whole history is here already.
+    assert!(filtering.loaded && filtering.shown().next().is_none());
     let empty = review.screen().panel(&panel).unwrap();
     assert_eq!(empty.source.as_ref(), Some(&empty_source));
     assert!(!empty.loading);
@@ -138,14 +128,17 @@ async fn recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_l
         ReviewAction::Source(Some(captured_source.clone())),
     );
     use cate_protocol::{
-        Message, Reply, RpcError, RpcErrorCode, RpcMethod, agent_rpc::EditHistory,
+        Message, Reply, RpcError, RpcErrorCode, RpcMethod, agent_rpc::ReadEditChanges,
     };
+    assert!(client.agent_review().take_request().is_none());
+    let before = review.screen().panel(&panel).unwrap().records.clone();
+    assert!(!before.is_empty());
+    review.act(&mut client, &panel, ReviewAction::Refresh);
     let Some(Message::Request { id, method, params }) = client.agent_review().take_request() else {
-        panic!("the selected source must start an exact history read");
+        panic!("Refresh must read the history again");
     };
-    assert_eq!(method, EditHistory::SPEC.name);
-    let history = EditHistory::decode_params(params).unwrap();
-    assert_eq!(history.source.as_ref(), Some(&captured_source));
+    assert_eq!(method, ReadEditChanges::SPEC.name);
+    assert!(ReadEditChanges::decode_params(params).unwrap().refresh);
     assert!(review.screen().panel(&panel).unwrap().loading);
     // Deliver a rejected history request at the production client receipt
     // boundary, then let an explicit retry reach the real fixture runtime.
@@ -160,7 +153,7 @@ async fn recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_l
     let failed = review.screen().panel(&panel).unwrap();
     assert_eq!(failed.source.as_ref(), Some(&captured_source));
     assert!(!failed.loading);
-    assert!(failed.page.is_none());
+    assert_eq!(failed.records, before, "the list stays while reading fails");
     assert_eq!(
         failed.error,
         Some("Could not load the recorded agent edits.")
@@ -171,13 +164,7 @@ async fn recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_l
     assert!(retrying.loading);
     assert!(retrying.error.is_none());
     settle_review(&mut review, &mut client, &panel, |screen| {
-        screen.page.as_ref().is_some_and(|page| {
-            !page.records.is_empty()
-                && page
-                    .records
-                    .iter()
-                    .all(|record| record.source.panel == captured_source)
-        })
+        screen.records == before && screen.shown().next().is_some()
     })
     .await;
     let filtered = review.screen().panel(&panel).unwrap();
@@ -242,7 +229,7 @@ async fn empty_recorded_history_does_not_offer_an_unrecorded_terminal_as_a_histo
                     });
             let screen = review.screen().panel(&review_panel).unwrap();
             assert!(screen.error.is_none());
-            if known_terminal && !screen.loading && screen.page.is_some() {
+            if known_terminal && !screen.loading && screen.loaded {
                 break;
             }
             client.step().await.unwrap();
@@ -252,7 +239,7 @@ async fn empty_recorded_history_does_not_offer_an_unrecorded_terminal_as_a_histo
     .expect("both terminal catalog and empty edit history must be confirmed");
     let screen = review.screen().panel(&review_panel).unwrap();
     assert!(screen.source.is_none());
-    assert!(screen.page.as_ref().unwrap().records.is_empty());
+    assert!(screen.records.is_empty());
     let offered = screen.sources.iter().any(|source| source.panel == terminal);
     client.stop();
     stop_engine(runtime).await;

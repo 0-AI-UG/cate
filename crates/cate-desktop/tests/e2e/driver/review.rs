@@ -120,7 +120,16 @@ impl App {
         self.click("AXButton", "Add Review Panel");
         self.wait_element("AXButton", "Create new review at position 1");
         self.key("enter");
-        self.wait_element("AXToolbar", "Review actions");
+        self.resting_place(|app| app.find("AXToolbar", "Review actions"));
+    }
+
+    /// Where this element rests: the camera may still be on its way to it.
+    fn resting_place(&mut self, find: impl Fn(&mut Self) -> Option<Element>) -> (f64, f64) {
+        self.wait_for("the element to stay where it is", |app| {
+            let before = find(app)?.center();
+            std::thread::sleep(Duration::from_millis(200));
+            (find(app)?.center() == before).then_some(before)
+        })
     }
 
     /// The rows that open and close, top to bottom.
@@ -150,13 +159,7 @@ impl App {
     }
 
     fn press_review_row(&mut self, index: usize) {
-        let place = |app: &mut Self| app.review_rows().get(index).map(Element::center);
-        // The camera may still be on its way to the panel.
-        let row = self.wait_for("the row to stay where it is", |app| {
-            let before = place(app)?;
-            std::thread::sleep(Duration::from_millis(100));
-            (place(app)? == before).then_some(before)
-        });
+        let row = self.resting_place(|app| app.review_rows().into_iter().nth(index));
         self.press_at(MouseButton::Left, row);
     }
 }
@@ -234,4 +237,40 @@ fn review_shows_edits_by_terminal_file_and_edit() {
     app.wait_for("the diff of the edit", |app| {
         (below(app) > 2.0 * closed).then_some(())
     });
+}
+
+#[test]
+fn review_lists_its_whole_history() {
+    let files = [("a.txt", "0\n"), ("b.txt", "first\n")];
+    let mut app = App::start_for_review("review-history", &files);
+    let mut agent = app.start_agent(1);
+    agent.edit(&mut app, "b.txt", "first\n", "1st\n");
+    for edit in 0..70 {
+        let (old, new) = (format!("{edit}\n"), format!("{}\n", edit + 1));
+        agent.edit(&mut app, "a.txt", &old, &new);
+    }
+    app.open_review();
+    app.wait_text_shown("1 terminal · 2 files · 71 edits");
+    let terminal = ("Collapse Claude Code", "");
+    let many = ("Expand a.txt", "70 edits +70 −70");
+    let oldest = ("Expand b.txt", "Uncommitted +1 −1");
+    app.wait_review_rows(&[terminal, many, oldest]);
+
+    // The search looks at all of it, and closing it brings everything back.
+    app.click("AXButton", "Search files and terminals");
+    app.wait_focused("AXTextField Search files and terminals");
+    app.text("B.T");
+    app.wait_review_rows(&[terminal, oldest]);
+    app.key("cmd-a");
+    app.text("claude");
+    app.wait_review_rows(&[terminal, many, oldest]);
+    app.key("cmd-a");
+    app.text("nowhere");
+    app.wait_text_shown("No matching changes");
+    app.click("AXButton", "Close review search");
+    app.wait_review_rows(&[terminal, many, oldest]);
+
+    // A later edit joins the ones already read.
+    agent.edit(&mut app, "b.txt", "1st\n", "one\n");
+    app.wait_text_shown("1 terminal · 2 files · 72 edits");
 }

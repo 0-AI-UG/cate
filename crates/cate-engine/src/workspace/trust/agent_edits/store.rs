@@ -4,7 +4,7 @@
 use super::{Edit, legacy};
 use cate_foundation::{JsonStore, StoreError, remove_stale_state_temporaries};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     fs, io,
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
@@ -22,6 +22,10 @@ pub(in crate::workspace::trust) struct EditStore {
     pub(super) last_id: u64,
     /// Grows with every visible change while this runtime lives.
     pub(super) revision: u64,
+    /// The record that each revision changed last. A record that is not in
+    /// `records` any more was taken back.
+    pub(super) changes: BTreeMap<u64, u64>,
+    changed: HashMap<u64, u64>,
     /// Some stored records could not be read. They stay on disk.
     pub(super) incomplete: bool,
 }
@@ -62,6 +66,10 @@ impl EditStore {
                 _ => read.incomplete = true,
             }
         }
+        for id in read.records.keys() {
+            read.changes.insert(*id, *id);
+            read.changed.insert(*id, *id);
+        }
         read.revision = read.last_id;
         read.loaded = true;
         *self = read;
@@ -94,8 +102,22 @@ impl EditStore {
         file.load_strict()?;
         file.save(&record)?;
         self.last_id = self.last_id.max(record.id);
-        self.records.insert(record.id, Arc::new(record));
+        self.show(record);
         Ok(())
+    }
+
+    /// Takes the record as it is now, without writing it.
+    pub(super) fn show(&mut self, record: Edit) {
+        self.touch(record.id);
+        self.records.insert(record.id, Arc::new(record));
+    }
+
+    fn touch(&mut self, id: u64) {
+        self.revision += 1;
+        if let Some(before) = self.changed.insert(id, self.revision) {
+            self.changes.remove(&before);
+        }
+        self.changes.insert(self.revision, id);
     }
 
     pub(super) fn remove(&mut self, directory: &Path, id: u64) -> Result<(), StoreError> {
@@ -104,6 +126,7 @@ impl EditStore {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
             _ => {}
         }
+        self.touch(id);
         self.records.remove(&id);
         Ok(())
     }

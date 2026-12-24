@@ -142,7 +142,7 @@ async fn settle_review(
                 "unexpected Review error {:?}",
                 screen.error
             );
-            if !screen.loading && screen.page.is_some() && ready(screen) {
+            if !screen.loading && screen.loaded && ready(screen) {
                 return;
             }
             client.step().await.unwrap();
@@ -349,26 +349,12 @@ async fn opening_a_real_recorded_edit_reveals_its_path_to_the_other_review_clien
     let mut b = open(&paths, "review-file-b", 97, false).await;
     let mut review_a = ReviewSessions::default();
     let mut review_b = ReviewSessions::default();
-    let has_history = |screen: &ReviewScreen| {
-        screen
-            .page
-            .as_ref()
-            .is_some_and(|page| !page.records.is_empty())
-    };
+    let has_history = |screen: &ReviewScreen| !screen.records.is_empty();
     settle_review(&mut review_a, &mut a, &panel, has_history).await;
     settle_review(&mut review_b, &mut b, &panel, has_history).await;
-    let original = review_a
-        .screen()
-        .panel(&panel)
-        .unwrap()
-        .page
-        .clone()
-        .unwrap();
-    assert_eq!(
-        review_b.screen().panel(&panel).unwrap().page.as_ref(),
-        Some(&original)
-    );
-    let record = &original.records[0];
+    let original = review_a.screen().panel(&panel).unwrap().records.clone();
+    assert_eq!(review_b.screen().panel(&panel).unwrap().records, original);
+    let record = &original[0];
     let file = &record.files[0];
     let request = EditDiffRequest {
         record: record.id,

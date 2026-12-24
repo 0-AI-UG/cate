@@ -96,6 +96,35 @@ pub struct EditHistoryPoll {
     pub after: EditHistoryCursor,
 }
 
+/// Asks for the recorded edits that came or changed after a cursor. A reader
+/// that keeps every record follows the whole history this way.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EditChangesRequest {
+    /// Restrict the records to one checkout; absent for the whole workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<EditCheckout>,
+    /// Absent for the history from its beginning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<EditHistoryCursor>,
+    /// Look at Git first instead of answering what is known now.
+    #[serde(default)]
+    pub refresh: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EditChanges {
+    /// Where the next request goes on.
+    pub cursor: EditHistoryCursor,
+    /// Each as it is now, in the order they changed.
+    pub records: Vec<RecordedEdit>,
+    /// Records that are gone because their change was taken back.
+    pub removed: Vec<u64>,
+    /// There are more changes after `cursor` already.
+    pub more: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RecordedEdit {

@@ -70,7 +70,6 @@ pub(super) fn render(
             })
             .into_any_element();
     }
-    let page = screen.page.as_ref();
     let scope = screen.source.as_ref().map(|source| {
         let listed = || screen.sources.iter().find(|row| row.panel == *source);
         match view.terminals.get(source) {
@@ -78,7 +77,7 @@ pub(super) fn render(
             None => listed().map_or("This terminal", |row| row.label.as_str()),
         }
     });
-    let summary = page.map(|_| {
+    let summary = screen.loaded.then(|| {
         let count = |count: usize, one: &str, many: &str| {
             format!("{count} {}", if count == 1 { one } else { many })
         };
@@ -169,50 +168,49 @@ pub(super) fn render(
             screen.folds.any_file_open(),
             cx,
         ));
-    let empty =
-        (page.is_some() && screen.error.is_none() && view.tree.rows.is_empty()).then(|| {
-            let (title, detail) = if view
-                .search
-                .is_some_and(|search| !search.read(cx).value().trim().is_empty())
-            {
-                (
-                    "No matching changes",
-                    "Try another file path or terminal name.",
-                )
-            } else if scope.is_some() {
-                (
-                    "No matching changes",
-                    "Clear the review scope to see all recorded edits.",
-                )
-            } else {
-                (
-                    "No recorded changes yet",
-                    "Recorded agent edits will appear here.",
-                )
-            };
-            div()
-                .id("review-empty")
-                .role(Role::Status)
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .px_6()
-                .py_8()
-                .child(design::icon(Glyph::GitCompare).text_color(muted))
-                .child(
-                    div()
-                        .id("review-empty-title")
-                        .role(Role::Label)
-                        .aria_value(title)
-                        .text_sm()
-                        .font_medium()
-                        .child(title),
-                )
-                .child(div().text_xs().text_color(muted).child(detail))
-        });
+    let empty = (screen.loaded && screen.error.is_none() && view.tree.rows.is_empty()).then(|| {
+        let (title, detail) = if view
+            .search
+            .is_some_and(|search| !search.read(cx).value().trim().is_empty())
+        {
+            (
+                "No matching changes",
+                "Try another file path or terminal name.",
+            )
+        } else if scope.is_some() {
+            (
+                "No matching changes",
+                "Clear the review scope to see all recorded edits.",
+            )
+        } else {
+            (
+                "No recorded changes yet",
+                "Recorded agent edits will appear here.",
+            )
+        };
+        div()
+            .id("review-empty")
+            .role(Role::Status)
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .px_6()
+            .py_8()
+            .child(design::icon(Glyph::GitCompare).text_color(muted))
+            .child(
+                div()
+                    .id("review-empty-title")
+                    .role(Role::Label)
+                    .aria_value(title)
+                    .text_sm()
+                    .font_medium()
+                    .child(title),
+            )
+            .child(div().text_xs().text_color(muted).child(detail))
+    });
     let body = div()
         .id(format!("review-{}", panel.as_str()))
         .flex_1()
@@ -220,7 +218,7 @@ pub(super) fn render(
         .flex()
         .flex_col()
         .on_scroll(|_, _, cx| cx.stop_propagation())
-        .when(page.is_none() && screen.error.is_none(), |pane| {
+        .when(!screen.loaded && screen.error.is_none(), |pane| {
             pane.child(
                 div()
                     .id("review-status")
@@ -245,7 +243,6 @@ pub(super) fn render(
                 .min_h_0(),
             )
         });
-    let history = page.filter(|page| screen.history_page > 0 || page.next.is_some());
     div()
         .id(format!("review-panel-{}", panel.as_str()))
         .flex_1()
@@ -282,19 +279,6 @@ pub(super) fn render(
             )
         })
         .child(body)
-        .when_some(history, |pane, page| {
-            let newer = Arc::clone(page);
-            let older = Arc::clone(page);
-            pane.child(pagination(
-                "edit history page",
-                screen.history_page,
-                None,
-                page.next.is_some(),
-                cx,
-                (panel, move || ReviewAction::Newer(Arc::clone(&newer))),
-                (panel, move || ReviewAction::Older(Arc::clone(&older))),
-            ))
-        })
         .into_any_element()
 }
 
@@ -406,17 +390,14 @@ fn scope_chip(
 fn pagination(
     label: &str,
     page: usize,
-    count: Option<usize>,
+    count: usize,
     has_next: bool,
     cx: &Context<WorkspaceCanvas>,
     previous: (&PanelId, impl Fn() -> ReviewAction + 'static),
     next: (&PanelId, impl Fn() -> ReviewAction + 'static),
 ) -> AnyElement {
     let theme = cx.theme();
-    let shown = match count {
-        Some(count) => format!("{} / {count}", page + 1),
-        None => (page + 1).to_string(),
-    };
+    let shown = format!("{} / {count}", page + 1);
     div()
         .id(format!("review-{}", label.replace(' ', "-")))
         .role(Role::Navigation)
@@ -961,7 +942,7 @@ fn render_diff(
             view.child(pagination(
                 "diff page",
                 page,
-                Some(pages),
+                pages,
                 page + 1 < pages,
                 cx,
                 (panel, turn(page.saturating_sub(1))),
@@ -980,10 +961,7 @@ fn review_with_menu(
     cx: &Context<WorkspaceCanvas>,
 ) -> AnyElement {
     let canvas = cx.entity().downgrade();
-    let recorded = screen
-        .page
-        .as_ref()
-        .is_some_and(|page| !page.records.is_empty());
+    let recorded = screen.shown().next().is_some();
     let (panel, source) = (panel.clone(), screen.source.clone());
     let choices = agents.map(<[_]>::to_vec).unwrap_or_default();
     let button = design::icon_button("review-with", Glyph::Terminal, "Review with…")

@@ -8,10 +8,10 @@ use cate_model::{AgentHookEvent, EpochId, PanelId, RecordedAgent, WorktreeId, Wo
 use cate_protocol::{
     DocumentSnapshot, RpcError, RpcErrorCode as Code,
     agent_rpc::{
-        EditCheckout, EditCommit, EditCoverage, EditDiff, EditDiffRequest, EditFile,
-        EditHistoryCursor, EditHistoryPage, EditHistoryPoll, EditHistoryRequest,
-        MAX_EDIT_COMMIT_MESSAGE_BYTES, MAX_EDIT_HISTORY_PAGE, MAX_EDIT_LINE_SOURCES, RecordedEdit,
-        ReviewPromptRequest, SourceLines,
+        EditChanges, EditChangesRequest, EditCheckout, EditCommit, EditCoverage, EditDiff,
+        EditDiffRequest, EditFile, EditHistoryCursor, EditHistoryPage, EditHistoryPoll,
+        EditHistoryRequest, MAX_EDIT_COMMIT_MESSAGE_BYTES, MAX_EDIT_HISTORY_PAGE,
+        MAX_EDIT_LINE_SOURCES, RecordedEdit, ReviewPromptRequest, SourceLines,
     },
     file_rpc::FilePath,
     repository_rpc::{ChangeKind, ChangedFile, DiffSide},
@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::HashMap,
+    ops::Bound,
     path::{Component, Path, PathBuf},
     sync::{Arc, OnceLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -281,6 +282,52 @@ impl EditStore {
         }
     }
 
+    /// The next changes after the request's cursor, as many as fit a reply.
+    fn changes_after(
+        &self,
+        request: &EditChangesRequest,
+        epoch: &EpochId,
+    ) -> Result<EditChanges, RpcError> {
+        let after = match &request.after {
+            Some(after) if after.epoch != *epoch || after.revision > self.revision => {
+                return Err(error(Code::Conflict, "recorded agent edits changed"));
+            }
+            Some(after) => after.revision,
+            None => 0,
+        };
+        let mut answer = EditChanges {
+            cursor: EditHistoryCursor {
+                epoch: epoch.clone(),
+                revision: self.revision,
+            },
+            records: Vec::new(),
+            removed: Vec::new(),
+            more: false,
+        };
+        let mut bytes = 0;
+        let changes = (Bound::Excluded(after), Bound::Unbounded);
+        for (revision, id) in self.changes.range(changes) {
+            let Some(record) = self.records.get(id) else {
+                if request.after.is_some() {
+                    answer.removed.push(*id);
+                }
+                continue;
+            };
+            if !record.within(request.checkout.as_ref(), None) {
+                continue;
+            }
+            let summary = record.summary();
+            bytes += serde_json::to_vec(&summary).map_or(0, |bytes| bytes.len());
+            if bytes > MAX_PAGE_BYTES && !answer.records.is_empty() {
+                answer.cursor.revision = revision - 1;
+                answer.more = true;
+                break;
+            }
+            answer.records.push(summary);
+        }
+        Ok(answer)
+    }
+
     fn read_diff(&self, request: &EditDiffRequest) -> Result<EditDiff, RpcError> {
         let gone = || error(Code::Gone, "recorded file edit is unavailable");
         let file = self
@@ -404,10 +451,9 @@ impl EditStore {
                 self.save(directory, record)?;
             } else {
                 // Only what is never stored changed.
-                self.records.insert(record.id, Arc::new(record));
+                self.show(record);
             }
         }
-        self.revision += u64::from(changed);
         Ok(changed)
     }
 }
@@ -554,7 +600,6 @@ pub(super) fn record(
         .duration_since(UNIX_EPOCH)
         .ok()
         .and_then(|time| i64::try_from(time.as_millis()).ok());
-    let revision = store.revision + 1;
     for files in report.files.chunks(MAX_FILES_PER_RECORD) {
         let id = store.last_id.checked_add(1).ok_or(TrustError::Exhausted)?;
         let record = Edit {
@@ -578,7 +623,6 @@ pub(super) fn record(
             .save(paths.directory(), record)
             .map_err(|_| TrustError::Storage)?;
     }
-    store.revision = revision.max(store.last_id);
     drop(store);
     inner.agent_edit_changes.send_replace(());
     Ok(())
@@ -671,6 +715,17 @@ impl TrustHandle {
     ) -> Result<EditHistoryPage, RpcError> {
         self.reconcile_edits().await?;
         self.read_edit_page(request).await
+    }
+
+    pub(crate) async fn agent_edit_changes(
+        &self,
+        request: EditChangesRequest,
+    ) -> Result<EditChanges, RpcError> {
+        if request.refresh {
+            self.reconcile_edits().await?;
+        }
+        self.with_edits(move |inner, store| store.changes_after(&request, inner._endpoint.epoch()))
+            .await
     }
 
     pub(crate) async fn poll_agent_edit_history(
@@ -808,7 +863,7 @@ mod tests {
         let mut store = EditStore::default();
         for record in records {
             store.last_id = store.last_id.max(record.id);
-            store.records.insert(record.id, Arc::new(record));
+            store.show(record);
         }
         store
     }
@@ -820,6 +875,81 @@ mod tests {
             before: None,
             limit: MAX_EDIT_HISTORY_PAGE,
         }
+    }
+
+    /// A reader that keeps what it got ends with the same records.
+    #[test]
+    fn a_reader_follows_the_whole_history_through_its_changes() {
+        let run = cate_test_support::TestRun::new().unwrap();
+        let directory = private_directory(&run);
+        let long = "a line of a rather long recorded change\n".repeat(20);
+        let mut history = EditStore::default();
+        history.load(&directory).unwrap();
+        for id in 1..=3_000 {
+            let mut record = edit(id, &source("one"), "old\n", "new\n");
+            // The title makes a reply full before all records are in it.
+            record.source_title = Some(long[..MAX_TITLE_BYTES].replace('\n', " "));
+            history.last_id = id;
+            history.show(record);
+        }
+        let mut known = std::collections::BTreeMap::new();
+        let mut after = None;
+        let mut follow = |history: &EditStore| {
+            let mut replies = 0;
+            loop {
+                let request = EditChangesRequest {
+                    checkout: None,
+                    after: after.clone(),
+                    refresh: false,
+                };
+                let changes = history.changes_after(&request, &epoch()).unwrap();
+                replies += 1;
+                assert!(serde_json::to_vec(&changes).unwrap().len() < 2 * MAX_PAGE_BYTES);
+                for record in changes.records {
+                    known.insert(record.id, record);
+                }
+                for id in &changes.removed {
+                    known.remove(id);
+                }
+                after = Some(changes.cursor);
+                if !changes.more {
+                    break;
+                }
+            }
+            let expected = history.records.values().map(|record| record.summary());
+            assert!(known.values().cloned().eq(expected));
+            replies
+        };
+        assert!(follow(&history) > 2);
+        // Then only what changed: a new state, a record gone and a new one.
+        let mut record = Edit::clone(&history.records[&7]);
+        record.files[0].uncommitted = true;
+        history.show(record);
+        history.remove(&directory, 8).unwrap();
+        history
+            .save(&directory, edit(3_001, &source("two"), "", "x\n"))
+            .unwrap();
+        assert_eq!(follow(&history), 1);
+        let current = EditHistoryCursor {
+            epoch: epoch(),
+            revision: history.revision,
+        };
+        let request = |after| EditChangesRequest {
+            checkout: Some(EditCheckout::Primary),
+            after: Some(after),
+            refresh: false,
+        };
+        let quiet = history.changes_after(&request(current.clone()), &epoch());
+        let quiet = quiet.unwrap();
+        assert_eq!(
+            (quiet.records, quiet.removed, quiet.more),
+            (vec![], vec![], false)
+        );
+        let ahead = EditHistoryCursor {
+            revision: current.revision + 1,
+            ..current
+        };
+        assert!(history.changes_after(&request(ahead), &epoch()).is_err());
     }
 
     fn private_directory(run: &cate_test_support::TestRun) -> PathBuf {
@@ -1086,8 +1216,10 @@ mod tests {
             ((2, 1), reverted),
         ]);
         let judged = history.judged(&tracked, &evidence);
+        let before = history.revision;
         assert!(history.apply(&directory, judged).unwrap());
-        assert_eq!(history.revision, 1);
+        // One change for each of the two records.
+        assert_eq!(history.revision, before + 2);
         let mut history = EditStore::default();
         history.load(&directory).unwrap();
         let page = history.page(&all(), epoch());

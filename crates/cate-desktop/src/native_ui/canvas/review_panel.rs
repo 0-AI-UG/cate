@@ -37,7 +37,7 @@ struct TreeInput {
     records: Arc<Vec<Arc<RecordedEdit>>>,
     sources: Arc<Vec<ReviewSource>>,
     folds: Arc<Folds>,
-    scoped: bool,
+    source: Option<PanelId>,
     query: Option<String>,
     terminals: BTreeMap<PanelId, String>,
 }
@@ -46,12 +46,12 @@ impl TreeInput {
     fn tree(&self, screen: &ReviewScreen) -> Tree {
         let query = self.query.as_deref();
         Tree::new(
-            self.records.iter(),
+            screen.shown(),
             |record, file| {
                 let title = review::title(&self.terminals, screen, record);
                 review::file_matches(query, file, title)
             },
-            self.scoped,
+            self.source.is_some(),
             &self.folds,
         )
     }
@@ -95,7 +95,7 @@ impl ReviewTree {
             records: Arc::clone(&screen.records),
             sources: Arc::clone(&screen.sources),
             folds: Arc::clone(&screen.folds),
-            scoped: screen.source.is_some(),
+            source: screen.source.clone(),
             query,
             terminals: terminals.clone(),
         };
