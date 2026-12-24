@@ -9,8 +9,11 @@
 
 mod accessibility;
 mod capture;
+mod colors;
 mod emulation;
 mod input;
+
+pub(super) use colors::attach;
 
 use cate_desktop::e2e_channel::driver::{DriverChannel, DriverReply, DriverRequest, DriverWindow};
 use objc2::{
@@ -107,6 +110,15 @@ fn answer(request: DriverRequest) -> Answer {
             window.performClose(None);
             DriverReply::Done
         }),
+        DriverRequest::Colors {
+            window,
+            x,
+            y,
+            width,
+            height,
+        } => find(window)
+            .and_then(|window| colors::drawn(&window, (x, y), (width, height)))
+            .map(DriverReply::Colors),
         DriverRequest::Capture { window } => {
             return match find(window).and_then(|window| capture::png(&window)) {
                 Ok(png) => (DriverReply::Image, Some(png)),

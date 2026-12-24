@@ -79,6 +79,8 @@ every input. An input opens a menu only when the application gives it one.
 resumes at the edited lines. Upstream parses up to 64 KB again on the thread
 that draws, for every key. It also colors the keys of JSON apart from its
 strings.
+`gpui-rendered-scene.patch` lets the desktop's test driver read the frame GPUI
+hands to the GPU (`Window::rendered_scene`) without the benchmark feature.
 `gpui-macos-should-quit.patch` adds `App::on_should_quit` and a defaulted
 `Platform::on_should_quit` hook. The macOS delegate answers
 `applicationShouldTerminate:` with it, so `App::quit`, Dock Quit and Apple

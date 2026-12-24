@@ -183,7 +183,8 @@ pub(super) fn run_helper() -> Option<std::process::ExitCode> {
     unresponsive::run_alert_helper().or_else(crash_recovery::run)
 }
 
-pub(super) fn run() -> io::Result<()> {
+/// Runs the app. `started` gets it before any window opens.
+pub(super) fn run(started: impl FnOnce(&mut gpui_kit::App) + 'static) -> io::Result<()> {
     let executable = std::env::current_exe()?;
     let app_lease = cate_foundation::managed_app_launch(&executable)?;
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
@@ -277,6 +278,7 @@ pub(super) fn run() -> io::Result<()> {
         let _ = opened_urls.send(urls);
     });
     application.run(move |cx| {
+        started(cx);
         cx.set_app_identity("com.cate.app", "Cate");
         gpui_kit::init(cx);
         design::install(Default::default(), None, cx);

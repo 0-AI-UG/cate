@@ -18,7 +18,7 @@ fn main() -> ExitCode {
         if let Some(status) = native_ui::run_helper() {
             return status;
         }
-        match native_ui::run() {
+        match native_ui::run(|_| {}) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("cate-desktop: {error}");
