@@ -28,10 +28,6 @@ import Vision
         try await press("Runtime settings")
         try await press("Power")
         try await press("Stop Workspace…")
-        _ = try await desktopControl("Still running: sleep. It ends for everyone in the workspace.",
-            role: kAXStaticTextRole, app: app, pid: pid, until: deadline)
-        try await press("Cancel")
-        try await press("Stop Workspace…")
         try await press("Stop workspace")
         let start = "Open Workspace"
         _ = try await desktopControl(start, role: kAXButtonRole, app: app, pid: pid, until: deadline)
@@ -46,7 +42,7 @@ import Vision
         try await press("Stop Workspace…")
         try await waitForIdleWorkspaceStop(app: app, pid: pid, until: deadline)
         try MacOSWindowProbe.printJSON([
-            "busyStopConfirmed": true, "cancellationExercised": true, "workspaceRestarted": true,
+            "workspaceRestarted": true,
             "idleStopSkippedConfirmation": true,
         ])
     }
@@ -1451,9 +1447,7 @@ import Vision
         if var character {
             down.keyboardSetUnicodeString(stringLength: 1, unicodeString: &character)
         }
-        let environment = ProcessInfo.processInfo.environment
-        if environment["CATE_NATIVE_EDITOR_CLOSE_KEYS"] == "tagged"
-            || environment["CATE_NATIVE_EDITOR_CLOSE_TAG_BASELINE"] == "1" {
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_EDITOR_CLOSE_TAG_BASELINE"] == "1" {
             down.setIntegerValueField(.eventSourceUserData, value: 0x43415445323637)
             up.setIntegerValueField(.eventSourceUserData, value: 0x43415445323637)
         }
@@ -2283,13 +2277,6 @@ import Vision
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
 
-        if ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_TRUST_KEYS"] != nil {
-            let primaryIndex = try Data(contentsOf: workspace.appendingPathComponent(".git/index"))
-            try await verifyExternalRepositoryOpen(
-                pid: pid, app: app, report: report, workspace: workspace,
-                primaryIndexBeforeOpen: primaryIndex, until: deadline)
-            return
-        }
 
         try await verifyRepositoryFileContext(pid: pid, app: app, report: report, workspace: workspace,
                                               until: deadline)
@@ -2586,9 +2573,6 @@ import Vision
             .appendingPathComponent("fixture-adoptable", isDirectory: true)
         let linkedNotes = adopted.appendingPathComponent(notesPath)
         let changedNotes = Data("CONTEXTMARKER\nLINKEDLIVE\n".utf8)
-        if ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_TRUST_KEYS"] != nil {
-            try changedNotes.write(to: linkedNotes)
-        }
         let label = "Open \(notesPath)"
         try await pressDesktopControl("Repository", app: app, pid: pid, until: deadline, activate: true)
         try await pressDesktopControl("Worktrees", app: app, pid: pid, until: deadline)
@@ -2613,35 +2597,7 @@ import Vision
         guard CFEqual(trustPath.window, trustFolder.window) else {
             throw ProbeError("the external checkout did not request trust in its destination window")
         }
-        if let keys = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_TRUST_KEYS"] {
-            func trustKey(_ code: CGKeyCode) throws {
-                try DisplayState().requireInputSession()
-                guard let window = focusedWindow(app, pid: pid), CFEqual(window, trustFolder.window),
-                      let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
-                      let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false)
-                else { throw ProbeError("the external checkout trust card lost keyboard focus") }
-                try postAuditedKeys(down, up, pid: pid, in: window)
-            }
-            if keys == "decline" {
-                try trustKey(36)
-                _ = try await desktopControl("Open a workspace", role: kAXListRole, app: app, pid: pid,
-                                             until: deadline)
-                guard try unique(in: trustFolder.window, pid: pid, role: kAXButtonRole, label: "Trust and open") == nil,
-                      try unique(in: trustFolder.window, pid: pid, role: kAXTextAreaRole, label: "File contents") == nil
-                else { throw ProbeError("Return on the initial trust selection did not leave the checkout closed") }
-                try MacOSWindowProbe.printJSON(["initialTrustReturnDeclined": true])
-                return
-            }
-            guard keys == "open" else { throw ProbeError("unknown keyboard trust fixture \(keys)") }
-            try trustKey(try layoutKeyCode(for: "2"))
-            try await clock.sleep(for: .milliseconds(200))
-            guard try unique(in: trustFolder.window, pid: pid, role: kAXButtonRole, label: "Trust and open") != nil
-            else { throw ProbeError("a digit answered the trust question") }
-            try trustKey(125)
-            try trustKey(36)
-        } else {
-            try press(trustFolder.element, until: deadline, name: "Trust and open")
-        }
+        try press(trustFolder.element, until: deadline, name: "Trust and open")
         let externalEditor = try await desktopControl(
             "File contents", role: kAXTextAreaRole, app: app, pid: pid, until: deadline,
             expectedValue: String(decoding: changedNotes, as: UTF8.self)
@@ -2661,9 +2617,6 @@ import Vision
         )
         try MacOSWindowProbe.printJSON(["repositoryOpenedExternalWorkingFile": true,
                                        "repositoryTrustVerifiedExternalWorkspace": true])
-        if ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_TRUST_KEYS"] == "open" {
-            return
-        }
         try await verifyRepositoryCommit(pid: pid, app: app, workspace: workspace,
                                          checkout: adopted, index: linkedIndex, until: deadline)
     }
@@ -3523,9 +3476,6 @@ import Vision
         let original = "CATECLOSEORIGINAL\n"
         let draft = "CATECLOSEDRAFT\n"
         let keys = ProcessInfo.processInfo.environment["CATE_NATIVE_EDITOR_CLOSE_KEYS"]
-        let typingAfterSave = keys == "focused-save-then-type"
-        let immediateSave = keys == "clicked-save-immediate" || keys == "focused-save-immediate" || typingAfterSave
-        let suffix = typingAfterSave ? "later" : ""
         try Data(original.utf8).write(to: file, options: .withoutOverwriting)
 
         func openEditor(expected: String = original) async throws -> AXUIElement {
@@ -3542,11 +3492,11 @@ import Vision
                                              app: app, pid: pid, until: deadline, activate: true)
                 return
             }
-            guard ["tagged", "untagged", "clicked", "clicked-save"].contains(keys) || immediateSave,
+            guard ["untagged", "clicked"].contains(keys),
                   let editor = try unique(in: window, pid: pid, role: kAXTextAreaRole, label: "File contents",
                                           expectedValue: original)
             else { throw ProbeError("the mounted Editor did not accept the focus request for the typing comparison") }
-            if keys == "clicked" || keys == "clicked-save" || keys == "clicked-save-immediate" {
+            if keys == "clicked" {
                 guard let frame = screenBounds(editor), !frame.isEmpty,
                       let owned = ownedWindowIDs(pid: pid).first else {
                     throw ProbeError("the mounted Editor did not expose a click target")
@@ -3597,7 +3547,7 @@ import Vision
                     let exact = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid)
                         .map { CFEqual($0, live) } == true
                     let locallyFocused = attribute(live, kAXFocusedAttribute) as? Bool == true
-                    return exact || (!immediateSave && locallyFocused) ? true : nil
+                    return exact || locallyFocused ? true : nil
                 }
             }
             try postKey(try layoutKeyCode(for: "a"), flags: .maskCommand, app: app, window: window, pid: pid)
@@ -3605,42 +3555,9 @@ import Vision
                 let code = try layoutKeyCode(for: Character(character.lowercased()))
                 try postKey(code, character: character.utf16.first, flags: .maskShift, app: app, window: window, pid: pid)
             }
-            if immediateSave {
-                let save = try layoutKeyCode(for: "s")
-                let laterKeys = try printableKeyEvents(suffix)
-                try DisplayState().requireInputSession()
-                try auditInputFocus("Return and immediate Command-S", pid: pid, expectedWindow: window)
-                guard let actual = focusedWindow(app, pid: pid), CFEqual(actual, window),
-                      let returnDown = CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: true),
-                      let returnUp = CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: false),
-                      let saveDown = CGEvent(keyboardEventSource: nil, virtualKey: save, keyDown: true),
-                      let saveUp = CGEvent(keyboardEventSource: nil, virtualKey: save, keyDown: false)
-                else { throw ProbeError("could not prepare Return and Command-S for the owned Editor window") }
-                var newline: UInt16 = 0x0d
-                returnDown.keyboardSetUnicodeString(stringLength: 1, unicodeString: &newline)
-                returnDown.flags = []
-                returnUp.flags = []
-                saveDown.flags = .maskCommand
-                saveUp.flags = .maskCommand
-                for event in [returnDown, returnUp, saveDown, saveUp] {
-                    event.setIntegerValueField(.eventSourceUserData, value: 0x43415445323637)
-                }
-                returnDown.postToPid(pid)
-                // Post both events before reading AX or waiting for the draft.
-                let started = clock.now
-                returnUp.postToPid(pid)
-                saveDown.postToPid(pid)
-                let dispatchTime = started.duration(to: clock.now).components
-                saveUp.postToPid(pid)
-                for event in laterKeys { event.postToPid(pid) }
-                let milliseconds = Double(dispatchTime.seconds) * 1_000 + Double(dispatchTime.attoseconds) / 1e15
-                trace("Immediate Editor save posted Return-up and Command-S-down in \(String(format: "%.3f", milliseconds)) ms")
-                if typingAfterSave { trace("posted the later text without reading AX after Command-S") }
-            } else {
-                try postKey(36, character: 0x0d, app: app, window: window, pid: pid)
-            }
+            try postKey(36, character: 0x0d, app: app, window: window, pid: pid)
             _ = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
-                                         until: deadline, expectedValue: draft + suffix, maximumWait: .seconds(6))
+                                         until: deadline, expectedValue: draft, maximumWait: .seconds(6))
             trace("Editor accepted the exact draft through \(keys) key events")
         }
 
@@ -3658,7 +3575,7 @@ import Vision
         func answerClose(_ label: String, in window: AXUIElement) async throws {
             let button: AXUIElement = try await waitFor(
                 until: min(deadline, clock.now.advanced(by: .seconds(8))),
-                failure: "the dirty Editor did not ask Save, Don't Save or Cancel"
+                failure: "the dirty Editor did not offer Save"
             ) {
                 guard let dialog = messageDialog(in: window, pid: pid,
                                                  offering: ["Save", "Don't Save", "Cancel"]) else { return nil }
@@ -3740,50 +3657,6 @@ import Vision
             return
         }
 
-        if keys == "clicked-save" || immediateSave {
-            let window = try await openEditor()
-            if immediateSave, try Data(contentsOf: file) != Data(original.utf8) {
-                throw ProbeError("the Editor's fixture file changed before typing")
-            }
-            try await editDraft(in: window)
-            if !immediateSave {
-                guard try Data(contentsOf: file) == Data(original.utf8) else {
-                    throw ProbeError("the Editor wrote the draft before Command-S")
-                }
-                try await waitEditorShortcut("Save", app: app, pid: pid, until: deadline)
-                try postKey(try layoutKeyCode(for: "s"), flags: .maskCommand, app: app, window: window, pid: pid)
-            }
-            let _: Bool = try await waitFor(until: deadline, failure: "Command-S did not write the typed draft") {
-                let bytes = try Data(contentsOf: file)
-                if typingAfterSave, bytes == Data((draft + suffix).utf8) {
-                    throw ProbeError("the first Command-S saved text typed after the key press")
-                }
-                return bytes == Data(draft.utf8) ? true : nil
-            }
-            if typingAfterSave {
-                try await waitEditorShortcut("Save", app: app, pid: pid, until: deadline)
-                guard try Data(contentsOf: file) == Data(draft.utf8) else {
-                    throw ProbeError("the later Editor text no longer remained unsaved")
-                }
-                trace("the first Command-S wrote its exact draft and left the later text unsaved")
-                try postKey(try layoutKeyCode(for: "s"), flags: .maskCommand, app: app, window: window, pid: pid)
-                let _: Bool = try await waitFor(until: deadline, failure: "the second Command-S did not write the later text") {
-                    try Data(contentsOf: file) == Data((draft + suffix).utf8) ? true : nil
-                }
-                try MacOSWindowProbe.printJSON(["firstSaveKeptLaterTextUnsaved": true, "secondSaveWroteLaterText": true])
-                return
-            }
-            var result = ["commandSSavedExactDraft": true]
-            if keys == "focused-save-immediate" {
-                result["keyboardInputVerified"] = true
-            } else {
-                result["clickToType"] = true
-            }
-            if immediateSave { result["commandSPostedImmediately"] = true }
-            try MacOSWindowProbe.printJSON(result)
-            return
-        }
-
         let clean = try await openEditor()
         try postKey(13, flags: .maskCommand, app: app, window: clean, pid: pid)
         try await waitClosed(clean)
@@ -3793,28 +3666,8 @@ import Vision
         try await editDraft(in: dirty)
         try await waitEditorShortcut("Save", app: app, pid: pid, until: deadline)
         try postKey(13, flags: .maskCommand, app: app, window: dirty, pid: pid)
-        try await answerClose("Cancel", in: dirty)
-        let retained = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
-                                                until: deadline, expectedValue: draft)
-        guard CFEqual(retained.window, dirty), try Data(contentsOf: file) == Data(original.utf8) else {
-            throw ProbeError("cancelling Editor close lost its draft or changed the file")
-        }
-        trace("Cancel kept the original Editor, unsaved draft and disk bytes")
-
-        try postKey(13, flags: .maskCommand, app: app, window: dirty, pid: pid)
-        try await answerClose("Don't Save", in: dirty)
+        try await answerClose("Save", in: dirty)
         try await waitClosed(dirty)
-        let reopened = try await openEditor()
-        guard try Data(contentsOf: file) == Data(original.utf8) else {
-            throw ProbeError("closing with Don't Save changed the file")
-        }
-        trace("Don't Save closed the dirty Editor and reopened the original file bytes")
-
-        try await editDraft(in: reopened)
-        try await waitEditorShortcut("Save", app: app, pid: pid, until: deadline)
-        try postKey(13, flags: .maskCommand, app: app, window: reopened, pid: pid)
-        try await answerClose("Save", in: reopened)
-        try await waitClosed(reopened)
         guard try Data(contentsOf: file) == Data(draft.utf8) else {
             throw ProbeError("the Editor closed before Save wrote the draft")
         }

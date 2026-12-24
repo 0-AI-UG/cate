@@ -70,16 +70,6 @@ struct AvailabilitySettingsProbe {
         let deadline = clock.now.advanced(by: .seconds(32))
         try await activate(pid, until: deadline)
         try await waitForWorkspace(pid, until: deadline)
-        try await openShare(pid, until: deadline)
-        _ = try await control("Hide Share", pid: pid, until: deadline)
-        do {
-            _ = try await paint("Has access", pid: pid, until: deadline)
-        } catch {
-            let view = try await screenshot(pid).map { try readText($0) } ?? "no private window"
-            throw AvailabilityProbeError("\(error): \(view)")
-        }
-        try await press("Hide Share", pid: pid, until: deadline)
-
         try await openAvailability(pid, until: deadline)
         let error = try await paint("Could not read the workspace", pid: pid, until: deadline)
         let retry = control("Retry", pid: pid, enabled: false) != nil
@@ -142,8 +132,6 @@ struct AvailabilitySettingsProbe {
             "laptopPresetsPresent": laptopOrder == laptopPresets,
             "serverModePresent": current.contains("running on build server (server)"),
             "recommendedPresetPresent": serverOrder == serverPresets,
-            "pairedDeviceWarning": initialPolicy.contains("cannot connect once the workspace stops"),
-            "stayAvailableAffordance": initialPolicy.contains("stay available"),
             "customTriggersPresent": current.contains("set by hand") && current.contains("settings.json"),
             "inlineShareAffordance": current.contains("share workspace") ||
                 control("Share workspace…", pid: serverPID, enabled: false) != nil,
@@ -156,11 +144,8 @@ struct AvailabilitySettingsProbe {
             "recoveredAutomatically": !retry,
             "commandRetentionChanged": commandsOff,
             "alwaysAvailableChanged": true,
-            "manualKeepAwakeUnavailable": true,
-            "manualKeepAwakeInitiallySupported": true,
             "customCommandOnlyPolicyObserved": true,
             "savingDisablesControls": disabled,
-            "pairedDeviceInShare": true,
             "emptyDevicesInShare": true,
         ]
     }

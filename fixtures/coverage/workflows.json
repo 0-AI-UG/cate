@@ -9765,8 +9765,8 @@
             "line": 176,
             "column": 3
           },
-          "path": "xtask/src/native_window.rs",
-          "test": "verify_shell"
+          "path": "crates/cate-desktop/tests/e2e/driver/canvas.rs",
+          "test": "reveal_centres_the_panel_and_keeps_the_zoom"
         },
         {
           "source": {
@@ -41469,8 +41469,8 @@
             "line": 55,
             "column": 3
           },
-          "path": "xtask/src/native_window.rs",
-          "test": "verify_shell"
+          "path": "crates/cate-desktop/tests/e2e/driver/overlays.rs",
+          "test": "tab_stays_in_the_palette_and_in_save_as"
         },
         {
           "source": {
@@ -41485,8 +41485,8 @@
             "line": 125,
             "column": 3
           },
-          "path": "xtask/src/native_window.rs",
-          "test": "verify_shell"
+          "path": "crates/cate-desktop/tests/e2e/driver/overlays.rs",
+          "test": "tab_stays_in_the_palette_and_in_save_as"
         },
         {
           "source": {
@@ -50429,16 +50429,16 @@
             "line": 230,
             "column": 3
           },
-          "path": "xtask/src/native_window.rs",
-          "test": "verify_files"
+          "path": "crates/cate-desktop/tests/e2e/driver/saving.rs",
+          "test": "save_to_restore_creates_the_file_and_later_typing_stays_unsaved"
         },
         {
           "source": {
             "line": 236,
             "column": 3
           },
-          "path": "xtask/src/native_window.rs",
-          "test": "verify_files"
+          "path": "crates/cate-desktop/tests/e2e/driver.rs",
+          "test": "editor_takes_typed_text_and_saves_its_exact_bytes"
         },
         {
           "source": {
@@ -50599,15 +50599,15 @@
             "column": 3
           },
           "path": "xtask/tests/phase2_desktop_panels.rs",
-          "test": "closing_a_native_editor_handles_clean_cancel_and_discard"
+          "test": "closing_a_native_editor_handles_clean_and_save"
         },
         {
           "source": {
             "line": 387,
             "column": 3
           },
-          "path": "xtask/tests/phase2_desktop_panels.rs",
-          "test": "closing_a_native_editor_handles_clean_cancel_and_discard"
+          "path": "crates/cate-desktop/tests/e2e/driver/questions.rs",
+          "test": "closing_an_unsaved_editor_asks_and_undo_brings_it_back"
         },
         {
           "source": {
@@ -53510,9 +53510,8 @@
             "line": 92,
             "column": 1
           },
-          "path": "crates/cate-desktop/tests/phase2_desktop_availability.rs",
-          "test": "signed_availability_warns_paired_devices_then_keeps_the_workspace_available",
-          "gap": "signed-availability-paired-device-warning"
+          "path": "crates/cate-desktop/src/native_ui/workspace_power/lifetime.rs",
+          "test": "paired_devices_are_named_unless_the_workspace_stays_available"
         },
         {
           "source": {

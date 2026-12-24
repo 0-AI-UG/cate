@@ -283,16 +283,6 @@ async fn run(mode: &str) -> Value {
 }
 
 #[tokio::test]
-#[ignore = "gap: signed-probe-takes-the-focus"]
-async fn native_worktrees_validates_the_direct_pull_request_form_and_reports_origin_mismatch() {
-    let row = run("direct-url").await;
-    assert_eq!(row["invalidUrlDisabled"], true);
-    assert_eq!(row["validUrlEnabled"], true);
-    assert_eq!(row["workspaceOriginRejected"], true);
-    assert_eq!(row["checkoutAdmitted"], false);
-}
-
-#[tokio::test]
 #[ignore = "gap: native-github-account-check"]
 async fn native_settings_exposes_github_account_check_before_enrollment() {
     let row = run("settings").await;

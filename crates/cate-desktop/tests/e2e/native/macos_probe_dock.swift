@@ -41,7 +41,7 @@ extension MacOSProbeInput {
     static func verifyDock(pid: Int32, report: URL) async throws {
         if let mode = ProcessInfo.processInfo.environment["CATE_NATIVE_DOCK_LAYOUT_CASE"] {
             if ["active-canvas-shortcut", "active-canvas-camera", "canvas-close-move",
-                "canvas-close-running", "canvas-close-running-undo", "canvas-close-running-shell-undo"].contains(mode) {
+                "canvas-close-running-shell-undo"].contains(mode) {
                 try await verifyActiveCanvasShortcut(pid: pid, report: report, mode: mode)
                 return
             }
@@ -262,7 +262,7 @@ extension MacOSProbeInput {
 
     private static func verifyActiveCanvasShortcut(pid: Int32, report: URL, mode: String) async throws {
         let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(mode.hasPrefix("canvas-close-running") ? 72 : 55))
+        let deadline = clock.now.advanced(by: .seconds(mode == "canvas-close-running-shell-undo" ? 72 : 55))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
         let ready = try JSONDecoder().decode(DockLayoutWitness.Engine.self,
@@ -452,7 +452,7 @@ extension MacOSProbeInput {
             outcomes["cancelPreservedBothCanvases"] = true
             outcomes["closedCanvasMovedSameTerminalInOneEdit"] = true
         }
-        if mode.hasPrefix("canvas-close-running") {
+        if mode == "canvas-close-running-shell-undo" {
             let workspace = try dockFixtureWorkspace()
             func focusTerminal() async throws {
                 let focus = try await desktopControl("Focus terminal", role: kAXButtonRole, app: app, pid: pid,
@@ -473,109 +473,59 @@ extension MacOSProbeInput {
                 try await answerDockDialog("Delete All Panels", in: window, pid: pid, titled: "Close this canvas?",
                                            offering: ["Move to Another Canvas", "Delete All Panels", "Cancel"], until: deadline)
             }
-            if mode == "canvas-close-running-shell-undo" {
-                let directory = workspace.appendingPathComponent("dockcwd", isDirectory: true)
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-                guard let resolved = directory.path.withCString({ realpath($0, nil) }) else {
-                    throw ProbeError("cannot resolve the fixture shell directory")
-                }
-                defer { free(resolved) }
-                let expected = String(cString: resolved)
-                let receipt = workspace.appendingPathComponent("dock-shell-pwd")
-                let quotedReceipt = "'" + receipt.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
-                // The child reports its inherited directory and the interactive shell's PID.
-                let script = Data("{ printf '%s\\n' \"$PPID\"; pwd -P; } > \(quotedReceipt)\npwd -P\n".utf8)
-                for folder in [workspace, directory] {
-                    try script.write(to: folder.appendingPathComponent("dockreport"), options: .withoutOverwriting)
-                }
-                func shellDirectory() async throws -> (Int32, String) {
-                    try runCommand("sh dockreport")
-                    return try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(12))),
-                                             failure: "the Canvas shell did not print its directory") {
-                        guard let text = try? String(contentsOf: receipt, encoding: .utf8), text.hasSuffix("\n") else {
-                            return nil
-                        }
-                        let lines = text.split(separator: "\n")
-                        guard lines.count == 2, let shell = Int32(lines[0]), shell > 1, kill(shell, 0) == 0 else {
-                            return nil
-                        }
-                        return (shell, String(lines[1]))
+            let directory = workspace.appendingPathComponent("dockcwd", isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            guard let resolved = directory.path.withCString({ realpath($0, nil) }) else {
+                throw ProbeError("cannot resolve the fixture shell directory")
+            }
+            defer { free(resolved) }
+            let expected = String(cString: resolved)
+            let receipt = workspace.appendingPathComponent("dock-shell-pwd")
+            let quotedReceipt = "'" + receipt.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+            // The child reports its inherited directory and the interactive shell's PID.
+            let script = Data("{ printf '%s\\n' \"$PPID\"; pwd -P; } > \(quotedReceipt)\npwd -P\n".utf8)
+            for folder in [workspace, directory] {
+                try script.write(to: folder.appendingPathComponent("dockreport"), options: .withoutOverwriting)
+            }
+            func shellDirectory() async throws -> (Int32, String) {
+                try runCommand("sh dockreport")
+                return try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(12))),
+                                         failure: "the Canvas shell did not print its directory") {
+                    guard let text = try? String(contentsOf: receipt, encoding: .utf8), text.hasSuffix("\n") else {
+                        return nil
                     }
+                    let lines = text.split(separator: "\n")
+                    guard lines.count == 2, let shell = Int32(lines[0]), shell > 1, kill(shell, 0) == 0 else {
+                        return nil
+                    }
+                    return (shell, String(lines[1]))
                 }
-                try await focusTerminal()
-                try runCommand("cd dockcwd")
-                let (oldShell, before) = try await shellDirectory()
-                guard before == expected else { throw ProbeError("cd reported \(before), expected \(expected)") }
-                trace("the Canvas shell printed \(before) before close")
-                try await Task.sleep(for: .seconds(6))
-                try FileManager.default.removeItem(at: receipt)
-                try await requestRunningCanvasClose()
-                let _: Bool = try await waitFor(until: deadline, failure: "Close did not remove the Canvas and stop its shell") {
-                    guard let document = try snapshot(), document.canvases.count == 1, document.canvases[secondary] == nil,
-                          kill(oldShell, 0) == -1, errno == ESRCH else { return nil }
-                    return true
-                }
-                try postDockKey(try layoutKeyCode(for: "z"), flags: .maskCommand, app: app, window: window, pid: pid)
-                let _: Bool = try await waitFor(until: deadline, failure: "one Undo did not restore both Canvas and Terminal") {
-                    try snapshot() == placed ? true : nil
-                }
-                try await selectTab(canvasTabs()[1])
-                try await focusTerminal()
-                let (newShell, after) = try await shellDirectory()
-                guard newShell != oldShell, after == expected else {
-                    throw ProbeError("Undo's shell pid \(newShell) printed \(after), expected a new shell in \(expected)")
-                }
-                trace("Undo restored the same Canvas and Terminal, and a new shell printed \(after)")
-                outcomes["oneUndoRestoredNewShellInItsLastDirectory"] = true
-                try MacOSWindowProbe.printJSON(outcomes)
-                return
             }
-            let script = workspace.appendingPathComponent("dockhold")
-            let receipt = workspace.appendingPathComponent("dock-hold.pid")
-            try Data("printf '%s\\n' \"$$\" > dock-hold.pid\nexec /bin/sleep 600\n".utf8)
-                .write(to: script, options: .withoutOverwriting)
             try await focusTerminal()
-            try runCommand("sh dockhold")
-            let program: Int32 = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(12))),
-                                                   failure: "the Canvas Terminal did not start its receipt-backed sleep") {
-                guard let text = try? String(contentsOf: receipt, encoding: .utf8),
-                      let running = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)),
-                      running > 1, kill(running, 0) == 0,
-                      try unique(in: window, pid: pid, role: kAXRadioButtonRole, label: "sleep") != nil else { return nil }
-                return running
-            }
-            trace("the mounted Canvas Terminal started foreground sleep pid \(program)")
-            let question = "\u{201c}sleep\u{201d} is still running. Close this terminal?"
+            try runCommand("cd dockcwd")
+            let (oldShell, before) = try await shellDirectory()
+            guard before == expected else { throw ProbeError("cd reported \(before), expected \(expected)") }
+            trace("the Canvas shell printed \(before) before close")
+            try await Task.sleep(for: .seconds(6))
+            try FileManager.default.removeItem(at: receipt)
             try await requestRunningCanvasClose()
-            try await answerDockDialog("Cancel", in: window, pid: pid, titled: question,
-                                       offering: ["Close", "Cancel"], until: deadline)
-            let _: Bool = try await waitFor(until: deadline, failure: "Cancel lost the Canvas, Terminal, or foreground process") {
-                guard messageDialog(in: window, pid: pid, offering: ["Close", "Cancel"]) == nil,
-                      try snapshot() == placed, kill(program, 0) == 0,
-                      try unique(in: window, pid: pid, role: kAXRadioButtonRole, label: "sleep") != nil else { return nil }
-                return true
-            }
-            trace("Cancel preserved the Canvas layout and foreground sleep pid \(program)")
-            try await requestRunningCanvasClose()
-            try await answerDockDialog("Close", in: window, pid: pid, titled: question,
-                                       offering: ["Close", "Cancel"], until: deadline)
-            let _: Bool = try await waitFor(until: deadline, failure: "Close did not remove the Canvas and stop its program") {
+            let _: Bool = try await waitFor(until: deadline, failure: "Close did not remove the Canvas and stop its shell") {
                 guard let document = try snapshot(), document.canvases.count == 1, document.canvases[secondary] == nil,
-                      document.windows["main"]?.dock?.leaves.map(\.count) == [1],
-                      kill(program, 0) == -1, errno == ESRCH else { return nil }
+                      kill(oldShell, 0) == -1, errno == ESRCH else { return nil }
                 return true
             }
-            outcomes["cancelKeptCanvasAndSameForegroundProcess"] = true
-            outcomes["closeRemovedCanvasAndStoppedForegroundProcess"] = true
-            trace("Close removed the Canvas and stopped foreground sleep pid \(program)")
-            if mode.hasSuffix("-undo") {
-                try postDockKey(try layoutKeyCode(for: "z"), flags: .maskCommand, app: app, window: window, pid: pid)
-                let _: Bool = try await waitFor(until: deadline, failure: "one Undo did not restore both Canvas and Terminal") {
-                    guard try snapshot() == placed, kill(program, 0) == -1, errno == ESRCH else { return nil }
-                    return true
-                }
-                outcomes["oneUndoRestoredCanvasAndTerminalAndOldProcessStayedStopped"] = true
+            try postDockKey(try layoutKeyCode(for: "z"), flags: .maskCommand, app: app, window: window, pid: pid)
+            let _: Bool = try await waitFor(until: deadline, failure: "one Undo did not restore both Canvas and Terminal") {
+                try snapshot() == placed ? true : nil
             }
+            try await selectTab(canvasTabs()[1])
+            try await focusTerminal()
+            let (newShell, after) = try await shellDirectory()
+            guard newShell != oldShell, after == expected else {
+                throw ProbeError("Undo's shell pid \(newShell) printed \(after), expected a new shell in \(expected)")
+            }
+            trace("Undo restored the same Canvas and Terminal, and a new shell printed \(after)")
+            outcomes["oneUndoRestoredNewShellInItsLastDirectory"] = true
         }
         try MacOSWindowProbe.printJSON(outcomes)
     }

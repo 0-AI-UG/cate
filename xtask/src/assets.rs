@@ -152,7 +152,7 @@ fn collect_test_declarations(
                         ) | ("xtask/src/testing.rs", "bonjour")
                             | (
                                 "xtask/tests/phase2_desktop_panels.rs",
-                                "closing_a_native_editor_handles_clean_cancel_and_discard"
+                                "closing_a_native_editor_handles_clean_and_save"
                             )
                             | (
                                 "crates/cate-desktop/tests/phase4_browser_workspace_upload.rs",

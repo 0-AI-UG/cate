@@ -44,6 +44,13 @@ fn the_trust_card_starts_on_the_safe_answer() {
 fn the_trust_card_opens_the_workspace_only_after_a_deliberate_pick() {
     let mut app = App::launch("trusted", &[("notes.txt", "")], None, &[], false);
     app.wait_active("AXButton", "Don't open");
+    // A digit answers other questions, but not this one.
+    for digit in ["1", "2"] {
+        app.key(digit);
+        // Time for an answer, which must not come.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        app.wait_active("AXButton", "Don't open");
+    }
     app.key("down");
     app.wait_active("AXButton", "Trust and open");
     app.key("enter");
