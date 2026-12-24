@@ -362,6 +362,7 @@ async fn opening_a_real_recorded_edit_reveals_its_path_to_the_other_review_clien
     let request = EditDiffRequest {
         record: record.id,
         path: file.changed.path.clone(),
+        page: 0,
     };
     assert!(
         review_b

@@ -302,7 +302,7 @@ async fn desktop_review_retains_and_groups_committed_edits_from_a_clean_checkout
         records
             .records
             .iter()
-            .all(|edit| edit.source == source && edit.matching_commit.is_none())
+            .all(|edit| edit.source == source && edit.commit().is_none())
     );
 
     fixture_git(
@@ -336,7 +336,8 @@ async fn desktop_review_retains_and_groups_committed_edits_from_a_clean_checkout
             if screen.page.as_ref().is_some_and(|page| {
                 page.records.len() == 2
                     && page.records.iter().all(|edit| {
-                        edit.source == source && edit.matching_commit.as_deref() == Some(hash)
+                        edit.source == source
+                            && edit.commit().is_some_and(|commit| commit.id == hash)
                     })
             }) {
                 return;
@@ -435,56 +436,40 @@ async fn native_review_loads_an_authenticated_thousand_row_diff_in_bounded_displ
     })
     .await
     .expect("the authenticated large edit must appear in an unfiltered Review");
-    let file = EditDiffRequest { record: id, path };
+    let file = EditDiffRequest {
+        record: id,
+        path,
+        page: 0,
+    };
     review.act(&mut client, &panel, ReviewAction::File(file.clone()));
-    settle_review(&mut review, &mut client, &panel, |screen| {
-        screen
-            .open_file(&file)
-            .and_then(|open| open.diff.as_ref())
-            .is_some()
-    })
-    .await;
-    let diff = review
-        .screen()
-        .panel(&panel)
-        .unwrap()
-        .open_file(&file)
-        .unwrap()
-        .diff
-        .clone()
-        .unwrap();
-    assert!(
-        serde_json::to_value(diff.as_ref())
-            .unwrap()
-            .get("patch")
-            .is_none()
-    );
-    let rows = ReviewDiffRows::new(diff.fragment.as_ref().unwrap()).unwrap();
-    for from in 0..2 {
+    let mut shown = Vec::new();
+    for page in 0..5 {
+        settle_review(&mut review, &mut client, &panel, |screen| {
+            screen
+                .open_file(&file)
+                .is_some_and(|open| open.page == page && open.diff.is_some())
+        })
+        .await;
+        let screen = review.screen().panel(&panel).unwrap();
+        let diff = screen.open_file(&file).unwrap().diff.clone().unwrap();
+        assert_eq!((diff.page as usize, diff.pages), (page, 5));
+        let rows = ReviewDiffRows::new(diff.fragment.as_ref().unwrap()).unwrap();
+        let rows = rows.page(0);
+        assert_eq!((rows.page_count, rows.rows.len()), (1, 200));
+        let line = rows.rows[0].new.unwrap().text.to_owned();
+        shown.push((line, diff.sections[0].new_start));
         review.act(
             &mut client,
             &panel,
             ReviewAction::Rows {
-                diff: diff.clone(),
-                from,
-                to: from + 1,
+                diff,
+                from: page,
+                to: page + 1,
             },
         );
     }
-    let open = review
-        .screen()
-        .panel(&panel)
-        .unwrap()
-        .open_file(&file)
-        .unwrap();
-    assert_eq!(open.page, 2);
-    let shown = rows.page(open.page);
-    assert_eq!(
-        (shown.page_count, shown.total_rows, shown.rows.len()),
-        (5, 1000, 200)
-    );
-    let first = shown.rows[0].new.unwrap();
-    assert_eq!((first.number, first.text), (401, "line 401\n"));
+    let first_line = |page: u32| (format!("line {}\n", page * 200 + 1), page * 200 + 1);
+    assert_eq!(shown, (0..5).map(first_line).collect::<Vec<_>>());
     let other_source = review
         .screen()
         .panel(&panel)

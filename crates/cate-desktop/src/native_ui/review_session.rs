@@ -122,7 +122,7 @@ pub(super) struct ReviewScreen {
 pub(super) struct OpenReviewFile {
     pub request: EditDiffRequest,
     pub record: Arc<RecordedEdit>,
-    /// The captured diff, once loaded.
+    /// The shown page of the captured diff, once loaded.
     pub diff: Option<Arc<EditDiff>>,
     pub page: usize,
 }
@@ -137,13 +137,15 @@ impl ReviewCommitGroup {
     pub(super) fn for_record(record: &RecordedEdit) -> Option<Self> {
         Some(Self {
             pull_request: record.pull_request,
-            commit: record.matching_commit.clone()?,
+            commit: record.commit()?.id.clone(),
         })
     }
 
     fn contains(&self, record: &RecordedEdit) -> bool {
         self.pull_request == record.pull_request
-            && record.matching_commit.as_deref() == Some(self.commit.as_str())
+            && record
+                .commit()
+                .is_some_and(|commit| commit.id == self.commit)
     }
 }
 
@@ -364,7 +366,7 @@ impl ReviewSession {
                     if let Some(request) = loaded
                         && let Some(open) = Arc::make_mut(&mut self.screen.open)
                             .iter_mut()
-                            .find(|open| open.request == request)
+                            .find(|open| open.request == request && open.page == diff.page as usize)
                     {
                         open.diff = Some(Arc::new(diff));
                     }
@@ -498,7 +500,10 @@ impl ReviewSession {
                     client.agent_review().cancel(panel);
                 }
             }
-            ReviewAction::Rows { diff, from, to } => self.turn_diff_page(&diff, from, to),
+            ReviewAction::Rows { diff, from, to } => {
+                self.turn_diff_page(&diff, from, to);
+                self.load_next_diff(client, panel);
+            }
             _ => {}
         }
     }
@@ -540,8 +545,11 @@ impl ReviewSession {
             return;
         }
         if let Some(open) = self.screen.open.iter().find(|open| open.diff.is_none()) {
-            let request = open.request.clone();
-            self.in_flight = Some(request.clone());
+            let request = EditDiffRequest {
+                page: open.page as u32,
+                ..open.request.clone()
+            };
+            self.in_flight = Some(open.request.clone());
             self.screen.loading = true;
             client
                 .agent_review()
@@ -560,7 +568,9 @@ impl ReviewSession {
             return;
         };
         if self.record_for(&self.screen.open[index].request).is_some() {
-            Arc::make_mut(&mut self.screen.open)[index].page = to;
+            let open = &mut Arc::make_mut(&mut self.screen.open)[index];
+            open.page = to;
+            open.diff = None;
         }
     }
 
@@ -579,7 +589,11 @@ impl ReviewSession {
     fn history_request(&self) -> EditHistoryRequest {
         EditHistoryRequest {
             checkout: Some(EditCheckout::of(self.checkout.as_ref())),
-            source: self.screen.source.clone(),
+            source: self
+                .screen
+                .source
+                .as_ref()
+                .map(|source| source.panel.clone()),
             before: self.cursors.last().copied(),
             limit: MAX_EDIT_HISTORY_PAGE,
         }
@@ -799,8 +813,15 @@ mod tests {
         }])
     }
     use cate_model::AgentProvider;
+    fn commit(id: &str) -> EditCommit {
+        EditCommit {
+            id: id.into(),
+            message: None,
+            date: None,
+        }
+    }
     use cate_protocol::{
-        agent_rpc::{EditCoverage, EditFile, EditHistoryCursor},
+        agent_rpc::{EditCommit, EditCoverage, EditFile, EditHistoryCursor},
         file_rpc::FilePath,
         repository_rpc::{ChangeKind, ChangedFile, DiffHunk, DiffSide, FileDiff},
     };
@@ -843,6 +864,10 @@ mod tests {
                 kind: ChangeKind::Added,
             },
             coverage: EditCoverage::Fragment,
+            additions: None,
+            deletions: None,
+            commit: None,
+            uncommitted: false,
         };
         let record = RecordedEdit {
             id: 1,
@@ -856,18 +881,21 @@ mod tests {
             turn: None,
             pull_request: None,
             source_title: None,
-            matching_commit: None,
+            created_at: None,
             files: vec![file.clone()],
         };
         let history = EditHistoryPage {
             cursor: EditHistoryCursor { epoch, revision: 1 },
             records: vec![record.clone()],
             next: Some(record.id),
-            truncated: false,
+            incomplete: false,
             lines: Vec::new(),
         };
         let diff = Arc::new(EditDiff {
             file,
+            page: 0,
+            pages: 1,
+            sections: Vec::new(),
             fragment: Some(FileDiff {
                 old: DiffSide::Missing,
                 new: DiffSide::Text {
@@ -888,6 +916,7 @@ mod tests {
                     EditDiffRequest {
                         record: record.id,
                         path: diff.file.changed.path.clone(),
+                        page: 0,
                     },
                     &record,
                     Some(diff.clone()),
@@ -910,9 +939,10 @@ mod tests {
 
         session.turn_diff_page(&diff, 0, 1);
         assert_eq!(session.screen.open[0].page, 1);
+        // The next page has to be read before the buttons can turn again.
+        assert!(session.screen.open[0].diff.is_none());
         session.turn_diff_page(&diff, 1, 2);
-        session.turn_diff_page(&diff, 1, 0);
-        assert_eq!(session.screen.open[0].page, 2);
+        assert_eq!(session.screen.open[0].page, 1);
 
         // Closing and reopening the same file produces a fresh capture.
         let reopened = Arc::new(diff.as_ref().clone());
@@ -940,7 +970,7 @@ mod tests {
             turn: None,
             pull_request: Some(42),
             source_title: None,
-            matching_commit: Some("0123456789abcdef0123456789abcdef01234567".into()),
+            created_at: None,
             files: vec![EditFile {
                 changed: ChangedFile {
                     path: FilePath::Utf8("fixture.txt".into()),
@@ -948,7 +978,16 @@ mod tests {
                     kind: ChangeKind::Added,
                 },
                 coverage: EditCoverage::Unavailable,
+                additions: None,
+                deletions: None,
+                commit: Some(commit("0123456789abcdef0123456789abcdef01234567")),
+                uncommitted: false,
             }],
+        };
+        let committed = |hash: Option<&str>| {
+            let mut files = original.files.clone();
+            files[0].commit = hash.map(commit);
+            files
         };
         let same_group = RecordedEdit {
             id: 2,
@@ -961,20 +1000,24 @@ mod tests {
         };
         let other_commit = RecordedEdit {
             id: 4,
-            matching_commit: Some("fedcba9876543210fedcba9876543210fedcba98".into()),
+            files: committed(Some("fedcba9876543210fedcba9876543210fedcba98")),
             ..original.clone()
         };
         let conversation = RecordedEdit {
             id: 5,
-            matching_commit: None,
+            files: committed(None),
             ..original.clone()
         };
         let request = |record: &RecordedEdit| EditDiffRequest {
             record: record.id,
             path: record.files[0].changed.path.clone(),
+            page: 0,
         };
         let diff = Arc::new(EditDiff {
             file: original.files[0].clone(),
+            page: 0,
+            pages: 1,
+            sections: Vec::new(),
             fragment: None,
         });
         let page = EditHistoryPage {
@@ -990,7 +1033,7 @@ mod tests {
                 original.clone(),
             ],
             next: None,
-            truncated: false,
+            incomplete: false,
             lines: Vec::new(),
         };
         let mut session = ReviewSession {
@@ -1046,6 +1089,10 @@ mod tests {
                 kind: ChangeKind::Modified,
             },
             coverage: EditCoverage::Unavailable,
+            additions: None,
+            deletions: None,
+            commit: None,
+            uncommitted: false,
         };
         let record = RecordedEdit {
             id: 3,
@@ -1059,18 +1106,22 @@ mod tests {
             turn: None,
             pull_request: None,
             source_title: None,
-            matching_commit: None,
+            created_at: None,
             files: vec![file("one.txt"), file("two.txt")],
         };
         let open = |index: usize| {
             let diff = Arc::new(EditDiff {
                 file: record.files[index].clone(),
+                page: 0,
+                pages: 1,
+                sections: Vec::new(),
                 fragment: None,
             });
             OpenReviewFile {
                 request: EditDiffRequest {
                     record: record.id,
                     path: record.files[index].changed.path.clone(),
+                    page: 0,
                 },
                 record: Arc::new(record.clone()),
                 diff: Some(diff),
@@ -1119,7 +1170,7 @@ mod tests {
             turn: None,
             pull_request: None,
             source_title: title.map(str::to_owned),
-            matching_commit: None,
+            created_at: None,
             files: vec![EditFile {
                 changed: ChangedFile {
                     path: FilePath::Utf8("fixture.txt".into()),
@@ -1127,6 +1178,10 @@ mod tests {
                     kind: ChangeKind::Added,
                 },
                 coverage: EditCoverage::Unavailable,
+                additions: None,
+                deletions: None,
+                commit: None,
+                uncommitted: false,
             }],
         };
         let mut session = ReviewSession {
@@ -1140,7 +1195,7 @@ mod tests {
             },
             records,
             next: None,
-            truncated: false,
+            incomplete: false,
             lines: Vec::new(),
         };
         session.install_page(page(
@@ -1190,7 +1245,7 @@ mod tests {
             turn: None,
             pull_request: None,
             source_title: None,
-            matching_commit: None,
+            created_at: None,
             files: vec![EditFile {
                 changed: ChangedFile {
                     path: FilePath::Utf8("fixture.txt".into()),
@@ -1198,6 +1253,10 @@ mod tests {
                     kind: ChangeKind::Added,
                 },
                 coverage: EditCoverage::Unavailable,
+                additions: None,
+                deletions: None,
+                commit: None,
+                uncommitted: false,
             }],
         };
         let limit = MAX_CLOSED_SOURCES as u64;
@@ -1208,6 +1267,7 @@ mod tests {
                     EditDiffRequest {
                         record: retained.id,
                         path: retained.files[0].changed.path.clone(),
+                        page: 0,
                     },
                     &retained,
                     None,
@@ -1226,7 +1286,7 @@ mod tests {
             },
             records: vec![record(3, limit + 1), record(2, limit + 1)],
             next: None,
-            truncated: false,
+            incomplete: false,
             lines: Vec::new(),
         });
         assert_eq!(session.closed.len(), MAX_CLOSED_SOURCES);
@@ -1245,7 +1305,7 @@ mod tests {
             },
             records: Vec::new(),
             next: None,
-            truncated: false,
+            incomplete: false,
             lines: Vec::new(),
         });
         assert_eq!(session.closed.len(), MAX_CLOSED_SOURCES);
@@ -1255,7 +1315,7 @@ mod tests {
             cursor: EditHistoryCursor { epoch, revision: 3 },
             records: Vec::new(),
             next: None,
-            truncated: false,
+            incomplete: false,
             lines: Vec::new(),
         });
         assert_eq!(session.closed.len(), MAX_CLOSED_SOURCES);
@@ -1277,7 +1337,7 @@ mod tests {
             turn: None,
             pull_request: None,
             source_title: None,
-            matching_commit: None,
+            created_at: None,
             files: vec![EditFile {
                 changed: ChangedFile {
                     path: FilePath::Utf8("fixture.txt".into()),
@@ -1285,6 +1345,10 @@ mod tests {
                     kind: ChangeKind::Added,
                 },
                 coverage: EditCoverage::Unavailable,
+                additions: None,
+                deletions: None,
+                commit: None,
+                uncommitted: false,
             }],
         };
         let other_path = FilePath::Utf8("second.txt".into());
@@ -1298,15 +1362,19 @@ mod tests {
             },
             records: vec![record.clone()],
             next: None,
-            truncated: false,
+            incomplete: false,
             lines: Vec::new(),
         };
         let file = EditDiffRequest {
             record: 1,
             path: record.files[0].changed.path.clone(),
+            page: 0,
         };
         let diff = Arc::new(EditDiff {
             file: record.files[0].clone(),
+            page: 0,
+            pages: 1,
+            sections: Vec::new(),
             fragment: None,
         });
         let mut session = ReviewSession {
@@ -1320,8 +1388,9 @@ mod tests {
         };
         let mut updated = page;
         updated.cursor.revision = 2;
-        updated.records[0].matching_commit =
-            Some("0123456789abcdef0123456789abcdef01234567".into());
+        for file in &mut updated.records[0].files {
+            file.commit = Some(commit("0123456789abcdef0123456789abcdef01234567"));
+        }
         session.install_page(updated.clone());
         assert_eq!(
             Some(session.screen.open[0].record.as_ref()),
@@ -1373,12 +1442,14 @@ mod tests {
         let sibling = EditDiffRequest {
             record: retained.id,
             path: other_path,
+            page: 0,
         };
         assert_eq!(session.record_for(&sibling), Some(retained.as_ref()));
         assert_eq!(
             session.record_for(&EditDiffRequest {
                 record: retained.id,
                 path: unrelated_path,
+                page: 0
             }),
             None
         );

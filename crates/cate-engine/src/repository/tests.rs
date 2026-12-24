@@ -703,9 +703,26 @@ fn reads_preserve_bounds_types_and_confined_paths() {
     );
 }
 
+fn tracked(
+    path: &str,
+    blocks: &super::patch::Blocks,
+    captured: &super::patch_history::Captured,
+) -> super::patch_history::Tracked {
+    super::patch_history::Tracked {
+        key: (1, 0),
+        path: path.into(),
+        old_path: None,
+        checkout: captured.checkout.clone(),
+        blocks: std::sync::Arc::new(blocks.clone()),
+        created_at: Some(0),
+        base: captured.base.clone(),
+        commit: None,
+    }
+}
+
 #[test]
 fn matching_commit_accepts_a_workspace_opened_at_a_linked_checkout() {
-    use super::agent_attribution::Observation;
+    use super::{patch::Patch, patch_history};
     use cate_foundation::ConfinedDirectory;
 
     let (_fixture, root) = fixture();
@@ -716,27 +733,80 @@ fn matching_commit_accepts_a_workspace_opened_at_a_linked_checkout() {
         &root,
         &["worktree", "add", "-b", "linked", linked.to_str().unwrap()],
     );
-    let file = Path::new("new.txt");
     let contents = "captured content\n";
-    fs::write(linked.join(file), contents).unwrap();
+    fs::write(linked.join("new.txt"), contents).unwrap();
     let identity = ConfinedDirectory::open(&linked)
         .unwrap()
         .durable_identity()
         .unwrap()
         .0;
-    let baseline = Observation::open(&linked, identity, &linked)
-        .unwrap()
-        .capture_additions([(file, contents)].into_iter())
-        .unwrap();
+    let blocks = Patch::whole("", contents).blocks();
+    let captured =
+        patch_history::capture(&linked, identity, &[(Path::new("new.txt"), None, &blocks)]);
+    let edit = [tracked("new.txt", &blocks, &captured[0])];
+    let history = patch_history::PatchHistory::default();
+    let pending = history.reconcile(&linked, identity, &edit);
+    assert!(pending[&(1, 0)].uncommitted && pending[&(1, 0)].commit.is_none());
     git(&linked, &["add", "new.txt"]);
     git(&linked, &["commit", "-m", "Linked addition"]);
-    let commit = git(&linked, &["rev-parse", "HEAD"]);
-    let observation = Observation::open(&linked, identity, &linked).unwrap();
-    assert_eq!(
-        observation.match_additions(&baseline, [(file, contents)].into_iter()),
-        Some(commit.as_str())
-    );
-    assert!(observation.unchanged());
+    let found = &history.reconcile(&linked, identity, &edit)[&(1, 0)];
+    let commit = found.commit.as_ref().unwrap();
+    assert_eq!(commit.id, git(&linked, &["rev-parse", "HEAD"]));
+    assert_eq!(commit.message.as_deref(), Some("Linked addition"));
+    assert!(commit.date.is_some() && !found.uncommitted && !found.reverted);
+}
+
+/// A renamed and changed file is found under both names, and an edit whose
+/// worktree is gone is not taken for one that was taken back.
+#[test]
+fn recorded_edits_follow_renames_and_outlive_their_worktree() {
+    use super::{patch::Patch, patch_history};
+    use cate_foundation::ConfinedDirectory;
+
+    let (_fixture, root) = fixture();
+    git(&root, &["init", "-b", "main"]);
+    let old = "one\ntwo\nthree\nfour\n";
+    let new = old.replace("two", "2");
+    fs::write(root.join("old.txt"), old).unwrap();
+    git(&root, &["add", "old.txt"]);
+    git(&root, &["commit", "-m", "Baseline"]);
+    git(&root, &["worktree", "add", "-b", "side", "side"]);
+    let identity = ConfinedDirectory::open(&root)
+        .unwrap()
+        .durable_identity()
+        .unwrap()
+        .0;
+    let rename = |directory: &Path| {
+        fs::remove_file(directory.join("old.txt")).unwrap();
+        fs::write(directory.join("new.txt"), &new).unwrap();
+    };
+    rename(&root);
+    rename(&root.join("side"));
+    let blocks = Patch::fragment("two", "2").blocks();
+    let files = [("old.txt", "new.txt"), ("side/old.txt", "side/new.txt")];
+    let asked: Vec<_> = files
+        .iter()
+        .map(|(old, new)| (Path::new(new), Some(Path::new(old)), &blocks))
+        .collect();
+    let captured = patch_history::capture(&root, identity, &asked);
+    assert!(captured.iter().all(|file| file.base.is_some()));
+    let edits: Vec<_> = files
+        .iter()
+        .zip(&captured)
+        .enumerate()
+        .map(|(index, ((old, new), captured))| patch_history::Tracked {
+            key: (1, index),
+            old_path: Some(old.into()),
+            ..tracked(new, &blocks, captured)
+        })
+        .collect();
+    git(&root, &["add", "-A", "old.txt", "new.txt"]);
+    git(&root, &["commit", "-m", "Rename"]);
+    git(&root, &["worktree", "remove", "--force", "side"]);
+    let found = patch_history::PatchHistory::default().reconcile(&root, identity, &edits);
+    let commit = found[&(1, 0)].commit.as_ref().unwrap();
+    assert_eq!(commit.message.as_deref(), Some("Rename"));
+    assert!(!found.contains_key(&(1, 1)));
 }
 
 #[test]

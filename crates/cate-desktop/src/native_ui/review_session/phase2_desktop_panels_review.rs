@@ -2,7 +2,6 @@ use super::{
     OpenReviewFile, ReviewAction, ReviewScreen, ReviewSession, ReviewSource,
     phase2_shared_review::{observe_sequence, open, start_engine, stop_engine, workspace},
 };
-use cate_client::ReviewDiffRows;
 use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
 use cate_model::{
     AgentProvider, Batch, ClientId, DockId, EpochId, Operation, Panel, PanelId, PanelKind,
@@ -16,7 +15,7 @@ use cate_protocol::{
         ReadEditDiff, RecordedEdit,
     },
     file_rpc::FilePath,
-    repository_rpc::{ChangeKind, ChangedFile, DiffHunk, DiffSide, FileDiff},
+    repository_rpc::{ChangeKind, ChangedFile, DiffSide, FileDiff},
     terminal_rpc::SessionId,
 };
 use cate_test_support::TestRun;
@@ -37,7 +36,7 @@ fn review() -> (PanelId, LocalReconnectSession, ReviewSession, RecordedEdit) {
         turn: None,
         pull_request: None,
         source_title: None,
-        matching_commit: None,
+        created_at: None,
         files: (0..21)
             .map(|index| EditFile {
                 changed: ChangedFile {
@@ -46,6 +45,10 @@ fn review() -> (PanelId, LocalReconnectSession, ReviewSession, RecordedEdit) {
                     kind: ChangeKind::Added,
                 },
                 coverage: EditCoverage::Fragment,
+                additions: None,
+                deletions: None,
+                commit: None,
+                uncommitted: false,
             })
             .collect(),
     };
@@ -66,7 +69,7 @@ fn review() -> (PanelId, LocalReconnectSession, ReviewSession, RecordedEdit) {
                 cursor: EditHistoryCursor { epoch, revision: 1 },
                 records: vec![record.clone()],
                 next: None,
-                truncated: false,
+                incomplete: false,
                 lines: Vec::new(),
             })),
             ..Default::default()
@@ -112,6 +115,7 @@ fn review_lists_all_files_without_loading_diffs_before_expansion() {
     let request = EditDiffRequest {
         record: record.id,
         path: FilePath::Utf8("file20.ts".into()),
+        page: 0,
     };
     assert_eq!(
         session.screen.page.as_ref().unwrap().records[0].files.len(),
@@ -150,26 +154,19 @@ fn review_page_navigation_switches_to_disjoint_bounded_rows_from_the_captured_di
     let request = EditDiffRequest {
         record: record.id,
         path: file.changed.path.clone(),
+        page: 0,
     };
-    let first = "first page\n";
-    let second = "second page\n";
     let diff = Arc::new(EditDiff {
         file,
+        page: 0,
+        pages: 25,
+        sections: Vec::new(),
         fragment: Some(FileDiff {
             old: DiffSide::Missing,
             new: DiffSide::Text {
-                text: format!(
-                    "{first}{}{second}{}",
-                    "line\n".repeat(199),
-                    "line\n".repeat(4799)
-                ),
+                text: "line\n".repeat(200),
             },
-            hunks: Some(vec![DiffHunk {
-                old_start: 0,
-                old_end: 0,
-                new_start: 0,
-                new_end: 5000,
-            }]),
+            hunks: None,
         }),
     });
     session.screen.open = Arc::new(vec![OpenReviewFile {
@@ -178,14 +175,6 @@ fn review_page_navigation_switches_to_disjoint_bounded_rows_from_the_captured_di
         diff: Some(diff.clone()),
         page: 0,
     }]);
-    let rows = ReviewDiffRows::new(diff.fragment.as_ref().unwrap()).unwrap();
-    let start = rows.page(session.screen.open_file(&request).unwrap().page);
-    assert_eq!(
-        (start.total_rows, start.page_count, start.rows.len()),
-        (5000, 25, 200)
-    );
-    assert_eq!(start.rows[0].new.unwrap().text, first);
-
     session.act(
         &mut client,
         &panel,
@@ -195,12 +184,15 @@ fn review_page_navigation_switches_to_disjoint_bounded_rows_from_the_captured_di
             to: 1,
         },
     );
-    let next = rows.page(session.screen.open_file(&request).unwrap().page);
-    assert_eq!(next.rows.len(), 200);
-    let line = next.rows[0].new.unwrap();
-    assert_eq!((line.number, line.text), (201, second));
-    assert!(next.rows.iter().all(|row| row.new.unwrap().text != first));
+    // The next rows are read then, and only those.
+    let next = EditDiffRequest { page: 1, ..request };
+    assert_eq!(
+        client.agent_review().take_request(),
+        Some(ReadEditDiff::request(1, &next).unwrap())
+    );
     assert!(client.agent_review().take_request().is_none());
+    assert_eq!(session.screen.open[0].page, 1);
+    assert!(session.screen.open[0].diff.is_none());
 }
 
 #[test]
@@ -239,7 +231,7 @@ fn review_can_request_a_terminal_source_without_recorded_edits() {
                 1,
                 &EditHistoryRequest {
                     checkout: Some(EditCheckout::Primary),
-                    source: Some(source),
+                    source: Some(source.panel),
                     before: None,
                     limit: MAX_EDIT_HISTORY_PAGE,
                 },
@@ -322,7 +314,7 @@ async fn review_closed_source_uses_the_terminal_title_after_panel_removal() {
             },
             records,
             next: None,
-            truncated: false,
+            incomplete: false,
             lines: Vec::new(),
         })
         .unwrap()
@@ -356,7 +348,7 @@ async fn review_closed_source_uses_the_terminal_title_after_panel_removal() {
         &review_panel,
         ReviewAction::Source(Some(other.clone())),
     );
-    let filtered = take_history(&mut client, Some(other.clone()));
+    let filtered = take_history(&mut client, Some(other.panel.clone()));
     client
         .agent_review()
         .receive(filtered, history(2, Vec::new()));
@@ -372,7 +364,7 @@ async fn review_closed_source_uses_the_terminal_title_after_panel_removal() {
         &review_panel,
         ReviewAction::Source(Some(selected)),
     );
-    take_history(&mut client, Some(closed));
+    take_history(&mut client, Some(closed.panel));
 
     client.stop();
     stop_engine(runtime).await;

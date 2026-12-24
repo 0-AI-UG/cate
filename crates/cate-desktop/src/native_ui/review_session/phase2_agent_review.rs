@@ -52,9 +52,7 @@ async fn seed_review(fixture: &TestRun, paths: &WorkspacePaths, panel: &PanelId)
     );
 }
 
-fn scope(
-    source: Option<cate_protocol::terminal_rpc::SessionId>,
-) -> cate_protocol::agent_rpc::ReviewPromptRequest {
+fn scope(source: Option<PanelId>) -> cate_protocol::agent_rpc::ReviewPromptRequest {
     cate_protocol::agent_rpc::ReviewPromptRequest {
         checkout: None,
         source,
@@ -84,11 +82,7 @@ async fn desktop_review_reads_cold_and_warm_recorded_history_without_git() {
     let mut review = ReviewSessions::default();
     settle_review(&mut review, &mut client, &panel, populated).await;
     let cold = review.screen().panel(&panel).unwrap().page.clone().unwrap();
-    assert!(
-        cold.records
-            .iter()
-            .all(|record| record.matching_commit.is_none())
-    );
+    assert!(cold.records.iter().all(|record| record.commit().is_none()));
     assert!(
         cold.records
             .iter()
@@ -116,7 +110,7 @@ async fn desktop_review_reads_cold_and_warm_recorded_history_without_git() {
     assert!(!paths.workspace().join(".git").exists());
     // "Review with…" covers every record, or exactly the chosen source.
     let all = client.agent_review_prompt(&scope(None)).await.unwrap();
-    let source = cold.records[0].source.clone();
+    let source = cold.records[0].source.panel.clone();
     let scoped = client
         .agent_review_prompt(&scope(Some(source)))
         .await
@@ -147,6 +141,7 @@ async fn retargeting_review_to_its_recorded_source_preserves_the_expanded_file()
     let file = EditDiffRequest {
         record: record.id,
         path: record.files[0].changed.path.clone(),
+        page: 0,
     };
     review.act(&mut client, &panel, ReviewAction::File(file.clone()));
     settle_review(&mut review, &mut client, &panel, |screen| {

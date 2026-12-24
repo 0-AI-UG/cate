@@ -136,7 +136,7 @@ impl SharedReview {
         assert!(a.records.is_empty());
         assert!(a.lines.is_empty());
         assert!(a.next.is_none());
-        assert!(!a.truncated);
+        assert!(!a.incomplete);
     }
 
     async fn finish(self) {

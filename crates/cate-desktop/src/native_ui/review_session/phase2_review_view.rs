@@ -64,6 +64,7 @@ async fn recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_l
     let file = EditDiffRequest {
         record: record.id,
         path: record.files[0].changed.path.clone(),
+        page: 0,
     };
     assert!(client.agent_review().take_request().is_none());
 
@@ -141,7 +142,7 @@ async fn recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_l
     };
     assert_eq!(method, EditHistory::SPEC.name);
     let history = EditHistory::decode_params(params).unwrap();
-    assert_eq!(history.source.as_ref(), Some(&captured_source));
+    assert_eq!(history.source.as_ref(), Some(&captured_source.panel));
     assert!(review.screen().panel(&panel).unwrap().loading);
     // Deliver a rejected history request at the production client receipt
     // boundary, then let an explicit retry reach the real fixture runtime.

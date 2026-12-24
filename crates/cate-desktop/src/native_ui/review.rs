@@ -9,7 +9,7 @@ use crate::native_ui::design::ui_px;
 use cate_client::{ReviewDiffLine, ReviewDiffRow, ReviewDiffRows};
 use cate_model::{AgentProvider, PanelId};
 use cate_protocol::{
-    agent_rpc::{EditDiffRequest, EditFile, RecordedEdit},
+    agent_rpc::{EditDiffRequest, EditFile, EditSection, RecordedEdit},
     repository_rpc::ChangeKind,
 };
 use gpui_kit::{
@@ -481,8 +481,8 @@ fn groups<'a>(records: impl Iterator<Item = &'a RecordedEdit>) -> Vec<Vec<&'a Re
 }
 
 fn same_commit_or_conversation(left: &RecordedEdit, right: &RecordedEdit) -> bool {
-    match (&left.matching_commit, &right.matching_commit) {
-        (Some(left), Some(right)) => left == right,
+    match (left.commit(), right.commit()) {
+        (Some(left), Some(right)) => left.id == right.id,
         (None, None) => left.source == right.source && left.conversation == right.conversation,
         _ => false,
     }
@@ -660,6 +660,7 @@ fn render_record(
             let request = EditDiffRequest {
                 record: record.id,
                 path: file.changed.path.clone(),
+                page: 0,
             };
             let open = screen.open_file(&request);
             let label = file_path_label(&request.path);
@@ -667,6 +668,18 @@ fn render_record(
                 Some(from) => format!("{} → {label}", file_path_label(from)),
                 None => label.clone(),
             };
+            let small = |text: String| {
+                div()
+                    .flex_none()
+                    .max_w(ui_px(128.0))
+                    .truncate()
+                    .text_size(ui_px(10.0))
+                    .text_color(muted)
+                    .child(text)
+            };
+            let state = file.commit.is_some() || file.uncommitted;
+            let state = state.then(|| small(edit_state(file)));
+            let captured = record.created_at.and_then(edit_time).map(small);
             // Legacy file rows: caret, mono path and change letter; an open
             // row stacks its diff below.
             let row = div()
@@ -694,12 +707,22 @@ fn render_record(
                         .font_family("Menlo")
                         .child(shown),
                 )
+                .children(state)
+                .children(captured)
                 .child(
                     div()
                         .flex_none()
                         .text_xs()
                         .text_color(muted)
                         .child(change_letter(file.changed.kind)),
+                )
+                .children(
+                    file.additions
+                        .map(|lines| line_count("+", lines.into(), theme.success)),
+                )
+                .children(
+                    file.deletions
+                        .map(|lines| line_count("−", lines.into(), theme.danger)),
                 );
             div()
                 .flex()
@@ -735,6 +758,36 @@ fn render_record(
     div().flex().flex_col().children(files).into_any_element()
 }
 
+/// Where Git has the change: `hash · message`, or not in a commit.
+fn edit_state(file: &EditFile) -> String {
+    match &file.commit {
+        Some(commit) => {
+            let short = commit.id.get(..7).unwrap_or(&commit.id);
+            match &commit.message {
+                Some(message) => format!("{short} · {message}"),
+                None => short.to_owned(),
+            }
+        }
+        None if file.uncommitted => "Uncommitted edit".into(),
+        None => "Recorded edit".into(),
+    }
+}
+
+/// A short date and time in the time zone of this Mac.
+fn edit_time(at: i64) -> Option<String> {
+    let at = jiff::Timestamp::from_millisecond(at).ok()?;
+    let at = at.to_zoned(jiff::tz::TimeZone::system());
+    Some(at.strftime("%-m/%-d/%y, %-I:%M %p").to_string())
+}
+
+fn line_count(sign: &str, lines: u64, color: gpui_kit::Hsla) -> gpui_kit::Div {
+    div()
+        .flex_none()
+        .text_size(ui_px(10.0))
+        .text_color(color)
+        .child(format!("{sign}{lines}"))
+}
+
 fn render_diff(
     panel: &PanelId,
     page: usize,
@@ -761,7 +814,6 @@ fn render_diff(
             .child("Could not load this recorded edit.")
             .into_any_element();
     };
-    let page = rows.page(page);
     let border = cx.theme().border;
     let colors = LineColors {
         muted,
@@ -769,69 +821,82 @@ fn render_diff(
         added: cx.theme().success.opacity(0.12),
         word: cx.theme().foreground.opacity(0.15),
     };
-    let blocks = diff_blocks(&page.rows);
     let mut lines = Vec::new();
-    for block in &blocks {
-        match block {
-            DiffBlock::Context(old, new) if display.split => lines.push(
-                split_row(
-                    shown(Some(*old), None, Sign::Context, None),
-                    shown(Some(*new), None, Sign::Context, None),
+    for (header, rows) in hunks(rows.page(0).rows, &diff.sections) {
+        lines.extend(header.map(|header| {
+            div()
+                .flex_none()
+                .px_3()
+                .py_1()
+                .border_y_1()
+                .border_color(border)
+                .bg(cx.theme().secondary)
+                .text_color(muted)
+                .child(header)
+        }));
+        for block in &diff_blocks(&rows) {
+            match block {
+                DiffBlock::Context(old, new) if display.split => lines.push(
+                    split_row(
+                        shown(Some(*old), None, Sign::Context, None),
+                        shown(Some(*new), None, Sign::Context, None),
+                        display,
+                        &colors,
+                    )
+                    .border_color(border),
+                ),
+                DiffBlock::Context(old, new) => lines.push(unified_line(
+                    shown(Some(*old), Some(*new), Sign::Context, None),
                     display,
                     &colors,
-                )
-                .border_color(border),
-            ),
-            DiffBlock::Context(old, new) => lines.push(unified_line(
-                shown(Some(*old), Some(*new), Sign::Context, None),
-                display,
-                &colors,
-            )),
-            DiffBlock::Change { removed, added } if display.split => {
-                for index in 0..removed.len().max(added.len()) {
-                    let (old, new) = (removed.get(index), added.get(index));
-                    fn line<'a>(
-                        line: Option<&ReviewDiffLine<'a>>,
-                        other: Option<&ReviewDiffLine<'a>>,
-                        sign: Sign,
-                    ) -> ShownLine<'a> {
-                        shown(line.copied(), None, sign, other.map(|other| other.text))
+                )),
+                DiffBlock::Change { removed, added } if display.split => {
+                    for index in 0..removed.len().max(added.len()) {
+                        let (old, new) = (removed.get(index), added.get(index));
+                        fn line<'a>(
+                            line: Option<&ReviewDiffLine<'a>>,
+                            other: Option<&ReviewDiffLine<'a>>,
+                            sign: Sign,
+                        ) -> ShownLine<'a> {
+                            shown(line.copied(), None, sign, other.map(|other| other.text))
+                        }
+                        lines.push(
+                            split_row(
+                                line(old, new, Sign::Removed),
+                                line(new, old, Sign::Added),
+                                display,
+                                &colors,
+                            )
+                            .border_color(border),
+                        );
                     }
-                    lines.push(
-                        split_row(
-                            line(old, new, Sign::Removed),
-                            line(new, old, Sign::Added),
+                }
+                DiffBlock::Change { removed, added } => {
+                    for (index, line) in removed.iter().enumerate() {
+                        let other = added.get(index).map(|other| other.text);
+                        lines.push(unified_line(
+                            shown(Some(*line), None, Sign::Removed, other),
                             display,
                             &colors,
-                        )
-                        .border_color(border),
-                    );
-                }
-            }
-            DiffBlock::Change { removed, added } => {
-                for (index, line) in removed.iter().enumerate() {
-                    let other = added.get(index).map(|other| other.text);
-                    lines.push(unified_line(
-                        shown(Some(*line), None, Sign::Removed, other),
-                        display,
-                        &colors,
-                    ));
-                }
-                for (index, line) in added.iter().enumerate() {
-                    let other = removed.get(index).map(|other| other.text);
-                    lines.push(unified_line(
-                        shown(None, Some(*line), Sign::Added, other),
-                        display,
-                        &colors,
-                    ));
+                        ));
+                    }
+                    for (index, line) in added.iter().enumerate() {
+                        let other = removed.get(index).map(|other| other.text);
+                        lines.push(unified_line(
+                            shown(None, Some(*line), Sign::Added, other),
+                            display,
+                            &colors,
+                        ));
+                    }
                 }
             }
         }
     }
     let rows = lines.into_iter();
-    let from = page.page;
+    let from = page;
     let previous = from.saturating_sub(1);
     let next = from + 1;
+    let pages = diff.pages as usize;
     div()
         .flex()
         .flex_col()
@@ -845,14 +910,14 @@ fn render_diff(
                 .when(!display.wrap, |rows| rows.overflow_x_scroll())
                 .children(rows),
         )
-        .when(page.page_count > 1, |view| {
+        .when(pages > 1, |view| {
             let previous_diff = Arc::clone(diff);
             let next_diff = Arc::clone(diff);
             view.child(pagination(
                 "diff page",
                 from,
-                Some(page.page_count),
-                next < page.page_count,
+                Some(pages),
+                next < pages,
                 cx,
                 (panel, move || ReviewAction::Rows {
                     diff: Arc::clone(&previous_diff),
@@ -954,6 +1019,51 @@ fn options_menu(
         },
     )
     .into_any_element()
+}
+
+/// The rows of each hunk, their lines numbered as in the file, below a header
+/// with its place. A fragment has no place: it is one hunk without a header,
+/// and its lines get number zero, which is not shown.
+fn hunks<'a>(
+    rows: Vec<ReviewDiffRow<'a>>,
+    sections: &[EditSection],
+) -> Vec<(Option<String>, Vec<ReviewDiffRow<'a>>)> {
+    let mut hunks: Vec<(Option<&EditSection>, Vec<ReviewDiffRow<'a>>)> = Vec::new();
+    let (mut old, mut new) = (0, 0);
+    let mut sections = sections.iter().peekable();
+    for mut row in rows {
+        // `old` and `new` count the lines above this row.
+        let section = sections.next_if(|next| (next.old, next.new) == (old, new));
+        if section.is_some() || hunks.is_empty() {
+            hunks.push((section, Vec::new()));
+        }
+        let (section, rows) = hunks.last_mut().expect("a hunk was pushed");
+        if let Some(line) = &mut row.old {
+            line.number = section.map_or(0, |section| {
+                (section.old_start + old - section.old) as usize
+            });
+            old += 1;
+        }
+        if let Some(line) = &mut row.new {
+            line.number = section.map_or(0, |section| {
+                (section.new_start + new - section.new) as usize
+            });
+            new += 1;
+        }
+        rows.push(row);
+    }
+    let headed = hunks.into_iter().map(|(section, rows)| {
+        let header = section.map(|section| {
+            let old = rows.iter().filter(|row| row.old.is_some()).count();
+            let new = rows.iter().filter(|row| row.new.is_some()).count();
+            format!(
+                "@@ -{},{old} +{},{new} @@",
+                section.old_start, section.new_start
+            )
+        });
+        (header, rows)
+    });
+    headed.collect()
 }
 
 /// Legacy `pairLines`: context rows, and each run of removed rows with the
@@ -1079,7 +1189,11 @@ fn line_body(line: &ShownLine<'_>, display: ReviewDisplay, colors: &LineColors) 
             .px_1()
             .text_right()
             .text_color(colors.muted)
-            .child(number.map(|number| number.to_string()).unwrap_or_default())
+            .children(
+                number
+                    .filter(|number| *number > 0)
+                    .map(|number| number.to_string()),
+            )
     };
     let sign = match line.sign {
         Sign::Context => " ",
@@ -1204,6 +1318,48 @@ mod tests {
     }
 
     #[test]
+    fn hunks_take_their_header_and_line_numbers_from_their_place() {
+        let line = |number| {
+            Some(ReviewDiffLine {
+                number,
+                text: "x\n",
+            })
+        };
+        let row = |old, new| ReviewDiffRow { old, new };
+        // One added line of a first hunk, then a changed one of a second.
+        let rows = vec![
+            row(None, line(1)),
+            row(line(1), None),
+            row(None, line(2)),
+            row(line(2), line(3)),
+        ];
+        let section = |old, new, old_start, new_start| EditSection {
+            old,
+            new,
+            old_start,
+            new_start,
+        };
+        assert_eq!(
+            hunks(rows.clone(), &[section(0, 0, 7, 8), section(0, 1, 40, 41)]),
+            [
+                (Some("@@ -7,0 +8,1 @@".into()), vec![row(None, line(8))]),
+                (
+                    Some("@@ -40,2 +41,2 @@".into()),
+                    vec![
+                        row(line(40), None),
+                        row(None, line(41)),
+                        row(line(41), line(42)),
+                    ]
+                ),
+            ]
+        );
+        let fragment = hunks(rows, &[]);
+        assert_eq!(fragment.len(), 1);
+        assert!(fragment[0].0.is_none());
+        assert_eq!(fragment[0].1[3], row(line(0), line(0)));
+    }
+
+    #[test]
     fn word_differences_mark_the_changed_middle_on_char_boundaries() {
         assert_eq!(changed_middle("let a = 1;", "let a = 2;"), Some(8..9));
         assert_eq!(changed_middle("grüße 1", "grüße 22"), Some(8..9));
@@ -1223,6 +1379,10 @@ mod tests {
                 kind: ChangeKind::Renamed,
             },
             coverage: EditCoverage::Fragment,
+            additions: None,
+            deletions: None,
+            commit: None,
+            uncommitted: false,
         };
         assert!(file_matches(None, &file, "Terminal 1"));
         assert!(file_matches(Some("main"), &file, "Terminal 1"));
@@ -1255,7 +1415,7 @@ mod tests {
             turn: None,
             pull_request: None,
             source_title: None,
-            matching_commit: None,
+            created_at: None,
             files: vec![EditFile {
                 changed: ChangedFile {
                     path: FilePath::Utf8("src/auth.rs".into()),
@@ -1263,6 +1423,10 @@ mod tests {
                     kind: ChangeKind::Modified,
                 },
                 coverage: EditCoverage::Fragment,
+                additions: None,
+                deletions: None,
+                commit: None,
+                uncommitted: false,
             }],
         };
         let selected = edit(2, live.clone());
@@ -1352,6 +1516,25 @@ mod tests {
         assert_eq!(ReviewOption::Wrap.toggled(next), options);
     }
 
+    fn committed(id: Option<&str>) -> Vec<EditFile> {
+        vec![EditFile {
+            changed: cate_protocol::repository_rpc::ChangedFile {
+                path: cate_protocol::file_rpc::FilePath::Utf8("fixture.txt".into()),
+                previous_path: None,
+                kind: ChangeKind::Modified,
+            },
+            coverage: cate_protocol::agent_rpc::EditCoverage::Fragment,
+            additions: None,
+            deletions: None,
+            commit: id.map(|id| cate_protocol::agent_rpc::EditCommit {
+                id: id.into(),
+                message: None,
+                date: None,
+            }),
+            uncommitted: false,
+        }]
+    }
+
     #[test]
     fn review_groups_join_records_of_one_pull_request_and_commit_in_history_order() {
         let fixture = RecordedEdit {
@@ -1366,16 +1549,16 @@ mod tests {
             turn: None,
             pull_request: Some(42),
             source_title: None,
-            matching_commit: Some("0123456789abcdef0123456789abcdef01234567".into()),
-            files: Vec::new(),
+            created_at: None,
+            files: committed(Some("0123456789abcdef0123456789abcdef01234567")),
         };
         let edit = |id, pull_request, matching_commit: Option<&str>| RecordedEdit {
             id,
             pull_request,
-            matching_commit: matching_commit.map(str::to_owned),
+            files: committed(matching_commit),
             ..fixture.clone()
         };
-        let commit = fixture.matching_commit.as_deref();
+        let commit = Some("0123456789abcdef0123456789abcdef01234567");
         let records = [
             fixture.clone(),
             edit(6, None, commit),
@@ -1411,12 +1594,12 @@ mod tests {
             turn: None,
             pull_request: None,
             source_title: None,
-            matching_commit: None,
-            files: Vec::new(),
+            created_at: None,
+            files: committed(None),
         };
         let committed = RecordedEdit {
             id: 2,
-            matching_commit: Some("0123456789abcdef0123456789abcdef01234567".into()),
+            files: committed(Some("0123456789abcdef0123456789abcdef01234567")),
             ..uncommitted.clone()
         };
         let another_source = RecordedEdit {

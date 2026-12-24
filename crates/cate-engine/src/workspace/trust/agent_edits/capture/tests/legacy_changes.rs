@@ -8,17 +8,8 @@ fn legacy_fragment_lines_preserve_empty_rows_without_a_trailing_sentinel() {
         ("before\r\n", "after\r\n", 1, 1),
         ("\n", "", 1, 0),
     ] {
-        let diff = fragment(old, new).unwrap();
-        assert_eq!(diff.old, DiffSide::Text { text: old.into() });
-        assert_eq!(diff.new, DiffSide::Text { text: new.into() });
-        let hunks = diff.hunks.unwrap();
-        let old_count: u32 = hunks.iter().map(|hunk| hunk.old_end - hunk.old_start).sum();
-        let new_count: u32 = hunks.iter().map(|hunk| hunk.new_end - hunk.new_start).sum();
-        assert_eq!(
-            (old_count, new_count),
-            (deleted, added),
-            "{old:?} -> {new:?}"
-        );
+        let patch = Patch::fragment(old, new);
+        assert_eq!(patch.counts(), (added, deleted), "{old:?} -> {new:?}");
     }
 }
 
@@ -27,10 +18,11 @@ fn legacy_fragment_lines_preserve_empty_rows_without_a_trailing_sentinel() {
 #[test]
 fn fragment_totals_count_only_changed_rows() {
     for (old, new) in [("before\n\n", "after\n\n"), ("\nbefore\n", "\nafter\n")] {
-        let hunks = fragment(old, new).unwrap().hunks.unwrap();
-        let deleted: u32 = hunks.iter().map(|hunk| hunk.old_end - hunk.old_start).sum();
-        let added: u32 = hunks.iter().map(|hunk| hunk.new_end - hunk.new_start).sum();
-        assert_eq!((deleted, added), (1, 1), "{old:?} -> {new:?}");
+        assert_eq!(
+            Patch::fragment(old, new).counts(),
+            (1, 1),
+            "{old:?} -> {new:?}"
+        );
     }
 }
 
@@ -48,47 +40,38 @@ fn legacy_codex_command_wrapped_patch_binds_renames_and_rejects_escape() {
     let [updated, created, deleted, renamed] = report.files.as_slice() else {
         panic!("expected every reported file");
     };
+    assert_eq!(updated.changed.path, FilePath::Utf8("nested/é.txt".into()));
     assert_eq!(
-        updated.file.changed.path,
-        FilePath::Utf8("nested/é.txt".into())
-    );
-    assert_eq!(
-        updated.fragment.as_ref().unwrap().old,
+        shown(updated).old,
         DiffSide::Text {
             text: "before context\nold\n".into()
         }
     );
     assert_eq!(
-        updated.fragment.as_ref().unwrap().new,
+        shown(updated).new,
         DiffSide::Text {
             text: "before context\nnew\n".into()
         }
     );
-    assert_eq!(created.file.changed.kind, ChangeKind::Added);
-    assert_eq!(
-        created.file.changed.path,
-        FilePath::Utf8("created.txt".into())
-    );
-    let created_diff = created.fragment.as_ref().unwrap();
+    assert_eq!(created.changed.kind, ChangeKind::Added);
+    assert_eq!(created.changed.path, FilePath::Utf8("created.txt".into()));
+    let created_diff = shown(created);
     assert_eq!(
         created_diff.new,
         DiffSide::Text {
             text: "created\n".into()
         }
     );
-    assert_eq!(deleted.file.changed.kind, ChangeKind::Deleted);
-    assert_eq!(deleted.file.coverage, EditCoverage::Unavailable);
-    assert!(deleted.fragment.is_none());
-    assert_eq!(renamed.file.changed.kind, ChangeKind::Renamed);
+    assert_eq!(deleted.changed.kind, ChangeKind::Deleted);
+    assert_eq!(deleted.coverage, EditCoverage::Unavailable);
+    assert!(deleted.patch.is_none());
+    assert_eq!(renamed.changed.kind, ChangeKind::Renamed);
+    assert_eq!(renamed.changed.path, FilePath::Utf8("new name.txt".into()));
     assert_eq!(
-        renamed.file.changed.path,
-        FilePath::Utf8("new name.txt".into())
-    );
-    assert_eq!(
-        renamed.file.changed.previous_path,
+        renamed.changed.previous_path,
         Some(FilePath::Utf8("old name.txt".into()))
     );
-    let renamed_diff = renamed.fragment.as_ref().unwrap();
+    let renamed_diff = shown(renamed);
     let [hunk] = renamed_diff.hunks.as_deref().unwrap() else {
         panic!("expected one changed line on each side");
     };
@@ -120,11 +103,11 @@ fn legacy_opencode_whole_file_write_preserves_unavailable_evidence() {
     let report =
         capture(AgentProvider::OpenCode, root, &payload).expect("retain the file identity");
     assert_eq!(
-        report.files[0].file.changed.path,
+        report.files[0].changed.path,
         FilePath::Utf8("target.txt".into())
     );
-    assert_eq!(report.files[0].file.coverage, EditCoverage::Unavailable);
-    assert!(report.files[0].fragment.is_none());
+    assert_eq!(report.files[0].coverage, EditCoverage::Unavailable);
+    assert!(report.files[0].patch.is_none());
 }
 
 #[test]
@@ -140,7 +123,7 @@ fn legacy_unified_patch_keeps_safe_files_deletions_and_quoted_paths() {
         .expect("the native parser rejected the safe files in the legacy unified patch");
     let paths: Vec<_> = captured
         .iter()
-        .map(|edit| edit.file.changed.path.clone())
+        .map(|edit| edit.changed.path.clone())
         .collect();
     assert_eq!(
         paths,
@@ -152,9 +135,9 @@ fn legacy_unified_patch_keeps_safe_files_deletions_and_quoted_paths() {
         &hunk("a.ts").replace("+++ b/a.ts", "+++ /dev/null"),
     )
     .unwrap();
-    assert_eq!(deleted[0].file.changed.kind, ChangeKind::Deleted);
+    assert_eq!(deleted[0].changed.kind, ChangeKind::Deleted);
     let quoted = patch(root, root, "diff --git \"a/a b.ts\" \"b/a b.ts\"\n--- \"a/a b.ts\"\n+++ \"b/a b.ts\"\n@@ -1 +1 @@\n-a\n+b\n").unwrap();
-    assert_eq!(quoted[0].file.changed.path, FilePath::Utf8("a b.ts".into()));
+    assert_eq!(quoted[0].changed.path, FilePath::Utf8("a b.ts".into()));
 }
 
 #[test]
@@ -165,8 +148,8 @@ fn legacy_claude_write_without_a_before_image_still_records_the_file() {
         "tool_input":{"file_path":"/repo/a.ts", "old_string":"a", "new_string":"b"},
     });
     let edit = capture(AgentProvider::ClaudeCode, root, &payload).unwrap();
-    let fragment = edit.files[0].fragment.as_ref().unwrap();
-    assert_eq!(fragment.old, DiffSide::Text { text: "a".into() });
+    let fragment = shown(&edit.files[0]);
+    assert_eq!(fragment.old, DiffSide::Text { text: "a\n".into() });
     let [hunk] = fragment.hunks.as_deref().unwrap() else {
         panic!("expected one fragment hunk");
     };
@@ -180,12 +163,9 @@ fn legacy_claude_write_without_a_before_image_still_records_the_file() {
     payload["tool_input"] = json!({"file_path":"/repo/a.ts", "content":"hello"});
     let written = capture(AgentProvider::ClaudeCode, root, &payload)
         .expect("native Claude capture dropped the file identity when Write lacked a before image");
-    assert_eq!(
-        written.files[0].file.changed.path,
-        FilePath::Utf8("a.ts".into())
-    );
-    assert_eq!(written.files[0].file.coverage, EditCoverage::Unavailable);
-    assert!(written.files[0].fragment.is_none());
+    assert_eq!(written.files[0].changed.path, FilePath::Utf8("a.ts".into()));
+    assert_eq!(written.files[0].coverage, EditCoverage::Unavailable);
+    assert!(written.files[0].patch.is_none());
 }
 
 #[test]
@@ -202,8 +182,8 @@ fn legacy_claude_structured_patch_keeps_the_exact_fragment() {
     let [file] = captured.files.as_slice() else {
         panic!("expected one reported file");
     };
-    assert_eq!(file.file.changed.path, FilePath::Utf8("b.ts".into()));
-    let fragment = file.fragment.as_ref().unwrap();
+    assert_eq!(file.changed.path, FilePath::Utf8("b.ts".into()));
+    let fragment = shown(file);
     assert_eq!(fragment.old, DiffSide::Text { text: "a\n".into() });
     assert_eq!(fragment.new, DiffSide::Text { text: "b\n".into() });
     let [hunk] = fragment.hunks.as_deref().unwrap() else {
@@ -226,12 +206,12 @@ fn unified_agent_patch_decodes_an_octal_utf8_file_name() {
         "\n",
         "@@ -1 +1 @@\n-a\n+b\n"
     );
-    let verify = |edits: Vec<EditDiff>| {
+    let verify = |edits: Vec<StoredFile>| {
         let [edit] = edits.as_slice() else {
             panic!("the patch must report exactly one changed file");
         };
-        assert_eq!(edit.file.changed.path, FilePath::Utf8("é.ts".into()));
-        let fragment = edit.fragment.as_ref().unwrap();
+        assert_eq!(edit.changed.path, FilePath::Utf8("é.ts".into()));
+        let fragment = shown(edit);
         assert_eq!(fragment.old, DiffSide::Text { text: "a\n".into() });
         assert_eq!(fragment.new, DiffSide::Text { text: "b\n".into() });
         let [hunk] = fragment.hunks.as_deref().unwrap() else {
@@ -293,10 +273,15 @@ fn native_multiline_edits_and_creations_keep_exact_changed_line_counts() {
         let captured = capture(provider, root, &payload).unwrap();
         assert_eq!(captured.files.len(), expected.len());
         for (edit, (path, kind, deleted, added)) in captured.files.iter().zip(expected) {
-            assert_eq!(edit.file.changed.path, FilePath::Utf8((*path).into()));
-            assert_eq!(edit.file.changed.kind, *kind);
-            assert_eq!(edit.file.coverage, EditCoverage::Fragment);
-            let hunks = edit.fragment.as_ref().unwrap().hunks.as_ref().unwrap();
+            assert_eq!(edit.changed.path, FilePath::Utf8((*path).into()));
+            assert_eq!(edit.changed.kind, *kind);
+            // A new file is reported as a whole, an edit as a piece.
+            let coverage = match kind {
+                ChangeKind::Added => EditCoverage::Patch,
+                _ => EditCoverage::Fragment,
+            };
+            assert_eq!(edit.coverage, coverage);
+            let hunks = shown(edit).hunks.unwrap();
             assert_eq!(
                 hunks
                     .iter()
@@ -328,9 +313,9 @@ fn codex_app_server_file_change_keeps_the_deleted_rows() {
     let [edit] = captured.files.as_slice() else {
         panic!("one file should have been deleted");
     };
-    assert_eq!(edit.file.changed.path, FilePath::Utf8("deleted.ts".into()));
-    assert_eq!(edit.file.changed.kind, ChangeKind::Deleted);
-    let fragment = edit.fragment.as_ref().unwrap();
+    assert_eq!(edit.changed.path, FilePath::Utf8("deleted.ts".into()));
+    assert_eq!(edit.changed.kind, ChangeKind::Deleted);
+    let fragment = shown(edit);
     assert_eq!(
         fragment.old,
         DiffSide::Text {
@@ -363,9 +348,9 @@ fn edit_fragments_keep_unchanged_context_and_writes_keep_unavailable_file_identi
     let [old] = missing.files.as_slice() else {
         panic!("one missing-before-image file was reported");
     };
-    assert_eq!(old.file.changed.path, FilePath::Utf8("unknown.ts".into()));
-    assert_eq!(old.file.coverage, EditCoverage::Unavailable);
-    assert!(old.fragment.is_none());
+    assert_eq!(old.changed.path, FilePath::Utf8("unknown.ts".into()));
+    assert_eq!(old.coverage, EditCoverage::Unavailable);
+    assert!(old.patch.is_none());
 
     let native_patch =
         "*** Begin Patch\n*** Update File: exact.ts\n@@\n-old\n+new\n unchanged\n*** End Patch\n";
@@ -373,9 +358,9 @@ fn edit_fragments_keep_unchanged_context_and_writes_keep_unavailable_file_identi
     let [exact] = native.as_slice() else {
         panic!("one exact native patch file was reported");
     };
-    assert_eq!(exact.file.changed.path, FilePath::Utf8("exact.ts".into()));
-    assert_eq!(exact.file.coverage, EditCoverage::Fragment);
-    let fragment = exact.fragment.as_ref().unwrap();
+    assert_eq!(exact.changed.path, FilePath::Utf8("exact.ts".into()));
+    assert_eq!(exact.coverage, EditCoverage::Fragment);
+    let fragment = shown(exact);
     assert_eq!(
         fragment.old,
         DiffSide::Text {
@@ -413,8 +398,8 @@ fn codex_structured_edit_response_retains_before_after_and_unchanged_context() {
     let [exact] = captured.files.as_slice() else {
         panic!("one file was reported by the structured edit response");
     };
-    assert_eq!(exact.file.changed.path, FilePath::Utf8("exact.ts".into()));
-    let fragment = exact.fragment.as_ref().unwrap();
+    assert_eq!(exact.changed.path, FilePath::Utf8("exact.ts".into()));
+    let fragment = shown(exact);
     assert_eq!(
         fragment.old,
         DiffSide::Text {

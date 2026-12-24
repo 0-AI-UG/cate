@@ -333,7 +333,10 @@ impl AgentReviewConnection {
                             AgentReviewQuery::Diff(request) => {
                                 agent_rpc::ReadEditDiff::decode_output(value)
                                     .ok()
-                                    .filter(|diff| diff.file.changed.path == request.path)
+                                    .filter(|diff| {
+                                        diff.file.changed.path == request.path
+                                            && diff.page == request.page
+                                    })
                                     .map(AgentReviewReply::Diff)
                             }
                         };
@@ -398,10 +401,10 @@ fn valid_page(page: &EditHistoryPage, request: &EditHistoryRequest) -> bool {
                 && request
                     .source
                     .as_ref()
-                    .is_none_or(|source| record.source == *source)
+                    .is_none_or(|source| record.source.panel == *source)
                 && record.source.valid()
                 && record.pull_request != Some(0)
-                && (1..=16).contains(&record.files.len())
+                && !record.files.is_empty()
         })
         && page
             .next
@@ -444,16 +447,12 @@ mod tests {
         assert_eq!(method, agent_rpc::EDIT_HISTORY);
         // One request at a time.
         assert_eq!(connection.take_request(), None);
-        let source = cate_protocol::terminal_rpc::SessionId {
-            epoch: EpochId::new("fixture").unwrap(),
-            panel: PanelId::new("agent-terminal").unwrap(),
-            generation: 1,
-        };
+        let source = PanelId::new("agent-terminal").unwrap();
         let page = |revision, additions| EditHistoryPage {
             cursor: cursor(revision),
             records: vec![],
             next: None,
-            truncated: false,
+            incomplete: false,
             lines: vec![SourceLines {
                 source: source.clone(),
                 additions,
@@ -511,7 +510,7 @@ mod tests {
                 cursor: cursor(0),
                 records: vec![],
                 next: None,
-                truncated: false,
+                incomplete: false,
                 lines: Vec::new(),
             })
             .unwrap()
@@ -533,17 +532,13 @@ mod tests {
         use cate_protocol::repository_rpc::{ChangeKind, ChangedFile};
         use cate_protocol::terminal_rpc::SessionId;
 
-        let session = |generation| SessionId {
-            epoch: EpochId::new("fixture").unwrap(),
-            panel: PanelId::new("terminal").unwrap(),
-            generation,
-        };
+        let panel = |name: &str| PanelId::new(name).unwrap();
         let mut connection = AgentReviewConnection::default();
         connection.submit(
             &review(),
             AgentReviewQuery::History(EditHistoryRequest {
                 checkout: None,
-                source: Some(session(1)),
+                source: Some(panel("terminal")),
                 before: None,
                 limit: 8,
             }),
@@ -553,13 +548,17 @@ mod tests {
             cursor: cursor(42),
             records: vec![RecordedEdit {
                 id: 42,
-                source: session(2),
+                source: SessionId {
+                    epoch: EpochId::new("fixture").unwrap(),
+                    panel: panel("other"),
+                    generation: 1,
+                },
                 provider: AgentProvider::Codex.into(),
                 conversation: "fixture".into(),
                 turn: None,
+                created_at: None,
                 pull_request: None,
                 source_title: None,
-                matching_commit: None,
                 files: vec![EditFile {
                     changed: ChangedFile {
                         path: FilePath::Utf8("fixture.txt".into()),
@@ -567,10 +566,14 @@ mod tests {
                         kind: ChangeKind::Added,
                     },
                     coverage: EditCoverage::Unavailable,
+                    additions: None,
+                    deletions: None,
+                    commit: None,
+                    uncommitted: false,
                 }],
             }],
             next: None,
-            truncated: false,
+            incomplete: false,
             lines: Vec::new(),
         })
         .unwrap();
@@ -592,7 +595,7 @@ mod tests {
             cursor: cursor(revision),
             records: vec![],
             next: None,
-            truncated: false,
+            incomplete: false,
             lines: Vec::new(),
         }
     }
@@ -620,6 +623,7 @@ mod tests {
             AgentReviewQuery::Diff(EditDiffRequest {
                 record: 3,
                 path: cate_protocol::file_rpc::FilePath::Utf8("sample.txt".into()),
+                page: 0,
             }),
         );
         assert_eq!(
@@ -669,11 +673,7 @@ mod tests {
     /// reads its own page once an edit lands.
     #[test]
     fn changed_lines_and_a_filtered_review_panel_share_one_watch() {
-        let source = cate_protocol::terminal_rpc::SessionId {
-            epoch: EpochId::new("fixture").unwrap(),
-            panel: PanelId::new("empty").unwrap(),
-            generation: 1,
-        };
+        let source = PanelId::new("empty").unwrap();
         let filtered = EditHistoryRequest {
             checkout: None,
             source: Some(source.clone()),
@@ -816,6 +816,7 @@ mod tests {
                 AgentReviewQuery::Diff(EditDiffRequest {
                     record: 1,
                     path: cate_protocol::file_rpc::FilePath::Utf8("sample.txt".into()),
+                    page: 0,
                 }),
             );
         }

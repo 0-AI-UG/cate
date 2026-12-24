@@ -96,7 +96,7 @@ async fn generated_opencode_plugin_links_a_completed_child_edit_to_the_parent_pa
         let history = peer
             .call::<agent::EditHistory>(&agent::EditHistoryRequest {
                 checkout: None,
-                source: Some(target.session.clone()),
+                source: Some(target.session.panel.clone()),
                 before: None,
                 limit: 2,
             })

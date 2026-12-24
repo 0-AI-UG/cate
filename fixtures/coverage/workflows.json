@@ -25204,8 +25204,7 @@
             "column": 1
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_store.rs",
-          "test": "authenticated_edit_store_reconstructs_hunks_from_one_durable_raw_patch",
-          "gap": "native-edit-history-stores-expanded-hunks"
+          "test": "authenticated_edit_store_reconstructs_hunks_from_one_durable_raw_patch"
         },
         {
           "source": {
@@ -25213,8 +25212,7 @@
             "column": 1
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_store.rs",
-          "test": "authenticated_edit_store_prunes_one_reverted_file_and_preserves_commit_attribution",
-          "gap": "native-edit-history-keeps-reverted-evidence"
+          "test": "authenticated_edit_store_prunes_one_reverted_file_and_preserves_commit_attribution"
         },
         {
           "source": {
@@ -25222,8 +25220,7 @@
             "column": 1
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_store.rs",
-          "test": "authenticated_edit_store_prunes_fully_reverted_records_from_disk",
-          "gap": "native-edit-history-keeps-reverted-evidence"
+          "test": "authenticated_edit_store_prunes_fully_reverted_records_from_disk"
         },
         {
           "source": {
@@ -25432,7 +25429,7 @@
         },
         {
           "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
-          "test": "matching_commit_groups_only_unambiguous_captured_additions_and_survives_restart"
+          "test": "matching_commit_names_each_captured_change_and_survives_restart"
         },
         {
           "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
@@ -25452,7 +25449,7 @@
         },
         {
           "path": "crates/cate-engine/src/workspace/trust/agent_edits.rs",
-          "test": "the_recorded_edits_of_a_former_agent_stay_readable"
+          "test": "the_former_history_file_becomes_one_file_per_record"
         }
       ]
     },
@@ -70591,8 +70588,7 @@
             "column": 1
           },
           "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history/phase2_patch_history.rs",
-          "test": "restored_tracked_bytes_prune_the_pending_edit_despite_other_changes",
-          "gap": "patch-history-pending-reversal"
+          "test": "restored_tracked_bytes_prune_the_pending_edit_despite_other_changes"
         },
         {
           "source": {
@@ -70600,8 +70596,7 @@
             "column": 1
           },
           "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history/phase2_patch_history.rs",
-          "test": "explicit_git_revert_prunes_a_record_that_survived_a_later_unrelated_edit",
-          "gap": "patch-history-explicit-revert"
+          "test": "explicit_git_revert_prunes_a_record_that_survived_a_later_unrelated_edit"
         },
         {
           "source": {
@@ -70609,8 +70604,7 @@
             "column": 1
           },
           "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history/phase2_patch_history.rs",
-          "test": "a_capture_without_a_git_baseline_can_find_its_later_matching_commit",
-          "gap": "patch-history-missing-git-baseline"
+          "test": "a_capture_without_a_git_baseline_can_find_its_later_matching_commit"
         },
         {
           "source": {
@@ -70618,8 +70612,7 @@
             "column": 1
           },
           "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history/phase2_patch_history.rs",
-          "test": "a_matched_patch_remains_stable_until_the_working_preimage_is_restored",
-          "gap": "patch-history-committed-working-reversal"
+          "test": "a_matched_patch_remains_stable_until_the_working_preimage_is_restored"
         },
         {
           "source": {
@@ -70627,8 +70620,7 @@
             "column": 1
           },
           "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history/phase2_patch_history.rs",
-          "test": "an_added_file_keeps_its_pending_record_only_until_deletion",
-          "gap": "patch-history-deleted-addition"
+          "test": "an_added_file_keeps_its_pending_record_only_until_deletion"
         },
         {
           "source": {
@@ -70636,8 +70628,7 @@
             "column": 1
           },
           "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history/phase2_patch_history.rs",
-          "test": "first_reconciliation_finds_the_matching_patch_on_another_local_branch",
-          "gap": "patch-history-other-branch-discovery"
+          "test": "first_reconciliation_finds_the_matching_patch_on_another_local_branch"
         },
         {
           "source": {
@@ -70645,8 +70636,7 @@
             "column": 1
           },
           "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history/phase2_patch_history.rs",
-          "test": "staged_patch_survives_working_reversal_and_disappears_only_after_unstaging",
-          "gap": "patch-history-staged-reversal"
+          "test": "staged_patch_survives_working_reversal_and_disappears_only_after_unstaging"
         },
         {
           "source": {
@@ -70654,8 +70644,7 @@
             "column": 1
           },
           "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history/phase2_patch_history.rs",
-          "test": "rolled_back_patch_is_retained_until_its_last_branch_reference_disappears",
-          "gap": "patch-history-unreachable-commit"
+          "test": "rolled_back_patch_is_retained_until_its_last_branch_reference_disappears"
         },
         {
           "source": {
@@ -70663,7 +70652,7 @@
             "column": 1
           },
           "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
-          "test": "matching_commit_groups_only_unambiguous_captured_additions_and_survives_restart"
+          "test": "matching_commit_names_each_captured_change_and_survives_restart"
         },
         {
           "source": {

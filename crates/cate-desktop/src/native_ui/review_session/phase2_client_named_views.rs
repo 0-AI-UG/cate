@@ -18,6 +18,14 @@ fn review_panels_keep_independent_diff_pages_and_collapse_state_without_republis
             kind: ChangeKind::Added,
         },
         coverage: EditCoverage::Unavailable,
+        additions: None,
+        deletions: None,
+        commit: Some(cate_protocol::agent_rpc::EditCommit {
+            id: "0123456789abcdef0123456789abcdef01234567".into(),
+            message: None,
+            date: None,
+        }),
+        uncommitted: false,
     };
     let record = RecordedEdit {
         id: 1,
@@ -31,12 +39,13 @@ fn review_panels_keep_independent_diff_pages_and_collapse_state_without_republis
         turn: None,
         pull_request: Some(19),
         source_title: None,
-        matching_commit: Some("0123456789abcdef0123456789abcdef01234567".into()),
+        created_at: None,
         files: vec![file.clone()],
     };
     let request = EditDiffRequest {
         record: 1,
         path: file.changed.path.clone(),
+        page: 0,
     };
     let page = EditHistoryPage {
         cursor: EditHistoryCursor {
@@ -45,13 +54,16 @@ fn review_panels_keep_independent_diff_pages_and_collapse_state_without_republis
         },
         records: vec![record.clone()],
         next: None,
-        truncated: false,
+        incomplete: false,
         lines: vec![],
     };
     let mut reviews = ReviewSessions::default();
     reviews.reconcile(None, &[first.clone(), second.clone()], true);
     let diff = Arc::new(EditDiff {
         file,
+        page: 0,
+        pages: 1,
+        sections: Vec::new(),
         fragment: None,
     });
     for id in [&first, &second] {
@@ -84,6 +96,7 @@ fn review_panels_keep_independent_diff_pages_and_collapse_state_without_republis
     ));
 
     let session = reviews.sessions.get_mut(&first).unwrap();
+    // A click that was already answered changes nothing.
     session.turn_diff_page(&diff, 0, 2);
     session.install_page(page.clone());
     reviews.sync();

@@ -143,7 +143,7 @@ pub(super) async fn verify_record(
         peer,
         &EditHistoryRequest {
             checkout: None,
-            source: Some(resource.session.clone()),
+            source: Some(resource.session.panel.clone()),
             before: None,
             limit: MAX_EDIT_HISTORY_PAGE,
         },
@@ -173,12 +173,19 @@ pub(super) async fn verify_record(
             ChangeKind::Added
         }
     );
-    assert_eq!(file.coverage, EditCoverage::Fragment);
+    assert_eq!(
+        file.coverage,
+        match edit.before {
+            Some(_) => EditCoverage::Fragment,
+            None => EditCoverage::Patch,
+        }
+    );
     let capture = retry_terminal::<agent_rpc::ReadEditDiff>(
         peer,
         &EditDiffRequest {
             record: record.id,
             path,
+            page: 0,
         },
         "reading the native edit fragment",
     )

@@ -149,7 +149,7 @@ impl WorkspaceCanvas {
             provider,
             scope: ReviewPromptRequest {
                 checkout: Some(EditCheckout::of(worktree.as_ref())),
-                source,
+                source: source.map(|source| source.panel),
             },
             worktree,
         };

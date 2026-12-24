@@ -279,7 +279,7 @@ async fn a_delayed_client_reads_the_replacement_review_in_the_same_surface_place
         review_history(&mut workspace.b, &id)
     );
     assert_eq!(a, b);
-    assert!(a.records.is_empty() && a.lines.is_empty() && a.next.is_none() && !a.truncated);
+    assert!(a.records.is_empty() && a.lines.is_empty() && a.next.is_none() && !a.incomplete);
     workspace.finish().await;
 }
 

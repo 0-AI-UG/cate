@@ -81,11 +81,14 @@ pub(super) struct MobileReview {
     cursor: Option<EditHistoryCursor>,
     records: Vec<RecordedEdit>,
     next_page: Option<u64>,
-    truncated: bool,
+    incomplete: bool,
     failed: bool,
     queued_older: bool,
     pending_list: Option<(u64, List)>,
     diff: Option<(u64, FilePath, MobileReviewDiff)>,
+    /// The pages of the shown diff that were read, and their lines.
+    diff_lines: Vec<MobileDiffLine>,
+    diff_page: u32,
     diff_started: bool,
     pending_diff: Option<u64>,
     cancels: Vec<u64>,
@@ -176,14 +179,14 @@ impl MobileReview {
                 id: record.id,
                 panel: record.source.panel.clone(),
                 agent: record.provider.display_name().to_owned(),
-                commit: record.matching_commit.clone(),
+                commit: record.commit().map(|commit| commit.id.clone()),
                 files: record
                     .files
                     .iter()
                     .map(|file| MobileReviewFile {
                         path: file.changed.path.clone(),
                         kind: file.changed.kind,
-                        has_text: file.coverage == EditCoverage::Fragment,
+                        has_text: file.coverage != EditCoverage::Unavailable,
                     })
                     .collect(),
             })
@@ -195,8 +198,8 @@ impl MobileReview {
         self.view == Some(view) && self.next_page.is_some()
     }
 
-    pub(super) fn truncated(&self, view: u64) -> bool {
-        self.view == Some(view) && self.truncated
+    pub(super) fn incomplete(&self, view: u64) -> bool {
+        self.view == Some(view) && self.incomplete
     }
 
     pub(super) fn load_older(&mut self, view: u64) -> bool {
@@ -217,6 +220,8 @@ impl MobileReview {
         }
         self.cancels.extend(self.pending_diff.take());
         self.diff = Some((record, path, MobileReviewDiff::Loading));
+        self.diff_lines.clear();
+        self.diff_page = 0;
         self.diff_started = false;
         true
     }
@@ -281,6 +286,7 @@ impl MobileReview {
             let request = EditDiffRequest {
                 record: *record,
                 path: path.clone(),
+                page: self.diff_page,
             };
             let id = self.next_id()?;
             messages.push(ReadEditDiff::request(id, &request).map_err(io::Error::other)?);
@@ -310,7 +316,15 @@ impl MobileReview {
             };
             if let Some((_, path, state)) = self.diff.as_mut() {
                 *state = match diff.filter(|diff| &diff.file.changed.path == path) {
-                    Some(diff) => MobileReviewDiff::Lines(diff_lines(&diff)),
+                    Some(diff) => {
+                        self.diff_lines.extend(diff_lines(&diff));
+                        if self.diff_page + 1 < diff.pages {
+                            self.diff_page += 1;
+                            self.diff_started = false;
+                            return;
+                        }
+                        MobileReviewDiff::Lines(std::mem::take(&mut self.diff_lines))
+                    }
                     None => MobileReviewDiff::Failed,
                 };
             }
@@ -353,7 +367,7 @@ impl MobileReview {
                 self.cursor = Some(page.cursor);
             }
         }
-        self.truncated = page.truncated;
+        self.incomplete = page.incomplete;
         self.failed = false;
     }
 
@@ -425,13 +439,21 @@ fn diff_lines(diff: &EditDiff) -> Vec<MobileDiffLine> {
     for hunk in hunks {
         out.push(MobileDiffLine {
             kind: MobileDiffLineKind::Hunk,
-            text: format!(
-                "@@ -{},{} +{},{} @@",
-                hunk.old_start + 1,
-                hunk.old_end - hunk.old_start,
-                hunk.new_start + 1,
-                hunk.new_end - hunk.new_start
-            ),
+            text: match diff
+                .sections
+                .iter()
+                .rfind(|section| section.old <= hunk.old_start && section.new <= hunk.new_start)
+            {
+                Some(place) => format!(
+                    "@@ -{},{} +{},{} @@",
+                    hunk.old_start - place.old + place.old_start,
+                    hunk.old_end - hunk.old_start,
+                    hunk.new_start - place.new + place.new_start,
+                    hunk.new_end - hunk.new_start
+                ),
+                // The tool did not say where in the file this is.
+                None => "@@".into(),
+            },
         });
         out.extend(
             slice(&old, hunk.old_start, hunk.old_end)
@@ -461,7 +483,7 @@ mod tests {
     use super::*;
     use cate_model::AgentProvider;
     use cate_protocol::{
-        agent_rpc::{EDIT_HISTORY, EditFile, POLL_EDIT_HISTORY, READ_EDIT_DIFF},
+        agent_rpc::{EDIT_HISTORY, EditFile, EditSection, POLL_EDIT_HISTORY, READ_EDIT_DIFF},
         repository_rpc::{ChangedFile, DiffHunk},
         terminal_rpc::SessionId,
     };
@@ -485,9 +507,9 @@ mod tests {
             provider: AgentProvider::Codex.into(),
             conversation: "conversation".into(),
             turn: None,
+            created_at: None,
             pull_request: None,
             source_title: None,
-            matching_commit: None,
             files: vec![EditFile {
                 changed: ChangedFile {
                     path: path(file),
@@ -495,6 +517,10 @@ mod tests {
                     kind: ChangeKind::Modified,
                 },
                 coverage: EditCoverage::Fragment,
+                additions: None,
+                deletions: None,
+                commit: None,
+                uncommitted: false,
             }],
         }
     }
@@ -507,7 +533,7 @@ mod tests {
             },
             records,
             next,
-            truncated: false,
+            incomplete: false,
             lines: Vec::new(),
         }
     }
@@ -604,7 +630,7 @@ mod tests {
     }
 
     #[test]
-    fn shows_one_files_diff_with_its_hunks_and_says_when_text_is_unavailable() {
+    fn shows_every_page_of_a_diff_and_says_when_text_is_unavailable() {
         let now = Instant::now();
         let mut review = MobileReview::default();
         review.watch(Some(epoch()));
@@ -619,73 +645,89 @@ mod tests {
         );
         assert!(!review.show_diff(view, 7, path("other.rs")));
         assert!(review.show_diff(view, 7, path("src/lib.rs")));
-        let requests = review.take_requests(now).unwrap();
-        let Some(Message::Request { id, params, .. }) = requests
-            .iter()
-            .find(|message| matches!(message, Message::Request { method, .. } if method == READ_EDIT_DIFF))
-        else {
-            panic!("expected the diff read");
-        };
-        assert_eq!(
-            ReadEditDiff::decode_params(params.clone()).unwrap(),
-            EditDiffRequest {
-                record: 7,
-                path: path("src/lib.rs"),
-            }
-        );
         let file = record(7, "src/lib.rs").files.remove(0);
-        review.receive(
-            Message::Response {
-                id: *id,
-                reply: ReadEditDiff::reply(&EditDiff {
-                    file: file.clone(),
-                    fragment: Some(FileDiff {
-                        old: DiffSide::Text {
-                            text: "fn a() {}\nfn b() {}\n".into(),
-                        },
-                        new: DiffSide::Text {
-                            text: "fn a() {}\nfn c() {}\n".into(),
-                        },
-                        hunks: Some(vec![DiffHunk {
-                            old_start: 1,
-                            old_end: 2,
-                            new_start: 1,
-                            new_end: 2,
-                        }]),
-                    }),
+        // The first page knows its place in the file, the second does not.
+        let answer = |page: u32| EditDiff {
+            file: file.clone(),
+            page,
+            pages: 2,
+            fragment: Some(FileDiff {
+                old: DiffSide::Text {
+                    text: "fn a() {}\nfn b() {}\n".into(),
+                },
+                new: DiffSide::Text {
+                    text: "fn a() {}\nfn c() {}\n".into(),
+                },
+                hunks: Some(vec![DiffHunk {
+                    old_start: 1,
+                    old_end: 2,
+                    new_start: 1,
+                    new_end: 2,
+                }]),
+            }),
+            sections: (page == 0)
+                .then_some(EditSection {
+                    old: 0,
+                    new: 0,
+                    old_start: 40,
+                    new_start: 42,
                 })
-                .unwrap(),
-            },
-            now,
-        );
+                .into_iter()
+                .collect(),
+        };
+        for page in 0..2 {
+            assert_eq!(review.diff(view).unwrap().2, &MobileReviewDiff::Loading);
+            let requests = review.take_requests(now).unwrap();
+            let Some(Message::Request { id, params, .. }) = requests.iter().find(
+                |message| matches!(message, Message::Request { method, .. } if method == READ_EDIT_DIFF),
+            ) else {
+                panic!("expected the diff read");
+            };
+            assert_eq!(
+                ReadEditDiff::decode_params(params.clone()).unwrap(),
+                EditDiffRequest {
+                    record: 7,
+                    path: path("src/lib.rs"),
+                    page,
+                }
+            );
+            review.receive(
+                Message::Response {
+                    id: *id,
+                    reply: ReadEditDiff::reply(&answer(page)).unwrap(),
+                },
+                now,
+            );
+        }
         let (record_id, shown, diff) = review.diff(view).unwrap();
         assert_eq!((record_id, shown.as_str()), (7, "src/lib.rs"));
+        let line = |kind, text: &str| MobileDiffLine {
+            kind,
+            text: text.into(),
+        };
+        let removed = line(MobileDiffLineKind::Removed, "fn b() {}");
+        let added = line(MobileDiffLineKind::Added, "fn c() {}");
         assert_eq!(
             diff,
             &MobileReviewDiff::Lines(vec![
-                MobileDiffLine {
-                    kind: MobileDiffLineKind::Hunk,
-                    text: "@@ -2,1 +2,1 @@".into(),
-                },
-                MobileDiffLine {
-                    kind: MobileDiffLineKind::Removed,
-                    text: "fn b() {}".into(),
-                },
-                MobileDiffLine {
-                    kind: MobileDiffLineKind::Added,
-                    text: "fn c() {}".into(),
-                },
+                line(MobileDiffLineKind::Hunk, "@@ -41,1 +43,1 @@"),
+                removed.clone(),
+                added.clone(),
+                line(MobileDiffLineKind::Hunk, "@@"),
+                removed,
+                added,
             ])
         );
         assert_eq!(
             diff_lines(&EditDiff {
-                file,
-                fragment: None
+                pages: 0,
+                fragment: None,
+                ..answer(0)
             }),
-            vec![MobileDiffLine {
-                kind: MobileDiffLineKind::Note,
-                text: "The agent's tool did not report this change's text.".into(),
-            }]
+            [line(
+                MobileDiffLineKind::Note,
+                "The agent's tool did not report this change's text."
+            )]
         );
     }
 }

@@ -1,72 +1,52 @@
 use super::{Inner, TrustError, TrustHandle};
-use crate::repository::agent_attribution::{self, Baseline, Observation};
-use cate_foundation::{JsonStore, StoreError};
-use cate_model::{
-    AgentHookEvent, AgentProvider, EpochId, RecordedAgent, WorktreeId, WorktreeStatus,
+use crate::repository::{
+    patch::{Blocks, Patch},
+    patch_history::{self, Evidence, Key, Tracked},
 };
+use cate_foundation::StoreError;
+use cate_model::{AgentHookEvent, EpochId, PanelId, RecordedAgent, WorktreeId, WorktreeStatus};
 use cate_protocol::{
     DocumentSnapshot, RpcError, RpcErrorCode as Code,
     agent_rpc::{
-        EditCheckout, EditCoverage, EditDiff, EditDiffRequest, EditHistoryCursor, EditHistoryPage,
-        EditHistoryPoll, EditHistoryRequest, MAX_EDIT_HISTORY_PAGE, RecordedEdit,
+        EditCheckout, EditCommit, EditCoverage, EditDiff, EditDiffRequest, EditFile,
+        EditHistoryCursor, EditHistoryPage, EditHistoryPoll, EditHistoryRequest,
+        MAX_EDIT_COMMIT_MESSAGE_BYTES, MAX_EDIT_HISTORY_PAGE, MAX_EDIT_LINE_SOURCES, RecordedEdit,
         ReviewPromptRequest, SourceLines,
     },
     file_rpc::FilePath,
-    repository_rpc::{ChangeKind, DiffSide},
+    repository_rpc::{ChangeKind, ChangedFile, DiffSide},
     terminal_rpc::SessionId,
     trust_rpc::{TrustHealth, TrustSnapshot},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
-    path::{Component, Path},
-    time::Duration,
+    collections::HashMap,
+    path::{Component, Path, PathBuf},
+    sync::{Arc, OnceLock},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::time::{Instant, timeout_at};
 
 mod capture;
+mod legacy;
 mod review_prompt;
+mod store;
 pub(super) use capture::reports_edit;
+pub(super) use store::EditStore;
 
-const MAX_HISTORY_BYTES: usize = 1024 * 1024;
-const MAX_HISTORY_RECORDS: usize = 128;
-const MAX_FILES_PER_EDIT: usize = 16;
-const MAX_FRAGMENT_BYTES: usize = 16 * 1024;
-const MAX_PATH_BYTES: usize = 512;
+const MAX_PATH_BYTES: usize = 4096;
 const MAX_TITLE_BYTES: usize = 512;
-const COMMIT_RECHECK_INTERVAL: Duration = Duration::from_secs(1);
+/// An edit of more files is kept as several records, so that each fits into
+/// one page.
+const MAX_FILES_PER_RECORD: usize = 100;
+const MAX_PAGE_BYTES: usize = 512 * 1024;
+/// How often a waiting reader looks at Git, at least.
+const GIT_RECHECK_INTERVAL: Duration = Duration::from_secs(1);
+/// Looking at Git may take this part of the time at most.
+const GIT_RECHECK_SHARE: u32 = 50;
 
-enum CommitMatches<T> {
-    Absent,
-    Pending,
-    Updated(T),
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct History {
-    format: u32,
-    last_id: u64,
-    // Older histories used the last record ID as their revision.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    revision: Option<u64>,
-    records: VecDeque<Edit>,
-}
-
-impl Default for History {
-    fn default() -> Self {
-        Self {
-            format: 1,
-            last_id: 0,
-            revision: None,
-            records: VecDeque::new(),
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Edit {
     id: u64,
     source: SessionId,
@@ -74,11 +54,12 @@ struct Edit {
     conversation: String,
     turn: Option<String>,
     tool: String,
-    files: Vec<EditDiff>,
+    /// Milliseconds since the epoch. Records of older versions have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    created_at: Option<i64>,
+    files: Vec<StoredFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pull_request: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    attribution: Option<Attribution>,
     /// The source panel's title when the edit was captured, kept after that
     /// panel closes (legacy edit store `sourceTitle`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -88,11 +69,92 @@ struct Edit {
     worktree: Option<WorktreeId>,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-enum Attribution {
-    Candidate(Baseline),
-    Matched(String),
+#[derive(Clone, Serialize, Deserialize)]
+struct StoredFile {
+    changed: ChangedFile,
+    coverage: EditCoverage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    additions: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    deletions: Option<u32>,
+    /// The reported change as unified hunks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    patch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    checkout: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    base: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    commit: Option<EditCommit>,
+    /// Read from Git while the runtime lives, never stored.
+    #[serde(skip)]
+    uncommitted: bool,
+    #[serde(skip)]
+    blocks: OnceLock<Arc<Blocks>>,
+}
+
+impl StoredFile {
+    /// `reported` are the added and removed lines a tool names without
+    /// showing them.
+    fn new(
+        changed: ChangedFile,
+        coverage: EditCoverage,
+        patch: Option<Patch>,
+        reported: Option<(u32, u32)>,
+    ) -> Self {
+        let counts = patch.as_ref().map(Patch::counts).or(reported);
+        Self {
+            changed,
+            coverage: if patch.is_some() {
+                coverage
+            } else {
+                EditCoverage::Unavailable
+            },
+            additions: counts.map(|counts| counts.0),
+            deletions: counts.map(|counts| counts.1),
+            patch: patch.map(|patch| patch.text()),
+            checkout: None,
+            base: None,
+            commit: None,
+            uncommitted: false,
+            blocks: OnceLock::new(),
+        }
+    }
+
+    fn patch(&self) -> Option<Patch> {
+        Patch::parse(self.patch.as_deref()?)
+    }
+
+    fn blocks(&self) -> Arc<Blocks> {
+        self.blocks
+            .get_or_init(|| Arc::new(self.patch().unwrap_or_default().blocks()))
+            .clone()
+    }
+
+    fn summary(&self) -> EditFile {
+        EditFile {
+            changed: self.changed.clone(),
+            coverage: self.coverage,
+            additions: self.additions,
+            deletions: self.deletions,
+            commit: self.commit.clone(),
+            uncommitted: self.uncommitted,
+        }
+    }
+
+    fn valid(&self) -> bool {
+        valid_path(&self.changed.path)
+            && self.changed.previous_path.as_ref().is_none_or(valid_path)
+            && (self.coverage == EditCoverage::Unavailable) == self.patch.is_none()
+            && self.base.as_deref().is_none_or(patch_history::valid_commit)
+            && self.commit.as_ref().is_none_or(|commit| {
+                patch_history::valid_commit(&commit.id)
+                    && commit
+                        .message
+                        .as_ref()
+                        .is_none_or(|message| message.len() <= MAX_EDIT_COMMIT_MESSAGE_BYTES)
+            })
+    }
 }
 
 fn error(code: Code, message: &str) -> RpcError {
@@ -131,221 +193,230 @@ fn valid_path(path: &FilePath) -> bool {
         && Path::new(path).components().all(|part| matches!(part, Component::Normal(_))))
 }
 
-fn store(directory: &Path) -> Result<JsonStore<History>, StoreError> {
-    JsonStore::new(
-        &directory.join("agent-edits.json"),
-        MAX_HISTORY_BYTES,
-        History::valid,
-    )
+/// Recorded paths are UTF-8 names below the workspace.
+fn native(path: &FilePath) -> &Path {
+    match path {
+        FilePath::Utf8(path) => Path::new(path),
+        _ => unreachable!("agent capture emits only UTF-8 paths"),
+    }
 }
 
-impl History {
-    fn valid(&self) -> bool {
-        let mut previous = 0;
-        self.format == 1
-            && self
-                .revision
-                .is_none_or(|revision| revision >= self.last_id)
-            && self.records.len() <= MAX_HISTORY_RECORDS
-            && self.records.iter().all(|record| {
-                let ordered = record.id > previous;
-                previous = record.id;
-                ordered && record.valid()
-            })
-            && previous == self.last_id
+impl EditStore {
+    /// The records of one scope, newest first.
+    fn within<'a>(
+        &'a self,
+        checkout: Option<&'a EditCheckout>,
+        source: Option<&'a PanelId>,
+    ) -> impl Iterator<Item = &'a Edit> {
+        self.records
+            .values()
+            .rev()
+            .map(Arc::as_ref)
+            .filter(move |record| record.within(checkout, source))
     }
 
-    fn requested<'a>(&'a self, request: &'a EditHistoryRequest) -> impl Iterator<Item = &'a Edit> {
-        self.records.iter().rev().filter(|record| {
-            request.before.is_none_or(|before| record.id < before)
-                && record.within(request.checkout.as_ref(), request.source.as_ref())
-        })
-    }
-
-    /// Lines changed per source over every record of the request's scope, in first-recorded order.
+    /// Lines changed per terminal over every record of the request's scope.
+    /// The terminal that changed something last comes first.
     fn lines(&self, request: &EditHistoryRequest) -> Vec<SourceLines> {
         let mut lines: Vec<SourceLines> = Vec::new();
-        let records = self
-            .records
-            .iter()
-            .filter(|record| record.within(request.checkout.as_ref(), request.source.as_ref()));
-        for record in records {
+        let mut places = HashMap::new();
+        for record in self.within(request.checkout.as_ref(), request.source.as_ref()) {
             let (additions, deletions) = record.changed_lines();
             if (additions, deletions) == (0, 0) {
                 continue;
             }
-            match lines.iter_mut().find(|lines| lines.source == record.source) {
-                Some(total) => {
-                    total.additions = total.additions.saturating_add(additions);
-                    total.deletions = total.deletions.saturating_add(deletions);
-                }
-                None => lines.push(SourceLines {
-                    source: record.source.clone(),
-                    additions,
-                    deletions,
-                }),
+            let place = *places.entry(&record.source.panel).or_insert(lines.len());
+            if place == lines.len() {
+                lines.push(SourceLines {
+                    source: record.source.panel.clone(),
+                    additions: 0,
+                    deletions: 0,
+                });
             }
+            lines[place].additions += additions;
+            lines[place].deletions += deletions;
         }
+        lines.truncate(MAX_EDIT_LINE_SOURCES);
         lines
     }
 
-    fn page(&self, request: EditHistoryRequest, epoch: EpochId) -> EditHistoryPage {
-        let lines = self.lines(&request);
-        let mut matches = self.requested(&request);
-        let records: Vec<_> = matches
-            .by_ref()
-            .take(usize::from(request.limit))
-            .map(Edit::summary)
-            .collect();
-        let next = records
-            .last()
-            .filter(|_| matches.next().is_some())
-            .map(|record| record.id);
+    fn page(&self, request: &EditHistoryRequest, epoch: EpochId) -> EditHistoryPage {
+        let mut matches = self
+            .within(request.checkout.as_ref(), request.source.as_ref())
+            .filter(|record| request.before.is_none_or(|before| record.id < before))
+            .peekable();
+        let (mut records, mut bytes) = (Vec::new(), 0);
+        while records.len() < usize::from(request.limit)
+            && let Some(record) = matches.peek()
+        {
+            let summary = record.summary();
+            bytes += serde_json::to_vec(&summary).map_or(0, |bytes| bytes.len());
+            if bytes > MAX_PAGE_BYTES && !records.is_empty() {
+                break;
+            }
+            records.push(summary);
+            matches.next();
+        }
         EditHistoryPage {
             cursor: EditHistoryCursor {
                 epoch,
-                revision: self.revision(),
+                revision: self.revision,
             },
+            next: records
+                .last()
+                .filter(|_| matches.peek().is_some())
+                .map(|record| record.id),
             records,
-            next,
-            truncated: self.records.front().is_some_and(|record| record.id > 1),
-            lines,
+            incomplete: self.incomplete,
+            lines: self.lines(request),
         }
     }
 
-    fn read_diff(self, request: EditDiffRequest) -> Result<EditDiff, RpcError> {
-        self.records
-            .into_iter()
-            .find(|record| record.id == request.record)
+    fn read_diff(&self, request: &EditDiffRequest) -> Result<EditDiff, RpcError> {
+        let gone = || error(Code::Gone, "recorded file edit is unavailable");
+        let file = self
+            .records
+            .get(&request.record)
             .and_then(|record| {
+                let mut files = record.files.iter();
+                files.find(|file| file.changed.path == request.path)
+            })
+            .ok_or_else(gone)?;
+        let mut answer = EditDiff {
+            file: file.summary(),
+            page: request.page,
+            pages: 0,
+            fragment: None,
+            sections: Vec::new(),
+        };
+        let Some(patch) = file.patch() else {
+            return Ok(answer);
+        };
+        let (mut diff, sections, pages) = patch
+            .page(request.page as usize, file.coverage == EditCoverage::Patch)
+            .ok_or_else(gone)?;
+        let empty = DiffSide::Text {
+            text: String::new(),
+        };
+        if file.changed.kind == ChangeKind::Added && diff.old == empty {
+            diff.old = DiffSide::Missing;
+        }
+        if file.changed.kind == ChangeKind::Deleted && diff.new == empty {
+            diff.new = DiffSide::Missing;
+        }
+        answer.pages = u32::try_from(pages).unwrap_or(u32::MAX);
+        answer.fragment = Some(diff);
+        answer.sections = sections;
+        Ok(answer)
+    }
+
+    /// Every recorded file as Git is asked about it.
+    fn tracked(&self) -> Vec<Tracked> {
+        self.records
+            .values()
+            .flat_map(|record| {
                 record
                     .files
-                    .into_iter()
-                    .find(|file| file.file.changed.path == request.path)
-            })
-            .ok_or_else(|| error(Code::Gone, "recorded file edit is unavailable"))
-    }
-
-    fn revision(&self) -> u64 {
-        self.revision.unwrap_or(self.last_id)
-    }
-
-    fn match_candidates(
-        &mut self,
-        inner: &Inner,
-        request: &EditHistoryRequest,
-    ) -> CommitMatches<()> {
-        // Once history has truncated, its missing records could include a
-        // competing capture for any outstanding candidate.
-        if self.records.front().is_none_or(|record| record.id != 1)
-            || !self
-                .records
-                .iter()
-                .any(|record| matches!(record.attribution, Some(Attribution::Candidate(_))))
-        {
-            return CommitMatches::Absent;
-        }
-        let Some(revision) = self.revision().checked_add(1) else {
-            return CommitMatches::Absent;
-        };
-        let workspace = inner._endpoint.paths().workspace();
-        // Bound linked repository reads to the checkouts represented on this
-        // page. A source filter cannot hide competing path evidence.
-        let requested_checkouts: BTreeSet<_> = self
-            .requested(request)
-            .take(usize::from(request.limit))
-            .filter_map(|record| match &record.attribution {
-                Some(Attribution::Candidate(baseline)) => Some(baseline.relative()),
-                _ => None,
-            })
-            .collect();
-        let mut paths = BTreeMap::new();
-        for file in self.records.iter().flat_map(|record| &record.files) {
-            let change = &file.file.changed;
-            *paths.entry(&change.path).or_insert(0) += 1;
-            if let Some(previous) = &change.previous_path {
-                *paths.entry(previous).or_insert(0) += 1;
-            }
-        }
-        let candidates = self
-            .records
-            .iter()
-            .enumerate()
-            .filter_map(|(index, record)| {
-                let Some(Attribution::Candidate(candidate)) = &record.attribution else {
-                    return None;
-                };
-                if !candidate.relative().as_os_str().is_empty()
-                    && !requested_checkouts.contains(candidate.relative())
-                {
-                    return None;
-                }
-                if record
-                    .files
                     .iter()
-                    .any(|file| paths[&file.file.changed.path] != 1)
-                {
-                    return None;
-                }
-                Some((index, candidate, additions(&record.files)?))
-            });
-        let mut checkouts = BTreeMap::<_, Vec<_>>::new();
-        for (index, candidate, files) in candidates {
-            checkouts
-                .entry(candidate.relative())
-                .or_default()
-                .push((index, candidate, files));
-        }
-        if checkouts.is_empty() {
-            return CommitMatches::Absent;
-        }
-        let mut verified = Vec::new();
-        for (relative, candidates) in checkouts {
-            let root = workspace.join(relative);
-            let Some(observation) = Observation::open(workspace, inner.root_identity, &root) else {
+                    .enumerate()
+                    .map(|(index, file)| Tracked {
+                        key: (record.id, index),
+                        path: native(&file.changed.path).to_owned(),
+                        old_path: file
+                            .changed
+                            .previous_path
+                            .as_ref()
+                            .map(|path| native(path).to_owned()),
+                        checkout: file.checkout.clone(),
+                        // A known commit is not looked for again.
+                        blocks: match file.commit {
+                            Some(_) => Arc::default(),
+                            None => file.blocks(),
+                        },
+                        created_at: record.created_at,
+                        base: file.base.clone(),
+                        commit: file.commit.clone(),
+                    })
+            })
+            .collect()
+    }
+
+    /// The records as `evidence` shows them, where it differs. A record
+    /// without a file left was taken back completely.
+    fn judged(&self, tracked: &[Tracked], evidence: &HashMap<Key, Evidence>) -> Vec<Edit> {
+        let mut judged = Vec::new();
+        for files in tracked.chunk_by(|one, other| one.key.0 == other.key.0) {
+            let Some(record) = self.records.get(&files[0].key.0) else {
                 continue;
             };
-            let matches: Vec<_> = candidates
-                .into_iter()
-                .filter_map(|(index, baseline, files)| {
-                    observation
-                        .match_additions(baseline, files)
-                        .map(|commit| (index, commit.to_owned()))
-                })
-                .collect();
-            if !matches.is_empty() && observation.unchanged() {
-                verified.extend(matches);
+            let found = |file: &StoredFile| {
+                let path = native(&file.changed.path);
+                let asked = files.iter().find(|asked| asked.path == path)?;
+                evidence.get(&asked.key)
+            };
+            let differs = record.files.iter().any(|file| match found(file) {
+                Some(found) => {
+                    found.reverted
+                        || found.uncommitted != file.uncommitted
+                        || found.commit != file.commit
+                }
+                None => file.uncommitted,
+            });
+            if !differs {
+                continue;
+            }
+            let mut record = Edit::clone(record);
+            record.files.retain_mut(|file| {
+                let evidence = found(file);
+                file.uncommitted = evidence.is_some_and(|evidence| evidence.uncommitted);
+                if let Some(evidence) = evidence {
+                    file.commit.clone_from(&evidence.commit);
+                }
+                evidence.is_none_or(|evidence| !evidence.reverted)
+            });
+            judged.push(record);
+        }
+        judged
+    }
+
+    fn apply(&mut self, directory: &Path, judged: Vec<Edit>) -> Result<bool, StoreError> {
+        let changed = !judged.is_empty();
+        for record in judged {
+            let stored = &self.records[&record.id];
+            if record.files.is_empty() {
+                self.remove(directory, record.id)?;
+            } else if record.files.len() != stored.files.len()
+                || record
+                    .files
+                    .iter()
+                    .zip(&stored.files)
+                    .any(|(new, old)| new.commit != old.commit)
+            {
+                self.save(directory, record)?;
+            } else {
+                // Only what is never stored changed.
+                self.records.insert(record.id, Arc::new(record));
             }
         }
-        if verified.is_empty() {
-            return CommitMatches::Pending;
-        }
-        for (index, commit) in verified {
-            self.records[index].attribution = Some(Attribution::Matched(commit));
-        }
-        self.revision = Some(revision);
-        CommitMatches::Updated(())
+        self.revision += u64::from(changed);
+        Ok(changed)
     }
 }
 
 impl Edit {
-    fn within(&self, checkout: Option<&EditCheckout>, source: Option<&SessionId>) -> bool {
+    fn within(&self, checkout: Option<&EditCheckout>, source: Option<&PanelId>) -> bool {
         checkout.is_none_or(|checkout| *checkout == EditCheckout::of(self.worktree.as_ref()))
-            && source.is_none_or(|source| self.source == *source)
+            && source.is_none_or(|source| self.source.panel == *source)
     }
 
-    /// Lines added and removed over the captured fragments' hunks.
+    /// Lines added and removed, as far as the tools report them.
     fn changed_lines(&self) -> (u64, u64) {
-        self.files
-            .iter()
-            .filter_map(|file| file.fragment.as_ref()?.hunks.as_ref())
-            .flatten()
-            .fold((0, 0), |(added, removed), hunk| {
-                (
-                    added + u64::from(hunk.new_end.saturating_sub(hunk.new_start)),
-                    removed + u64::from(hunk.old_end.saturating_sub(hunk.old_start)),
-                )
-            })
+        self.files.iter().fold((0, 0), |(added, removed), file| {
+            (
+                added + u64::from(file.additions.unwrap_or_default()),
+                removed + u64::from(file.deletions.unwrap_or_default()),
+            )
+        })
     }
 
     fn summary(&self) -> RecordedEdit {
@@ -355,84 +426,30 @@ impl Edit {
             provider: self.provider.clone(),
             conversation: self.conversation.clone(),
             turn: self.turn.clone(),
+            created_at: self.created_at,
             pull_request: self.pull_request,
             source_title: self.source_title.clone(),
-            matching_commit: match &self.attribution {
-                Some(Attribution::Matched(commit)) => Some(commit.clone()),
-                _ => None,
-            },
-            files: self.files.iter().map(|edit| edit.file.clone()).collect(),
+            files: self.files.iter().map(StoredFile::summary).collect(),
         }
     }
 
     fn valid(&self) -> bool {
-        self.source.valid()
+        self.id > 0
+            && self.source.valid()
             && valid_id(&self.conversation)
             && self.turn.as_deref().is_none_or(valid_id)
             && valid_id(&self.tool)
             && self.pull_request != Some(0)
             && self.source_title.as_deref().is_none_or(valid_title)
             && !self.files.is_empty()
-            && self.files.len() <= MAX_FILES_PER_EDIT
-            && self.attribution.as_ref().is_none_or(|attribution| {
-                self.provider.supported() == Some(AgentProvider::Codex)
-                    && additions(&self.files).is_some()
-                    && match attribution {
-                        Attribution::Candidate(baseline) => baseline.valid(),
-                        Attribution::Matched(commit) => agent_attribution::valid_commit(commit),
-                    }
-            })
-            && self.files.iter().enumerate().all(|(index, edit)| {
-                let change = &edit.file.changed;
-                valid_path(&change.path)
-                    && change.previous_path.as_ref().is_none_or(valid_path)
+            && self.files.len() <= MAX_FILES_PER_RECORD
+            && self.files.iter().enumerate().all(|(index, file)| {
+                file.valid()
                     && self.files[..index]
                         .iter()
-                        .all(|file| file.file.changed.path != change.path)
-                    && match (edit.file.coverage, &edit.fragment) {
-                        (EditCoverage::Unavailable, None) => true,
-                        (EditCoverage::Fragment, Some(fragment)) => {
-                            let old = match &fragment.old {
-                                DiffSide::Text { text } => Some(text.as_str()),
-                                DiffSide::Missing
-                                    if change.kind == ChangeKind::Added
-                                        && change.previous_path.is_none() =>
-                                {
-                                    Some("")
-                                }
-                                _ => None,
-                            };
-                            matches!(
-                                (old, &fragment.new),
-                                (Some(old), DiffSide::Text { text: new })
-                                    if old.len().saturating_add(new.len()) <= MAX_FRAGMENT_BYTES
-                            ) && fragment
-                                .hunks
-                                .as_ref()
-                                .is_some_and(|hunks| !hunks.is_empty())
-                        }
-                        _ => false,
-                    }
+                        .all(|other| other.changed.path != file.changed.path)
             })
     }
-}
-
-fn addition(edit: &EditDiff) -> Option<(&Path, &str)> {
-    let change = &edit.file.changed;
-    if change.kind != ChangeKind::Added || change.previous_path.is_some() {
-        return None;
-    }
-    match (&change.path, &edit.fragment.as_ref()?.new) {
-        (FilePath::Utf8(path), DiffSide::Text { text }) => Some((Path::new(path), text)),
-        _ => None,
-    }
-}
-
-fn additions(edits: &[EditDiff]) -> Option<impl Iterator<Item = (&Path, &str)>> {
-    edits
-        .iter()
-        .all(|edit| addition(edit).is_some())
-        .then(|| edits.iter().filter_map(addition))
 }
 
 fn captured_pull_request(
@@ -454,15 +471,11 @@ fn captured_pull_request(
     }
     let pull_request = tree.pr_number?;
     let files = report.files.iter().flat_map(|file| {
-        let change = &file.file.changed;
+        let change = &file.changed;
         std::iter::once(&change.path).chain(change.previous_path.as_ref())
     });
-    // Capture only admits path strings inside the workspace, including rename sources.
-    let files = files.map(|path| match path {
-        FilePath::Utf8(path) => Path::new(path),
-        _ => unreachable!("agent capture emits only UTF-8 paths"),
-    });
-    agent_attribution::verify_linked_checkout(
+    let files = files.map(native);
+    patch_history::verify_linked_checkout(
         inner._endpoint.paths().workspace(),
         inner.root_identity,
         report.cwd,
@@ -483,22 +496,21 @@ pub(super) fn record(
     let Some(conversation) = event.session_id.filter(|id| valid_id(id)) else {
         return Ok(());
     };
-    let Some(report) = capture::capture(event.provider, paths.workspace(), payload) else {
+    let Some(mut report) = capture::capture(event.provider, paths.workspace(), payload) else {
         return Ok(());
     };
     if !capture::confined(paths.workspace(), inner.root_identity, &report.files) {
         return Ok(());
     }
-    let mut store = store(paths.directory()).map_err(|_| TrustError::Storage)?;
-    let mut history = store
-        .load_strict()
-        .map_err(|_| TrustError::Storage)?
-        .unwrap_or_default();
+    let mut store = inner.agent_edits.lock().map_err(|_| TrustError::Storage)?;
+    store
+        .load(paths.directory())
+        .map_err(|_| TrustError::Storage)?;
     let turn = event.turn_id.filter(|turn| valid_id(turn));
     // Only an exact retransmission is a duplicate; a later turn may reuse a
     // tool ID for a genuine new edit.
     if let Some(tool) = report.tool
-        && history.records.iter().rev().any(|record| {
+        && store.records.values().rev().any(|record| {
             record.source == *source
                 && record.conversation == conversation
                 && record.turn.as_deref() == turn
@@ -507,32 +519,21 @@ pub(super) fn record(
     {
         return Ok(());
     }
-    let id = history
-        .last_id
-        .checked_add(1)
-        .ok_or(TrustError::Exhausted)?;
-    // A provider edit without an operation ID is
-    // never deduplicated: a repeated edit may be a genuine second change.
-    let tool = report
-        .tool
-        .map_or_else(|| format!("edit-{id}"), str::to_owned);
-    let revision = history
-        .revision()
-        .checked_add(1)
-        .ok_or(TrustError::Exhausted)?;
-    let attribution = if event.provider == AgentProvider::Codex
-        && let Some(files) = additions(&report.files)
-    {
-        agent_attribution::containing_checkout(paths.workspace(), files)
-            .and_then(|relative| {
-                let root = paths.workspace().join(relative);
-                let checkout = Observation::open(paths.workspace(), inner.root_identity, &root)?;
-                checkout.capture_additions(additions(&report.files)?)
-            })
-            .map(Attribution::Candidate)
-    } else {
-        None
-    };
+    let blocks: Vec<_> = report.files.iter().map(StoredFile::blocks).collect();
+    let asked: Vec<_> = report
+        .files
+        .iter()
+        .zip(&blocks)
+        .map(|(file, blocks)| {
+            let previous = file.changed.previous_path.as_ref().map(native);
+            (native(&file.changed.path), previous, blocks.as_ref())
+        })
+        .collect();
+    let seen = patch_history::capture(paths.workspace(), inner.root_identity, &asked);
+    for (file, seen) in report.files.iter_mut().zip(seen) {
+        file.uncommitted = seen.base.is_some();
+        (file.checkout, file.base) = (seen.checkout, seen.base);
+    }
     let pull_request =
         document.and_then(|snapshot| captured_pull_request(inner, snapshot, &report));
     let panel = document.and_then(|snapshot| snapshot.document.panels.get(&source.panel));
@@ -540,58 +541,59 @@ pub(super) fn record(
         .map(|panel| panel.title.clone())
         .filter(|title| valid_title(title));
     let worktree = panel.and_then(|panel| panel.worktree.clone());
-    history.records.push_back(Edit {
-        id,
-        source: source.clone(),
-        provider: event.provider.into(),
-        conversation: conversation.into(),
-        turn: turn.map(str::to_owned),
-        tool,
-        files: report.files,
-        pull_request,
-        attribution,
-        source_title,
-        worktree,
-    });
-    history.last_id = id;
-    history.revision = Some(revision);
-    if history.records.len() > MAX_HISTORY_RECORDS {
-        history.records.pop_front();
+    let created_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|time| i64::try_from(time.as_millis()).ok());
+    let revision = store.revision + 1;
+    for files in report.files.chunks(MAX_FILES_PER_RECORD) {
+        let id = store.last_id.checked_add(1).ok_or(TrustError::Exhausted)?;
+        let record = Edit {
+            id,
+            source: source.clone(),
+            provider: event.provider.into(),
+            conversation: conversation.into(),
+            turn: turn.map(str::to_owned),
+            // A provider edit without an operation ID is never deduplicated: a
+            // repeated edit may be a genuine second change.
+            tool: report
+                .tool
+                .map_or_else(|| format!("edit-{id}"), str::to_owned),
+            created_at,
+            files: files.to_vec(),
+            pull_request,
+            source_title: source_title.clone(),
+            worktree: worktree.clone(),
+        };
+        store
+            .save(paths.directory(), record)
+            .map_err(|_| TrustError::Storage)?;
     }
-    let mut retained = 0;
-    // A pretty-printed record acquires four spaces on each line when
-    // nested in the history list. Reserve space for the enclosing object.
-    let mut bytes = 128;
-    for record in history.records.iter().rev() {
-        let encoded = serde_json::to_vec_pretty(record).map_err(|_| TrustError::Storage)?;
-        bytes += encoded.len() + 4 * (encoded.iter().filter(|&&b| b == b'\n').count() + 1) + 2;
-        if bytes > MAX_HISTORY_BYTES {
-            break;
-        }
-        retained += 1;
-    }
-    if retained == 0 {
-        return Err(TrustError::Storage);
-    }
-    history.records.drain(..history.records.len() - retained);
-    store.save(&history).map_err(|_| TrustError::Storage)?;
+    store.revision = revision.max(store.last_id);
+    drop(store);
     inner.agent_edit_changes.send_replace(());
     Ok(())
 }
 
 impl TrustHandle {
-    async fn with_edit_store<T: Send + 'static>(
+    async fn with_edits<T: Send + 'static>(
         &self,
-        work: impl FnOnce(&Inner, JsonStore<History>) -> Result<T, RpcError> + Send + 'static,
+        work: impl FnOnce(&Inner, &mut EditStore) -> Result<T, RpcError> + Send + 'static,
     ) -> Result<T, RpcError> {
-        self.process_work(move |inner, state| {
+        self.process_work_with_capacity(true, move |inner, state| {
             let trust = inner.verify(state).map_err(|_| denied())?;
             if !can_read(&trust) {
                 return Err(denied());
             }
             inner.verify_process_root(state).map_err(|_| denied())?;
-            let store = store(inner._endpoint.paths().directory()).map_err(storage)?;
-            work(inner, store)
+            let mut store = inner
+                .agent_edits
+                .lock()
+                .map_err(|_| error(Code::Internal, "recorded agent edits are unavailable"))?;
+            store
+                .load(inner._endpoint.paths().directory())
+                .map_err(storage)?;
+            work(inner, &mut store)
         })
         .await
         .map_err(|cause| {
@@ -604,33 +606,52 @@ impl TrustHandle {
         })?
     }
 
-    async fn read_edits<T: Send + 'static>(
-        &self,
-        read: impl FnOnce(History) -> Result<T, RpcError> + Send + 'static,
-    ) -> Result<T, RpcError> {
-        self.with_edit_store(move |_, store| {
-            read(store.read_only().map_err(storage)?.unwrap_or_default())
+    /// Bring the records up to date with Git: their commits, what is still
+    /// uncommitted, and without what was taken back. Git is read beside the
+    /// trust worker, which stays free for hook reports. Answers whether there
+    /// are records at all.
+    async fn reconcile_edits(&self) -> Result<bool, RpcError> {
+        let tracked = self.with_edits(|_, store| Ok(store.tracked())).await?;
+        if tracked.is_empty() {
+            return Ok(false);
+        }
+        let inner = self.inner.clone();
+        let (tracked, evidence) = tokio::task::spawn_blocking(move || {
+            let evidence = inner.patch_history.reconcile(
+                inner._endpoint.paths().workspace(),
+                inner.root_identity,
+                &tracked,
+            );
+            (tracked, evidence)
+        })
+        .await
+        .map_err(|_| error(Code::Internal, "recorded agent edits are unavailable"))?;
+        self.with_edits(move |inner, store| {
+            let judged = store.judged(&tracked, &evidence);
+            if store
+                .apply(inner._endpoint.paths().directory(), judged)
+                .map_err(storage)?
+            {
+                inner.agent_edit_changes.send_replace(());
+            }
+            Ok(true)
         })
         .await
     }
 
-    async fn resolve_commit_matches(
+    async fn read_edit_page(
         &self,
         request: EditHistoryRequest,
-    ) -> Result<CommitMatches<EditHistoryPage>, RpcError> {
-        self.with_edit_store(move |inner, mut store| {
-            let mut history = store.load_strict().map_err(storage)?.unwrap_or_default();
-            match history.match_candidates(inner, &request) {
-                CommitMatches::Absent => Ok(CommitMatches::Absent),
-                CommitMatches::Pending => Ok(CommitMatches::Pending),
-                CommitMatches::Updated(()) => {
-                    store.save(&history).map_err(storage)?;
-                    inner.agent_edit_changes.send_replace(());
-                    Ok(CommitMatches::Updated(
-                        history.page(request, inner._endpoint.epoch().clone()),
-                    ))
-                }
-            }
+    ) -> Result<EditHistoryPage, RpcError> {
+        if request.limit == 0 || request.limit > MAX_EDIT_HISTORY_PAGE || request.before == Some(0)
+        {
+            return Err(error(
+                Code::InvalidRequest,
+                "invalid agent edit history page",
+            ));
+        }
+        self.with_edits(move |inner, store| {
+            Ok(store.page(&request, inner._endpoint.epoch().clone()))
         })
         .await
     }
@@ -639,22 +660,8 @@ impl TrustHandle {
         &self,
         request: EditHistoryRequest,
     ) -> Result<EditHistoryPage, RpcError> {
-        if request.limit == 0
-            || request.limit > MAX_EDIT_HISTORY_PAGE
-            || request.before == Some(0)
-            || request
-                .source
-                .as_ref()
-                .is_some_and(|source| !source.valid())
-        {
-            return Err(error(
-                Code::InvalidRequest,
-                "invalid agent edit history page",
-            ));
-        }
-        let epoch = self.inner._endpoint.epoch().clone();
-        self.read_edits(move |history| Ok(history.page(request, epoch)))
-            .await
+        self.reconcile_edits().await?;
+        self.read_edit_page(request).await
     }
 
     pub(crate) async fn poll_agent_edit_history(
@@ -669,7 +676,13 @@ impl TrustHandle {
             if !can_read(&trust.borrow_and_update()) {
                 return Err(denied());
             }
-            let page = self.agent_edit_history(request.page.clone()).await;
+            let started = Instant::now();
+            let reconciled = self.reconcile_edits().await;
+            let recheck = GIT_RECHECK_INTERVAL.max(started.elapsed() * GIT_RECHECK_SHARE);
+            let page = match &reconciled {
+                Ok(_) => self.read_edit_page(request.page.clone()).await,
+                Err(error) => Err(error.clone()),
+            };
             if !can_read(&trust.borrow()) {
                 return Err(denied());
             }
@@ -695,22 +708,8 @@ impl TrustHandle {
             if request.after.revision < page.cursor.revision || Instant::now() >= deadline {
                 return Ok(page);
             }
-            let matched = self.resolve_commit_matches(request.page.clone()).await;
-            if !can_read(&trust.borrow()) {
-                return Err(denied());
-            }
-            let recheck = match matched {
-                Ok(CommitMatches::Updated(updated)) => return Ok(updated),
-                Ok(CommitMatches::Absent) => false,
-                Ok(CommitMatches::Pending)
-                | Err(RpcError {
-                    code: Code::ResourceExhausted,
-                    ..
-                }) => true,
-                Err(error) => return Err(error),
-            };
-            let wake_at = if recheck {
-                deadline.min(Instant::now() + COMMIT_RECHECK_INTERVAL)
+            let wake_at = if reconciled.is_ok_and(|records| records) {
+                deadline.min(Instant::now() + recheck)
             } else {
                 deadline
             };
@@ -734,15 +733,9 @@ impl TrustHandle {
         &self,
         request: ReviewPromptRequest,
     ) -> Result<String, RpcError> {
-        if request
-            .source
-            .as_ref()
-            .is_some_and(|source| !source.valid())
-        {
-            return Err(error(Code::InvalidRequest, "invalid agent review scope"));
-        }
-        self.read_edits(move |history| {
-            history.review_prompt(request.checkout.as_ref(), request.source.as_ref())
+        self.reconcile_edits().await?;
+        self.with_edits(move |_, store| {
+            store.review_prompt(request.checkout.as_ref(), request.source.as_ref())
         })
         .await
     }
@@ -754,7 +747,7 @@ impl TrustHandle {
         if request.record == 0 || !valid_path(&request.path) {
             return Err(error(Code::InvalidRequest, "invalid recorded file edit"));
         }
-        self.read_edits(move |history| history.read_diff(request))
+        self.with_edits(move |_, store| store.read_diff(&request))
             .await
     }
 }
@@ -762,177 +755,281 @@ impl TrustHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cate_protocol::{
-        agent_rpc::EditFile,
-        repository_rpc::{ChangedFile, DiffHunk, FileDiff},
-    };
+    use cate_model::AgentProvider;
 
     pub(super) fn source(panel: &str) -> SessionId {
         SessionId {
             epoch: EpochId::new("fixture-epoch").unwrap(),
-            panel: cate_model::PanelId::new(panel).unwrap(),
+            panel: PanelId::new(panel).unwrap(),
             generation: 1,
         }
     }
 
-    pub(super) fn edit(id: u64, source: SessionId, hunks: &[(u32, u32, u32, u32)]) -> Edit {
-        let file = |hunks: Option<Vec<DiffHunk>>| EditDiff {
-            file: EditFile {
-                changed: ChangedFile {
-                    path: FilePath::Utf8(format!("file-{id}.rs")),
-                    previous_path: None,
-                    kind: ChangeKind::Modified,
-                },
-                coverage: if hunks.is_some() {
-                    EditCoverage::Fragment
-                } else {
-                    EditCoverage::Unavailable
-                },
-            },
-            fragment: hunks.map(|hunks| FileDiff {
-                old: DiffSide::Text { text: "a\n".into() },
-                new: DiffSide::Text { text: "b\n".into() },
-                hunks: Some(hunks),
-            }),
+    fn epoch() -> EpochId {
+        EpochId::new("fixture-epoch").unwrap()
+    }
+
+    /// One file with a change from `old` to `new`, and one without its text.
+    pub(super) fn edit(id: u64, source: &SessionId, old: &str, new: &str) -> Edit {
+        let changed = |name: &str| ChangedFile {
+            path: FilePath::Utf8(format!("{name}-{id}.rs")),
+            previous_path: None,
+            kind: ChangeKind::Modified,
         };
-        let hunks = hunks
-            .iter()
-            .map(|&(old_start, old_end, new_start, new_end)| DiffHunk {
-                old_start,
-                old_end,
-                new_start,
-                new_end,
-            })
-            .collect();
+        let patch = Some(Patch::fragment(old, new));
         Edit {
             id,
-            source,
+            source: source.clone(),
             provider: AgentProvider::ClaudeCode.into(),
             conversation: "conversation".into(),
             turn: None,
             tool: format!("tool-{id}"),
-            files: vec![file(Some(hunks)), file(None)],
+            created_at: Some(1_700_000_000_000),
+            files: vec![
+                StoredFile::new(changed("file"), EditCoverage::Fragment, patch, None),
+                StoredFile::new(changed("other"), EditCoverage::Fragment, None, None),
+            ],
             pull_request: None,
-            attribution: None,
             source_title: None,
             worktree: None,
         }
     }
 
-    #[test]
-    fn changed_lines_sum_each_source_over_retained_records() {
-        let (first, second) = (source("agent-one"), source("agent-two"));
-        let history = History {
-            format: 1,
-            last_id: 3,
-            revision: None,
-            records: VecDeque::from([
-                edit(1, first.clone(), &[(0, 2, 0, 3), (10, 10, 11, 12)]),
-                edit(2, second.clone(), &[(4, 5, 4, 4)]),
-                edit(3, first.clone(), &[(1, 1, 1, 4)]),
-            ]),
-        };
-        let all = EditHistoryRequest {
+    pub(super) fn store(records: impl IntoIterator<Item = Edit>) -> EditStore {
+        let mut store = EditStore::default();
+        for record in records {
+            store.last_id = store.last_id.max(record.id);
+            store.records.insert(record.id, Arc::new(record));
+        }
+        store
+    }
+
+    fn all() -> EditHistoryRequest {
+        EditHistoryRequest {
             checkout: None,
             source: None,
             before: None,
-            limit: 1,
-        };
-        let page = history.page(all.clone(), EpochId::new("fixture-epoch").unwrap());
-        // The page holds one record, the totals every record.
-        assert_eq!(page.records.len(), 1);
-        assert_eq!(
-            page.lines,
-            vec![
-                SourceLines {
-                    source: first.clone(),
-                    additions: 7,
-                    deletions: 2,
-                },
-                SourceLines {
-                    source: second.clone(),
-                    additions: 0,
-                    deletions: 1,
-                },
-            ]
-        );
-        assert!(page.valid_lines(&all));
-        let filtered = EditHistoryRequest {
-            source: Some(second.clone()),
-            ..all
-        };
-        assert_eq!(history.lines(&filtered).len(), 1);
-        assert_eq!(history.lines(&filtered)[0].source, second);
+            limit: MAX_EDIT_HISTORY_PAGE,
+        }
+    }
+
+    fn private_directory(run: &cate_test_support::TestRun) -> PathBuf {
+        run.root().canonicalize().unwrap()
+    }
+
+    fn write_private(path: &Path, value: &serde_json::Value) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(path, serde_json::to_vec_pretty(value).unwrap()).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
 
     #[test]
-    fn the_recorded_edits_of_a_former_agent_stay_readable() {
-        use std::os::unix::fs::PermissionsExt;
+    fn changed_lines_sum_each_terminal_over_the_whole_history() {
+        let (first, second) = (source("agent-one"), source("agent-two"));
+        // The same terminal after a restart of the runtime.
+        let mut later = first.clone();
+        later.generation = 2;
+        let history = store([
+            edit(1, &first, "a\nb\n", "c\nd\ne\n"),
+            edit(2, &second, "a\nb\n", "a\n"),
+            edit(3, &later, "", "x\ny\n"),
+        ]);
+        let request = EditHistoryRequest { limit: 1, ..all() };
+        let page = history.page(&request, epoch());
+        // The page holds one record, the totals every record.
+        assert_eq!((page.records.len(), page.next), (1, Some(3)));
+        let lines = |source: &SessionId, additions, deletions| SourceLines {
+            source: source.panel.clone(),
+            additions,
+            deletions,
+        };
+        assert_eq!(page.lines, [lines(&first, 5, 2), lines(&second, 0, 1)]);
+        assert!(page.valid_lines(&request));
+        let filtered = EditHistoryRequest {
+            source: Some(second.panel.clone()),
+            ..request
+        };
+        assert_eq!(history.lines(&filtered), [lines(&second, 0, 1)]);
+        // A file whose text was not reported has no numbers.
+        let [shown, unknown] = page.records[0].files.as_slice() else {
+            panic!("both files");
+        };
+        assert_eq!((shown.additions, shown.deletions), (Some(2), Some(0)));
+        assert_eq!((unknown.additions, unknown.deletions), (None, None));
+    }
 
+    #[test]
+    fn a_long_history_and_a_large_edit_are_kept_over_a_restart() {
         let run = cate_test_support::TestRun::new().unwrap();
-        let directory = run.root().canonicalize().unwrap();
-        let mut history = History {
-            last_id: 2,
-            records: VecDeque::from([
-                edit(1, source("agent-one"), &[(0, 1, 0, 1)]),
-                edit(2, source("agent-two"), &[(0, 2, 0, 3)]),
-            ]),
-            ..History::default()
-        };
-        for record in &mut history.records {
-            record.files.truncate(1);
+        let directory = private_directory(&run);
+        let mut store = EditStore::default();
+        store.load(&directory).unwrap();
+        let agent = source("agent-one");
+        let large = format!("{}\n", "x".repeat(99)).repeat(3000);
+        for id in 1..=200 {
+            let new = if id == 1 { large.as_str() } else { "b\n" };
+            store.save(&directory, edit(id, &agent, "", new)).unwrap();
         }
-        // The file as a runtime that still supported Grok left it.
-        let mut saved = serde_json::to_value(&history).unwrap();
-        saved["records"][1]["provider"] = serde_json::json!("grok");
-        let path = directory.join("agent-edits.json");
-        std::fs::write(&path, serde_json::to_vec_pretty(&saved).unwrap()).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        let mut store = store(&directory).unwrap();
-        let restored = store.load_strict().unwrap().unwrap();
-        let request = EditHistoryRequest {
-            checkout: None,
-            source: None,
-            before: None,
-            limit: 8,
+        let mut store = EditStore::default();
+        store.load(&directory).unwrap();
+        let mut seen = Vec::new();
+        let mut request = all();
+        loop {
+            let page = store.page(&request, epoch());
+            assert!(!page.incomplete);
+            seen.extend(page.records.iter().map(|record| record.id));
+            request.before = page.next;
+            if page.next.is_none() {
+                break;
+            }
+        }
+        assert_eq!(seen, (1..=200).rev().collect::<Vec<_>>());
+        let read = |page| {
+            store.read_diff(&EditDiffRequest {
+                record: 1,
+                path: FilePath::Utf8("file-1.rs".into()),
+                page,
+            })
         };
-        let page = restored.page(request, EpochId::new("fixture-epoch").unwrap());
-        let [former, supported] = page.records.as_slice() else {
-            panic!("both recorded edits stay in Review");
+        let first = read(0).unwrap();
+        assert_eq!(first.file.additions, Some(3000));
+        let mut lines = 0;
+        for page in 0..first.pages {
+            let Some(DiffSide::Text { text }) = read(page).unwrap().fragment.map(|diff| diff.new)
+            else {
+                panic!("a readable page");
+            };
+            lines += text.lines().count();
+        }
+        assert_eq!(lines, 3000);
+        assert_eq!(read(first.pages).unwrap_err().code, Code::Gone);
+    }
+
+    #[test]
+    fn an_unreadable_record_is_reported_and_never_overwritten() {
+        let run = cate_test_support::TestRun::new().unwrap();
+        let directory = private_directory(&run);
+        let mut store = EditStore::default();
+        store.load(&directory).unwrap();
+        for id in 1..=2 {
+            let record = edit(id, &source("agent-one"), "a", "b");
+            store.save(&directory, record).unwrap();
+        }
+        let broken = directory.join("agent-edits/2.json");
+        std::fs::write(&broken, "not a record").unwrap();
+        let mut store = EditStore::default();
+        store.load(&directory).unwrap();
+        let page = store.page(&all(), epoch());
+        assert!(page.incomplete);
+        assert_eq!(page.records.len(), 1);
+        assert_eq!(store.last_id, 2);
+        assert_eq!(std::fs::read(&broken).unwrap(), b"not a record");
+    }
+
+    /// The single file as earlier versions wrote it, one of its agents no
+    /// longer supported.
+    #[test]
+    fn the_former_history_file_becomes_one_file_per_record() {
+        let run = cate_test_support::TestRun::new().unwrap();
+        let directory = private_directory(&run);
+        let session = |panel: &str| serde_json::to_value(source(panel)).unwrap();
+        let file = |name: &str| {
+            serde_json::json!({
+                "file": {
+                    "changed": {"path": serde_json::to_value(FilePath::Utf8(name.into())).unwrap(),
+                        "previousPath": null, "kind": "modified"},
+                    "coverage": "fragment",
+                },
+                "fragment": {
+                    "old": {"kind": "text", "text": "a\n"},
+                    "new": {"kind": "text", "text": "b\nc\n"},
+                    "hunks": [{"oldStart": 0, "oldEnd": 1, "newStart": 0, "newEnd": 2}],
+                },
+            })
         };
-        assert_eq!(former.provider.as_str(), "grok");
-        assert_eq!(former.provider.supported(), None);
-        assert_eq!(former.files.len(), 1);
-        assert_eq!(supported.provider, AgentProvider::ClaudeCode.into());
-        // A later edit rewrites the file without losing the name.
-        store.save(&restored).unwrap();
-        let rewritten: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-        assert_eq!(rewritten, saved);
+        let head = "a".repeat(40);
+        let identity = serde_json::json!([[1, 2], {"secs_since_epoch": 1, "nanos_since_epoch": 0}]);
+        let former = serde_json::json!({
+            "format": 1, "last_id": 7, "revision": 9,
+            "records": [
+                {"id": 5, "source": session("one"), "provider": "grok", "conversation": "chat",
+                    "turn": null, "tool": "tool-5", "files": [file("five.rs")]},
+                {"id": 6, "source": session("two"), "provider": "codex", "conversation": "chat",
+                    "turn": "turn", "tool": "tool-6", "files": [file("six.rs")],
+                    "pull_request": 42, "source_title": "Fix races", "worktree": "feature",
+                    "attribution": {"matched": "b".repeat(40)}},
+                {"id": 7, "source": session("two"), "provider": "codex", "conversation": "chat",
+                    "turn": null, "tool": "tool-7", "files": [file("tree/seven.rs")],
+                    "attribution": {"candidate": {"checkout": identity, "administration": identity,
+                        "branch": "refs/heads/main", "head": head,
+                        "linked": {"relative": "tree", "common": identity, "workspace": identity}}}},
+            ],
+        });
+        let path = directory.join(legacy::FILE);
+        write_private(&path, &former);
+        let mut store = EditStore::default();
+        store.load(&directory).unwrap();
+        assert!(!path.exists());
+        // As after a start that was interrupted before the old file went.
+        write_private(&path, &former);
+        let mut store = EditStore::default();
+        store.load(&directory).unwrap();
+        let page = store.page(&all(), epoch());
+        assert!(!page.incomplete && !path.exists());
+        let [seven, six, five] = page.records.as_slice() else {
+            panic!("every record stays: {page:?}");
+        };
+        assert_eq!(
+            (five.provider.as_str(), five.provider.supported()),
+            ("grok", None)
+        );
+        assert_eq!((seven.id, six.id, five.id), (7, 6, 5));
+        for record in [seven, six, five] {
+            // The time is not known, and so is not invented.
+            assert_eq!(record.created_at, None);
+            let [file] = record.files.as_slice() else {
+                panic!("one file");
+            };
+            assert_eq!((file.additions, file.deletions), (Some(2), Some(1)));
+        }
+        assert_eq!(six.pull_request, Some(42));
+        assert_eq!(six.source_title.as_deref(), Some("Fix races"));
+        assert_eq!(six.files[0].commit.as_ref().unwrap().id, "b".repeat(40));
+        assert_eq!(
+            store.records[&6].worktree,
+            Some(WorktreeId::new("feature").unwrap())
+        );
+        let candidate = &store.records[&7].files[0];
+        assert_eq!(candidate.base.as_deref(), Some(head.as_str()));
+        assert_eq!(candidate.checkout.as_deref(), Some(Path::new("tree")));
+        // The next record goes on after the last one.
+        assert_eq!(store.last_id, 7);
+
+        // A file that cannot be read stays where it is.
+        write_private(&path, &serde_json::json!({}));
+        let mut store = EditStore::default();
+        store.load(&directory).unwrap();
+        assert!(store.incomplete && path.exists());
+        assert_eq!(store.records.len(), 3);
     }
 
     #[test]
     fn a_checkout_admits_only_the_edits_made_in_it() {
         let (first, second) = (source("agent-one"), source("agent-two"));
         let feature = WorktreeId::new("feature").unwrap();
-        let mut linked = edit(2, second.clone(), &[(0, 1, 0, 1)]);
+        let mut linked = edit(2, &second, "a", "b");
         linked.worktree = Some(feature.clone());
         // The first agent moved to the worktree for its second edit.
-        let mut moved = edit(3, first.clone(), &[(0, 1, 0, 1)]);
+        let mut moved = edit(3, &first, "a", "b");
         moved.worktree = Some(feature.clone());
-        let history = History {
-            last_id: 3,
-            records: VecDeque::from([edit(1, first.clone(), &[(0, 1, 0, 1)]), linked, moved]),
-            ..History::default()
-        };
-        let seen = |checkout: Option<EditCheckout>, source: Option<SessionId>| {
+        let history = store([edit(1, &first, "a", "b"), linked, moved]);
+        let seen = |checkout: Option<EditCheckout>, source: Option<&SessionId>| {
             let request = EditHistoryRequest {
                 checkout,
-                source,
-                before: None,
-                limit: 8,
+                source: source.map(|source| source.panel.clone()),
+                ..all()
             };
-            let page = history.page(request, EpochId::new("fixture-epoch").unwrap());
+            let page = history.page(&request, epoch());
             let ids: Vec<_> = page.records.iter().map(|record| record.id).collect();
             (ids, page.lines.len())
         };
@@ -940,11 +1037,58 @@ mod tests {
         assert_eq!(seen(None, None), (vec![3, 2, 1], 2));
         assert_eq!(seen(Some(EditCheckout::of(None)), None), (vec![1], 1));
         assert_eq!(seen(Some(linked.clone()), None), (vec![3, 2], 2));
-        assert_eq!(
-            seen(Some(linked.clone()), Some(first.clone())),
-            (vec![3], 1)
-        );
-        let prompt = history.review_prompt(Some(&linked), Some(&first)).unwrap();
+        assert_eq!(seen(Some(linked.clone()), Some(&first)), (vec![3], 1));
+        let prompt = history
+            .review_prompt(Some(&linked), Some(&first.panel))
+            .unwrap();
         assert!(prompt.contains("Record 3 ") && !prompt.contains("Record 1 "));
+    }
+
+    #[test]
+    fn git_evidence_updates_each_file_and_drops_what_was_taken_back() {
+        let run = cate_test_support::TestRun::new().unwrap();
+        let directory = private_directory(&run);
+        let mut history = EditStore::default();
+        history.load(&directory).unwrap();
+        for id in 1..=2 {
+            let record = edit(id, &source("agent-one"), "a", "b");
+            history.save(&directory, record).unwrap();
+        }
+        let tracked = history.tracked();
+        let commit = EditCommit {
+            id: "c".repeat(40),
+            message: Some("Feature".into()),
+            date: Some(1_700_000_100_000),
+        };
+        let reverted = Evidence {
+            reverted: true,
+            ..Evidence::default()
+        };
+        let evidence = HashMap::from([
+            ((1, 0), reverted.clone()),
+            (
+                (1, 1),
+                Evidence {
+                    commit: Some(commit.clone()),
+                    ..Evidence::default()
+                },
+            ),
+            ((2, 0), reverted.clone()),
+            ((2, 1), reverted),
+        ]);
+        let judged = history.judged(&tracked, &evidence);
+        assert!(history.apply(&directory, judged).unwrap());
+        assert_eq!(history.revision, 1);
+        let mut history = EditStore::default();
+        history.load(&directory).unwrap();
+        let page = history.page(&all(), epoch());
+        let [record] = page.records.as_slice() else {
+            panic!("only the record with a file left: {page:?}");
+        };
+        let [file] = record.files.as_slice() else {
+            panic!("only the file that was not taken back");
+        };
+        assert_eq!(file.commit, Some(commit));
+        assert_eq!(file.changed.path, FilePath::Utf8("other-1.rs".into()));
     }
 }
