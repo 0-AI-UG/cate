@@ -3874,17 +3874,16 @@
             "line": 107,
             "column": 3
           },
-          "path": "xtask/tests/phase3_native_search_dismissal.rs",
-          "test": "dismissing_one_mounted_search_match_keeps_the_other_line_and_file"
+          "path": "crates/cate-desktop/tests/e2e/driver/files_open.rs",
+          "test": "matches_stand_under_their_file_and_are_dismissed_alone_or_with_it"
         },
         {
           "source": {
             "line": 118,
             "column": 3
           },
-          "path": "xtask/tests/phase3_native_search_dismissal.rs",
-          "test": "dismissing_one_mounted_search_file_keeps_the_other_file",
-          "gap": "files-mounted-dismiss-file"
+          "path": "crates/cate-desktop/tests/e2e/driver/files_open.rs",
+          "test": "matches_stand_under_their_file_and_are_dismissed_alone_or_with_it"
         }
       ],
       "targets": [
@@ -52725,18 +52724,16 @@
             "line": 9,
             "column": 3
           },
-          "path": "xtask/tests/phase2_desktop_files_rows.rs",
-          "test": "dropping_a_files_search_result_pastes_the_quoted_path_and_line",
-          "gap": "terminal-drop-files-search-line"
+          "path": "crates/cate-desktop/tests/e2e/driver/files_open.rs",
+          "test": "files_open_on_the_canvas_and_paste_their_paths_into_a_terminal"
         },
         {
           "source": {
             "line": 17,
             "column": 3
           },
-          "path": "xtask/tests/phase2_desktop_files_rows.rs",
-          "test": "dropping_a_files_search_result_pastes_the_quoted_path_and_line",
-          "gap": "terminal-drop-files-search-line"
+          "path": "crates/cate-desktop/tests/e2e/driver/files_open.rs",
+          "test": "files_open_on_the_canvas_and_paste_their_paths_into_a_terminal"
         }
       ],
       "targets": [
@@ -54694,8 +54691,8 @@
             "line": 182,
             "column": 3
           },
-          "path": "xtask/tests/phase4_desktop_save_path_dialog.rs",
-          "test": "mounted_save_path_dialog_keeps_the_root_and_requires_replacement_confirmation",
+          "path": "crates/cate-desktop/tests/e2e/driver/files_open.rs",
+          "test": "save_as_lists_the_folders_first_and_stays_in_the_workspace",
           "gap": "files-save-path-dialog-controls"
         }
       ],
@@ -54909,18 +54906,16 @@
             "line": 8,
             "column": 1
           },
-          "path": "xtask/tests/phase2_desktop_files_rows.rs",
-          "test": "scrolling_files_mounts_the_new_range_without_retaining_all_rows",
-          "gap": "files-tree-virtual-scroll"
+          "path": "crates/cate-desktop/tests/e2e/driver/files.rs",
+          "test": "a_long_folder_lists_whole_and_draws_only_the_rows_near_the_view"
         },
         {
           "source": {
             "line": 31,
             "column": 1
           },
-          "path": "xtask/tests/phase2_desktop_files_rows.rs",
-          "test": "keyboard_reveal_and_offscreen_rename_keep_the_files_viewport_bounded",
-          "gap": "files-tree-virtual-keyboard-rename"
+          "path": "crates/cate-desktop/tests/e2e/driver/files.rs",
+          "test": "a_long_folder_lists_whole_and_draws_only_the_rows_near_the_view"
         }
       ],
       "targets": [
@@ -55357,8 +55352,8 @@
             "line": 170,
             "column": 3
           },
-          "path": "xtask/tests/phase2_desktop_files_git_decoration.rs",
-          "test": "the_files_tree_distinguishes_modified_added_renamed_and_untracked_rows",
+          "path": "crates/cate-desktop/tests/e2e/driver/files_open.rs",
+          "test": "file_rows_show_their_git_state",
           "gap": "files-tree-git-decoration-badges"
         },
         {
