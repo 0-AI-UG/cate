@@ -10,7 +10,9 @@ use super::{
     worktree_menu::menu_rows, worktree_tint::worktree_choices,
 };
 use crate::native_ui::{
-    design::{ActiveCateTheme, At, Glyph, Menu, MenuRow, Picked, active_row, show_menu, ui_px},
+    design::{
+        ActiveCateTheme, At, Glyph, Menu, MenuRow, Picked, Tipped, active_row, show_menu, ui_px,
+    },
     worktree_lifecycle::{KeptEditor, WorktreeIntent},
 };
 use cate_model::{Document, Operation, PanelId, PanelKind, WorktreeId, WorktreeStatus};
@@ -145,12 +147,7 @@ impl WorkspaceCanvas {
             .id(format!("dock-tab-worktree-{}", panel.as_str()))
             .role(Role::Button)
             .aria_label("Worktree")
-            .tooltip({
-                let tip = format!("Worktree: {}", row.label);
-                move |window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-                }
-            })
+            .tip(format!("Worktree: {}", row.label))
             .relative()
             .flex()
             .min_w_0()

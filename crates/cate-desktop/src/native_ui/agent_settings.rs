@@ -7,7 +7,7 @@ use super::{
     WorkspacesView,
     agent_spawn::{AgentSpawnScreen, SetupRun, agent_logo},
     bind_button_action,
-    design::{self, ActiveCateTheme, metrics},
+    design::{self, ActiveCateTheme, Tipped, metrics},
     worker::Request,
 };
 use crate::native_ui::design::ui_px;
@@ -289,7 +289,7 @@ pub(super) fn render(
                 SharedString::from(format!("agent-download-{}", provider.as_str())),
                 "Download",
             )
-            .tooltip(format!("Official {name} download")),
+            .tip(format!("Official {name} download")),
             cx,
             move |_, _, cx| cx.open_url(download_url(provider)),
         ));
@@ -357,10 +357,7 @@ pub(super) fn render(
                             .text_size(ui_px(metrics::TEXT_XS))
                             .text_color(theme.text_muted)
                             .child(format!("Approvals: {label}"))
-                            .tooltip(move |window, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new(detail.clone())
-                                    .build(window, cx)
-                            })
+                            .tip(detail)
                     })
                     .when_some(setup_line, |column, line| {
                         column.child(

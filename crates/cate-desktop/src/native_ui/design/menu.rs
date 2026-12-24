@@ -7,20 +7,23 @@
 //! of a setting with a list of values (Electron `DropdownSelect`).
 
 use super::{
-    ActiveCateTheme, Glyph, button, icon,
+    ActiveCateTheme, Glyph, button,
+    flyout::{Slide, attached, beside},
+    icon,
+    keys::Keys,
     list_nav::{ListKey, ListNav},
     metrics::ROW_HEIGHT,
+    tip::{Tip, Tipped, tip_layer},
     ui_px,
 };
 use crate::native_ui::on_press;
 use gpui_kit::{
-    Action, Anchor, AnyElement, App, AsKeystroke, Bounds, Context, Entity, EntityId, FocusHandle,
-    Global, Image, KeyBinding, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, NoAction,
-    Pixels, Point, Role, ScrollHandle, SharedString, Subscription, Toggled, Window, WindowId,
-    anchored,
+    Action, Anchor, AnyElement, App, Bounds, Context, Entity, EntityId, FocusHandle, Global, Image,
+    KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, NoAction, Pixels, Point, Role,
+    ScrollHandle, SharedString, Subscription, Toggled, Window, WindowId, anchored,
     base::{Button, Disableable, Selectable},
     canvas,
-    component::{Sizable, button::Button as StyledButton, kbd::Kbd, tooltip::Tooltip},
+    component::{Sizable, button::Button as StyledButton},
     deferred, div, img, point,
     prelude::*,
     px, relative,
@@ -35,8 +38,6 @@ const SELECT_HEIGHT: f32 = 240.0;
 const MARGIN: f32 = 8.0;
 /// An icon before a row's label.
 const ICON: f32 = 16.0;
-/// Between a flyout and its button.
-const FLYOUT_GAP: f32 = 10.0;
 
 /// Where an open menu has the keyboard.
 const KEYBOARD_CONTEXT: &str = "CateMenu";
@@ -45,11 +46,6 @@ const KEYBOARD_CONTEXT: &str = "CateMenu";
 pub(in crate::native_ui) struct Picked;
 
 type Pick = Rc<dyn Fn(&Picked, &mut Window, &mut App)>;
-
-enum Keys {
-    Of(Box<dyn Action>),
-    Fixed(&'static str),
-}
 
 enum Does {
     Pick(Pick),
@@ -89,21 +85,6 @@ impl RowIcon {
                 .size(ui_px(ICON))
                 .flex_none()
                 .into_any_element(),
-        }
-    }
-}
-
-impl Keys {
-    /// As this platform writes it; none while the action has no key.
-    fn label(&self, window: &Window) -> Option<String> {
-        match self {
-            Self::Of(action) => {
-                let binding = window.highest_precedence_binding_for_action(action.as_ref())?;
-                let keys = binding.keystrokes().iter();
-                let keys: Vec<_> = keys.map(|key| Kbd::format(key.as_keystroke())).collect();
-                Some(keys.join(" "))
-            }
-            Self::Fixed(chord) => Keystroke::parse(chord).ok().map(|key| Kbd::format(&key)),
         }
     }
 }
@@ -196,7 +177,7 @@ pub(in crate::native_ui) struct Menu {
     pub at: At,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(in crate::native_ui) enum At {
     Pointer(Point<Pixels>),
     /// Under this button, lined up with its right edge. Opening it again
@@ -204,13 +185,20 @@ pub(in crate::native_ui) enum At {
     Button(Bounds<Pixels>),
     /// The same, lined up with its left edge.
     ButtonStart(Bounds<Pixels>),
-    /// A flyout above this button, over its middle.
-    Above(Bounds<Pixels>),
-    /// The same, with its rows side by side: only their icons, which Left and
-    /// Right move through. The first one is active.
-    AboveInRow(Bounds<Pixels>),
-    /// A flyout to the left of this button, lined up with its bottom.
-    Left(Bounds<Pixels>),
+    /// The card that slides out of the bar this button is on.
+    Bar(Bar),
+    /// To the left of this button, lined up with its bottom, and at least
+    /// this wide.
+    Left(Bounds<Pixels>, f32),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::native_ui) struct Bar {
+    pub bounds: Rc<Cell<Bounds<Pixels>>>,
+    pub button: Bounds<Pixels>,
+    /// The rows are icons side by side, which Left and Right move through. The
+    /// first one is active.
+    pub in_row: bool,
 }
 
 impl At {
@@ -219,9 +207,8 @@ impl At {
             Self::Pointer(_) => None,
             Self::Button(button)
             | Self::ButtonStart(button)
-            | Self::Above(button)
-            | Self::AboveInRow(button)
-            | Self::Left(button) => Some(button),
+            | Self::Left(button, _)
+            | Self::Bar(Bar { button, .. }) => Some(button),
         }
     }
 }
@@ -352,9 +339,12 @@ impl RenderOnce for MenuButton {
 /// What to do when the pointer comes over a menu or leaves it.
 type Hover = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
-/// The open menu of each window.
+/// The open menu of each window, and the one that slides back into its bar.
 #[derive(Default)]
-struct OpenMenus(BTreeMap<WindowId, Open>);
+struct OpenMenus {
+    open: BTreeMap<WindowId, Open>,
+    leaving: BTreeMap<WindowId, Open>,
+}
 
 impl Global for OpenMenus {}
 
@@ -363,6 +353,7 @@ struct Open {
     at: At,
     /// What had the keyboard before.
     before: Option<FocusHandle>,
+    slide: Slide,
 }
 
 pub(in crate::native_ui) fn install_menus(cx: &mut App) {
@@ -372,9 +363,12 @@ pub(in crate::native_ui) fn install_menus(cx: &mut App) {
         ["tab", "shift-tab"].map(|key| KeyBinding::new(key, NoAction {}, Some(KEYBOARD_CONTEXT))),
     );
     cx.on_window_closed(|cx, closed| {
-        cx.global_mut::<OpenMenus>().0.remove(&closed);
+        let menus = cx.global_mut::<OpenMenus>();
+        menus.open.remove(&closed);
+        menus.leaving.remove(&closed);
     })
     .detach();
+    super::tip::install(cx);
 }
 
 /// Opens `menu` in this window in place of the one open there.
@@ -405,7 +399,11 @@ fn open_menu(menu: Menu, hover: Option<Hover>, select: bool, window: &mut Window
     let list = cx.new(|cx| {
         let mut list = MenuList::new(menu.id, menu.label, menu.groups, window, cx);
         list.hover = hover;
-        list.in_row = matches!(at, At::AboveInRow(_));
+        list.attached = matches!(at, At::Bar(_));
+        list.in_row = matches!(&at, At::Bar(bar) if bar.in_row);
+        if let At::Left(_, width) = at {
+            list.min_width = width;
+        }
         if list.in_row {
             list.nav.active = list.rows.iter().position(|row| row.enabled);
         }
@@ -418,10 +416,14 @@ fn open_menu(menu: Menu, hover: Option<Hover>, select: bool, window: &mut Window
         list
     });
     list.read(cx).focus.clone().focus(window, cx);
-    cx.global_mut::<OpenMenus>().0.insert(
-        window.window_handle().window_id(),
-        Open { list, at, before },
-    );
+    let open = Open {
+        list,
+        at,
+        before,
+        slide: Slide::opening(),
+    };
+    let id = window.window_handle().window_id();
+    cx.global_mut::<OpenMenus>().open.insert(id, open);
     window.refresh();
 }
 
@@ -429,13 +431,17 @@ fn open_menu(menu: Menu, hover: Option<Hover>, select: bool, window: &mut Window
 /// is open.
 pub(in crate::native_ui) fn close_menu(window: &mut Window, cx: &mut App) -> bool {
     let id = window.window_handle().window_id();
-    let Some(open) = cx.global_mut::<OpenMenus>().0.remove(&id) else {
+    let Some(mut open) = cx.global_mut::<OpenMenus>().open.remove(&id) else {
         return false;
     };
-    if let Some(before) = open.before
+    if let Some(before) = open.before.take()
         && (open.list.read(cx).has_focus(window, cx) || window.focused(cx).is_none())
     {
         before.focus(window, cx);
+    }
+    if matches!(open.at, At::Bar(_)) {
+        open.slide = Slide::closing();
+        cx.global_mut::<OpenMenus>().leaving.insert(id, open);
     }
     window.refresh();
     true
@@ -453,7 +459,7 @@ fn close_later(list: EntityId, window: &mut Window, cx: &mut App) {
 
 fn open_in<'a>(window: &Window, cx: &'a App) -> Option<&'a Open> {
     cx.try_global::<OpenMenus>()?
-        .0
+        .open
         .get(&window.window_handle().window_id())
 }
 
@@ -473,7 +479,7 @@ pub(in crate::native_ui) fn menu_covers(at: Point<Pixels>, window: &Window, cx: 
 
 /// The active row of the menu `id`, in whichever window has it open.
 pub(in crate::native_ui) fn active_row(id: &str, cx: &App) -> Option<Option<SharedString>> {
-    let menus = cx.try_global::<OpenMenus>()?.0.values();
+    let menus = cx.try_global::<OpenMenus>()?.open.values();
     let mut lists = menus.map(|open| open.list.read(cx));
     let list = lists.find(|list| list.id == id)?;
     Some(list.nav.active.map(|index| list.rows[index].id.clone()))
@@ -494,10 +500,35 @@ pub(in crate::native_ui) fn update_menu(
     list.update(cx, |list, cx| list.replace(groups, cx));
 }
 
-/// The open menu, drawn by the window's root over everything else.
-pub(in crate::native_ui) fn menu_layer(window: &Window, cx: &App) -> Option<AnyElement> {
-    let open = open_in(window, cx)?;
-    let (position, anchor) = match open.at {
+/// The open menu and the hover label, drawn by the window's root over
+/// everything else.
+pub(in crate::native_ui) fn top_layer(window: &mut Window, cx: &mut App) -> AnyElement {
+    let id = window.window_handle().window_id();
+    let gone = |open: &Open| open.slide.gone(cx);
+    if cx
+        .try_global::<OpenMenus>()
+        .and_then(|menus| menus.leaving.get(&id))
+        .is_some_and(gone)
+    {
+        cx.global_mut::<OpenMenus>().leaving.remove(&id);
+    }
+    let menus = cx.try_global::<OpenMenus>();
+    let drawn: Vec<_> = menus
+        .into_iter()
+        .flat_map(|menus| [menus.leaving.get(&id), menus.open.get(&id)])
+        .flatten()
+        .map(|open| draw(open, cx))
+        .collect();
+    div()
+        .absolute()
+        .children(drawn)
+        .child(tip_layer(window, cx))
+        .into_any_element()
+}
+
+fn draw(open: &Open, cx: &App) -> AnyElement {
+    let list = open.list.clone();
+    let (position, anchor) = match open.at.clone() {
         At::Pointer(at) => (at, Anchor::TopLeft),
         At::Button(button) => (
             point(button.right(), button.bottom() + px(4.0)),
@@ -507,26 +538,18 @@ pub(in crate::native_ui) fn menu_layer(window: &Window, cx: &App) -> Option<AnyE
             point(button.left(), button.bottom() + px(4.0)),
             Anchor::TopLeft,
         ),
-        At::Above(button) | At::AboveInRow(button) => (
-            point(button.center().x, button.top() - px(FLYOUT_GAP)),
-            Anchor::BottomCenter,
-        ),
-        At::Left(button) => (
-            point(button.left() - px(FLYOUT_GAP), button.bottom()),
-            Anchor::BottomRight,
-        ),
+        At::Bar(bar) => return attached(move || bar.bounds.get(), open.slide, list, cx),
+        At::Left(button, _) => return beside(move || button, list),
     };
-    Some(
-        deferred(
-            anchored()
-                .anchor(anchor)
-                .position(position)
-                .snap_to_window_with_margin(px(MARGIN))
-                .child(open.list.clone()),
-        )
-        .with_priority(2)
-        .into_any_element(),
+    deferred(
+        anchored()
+            .anchor(anchor)
+            .position(position)
+            .snap_to_window_with_margin(px(MARGIN))
+            .child(list),
     )
+    .with_priority(2)
+    .into_any_element()
 }
 
 struct MenuList {
@@ -543,8 +566,11 @@ struct MenuList {
     /// Where it was drawn.
     bounds: Rc<Cell<Bounds<Pixels>>>,
     hover: Option<Hover>,
+    /// The card of a bar frames it.
+    attached: bool,
     /// Its rows are icons side by side.
     in_row: bool,
+    min_width: f32,
     max_height: Option<f32>,
     scroll: ScrollHandle,
     _leaves: Subscription,
@@ -592,7 +618,9 @@ impl MenuList {
             parent: None,
             bounds: Rc::default(),
             hover: None,
+            attached: false,
             in_row: false,
+            min_width: MIN_WIDTH,
             max_height: None,
             scroll: ScrollHandle::new(),
             _leaves: leaves,
@@ -838,7 +866,7 @@ impl Render for MenuList {
                 .as_ref()
                 .filter(|(open, _)| *open == index)
                 .map(|(_, sub)| sub.clone());
-            let keys = row.keys.as_ref().and_then(|keys| keys.label(window));
+            let keys = row.keys.as_ref().and_then(|keys| keys.label(cx));
             rows.push(
                 // A button, so that a row that is off says so; the keyboard
                 // stays with the list.
@@ -879,7 +907,7 @@ impl Render for MenuList {
                         let name = row.name.clone().unwrap_or_else(|| row.label.clone());
                         cell.w(ui_px(ROW_HEIGHT))
                             .justify_center()
-                            .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+                            .tip(Tip::new(name).top())
                     })
                     .when(row.checked == Some(true), |row| {
                         row.child(icon(Glyph::Check).xsmall())
@@ -933,8 +961,6 @@ impl Render for MenuList {
             .track_focus(&self.focus)
             .key_context(KEYBOARD_CONTEXT)
             .on_key_down(cx.listener(Self::key))
-            .when(!self.in_row, |list| list.min_w(ui_px(MIN_WIDTH)))
-            .max_w(ui_px(MAX_WIDTH))
             .max_h(window.viewport_size().height - px(2.0 * MARGIN))
             .when_some(self.max_height, |list, height| list.max_h(ui_px(height)))
             .overflow_y_scroll()
@@ -942,12 +968,20 @@ impl Render for MenuList {
             .occlude()
             .flex()
             .when(!self.in_row, |list| list.flex_col())
+            .when(self.in_row, |list| list.justify_center())
             .p_1()
-            .rounded(ui_px(8.0))
-            .border_1()
-            .border_color(theme.border_subtle)
-            .bg(theme.surface[1])
-            .shadow_lg()
+            .map(|list| {
+                if self.attached {
+                    return list.w_full();
+                }
+                list.min_w(ui_px(self.min_width))
+                    .max_w(ui_px(MAX_WIDTH))
+                    .rounded(ui_px(8.0))
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .bg(theme.surface[1])
+                    .shadow_lg()
+            })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .when_some(self.hover.clone(), |list, hover| {
@@ -977,35 +1011,56 @@ impl Render for MenuList {
 mod tests {
     use std::{fs, path::Path};
 
-    fn library_menus(folder: &Path, found: &mut Vec<String>) {
+    /// Every `parts[0] + parts[1]` in the code of `folder` that `allowed`
+    /// does not name. The parts keep this file out of what it finds.
+    fn uses(folder: &Path, parts: &[(&str, &str)], allowed: &str, found: &mut Vec<String>) {
         for entry in fs::read_dir(folder).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {
-                library_menus(&path, found);
-            } else if path.extension().is_some_and(|kind| kind == "rs") {
+                uses(&path, parts, allowed, found);
+            } else if path.extension().is_some_and(|kind| kind == "rs")
+                && (allowed.is_empty() || !path.ends_with(allowed))
+            {
                 let code = fs::read_to_string(&path).unwrap();
-                for (library, menu) in [
-                    ("dropdown_", "menu"),
-                    ("Popup", "Menu"),
-                    (".context_", "menu"),
-                    ("Native", "Menu"),
-                ] {
-                    let menu = [library, menu].concat();
-                    if code.contains(&menu) {
-                        found.push(format!("{}: {menu}", path.display()));
+                for (first, last) in parts {
+                    let word = [*first, *last].concat();
+                    if code.contains(&word) {
+                        found.push(format!("{}: {word}", path.display()));
                     }
                 }
             }
         }
     }
 
+    fn found(parts: &[(&str, &str)], allowed: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        uses(&source, parts, allowed, &mut found);
+        found
+    }
+
     #[test]
     fn every_menu_is_cates_own_and_none_is_the_ui_librarys() {
-        let mut found = Vec::new();
-        library_menus(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-            &mut found,
-        );
+        let library = [
+            ("dropdown_", "menu"),
+            ("Popup", "Menu"),
+            (".context_", "menu"),
+            ("Native", "Menu"),
+        ];
+        let found = found(&library, "");
         assert!(found.is_empty(), "use show_menu or select: {found:#?}");
+    }
+
+    #[test]
+    fn every_hover_label_is_cates_own_and_none_is_the_ui_librarys() {
+        let library = [
+            (".tool", "tip("),
+            ("tooltip::", "Tooltip"),
+            ("hoverable_", "tooltip"),
+            ("managed_", "tooltip"),
+            ("tooltip_", "with_action"),
+        ];
+        let found = found(&library, "design/tip.rs");
+        assert!(found.is_empty(), "use tip: {found:#?}");
     }
 }

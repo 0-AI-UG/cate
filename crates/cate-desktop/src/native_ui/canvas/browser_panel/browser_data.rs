@@ -8,7 +8,7 @@ use crate::native_ui::{
     browser_favicons::thumbnail,
     browser_session::{BrowserBookmarkTarget, BrowserData},
     browser_tabs,
-    design::{ActiveCateTheme, Glyph, icon, icon_button, metrics, ui_px},
+    design::{ActiveCateTheme, Glyph, Tipped, icon, icon_button, metrics, ui_px},
     saved_passwords::{self, SavedPasswordsIntent, SavedPasswordsScreen},
     worker::{BrowserIntent, Request},
 };
@@ -193,7 +193,7 @@ impl WorkspaceCanvas {
                             .ghost()
                             .small()
                             .icon(Icon::default().path("icons/arrow-down.svg"))
-                            .tooltip("Downloads")
+                            .tip("Downloads")
                             .accessibility_label("Downloads")
                             .selected(open)
                             .on_click(cx.listener(move |view, _, window, cx| {
@@ -239,7 +239,7 @@ impl WorkspaceCanvas {
                     } else {
                         "icons/star.svg"
                     }))
-                    .tooltip(label)
+                    .tip(label)
                     .accessibility_label(label)
                     .on_click(cx.listener(move |view, _, window, cx| {
                         cx.stop_propagation();

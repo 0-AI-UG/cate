@@ -104,7 +104,7 @@ impl WorkspaceCanvas {
             if let Some(page) = page {
                 cx.open_url(&page);
             }
-            if finished && self.dock_state.toolbar_worktrees {
+            if finished && self.worktrees_open() {
                 self.load_worktree_reports();
             }
             cx.notify();

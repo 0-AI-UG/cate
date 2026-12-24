@@ -4,14 +4,12 @@
 //! the horizontal toolbar or to the left of the compact column. While on, a
 //! badge counts down the request's time, refreshed every 15 seconds.
 
-use super::{
-    WorkspaceCanvas,
-    menu_flyout::{Flyout, FlyoutState},
-    toolbar::HoverPart,
-};
+use super::{WorkspaceCanvas, flyouts::Flyout, toolbar::tool_size};
 use crate::native_ui::{
+    app_menu::RunCommand,
     bind_button_action,
-    design::{self, ActiveCateTheme, Glyph, MenuRow, Picked, ui_px},
+    design::{self, ActiveCateTheme, Glyph, MenuRow, Picked, Tip, Tipped, ui_px},
+    palette::ShellCommand,
     worker::Request,
     workspace_power::{self, KeepAwakeStatus, PowerIntent},
 };
@@ -27,11 +25,10 @@ use std::time::Duration;
 /// The legacy countdown refresh while a timed request runs.
 const COUNTDOWN: Duration = Duration::from_secs(15);
 
-/// The runtime's manual keep-awake request and the button's menu.
+/// The runtime's manual keep-awake request.
 #[derive(Default)]
 pub(super) struct KeepAwakeState {
     status: KeepAwakeStatus,
-    pub(super) flyout: FlyoutState,
     countdown: Option<Task<()>>,
 }
 
@@ -113,32 +110,28 @@ impl WorkspaceCanvas {
         let now = now_ms();
         let on = status.state.filter(|(mode, _)| *mode != KeepAwake::Off);
         let theme = &cx.cate().app;
+        let open = self.flyout_shows(Flyout::KeepAwake, window, cx);
+        let tip = Tip::new(workspace_power::keep_awake_label(status, now))
+            .action(Box::new(RunCommand(ShellCommand::ToggleKeepAwake)))
+            .suppressed(open);
         let button = bind_button_action(
             design::icon_button(
                 "canvas-keep-awake",
                 Glyph::Coffee,
-                workspace_power::keep_awake_label(status, now),
+                if horizontal { tip.top() } else { tip.right() },
             )
-            .selected(on.is_some() || design::menu_shows(Flyout::KeepAwake.id(), window, cx))
+            .map(tool_size)
+            .icon(design::icon(Glyph::Coffee).size(ui_px(16.0)))
+            .selected(on.is_some() || open)
+            .expanded(open)
             .disabled(status.pending()),
             cx,
             |view, window, cx| {
-                view.close_flyout(Flyout::KeepAwake, window, cx);
+                view.close_flyout(window, cx);
                 view.request_keep_awake(PowerIntent::ToggleKeepAwake, cx);
             },
         );
-        div()
-            .id("canvas-keep-awake")
-            .relative()
-            .flex_none()
-            .on_hover(cx.listener(move |view, hovered: &bool, window, cx| {
-                let trigger = HoverPart::Trigger;
-                view.hover_flyout(Flyout::KeepAwake, trigger, *hovered, horizontal, window, cx);
-            }))
-            .child(button)
-            .child(Self::track_flyout_button(
-                &self.dock_state.keep_awake.flyout,
-            ))
+        self.flyout_trigger(Flyout::KeepAwake, button, cx)
             .children(on.map(|(_, end)| {
                 div()
                     .absolute()

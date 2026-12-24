@@ -16,12 +16,13 @@
 
 use super::{
     WorkspaceCanvas,
+    flyouts::Flyout,
     tools::SpawnKind,
     worktree_lens::LensSource,
     worktree_tint::{checkout_name, checkout_rows, is_root},
 };
 use crate::native_ui::{
-    design::{self, ActiveCateTheme, Glyph, MenuButton, Picked, ui_px},
+    design::{self, ActiveCateTheme, Glyph, MenuButton, Picked, Tipped, ui_px},
     worker::Request,
     worktree_lifecycle::{WorktreeIntent, WorktreeLifecycleScreen},
 };
@@ -273,6 +274,8 @@ impl WorkspaceCanvas {
     /// The open menu's card of checkout rows.
     pub(super) fn render_worktree_menu(
         &self,
+        horizontal: bool,
+        window: &Window,
         cx: &Context<Self>,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
         let missing = self.missing_worktrees();
@@ -297,15 +300,21 @@ impl WorkspaceCanvas {
             |row| row.label.clone(),
         );
         let notices = self.worktree_lifecycle_notices(cx);
-        let card = self
-            .card(cx)
+        let height = ui_px(480.0).to_pixels(window.rem_size());
+        // The toolbar's card frames it.
+        let frame = if horizontal {
+            div().w_full()
+        } else {
+            self.card(cx).min_w(ui_px(256.0)).max_w(ui_px(320.0))
+        };
+        let card = frame
             .id("canvas-worktree-menu")
             .role(Role::Menu)
             .aria_label("Worktrees")
-            .occlude()
-            .min_w(ui_px(256.0))
-            .max_w(ui_px(320.0))
-            .p_1()
+            .max_h(height.min(window.viewport_size().height * 0.6))
+            .overflow_y_scroll()
+            .px_1()
+            .py_2()
             .flex()
             .flex_col()
             .children(notices);
@@ -426,7 +435,7 @@ impl WorkspaceCanvas {
                     .ghost()
                     .xsmall()
                     .icon(Icon::default().path("icons/ellipsis.svg"))
-                    .tooltip("More actions")
+                    .tip("More actions")
                     .accessibility_label("More actions"),
                 format!("canvas-worktree-actions-{index}"),
                 "Worktree Actions",
@@ -671,33 +680,30 @@ impl WorkspaceCanvas {
             .is_err();
     }
 
-    /// Opens or closes the toolbar's Worktrees menu. The keyboard goes along.
+    /// The key of the Worktrees menu opens it with the keyboard in it, and
+    /// closes it.
     pub(super) fn toggle_worktree_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dock_state.toolbar_worktrees {
-            return self.close_worktree_menu(window, cx);
+        if self.worktrees_open() {
+            return self.close_flyout(window, cx);
         }
+        self.open_flyout(Flyout::Worktrees, window, cx);
+        self.focus_worktree_menu(window, cx);
+    }
+
+    /// The menu opened. The keyboard stays where it is.
+    pub(super) fn worktrees_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focused = self.focused_checkout();
-        let before = (window.focused(cx), self.terminal_focus.clone());
-        self.report_terminal_focus(false);
-        self.terminal_focus = None;
         let menu = &mut self.dock_state.worktree_menu;
         menu.open(focused);
-        menu.before = Some(before);
+        menu.before = Some((window.focused(cx), self.terminal_focus.clone()));
         menu.window = Some(window.window_handle());
         menu.focus.get_or_insert_with(|| cx.focus_handle());
-        self.dock_state.toolbar_worktrees = true;
-        self.focus_worktree_menu(window, cx);
         self.load_worktree_reports();
     }
 
-    pub(super) fn close_worktree_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let menu = &mut self.dock_state.worktree_menu;
-        let has_keyboard = window.focused(cx).is_none()
-            || menu
-                .focus
-                .as_ref()
-                .is_some_and(|focus| focus.contains_focused(window, cx));
-        if let Some((focused, terminal)) = menu.before.take()
+    pub(super) fn worktrees_hidden(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let has_keyboard = window.focused(cx).is_none() || self.worktrees_have_keyboard(window, cx);
+        if let Some((focused, terminal)) = self.dock_state.worktree_menu.before.take()
             && has_keyboard
         {
             self.terminal_focus = terminal.filter(|panel| self.document.panels.contains_key(panel));
@@ -705,16 +711,36 @@ impl WorkspaceCanvas {
                 .unwrap_or_else(|| self.focus.clone())
                 .focus(window, cx);
         }
-        self.dock_state.toolbar_worktrees = false;
         self.dock_state.worktree_menu.close();
     }
 
-    /// Gives the keyboard to the menu, also when the pressed control is gone.
-    fn focus_worktree_menu(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn worktrees_have_keyboard(&self, window: &Window, cx: &Context<Self>) -> bool {
+        let card = self.dock_state.worktree_menu.focus.as_ref();
+        card.is_some_and(|card| card.contains_focused(window, cx))
+    }
+
+    /// A field being typed in keeps the menu open.
+    pub(super) fn typing_in_worktrees(&self, window: &Window, cx: &Context<Self>) -> bool {
         let menu = &self.dock_state.worktree_menu;
-        match menu.focus.as_ref() {
-            Some(focus) if self.dock_state.toolbar_worktrees => focus.focus(window, cx),
-            _ => self.focus.focus(window, cx),
+        (menu.create.is_some() || menu.rename.is_some()) && self.worktrees_have_keyboard(window, cx)
+    }
+
+    /// A question waits for its answer in the menu.
+    pub(super) fn worktrees_ask(&self) -> bool {
+        let menu = &self.dock_state.worktree_menu;
+        menu.asking || menu.lifecycle.confirmation.is_some()
+    }
+
+    /// Gives the keyboard to the menu, also when the pressed control is gone.
+    fn focus_worktree_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = self.dock_state.worktree_menu.focus.clone();
+        match focus.filter(|_| self.worktrees_open()) {
+            Some(focus) => {
+                self.report_terminal_focus(false);
+                self.terminal_focus = None;
+                focus.focus(window, cx);
+            }
+            None => self.focus.focus(window, cx),
         }
     }
 
@@ -735,7 +761,7 @@ impl WorkspaceCanvas {
             "escape" if menu.recoloring.take().is_some() => {
                 self.focus_worktree_menu(window, cx);
             }
-            "escape" => self.close_worktree_menu(window, cx),
+            "escape" => self.close_flyout(window, cx),
             key @ ("up" | "down") => {
                 let before = window.focused(cx);
                 if key == "down" {

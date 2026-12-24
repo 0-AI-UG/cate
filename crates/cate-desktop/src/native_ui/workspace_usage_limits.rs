@@ -6,7 +6,7 @@
 use super::{agent_logo, chart::agent_color};
 use crate::native_ui::design::ui_px;
 use crate::native_ui::design::{
-    ActiveCateTheme,
+    ActiveCateTheme, Tip, Tipped,
     metrics::{TEXT_MD, TEXT_XS},
 };
 use cate_protocol::{
@@ -282,13 +282,10 @@ fn window_card(account: &AgentLimits, window: &LimitWindow, now_ms: i64, cx: &Ap
             .rounded(ui_px(6.0))
             .overflow_hidden()
             .bg(theme.surface[3])
-            .tooltip(move |window, cx| {
-                let (rows, credits) = (detail_rows.clone(), detail_credits.clone());
-                gpui_kit::component::tooltip::Tooltip::element(move |_, cx| {
-                    details_card(details_title, &rows, credits.as_deref(), cx)
-                })
-                .build(window, cx)
-            })
+            .tip(Tip::new(details_title).content(move |_, cx| {
+                details_card(details_title, &detail_rows, detail_credits.as_deref(), cx)
+                    .into_any_element()
+            }))
             .child(
                 div()
                     .absolute()

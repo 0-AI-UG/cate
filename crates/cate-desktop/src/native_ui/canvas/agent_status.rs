@@ -7,7 +7,7 @@ use super::WorkspaceCanvas;
 use crate::native_ui::{
     agent_spawn::agent_logo,
     bind_button_action,
-    design::{self, ActiveCateTheme, At, Glyph, Menu, MenuRow, Picked, show_menu, ui_px},
+    design::{self, ActiveCateTheme, At, Glyph, Menu, MenuRow, Picked, Tipped, show_menu, ui_px},
     review_session::{ReviewAction, ReviewScreens},
     worker::Request,
 };
@@ -268,7 +268,7 @@ impl WorkspaceCanvas {
                             .ghost()
                             .xsmall()
                             .accessibility_label(label)
-                            .tooltip("Preview context. Right-click for modes")
+                            .tip("Preview context. Right-click for modes")
                             .child(
                                 div()
                                     .flex()
@@ -334,7 +334,7 @@ impl WorkspaceCanvas {
                                 .ghost()
                                 .xsmall()
                                 .accessibility_label(format!("Insert reference to {title}"))
-                                .tooltip(format!(
+                                .tip(format!(
                                     "Insert a reference to {title} at the prompt. Right-click for more."
                                 ))
                                 .child(div().truncate().child(title.clone())),
@@ -358,7 +358,7 @@ impl WorkspaceCanvas {
                     .ghost()
                     .xsmall()
                     .accessibility_label(label)
-                    .tooltip(tooltip)
+                    .tip(tooltip)
                     .child(
                         div()
                             .flex()
@@ -387,7 +387,7 @@ impl WorkspaceCanvas {
                     .ghost()
                     .xsmall()
                     .accessibility_label("Open agent changes")
-                    .tooltip(if failed {
+                    .tip(if failed {
                         CHANGES_FAILED.to_owned()
                     } else {
                         format!("{added} added, {removed} removed. Review changes from this panel")

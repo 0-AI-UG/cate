@@ -1,6 +1,7 @@
 use super::WorkspaceCanvas;
 use crate::native_ui::{
     bind_button_action,
+    design::{Tip, Tipped},
     terminal_session::{TerminalFind, TerminalFindState, TerminalPane, TerminalSearchAction},
     worker::Request,
 };
@@ -189,11 +190,11 @@ impl WorkspaceCanvas {
         let ready = search_ready(pane, query.as_ref());
         // One row under the panel's caption, as in the legacy terminal:
         // the query, then previous / next / close as small glyph buttons.
-        let glyph = |id: &'static str, glyph: &'static str, label: &'static str, tip| {
+        let glyph = |id: &'static str, glyph: &'static str, label: &'static str, tip: Tip| {
             Button::new(id)
                 .label(glyph)
                 .accessibility_label(label)
-                .tooltip(tip)
+                .tip(tip)
                 .ghost()
                 .xsmall()
         };
@@ -235,14 +236,14 @@ impl WorkspaceCanvas {
                     "terminal-find-previous",
                     "↑",
                     "Previous Match",
-                    "Previous match (Shift+Enter)",
+                    Tip::new("Previous match").chord("shift-enter"),
                     TerminalSearchDirection::Previous,
                 ))
                 .child(navigation(
                     "terminal-find-next",
                     "↓",
                     "Next Match",
-                    "Next match (Enter)",
+                    Tip::new("Next match").chord("enter"),
                     TerminalSearchDirection::Next,
                 ))
                 .child(bind_button_action(
@@ -250,7 +251,7 @@ impl WorkspaceCanvas {
                         "close-terminal-find",
                         "✕",
                         "Close Terminal Search",
-                        "Close (Escape)",
+                        Tip::new("Close").chord("escape"),
                     ),
                     cx,
                     |view, window, cx| {

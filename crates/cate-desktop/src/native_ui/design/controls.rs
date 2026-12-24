@@ -8,6 +8,7 @@ use super::{
     icons::LOGO,
     metrics::{RADIUS_LG, TEXT_MD, TEXT_XS},
     theme::ActiveCateTheme,
+    tip::{Tip, Tipped},
 };
 use gpui_kit::{
     App, Div, ElementId, Hsla, IntoElement, ParentElement, Role, SharedString, Stateful, Styled,
@@ -37,20 +38,20 @@ pub(in crate::native_ui) fn logo(height: f32, color: Hsla) -> Svg {
         .text_color(color)
 }
 
-/// A quiet square icon button (legacy `IconButton`): the label is its
-/// tooltip and accessible name.
+/// A quiet square icon button (Electron `IconButton`): the label is its hover
+/// label and accessible name.
 pub(in crate::native_ui) fn icon_button(
     id: impl Into<ElementId>,
     glyph: Glyph,
-    label: impl Into<SharedString>,
+    label: impl Into<Tip>,
 ) -> Button {
-    let label = label.into();
+    let tip = label.into();
     Button::new(id)
         .ghost()
         .small()
         .icon(icon(glyph))
-        .tooltip(label.clone())
-        .accessibility_label(label)
+        .accessibility_label(tip.text())
+        .tip(tip)
 }
 
 /// A bordered secondary button (legacy `Button` default variant).
@@ -77,24 +78,6 @@ pub(in crate::native_ui) fn backdrop() -> Hsla {
 /// The hairline around modal cards (legacy `CARD_SURFACE`, `border-white/[0.08]`).
 pub(in crate::native_ui) fn dialog_border() -> Hsla {
     gpui_kit::hsla(0.0, 0.0, 1.0, 0.08)
-}
-
-/// A key cap in dialog footers (legacy `Kbd`): a quiet tinted chip.
-pub(in crate::native_ui) fn kbd(key: impl Into<SharedString>, cx: &App) -> Div {
-    let theme = &cx.cate().app;
-    div()
-        .h(ui_px(18.0))
-        .min_w(ui_px(18.0))
-        .px_1()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(ui_px(4.0))
-        .bg(theme.text_primary.opacity(0.09))
-        .text_size(ui_px(10.5))
-        .font_weight(gpui_kit::FontWeight::MEDIUM)
-        .text_color(theme.text_primary)
-        .child(key.into())
 }
 
 /// A small muted heading above a group of rows.

@@ -4,7 +4,7 @@
 use super::super::WorkspaceCanvas;
 use crate::native_ui::{
     bind_button_action,
-    design::{self, ActiveCateTheme, Glyph, ui_px},
+    design::{self, ActiveCateTheme, Glyph, Tipped, ui_px},
     worktree_lifecycle::WorktreeIntent,
 };
 use cate_model::{Document, WorktreeId};
@@ -85,7 +85,7 @@ impl WorkspaceCanvas {
         let clean_up = forget(
             Button::new("canvas-worktree-clean-up")
                 .label("Clean up")
-                .tooltip("Remove missing worktrees")
+                .tip("Remove missing worktrees")
                 .accessibility_label("Remove missing worktrees"),
             missing.iter().map(|(id, _)| id.clone()).collect(),
             true,

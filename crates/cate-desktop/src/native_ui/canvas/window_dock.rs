@@ -5,8 +5,12 @@
 use super::{
     WorkspaceCanvas,
     node_dock::{BarHeights, DockOwner, NodeBodies, placeholder},
+    tab_menu::PanelAction,
 };
-use crate::native_ui::WORKSPACE_HEADER;
+use crate::native_ui::{
+    WORKSPACE_HEADER,
+    design::{Tip, Tipped},
+};
 use cate_model::{
     CanvasId, Dock, DockId, Document, NodeId, PanelId, PanelKind, Rect, WindowId,
     canvas::{DockFrames, dock_frames_with},
@@ -64,8 +68,7 @@ pub(super) struct DockState {
     pub spawn_worktree: Option<Option<cate_model::WorktreeId>>,
     /// The checkout whose declared Pull Request panels are still to open.
     pub pull_request_panels: Option<cate_model::WorktreeId>,
-    /// The toolbar's worktree menu is open, and its rows' state.
-    pub toolbar_worktrees: bool,
+    /// The state of the rows in the toolbar's worktree menu.
     pub worktree_menu: super::worktree_menu::WorktreeMenu,
     pub worktree_lens: super::worktree_lens::WorktreeLens,
     /// The document OS file drops import against, while it takes them.
@@ -97,9 +100,7 @@ pub(super) struct DockState {
     pub minimap_corner: super::tools::MinimapCorner,
     /// A drag of the minimap toggle moved the card instead of toggling it.
     pub corner_dragged: bool,
-    /// The horizontal toolbar's measured width, and whether the compact
-    /// toolbar is held open.
-    pub toolbar_width: Rc<Cell<f32>>,
+    /// Whether the compact toolbar is held open.
     pub toolbar_pinned: bool,
     /// Where the toolbar or the empty window's chooser painted, for the
     /// first-run tour.
@@ -134,9 +135,9 @@ pub(super) struct DockState {
     pub detached_demand: BTreeMap<WindowId, DockDemand>,
     /// Where a just-detached window opens, in screen coordinates.
     pub detach_bounds: BTreeMap<WindowId, DisplayBounds>,
-    /// The agents menu of the toolbar's New terminal button.
-    pub agent_flyout: super::menu_flyout::FlyoutState,
-    /// The toolbar's Keep Awake button: the runtime's request and its pop-over.
+    /// The cards that open while the pointer rests on a toolbar button.
+    pub flyouts: super::flyouts::Flyouts,
+    /// The toolbar's Keep Awake button: the runtime's request.
     pub keep_awake: super::keep_awake::KeepAwakeState,
 }
 
@@ -389,6 +390,10 @@ impl WorkspaceCanvas {
                 .id(format!("dock-maximize-{}", stack.as_str()))
                 .role(gpui_kit::Role::Button)
                 .aria_label(if maximized { "Restore" } else { "Maximize" })
+                .tip(
+                    Tip::new(if maximized { "Restore" } else { "Maximize" })
+                        .action(PanelAction::ToggleMaximized.command()),
+                )
                 .flex_none()
                 .px_1()
                 .rounded_md()

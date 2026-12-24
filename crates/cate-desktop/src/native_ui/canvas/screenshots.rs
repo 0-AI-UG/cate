@@ -1,25 +1,23 @@
 //! Candidate files in the device screenshot directory. The capture marker is
 //! checked by the shell because a screenshot can have any localized name.
 
-use super::{
-    WorkspaceCanvas,
-    toolbar::{HoverIntent, HoverPart},
-};
+use super::{WorkspaceCanvas, flyouts::Flyout, toolbar::tool_size};
 use crate::native_ui::{
     bind_button_action,
-    design::{self, ActiveCateTheme, ui_px},
+    design::{self, ActiveCateTheme, Glyph, Tip, Tipped, ui_px},
 };
 use cate_foundation::ConfinedDirectory;
 use gpui_kit::{
-    AnyElement, BackgroundExecutor, Context, ExternalDragPayload, ExternalPaths, FileDragPaths,
-    ImageSource, IntoElement, MouseButton, ObjectFit, RenderImage, Role, Task, Window,
+    AnyElement, BackgroundExecutor, Context, Div, ExternalDragPayload, ExternalPaths,
+    FileDragPaths, ImageSource, IntoElement, MouseButton, ObjectFit, RenderImage, Role, Stateful,
+    Task, Window,
+    base::Selectable,
     component::{
         Sizable,
         button::{Button, ButtonVariants},
     },
     div, img,
     prelude::*,
-    relative,
 };
 use image::{DynamicImage, Frame, ImageDecoder, ImageReader, Limits};
 use std::{
@@ -60,8 +58,6 @@ pub(super) struct Shelf {
     shots: Arc<[Screenshot]>,
     catalog: Option<Task<()>>,
     dismissed: BTreeSet<Capture>,
-    hover: HoverIntent,
-    hover_task: Option<Task<()>>,
     preview: Option<Preview>,
     preview_loader: Option<Task<()>>,
 }
@@ -99,25 +95,8 @@ impl WorkspaceCanvas {
         }));
     }
 
-    fn screenshot_hover(&mut self, part: HoverPart, hovered: bool, cx: &mut Context<Self>) {
-        let shelf = &mut self.dock_state.screenshots;
-        shelf.hover_task = shelf.hover.hover(part, hovered).map(|delay| {
-            let wait = cx.background_executor().timer(delay);
-            cx.spawn(async move |view, cx| {
-                wait.await;
-                let _ = view.update(cx, |view, cx| {
-                    if view.dock_state.screenshots.hover.settle() {
-                        cx.notify();
-                    }
-                });
-            })
-        });
-    }
-
     fn open_screenshot(&mut self, capture: Capture, cx: &mut Context<Self>) {
         let shelf = &mut self.dock_state.screenshots;
-        shelf.hover.close();
-        shelf.hover_task = None;
         shelf.preview = Some(Preview {
             capture: capture.clone(),
             image: None,
@@ -167,6 +146,12 @@ impl WorkspaceCanvas {
         visible.next().map(|shot| shot.capture.clone())
     }
 
+    /// The person picked one, which also puts the shelf away.
+    fn pick_screenshot(&mut self, capture: Capture, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_flyout(window, cx);
+        self.open_screenshot(capture, cx);
+    }
+
     fn move_screenshot(&mut self, step: isize, cx: &mut Context<Self>) {
         if let Some(capture) = self.adjacent_screenshot(step) {
             self.open_screenshot(capture, cx);
@@ -176,123 +161,170 @@ impl WorkspaceCanvas {
     pub(super) fn screenshot_button(
         &self,
         horizontal: bool,
+        window: &Window,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        let shelf = &self.dock_state.screenshots;
-        let visible: Vec<_> = shelf.visible().collect();
+        let theme = &cx.cate().app;
+        let visible: Vec<_> = self.dock_state.screenshots.visible().collect();
         let first = *visible.first()?;
         let label = if visible.len() == 1 {
             "Recent screenshot".to_owned()
         } else {
             format!("{} recent screenshots", visible.len())
         };
-        let trigger =
-            self.screenshot_thumbnail(first, "canvas-recent-screenshot".into(), label, false, cx);
+        let open = self.flyout_shows(Flyout::Screenshots, window, cx);
+        let tip = Tip::new(label.clone()).suppressed(open);
+        let button = Button::new("canvas-recent-screenshot")
+            .ghost()
+            .map(tool_size)
+            .p_0()
+            .selected(open)
+            .accessibility_label(label)
+            .expanded(open)
+            .tip(if horizontal { tip.top() } else { tip.right() })
+            .child(
+                screenshot_image(Arc::clone(&first.thumbnail))
+                    .w(ui_px(20.0))
+                    .h(ui_px(16.0)),
+            );
         let count = (visible.len() > 1).then(|| {
             div()
                 .absolute()
-                .top_0()
-                .right_0()
+                .top(ui_px(-4.0))
+                .right(ui_px(-4.0))
+                .min_w(ui_px(14.0))
+                .flex()
+                .justify_center()
                 .rounded_full()
-                .px_1()
-                .bg(cx.cate().app.surface[3])
+                .border_1()
+                .border_color(theme.border_subtle)
+                .px(ui_px(2.0))
+                .bg(theme.surface[3])
                 .text_size(ui_px(9.0))
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .child(visible.len().to_string())
         });
-        let popup = shelf.hover.open.then(|| {
-            self.card(cx)
-                .id("canvas-recent-screenshot-shelf")
-                .role(Role::Group)
-                .aria_label("Recent screenshots")
-                .absolute()
-                .when(horizontal, |card| card.bottom(relative(1.0)).right_0())
-                .when(!horizontal, |card| card.right(relative(1.0)).bottom_0())
-                .occlude()
-                .p_2()
-                .flex()
-                .when(!horizontal, |card| card.w(ui_px(232.0)).flex_wrap())
-                .gap_1()
-                .children(visible.iter().enumerate().map(|(index, shot)| {
-                    let capture = shot.capture.clone();
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .child(self.screenshot_thumbnail(
-                            shot,
-                            format!("canvas-recent-screenshot-{index}"),
-                            "Open screenshot preview".into(),
-                            true,
-                            cx,
-                        ))
-                        .child(bind_button_action(
-                            Button::new(format!("dismiss-canvas-screenshot-{index}"))
-                                .ghost()
-                                .small()
-                                .label("Dismiss")
-                                .accessibility_label("Dismiss screenshot preview"),
-                            cx,
-                            move |view, _, cx| {
-                                let shelf = &mut view.dock_state.screenshots;
-                                shelf.dismissed.insert(capture.clone());
-                                if shelf
-                                    .shots
-                                    .iter()
-                                    .all(|shot| shelf.dismissed.contains(&shot.capture))
-                                {
-                                    shelf.hover.close();
-                                    shelf.hover_task = None;
-                                }
-                                cx.notify();
-                            },
-                        ))
-                }))
-                .on_hover(cx.listener(|view, hovered, _, cx| {
-                    view.screenshot_hover(HoverPart::Menu, *hovered, cx);
-                }))
-        });
+        let shelf = || self.screenshot_shelf(&visible, horizontal, cx);
         Some(
-            div()
-                .id("canvas-recent-screenshot-control")
-                .relative()
-                .flex_none()
-                .on_hover(cx.listener(|view, hovered, _, cx| {
-                    view.screenshot_hover(HoverPart::Trigger, *hovered, cx);
-                }))
-                .child(trigger)
-                .children(count)
-                .children(popup)
-                .into_any_element(),
+            self.flyout_trigger(
+                Flyout::Screenshots,
+                self.draggable_screenshot(first, button, cx),
+                cx,
+            )
+            .children(count)
+            .children(self.flyout_card(Flyout::Screenshots, horizontal, shelf, cx))
+            .into_any_element(),
         )
     }
 
-    fn screenshot_thumbnail(
+    /// Every recent screenshot, newest first.
+    fn screenshot_shelf(
+        &self,
+        visible: &[&Screenshot],
+        horizontal: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let theme = &cx.cate().app;
+        let heading = div()
+            .flex()
+            .items_baseline()
+            .justify_between()
+            .gap_2()
+            .px(ui_px(2.0))
+            .pb(ui_px(6.0))
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(ui_px(11.5))
+                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                    .text_color(theme.text_secondary)
+                    .child("Screenshots"),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(ui_px(11.0))
+                    .text_color(theme.text_muted)
+                    .child("Click to view, drag onto a panel"),
+            );
+        let shots = visible.iter().enumerate().map(|(index, shot)| {
+            let button = Button::new(format!("canvas-recent-screenshot-{index}"))
+                .ghost()
+                .small()
+                .p_0()
+                .w(ui_px(64.0))
+                .h(ui_px(48.0))
+                .accessibility_label("Open screenshot preview")
+                .child(
+                    screenshot_image(Arc::clone(&shot.thumbnail))
+                        .w(ui_px(64.0))
+                        .h(ui_px(48.0)),
+                );
+            let capture = shot.capture.clone();
+            let dismiss = bind_button_action(
+                Button::new(format!("dismiss-canvas-screenshot-{index}"))
+                    .ghost()
+                    .size(ui_px(16.0))
+                    .rounded(gpui_kit::px(99.0))
+                    .bg(theme.surface[3])
+                    .icon(design::icon(Glyph::Close).size(ui_px(10.0)))
+                    .accessibility_label("Dismiss screenshot preview")
+                    .tip("Dismiss"),
+                cx,
+                move |view, window, cx| {
+                    let shelf = &mut view.dock_state.screenshots;
+                    shelf.dismissed.insert(capture.clone());
+                    if shelf.visible().next().is_none() {
+                        view.close_flyout(window, cx);
+                    }
+                    cx.notify();
+                },
+            );
+            let group = format!("canvas-screenshot-{index}");
+            div()
+                .relative()
+                .flex_none()
+                .group(group.clone())
+                .child(self.draggable_screenshot(shot, button, cx))
+                .child(
+                    div()
+                        .absolute()
+                        .top(ui_px(-4.0))
+                        .right(ui_px(-4.0))
+                        .opacity(0.0)
+                        .group_hover(group, |dismiss| dismiss.opacity(1.0))
+                        .child(dismiss),
+                )
+        });
+        let frame = if horizontal {
+            div().w_full()
+        } else {
+            self.card(cx).w(ui_px(232.0))
+        };
+        frame
+            .id("canvas-recent-screenshot-shelf")
+            .role(Role::Group)
+            .aria_label("Recent screenshots")
+            .p_2()
+            .child(heading)
+            .child(div().flex().flex_wrap().gap(ui_px(6.0)).children(shots))
+    }
+
+    /// `button` opens the screenshot, and a drag takes its file along.
+    fn draggable_screenshot(
         &self,
         shot: &Screenshot,
-        id: String,
-        label: String,
-        large: bool,
+        button: Button,
         cx: &Context<Self>,
     ) -> AnyElement {
         let capture = shot.capture.clone();
-        let image = Arc::clone(&shot.thumbnail);
-        let ghost = Arc::clone(&image);
-        let thumbnail = bind_button_action(
-            Button::new(id.clone())
-                .ghost()
-                .small()
-                .accessibility_label(label.clone())
-                .tooltip(label)
-                .child(
-                    screenshot_image(image)
-                        .w(ui_px(if large { 56.0 } else { 20.0 }))
-                        .h(ui_px(if large { 42.0 } else { 16.0 })),
-                ),
-            cx,
-            move |view, _, cx| view.open_screenshot(capture.clone(), cx),
-        );
+        let ghost = Arc::clone(&shot.thumbnail);
+        let thumbnail = bind_button_action(button, cx, move |view, window, cx| {
+            view.pick_screenshot(capture.clone(), window, cx);
+        });
         div()
-            .id(format!("{id}-drag"))
+            .id("screenshot-drag")
             .on_drag(
                 ExternalPaths(std::iter::once(shot.capture.path.clone()).collect()),
                 move |_, _, _, cx| {

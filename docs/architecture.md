@@ -316,6 +316,8 @@ or option Cate does not need goes, and dead code goes with it.
 | Which key does it | `REBINDABLE` (desktop `shortcuts`) |
 | Asking the person | `message_dialog` (desktop) |
 | Menus | `show_menu` (desktop `design/menu`) |
+| Labels of controls | `.tip(...)` (desktop `design/tip`) |
+| Cards that open on hover | `HoverIntent`, `attached`, `beside` (desktop `design`) |
 | Who is connected to whom | `Document::relation_between` (`cate-model/document`) |
 | What context reaches a panel | `relation_context` (`cate-model/relations`) |
 | Sending an agent a prompt | the prompt queue (`cate-engine/workspace/trust/processes/prompts`) |

@@ -7,9 +7,10 @@ use super::{
     tab_menu::{PANEL_ACTION_COUNT, PanelAction},
     tools::SpawnKind,
 };
+use crate::native_ui::{app_menu::RunCommand, palette::ShellCommand};
 use cate_client::LayoutHistoryDirection;
 use cate_model::{PanelClaim, PanelId, Placement, WindowId, interaction::CanvasAction};
-use gpui_kit::{App, Context, Window};
+use gpui_kit::{Action, App, Context, Window};
 
 /// A canvas command of the menu bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +31,13 @@ pub(in crate::native_ui) enum CanvasCommand {
     Undo,
     Redo,
     Action(CanvasAction),
+}
+
+impl CanvasCommand {
+    /// What runs it, and names its key.
+    pub(in crate::native_ui) fn action(self) -> Box<dyn Action> {
+        Box::new(RunCommand(ShellCommand::Canvas(self)))
+    }
 }
 
 fn claim_title(claim: PanelClaim) -> &'static str {

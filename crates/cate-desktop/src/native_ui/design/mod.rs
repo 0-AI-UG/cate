@@ -3,21 +3,28 @@
 
 mod controls;
 mod dialog;
+mod flyout;
+mod hover;
 mod icons;
+mod keys;
 pub(super) mod list_nav;
 mod menu;
 mod theme;
+mod tip;
 
 pub(super) use controls::{
-    backdrop, button, card, dialog_border, icon, icon_button, inline_notice, kbd, logo,
-    primary_button, section_label, setting_row,
+    backdrop, button, card, dialog_border, icon, icon_button, inline_notice, logo, primary_button,
+    section_label, setting_row,
 };
 pub(super) use dialog::{dialog, dialog_gave_back, dialog_has_keyboard};
+pub(super) use flyout::{Slide, attached, beside};
+pub(super) use hover::{Does, Due, HoverIntent, HoverPart, Leave, Next};
 pub(super) use icons::{Assets, Glyph};
+pub(super) use keys::kbd;
 pub(super) use list_nav::digit_of;
 pub(super) use menu::{
-    At, Menu, MenuButton, MenuRow, Picked, RowIcon, active_row, close_menu, install_menus,
-    menu_covers, menu_layer, menu_open, menu_shows, select, show_flyout, show_menu, update_menu,
+    At, Bar, Menu, MenuButton, MenuRow, Picked, RowIcon, active_row, close_menu, install_menus,
+    menu_covers, menu_open, menu_shows, select, show_flyout, show_menu, top_layer, update_menu,
 };
 #[cfg(test)]
 pub(super) use theme::catalog;
@@ -25,6 +32,7 @@ pub(super) use theme::{
     ActiveCateTheme, CateTheme, Palette, SYSTEM, export_theme, follow_system, import_custom_themes,
     install, is_custom, remove_custom_theme, selected, themes, ui_scale, write_theme_export,
 };
+pub(super) use tip::{Tip, Tipped};
 
 /// A fixed legacy pixel size that follows the device UI scale. GPUI Kit's
 /// root sets each window's rem size to the scaled base text
