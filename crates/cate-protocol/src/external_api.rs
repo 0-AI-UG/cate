@@ -623,12 +623,12 @@ pub const BROWSER_TYPE: ApiCommand = browser_drive(
 );
 pub const BROWSER_PRESS: ApiCommand = browser_drive(
     ["browser", "press"],
-    "Press a named key in the active tab's page",
+    "Press a key or shortcut (Enter, Escape, Meta+a)",
     ApiArguments::BrowserPress,
 );
 pub const BROWSER_SCROLL: ApiCommand = browser_drive(
     ["browser", "scroll"],
-    "Scroll the active tab's page",
+    "Scroll the page or an element",
     ApiArguments::BrowserScroll,
 );
 /// A page operation that only reads the page.

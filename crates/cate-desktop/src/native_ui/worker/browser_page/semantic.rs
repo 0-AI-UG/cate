@@ -7,9 +7,9 @@ use cate_desktop::{DesktopBrowserPageSource, FrameDemand, PageLaunch, PageScroll
 use cate_protocol::{
     browser_data_rpc::{
         MAX_PAGE_FAILURE_BYTES, MAX_PAGE_IMAGE_BYTES, PageAction, PageConsoleLevel,
-        PageImageFormat, PageOperationResult, PagePoint, PageResult, PageTarget,
+        PageImageFormat, PageOperationResult, PagePoint, PageResult, PageTarget, ScrollDirection,
     },
-    browser_host::{PageKey, PagePointer},
+    browser_host::{MAX_PAGE_SCROLL_DELTA, PageKey, PagePointer},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -35,6 +35,7 @@ pub(super) fn is_semantic(action: &PageAction) -> bool {
             | PageAction::SelectText { .. }
             | PageAction::Screenshot
             | PageAction::Hover { .. }
+            | PageAction::Scroll { .. }
             | PageAction::Check { .. }
             | PageAction::Select { .. }
             | PageAction::Drag { .. }
@@ -479,6 +480,27 @@ pub(super) async fn run(
                 None => failed("the screenshot could not be encoded within the size bound"),
             }
         }
+        PageAction::Scroll {
+            direction,
+            millipages,
+            target,
+        } => {
+            let at = match &target {
+                Some(target) => reply!(page.center(target, width, height).await),
+                None => Ok((width / 2, height / 2)),
+            };
+            let (x, y) = match at {
+                Ok(at) => at,
+                Err(message) => return Ok(Ok(failed(message))),
+            };
+            for (dx, dy) in wheel_steps(direction, millipages, width, height) {
+                let outcome = source.scroll(launch, frame, x, y, dx, dy).await?;
+                if outcome != PageScrollOutcome::Applied {
+                    return Ok(Err(outcome));
+                }
+            }
+            PageOperationResult::Done { result: None }
+        }
         PageAction::Hover { target } => match reply!(page.center(&target, width, height).await) {
             Ok(at) => {
                 reply!(page.pointer(at, PagePointer::Move).await);
@@ -659,9 +681,41 @@ fn encode(width: u16, height: u16, pixels: Vec<u8>) -> Option<PageResult> {
     None
 }
 
+/// The wheel deltas that add up to `millipages` thousandths of the viewport.
+fn wheel_steps(
+    direction: ScrollDirection,
+    millipages: u32,
+    width: u16,
+    height: u16,
+) -> Vec<(i32, i32)> {
+    let vertical = matches!(direction, ScrollDirection::Up | ScrollDirection::Down);
+    let back = matches!(direction, ScrollDirection::Up | ScrollDirection::Left);
+    let page = i64::from(if vertical { height } else { width });
+    let mut left = (page * i64::from(millipages) / 1000).max(1);
+    let mut steps = Vec::new();
+    while left > 0 {
+        let step = left.min(i64::from(MAX_PAGE_SCROLL_DELTA));
+        left -= step;
+        let step = if back { -step } else { step } as i32;
+        steps.push(if vertical { (0, step) } else { (step, 0) });
+    }
+    steps
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scroll_goes_the_asked_part_of_the_viewport_in_wheel_steps() {
+        use ScrollDirection as D;
+        assert_eq!(wheel_steps(D::Down, 1000, 800, 600), [(0, 600)]);
+        assert_eq!(wheel_steps(D::Up, 500, 800, 600), [(0, -300)]);
+        assert_eq!(wheel_steps(D::Left, 2000, 800, 600), [(-1600, 0)]);
+        let far = wheel_steps(D::Right, 100_000, 800, 600);
+        assert_eq!(far.iter().map(|step| step.0).sum::<i32>(), 80_000);
+        assert!(far.iter().all(|step| step.0 <= MAX_PAGE_SCROLL_DELTA));
+    }
 
     #[test]
     fn automation_replies_parse_from_the_script_json_string() {

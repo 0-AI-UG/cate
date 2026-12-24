@@ -44,7 +44,7 @@ mod browser_panel;
 mod camera;
 mod canvas_close;
 mod closing;
-pub(super) use browser_panel::{KEYBOARD_CONTEXT, bind_browser_keys, page_key};
+pub(super) use browser_panel::{KEYBOARD_CONTEXT, bind_browser_keys, key_code, page_key};
 mod detached;
 pub(super) use detached::DetachedWindow;
 mod dropped_files;

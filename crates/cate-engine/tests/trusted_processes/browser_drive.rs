@@ -37,7 +37,7 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
     use cate_protocol::{
         Reply, RpcErrorCode, RpcMethod,
         browser_data_rpc::{
-            DrivenPage, DrivenPages, NextPageOperation, PageAction, PageImageFormat, PageKeyName,
+            DrivenPage, DrivenPages, NextPageOperation, PageAction, PageImageFormat,
             PageOperationOutcome, PageOperationReport, PageOperationResult, PagePoint, PageResult,
             PageResultReport, ReportPageOperation, ReportPageResult,
         },
@@ -483,7 +483,7 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
         for action in [
             PageAction::Type { text: TYPED.into() },
             PageAction::Press {
-                key: PageKeyName::Enter,
+                press: "Meta+a".parse().unwrap(),
             },
         ] {
             let request = api::BrowserDriveRequest {

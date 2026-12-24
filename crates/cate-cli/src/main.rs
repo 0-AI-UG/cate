@@ -11,24 +11,7 @@ mod terminal_input;
 const AGENT_HOOK_COMMAND: &str = "agent-hook";
 const BROWSER_TAB_ARG: &str = "tab";
 const BROWSER_URL_ARG: &str = "url";
-const BROWSER_X_ARG: &str = "x";
-const BROWSER_Y_ARG: &str = "y";
 const BROWSER_TEXT_ARG: &str = "text";
-const BROWSER_KEY_ARG: &str = "key";
-const BROWSER_DELTA_X_ARG: &str = "dx";
-const BROWSER_DELTA_Y_ARG: &str = "dy";
-const BROWSER_KEYS: [&str; 10] = [
-    "enter",
-    "backspace",
-    "delete",
-    "tab",
-    "left",
-    "right",
-    "up",
-    "down",
-    "home",
-    "end",
-];
 
 struct LaunchInput {
     selector: Option<String>,
@@ -718,6 +701,8 @@ fn commands() -> Command {
             | api::ApiArguments::BrowserHover
             | api::ApiArguments::BrowserCheck
             | api::ApiArguments::BrowserSelect
+            | api::ApiArguments::BrowserPress
+            | api::ApiArguments::BrowserScroll
             | api::ApiArguments::BrowserDrag
             | api::ApiArguments::BrowserUpload
             | api::ApiArguments::BrowserDialog
@@ -856,30 +841,13 @@ fn commands() -> Command {
             api::ApiArguments::BrowserBack
             | api::ApiArguments::BrowserForward
             | api::ApiArguments::BrowserReload
-            | api::ApiArguments::BrowserType
-            | api::ApiArguments::BrowserPress
-            | api::ApiArguments::BrowserScroll => {
+            | api::ApiArguments::BrowserType => {
                 command = command.arg(
                     Arg::new(api::TARGET_ARG)
                         .long(api::TARGET_ARG)
                         .value_name("ID_OR_PREFIX")
                         .help("Browser panel ID or unique prefix"),
                 );
-                let coordinate = |name: &'static str| {
-                    Arg::new(name)
-                        .value_name(if name == BROWSER_X_ARG { "X" } else { "Y" })
-                        .value_parser(clap::value_parser!(u16))
-                };
-                let delta = |name: &'static str| {
-                    Arg::new(name)
-                        .long(name)
-                        .value_name("PIXELS")
-                        .allow_negative_numbers(true)
-                        .value_parser(clap::value_parser!(i32).range(
-                            i64::from(-cate_protocol::browser_host::MAX_PAGE_SCROLL_DELTA)
-                                ..=i64::from(cate_protocol::browser_host::MAX_PAGE_SCROLL_DELTA),
-                        ))
-                };
                 command = match spec.arguments {
                     api::ApiArguments::BrowserType => command.arg(
                         Arg::new(BROWSER_TEXT_ARG)
@@ -887,27 +855,6 @@ fn commands() -> Command {
                             .value_name("TEXT")
                             .help("Text for the focused element (use press for Enter or Tab)"),
                     ),
-                    api::ApiArguments::BrowserPress => command.arg(
-                        Arg::new(BROWSER_KEY_ARG)
-                            .required(true)
-                            .value_name("KEY")
-                            .value_parser(BROWSER_KEYS),
-                    ),
-                    api::ApiArguments::BrowserScroll => command
-                        .arg(delta(BROWSER_DELTA_Y_ARG).help("Vertical scroll (down is positive)"))
-                        .arg(delta(BROWSER_DELTA_X_ARG).help("Horizontal scroll"))
-                        .arg(
-                            coordinate(BROWSER_X_ARG)
-                                .long(BROWSER_X_ARG)
-                                .requires(BROWSER_Y_ARG)
-                                .help("Wheel X (default: the viewport center)"),
-                        )
-                        .arg(
-                            coordinate(BROWSER_Y_ARG)
-                                .long(BROWSER_Y_ARG)
-                                .requires(BROWSER_X_ARG)
-                                .help("Wheel Y (default: the viewport center)"),
-                        ),
                     _ => command,
                 };
             }
@@ -1224,6 +1171,8 @@ fn main() -> ExitCode {
         | api::ApiArguments::BrowserHover
         | api::ApiArguments::BrowserCheck
         | api::ApiArguments::BrowserSelect
+        | api::ApiArguments::BrowserPress
+        | api::ApiArguments::BrowserScroll
         | api::ApiArguments::BrowserDrag
         | api::ApiArguments::BrowserUpload
         | api::ApiArguments::BrowserDialog
@@ -1441,44 +1390,17 @@ fn main() -> ExitCode {
         api::ApiArguments::BrowserBack
         | api::ApiArguments::BrowserForward
         | api::ApiArguments::BrowserReload
-        | api::ApiArguments::BrowserType
-        | api::ApiArguments::BrowserPress
-        | api::ApiArguments::BrowserScroll => {
-            use cate_protocol::browser_data_rpc::{PageAction, PageKeyName, PagePoint};
-            let point = || {
-                Some(PagePoint {
-                    x: *args.get_one::<u16>(BROWSER_X_ARG)?,
-                    y: *args.get_one::<u16>(BROWSER_Y_ARG)?,
-                })
-            };
+        | api::ApiArguments::BrowserType => {
+            use cate_protocol::browser_data_rpc::PageAction;
             let action = match spec.arguments {
                 api::ApiArguments::BrowserBack => PageAction::Back,
                 api::ApiArguments::BrowserForward => PageAction::Forward,
                 api::ApiArguments::BrowserReload => PageAction::Reload,
-                api::ApiArguments::BrowserType => PageAction::Type {
+                _ => PageAction::Type {
                     text: args
                         .get_one::<String>(BROWSER_TEXT_ARG)
                         .expect("required text")
                         .clone(),
-                },
-                api::ApiArguments::BrowserPress => PageAction::Press {
-                    key: serde_json::from_value::<PageKeyName>(serde_json::Value::String(
-                        args.get_one::<String>(BROWSER_KEY_ARG)
-                            .expect("required key")
-                            .clone(),
-                    ))
-                    .expect("declared key name"),
-                },
-                _ => PageAction::Scroll {
-                    at: point(),
-                    delta_x: args
-                        .get_one::<i32>(BROWSER_DELTA_X_ARG)
-                        .copied()
-                        .unwrap_or(0),
-                    delta_y: args
-                        .get_one::<i32>(BROWSER_DELTA_Y_ARG)
-                        .copied()
-                        .unwrap_or(0),
                 },
             };
             let request = api::BrowserDriveRequest {
@@ -1487,7 +1409,7 @@ fn main() -> ExitCode {
             };
             if !request.valid() {
                 eprintln!(
-                    "cate: invalid target selector, text (1 to 4096 bytes, no control characters) or scroll (give --dy or --dx)"
+                    "cate: invalid target selector or text (1 to 4096 bytes, no control characters)"
                 );
                 return ExitCode::FAILURE;
             }

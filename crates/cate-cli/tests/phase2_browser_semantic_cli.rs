@@ -82,10 +82,12 @@ fn browser_snapshot_accepts_a_baseline_and_an_optional_screenshot() {
 
 #[test]
 fn an_invalid_browser_scroll_reports_the_argument_problem_without_a_retry_hint() {
-    let error = browser_error(&["scroll"]);
+    let error = browser_error(&["scroll", "down", "--pages", "0"]);
     assert_eq!(error.lines().count(), 1, "{error}");
     assert!(
-        error.trim_end().ends_with("scroll (give --dy or --dx)"),
+        error
+            .trim_end()
+            .ends_with("--pages takes more than 0 and at most 100 viewports"),
         "{error}"
     );
 }

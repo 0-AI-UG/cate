@@ -18,9 +18,9 @@ fn every_browser_subcommand_parses_before_requesting_a_terminal() {
         &["reload"],
         &["click", "10", "20"],
         &["type", "hello"],
-        &["press", "enter"],
-        &["scroll", "--dy", "120"],
-        &["scroll", "--dx", "-40", "--x", "5", "--y", "6"],
+        &["press", "Shift+Tab"],
+        &["scroll", "down"],
+        &["scroll", "left", "--target", "[5,6]", "--pages", "0.5"],
     ];
     for case in cases {
         let output = Command::new(env!("CARGO_BIN_EXE_cate"))
