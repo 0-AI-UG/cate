@@ -191,6 +191,7 @@ async fn run(mode: &str, terminals: usize) -> Value {
 }
 
 #[tokio::test]
+#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
 async fn four_live_terminals_pan_from_the_first_physical_wheel_after_os_application_return() {
     let evidence = run("return", 4).await;
     let sample = &evidence["samples"][0];
@@ -200,6 +201,7 @@ async fn four_live_terminals_pan_from_the_first_physical_wheel_after_os_applicat
 }
 
 #[tokio::test]
+#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
 async fn activation_wheel_delays_pan_the_canvas_with_four_live_terminals() {
     let evidence = run("activation", 4).await;
     let samples = evidence["samples"].as_array().unwrap();
@@ -213,6 +215,7 @@ async fn activation_wheel_delays_pan_the_canvas_with_four_live_terminals() {
 }
 
 #[tokio::test]
+#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
 async fn the_focused_native_wheel_reaches_a_window_server_canvas_frame() {
     let evidence = run("presented-wheel", 3).await;
     let samples = evidence["samples"].as_array().unwrap();
@@ -225,6 +228,7 @@ async fn the_focused_native_wheel_reaches_a_window_server_canvas_frame() {
 }
 
 #[tokio::test]
+#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
 async fn three_terminals_pan_after_six_quiet_minutes_and_match_a_focused_control() {
     let evidence = run("idle", 3).await;
     let samples = evidence["samples"].as_array().unwrap();

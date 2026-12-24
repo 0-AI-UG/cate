@@ -300,6 +300,7 @@ async fn native_usage_overview_projects_workspace_tokens_breakdown_and_claude_li
 
 #[cfg(feature = "e2e")]
 #[tokio::test]
+#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
 async fn signed_native_usage_paints_workspace_tokens_models_and_claude_limits() {
     use cate_model::{
         Batch, CanvasId, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,

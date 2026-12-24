@@ -76,6 +76,7 @@ async fn signed_availability_replaces_loading_with_the_error_and_a_manual_retry(
 }
 
 #[tokio::test]
+#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
 async fn signed_availability_recovers_and_writes_only_the_typed_lifetime_policy() {
     let result = observe().await;
     assert_eq!(result["laptopModePresent"], true, "{result}");

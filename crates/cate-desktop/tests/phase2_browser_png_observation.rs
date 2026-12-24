@@ -3,6 +3,7 @@
 use std::process::Command;
 
 #[test]
+#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
 fn the_decoded_native_browser_window_png_has_exact_opaque_composited_alpha_samples() {
     let xtask = std::env::var_os("CATE_NATIVE_FIXTURE_XTASK")
         .expect("the native Browser PNG test requires the fixture xtask executable");

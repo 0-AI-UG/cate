@@ -3,6 +3,7 @@
 use std::{fs, path::Path, process::Command};
 
 #[test]
+#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
 fn the_live_browser_form_accepts_physical_input_after_canvas_pan_drag_and_zoom() {
     let xtask = std::env::var_os("CATE_NATIVE_FIXTURE_XTASK")
         .expect("the Browser canvas test requires a fixture xtask executable");

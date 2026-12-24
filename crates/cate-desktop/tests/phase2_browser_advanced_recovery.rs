@@ -32,6 +32,7 @@ fn run_recovery_probe(flag: &str) -> Value {
 }
 
 #[test]
+#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
 fn the_signed_browser_reloads_fresh_pixels_at_the_same_tab_and_url() {
     let evidence = run_recovery_probe("CATE_NATIVE_BROWSER_RELOAD");
     assert_eq!(evidence["browserPageRequests"], 2);
@@ -41,6 +42,7 @@ fn the_signed_browser_reloads_fresh_pixels_at_the_same_tab_and_url() {
 }
 
 #[test]
+#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
 fn try_again_renders_the_original_document_after_an_initial_frame_timeout() {
     let evidence = run_recovery_probe("CATE_NATIVE_BROWSER_RETRY");
     assert_eq!(evidence["browserRetries"], 1);

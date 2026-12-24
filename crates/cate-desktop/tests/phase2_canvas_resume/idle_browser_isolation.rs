@@ -160,6 +160,7 @@ pub(super) async fn mount_when_requested(
 }
 
 #[tokio::test]
+#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
 async fn first_physical_pan_presents_after_focused_idle_with_and_without_a_mounted_browser() {
     let result = run("browser-isolation", 4).await;
     assert_eq!(result["browserDOMTiles"], 8000);

@@ -125,6 +125,7 @@ async fn run(mode: &str) -> Value {
 }
 
 #[tokio::test]
+#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
 async fn signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit() {
     let row = run("drag").await;
     for event in [

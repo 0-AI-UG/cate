@@ -1,6 +1,7 @@
 use super::run;
 
 #[tokio::test]
+#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
 async fn six_live_terminals_keep_panning_through_four_seconds_of_physical_wheel_input() {
     let evidence = run("gesture-terminals", 6).await;
     let profiles = evidence["gestureProfiles"].as_array().unwrap();

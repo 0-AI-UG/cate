@@ -103,6 +103,7 @@ async fn signed_sidebar_connection_indicator_distinguishes_connecting_from_offli
 }
 
 #[tokio::test]
+#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
 async fn signed_sidebar_row_opens_an_unreachable_paired_workspace_and_retry_reopens_it() {
     let result = observe_sidebar().await;
     assert_eq!(result["connectedTreeVisible"], true, "{result}");

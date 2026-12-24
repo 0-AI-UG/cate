@@ -41,16 +41,19 @@ fn capture_native_browser_window(mode: &str, fields: u64) {
 }
 
 #[test]
+#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
 fn an_opaque_document_shows_the_rgb_swatch_in_its_native_window_png() {
     capture_native_browser_window("opaque", 0);
 }
 
 #[test]
+#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
 fn a_transparent_document_shows_the_rgb_swatch_in_its_native_window_png() {
     capture_native_browser_window("transparent", 0);
 }
 
 #[test]
+#[ignore = "drives a signed app that takes the focus; a driver test replaces it"]
 fn a_native_window_capture_records_pixels_after_the_500_field_document_is_ready() {
     capture_native_browser_window("dense", 500);
 }
