@@ -42,7 +42,7 @@ crate::rpc::methods! {
     WorktreeWatch, WORKTREE_WATCH, "repository.watchWorktree", WorktreeWatchRequest => WorktreeWatchResult, Workspace, 10000;
     Diff, DIFF, "repository.diff", DiffRequest => FileDiff, Workspace, 10000;
     WorktreeDiff, WORKTREE_DIFF, "repository.worktreeDiff", WorktreeDiffRequest => FileDiff, Workspace, 10000;
-    ApplyCommand, APPLY_COMMAND, "repository.applyCommand", ApplyCommandRequest => String, Workspace, 10000;
+    ApplyCommand, APPLY_COMMAND, "repository.applyCommand", ApplyCommandRequest => ApplyCommandPart, Workspace, 10000;
     CombinedDiff, COMBINED_DIFF, "repository.combinedDiff", CombinedDiffRequest => CombinedFileDiff, Workspace, 10000;
     CombinedStatus, COMBINED_STATUS, "repository.combinedStatus", CombinedStatusRequest => CombinedRepositoryStatus, Workspace, 30000;
     ChangedFiles, CHANGED_FILES, "repository.changedFiles", Comparison => ChangedFileList, Workspace, 10000;
@@ -728,7 +728,7 @@ pub const MAX_DIFF_SIDE_BYTES: usize = 32 * 1024;
 pub const MAX_REPOSITORY_SIDE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_REPOSITORY_SIDES_BULK_BYTES: u32 = (2 * (5 + MAX_REPOSITORY_SIDE_BYTES)) as u32;
 /// A larger image shows no preview.
-pub const MAX_REPOSITORY_IMAGE_BYTES: usize = 512 * 1024;
+pub const MAX_REPOSITORY_IMAGE_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_DIFF_HUNKS: usize = 512;
 
 /// The significant characters of one LF-delimited line in Ignore Whitespace mode.
@@ -850,6 +850,25 @@ pub struct ApplyCommandRequest {
     /// Leaves out files that differ only in whitespace.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ignore_whitespace: bool,
+    /// The `next` of the part before this one; absent for the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<ApplyCommandCursor>,
+}
+
+/// Where the next part of a command begins, and the command it belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ApplyCommandCursor {
+    pub offset: u32,
+    pub digest: String,
+}
+
+/// A command does not fit in one reply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ApplyCommandPart {
+    pub text: String,
+    pub next: Option<ApplyCommandCursor>,
 }
 
 impl ApplyCommandRequest {
@@ -1107,7 +1126,9 @@ pub enum DiffSide {
 }
 
 pub fn is_repository_image(path: &FilePath) -> bool {
-    const EXTENSIONS: &[&[u8]] = &[b".png", b".jpg", b".jpeg", b".webp"];
+    const EXTENSIONS: &[&[u8]] = &[
+        b".png", b".jpg", b".jpeg", b".gif", b".webp", b".avif", b".svg",
+    ];
     EXTENSIONS.iter().any(|suffix| match path {
         FilePath::Utf8(path) => path
             .as_bytes()

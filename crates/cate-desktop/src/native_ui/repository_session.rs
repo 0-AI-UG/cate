@@ -109,6 +109,7 @@ fn apply_command_request(snapshot: &RepositorySnapshot) -> ApplyCommandRequest {
             .is_none()
             .then(|| snapshot.comparison.clone()),
         ignore_whitespace: snapshot.ignore_whitespace,
+        after: None,
     }
 }
 

@@ -96,11 +96,6 @@ pub(crate) fn read_file_sides(
             .previous_path
             .as_ref()
             .is_some_and(is_repository_image);
-    let limit = if image {
-        MAX_REPOSITORY_IMAGE_BYTES
-    } else {
-        MAX_REPOSITORY_SIDE_BYTES
-    };
     let path = file_path(request.path)?;
     let previous_path = request.previous_path.map(file_path).transpose()?;
     let read = |repo: &RepositoryRead<'_>, directory: Option<&ConfinedDirectory>| {
@@ -110,11 +105,22 @@ pub(crate) fn read_file_sides(
             request.comparison,
             &path,
             previous_path.as_deref(),
-            limit,
+            MAX_REPOSITORY_SIDE_BYTES,
         )?;
+        // An SVG may be text, which has the limit of text.
+        let limit = |side: CapturedSide| match side {
+            CapturedSide::Bytes(bytes)
+                if image
+                    && bytes.len() > MAX_REPOSITORY_IMAGE_BYTES
+                    && std::str::from_utf8(&bytes).is_err() =>
+            {
+                CapturedSide::TooLarge
+            }
+            side => side,
+        };
         Ok(RepositorySides {
-            old: old.into_side(),
-            new: new.into_side(),
+            old: limit(old).into_side(),
+            new: limit(new).into_side(),
         })
     };
     if let Some(checkout) = checkout {
@@ -198,12 +204,12 @@ fn capture_sides(
     Ok((old, new))
 }
 
-/// A file this large still exports a small change. Views load less.
-const MAX_PATCH_SIDE_BYTES: usize = 2 * 1024 * 1024;
+/// A file this large still exports a small change.
+const MAX_PATCH_SIDE_BYTES: usize = MAX_REPOSITORY_SIDE_BYTES;
 
 /// One side of an exported patch: its content and executable bit.
 pub(super) struct PatchSide {
-    pub(super) content: DiffSide,
+    pub(super) content: CapturedSide,
     pub(super) executable: bool,
 }
 
@@ -219,7 +225,7 @@ pub(super) fn patch_sides(
     let tree = |commit: Option<gix::Commit<'_>>, path: &Path| {
         let Some(commit) = commit else {
             return Ok(PatchSide {
-                content: DiffSide::Missing,
+                content: CapturedSide::Missing,
                 executable: false,
             });
         };
@@ -230,8 +236,7 @@ pub(super) fn patch_sides(
             .map_err(|_| unverifiable())?
             .is_some_and(|entry| entry.mode().kind() == EntryKind::BlobExecutable);
         Ok(PatchSide {
-            content: capture_tree_side(&repo.repo, &commit, path, MAX_PATCH_SIDE_BYTES)?
-                .into_text_side(),
+            content: capture_tree_side(&repo.repo, &commit, path, MAX_PATCH_SIDE_BYTES)?,
             executable,
         })
     };
@@ -248,8 +253,7 @@ pub(super) fn patch_sides(
             .entry_by_path(BStr::new(path.as_os_str().as_bytes()))
             .is_some_and(|entry| entry.mode == Mode::FILE_EXECUTABLE);
         Ok(PatchSide {
-            content: capture_index_side(&repo.repo, &index, path, MAX_PATCH_SIDE_BYTES)?
-                .into_text_side(),
+            content: capture_index_side(&repo.repo, &index, path, MAX_PATCH_SIDE_BYTES)?,
             executable,
         })
     };
@@ -259,7 +263,7 @@ pub(super) fn patch_sides(
             executable: observed
                 .file_identity
                 .is_some_and(|(_, _, mode, _, _)| mode & 0o100 != 0),
-            content: observed.side.into_text_side(),
+            content: observed.side,
         })
     };
     let sides = match comparison {

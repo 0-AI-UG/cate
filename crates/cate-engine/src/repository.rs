@@ -637,8 +637,9 @@ pub(crate) async fn call(
                 checkout,
                 comparison,
                 ignore_whitespace,
+                after,
             } = request;
-            bounded_reply::<rpc::ApplyCommand>(match checkout {
+            let command = match checkout {
                 Some(checkout) => {
                     trust
                         .read_worktree_repository(checkout, move |repo, directory| {
@@ -666,7 +667,10 @@ pub(crate) async fn call(
                         })
                         .await
                 }
-            })
+            };
+            bounded_reply::<rpc::ApplyCommand>(
+                command.and_then(|command| apply_command::part(&command, after.as_ref())),
+            )
         }
         Ok(rpc::Call::CombinedDiff(request)) => {
             let git = match user_git(trust, sessions).await {

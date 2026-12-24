@@ -1865,9 +1865,19 @@ impl LocalReconnectSession {
         &mut self,
         request: &cate_protocol::repository_rpc::ApplyCommandRequest,
     ) -> Result<String, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::repository_rpc::ApplyCommand>(request)
-            .await
+        let mut request = request.clone();
+        let mut command = String::new();
+        loop {
+            let part = self
+                .session
+                .runtime_request::<cate_protocol::repository_rpc::ApplyCommand>(&request)
+                .await?;
+            command.push_str(&part.text);
+            if part.next.is_none() {
+                return Ok(command);
+            }
+            request.after = part.next;
+        }
     }
 
     pub async fn repository_combined_diff(

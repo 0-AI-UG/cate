@@ -24,7 +24,9 @@ pub(in crate::native_ui) enum ImagePatch {
 #[derive(Clone, PartialEq, Eq)]
 pub(in crate::native_ui) enum ImageSide {
     Missing,
+    /// Beyond the size of a preview.
     Unavailable,
+    Unreadable,
     Ready(Arc<RenderImage>),
 }
 
@@ -256,7 +258,7 @@ fn decode_pair(bytes: &[u8], text: Option<TextComparison>) -> ImagePreview {
         RepositorySide::Missing => ImageSide::Missing,
         RepositorySide::Unavailable => ImageSide::Unavailable,
         RepositorySide::Bytes(bytes) => {
-            decode_repository_image(bytes).map_or(ImageSide::Unavailable, ImageSide::Ready)
+            decode_repository_image(bytes).map_or(ImageSide::Unreadable, ImageSide::Ready)
         }
     }))
 }

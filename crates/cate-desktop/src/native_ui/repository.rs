@@ -2127,7 +2127,7 @@ impl RepositoryPane {
             _ => None,
         };
         let body = self
-            .image_body(path, ImagePatch::Comparison, &self.snapshot.comparison, cx)
+            .image_body(path, ImagePatch::Comparison, cx)
             .unwrap_or_else(|| {
                 self.patch_body(
                     self.diff_views
@@ -2268,22 +2268,20 @@ impl RepositoryPane {
                     .enumerate()
                     .filter(|(_, (edit, _))| row.in_area(*edit).is_some())
                     .map(|(index, (edit, heading))| {
-                        let (patch, comparison) = match edit {
-                            IndexEdit::Stage => (ImagePatch::Working, Comparison::Working),
-                            IndexEdit::Unstage => (ImagePatch::Staged, Comparison::Staged),
+                        let patch = match edit {
+                            IndexEdit::Stage => ImagePatch::Working,
+                            IndexEdit::Unstage => ImagePatch::Staged,
                         };
-                        let body =
-                            self.image_body(key, patch, &comparison, cx)
-                                .unwrap_or_else(|| {
-                                    self.patch_body(
-                                        self.diff_views
-                                            .get(key)
-                                            .and_then(|views| views[index].as_ref()),
-                                        expanded,
-                                        ignore_whitespace,
-                                        muted,
-                                    )
-                                });
+                        let body = self.image_body(key, patch, cx).unwrap_or_else(|| {
+                            self.patch_body(
+                                self.diff_views
+                                    .get(key)
+                                    .and_then(|views| views[index].as_ref()),
+                                expanded,
+                                ignore_whitespace,
+                                muted,
+                            )
+                        });
                         div()
                             .id(format!("repository-combined-patch-{heading}"))
                             .min_w_0()
@@ -2415,7 +2413,6 @@ impl RepositoryPane {
         &self,
         path: &FilePath,
         patch: ImagePatch,
-        comparison: &Comparison,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let preview = self.snapshot.images.get(&(path.clone(), patch))?;
@@ -2446,12 +2443,7 @@ impl RepositoryPane {
             ImagePreview::Text(_) => return None,
             ImagePreview::Loading | ImagePreview::Ready(_) | ImagePreview::Unavailable => {}
         }
-        let labels = match comparison {
-            Comparison::Staged => ["HEAD image", "Index image"],
-            Comparison::Working => ["Index image", "Working Tree image"],
-            Comparison::Commit { .. } => ["Parent image", "Commit image"],
-            Comparison::Commits { .. } => ["Before image", "After image"],
-        };
+        let labels = ["Before", "After"];
         Some(
             div()
                 .h(ui_px(360.0))
@@ -2463,8 +2455,11 @@ impl RepositoryPane {
                     let body = match preview {
                         ImagePreview::Loading => diff_message("Loading image…", muted),
                         ImagePreview::Ready(sides) => match &sides[index] {
-                            ImageSide::Missing => diff_message("No image at this revision", muted),
-                            ImageSide::Unavailable => diff_message("Image unavailable", muted),
+                            ImageSide::Missing => diff_message("File absent", muted),
+                            ImageSide::Unavailable => {
+                                diff_message("Image too large to preview", muted)
+                            }
+                            ImageSide::Unreadable => diff_message("Image unavailable", muted),
                             ImageSide::Ready(raster) => {
                                 img(ImageSource::Render(Arc::clone(raster)))
                                     .size_full()
