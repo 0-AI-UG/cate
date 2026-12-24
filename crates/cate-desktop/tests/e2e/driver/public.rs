@@ -16,7 +16,9 @@ const READER: &str = ": > \"$HOME/reads\"; while :; do if [ -e \"$HOME/look\" ];
      '{cli}' browser snapshot > \"$HOME/seen\" 2>&1; /bin/rm \"$HOME/look\"; \
      fi; /bin/sleep 0.05; done";
 
-/// The app on a network with one site behind these names.
+/// The app on a network with one site behind these names. Those that start
+/// with `h2.` speak HTTP/2, with `proxy.` they are a proxy at port 3128, and
+/// `far.` sites are known only to the proxy.
 struct Public {
     app: App,
     web: Web,
@@ -52,6 +54,15 @@ impl Public {
                 let web = web.insert(Web::serve(&certificates, site));
                 let mut network = json!({ "names": {}, "listeners": {} });
                 for (at, (name, _)) in names.iter().enumerate() {
+                    if name.starts_with("far.") {
+                        continue;
+                    }
+                    if name.starts_with("proxy.") {
+                        network["listeners"]["10.0.0.2:3128"] =
+                            format!("127.0.0.1:{}", web.proxy_port()).into();
+                        network["names"][*name] = json!(["10.0.0.2"]);
+                        continue;
+                    }
                     let address = format!("93.184.216.{}", at + 1);
                     let secure = if name.starts_with("h2.") {
                         web.fast_port()
@@ -64,6 +75,7 @@ impl Public {
                     }
                     network["names"][*name] = json!([address]);
                 }
+                network["proxy_authority"] = json!(certificates.authority());
                 fs::write(root.join("network.json"), network.to_string()).unwrap();
                 // Only a page host built for tests looks for this file.
                 let data = DataPaths::new(root).unwrap();
@@ -335,4 +347,62 @@ fn a_site_sees_an_ordinary_browser_and_gets_no_device() {
             .count(),
         1
     );
+}
+
+#[test]
+fn the_proxy_from_settings_carries_every_page() {
+    const LOGIN: &str = "Basic bmFtZTp3b3Jk";
+    let mut public = Public::open(
+        "public-proxy",
+        &[
+            ("far.example", Kind::Good),
+            ("proxy.example", Kind::Good),
+            ("proxy.wrong", Kind::Other),
+        ],
+        |_| Answer::Page("<title>Far away</title><script>say('arrived')</script>".into()),
+    );
+    let set = |public: &mut Public, proxy: &str| {
+        public
+            .app
+            .open_settings("Device Tools settings", "Browser Settings");
+        public.app.click("AXTextField", "Proxy");
+        public.app.key("cmd-a");
+        public.app.text(proxy);
+        public.app.key("enter");
+        let file = public
+            .app
+            .fixture
+            .root()
+            .join("device/browser-settings.json");
+        public.app.wait_for("the proxy to be saved", |_| {
+            let saved = fs::read_to_string(&file).ok()?;
+            let saved: serde_json::Value = serde_json::from_str(&saved).ok()?;
+            (saved["value"]["browserProxyUrl"] == proxy || saved["browserProxyUrl"] == proxy)
+                .then_some(())
+        });
+        public.app.key("escape");
+        public.app.click("AXTextField", "Web address");
+    };
+
+    set(&mut public, "https://name:word@proxy.example:3128");
+    public.go_to("https://far.example/");
+    public.hear(&format!("proxy CONNECT far.example:443 {LOGIN}"));
+    public.hear("arrived");
+    public.app.wait_element("AXButton", "Far away");
+
+    // Its certificate is not for this name.
+    set(&mut public, "https://name:word@proxy.wrong:3128");
+    public.heard.extend(public.web.heard());
+    public.heard.clear();
+    public.go_to("https://far.example/refused");
+    public.app.wait_element("AXButton", "far.example");
+    public.heard.extend(public.web.heard());
+    assert!(public.heard.is_empty(), "{:?}", public.heard);
+
+    set(&mut public, "http://name:word@proxy.example:3128");
+    public.go_to("http://far.example/plain");
+    public.hear(&format!("proxy GET http://far.example/plain {LOGIN}"));
+    public.app.wait_element("AXButton", "Behind the proxy");
+    let log = fs::read_to_string(public.app.fixture.root().join("desktop.log")).unwrap();
+    assert!(!log.contains("word") && !log.contains(LOGIN), "{log}");
 }

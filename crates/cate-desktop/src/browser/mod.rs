@@ -1,4 +1,9 @@
 mod client_network;
+mod proxy_dial;
+#[cfg(target_os = "macos")]
+mod system_proxy;
+mod web_proxy;
+pub(crate) use web_proxy::check as check_proxy;
 mod diagram;
 pub(crate) mod download_save;
 mod download_source;
@@ -486,6 +491,12 @@ impl BrowserHosts {
         self.connectors
             .lease(profile, nonce, reaches_client_network)
             .await
+    }
+
+    /// Every connection from now on follows this setting, and the ones that
+    /// followed another end.
+    pub(crate) async fn set_proxy(&self, setting: &str) {
+        self.connectors.set_proxy(setting).await;
     }
 
     pub(crate) async fn open(&self, executable: &Path, directory: PathBuf) -> io::Result<u32> {

@@ -737,6 +737,7 @@ dependencies = [
 name = "cate-desktop"
 version = "2.1.0"
 dependencies = [
+ "base64",
  "block2",
  "cate-client",
  "cate-foundation",
@@ -763,6 +764,7 @@ dependencies = [
  "resvg",
  "rustix",
  "rustls",
+ "rustls-platform-verifier",
  "serde",
  "serde_json",
  "sha2",

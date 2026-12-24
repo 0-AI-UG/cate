@@ -1097,9 +1097,8 @@
             "line": 81,
             "column": 1
           },
-          "path": "crates/cate-desktop/tests/phase2_browser_proxy_settings.rs",
-          "test": "mounted_browser_settings_allow_editing_the_device_proxy_url",
-          "gap": "browser-device-proxy-live-policy"
+          "path": "crates/cate-desktop/tests/e2e/driver/public.rs",
+          "test": "the_proxy_from_settings_carries_every_page"
         }
       ],
       "targets": [],
@@ -37592,36 +37591,32 @@
             "line": 5,
             "column": 3
           },
-          "path": "crates/cate-desktop/tests/phase2_desktop_browser_proxy_routes.rs",
-          "test": "browser_default_routing_consumes_the_native_system_proxy_selection",
-          "gap": "browser-system-proxy-policy"
+          "path": "crates/cate-desktop/src/browser/system_proxy.rs",
+          "test": "the_proxies_and_exceptions_of_the_system_are_read"
         },
         {
           "source": {
             "line": 9,
             "column": 3
           },
-          "path": "crates/cate-desktop/tests/phase2_desktop_browser_proxy_routes.rs",
-          "test": "browser_routes_fixed_socks_and_per_scheme_proxies_with_host_and_cidr_bypasses",
-          "gap": "browser-fixed-proxy-and-bypass-policy"
+          "path": "crates/cate-desktop/src/browser/page_connector/proxies.rs",
+          "test": "bypassed_hosts_and_the_runtime_go_around_the_proxy"
         },
         {
           "source": {
             "line": 18,
             "column": 3
           },
-          "path": "crates/cate-desktop/tests/phase2_desktop_browser_proxy_routes.rs",
-          "test": "browser_applies_native_pac_proxy_and_direct_results",
-          "gap": "browser-pac-proxy-policy"
+          "path": "crates/cate-desktop/src/browser/page_connector/proxies.rs",
+          "test": "a_proxy_script_chooses_and_its_failure_opens_nothing"
         },
         {
           "source": {
             "line": 27,
             "column": 3
           },
-          "path": "crates/cate-desktop/tests/phase2_desktop_browser_proxy_routes.rs",
-          "test": "browser_proxy_userinfo_stays_out_of_the_dial_authority",
-          "gap": "browser-proxy-userinfo-scoped-endpoint"
+          "path": "crates/cate-desktop/src/browser/web_proxy.rs",
+          "test": "the_login_is_kept_apart_from_the_address"
         },
         {
           "source": {

@@ -8,6 +8,7 @@ mod background;
 mod browser_downloads;
 mod browser_favicons;
 mod browser_session;
+mod browser_settings;
 mod browser_tabs;
 mod browser_traversal;
 mod canvas;
@@ -566,6 +567,7 @@ struct WorkspacesView {
     sidebar_search: Option<Entity<InputState>>,
     workspace_settings_inputs: workspace_settings::WorkspaceSettingsInputs,
     terminal_settings_inputs: Option<terminal_settings::TerminalSettingsInputs>,
+    browser_settings_input: Option<browser_settings::ProxyInput>,
     editor_settings_inputs: Option<editor_settings::EditorSettingsInputs>,
     /// Whether this window is translucent behind a tinted sidebar.
     /// Settings › Shortcuts lists every shortcut (legacy "Show all").
@@ -852,6 +854,7 @@ impl WorkspacesView {
             sidebar_search: None,
             workspace_settings_inputs: Default::default(),
             terminal_settings_inputs: None,
+            browser_settings_input: None,
             editor_settings_inputs: None,
             shortcuts_expanded: false,
             recording_shortcut: None,

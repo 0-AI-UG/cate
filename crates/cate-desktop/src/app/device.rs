@@ -443,6 +443,32 @@ impl DesktopWorkspaces {
             .map_err(io::Error::other)?
     }
 
+    /// Reads the Browser's settings, and lets its pages follow them.
+    pub async fn browser_preferences(&self) -> io::Result<super::BrowserPreferences> {
+        let directory = self.data.device.clone();
+        let preferences =
+            tokio::task::spawn_blocking(move || super::browser_preferences::load(&directory))
+                .await
+                .map_err(io::Error::other)??;
+        self.browsers.set_proxy(&preferences.proxy).await;
+        Ok(preferences)
+    }
+
+    pub async fn save_browser_preferences(
+        &self,
+        preferences: super::BrowserPreferences,
+    ) -> io::Result<()> {
+        let directory = self.data.device.clone();
+        let proxy = zeroize::Zeroizing::new(preferences.proxy.clone());
+        tokio::task::spawn_blocking(move || {
+            super::browser_preferences::save(&directory, &preferences)
+        })
+        .await
+        .map_err(io::Error::other)??;
+        self.browsers.set_proxy(&proxy).await;
+        Ok(())
+    }
+
     pub async fn terminal_preferences(&self) -> io::Result<super::TerminalPreferences> {
         let directory = self.data.device.clone();
         tokio::task::spawn_blocking(move || super::terminal_preferences::load(&directory))
