@@ -361,7 +361,8 @@ impl WorkspaceCanvas {
             |_, _, _| (),
             move |bounds, (), window, _| {
                 if scene.replace(bounds) != bounds {
-                    window.refresh();
+                    // A window that draws ignores a refresh.
+                    window.on_next_frame(|window, _| window.refresh());
                 }
             },
         )
