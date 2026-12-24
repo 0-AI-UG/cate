@@ -115,6 +115,7 @@ paths in `CATE_DEV_SERVO_STAGE` and `CATE_DEV_PDF_STAGE`.
 7. Try by hand in the signed app what no test can check without taking the
    focus:
    - With VoiceOver on, press a button with Control-Option-Space.
+   - Type in an Editor, switch to another app and back, and type on.
 
 ## License
 

@@ -13,6 +13,8 @@ mod file_copy;
 mod file_find;
 mod file_search;
 mod file_switch;
+mod files;
+mod files_open;
 mod inputs;
 mod markdown;
 mod menus;

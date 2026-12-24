@@ -289,8 +289,7 @@ fn help() {
   test-native --desktop-repository <app> Verify staged and working diffs in signed Cate\n\
   test-native --desktop-repository-history <app> Verify primary commit diffs with primary and linked Changes scopes\n\
   test-native --desktop-canvas-worktrees <app> Open a terminal in an adopted worktree from the canvas toolbar\n\
-  test-native --desktop-files-search-groups <app> Check grouped Files content results in signed Cate\n\
-  test-native --desktop-files <app> Browse, edit, save, and drop fixture files in signed Cate\n\
+  test-native --desktop-files <app> Edit, save, and drop fixture files in signed Cate\n\
   test-native --desktop-pdf <app> Verify native PDF pixels, wheel scrolling, and the Files sidebar toggle in Cate\n\
   test-native --desktop-file-drop <app> Verify a native file drop onto a directory row in signed Cate\n\
   test-native --desktop-canvas-drop <app> Verify a native file drop opening a Files panel on the canvas\n\
@@ -355,7 +354,6 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
             || flag == "--desktop-repository"
             || flag == "--desktop-repository-history"
             || flag == "--desktop-canvas-worktrees"
-            || flag == "--desktop-files-search-groups"
             || flag == "--desktop-files"
             || flag == "--desktop-pdf"
             || flag == "--desktop-file-drop"
@@ -415,8 +413,6 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
                 RepositoryMode::Review
             };
             native_window::verify_repository(Path::new(bundle), mode)
-        } else if flag == "--desktop-files-search-groups" {
-            native_window::verify_file_search_groups(Path::new(bundle))
         } else if flag == "--desktop-files" {
             native_window::verify_files(Path::new(bundle))
         } else if flag == "--desktop-file-drop" || flag == "--desktop-canvas-drop" {

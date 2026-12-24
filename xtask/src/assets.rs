@@ -274,14 +274,7 @@ fn collect_test_declarations(
                     .attrs
                     .iter()
                     .find(|attr| attr.path().is_ident("ignore"));
-                // This gate is opt-in through xtask test-native while grouped
-                // Files search results are still pending.
-                if at_file_root
-                    && path == "xtask/src/native_window.rs"
-                    && name == "verify_file_search_groups"
-                {
-                    declarations.insert(name, Some("workspace-search-file-groups".into()));
-                } else if native_gate
+                if native_gate
                     || (function.attrs.iter().any(is_test_attribute)
                         && (ignore.is_none() || installed_gate))
                 {
@@ -806,7 +799,6 @@ mod tests {
             pub(crate) fn verify_browser_panel_dev() {}
             pub(crate) fn verify_dock() {}
             pub(crate) fn verify_files() {}
-            pub(crate) fn verify_file_search_groups() {}
             pub(crate) fn verify_markdown_preview() {}
             pub(crate) fn verify_pdf() {}
             pub(crate) fn bonjour() {}
@@ -891,7 +883,6 @@ mod tests {
             (native, "verify_browser_panel_dev", false),
             (native, "verify_dock", true),
             (native, "verify_files", true),
-            (native, "verify_file_search_groups", false),
             (native, "verify_markdown_preview", true),
             (native, "verify_pdf", true),
             (native, "bonjour", false),
@@ -983,18 +974,6 @@ mod tests {
                 .is_err()
             );
         }
-        let gap = json!({
-            "path": native,
-            "test": "verify_file_search_groups",
-            "gap": "workspace-search-file-groups"
-        });
-        assert!(test_reference(run.root(), &gap, true, &mut declarations).is_ok());
-        let spoof = json!({
-            "path": "other.rs",
-            "test": "verify_file_search_groups",
-            "gap": "workspace-search-file-groups"
-        });
-        assert!(test_reference(run.root(), &spoof, true, &mut declarations).is_err());
     }
 
     fn fixture() -> (TestRun, Manifest) {

@@ -1366,16 +1366,6 @@ int main(void) {
                 "printf '%s\\n' \"$current\" > \"$HOME/terminal-fit-size\" || exit; ",
                 "printf 'CATEPTYFITTED\\n'; fi; /bin/sleep 0.10; done",
             )),
-            // Files' "Open in Integrated Terminal" shell records the first
-            // input it receives: a Files row dropped on it pastes its path.
-            FixtureKind::Files => Some(concat!(
-                "--shell-arg=/bin/stty -icanon -echo min 0 time 20 || exit 1; ",
-                ": > \"$HOME/files-terminal-ready\" || exit 1; printf 'CATEFILESTERMINAL\\n'; ",
-                "while [ ! -s \"$HOME/files-terminal-drop.part\" ]; do ",
-                "/bin/dd bs=1 count=4096 of=\"$HOME/files-terminal-drop.part\" 2>/dev/null || exit 1; done; ",
-                "/bin/mv \"$HOME/files-terminal-drop.part\" \"$HOME/files-terminal-drop\" || exit 1; ",
-                "IFS= read -r keep",
-            )),
             _ => None,
         };
         if self.kind == FixtureKind::Canvas

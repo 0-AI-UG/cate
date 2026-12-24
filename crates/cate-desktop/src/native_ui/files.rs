@@ -789,13 +789,14 @@ impl EntryQueue {
 }
 
 /// Rows dragged from a Files tree: dropped on one of its folders they move
-/// there; dropped on a terminal they paste their paths.
+/// there; dropped on a terminal they paste their paths. A search result has
+/// no entries and only pastes.
 #[derive(Clone)]
 pub(super) struct FilesDrag {
     source: EntityId,
     entries: Vec<EntryTarget>,
     /// The rows' absolute paths, when the workspace folder is known and
-    /// every path is text.
+    /// every path is text. A matching line ends its path with `:line`.
     paths: Option<Vec<String>>,
     copy: Option<DragCopy>,
 }
@@ -2759,7 +2760,12 @@ impl FilesPane {
                 }
                 return;
             }
-            RowMenuItem::FindInFolder => return self.focus_search(cx),
+            // Like Electron, the tree's own name filter.
+            RowMenuItem::FindInFolder => {
+                self.set_view(FilesView::Explorer, cx);
+                self.focus_search = true;
+                return;
+            }
             RowMenuItem::Paste => {
                 if let (Some((revision, _)), Some(page)) =
                     (&self.snapshot.paste_file, self.root_page())
@@ -2821,7 +2827,13 @@ impl FilesPane {
             Some(content) => format!("{path}, line {}", content.line),
             None => path,
         };
-        Button::new(format!("workspace-match-{id:?}-{index}"))
+        let drag = self.result_drag(
+            &result.path,
+            result.content.as_ref().map(|content| content.line),
+            cx.entity_id(),
+        );
+        let preview = SharedString::from(label.clone());
+        let mut button = Button::new(format!("workspace-match-{id:?}-{index}"))
             .disabled(external && self.snapshot.export_pending)
             .accessibility_label(if external {
                 format!("Open a copy of {label} in the default app")
@@ -2876,7 +2888,26 @@ impl FilesPane {
                 } else {
                     (view.on_action)(FilesAction::OpenSearchMatch { search: id, index });
                 }
-            }))
+            }));
+        button.interactivity().on_drag(drag, move |_, _, _, cx| {
+            cx.new(|_| FilesDragPreview(preview.clone()))
+        });
+        button
+    }
+
+    /// Like Electron, a dragged result pastes its path into a terminal, and a
+    /// matching line pastes `path:line`.
+    fn result_drag(&self, path: &FilePath, line: Option<u32>, source: EntityId) -> FilesDrag {
+        let path = copy_path_text(path, self.snapshot.root_path.as_deref(), false);
+        FilesDrag {
+            source,
+            entries: Vec::new(),
+            paths: path.map(|path| match line {
+                Some(line) => vec![format!("{path}:{line}")],
+                None => vec![path],
+            }),
+            copy: None,
+        }
     }
 
     /// The header of one file's results: its visible match count, a click
@@ -2895,7 +2926,9 @@ impl FilesPane {
             None => (path.clone(), None),
         };
         let toggled = group.path.clone();
-        let header = Button::new(format!("workspace-match-group-{id:?}-{:?}", group.path))
+        let drag = self.result_drag(&group.path, None, cx.entity_id());
+        let preview = SharedString::from(path.clone());
+        let mut header = Button::new(format!("workspace-match-group-{id:?}-{:?}", group.path))
             .ghost()
             .flex_1()
             .min_w_0()
@@ -2942,6 +2975,9 @@ impl FilesPane {
                 view.search_groups.toggle_collapsed(&toggled);
                 cx.notify();
             }));
+        header.interactivity().on_drag(drag, move |_, _, _, cx| {
+            cx.new(|_| FilesDragPreview(preview.clone()))
+        });
         let dismissed = group.path.clone();
         let hover_path = group.path.clone();
         result_row()

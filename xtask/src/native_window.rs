@@ -31,14 +31,6 @@ pub(crate) enum RepositoryMode {
 }
 
 #[derive(Clone, Copy)]
-enum FilesProbe {
-    Workspace,
-    EditorCloseChoices,
-    SearchGroups,
-    SavePathDialog,
-}
-
-#[derive(Clone, Copy)]
 enum WindowMode {
     Desktop,
     DesktopWorkspace,
@@ -53,7 +45,7 @@ enum WindowMode {
     DesktopTerminalFit,
     DesktopLiveAgent,
     DesktopRepository(RepositoryMode),
-    DesktopFiles(FilesProbe),
+    DesktopFiles,
     DesktopPdf,
     /// A native file drop onto a Files directory row, or onto the canvas.
     DesktopFileDrop {
@@ -126,18 +118,7 @@ pub(crate) fn verify_live_agent(bundle: &Path) -> Result {
 }
 
 pub(crate) fn verify_files(bundle: &Path) -> Result {
-    let probe = if std::env::var("CATE_NATIVE_SAVE_PATH_DIALOG").as_deref() == Ok("1") {
-        FilesProbe::SavePathDialog
-    } else if std::env::var("CATE_NATIVE_EDITOR_CLOSE_CHOICES").as_deref() == Ok("1") {
-        FilesProbe::EditorCloseChoices
-    } else {
-        FilesProbe::Workspace
-    };
-    verify_bundle(bundle, WindowMode::DesktopFiles(probe))
-}
-
-pub(crate) fn verify_file_search_groups(bundle: &Path) -> Result {
-    verify_bundle(bundle, WindowMode::DesktopFiles(FilesProbe::SearchGroups))
+    verify_bundle(bundle, WindowMode::DesktopFiles)
 }
 
 pub(crate) fn verify_file_drop(bundle: &Path, canvas: bool) -> Result {
@@ -468,7 +449,6 @@ fn prepare_capture_helper(scratch: &Path, helper: &Path) -> Result {
     for name in [
         "macos_window_probe.swift",
         "macos_probe_input.swift",
-        "macos_probe_files_pagination.swift",
         "macos_probe_files_selection.swift",
         "macos_probe_pdf.swift",
         "macos_probe_file_drop.swift",
@@ -556,7 +536,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
             Some(workspace::FixtureKind::WorktreeIntegration)
         }
         WindowMode::DesktopRepository(_) => Some(workspace::FixtureKind::Repository),
-        WindowMode::DesktopFiles(_)
+        WindowMode::DesktopFiles
         | WindowMode::DesktopPdf
         | WindowMode::DesktopFileDrop { .. }
         | WindowMode::DesktopEditorClients => Some(workspace::FixtureKind::Files),
@@ -625,7 +605,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 | WindowMode::DesktopTerminalFit
                 | WindowMode::DesktopLiveAgent
                 | WindowMode::DesktopRepository(_)
-                | WindowMode::DesktopFiles(_)
+                | WindowMode::DesktopFiles
                 | WindowMode::DesktopPdf
                 | WindowMode::DesktopFileDrop { .. }
                 | WindowMode::DesktopEditorClients
@@ -769,12 +749,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 WindowMode::DesktopRepository(RepositoryMode::CanvasWorktrees) => {
                     "desktop-canvas-worktrees"
                 }
-                WindowMode::DesktopFiles(FilesProbe::Workspace) => "desktop-files",
-                WindowMode::DesktopFiles(FilesProbe::EditorCloseChoices) => {
-                    "desktop-editor-close-choices"
-                }
-                WindowMode::DesktopFiles(FilesProbe::SearchGroups) => "desktop-files-search-groups",
-                WindowMode::DesktopFiles(FilesProbe::SavePathDialog) => "desktop-save-path-dialog",
+                WindowMode::DesktopFiles => "desktop-files",
                 WindowMode::DesktopPdf => "desktop-pdf",
                 WindowMode::DesktopFileDrop { canvas: false } => "desktop-file-drop",
                 WindowMode::DesktopFileDrop { canvas: true } => "desktop-canvas-drop",
@@ -823,7 +798,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                     | WindowMode::DesktopTerminalFit
                     | WindowMode::DesktopLiveAgent
                     | WindowMode::DesktopRepository(_)
-                    | WindowMode::DesktopFiles(_)
+                    | WindowMode::DesktopFiles
                     | WindowMode::DesktopPdf
                     | WindowMode::DesktopFileDrop { .. }
                     | WindowMode::DesktopEditorClients
@@ -847,7 +822,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
             }
             if matches!(
                 mode,
-                WindowMode::DesktopFiles(_)
+                WindowMode::DesktopFiles
                     | WindowMode::DesktopFileDrop { .. }
                     | WindowMode::DesktopEditorClients
                     | WindowMode::DesktopWorkspaceHistory
@@ -944,11 +919,8 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 WindowMode::DesktopRepository(
                     RepositoryMode::CanvasWorktrees,
                 ) => Duration::from_secs(60),
-                // Covers Markdown, pagination, editor actions, and the final native drop, including diagnostics.
-                WindowMode::DesktopFiles(FilesProbe::Workspace) => Duration::from_secs(210),
-                WindowMode::DesktopFiles(FilesProbe::EditorCloseChoices) => Duration::from_secs(45),
-                WindowMode::DesktopFiles(FilesProbe::SearchGroups) => Duration::from_secs(35),
-                WindowMode::DesktopFiles(FilesProbe::SavePathDialog) => Duration::from_secs(45),
+                // Covers Markdown, editor actions, and the final native drop, including diagnostics.
+                WindowMode::DesktopFiles => Duration::from_secs(210),
                 WindowMode::DesktopPdf => Duration::from_secs(45),
                 WindowMode::DesktopFileDrop { canvas: false } => Duration::from_secs(35),
                 WindowMode::DesktopFileDrop { canvas: true } => Duration::from_secs(55),
@@ -1039,10 +1011,10 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 (Ok(()), WindowMode::DesktopWarnings, Some(fixture)) => {
                     fixture.verify_document_quarantine(report)
                 }
-                (Ok(()), WindowMode::DesktopFiles(FilesProbe::Workspace), Some(fixture)) => {
+                (Ok(()), WindowMode::DesktopFiles, Some(fixture)) => {
                     fixture.verify_saved_file(report).await
                 }
-                (Ok(()), WindowMode::DesktopFiles(_), None) => {
+                (Ok(()), WindowMode::DesktopFiles, None) => {
                     Err("native file verification requires its private workspace fixture".into())
                 }
                 (Ok(()), WindowMode::DesktopBrowserLibrary, Some(fixture)) => {
