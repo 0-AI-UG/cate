@@ -142,6 +142,7 @@ impl EngineReleaseSource {
                 &assets.archive_url,
                 verified.manifest().archive_size,
                 file,
+                |_| {},
                 deadline,
             )
             .await?;
@@ -202,6 +203,7 @@ impl EngineReleaseSource {
         &self,
         url: &str,
         release: &VerifiedEngineRelease,
+        received: impl Fn(u64),
         deadline: Instant,
     ) -> io::Result<DownloadedEngine> {
         let directory = self.staging_directory.clone();
@@ -212,7 +214,7 @@ impl EngineReleaseSource {
                 tokio::task::spawn_blocking(move || DownloadedEngine::new(&directory))
                     .await
                     .map_err(io::Error::other)??;
-            self.stream(url, size, file, deadline).await?;
+            self.stream(url, size, file, received, deadline).await?;
             Ok(download)
         })
         .await
@@ -224,6 +226,7 @@ impl EngineReleaseSource {
         url: &str,
         size: u64,
         file: fs::File,
+        received: impl Fn(u64),
         deadline: Instant,
     ) -> io::Result<()> {
         let mut child = self.download(url, size, deadline)?;
@@ -233,7 +236,18 @@ impl EngineReleaseSource {
             .expect("piped engine release bytes")
             .take(size + 1);
         let mut file = File::from_std(file);
-        if tokio::io::copy(&mut bytes, &mut file).await? != size {
+        let mut buffer = vec![0; 64 * 1024];
+        let mut copied = 0;
+        loop {
+            let read = bytes.read(&mut buffer).await?;
+            if read == 0 {
+                break;
+            }
+            file.write_all(&buffer[..read]).await?;
+            copied += read as u64;
+            received(copied);
+        }
+        if copied != size {
             return Err(invalid("download length does not match its signed release"));
         }
         file.flush().await?;

@@ -9,6 +9,7 @@ use super::{
     canvas::{CanvasCommand, PANEL_ACTION_COUNT, PanelAction},
     design::{self, ActiveCateTheme, Glyph},
     shell::SettingsPage,
+    sidebar_menu::WorkspaceCommand,
     workspace_label,
 };
 use cate_desktop::{DesktopWorkspace, LocalReconnectSession};
@@ -85,6 +86,8 @@ pub(super) enum ShellCommand {
     /// Legacy `toggleKeepAwake` (Option-Command-K): keeps the workspace's
     /// machine awake until its runtime stops, or turns a request off.
     ToggleKeepAwake,
+    /// An action of the shown workspace's sidebar menu.
+    Workspace(WorkspaceCommand),
     /// An app-level menu bar command.
     App(AppCommand),
     /// A panel definition's command (`PANEL_DEFINITIONS[definition]
@@ -158,6 +161,7 @@ impl ShellCommand {
             Self::OpenPullRequests => "Pull Requests".into(),
             Self::ReconnectWorkspace => "Reconnect Workspace".into(),
             Self::ToggleKeepAwake => "Toggle Keep Awake".into(),
+            Self::Workspace(command) => command.title().into(),
             Self::App(command) => command.title().into(),
             Self::Panel {
                 definition,
@@ -197,7 +201,7 @@ impl ShellCommand {
             Self::ShareWorkspace => Glyph::Share,
             Self::OpenUsage => Glyph::ChartNoAxes,
             Self::Settings => Glyph::Settings,
-            Self::Skills => Glyph::Sparkles,
+            Self::Skills => Glyph::Puzzle,
             Self::ToggleSidebar => Glyph::PanelLeft,
             Self::OpenWorkspace => Glyph::Plus,
             Self::OpenFolder => Glyph::FolderOpen,
@@ -212,6 +216,11 @@ impl ShellCommand {
             Self::OpenPullRequests => Glyph::GitPullRequest,
             Self::ReconnectWorkspace => Glyph::RotateCw,
             Self::ToggleKeepAwake => Glyph::Power,
+            Self::Workspace(WorkspaceCommand::Settings) => Glyph::Settings,
+            Self::Workspace(WorkspaceCommand::Close | WorkspaceCommand::CloseAllPanels) => {
+                Glyph::Close
+            }
+            Self::Workspace(_) => Glyph::FolderOpen,
             Self::App(AppCommand::NewWindow) => Glyph::Plus,
             Self::App(AppCommand::CloseWindow) => Glyph::Close,
             Self::App(AppCommand::CheckForUpdates) => Glyph::RotateCw,
@@ -558,7 +567,14 @@ pub(super) fn sections(
     workspaces: &[DesktopWorkspace],
     document: Option<&Document>,
 ) -> Vec<(&'static str, Vec<Entry>)> {
-    let commands = workspace_commands(views, document);
+    let panels_open = document.is_some_and(|document| !document.panels.is_empty());
+    let mut commands = workspace_commands(views, document);
+    commands.extend(
+        WorkspaceCommand::ALL
+            .into_iter()
+            .filter(|command| command.available(current, panels_open))
+            .map(ShellCommand::Workspace),
+    );
     let mut listed: Vec<&DesktopWorkspace> = vec![current];
     listed.extend(workspaces.iter().filter(|workspace| *workspace != current));
     let panels: Vec<Entry> = document
@@ -958,8 +974,13 @@ impl WorkspacesView {
             };
             let _ = confirm.update(cx, |view, cx| {
                 view.close_palette(window, cx);
-                // A command ran through its action (`command_action`).
-                if !matches!(entry, Entry::Command(_)) {
+                // A command ran through its action (`command_action`). One of a
+                // panel needs the focus that the panel only has again now.
+                let ran = match &entry {
+                    Entry::Command(command) => !matches!(command, ShellCommand::Panel { .. }),
+                    _ => false,
+                };
+                if !ran {
                     view.run_palette_entry(entry, window, cx);
                 }
             });

@@ -110,6 +110,8 @@ use tokio::{
 
 const WRITE: Duration = Duration::from_secs(5);
 const DOWNLOAD: Duration = Duration::from_secs(30);
+/// How long a runtime that may be gone has to say anything.
+const ALIVE: Duration = Duration::from_secs(5);
 const MAX_EFFECTS: usize = 8;
 /// Main windows on one device that can show the same workspace at once.
 const MAX_WINDOW_SLOTS: usize = 8;
@@ -433,6 +435,10 @@ pub struct LocalDocumentSession {
     presence_observed: Option<Instant>,
     requests: ControlRequests,
     next_runtime_rpc: u64,
+    next_alive_check: u64,
+    /// The runtime was asked whether it is still there and must say anything
+    /// by then.
+    alive_by: Option<Instant>,
     runtime_reply: Option<RuntimeWaiter>,
     repository_lane: repository_requests::RepositoryLane,
     file_imports: file_import::FileImports,
@@ -597,6 +603,8 @@ impl LocalDocumentSession {
             presence_observed: None,
             requests: ControlRequests::default(),
             next_runtime_rpc: 0,
+            next_alive_check: 0,
+            alive_by: None,
             runtime_reply: None,
             repository_lane: Default::default(),
             file_imports: file_import::FileImports::default(),
@@ -2116,6 +2124,26 @@ impl LocalDocumentSession {
         self.receive_runtime_reply::<M>(receive).await
     }
 
+    /// Asks a runtime whose connection may be dead without this client knowing
+    /// (after sleep or a network change) for any answer. Silence fails the
+    /// connection at its next step after [`ALIVE`].
+    pub(crate) fn check_alive(&mut self) -> Result<(), DocumentTransportError> {
+        if self.control.is_none() || self.alive_by.is_some() {
+            return Ok(());
+        }
+        let id = self
+            .next_alive_check
+            .checked_add(1)
+            .ok_or_else(|| io::Error::other("connection check IDs exhausted"))?;
+        let message = cate_protocol::runtime_rpc::LifetimePolicy::request(id, &())
+            .map_err(io::Error::other)?;
+        self.queue_control(RequestOwner::Alive, message)?;
+        self.next_alive_check = id;
+        self.alive_by = Some(Instant::now() + ALIVE);
+        self.changed();
+        Ok(())
+    }
+
     async fn receive_runtime_reply<M: RpcMethod>(
         &mut self,
         mut receive: tokio::sync::oneshot::Receiver<Reply>,
@@ -2371,7 +2399,12 @@ impl LocalDocumentSession {
         Ok(())
     }
     fn next_deadline(&self) -> Option<Instant> {
-        self.deadlines.values().copied().chain(self.writing).min()
+        self.deadlines
+            .values()
+            .copied()
+            .chain(self.writing)
+            .chain(self.alive_by)
+            .min()
     }
     fn expire(
         &mut self,
@@ -2380,6 +2413,13 @@ impl LocalDocumentSession {
         let now = Instant::now();
         if self.writing.is_some_and(|at| at <= now) {
             return Err(io::Error::new(io::ErrorKind::TimedOut, "document write deadline").into());
+        }
+        if self.alive_by.is_some_and(|at| at <= now) {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "The workspace runtime stopped answering",
+            )
+            .into());
         }
         let expired: Vec<_> = self
             .deadlines
@@ -2395,6 +2435,8 @@ impl LocalDocumentSession {
                     self.core.request_expired(generation, origin.id);
                     progress = DocumentTransportProgress::Deadline;
                 }
+                // Its own, longer deadline decides.
+                RequestOwner::Alive => {}
                 RequestOwner::RuntimeUpdate => {
                     self.runtime_reply.take();
                     self.awaiting_shutdown_commit = false;
@@ -2839,6 +2881,7 @@ impl LocalDocumentSession {
         }
         self.deadlines.clear();
         self.writing = None;
+        self.alive_by = None;
         self.declaration = None;
         if let Some(generation) = self.generation.take() {
             self.core.connection_lost(generation);
@@ -3417,6 +3460,7 @@ impl LocalDocumentSession {
                     Some(Frame::Binary(_)) => return Err(io::Error::new(io::ErrorKind::InvalidData,"binary payload on document control stream").into()),
                     None => return Err(io::Error::new(io::ErrorKind::UnexpectedEof,"document control stream closed").into()),
                 };
+                self.alive_by = None;
                 if let Message::RuntimeStopped(notice) = message {
                     if self.core.state() == cate_client::DocumentConnectionState::Live
                         && self.core.projection().is_some_and(|projection| projection.confirmed().epoch != notice.epoch)
@@ -3439,6 +3483,7 @@ impl LocalDocumentSession {
                         }
                         Ok(DocumentTransportProgress::Received)
                     }
+                    RequestOwner::Alive=>Ok(DocumentTransportProgress::Received),
                     RequestOwner::RuntimeUpdate=>{
                         self.awaiting_shutdown_commit = false;
                         if let Some(waiter) = self.runtime_reply.take() {

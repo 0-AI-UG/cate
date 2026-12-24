@@ -8,6 +8,7 @@
 use super::{
     agent_spawn::agent_logo,
     design::{self, ActiveCateTheme, Glyph, Tipped, metrics},
+    sidebar_menu::RowAction,
     sidebar_menu::rename_field,
     worker::{Screen, Snapshot},
 };
@@ -258,6 +259,12 @@ pub(super) enum ThreadAction {
     Menu(DesktopWorkspace, PanelId, Point<Pixels>),
     /// What the menu does in the thread's workspace.
     Card(DesktopWorkspace, PanelId, CardAction),
+    /// The menu of a panel's row, at the pointer.
+    PanelMenu(DesktopWorkspace, PanelId, Point<Pixels>),
+    /// Edits a panel's title in its row.
+    RenamePanel(DesktopWorkspace, PanelId),
+    /// An action of a workspace's row, which runs once that is shown.
+    Row(DesktopWorkspace, RowAction),
     /// Fold or unfold "Needs attention".
     ToggleAttention,
 }
@@ -322,6 +329,9 @@ impl ThreadSwitch {
         let (ThreadAction::Reveal(to, _)
         | ThreadAction::Peek(to, _)
         | ThreadAction::AgentSettings(to)
+        | ThreadAction::PanelMenu(to, ..)
+        | ThreadAction::RenamePanel(to, _)
+        | ThreadAction::Row(to, _)
         | ThreadAction::Card(to, ..)) = action
         else {
             return None;
@@ -361,7 +371,7 @@ impl ThreadSwitch {
             }
             Screen::Welcome if self.opening && !self.replacing => SwitchProgress::Elsewhere,
             Screen::Starting | Screen::Welcome => SwitchProgress::Waiting,
-            Screen::Opening | Screen::OpeningRuntimeUpdate { .. } | Screen::Trust { .. } => {
+            Screen::Opening { .. } | Screen::OpeningRuntimeUpdate { .. } | Screen::Trust { .. } => {
                 self.opening = true;
                 SwitchProgress::Waiting
             }

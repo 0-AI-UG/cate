@@ -1,25 +1,24 @@
 use super::{ConnectionFailure, ConnectionProblem, describe};
-use cate_desktop::{DesktopDevice, DesktopDeviceConfig, DocumentTransportError};
+use cate_desktop::{DesktopDevice, DesktopDeviceConfig, DesktopWorkspace, DocumentTransportError};
 use cate_test_support::TestRun;
 use std::{fs, io};
 
 #[test]
 fn the_connection_card_explains_a_refused_connection_without_version_advice() {
     let details = "Runtime refused the connection";
-    let view = describe(&ConnectionProblem::Failed {
-        reason: ConnectionFailure::Denied,
-        detail: details.into(),
-    });
-    assert_eq!(view.title, "Connection Refused");
+    let view = describe(
+        &ConnectionProblem::Failed {
+            reason: ConnectionFailure::Denied,
+            detail: details.into(),
+        },
+        &DesktopWorkspace::Local("/w".into()),
+    );
+    assert_eq!(view.title, "Connection refused");
     assert_eq!(
         view.message,
         "The workspace runtime refused this connection."
     );
-    assert_eq!(
-        view.detail.as_deref(),
-        Some("Details: Runtime refused the connection")
-    );
-    assert!(view.versions.is_none());
+    assert_eq!(view.detail.as_deref(), Some(details));
 }
 
 #[tokio::test]
@@ -61,12 +60,11 @@ async fn a_removed_workspace_folder_gets_a_folder_specific_connection_notice() {
     assert!(desktop.finish_exit().await.unwrap().is_empty());
     let problem = ConnectionProblem::from_open_error(&missing_folder)
         .expect("the desktop must tell the user why this workspace cannot open");
-    let view = describe(&problem);
-    assert!(
-        format!("{} {}", view.title, view.message)
-            .to_ascii_lowercase()
-            .contains("folder not found"),
-        "missing folder must be identified separately from an unavailable runtime: {view:?}"
+    let view = describe(&problem, &DesktopWorkspace::Local(folder.clone()));
+    assert_eq!(view.title, "Folder not found");
+    assert_eq!(
+        view.message,
+        format!("{} was moved or deleted.", folder.display())
     );
 }
 
@@ -78,13 +76,9 @@ fn a_runtime_start_timeout_keeps_socket_diagnostics_out_of_the_connection_notice
     ));
     let problem = ConnectionProblem::from_open_error(&error)
         .expect("a start timeout produces a connection notice");
-    let view = describe(&problem);
-    assert_eq!(view.title, "Workspace Runtime Not Responding");
-    assert_eq!(
-        view.message,
-        "The workspace runtime did not respond in time."
-    );
-    assert!(view.versions.is_none());
+    let view = describe(&problem, &DesktopWorkspace::Local("/fixture".into()));
+    assert_eq!(view.title, "Could not start");
+    assert_eq!(view.message, "The runtime did not start.");
     assert!(
         view.detail.is_none(),
         "the visible connection notice must omit socket paths, errno and elapsed time: {view:?}"
@@ -154,22 +148,9 @@ async fn an_actual_older_native_handshake_blocks_workspace_editing_without_retry
         );
         assert!(!session.wake().unwrap());
         assert!(super::super::layout_session::editable_epoch(&session).is_none());
-        let shown = describe(&problem);
-        assert_eq!(shown.title, "Workspace Runtime Update Needed");
-        assert!(shown.message.contains("older Cate runtime"));
-        assert_eq!(
-            shown.versions,
-            Some([
-                format!(
-                    "Workspace runtime: Cate {}, compatibility {}",
-                    old.product, old.compatibility
-                ),
-                format!(
-                    "This app: Cate {}, compatibility {}",
-                    desktop.product, desktop.compatibility
-                ),
-            ])
-        );
+        let shown = describe(&problem, &DesktopWorkspace::Local("/w".into()));
+        assert_eq!(shown.title, "Workspace update ready");
+        assert!(shown.message.contains(&old.product) && shown.message.contains(&desktop.product));
         assert!(session.session().core().projection().is_none());
         peer.await.unwrap();
     })
@@ -238,49 +219,18 @@ async fn a_real_nested_workspace_refusal_exposes_its_exact_parent_to_the_connect
         let view = ConnectionProblem::from_open_error(&error).expect(
             "the real nested-workspace refusal does not route to a workspace connection card",
         );
-        assert!(describe(&view).message.contains("inside the workspace"));
+        let view = describe(
+            &view,
+            &DesktopWorkspace::Local(nested.workspace().to_owned()),
+        );
+        assert_eq!(view.title, "p is still running");
+        assert_eq!(
+            view.message,
+            "This folder is inside p. It opens when p stops."
+        );
     })
     .await
     .expect("native nested workspace refusal deadline");
-}
-
-#[test]
-#[ignore = "gap: workspace-offline-last-connected-age"]
-fn an_exhausted_formerly_live_connection_displays_its_last_connected_age() {
-    use cate_client::{ReconnectAction, ReconnectController, ReconnectState};
-    use std::time::Duration;
-
-    let mut policy = ReconnectController::new();
-    policy.start(Duration::ZERO).unwrap();
-    let ReconnectAction::Dial(first) = policy.tick(Duration::ZERO).unwrap() else {
-        panic!("start must schedule the initial dial");
-    };
-    assert!(policy.synchronizing(first));
-    assert!(policy.ready(first, Duration::ZERO).unwrap());
-    assert!(ConnectionProblem::from_state(policy.state(), None).is_none());
-    policy
-        .failed(
-            first,
-            Duration::from_secs(2 * 3600),
-            ConnectionFailure::Unavailable,
-            0,
-        )
-        .unwrap();
-    while let Some(retry) = policy.next_wake() {
-        let ReconnectAction::Dial(attempt) = policy.tick(retry).unwrap() else {
-            panic!("each unavailable connection should retry until the budget is spent");
-        };
-        policy
-            .failed(attempt, retry, ConnectionFailure::Unavailable, 0)
-            .unwrap();
-    }
-    assert_eq!(policy.state(), ReconnectState::Exhausted);
-    let problem = ConnectionProblem::from_state(policy.state(), None).unwrap();
-    let view = describe(&problem);
-    assert!(
-        view.message.contains("Last connected 2 hours ago."),
-        "the offline card should explain when the last connection was established: {view:?}"
-    );
 }
 
 #[test]
@@ -292,7 +242,8 @@ fn a_dial_explanation_is_the_main_network_unreachable_message() {
     ));
     let problem = ConnectionProblem::from_open_error(&error).unwrap();
     assert!(matches!(problem, ConnectionProblem::Unreachable { .. }));
-    let view = describe(&problem);
+    let view = describe(&problem, &DesktopWorkspace::Direct { scope: [7; 32] });
+    assert_eq!(view.title, "Not reachable");
     assert_eq!(
         view.message, explanation,
         "an actionable network explanation should appear as the main status message: {view:?}"

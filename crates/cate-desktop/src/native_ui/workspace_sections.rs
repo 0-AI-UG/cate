@@ -5,10 +5,12 @@
 use super::{
     WorkspacesView,
     agent_threads::matches_search,
+    connection_blocker::since,
+    connection_problem::describe,
     design::{self, ActiveCateTheme, At, Glyph, Tipped, metrics::TEXT_XS, ui_px},
     leaving::stop_warning,
     sidebar_menu::MenuTarget,
-    worker::{Request, RunningIntent},
+    worker::{BLOCKED_STATUS, Request, RunningIntent, STOPPED_STATUS, Screen},
     workspace_label,
 };
 use cate_desktop::{DesktopWorkspace, OpenConnection, OpenWorkspace};
@@ -29,7 +31,94 @@ use tokio::{sync::oneshot, time::Instant};
 
 /// How long a dropped connection stays in use, so a short break (sleep, a
 /// network change, an app update) does not move its workspace.
-const RECONNECT_GRACE: Duration = Duration::from_secs(60);
+pub(super) const RECONNECT_GRACE: Duration = Duration::from_secs(60);
+
+/// A workspace's connection as its row shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum RowStatus {
+    Connecting,
+    Reconnecting,
+    /// Something needs the person: the title of the workspace's card.
+    Trouble(SharedString),
+}
+
+impl RowStatus {
+    fn label(&self) -> SharedString {
+        match self {
+            Self::Connecting => "Connecting".into(),
+            Self::Reconnecting => "Reconnecting".into(),
+            Self::Trouble(title) => title.clone(),
+        }
+    }
+}
+
+fn row_status(
+    screen: &Screen,
+    kept: &BTreeMap<u64, OpenWorkspace>,
+    workspace: &DesktopWorkspace,
+    now: Instant,
+) -> Option<RowStatus> {
+    if screen.folder() == Some(workspace) {
+        return screen_status(screen);
+    }
+    let mut kept = kept.values();
+    let kept = kept.find(|kept| kept.workspace == *workspace)?;
+    match kept.connection {
+        OpenConnection::Connected => None,
+        OpenConnection::Reconnecting { .. } if in_use(kept.connection, now) => {
+            Some(RowStatus::Reconnecting)
+        }
+        OpenConnection::Reconnecting { .. } => Some(RowStatus::Trouble("Offline".into())),
+        OpenConnection::Ended => Some(RowStatus::Trouble(
+            kept.problem
+                .as_deref()
+                .map_or("Workspace stopped".into(), |problem| {
+                    describe(problem, workspace).title.into()
+                }),
+        )),
+    }
+}
+
+/// The shown workspace's connection.
+fn screen_status(screen: &Screen) -> Option<RowStatus> {
+    let trouble: SharedString = match screen {
+        Screen::Opening { .. } => return Some(RowStatus::Connecting),
+        Screen::OpeningRuntimeUpdate { .. } => "Workspace update ready".into(),
+        Screen::OpeningFailed { folder, problem } => describe(problem, folder).title.into(),
+        Screen::RuntimeStopped { .. } => "Workspace stopped".into(),
+        Screen::Workspace {
+            engine_recovery: Some(_),
+            ..
+        } => "Could not start".into(),
+        Screen::Workspace {
+            folder,
+            connection_problem: Some(problem),
+            ..
+        } => describe(problem, folder).title.into(),
+        Screen::Workspace {
+            runtime_update: Some(_),
+            ..
+        } => "Workspace update ready".into(),
+        Screen::Workspace {
+            outage: Some(outage),
+            ..
+        } => {
+            // As its cover: one line first, then the card.
+            if since(outage.last_connected) < RECONNECT_GRACE {
+                return Some(RowStatus::Reconnecting);
+            }
+            "Offline".into()
+        }
+        Screen::Workspace { status, .. } => match *status {
+            BLOCKED_STATUS | STOPPED_STATUS => (*status).into(),
+            _ => return None,
+        },
+        Screen::Starting | Screen::Welcome | Screen::Trust { .. } | Screen::Unavailable => {
+            return None;
+        }
+    };
+    Some(RowStatus::Trouble(trouble))
+}
 
 /// When `connection`'s placement changes by time alone.
 pub(super) fn placement_changes_at(connection: OpenConnection, now: Instant) -> Option<Instant> {
@@ -191,36 +280,31 @@ impl WorkspacesView {
             .into_any_element()
     }
 
-    /// A kept workspace's connection in its row: a spinner while it
-    /// reconnects, a warning while it needs the person. What is wrong is the
-    /// workspace's own card, once shown.
-    pub(super) fn kept_status(
+    /// A workspace's connection in its row: a spinner while it connects, a
+    /// warning with its reason while it needs the person. What to do about it
+    /// is the workspace's own card, once shown.
+    pub(super) fn row_status(
         &self,
         workspace: &DesktopWorkspace,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let muted = cx.cate().app.text_muted;
-        let kept = self
-            .snapshot
-            .kept
-            .values()
-            .find(|kept| kept.workspace == *workspace)?;
-        let (label, mark) = match kept.connection {
-            OpenConnection::Connected => return None,
-            connection if in_use(connection, Instant::now()) => (
-                "Reconnecting",
-                Spinner::new()
-                    .with_size(px(12.0))
-                    .color(muted)
-                    .into_any_element(),
-            ),
-            _ => (
-                "Not connected",
-                design::icon(Glyph::TriangleAlert)
-                    .size(ui_px(13.0))
-                    .text_color(muted)
-                    .into_any_element(),
-            ),
+        let status = row_status(
+            &self.snapshot.screen,
+            &self.snapshot.kept,
+            workspace,
+            Instant::now(),
+        )?;
+        let label = status.label();
+        let mark = match status {
+            RowStatus::Connecting | RowStatus::Reconnecting => Spinner::new()
+                .with_size(px(12.0))
+                .color(muted)
+                .into_any_element(),
+            RowStatus::Trouble(_) => design::icon(Glyph::TriangleAlert)
+                .size(ui_px(13.0))
+                .text_color(muted)
+                .into_any_element(),
         };
         Some(
             div()
@@ -229,7 +313,7 @@ impl WorkspacesView {
                     workspace_label(workspace)
                 )))
                 .role(Role::Image)
-                .aria_label(label)
+                .aria_label(label.clone())
                 .flex_none()
                 .tip(label)
                 .child(mark)
@@ -336,22 +420,29 @@ impl WorkspacesView {
             .into_any_element()
     }
 
-    /// Stops a workspace for everyone, after asking when work would end.
     pub(super) fn stop_background(
         &mut self,
         root: &Path,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = self
-            .snapshot
-            .history
-            .name(&DesktopWorkspace::Local(root.to_owned()));
+        self.stop_running(DesktopWorkspace::Local(root.to_owned()), None, window, cx);
+    }
+
+    /// Stops a workspace for everyone, after asking when work would end.
+    /// `waiting` could not open because of it and is tried again then.
+    pub(super) fn stop_running(
+        &mut self,
+        workspace: DesktopWorkspace,
+        waiting: Option<DesktopWorkspace>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = self.snapshot.history.name(&workspace);
         let (answer, work) = oneshot::channel();
-        let root = root.to_owned();
         self.request(
             Request::Running {
-                root: root.clone(),
+                workspace: workspace.clone(),
                 intent: RunningIntent::Ask(answer),
             },
             cx,
@@ -379,15 +470,29 @@ impl WorkspacesView {
                     return;
                 }
             }
+            let (stopped, stops) = oneshot::channel();
             let _ = view.update(cx, |view, cx| {
                 view.request(
                     Request::Running {
-                        root,
-                        intent: RunningIntent::Stop,
+                        workspace,
+                        intent: RunningIntent::Stop(stopped),
                     },
                     cx,
                 );
             });
+            if let Some(waiting) = waiting
+                && stops.await.is_ok()
+            {
+                let _ = view.update(cx, |view, cx| {
+                    let retry = match &view.snapshot.screen {
+                        Screen::Workspace { folder, .. } if *folder == waiting => {
+                            Request::RetryConnection(waiting)
+                        }
+                        _ => Request::RetryOpen(waiting),
+                    };
+                    view.request(retry, cx);
+                });
+            }
         })
         .detach();
     }
@@ -405,6 +510,8 @@ mod tests {
             activity: None,
             warnings: None,
             terminals: None,
+            problem: None,
+            sharing: Default::default(),
         }
     }
 
@@ -453,6 +560,56 @@ mod tests {
                 (Section::Shared, vec![2]),
                 (Section::NotOpen, vec![0, 3, 5]),
             ]
+        );
+    }
+
+    #[test]
+    fn a_row_says_how_its_workspace_is_connected() {
+        let now = Instant::now();
+        let [shown, other] = ["/shown", "/other"].map(|path| DesktopWorkspace::Local(path.into()));
+        let missing = || cate_desktop::ConnectionProblem::FolderMissing {
+            detail: "/other".into(),
+        };
+        let title = SharedString::from(describe(&missing(), &other).title);
+        let screen = |screen: Screen| row_status(&screen, &BTreeMap::new(), &shown, now);
+        let folder = shown.clone();
+        assert_eq!(
+            screen(Screen::Opening { folder }),
+            Some(RowStatus::Connecting)
+        );
+        let (folder, problem) = (shown.clone(), Box::new(missing()));
+        assert_eq!(
+            screen(Screen::OpeningFailed { folder, problem }),
+            Some(RowStatus::Trouble(title.clone()))
+        );
+        let folder = shown.clone();
+        assert_eq!(screen(Screen::Trust { request: 1, folder }), None);
+        assert_eq!(screen(Screen::Welcome), None);
+
+        let kept = |connection, problem: Option<cate_desktop::ConnectionProblem>| {
+            let mut open = open(&other, connection);
+            open.problem = problem.map(std::sync::Arc::new);
+            row_status(&Screen::Welcome, &BTreeMap::from([(0, open)]), &other, now)
+        };
+        assert_eq!(kept(OpenConnection::Connected, None), None);
+        let dropped = |since| kept(OpenConnection::Reconnecting { since }, None);
+        assert_eq!(dropped(now), Some(RowStatus::Reconnecting));
+        assert_eq!(
+            row_status(
+                &Screen::Welcome,
+                &BTreeMap::from([(0, open(&other, OpenConnection::Reconnecting { since: now }))]),
+                &other,
+                now + RECONNECT_GRACE,
+            ),
+            Some(RowStatus::Trouble("Offline".into()))
+        );
+        assert_eq!(
+            kept(OpenConnection::Ended, Some(missing())),
+            Some(RowStatus::Trouble(title.clone()))
+        );
+        assert_eq!(
+            kept(OpenConnection::Ended, None),
+            Some(RowStatus::Trouble("Workspace stopped".into()))
         );
     }
 }

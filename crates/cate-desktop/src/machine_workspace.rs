@@ -49,12 +49,12 @@ pub type MachineConnection = NegotiatedConnection<MachineStream>;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct MachineWorkspaceEndpoint {
-    target: MachineTarget,
-    launcher: PathBuf,
-    bootstrap: String,
-    askpass: Option<SshAskpassClient>,
-    workspace: String,
-    data_root: String,
+    pub(crate) target: MachineTarget,
+    pub(crate) launcher: PathBuf,
+    pub(crate) bootstrap: String,
+    pub(crate) askpass: Option<SshAskpassClient>,
+    pub(crate) workspace: String,
+    pub(crate) data_root: String,
 }
 
 impl MachineWorkspaceEndpoint {

@@ -99,7 +99,7 @@ async fn review_conditional_history_observes_source_title_renames() {
         let mut peer = ActivityPeer { read, write, next_request: 3 };
         let request = agent::EditHistoryRequest {
             checkout: None,
-            source: Some(target.session.clone()),
+            source: Some(target.session.panel.clone()),
             before: None,
             limit: 1,
         };

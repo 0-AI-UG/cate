@@ -6,21 +6,23 @@
 
 use super::{
     WorkspacesView,
-    connection_blocker::Status,
-    connection_problem,
+    canvas::Covered,
+    connection_blocker::GRACE,
     design::{
-        self, ActiveCateTheme, Glyph, kbd,
+        self, ActiveCateTheme, kbd,
         list_nav::{ListKey, ListNav},
         metrics::{RADIUS_DIALOG, TEXT_MD, TEXT_TITLE, TEXT_XS},
         ui_px,
     },
+    status_card::{Status, StatusAction},
     worker::{Request, SavedWorkspaceAction, Screen},
     workspace_label,
 };
 use cate_desktop::{ConnectionProblem, DesktopWorkspace};
 use gpui_kit::{
     AnyElement, Context, FocusHandle, FontWeight, IntoElement, KeyDownEvent, Keystroke,
-    ParentElement, Role, Styled, Window, component::ActiveTheme, div, prelude::*, px, relative,
+    ParentElement, Role, Styled, Task, Window, component::ActiveTheme, div, prelude::*, px,
+    relative,
 };
 use std::time::{Duration, Instant};
 
@@ -37,120 +39,254 @@ pub(super) struct TrustQuestion {
     focus: FocusHandle,
 }
 
-/// A wait shorter than this shows no card (legacy `GRACE_MS`).
-const GRACE: Duration = Duration::from_millis(400);
+/// A card once shown stays up at least this long (Electron `MIN_CARD_MS`).
+const MIN_CARD: Duration = Duration::from_millis(300);
 
-fn opening_card_due(started: Option<Instant>, now: Instant) -> bool {
-    started.is_some_and(|start| now.saturating_duration_since(start) >= GRACE)
+/// The wait for a workspace that opens. It shows as the logo alone at first.
+pub(super) struct OpeningWait {
+    folder: DesktopWorkspace,
+    /// When it says more than the logo; at once for what needs an answer.
+    says_at: Instant,
+    _redraw: Option<Task<()>>,
+}
+
+/// What plain waiting shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Waiting {
+    Logo,
+    /// The runtime does not answer yet: a card says so.
+    Card,
+    /// It answers and the workspace loads: the logo and its name.
+    Named,
+}
+
+fn waiting(says_at: Option<Instant>, connected: bool, now: Instant) -> Waiting {
+    match says_at {
+        Some(says_at) if now >= says_at && connected => Waiting::Named,
+        Some(says_at) if now >= says_at => Waiting::Card,
+        _ => Waiting::Logo,
+    }
+}
+
+/// How long what shows stays although the workspace is there.
+fn held_for(says_at: Instant, now: Instant) -> Option<Duration> {
+    (now >= says_at)
+        .then(|| (says_at + MIN_CARD).saturating_duration_since(now))
+        .filter(|left| !left.is_zero())
 }
 
 impl WorkspacesView {
-    /// Starts the grace of a workspace that begins opening; any other screen
-    /// ends it.
+    /// Follows the wait of a workspace from its first opening screen on.
     pub(super) fn follow_opening(&mut self, next: &Screen, cx: &mut Context<Self>) {
-        if !matches!(next, Screen::Opening) {
-            self.opening_grace = None;
-            self.opening_started = None;
+        let at_once = match next {
+            Screen::Opening { .. } => false,
+            Screen::Trust { .. }
+            | Screen::OpeningRuntimeUpdate { .. }
+            | Screen::OpeningFailed { .. }
+            | Screen::RuntimeStopped { .. } => true,
+            Screen::Starting | Screen::Welcome | Screen::Workspace { .. } | Screen::Unavailable => {
+                self.opening_wait = None;
+                return;
+            }
+        };
+        let Some(folder) = next.folder() else { return };
+        let now = Instant::now();
+        if let Some(wait) = (self.opening_wait.as_mut()).filter(|wait| wait.folder == *folder) {
+            if at_once {
+                wait.says_at = wait.says_at.min(now);
+            }
             return;
         }
-        if matches!(self.snapshot.screen, Screen::Opening) {
-            return;
-        }
-        self.opening_started = Some(Instant::now());
-        self.opening_grace = Some(cx.spawn(async move |view, cx| {
-            cx.background_executor().timer(GRACE).await;
-            let _ = view.update(cx, |_, cx| cx.notify());
-        }));
+        self.opening_wait = Some(OpeningWait {
+            folder: folder.clone(),
+            says_at: if at_once { now } else { now + GRACE },
+            _redraw: (!at_once).then(|| {
+                cx.spawn(async move |view, cx| {
+                    cx.background_executor().timer(GRACE).await;
+                    let _ = view.update(cx, |_, cx| cx.notify());
+                })
+            }),
+        });
     }
 
-    /// The opening surface of the shown screen; None outside opening.
-    pub(super) fn opening_surface(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let theme = cx.cate().app.clone();
-        let (logo, card) = match &self.snapshot.screen {
-            // Legacy: plain waiting is the logo; a connection still not
-            // made after the grace says so.
-            Screen::Opening if opening_card_due(self.opening_started, Instant::now()) => (
-                None,
-                Some(self.status_card(
-                    Status {
-                        title: "Opening workspace".into(),
-                        message: Some("Connecting to the workspace.".into()),
-                        lines: Vec::new(),
-                        details: None,
-                        icon: Glyph::RefreshCw,
-                        actions: Vec::new(),
-                    },
-                    cx,
-                )),
-            ),
-            Screen::Starting | Screen::Opening => {
-                (Some(design::logo(32.0, theme.text_muted)), None)
+    /// How long the opening screen stays before `next`, a workspace that is
+    /// ready: a card or a name does not only flash.
+    pub(super) fn hold_opening(
+        &mut self,
+        next: &Screen,
+        cx: &mut Context<Self>,
+    ) -> Option<Duration> {
+        let left = match next {
+            Screen::Workspace { .. } => {
+                held_for(self.opening_wait.as_ref()?.says_at, Instant::now())?
             }
-            Screen::Trust { request, folder } => {
-                (None, Some(self.trust_card(*request, folder, cx)))
+            _ => return None,
+        };
+        self.snapshot.opening_connected = true;
+        cx.notify();
+        Some(left)
+    }
+
+    fn waiting(&self) -> Waiting {
+        waiting(
+            self.opening_wait.as_ref().map(|wait| wait.says_at),
+            self.snapshot.opening_connected,
+            Instant::now(),
+        )
+    }
+
+    /// The card over the opening surface, but for the trust question; none
+    /// for plain waiting, which is the logo alone.
+    pub(super) fn opening_status(&self) -> Option<Status> {
+        Some(match &self.snapshot.screen {
+            Screen::Opening { .. } if self.snapshot.updating.is_some() => self.updating_status()?,
+            // An install on the machine takes long enough to show at once.
+            Screen::Opening { .. } if let Some(install) = &self.snapshot.machine_install => {
+                Status {
+                    title: "Preparing workspace".into(),
+                    message: Some("Setting up what this workspace needs to open.".into()),
+                    progress: Some(install.shown()),
+                    busy: true,
+                    ..Status::default()
+                }
             }
-            Screen::OpeningRuntimeUpdate { folder, control } => (
-                None,
-                Some(self.status_card(self.runtime_update_status(folder, control, cx), cx)),
-            ),
-            Screen::OpeningFailed { folder, problem } => (
-                None,
-                Some(self.status_card(self.open_failed(folder, problem, cx), cx)),
-            ),
-            Screen::RuntimeStopped { folder, stopped } => {
-                let status = if matches!(folder, DesktopWorkspace::Direct { .. }) {
-                    // A paired runtime is started on its own machine.
-                    let reopen = folder.clone();
-                    Status {
-                        title: "Workspace stopped".into(),
-                        message: Some("It runs again when opened on its machine.".into()),
-                        lines: Vec::new(),
-                        details: None,
-                        icon: Glyph::CircleAlert,
-                        actions: vec![
-                            self.status_action(
-                                "retry-workspace-open",
-                                "Try again",
-                                0,
-                                cx,
-                                move |view, cx| {
-                                    view.request(
-                                        Request::SavedWorkspace(
-                                            reopen.clone(),
-                                            SavedWorkspaceAction::Open,
-                                        ),
-                                        cx,
-                                    )
-                                },
-                            ),
-                            self.close_workspace_action(folder, 1, cx),
-                        ],
-                    }
-                } else {
-                    let (start, stopped) = (folder.clone(), stopped.clone());
-                    Status {
-                        title: "Workspace stopped".into(),
-                        message: Some("Its terminals and agents have ended.".into()),
-                        lines: Vec::new(),
-                        details: None,
-                        icon: Glyph::CircleAlert,
-                        actions: vec![self.status_action(
-                            "start-workspace-runtime",
-                            "Open Workspace",
-                            0,
-                            cx,
-                            move |view, cx| {
+            Screen::Opening { .. } if self.waiting() == Waiting::Card => Status {
+                title: "Opening workspace".into(),
+                message: Some("Connecting to the workspace.".into()),
+                busy: true,
+                ..Status::default()
+            },
+            Screen::OpeningRuntimeUpdate { folder, control } => {
+                self.runtime_update_status(folder, control)
+            }
+            Screen::OpeningFailed { folder, problem } => self.open_failed(folder, problem),
+            // A paired runtime is started on its own machine.
+            Screen::RuntimeStopped { folder, .. }
+                if matches!(folder, DesktopWorkspace::Direct { .. }) =>
+            {
+                let reopen = folder.clone();
+                Status {
+                    title: "Workspace stopped".into(),
+                    message: Some("It runs again when opened on its machine.".into()),
+                    actions: vec![
+                        StatusAction::new(
+                            "retry-workspace-open",
+                            "Try again",
+                            move |view, _, cx| {
                                 view.request(
-                                    Request::StartRuntime(start.clone(), stopped.clone()),
+                                    Request::SavedWorkspace(
+                                        reopen.clone(),
+                                        SavedWorkspaceAction::Open,
+                                    ),
                                     cx,
                                 )
                             },
-                        )],
-                    }
-                };
-                (None, Some(self.status_card(status, cx)))
+                        ),
+                        self.close_workspace_action(folder),
+                    ],
+                    ..Status::default()
+                }
             }
+            Screen::RuntimeStopped { folder, stopped } => {
+                let (start, stopped) = (folder.clone(), stopped.clone());
+                Status {
+                    title: "Workspace stopped".into(),
+                    message: Some("Its terminals and agents have ended.".into()),
+                    actions: vec![StatusAction::new(
+                        "start-workspace-runtime",
+                        "Open Workspace",
+                        move |view, _, cx| {
+                            view.request(Request::StartRuntime(start.clone(), stopped.clone()), cx)
+                        },
+                    )],
+                    ..Status::default()
+                }
+            }
+            _ => return None,
+        })
+    }
+
+    /// Keeps the card's keyboard: over a covered workspace it takes the
+    /// workspace's, while one opens it takes it when nothing else has it.
+    pub(super) fn follow_status_card(
+        &mut self,
+        status: Option<&Status>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let another = self.status_card.follow(status);
+        self.hold_covered_keyboard(status, window, cx);
+        if let Some((_, canvas)) = &self.canvas {
+            let covered = self.covered().then(|| Covered {
+                said: status.map(|status| (status.title.clone(), status.message.clone())),
+            });
+            canvas.update(cx, |canvas, cx| canvas.set_covered(covered, cx));
+        }
+        // The window's own focus while no canvas shows: what has the keyboard
+        // and is not in there is gone.
+        let screen = &self.screen_focus;
+        if (another || screen.is_focused(window))
+            && !self.covered()
+            && status.is_some_and(|status| !status.actions.is_empty())
+        {
+            let focus = self.status_card.focus.clone();
+            let (screen, sidebar) = (screen.clone(), self.sidebar_focus.clone());
+            // After this frame, which is the first to draw the card.
+            window.defer(cx, move |window, cx| {
+                // The row that opened it hands it on; a field keeps it.
+                if screen.is_focused(window)
+                    || another && sidebar.is_focused(window)
+                    || !screen.contains_focused(window, cx)
+                {
+                    window.focus(&focus, cx);
+                }
+            });
+        }
+    }
+
+    /// Plain waiting: the logo, and with it the name once that takes longer.
+    fn opening_logo(&self, cx: &Context<Self>) -> AnyElement {
+        let theme = &cx.cate().app;
+        let name = match &self.snapshot.screen {
+            Screen::Opening { folder } if self.waiting() == Waiting::Named => {
+                Some(format!("Opening {}", self.snapshot.history.name(folder)))
+            }
+            _ => None,
+        };
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_8()
+            .child(design::logo(32.0, theme.text_muted))
+            .children(name.map(|line| {
+                div()
+                    .id("workspace-opening-name")
+                    .role(Role::Label)
+                    .aria_label(line.clone())
+                    .text_size(ui_px(TEXT_MD))
+                    .text_color(theme.text_secondary)
+                    .child(line)
+            }))
+            .into_any_element()
+    }
+
+    /// The opening surface of the shown screen; None outside opening.
+    pub(super) fn opening_surface(
+        &self,
+        status: Option<&Status>,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let theme = cx.cate().app.clone();
+        let (logo, card) = match &self.snapshot.screen {
             Screen::Welcome | Screen::Workspace { .. } | Screen::Unavailable => return None,
+            Screen::Trust { request, folder } => {
+                (None, Some(self.trust_card(*request, folder, cx)))
+            }
+            _ => match status {
+                Some(status) => (None, Some(self.status_card(status, cx))),
+                None => (Some(self.opening_logo(cx)), None),
+            },
         };
         let notice = self.snapshot.notice.as_ref();
         Some(
@@ -181,61 +317,13 @@ impl WorkspacesView {
         )
     }
 
-    /// The open that ended in a connection problem (legacy
-    /// `ConnectionStatusCard` with `connectionActions`).
-    fn open_failed(
-        &self,
-        folder: &DesktopWorkspace,
-        problem: &ConnectionProblem,
-        cx: &Context<Self>,
-    ) -> Status {
-        let view = connection_problem::describe(problem);
-        let retry = {
-            let folder = folder.clone();
-            move |index| {
-                let folder = folder.clone();
-                self.status_action(
-                    "retry-workspace-open",
-                    "Try again",
-                    index,
-                    cx,
-                    move |view, cx| view.request(Request::RetryOpen(folder.clone()), cx),
-                )
-            }
-        };
-        let actions = match problem {
-            // The folder lies inside the running workspace: open that one.
-            ConnectionProblem::Overlap { requested, active } if requested.starts_with(active) => {
-                let running = active.clone();
-                let name = running.file_name().map_or_else(
-                    || running.display().to_string(),
-                    |name| name.to_string_lossy().into_owned(),
-                );
-                vec![
-                    self.status_action(
-                        "open-running-workspace",
-                        format!("Open {name}"),
-                        0,
-                        cx,
-                        move |view, cx| view.request(Request::Open(running.clone()), cx),
-                    ),
-                    self.close_workspace_action(folder, 1, cx),
-                ]
-            }
-            ConnectionProblem::Overlap { .. } => vec![self.close_workspace_action(folder, 0, cx)],
-            ConnectionProblem::FolderMissing { .. } => {
-                vec![self.close_workspace_action(folder, 0, cx), retry(1)]
-            }
-            _ => vec![retry(0), self.close_workspace_action(folder, 1, cx)],
-        };
-        Status {
-            title: view.title.into(),
-            message: Some(view.message),
-            lines: view.versions.into_iter().flatten().collect(),
-            details: view.detail,
-            icon: Glyph::CircleAlert,
-            actions,
-        }
+    /// The open that ended in a connection problem.
+    fn open_failed(&self, folder: &DesktopWorkspace, problem: &ConnectionProblem) -> Status {
+        let reopen = folder.clone();
+        let retry = StatusAction::new("retry-workspace-open", "Try again", move |view, _, cx| {
+            view.request(Request::RetryOpen(reopen.clone()), cx)
+        });
+        self.problem_status(folder, problem, retry)
     }
 
     /// Asks a new trust question: it takes the keyboard once, when it shows.
@@ -457,17 +545,22 @@ mod tests {
     }
 
     #[test]
-    fn the_opening_view_delays_its_status_card_for_400_milliseconds() {
-        let start = Instant::now();
-        assert!(!opening_card_due(Some(start), start));
-        assert!(!opening_card_due(
-            Some(start),
-            start + Duration::from_millis(399)
-        ));
-        assert!(opening_card_due(
-            Some(start),
-            start + Duration::from_millis(400)
-        ));
-        assert!(!opening_card_due(None, start + Duration::from_millis(400)));
+    fn a_short_wait_is_the_logo_then_a_card_until_the_runtime_answers() {
+        let says_at = Instant::now();
+        let before = says_at - Duration::from_millis(1);
+        for connected in [false, true] {
+            assert_eq!(waiting(Some(says_at), connected, before), Waiting::Logo);
+        }
+        assert_eq!(waiting(Some(says_at), false, says_at), Waiting::Card);
+        assert_eq!(waiting(Some(says_at), true, says_at), Waiting::Named);
+    }
+
+    #[test]
+    fn what_shows_stays_long_enough_to_read() {
+        let says_at = Instant::now();
+        let after = |millis| held_for(says_at, says_at + Duration::from_millis(millis));
+        assert_eq!(held_for(says_at, says_at - Duration::from_millis(1)), None);
+        assert_eq!(after(100), Some(Duration::from_millis(200)));
+        assert_eq!(after(300), None);
     }
 }

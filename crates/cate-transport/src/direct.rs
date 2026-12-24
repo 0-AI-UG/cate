@@ -143,6 +143,7 @@ impl DirectDialer {
             .await
             .map_err(|_| ConnectError::Probe(reachability_timeout()))?
             .map_err(ConnectError::Probe)?;
+        let peer = connection.clone();
         timeout_at(deadline, async {
             require_time(deadline)?;
             let (send, recv) = connection.open_bi().await?;
@@ -164,7 +165,16 @@ impl DirectDialer {
         })
         .await
         .map_err(|_| ConnectError::Session(handshake_timeout()))?
-        .map_err(ConnectError::Session)
+        .map_err(|error| {
+            // The runtime checks this device's key after the dialer's side of
+            // TLS is done, so its refusal closes a connection already made.
+            ConnectError::Session(match peer.close_reason() {
+                Some(refused) if tls_rejected(&refused) => {
+                    io::Error::new(io::ErrorKind::PermissionDenied, refused)
+                }
+                _ => error,
+            })
+        })
     }
 
     async fn connect_tls(&self, runtime: SocketAddr) -> io::Result<Connection> {

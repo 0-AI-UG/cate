@@ -199,7 +199,7 @@ async fn verify_native_edit(edit_succeeds: bool) {
         let history = peer
             .call::<agent_rpc::EditHistory>(&EditHistoryRequest {
                 checkout: None,
-                source: Some(resource.session),
+                source: Some(resource.session.panel),
                 before: None,
                 limit: MAX_EDIT_HISTORY_PAGE,
             })
@@ -221,7 +221,7 @@ async fn verify_native_edit(edit_succeeds: bool) {
 async fn verify_records(peer: &mut Peer, resource: &TerminalResource, session: &str) {
     let request = EditHistoryRequest {
         checkout: None,
-        source: Some(resource.session.clone()),
+        source: Some(resource.session.panel.clone()),
         before: None,
         limit: MAX_EDIT_HISTORY_PAGE,
     };
@@ -250,9 +250,9 @@ async fn verify_records(peer: &mut Peer, resource: &TerminalResource, session: &
     } else {
         (second, first)
     };
-    for (record, expected, kind) in [
-        (edit, &path, ChangeKind::Modified),
-        (write, &written, ChangeKind::Added),
+    for (record, expected, kind, coverage) in [
+        (edit, &path, ChangeKind::Modified, EditCoverage::Fragment),
+        (write, &written, ChangeKind::Added, EditCoverage::Patch),
     ] {
         assert_eq!(record.source, resource.session);
         assert_eq!(record.provider, AgentProvider::Pi.into());
@@ -262,9 +262,13 @@ async fn verify_records(peer: &mut Peer, resource: &TerminalResource, session: &
         };
         assert_eq!(&file.changed.path, expected);
         assert_eq!(file.changed.kind, kind);
-        assert_eq!(file.coverage, EditCoverage::Fragment);
+        assert_eq!(file.coverage, coverage);
     }
-    let fragment = |record: u64, path: FilePath| EditDiffRequest { record, path };
+    let fragment = |record: u64, path: FilePath| EditDiffRequest {
+        record,
+        path,
+        page: 0,
+    };
     let replaced = peer
         .call::<agent_rpc::ReadEditDiff>(&fragment(edit.id, path))
         .await

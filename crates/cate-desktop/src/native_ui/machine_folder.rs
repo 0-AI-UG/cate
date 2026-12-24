@@ -6,7 +6,9 @@
 use super::{
     Request, WorkspacesView, bind_button_action,
     design::{self, ActiveCateTheme, Glyph, metrics::TEXT_XS, ui_px},
+    status_card::{Progress, progress_view},
 };
+use cate_desktop::MachineInstallProgress;
 use cate_protocol::machine_folders::FolderListing;
 use cate_transport::machine::SshTarget;
 use gpui_kit::{
@@ -31,6 +33,8 @@ pub(super) struct MachineFolderScreen {
     pub generation: u64,
     pub target: SshTarget,
     pub step: MachineFolderStep,
+    /// How far the runtime install is, while the machine is checked.
+    pub install: Option<MachineInstall>,
     pub listing: Option<Arc<FolderListing>>,
     /// A listing, folder creation or open runs on the machine.
     pub busy: bool,
@@ -44,6 +48,43 @@ pub(super) enum MachineFolderStep {
     /// Reaching the machine failed; "Try again" starts over.
     Failed(String),
     Browse,
+}
+
+/// The runtime install a machine is waiting for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct MachineInstall {
+    pub machine: String,
+    pub progress: MachineInstallProgress,
+}
+
+impl MachineInstall {
+    pub fn shown(&self) -> Progress {
+        let machine = &self.machine;
+        let (label, bytes) = match self.progress {
+            MachineInstallProgress::Download { received, total } => (
+                "Downloading the Cate runtime".into(),
+                Some((received, total)),
+            ),
+            MachineInstallProgress::Upload { sent, total } => (
+                format!("Sending the Cate runtime to {machine}"),
+                Some((sent, total)),
+            ),
+            MachineInstallProgress::Install => {
+                (format!("Installing the Cate runtime on {machine}"), None)
+            }
+        };
+        let mb = |bytes: u64| format!("{:.1}", bytes as f64 / 1_000_000.0);
+        Progress {
+            label: Some(label),
+            share: bytes
+                .filter(|(_, total)| *total > 0)
+                .map(|(done, total)| (done as f32 / total as f32).clamp(0.0, 1.0)),
+            detail: Some(bytes.map_or_else(
+                || "Finishing setup".into(),
+                |(done, total)| format!("{} of {} MB", mb(done), mb(total)),
+            )),
+        }
+    }
 }
 
 pub(super) enum MachineFolderAction {
@@ -180,6 +221,7 @@ impl WorkspacesView {
             MachineFolderStep::Failed(error) => {
                 (format!("Could not set up {label}"), error.clone())
             }
+            _ if screen.install.is_some() => (format!("Setting up {label}"), String::new()),
             _ => (
                 format!("Connecting to {label}"),
                 "Checking for the Cate runtime there.".to_owned(),
@@ -201,15 +243,17 @@ impl WorkspacesView {
                     .when(failed, |title| title.text_color(cx.theme().danger))
                     .child(title),
             )
-            .child(
-                div()
+            .child(match &screen.install {
+                Some(install) => progress_view(label, &install.shown(), cx),
+                None => div()
                     .id("machine-folder-detail")
                     .role(Role::Label)
                     .aria_label(detail.clone())
                     .text_size(ui_px(TEXT_XS))
                     .text_color(theme.text_muted)
-                    .child(detail),
-            )
+                    .child(detail)
+                    .into_any_element(),
+            })
             .child(
                 div()
                     .flex()
@@ -477,6 +521,34 @@ impl WorkspacesView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_install_names_its_step_and_counts_its_megabytes() {
+        let shown = |progress| {
+            MachineInstall {
+                machine: "u@box".into(),
+                progress,
+            }
+            .shown()
+        };
+        let upload = shown(MachineInstallProgress::Upload {
+            sent: 49_550_000,
+            total: 198_200_000,
+        });
+        assert_eq!(
+            upload.label.as_deref(),
+            Some("Sending the Cate runtime to u@box")
+        );
+        assert_eq!(upload.share, Some(0.25));
+        assert_eq!(upload.detail.as_deref(), Some("49.5 of 198.2 MB"));
+        let install = shown(MachineInstallProgress::Install);
+        assert_eq!(
+            install.label.as_deref(),
+            Some("Installing the Cate runtime on u@box")
+        );
+        assert_eq!(install.share, None);
+        assert_eq!(install.detail.as_deref(), Some("Finishing setup"));
+    }
 
     #[test]
     fn folder_paths_walk_up_and_down_as_legacy_paths() {

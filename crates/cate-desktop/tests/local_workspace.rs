@@ -9,6 +9,8 @@ mod phase2_web_security;
 
 #[path = "local_workspace/open_workspaces.rs"]
 mod open_workspaces;
+#[path = "local_workspace/outages.rs"]
+mod outages;
 
 use cate_client::ReconnectState;
 use cate_desktop::{
@@ -256,9 +258,7 @@ async fn live(driver: &mut LocalReconnectSession) {
         assert!(
             !matches!(
                 driver.state(),
-                ReconnectState::Blocked { .. }
-                    | ReconnectState::Exhausted
-                    | ReconnectState::Stopped
+                ReconnectState::Blocked { .. } | ReconnectState::Stopped
             ),
             "{:?}",
             driver.failure()
@@ -1175,64 +1175,6 @@ fn seed_native_desktop_runtime_lifecycle_fixture() {
             pins.select_current(&InstalledEngineVerifier::new(), &installed)
                 .await
                 .unwrap()
-        );
-    });
-}
-
-#[test]
-#[ignore = "fixture producer for the signed native desktop engine recovery probe"]
-fn seed_native_desktop_engine_recovery_fixture() {
-    use std::io::Read;
-
-    run(async {
-        let (fixture, root, device) = native_engine_recovery_paths();
-        let mut secret = Vec::new();
-        std::io::stdin().take(257).read_to_end(&mut secret).unwrap();
-        let signer = SigningKey::from_pkcs8(&secret).unwrap();
-        secret.fill(0);
-        let previous = install_update_source_with_signer(&root, &signer);
-        let quoted = |path: &Path| format!("'{}'", path.to_str().unwrap().replace('\'', "'\\''"));
-        let failing = fixture.join("failing-engine");
-        fs::write(
-            &failing,
-            format!(
-                "#!/bin/sh\ncase \"$1\" in\nversion) exec {} \"$@\" ;;\nserve) printf 'candidate serve attempted\\n' >> {} ;;\nesac\nexit 78\n",
-                quoted(&executable()),
-                quoted(&fixture.join("candidate-serve-attempts")),
-            ),
-        )
-        .unwrap();
-        fs::set_permissions(&failing, fs::Permissions::from_mode(0o700)).unwrap();
-        let failed = install_with_signer(&root, &failing, &signer, |_| {});
-        let pins =
-            DeviceEnginePins::initialize(device, root, failed.release().manifest().target.clone())
-                .await
-                .unwrap();
-        let verifier = InstalledEngineVerifier::new();
-        assert!(pins.select_current(&verifier, &previous).await.unwrap());
-        assert!(pins.select_current(&verifier, &failed).await.unwrap());
-        assert_eq!(
-            pins.current().await.unwrap().as_ref(),
-            Some(&failed.release().manifest().build)
-        );
-    });
-}
-
-#[test]
-#[ignore = "fixture assertion for the signed native desktop engine recovery probe"]
-fn verify_native_desktop_engine_recovery_fixture() {
-    run(async {
-        let (fixture, root, device) = native_engine_recovery_paths();
-        let pins = DeviceEnginePins::open(device, root, cate_protocol::BuildInfo::default().target)
-            .await
-            .unwrap();
-        assert_eq!(
-            pins.current().await.unwrap().as_deref(),
-            Some("cate-test-update-source")
-        );
-        assert_eq!(
-            fs::read(fixture.join("candidate-serve-attempts")).unwrap(),
-            b"candidate serve attempted\n"
         );
     });
 }
@@ -2875,7 +2817,10 @@ fn approved_busy_update_restarts_the_selected_build_and_decline_keeps_running() 
         let mut withdrawn = workspace
             .request_busy_update(&mut navigation, window)
             .unwrap();
-        assert_eq!(withdrawn.target(), &cate_protocol::VersionInfo::default());
+        assert_eq!(
+            withdrawn.prompt().target(),
+            &cate_protocol::VersionInfo::default()
+        );
         assert!(navigation.close_window(window));
         timeout(Duration::from_secs(1), withdrawn.withdrawn())
             .await
@@ -2967,6 +2912,15 @@ fn approved_busy_update_restarts_the_selected_build_and_decline_keeps_running() 
 }
 
 async fn launch_busy_terminal(client: &mut LocalReconnectSession) -> cate_model::EpochId {
+    launch_program(client, "/bin/sleep", &["60"]).await.0
+}
+
+/// Starts a program in the workspace's first terminal.
+async fn launch_program(
+    client: &mut LocalReconnectSession,
+    program: &str,
+    args: &[&str],
+) -> (cate_model::EpochId, u64) {
     use cate_client::SessionActionOutcome;
     use cate_protocol::{file_rpc::FilePath, terminal_rpc as terminal};
 
@@ -2987,8 +2941,8 @@ async fn launch_busy_terminal(client: &mut LocalReconnectSession) -> cate_model:
         .launch_terminal(terminal::LaunchRequest {
             session,
             operation: 1,
-            program: FilePath::Utf8("/bin/sleep".into()),
-            args: vec!["60".into()],
+            program: FilePath::Utf8(program.into()),
+            args: args.iter().map(|arg| (*arg).into()).collect(),
             environment: Default::default(),
             size: cate_protocol::terminal_screen::Size {
                 cols: 80,
@@ -3012,14 +2966,12 @@ async fn launch_busy_terminal(client: &mut LocalReconnectSession) -> cate_model:
         client.step().await.unwrap();
     };
     assert_eq!(result.action, launch);
-    assert!(matches!(
-        result.result,
-        Ok(SessionActionOutcome::Launch(
-            terminal::LaunchOutcome::Started { .. }
-        ))
-    ));
-
-    epoch
+    let Ok(SessionActionOutcome::Launch(terminal::LaunchOutcome::Started { terminal, .. })) =
+        result.result
+    else {
+        panic!("the terminal did not start");
+    };
+    (epoch, terminal)
 }
 
 fn local_driver(connection: &mut DesktopWorkspaceConnection) -> &mut LocalSelectedWorkspace {

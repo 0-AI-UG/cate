@@ -117,6 +117,8 @@ pub(super) struct ShareScreen {
     pub(super) scope: ShareScope,
     pub(super) access: Option<Arc<rpc::DirectAccessSnapshot>>,
     pub(super) network: Option<Arc<rpc::DirectNetworkSnapshot>>,
+    /// Who can join as last read, also while Share is closed.
+    pub(super) shared: Option<rpc::DirectNetworkMode>,
     busy: bool,
     pub(super) error: Option<String>,
     /// The device whose Remove waits for confirmation.
@@ -201,6 +203,11 @@ pub(super) struct WorkspaceShare {
 impl WorkspaceShare {
     pub(super) fn screen(&self) -> &ShareScreen {
         &self.screen
+    }
+
+    /// Whether the replies that arrive are for Share.
+    pub(super) fn takes_requests(&self) -> bool {
+        self.screen.open || self.pending.is_some()
     }
 
     pub(super) fn refresh(&mut self) {
@@ -430,12 +437,13 @@ impl WorkspaceShare {
     fn reset(&mut self, open: bool) {
         self.screen = ShareScreen {
             open,
+            shared: self.screen.shared,
             ..ShareScreen::default()
         };
         self.pending = None;
         self.inviting = false;
         self.reload = open;
-        self.reload_network = open;
+        self.reload_network = open || self.screen.shared.is_none();
     }
 
     pub(super) fn reconcile(&mut self, mut client: Option<&mut LocalReconnectSession>) {
@@ -446,13 +454,16 @@ impl WorkspaceShare {
             if let Some(client) = client.as_deref_mut() {
                 client.cancel_direct_access();
             }
+            self.screen.shared = None;
             self.reset(self.screen.open);
         }
-        let Some(client) = client.filter(|_| connected && self.screen.open) else {
+        let Some(client) = client.filter(|_| connected) else {
             return;
         };
 
-        if let Some(result) = client.take_direct_access_reply()
+        // Availability asks through the same requests while Share does not.
+        if self.takes_requests()
+            && let Some(result) = client.take_direct_access_reply()
             && let Some(pending) = self.pending.take()
         {
             self.screen.busy = false;
@@ -468,9 +479,11 @@ impl WorkspaceShare {
                         self.screen.code = None;
                         self.screen.invite = self.inviting;
                     }
+                    self.screen.shared = Some(snapshot.mode);
                     self.screen.network = Some(Arc::new(snapshot));
                 }
                 (Operation::ChangeNetwork, Ok(DirectAccessResponse::Network(snapshot))) => {
+                    self.screen.shared = Some(snapshot.mode);
                     self.screen.network = Some(Arc::new(snapshot));
                     self.screen.access = None;
                     self.screen.removing = None;

@@ -368,14 +368,6 @@ fn commit_header(repo: &gix::Repository, value: &str) -> Result<(gix::ObjectId, 
     Ok((id, header.size()))
 }
 
-pub(super) fn tree_side(
-    repo: &gix::Repository,
-    commit: &gix::Commit<'_>,
-    path: &Path,
-) -> Result<DiffSide, RpcError> {
-    Ok(capture_tree_side(repo, commit, path, MAX_DIFF_SIDE_BYTES)?.into_diff_side())
-}
-
 pub(super) fn capture_tree_side(
     repo: &gix::Repository,
     commit: &gix::Commit<'_>,

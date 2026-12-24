@@ -2995,6 +2995,23 @@ exec /bin/cat "${0%/*}/$asset"
             None
         );
         assert_eq!(binary_requests(), 2);
+        // What a refused folder beside it does: reach the running workspace,
+        // ask what would end and stop it for everyone.
+        let running = workspaces.running_here();
+        let at = |folder| cate_desktop::RunningAt::Machine(preparation().unwrap(), folder);
+        assert!(running.work(at(project)).await.unwrap().is_empty());
+        assert!(running.work(at(nested.to_str().unwrap())).await.is_err());
+        running.stop(at(project)).await.unwrap();
+        timeout(Duration::from_secs(5), async {
+            while cate_foundation::read_workspace_stop(&config.runtime)
+                .unwrap()
+                .is_none()
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
         let client = saved.client_mut().unwrap();
         client.stop();
         client.persist().await.unwrap();

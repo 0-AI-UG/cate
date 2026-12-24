@@ -10,15 +10,21 @@ use super::{
     node_dock::{DockOwner, NodeBodies, placeholder},
     window_dock::{DisplayBounds, DockDemand},
 };
-use crate::native_ui::{app_menu::RunCommand, design, palette::ShellCommand};
+use crate::native_ui::{
+    app_menu::RunCommand,
+    design::{self, ui_px},
+    palette::ShellCommand,
+    status_card,
+};
 use cate_model::{
     DockId, PanelId, PanelKind, PlacementTarget, Rect, WindowId, canvas::dock_frames,
 };
 use gpui_kit::{
-    AnyElement, App, AsyncWindowContext, Bounds, Context, DispatchPhase, DisplayId, FocusHandle,
-    IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels,
-    Render, Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowHandle,
-    WindowOptions, canvas, component::ActiveTheme, div, point, prelude::*, px, size,
+    AnyElement, App, AsyncWindowContext, Bounds, Context, DispatchPhase, DisplayId, Entity,
+    FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseMoveEvent, MouseUpEvent,
+    Pixels, Render, Role, SharedString, Subscription, TitlebarOptions, WeakEntity, Window,
+    WindowBounds, WindowHandle, WindowOptions, canvas, component::ActiveTheme, div, point,
+    prelude::*, px, size,
 };
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -30,6 +36,10 @@ pub(in crate::native_ui) struct DetachedWindow {
     canvas: WeakEntity<WorkspaceCanvas>,
     window: WindowId,
     focus: FocusHandle,
+    /// Has the keyboard while the workspace cannot be used.
+    cover: FocusHandle,
+    /// What had it before, and gets it back.
+    returns: Option<FocusHandle>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -84,9 +94,80 @@ impl Render for DetachedWindow {
         let Some(canvas) = self.canvas.upgrade() else {
             return root;
         };
+        let cover = self.cover(&canvas, window, cx);
         let id = self.window.clone();
         let body = canvas.update(cx, |canvas, cx| canvas.render_detached(&id, window, cx));
-        root.child(body).child(design::top_layer(window, cx))
+        root.child(body)
+            .children(cover)
+            .child(design::top_layer(window, cx))
+    }
+}
+
+/// Why the workspace cannot be used: the title and message of the card in the
+/// main window, or nothing yet.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::native_ui) struct Covered {
+    pub said: Option<(SharedString, Option<String>)>,
+}
+
+impl DetachedWindow {
+    /// Keeps pointer and keyboard from the panels while the workspace cannot
+    /// be used. The main window has what helps.
+    fn cover(
+        &mut self,
+        canvas: &Entity<WorkspaceCanvas>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let covered = canvas.read(cx).covered.clone();
+        let held = self.cover.is_focused(window);
+        if covered.is_some() != held {
+            let target = if held {
+                self.returns.take().unwrap_or_else(|| self.focus.clone())
+            } else {
+                self.returns = window.focused(cx);
+                self.cover.clone()
+            };
+            window.defer(cx, move |window, cx| window.focus(&target, cx));
+        }
+        covered.map(|covered| {
+            div()
+                .id("connection-blocker")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .track_focus(&self.cover)
+                .flex()
+                .items_center()
+                .justify_center()
+                .children(covered.said.map(|(title, message)| {
+                    status_card::surface(400.0, cx)
+                        .id("connection-status-card")
+                        .role(Role::Group)
+                        .aria_label(title.clone())
+                        .p(ui_px(6.0))
+                        .child(status_card::quiet_line(title, message, None, cx))
+                }))
+                .into_any_element()
+        })
+    }
+}
+
+impl WorkspaceCanvas {
+    /// The keyboard of its panels.
+    pub(in crate::native_ui) fn keyboard(&self) -> &FocusHandle {
+        &self.focus
+    }
+
+    pub(in crate::native_ui) fn set_covered(
+        &mut self,
+        covered: Option<Covered>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.covered != covered {
+            self.covered = covered;
+            cx.notify();
+        }
     }
 }
 
@@ -405,6 +486,8 @@ fn open_detached(
                 canvas,
                 window: id,
                 focus,
+                cover: cx.focus_handle(),
+                returns: None,
                 _subscriptions: subscriptions,
             }
         })

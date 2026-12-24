@@ -46,7 +46,7 @@ mod canvas_close;
 mod closing;
 pub(super) use browser_panel::{KEYBOARD_CONTEXT, bind_browser_keys, key_code, page_key};
 mod detached;
-pub(super) use detached::DetachedWindow;
+pub(super) use detached::{Covered, DetachedWindow};
 mod dropped_files;
 mod editor_close;
 mod editor_panel;
@@ -82,6 +82,10 @@ pub(super) use terminal_close::close_asks as terminal_close_asks;
 pub(super) use terminal_close::closes_recoverably as terminal_closes_recoverably;
 pub(super) use terminal_close::tab_title as terminal_tab_title;
 pub(super) use terminal_close::titled_program as terminal_titled_program;
+pub(super) use {
+    agent_status::{agent_title, panel_agent},
+    worktree_tint::{folder_root, mix, tint_key},
+};
 mod terminal_drop;
 mod terminal_find;
 mod terminal_ime;
@@ -141,11 +145,6 @@ pub(super) struct WorkspaceCanvas {
     wallpaper: Option<Arc<RenderImage>>,
     /// Settings › Canvas: new panels wait for a picked spot.
     placement_picker: bool,
-    /// The agent session a Review panel filters to once it lists it; the
-    /// panel is unknown while a new Review panel is still being created.
-    pending_review_source: Option<(Option<PanelId>, cate_protocol::terminal_rpc::SessionId)>,
-    /// Fails `pending_review_source` if Review never lists the session.
-    pending_review_deadline: Option<gpui_kit::Task<()>>,
     /// The terminal whose connected context is previewed.
     agent_context_preview: Option<PanelId>,
     /// The terminal whose agent changes Review never opened.
@@ -157,6 +156,7 @@ pub(super) struct WorkspaceCanvas {
     review_displays: super::review_session::ReviewDisplays,
     /// Review panels' open search fields (client-only, like legacy).
     review_search: BTreeMap<PanelId, review_panel::ReviewSearch>,
+    review_trees: RefCell<BTreeMap<PanelId, review_panel::ReviewTree>>,
     /// Each live Files panel's view, and whether it shows its tree.
     files_views: BTreeMap<PanelId, (AnyView, bool)>,
     files_sidebars: BTreeMap<PanelId, Entity<super::files::FilesPane>>,
@@ -172,6 +172,8 @@ pub(super) struct WorkspaceCanvas {
     presence: watch::Sender<Option<PresenceInput>>,
     presence_attachment: Option<u64>,
     terminal_focus: Option<PanelId>,
+    /// The workspace cannot be used now; what its detached windows say.
+    covered: Option<detached::Covered>,
     terminal_keys: terminal_keys::PressedKeys,
     terminal_ime: terminal_ime::TerminalIme,
     terminal_focus_reported: Option<TerminalResource>,
@@ -277,8 +279,6 @@ impl WorkspaceCanvas {
             relations_enabled: true,
             wallpaper: None,
             placement_picker: true,
-            pending_review_source: None,
-            pending_review_deadline: None,
             agent_context_preview: None,
             agent_changes_failed: None,
             agents: Arc::default(),
@@ -287,6 +287,7 @@ impl WorkspaceCanvas {
             review,
             review_displays: Default::default(),
             review_search: BTreeMap::new(),
+            review_trees: RefCell::default(),
             files_views: BTreeMap::new(),
             files_sidebars: BTreeMap::new(),
             closes: closing::Closes::default(),
@@ -301,6 +302,7 @@ impl WorkspaceCanvas {
             presence: ports.presence,
             presence_attachment: None,
             terminal_focus: None,
+            covered: None,
             terminal_keys: terminal_keys::PressedKeys::default(),
             terminal_ime: terminal_ime::TerminalIme::new(ports.terminal_ime_reset),
             terminal_focus_reported: None,
@@ -677,6 +679,9 @@ impl WorkspaceCanvas {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.covered.is_some() {
+            return;
+        }
         if event.keystroke.key == "escape" && self.cancel_relation_bend(cx) {
             cx.stop_propagation();
             return;
@@ -1393,7 +1398,6 @@ impl WorkspaceCanvas {
             self.focus.focus(window, cx);
         }
         self.refresh_flyouts(window, cx);
-        self.apply_pending_review_source();
         self.apply_terminal_open_focus(window, cx);
         self.apply_file_open(window, cx);
         self.apply_pull_request_panels(window, cx);

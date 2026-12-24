@@ -106,20 +106,17 @@ impl WorkspacesView {
         &mut self,
         workspace: DesktopWorkspace,
         modifiers: Modifiers,
-        clicks: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         // The list takes the keyboard so Delete closes the selection.
         window.focus(&self.sidebar_focus, cx);
-        let shown = matches!(&self.snapshot.screen, super::Screen::Workspace { folder, .. } if *folder == workspace);
+        let shown = self.shown_workspace() == Some(&workspace);
         let plain = !(modifiers.shift || modifiers.platform || modifiers.control);
-        if plain && (clicks >= 2 || shown) {
+        if plain && shown {
             self.sidebar_selection.clear();
-            if !shown {
-                self.switch_workspace(workspace.clone(), cx);
-            }
-            self.begin_workspace_rename(workspace, window, cx);
+            self.show_canvas(&workspace, cx);
+            cx.notify();
             return;
         }
         let listed = &self.snapshot.history.listed;
@@ -150,6 +147,9 @@ impl WorkspacesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some((_, canvas)) = &self.canvas {
+            canvas.update(cx, |canvas, _| canvas.leave_keyboard());
+        }
         let seed = self.snapshot.history.name(&workspace);
         let input = cx.new(|cx| InputState::new(window, cx).default_value(seed.clone()));
         let events = cx.subscribe_in(&input, window, |view, input, event, _, cx| {

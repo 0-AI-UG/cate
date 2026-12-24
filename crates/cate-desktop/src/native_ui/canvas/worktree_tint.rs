@@ -89,7 +89,11 @@ fn checkout_key<'a>(
 }
 
 /// The color key of the checkout `panel` works in.
-fn tint_key<'a>(document: &'a Document, panel: &PanelId, root: Option<&str>) -> Option<&'a str> {
+pub(in crate::native_ui) fn tint_key<'a>(
+    document: &'a Document,
+    panel: &PanelId,
+    root: Option<&str>,
+) -> Option<&'a str> {
     checkout_key(document, &panel_checkout(document, panel, root)?, root)
 }
 
@@ -155,7 +159,7 @@ pub(super) fn checkout_name(worktree: &Worktree) -> String {
 
 /// The workspace folder on its runtime machine, which the primary
 /// worktree's path names; unknown for a direct workspace.
-fn folder_root(folder: &cate_desktop::DesktopWorkspace) -> Option<&str> {
+pub(in crate::native_ui) fn folder_root(folder: &cate_desktop::DesktopWorkspace) -> Option<&str> {
     match folder {
         cate_desktop::DesktopWorkspace::Local(path) => path.to_str(),
         cate_desktop::DesktopWorkspace::Remote { folder, .. } => Some(folder),
@@ -204,7 +208,7 @@ impl WorkspaceCanvas {
 }
 
 /// `share` of `tint` over `base`, like CSS `color-mix`.
-pub(super) fn mix(tint: Hsla, base: Hsla, share: f32) -> Hsla {
+pub(in crate::native_ui) fn mix(tint: Hsla, base: Hsla, share: f32) -> Hsla {
     let (a, b) = (Rgba::from(tint), Rgba::from(base));
     let lerp = |x: f32, y: f32| x * share + y * (1.0 - share);
     Rgba {

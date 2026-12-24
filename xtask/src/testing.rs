@@ -625,6 +625,14 @@ pub(crate) fn e2e(args: &[String]) -> Result {
             return Err(format!("no native E2E scenario named {id}").into());
         }
     }
+    // First, as it is built in the place of the one under test.
+    #[cfg(unix)]
+    let older = {
+        let workspace = root();
+        let target =
+            workspace.join(std::env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into()));
+        older_fixture_engine(&workspace, &target, false, "update-source", false)?
+    };
     let mut build = cargo();
     build.arg("build");
     let mut executables = binaries(
@@ -647,6 +655,8 @@ pub(crate) fn e2e(args: &[String]) -> Result {
         .env("CATE_E2E_ENGINE", engine)
         .env("CATE_E2E_CLI", cli)
         .env("CATE_E2E_BROWSER_HOST", browser);
+    #[cfg(unix)]
+    test.env("CATE_E2E_OLDER_ENGINE", older);
     if let Some(id) = filter {
         test.args(["--exact", id]);
     }
@@ -672,14 +682,6 @@ pub(crate) fn older_fixture_engine(
     // The repair fixture backports repair to the preceding wire version.
     let compatibility = incompatible.then_some(cate_protocol::COMPATIBILITY_VERSION - 1);
     product_fixture_engine(root, target, isolated, name, compatibility)
-}
-
-/// An older product whose runtime speaks the next wire version: a runtime this
-/// desktop cannot use and must not try to replace.
-#[cfg(unix)]
-pub(crate) fn newer_wire_fixture_engine(root: &Path, target: &Path, name: &str) -> Result<PathBuf> {
-    let compatibility = cate_protocol::COMPATIBILITY_VERSION + 1;
-    product_fixture_engine(root, target, false, name, Some(compatibility))
 }
 
 #[cfg(unix)]

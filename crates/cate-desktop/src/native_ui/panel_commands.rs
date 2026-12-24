@@ -3,7 +3,10 @@
 //! panel type with commands that ask for a menu item. Each command acts on
 //! the focused panel of its type and is disabled otherwise.
 
-use super::browser_tabs::{ForceReloadPage, GoBack, GoForward, ReloadPage};
+use super::{
+    browser_tabs::{ForceReloadPage, GoBack, GoForward, ReloadPage},
+    review::RefreshReview,
+};
 use gpui_kit::{Action, Menu, MenuItem};
 
 pub(super) struct PanelCommand {
@@ -27,31 +30,41 @@ impl PanelCommand {
 
 /// Legacy `src/panels/*/definition.ts` commands that the native panels
 /// implement.
-pub(super) const PANEL_DEFINITIONS: &[PanelDefinition] = &[PanelDefinition {
-    label: "Browser",
-    commands: &[
-        PanelCommand {
-            title: "Reload",
-            menu: true,
-            action: || Box::new(ReloadPage),
-        },
-        PanelCommand {
-            title: "Force Reload",
-            menu: true,
-            action: || Box::new(ForceReloadPage),
-        },
-        PanelCommand {
-            title: "Back",
-            menu: true,
-            action: || Box::new(GoBack),
-        },
-        PanelCommand {
-            title: "Forward",
-            menu: true,
-            action: || Box::new(GoForward),
-        },
-    ],
-}];
+pub(super) const PANEL_DEFINITIONS: &[PanelDefinition] = &[
+    PanelDefinition {
+        label: "Browser",
+        commands: &[
+            PanelCommand {
+                title: "Reload",
+                menu: true,
+                action: || Box::new(ReloadPage),
+            },
+            PanelCommand {
+                title: "Force Reload",
+                menu: true,
+                action: || Box::new(ForceReloadPage),
+            },
+            PanelCommand {
+                title: "Back",
+                menu: true,
+                action: || Box::new(GoBack),
+            },
+            PanelCommand {
+                title: "Forward",
+                menu: true,
+                action: || Box::new(GoForward),
+            },
+        ],
+    },
+    PanelDefinition {
+        label: "Review",
+        commands: &[PanelCommand {
+            title: "Refresh Review",
+            menu: false,
+            action: || Box::new(RefreshReview),
+        }],
+    },
+];
 
 /// The Panel menu: one submenu per definition with menu commands.
 pub(super) fn panel_menu(definitions: &[PanelDefinition]) -> Menu {

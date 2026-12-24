@@ -615,6 +615,7 @@ fn selected_recorded_edit_reaches_a_new_native_review_terminal_as_one_prompt() {
             &EditDiffRequest {
                 record: selected.id,
                 path: path("one.txt"),
+                page: 0,
             },
         )
         .await
@@ -705,8 +706,17 @@ fn git(cwd: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().into()
 }
 
+/// What stays the same when Git no longer shows what is uncommitted.
+fn settled(records: &[agent::RecordedEdit]) -> Vec<agent::RecordedEdit> {
+    let mut records = records.to_vec();
+    for file in records.iter_mut().flat_map(|record| &mut record.files) {
+        file.uncommitted = false;
+    }
+    records
+}
+
 #[test]
-fn matching_commit_groups_only_unambiguous_captured_additions_and_survives_restart() {
+fn matching_commit_names_each_captured_change_and_survives_restart() {
     run(async {
         let (fixture, config) = config();
         let cwd = config.runtime.workspace();
@@ -728,7 +738,7 @@ fn matching_commit_groups_only_unambiguous_captured_additions_and_survives_resta
         launch_fixture_source(&mut peer, cwd, &source).await;
         let request = EditHistoryRequest {
             checkout: None,
-            source: Some(source),
+            source: Some(source.panel),
             before: None,
             limit: 8,
         };
@@ -738,11 +748,12 @@ fn matching_commit_groups_only_unambiguous_captured_additions_and_survives_resta
             initial
                 .records
                 .iter()
-                .all(|record| record.matching_commit.is_none())
+                .all(|record| record.commit().is_none())
         );
         let selected = EditDiffRequest {
             record: initial.records[4].id,
             path: path("first.txt"),
+            page: 0,
         };
         let diff = read::<agent::ReadEditDiff>(&mut peer, &selected).await;
 
@@ -757,6 +768,14 @@ fn matching_commit_groups_only_unambiguous_captured_additions_and_survives_resta
                 "different.txt",
             ],
         );
+        let initial = read::<agent::EditHistory>(&mut peer, &request).await;
+        let uncommitted: Vec<_> = initial
+            .records
+            .iter()
+            .map(|record| record.files[0].uncommitted)
+            .collect();
+        // The newest edit was overwritten, so Git no longer shows it.
+        assert_eq!(uncommitted, [false, true, true, true, true]);
         let pending = peer
             .send::<agent::PollEditHistory>(&EditHistoryPoll {
                 page: request.clone(),
@@ -777,7 +796,7 @@ fn matching_commit_groups_only_unambiguous_captured_additions_and_survives_resta
             panic!("Review poll returned {reply:?}");
         };
         let observed = agent::PollEditHistory::decode_output(reply).unwrap();
-        assert_eq!(observed.cursor.revision, initial.cursor.revision + 1);
+        assert!(observed.cursor.revision > initial.cursor.revision);
         assert_eq!(
             observed
                 .records
@@ -790,19 +809,19 @@ fn matching_commit_groups_only_unambiguous_captured_additions_and_survives_resta
                 .map(|record| record.id)
                 .collect::<Vec<_>>()
         );
-        assert!(
-            observed.records[..3]
-                .iter()
-                .all(|record| record.matching_commit.is_none())
-        );
-        assert!(
-            observed.records[3..]
-                .iter()
-                .all(|record| record.matching_commit.as_ref() == Some(&commit))
-        );
+        assert!(observed.records[0].commit().is_none());
+        for record in &observed.records[1..] {
+            let found = record.commit().unwrap();
+            assert_eq!(found.id, commit);
+            assert_eq!(found.message.as_deref(), Some("Record fixture additions"));
+            assert!(found.date.is_some() && record.created_at.is_some());
+            assert!(!record.files[0].uncommitted);
+        }
         assert_eq!(
-            read::<agent::ReadEditDiff>(&mut peer, &selected).await,
-            diff
+            read::<agent::ReadEditDiff>(&mut peer, &selected)
+                .await
+                .fragment,
+            diff.fragment
         );
 
         drop(peer);
@@ -818,11 +837,12 @@ fn matching_commit_groups_only_unambiguous_captured_additions_and_survives_resta
         let mut peer = ScreenPeer::open(&config, Some(185), false).await;
         let retained = read::<agent::EditHistory>(&mut peer, &request).await;
         assert_ne!(retained.cursor.epoch, epoch);
-        assert_eq!(retained.cursor.revision, observed.cursor.revision);
         assert_eq!(retained.records, observed.records);
         assert_eq!(
-            read::<agent::ReadEditDiff>(&mut peer, &selected).await,
-            diff
+            read::<agent::ReadEditDiff>(&mut peer, &selected)
+                .await
+                .fragment,
+            diff.fragment
         );
         drop(peer);
         shutdown.send(()).unwrap();
@@ -831,7 +851,7 @@ fn matching_commit_groups_only_unambiguous_captured_additions_and_survives_resta
 }
 
 #[test]
-fn matching_commit_groups_registered_linked_worktrees_with_exact_checkout_identity() {
+fn matching_commit_reads_each_registered_checkout_and_no_other_repository() {
     run(async {
         let (fixture, config) = config();
         let cwd = config.runtime.workspace();
@@ -876,7 +896,7 @@ fn matching_commit_groups_registered_linked_worktrees_with_exact_checkout_identi
         launch_fixture_source(&mut peer, cwd, &source).await;
         let request = EditHistoryRequest {
             checkout: None,
-            source: Some(source),
+            source: Some(source.panel),
             before: None,
             limit: 8,
         };
@@ -886,7 +906,7 @@ fn matching_commit_groups_registered_linked_worktrees_with_exact_checkout_identi
             initial
                 .records
                 .iter()
-                .all(|record| record.matching_commit.is_none())
+                .all(|record| record.commit().is_none())
         );
         let selected = EditDiffRequest {
             record: initial
@@ -896,14 +916,15 @@ fn matching_commit_groups_registered_linked_worktrees_with_exact_checkout_identi
                 .unwrap()
                 .id,
             path: path("linked/same.txt"),
+            page: 0,
         };
         let diff = read::<agent::ReadEditDiff>(&mut peer, &selected).await;
         drop(peer);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
 
-        // Replace the captured checkout at its old name with a checkout of
-        // the same branch and matching bytes. It must not inherit the capture.
+        // Replace the captured checkout at its old name with another checkout
+        // of the same branch. The repository still holds the captured change.
         git(cwd, &["worktree", "move", "stale", "retired"]);
         git(
             cwd,
@@ -942,31 +963,29 @@ fn matching_commit_groups_registered_linked_worktrees_with_exact_checkout_identi
         let mut peer = ScreenPeer::open(&config, Some(187), false).await;
         let restarted = read::<agent::EditHistory>(&mut peer, &request).await;
         assert_ne!(restarted.cursor.epoch, epoch);
-        assert_eq!(restarted.records, initial.records);
-        let matched = timeout(
-            Duration::from_secs(5),
-            read::<agent::PollEditHistory>(
-                &mut peer,
-                &EditHistoryPoll {
-                    page: request,
-                    after: restarted.cursor,
-                },
-            ),
-        )
-        .await
-        .unwrap();
-        assert_eq!(matched.records.len(), 7);
-        for record in &matched.records {
-            let expected = match &record.files[0].changed.path {
-                FilePath::Utf8(path) if path == "same.txt" => Some(primary_commit.as_str()),
-                FilePath::Utf8(path) if path == "linked/same.txt" => Some(linked_commit.as_str()),
-                _ => None,
+        assert_eq!(restarted.records.len(), 7);
+        let stale_commit = git(&stale, &["rev-parse", "HEAD"]);
+        for file in restarted.records.iter().flat_map(|record| &record.files) {
+            let FilePath::Utf8(path) = &file.changed.path else {
+                panic!("a UTF-8 path");
             };
-            assert_eq!(record.matching_commit.as_deref(), expected, "{record:?}");
+            let expected = if path.starts_with("foreign/") {
+                None
+            } else if path.starts_with("linked/") {
+                Some(linked_commit.as_str())
+            } else if path.starts_with("stale/") {
+                Some(stale_commit.as_str())
+            } else {
+                Some(primary_commit.as_str())
+            };
+            let found = file.commit.as_ref().map(|commit| commit.id.as_str());
+            assert_eq!(found, expected, "{path}");
         }
         assert_eq!(
-            read::<agent::ReadEditDiff>(&mut peer, &selected).await,
-            diff
+            read::<agent::ReadEditDiff>(&mut peer, &selected)
+                .await
+                .fragment,
+            diff.fragment
         );
         drop(peer);
         shutdown.send(()).unwrap();
@@ -1076,7 +1095,7 @@ fn captured_pull_request_uses_unambiguous_checkout_and_survives_removal() {
         let source = session_catalog(&mut peer).await.sessions.remove(0).id;
         let request = EditHistoryRequest {
             checkout: None,
-            source: Some(source.clone()),
+            source: Some(source.panel.clone()),
             before: None,
             limit: 8,
         };
@@ -1112,6 +1131,7 @@ fn captured_pull_request_uses_unambiguous_checkout_and_survives_removal() {
             &EditDiffRequest {
                 record: pr_edit.id,
                 path: pr_edit.files[0].changed.path.clone(),
+                page: 0,
             },
         )
         .await;
@@ -1143,6 +1163,7 @@ fn captured_pull_request_uses_unambiguous_checkout_and_survives_removal() {
         let selected = EditDiffRequest {
             record: page.records[5].id,
             path: path("pr-valid/first.txt"),
+            page: 0,
         };
         let diff = read::<agent::ReadEditDiff>(&mut peer, &selected).await;
 
@@ -1174,10 +1195,12 @@ fn captured_pull_request_uses_unambiguous_checkout_and_survives_removal() {
         let mut peer = ScreenPeer::open(&config, Some(192), false).await;
         let retained = read::<agent::EditHistory>(&mut peer, &request).await;
         assert_ne!(retained.cursor.epoch, epoch);
-        assert_eq!(retained.records, page.records);
+        assert_eq!(settled(&retained.records), settled(&page.records));
         assert_eq!(
-            read::<agent::ReadEditDiff>(&mut peer, &selected).await,
-            diff
+            read::<agent::ReadEditDiff>(&mut peer, &selected)
+                .await
+                .fragment,
+            diff.fragment
         );
         drop(peer);
         shutdown.send(()).unwrap();
@@ -1263,22 +1286,12 @@ fn seed_native_desktop_review_history() {
         assert!(trust.current().trusted);
         let profiles = edit_profiles(&root);
         let native_profile = &profiles[&AgentProvider::Codex];
-        let review_existing_terminal =
-            std::env::var("CATE_NATIVE_REVIEW_EXISTING_TERMINAL").as_deref() == Ok("1");
-        let hook_bridge = if review_existing_terminal {
-            Some(std::path::PathBuf::from(
-                std::env::var_os("CATE_TEST_CLI")
-                    .expect("supply the matching Cate CLI for a Review prompt"),
-            ))
-        } else {
-            native_profile.hook_bridge.clone()
-        };
         fs::write(
             root.join("review-agent-profiles.json"),
             serde_json::to_vec(&json!({ "codex": {
                 "executable": native_profile.executable,
                 "environment": native_profile.environment,
-                "hook_bridge": hook_bridge,
+                "hook_bridge": native_profile.hook_bridge,
             }}))
             .unwrap(),
         )
@@ -1512,6 +1525,7 @@ fn authenticated_claude_replacement_is_confined_and_survives_runtime_restart() {
         let selected = EditDiffRequest {
             record: record.id,
             path: path("café.txt"),
+            page: 0,
         };
         assert_eq!(record.files[0].changed.path, selected.path);
         assert_eq!(record.files[0].coverage, EditCoverage::Fragment);
@@ -1687,13 +1701,14 @@ fn authenticated_agent_edit_history_survives_terminal_close_and_restart() {
         assert_eq!(one.turn, two.turn);
         assert_eq!(older.next, None);
         let filtered = EditHistoryRequest {
-            source: Some(two.source.clone()),
+            source: Some(two.source.panel.clone()),
             limit: 8,
             ..request
         };
         let selected = EditDiffRequest {
             record: two.id,
             path: path("new.txt"),
+            page: 0,
         };
 
         fs::write(cwd.join("finish-edits"), b"").unwrap();
@@ -1728,10 +1743,13 @@ fn authenticated_agent_edit_history_survives_terminal_close_and_restart() {
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
 
-        let persisted = fs::read_to_string(config.runtime.directory().join("agent-edits.json"))
-            .expect("Review records must be durable before restarting the runtime");
-        let value: Value = serde_json::from_str(&persisted).unwrap();
-        assert_eq!(value["records"].as_array().unwrap().len(), 2);
+        // Every record has a file of its own, written before the restart.
+        let files: Vec<_> = fs::read_dir(config.runtime.directory().join("agent-edits"))
+            .unwrap()
+            .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+            .collect();
+        assert_eq!(files.len(), 2);
+        let persisted = files.concat();
         assert!(persisted.contains("recorded one") && persisted.contains("recorded two"));
         assert!(!persisted.contains(PRIVATE_REVIEW_PROMPT));
         assert!(!persisted.contains(PRIVATE_REVIEW_METADATA));
@@ -1823,7 +1841,7 @@ fn legacy_agent_edits_keep_reused_tool_ids_in_distinct_turns() {
             &mut peer,
             &EditHistoryRequest {
                 checkout: None,
-                source: Some(session.clone()),
+                source: Some(session.panel.clone()),
                 before: None,
                 limit: 8,
             },

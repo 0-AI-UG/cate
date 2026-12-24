@@ -57,6 +57,13 @@ impl WorkspaceCanvas {
         self.terminal_open_focus = pressed.then(|| panel.clone());
     }
 
+    /// A title edited in the sidebar keeps the keyboard, also when what was
+    /// just opened shows only now.
+    pub(in crate::native_ui) fn leave_keyboard(&mut self) {
+        self.terminal_open_focus = None;
+        self.browser_chrome.open_focus = None;
+    }
+
     /// Called as a window draws: the window the user is in hands the
     /// keyboard to the terminal they just opened.
     pub(super) fn apply_terminal_open_focus(

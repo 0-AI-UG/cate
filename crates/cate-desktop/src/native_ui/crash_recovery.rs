@@ -66,13 +66,7 @@ impl Reopen {
 
 impl OpenWindow {
     pub fn of(snapshot: &Snapshot, frame: Option<[f32; 4]>) -> Self {
-        let shown = match &snapshot.screen {
-            Screen::Workspace { folder, .. }
-            | Screen::Trust { folder, .. }
-            | Screen::OpeningFailed { folder, .. }
-            | Screen::RuntimeStopped { folder, .. } => Some(folder.clone()),
-            _ => None,
-        };
+        let shown = snapshot.screen.folder().cloned();
         let kept = snapshot
             .kept
             .values()

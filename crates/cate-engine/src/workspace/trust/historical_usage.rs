@@ -3,7 +3,9 @@ use crate::workspace::ReservedWorktrees;
 use crate::{
     AgentLaunchProfile, DocumentHandle, HistoricalCodexUsage, HistoricalUsageIncrement,
     TerminalSessions, UsagePrices,
-    agent_usage::{HistoricalClaudeUsage, HistoricalOpenCodeUsage, HistoricalPiUsage},
+    agent_usage::{
+        HistoricalClaudeUsage, HistoricalOpenCodeUsage, HistoricalPiUsage, profile_store,
+    },
 };
 use cate_foundation::ConfinedDirectory;
 use cate_model::{AgentProvider, Document, WorktreeId, WorktreeStatus};
@@ -125,24 +127,36 @@ impl TrustHandle {
             let document = held.1.document();
             let scope = Scope::capture(&root, &storage, root_identity, document)?;
             let linked = scope.linked.keys().map(PathBuf::as_path);
-            let reader = match provider {
-                AgentProvider::Codex => {
-                    HistoricalCodexUsage::discover_scoped(&profile, &root, linked)
-                        .map(Reader::Codex)
-                }
-                AgentProvider::ClaudeCode => {
-                    HistoricalClaudeUsage::discover_scoped(&profile, &root, linked)
-                        .map(Reader::Claude)
-                }
-                AgentProvider::OpenCode => {
-                    HistoricalOpenCodeUsage::discover_scoped(&profile, &root, linked)
-                        .map(Reader::OpenCode)
-                }
-                AgentProvider::Pi => {
-                    HistoricalPiUsage::discover_scoped(&profile, &root, linked).map(Reader::Pi)
-                }
-            }
-            .map_err(usage_io)?;
+            let missing = profile_store(provider, &profile).is_some_and(|store| {
+                std::fs::symlink_metadata(store)
+                    .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+            });
+            let reader = if missing {
+                // An agent that never ran here has no store and no sessions.
+                None
+            } else {
+                Some(
+                    match provider {
+                        AgentProvider::Codex => {
+                            HistoricalCodexUsage::discover_scoped(&profile, &root, linked)
+                                .map(Reader::Codex)
+                        }
+                        AgentProvider::ClaudeCode => {
+                            HistoricalClaudeUsage::discover_scoped(&profile, &root, linked)
+                                .map(Reader::Claude)
+                        }
+                        AgentProvider::OpenCode => {
+                            HistoricalOpenCodeUsage::discover_scoped(&profile, &root, linked)
+                                .map(Reader::OpenCode)
+                        }
+                        AgentProvider::Pi => {
+                            HistoricalPiUsage::discover_scoped(&profile, &root, linked)
+                                .map(Reader::Pi)
+                        }
+                    }
+                    .map_err(usage_io)?,
+                )
+            };
             if scope != Scope::capture(&root, &storage, root_identity, document)? {
                 return Err(stale());
             }
@@ -166,7 +180,7 @@ impl TrustHandle {
             document: document.clone(),
             authority,
             scope: Arc::new(scope),
-            reader: Some(reader),
+            reader,
             prices,
         })
     }

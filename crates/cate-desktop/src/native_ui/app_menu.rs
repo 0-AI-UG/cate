@@ -115,6 +115,11 @@ pub(super) fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-o", RunCommand(ShellCommand::OpenWorkspace), None),
         KeyBinding::new("shift-cmd-o", RunCommand(ShellCommand::OpenFolder), None),
         KeyBinding::new(
+            "shift-cmd-s",
+            RunCommand(ShellCommand::ShareWorkspace),
+            Some(super::editor::NO_EDITOR),
+        ),
+        KeyBinding::new(
             "shift-cmd-g",
             RunCommand(ShellCommand::OpenRepository),
             None,
@@ -468,6 +473,10 @@ impl WorkspacesView {
     /// Whether the focused panel can take an action meant for one panel;
     /// other commands decide for themselves.
     fn can_run(&self, command: ShellCommand, window: &Window, cx: &App) -> bool {
+        // A covered workspace takes no command (Electron `inert`).
+        if matches!(command, ShellCommand::Canvas(_)) && self.covered() {
+            return false;
+        }
         match (command, &self.canvas) {
             (ShellCommand::Canvas(command), Some((_, canvas))) => {
                 canvas.read(cx).can_take(command, window, cx)
@@ -535,12 +544,17 @@ impl WorkspacesView {
 
     /// Gives the keyboard back after its element went away: the nearest
     /// focusable ancestor, else the shown canvas. The shell's actions (menu
-    /// bar, shortcuts) dispatch from there.
+    /// bar, shortcuts) dispatch from there. Without either nobody has it, so
+    /// what shows next (a card on the way to a workspace) can take it.
     pub(super) fn restore_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(target) = window.focus_lost_restore_target(cx) {
             window.focus(&target, cx);
-        } else if let Some((_, canvas)) = &self.canvas {
+        } else if let (super::Screen::Workspace { .. }, Some((_, canvas))) =
+            (&self.snapshot.screen, &self.canvas)
+        {
             canvas.update(cx, |canvas, cx| canvas.take_keyboard(window, cx));
+        } else {
+            window.blur(cx);
         }
     }
 
@@ -676,7 +690,7 @@ impl WorkspacesView {
     }
 
     fn cycle_workspace(&mut self, step: isize, cx: &mut Context<Self>) {
-        if let super::Screen::Workspace { folder, .. } = &self.snapshot.screen
+        if let Some(folder) = self.shown_workspace()
             && let Some(next) = cycled(&self.snapshot.history.listed, folder, step)
         {
             self.switch_workspace(next, cx);

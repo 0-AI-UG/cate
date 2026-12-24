@@ -262,7 +262,7 @@ async fn a_failed_claude_tool_report_remains_visible_without_recording_edits() {
                 .peer
                 .request::<agent::EditHistory>(&agent::EditHistoryRequest {
                     checkout: None,
-                    source: Some(run.target.session.clone()),
+                    source: Some(run.target.session.panel.clone()),
                     before: None,
                     limit: 1,
                 })

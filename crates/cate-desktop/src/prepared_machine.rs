@@ -83,6 +83,22 @@ impl PreparedMachine {
         .await
     }
 
+    /// Reaches a workspace that already runs on the machine.
+    pub(crate) fn endpoint(
+        &self,
+        workspace: &str,
+        data_root: String,
+    ) -> crate::machine_workspace::MachineWorkspaceEndpoint {
+        crate::machine_workspace::MachineWorkspaceEndpoint {
+            target: self.browser.target.clone(),
+            launcher: self.browser.launcher.clone(),
+            bootstrap: self.browser.bootstrap.clone(),
+            askpass: self.browser.askpass.clone(),
+            workspace: workspace.to_owned(),
+            data_root,
+        }
+    }
+
     pub(crate) async fn open_workspace_for(
         &self,
         (workspace, resume): (String, Option<&EpochId>),

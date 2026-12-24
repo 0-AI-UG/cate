@@ -7,46 +7,6 @@ import Vision
 
 @available(macOS 14.0, *)
 @MainActor enum MacOSProbeInput {
-    static func verifyRuntimeLifecycle(pid: Int32, report: URL) async throws {
-        let deadline = ContinuousClock().now.advanced(by: .seconds(40))
-        let app = AXUIElementCreateApplication(pid)
-        try boundMessaging(app)
-
-        func press(_ label: String, activate: Bool = false, maximumWait: Duration = .seconds(6)) async throws {
-            let control = try await desktopControl(label, role: kAXButtonRole, app: app, pid: pid,
-                                                   until: deadline, activate: activate, maximumWait: maximumWait)
-            try Self.press(control.element, until: deadline, name: label)
-        }
-
-        // The initial fixture shell starts a foreground sleep. The replacement
-        // runtime opens an ordinary idle shell.
-        _ = try await desktopControl("Focus terminal", role: kAXButtonRole, app: app, pid: pid,
-                                     until: deadline, activate: true)
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("runtime-busy.png"),
-            emitSummary: false, until: deadline, desktop: true, expectedLabels: ["CATEPTYREADY"], matchWords: true)
-        try await press("Settings")
-        try await press("Runtime settings")
-        try await press("Power")
-        try await press("Stop Workspace…")
-        try await press("Stop workspace")
-        let start = "Open Workspace"
-        _ = try await desktopControl(start, role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("runtime-stopped.png"),
-            emitSummary: false, until: deadline, desktop: true, expectedLabels: [])
-        try await press(start)
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("runtime-restarted.png"),
-            emitSummary: false, until: deadline, desktop: true, expectedLabels: ["Fixture Canvas", "Fixture Terminal"])
-        try await press("Settings", maximumWait: .seconds(12))
-        try await press("Runtime settings")
-        try await press("Power")
-        try await press("Stop Workspace…")
-        try await waitForIdleWorkspaceStop(app: app, pid: pid, until: deadline)
-        try MacOSWindowProbe.printJSON([
-            "workspaceRestarted": true,
-            "idleStopSkippedConfirmation": true,
-        ])
-    }
-
     static func waitForIdleWorkspaceStop(app: AXUIElement, pid: Int32,
                                          until deadline: ContinuousClock.Instant) async throws {
         let _: Bool = try await waitFor(until: deadline, failure: "the idle workspace did not stop") {
@@ -234,84 +194,6 @@ import Vision
         try MacOSWindowProbe.printJSON(["promptCanceled": true, "scopedAuthentication": true,
             "cancellationStayedInPicker": true, "remoteFolderCreated": true, "remoteWorkspaceOpened": true,
             "restrictedContentSearchDisabled": true, "restrictedNameSearchOpenedFile": true, "runtimeStopped": true])
-    }
-
-    static func verifyWorkspaceHistory(pid: Int32, report: URL, workspace: URL) async throws {
-        let deadline = ContinuousClock().now.advanced(by: .seconds(22))
-        let app = AXUIElementCreateApplication(pid)
-        try boundMessaging(app)
-        // The sidebar's workspace menu closes a workspace; Welcome's picker
-        // then lists it under Recent workspaces with its Remove action.
-        let name = workspace.lastPathComponent
-        let forget = "Remove \(name)"
-        let proof = workspace.appendingPathComponent("history-fixture.txt")
-        let original = Data("workspace history preserves this file\n".utf8)
-        try original.write(to: proof, options: .withoutOverwriting)
-
-        func closeWorkspace() async throws {
-            let row = try await desktopControl(name, role: kAXButtonRole, app: app, pid: pid,
-                                               until: deadline, activate: true)
-            let windows = ownedWindowIDs(pid: pid)
-            guard windows.count == 1, let windowID = windows.first, let bounds = screenBounds(row.element) else {
-                throw ProbeError("the sidebar workspace row was not visible in its owned window")
-            }
-            let restore = try placeBrowserPointer(app: app, pid: pid, window: row.window,
-                                                  windowID: windowID, page: bounds)
-            defer { restore() }
-            _ = try await postBrowserPointer(app: app, pid: pid, window: row.window, windowID: windowID,
-                                             page: bounds, click: true, wheel: false, physicalInput: true,
-                                             mouseButton: .right, deadline: deadline)
-            let close = try await desktopControl("Close Workspace", role: kAXMenuItemRole, app: app, pid: pid,
-                                                 until: deadline)
-            try press(close.element, until: deadline, name: "Close Workspace")
-        }
-
-        try await closeWorkspace()
-        let forgetControl = try await desktopControl(forget, role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        let checkRowLayout = ProcessInfo.processInfo.environment["CATE_NATIVE_WORKSPACE_PICKER_ROW_LAYOUT"] == "1"
-        let rowLayout: ((CGImage, CGRect) throws -> Bool)?
-        if checkRowLayout {
-            let recentControl = try await desktopControl(name, role: kAXButtonRole, app: app, pid: pid, until: deadline)
-            guard CFEqual(recentControl.window, forgetControl.window),
-                  let recentFrame = screenBounds(recentControl.element),
-                  let forgetFrame = screenBounds(forgetControl.element),
-                  abs(recentFrame.midY - forgetFrame.midY) <= 2,
-                  recentFrame.maxX <= forgetFrame.minX else {
-                throw ProbeError("the Remove action was not beside its own recent workspace row")
-            }
-            rowLayout = { image, window in
-                guard window.contains(recentFrame), window.contains(forgetFrame) else { return false }
-                let aboveRow = (min(recentFrame.minY, forgetFrame.minY) - window.minY) / window.height
-                guard aboveRow > 0, aboveRow < 1 else { return false }
-                let headingRegion = CGRect(x: 0, y: 1 - aboveRow, width: 1, height: aboveRow)
-                return try MacOSWindowProbe.desktopLabels(
-                    in: image, expected: ["Recent workspaces"], matchWords: false, textRegion: headingRegion
-                ).contains("Recent workspaces")
-            }
-        } else {
-            rowLayout = nil
-        }
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("recent-workspace.png"),
-                                          emitSummary: false, until: deadline, desktop: true,
-                                          expectedLabels: ["Recent workspaces"], pixelWitness: rowLayout)
-        try await pressDesktopControl(name, app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Settings", role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        try await closeWorkspace()
-        try await pressDesktopControl(forget, app: app, pid: pid, until: deadline)
-        let _: Bool = try await waitFor(until: deadline, failure: "the forgotten workspace remained listed") {
-            guard let window = focusedWindow(app, pid: pid),
-                  try unique(in: window, pid: pid, role: kAXButtonRole, label: name) == nil,
-                  try unique(in: window, pid: pid, role: kAXButtonRole, label: forget) == nil else { return nil }
-            return true
-        }
-        guard try Data(contentsOf: proof) == original else {
-            throw ProbeError("workspace history changed the project file")
-        }
-        var result = [
-            "closedToRecents": true, "restored": true, "forgotten": true, "projectFilePreserved": true,
-        ]
-        if checkRowLayout { result["forgetAlignedWithRecentRow"] = true }
-        try MacOSWindowProbe.printJSON(result)
     }
 
     static func verifyNotificationFocus(pid: Int32, report: URL) async throws {

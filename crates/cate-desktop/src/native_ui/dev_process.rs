@@ -270,7 +270,7 @@ pub(super) fn show(
 
 fn restart_blocked(screen: &Screen, drafts: &EditorDrafts) -> bool {
     match screen {
-        Screen::Starting | Screen::Opening | Screen::OpeningRuntimeUpdate { .. } => true,
+        Screen::Starting | Screen::Opening { .. } | Screen::OpeningRuntimeUpdate { .. } => true,
         Screen::Workspace { folder, files, .. } => files.values().any(|files| {
             let FilesScreen::Editor(id, editor) = &files.content else {
                 return false;

@@ -52,6 +52,7 @@ mod repository_diff;
 mod repository_session;
 mod review;
 mod review_session;
+mod review_tree;
 mod saved_passwords;
 mod settings;
 mod settings_pages;
@@ -59,10 +60,12 @@ mod shell;
 mod shortcuts;
 mod sidebar;
 mod sidebar_menu;
+mod sidebar_panels;
 mod sidebar_selection;
 mod skill_catalog;
 mod skill_sources;
 mod ssh_prompt;
+mod status_card;
 mod terminal;
 mod terminal_caption_session;
 mod terminal_file_link;
@@ -94,7 +97,6 @@ terminal_ime_probe_module!(entry);
 
 use canvas::{CanvasPorts, CompositionReset, LinkResolver, WorkspaceCanvas};
 use cate_desktop::DesktopWorkspace;
-use design::ActiveCateTheme;
 use files_session::FilesScreen;
 use gpui_kit::{
     AccessibleAction, Bounds, ClipboardItem, Context, Entity, InteractiveElement, Interactivity,
@@ -290,6 +292,7 @@ pub(super) fn run(started: impl FnOnce(&mut gpui_kit::App) + 'static) -> io::Res
         .detach();
         editor::bind_keys(cx);
         files::bind_keys(cx);
+        review::bind_keys(cx);
         palette::bind_keys(cx);
         message_dialog::install(cx);
         design::install_menus(cx);
@@ -577,8 +580,20 @@ struct WorkspacesView {
     /// The sidebar workspace list's keyboard focus (Delete closes the
     /// selection).
     sidebar_focus: gpui_kit::FocusHandle,
-    /// Has the keyboard on Welcome while nothing else has it.
-    welcome_focus: gpui_kit::FocusHandle,
+    /// Has the keyboard while no workspace shows, so shortcuts work.
+    screen_focus: gpui_kit::FocusHandle,
+    /// The picker on the welcome screen, or in its popover.
+    picker_focus: gpui_kit::FocusHandle,
+    picker_nav: design::list_nav::ListNav,
+    picker_scroll: gpui_kit::ScrollHandle,
+    /// Welcome shows since this frame, whose picker takes the keyboard.
+    welcome_is_new: bool,
+    /// The Usage overlay, asked for while no workspace shows.
+    empty_overlay: Option<shell::EmptyOverlay>,
+    /// A workspace's canvas was not drawn yet.
+    canvas_is_new: bool,
+    /// Workspaces whose panels the sidebar shows as icons.
+    folded_workspaces: Vec<DesktopWorkspace>,
     sidebar_anchor: Option<DesktopWorkspace>,
     workspace_rename: Option<sidebar_selection::WorkspaceRename>,
     share_local: Option<workspace_share::ShareLocal>,
@@ -597,15 +612,13 @@ struct WorkspacesView {
     picker_open: bool,
     /// The workspace picker popover over a workspace (Open Workspace…).
     workspace_picker_open: bool,
-    /// The blocking card's technical details are expanded.
-    blocker_details_open: bool,
+    /// The card that says why a workspace cannot be used, while one shows.
+    status_card: status_card::StatusCard,
+    cover: connection_blocker::Cover,
+    opening_wait: Option<workspace_opening::OpeningWait>,
     /// The imported theme whose Remove theme was pressed once (Appearance).
     theme_removal: Option<String>,
     wallpaper: canvas_wallpaper::Wallpaper,
-    /// While a workspace opens: the grace after which its status card shows
-    /// (legacy `GRACE_MS`), and when the current open began.
-    opening_grace: Option<Task<()>>,
-    opening_started: Option<std::time::Instant>,
     trust_question: Option<workspace_opening::TrustQuestion>,
     errors: errors::Errors,
     workspace_picker_trigger: workspace_picker::TriggerBounds,
@@ -856,7 +869,14 @@ impl WorkspacesView {
             shortcut_conflict: None,
             sidebar_selection: Vec::new(),
             sidebar_focus: cx.focus_handle(),
-            welcome_focus: cx.focus_handle(),
+            screen_focus: cx.focus_handle(),
+            picker_focus: cx.focus_handle().tab_stop(true),
+            picker_nav: Default::default(),
+            picker_scroll: Default::default(),
+            welcome_is_new: false,
+            empty_overlay: None,
+            canvas_is_new: false,
+            folded_workspaces: Vec::new(),
             sidebar_anchor: None,
             workspace_rename: None,
             share_local: None,
@@ -871,11 +891,11 @@ impl WorkspacesView {
             presence_activation: None,
             picker_open: false,
             workspace_picker_open: false,
-            blocker_details_open: false,
+            status_card: status_card::StatusCard::new(cx),
+            cover: connection_blocker::Cover::new(cx),
+            opening_wait: None,
             theme_removal: None,
             wallpaper: Default::default(),
-            opening_grace: None,
-            opening_started: None,
             trust_question: None,
             errors: Default::default(),
             workspace_picker_trigger: Default::default(),
@@ -892,6 +912,12 @@ impl WorkspacesView {
         view.sync_notifications(cx);
         cx.spawn(async move |view, cx| {
             while updates.changed().await.is_ok() {
+                let hold = view.update(cx, |view, cx| {
+                    view.hold_opening(&updates.borrow().screen, cx)
+                });
+                if let Ok(Some(hold)) = hold {
+                    cx.background_executor().timer(hold).await;
+                }
                 let snapshot = updates.borrow_and_update().clone();
                 if view
                     .update(cx, |view, cx| {
@@ -944,6 +970,7 @@ impl WorkspacesView {
 
     fn apply_snapshot(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
         self.follow_opening(&snapshot.screen, cx);
+        self.follow_outage(&snapshot.screen, cx);
         // A workspace that opens folds the picker and its fields (legacy
         // `closeWorkspacePicker` after joining or picking).
         if matches!(
@@ -953,10 +980,23 @@ impl WorkspacesView {
         ) {
             self.close_workspace_picker();
         }
-        if !matches!(
-            (&self.snapshot.screen, &snapshot.screen),
-            (Screen::Workspace { folder: previous, .. }, Screen::Workspace { folder, .. })
-                if previous == folder
+        // So does a workspace that was joined, whatever it shows next.
+        if self.snapshot.joining && !snapshot.joining && snapshot.join_error.is_none() {
+            self.close_workspace_picker();
+        }
+        if matches!(snapshot.screen, Screen::Welcome)
+            && !matches!(self.snapshot.screen, Screen::Welcome)
+        {
+            // The page has a picker of its own.
+            self.workspace_picker_open = false;
+            self.welcome_is_new = true;
+        }
+        if (
+            self.snapshot.screen.folder(),
+            self.workspace_on_canvas().is_some(),
+        ) != (
+            snapshot.screen.folder(),
+            matches!(snapshot.screen, Screen::Workspace { .. }),
         ) {
             self.skill_catalog_input = None;
             self.skill_source_inputs = None;
@@ -964,6 +1004,7 @@ impl WorkspacesView {
             self.settings_search = None;
             self.palette = None;
             self.whats_new_open = false;
+            self.empty_overlay = None;
             self.share_local = None;
             self.workspace_settings_inputs = Default::default();
         }
@@ -1319,6 +1360,7 @@ impl WorkspacesView {
                     canvas
                 });
                 self.canvas = Some((folder.clone(), canvas));
+                self.canvas_is_new = true;
             }
         } else if !matches!(&self.snapshot.screen, Screen::Workspace { folder, .. }
             if self.canvas.as_ref().is_some_and(|(previous, _)| previous == folder))
@@ -1417,7 +1459,7 @@ impl WorkspacesView {
     /// Opens the picker's Join Workspace… field with `code` (legacy
     /// `openJoinInput`), over a workspace in the picker popover.
     fn show_join_field(&mut self, code: zeroize::Zeroizing<String>, cx: &mut Context<Self>) {
-        if matches!(self.snapshot.screen, Screen::Workspace { .. }) {
+        if !matches!(self.snapshot.screen, Screen::Welcome) {
             self.workspace_picker_open = true;
         }
         self.join_prefill = Some(code);
@@ -1487,6 +1529,18 @@ impl Render for WorkspacesView {
         if let Some(code) = self.join_prefill.take() {
             self.open_picker_form(Some(code), window, cx);
         }
+        if std::mem::take(&mut self.welcome_is_new)
+            && self.join_form.is_none()
+            && self.machine_form.is_none()
+        {
+            self.picker_nav = design::list_nav::ListNav::at(0);
+            let focus = self.picker_focus.clone();
+            window.defer(cx, move |window, cx| {
+                if !window.has_active_prompt() && !design::dialog_has_keyboard(window, cx) {
+                    window.focus(&focus, cx);
+                }
+            });
+        }
         if !self.errors.is_empty() {
             cx.defer_in(window, Self::show_next_error);
         }
@@ -1506,8 +1560,23 @@ impl Render for WorkspacesView {
         };
         let machine_folder = self.machine_folder_dialog(window, cx);
         self.focus_trust_question(window, cx);
+        // The keyboard goes on to the canvas from the row that was clicked or
+        // the screen the workspace opened on.
+        if std::mem::take(&mut self.canvas_is_new) {
+            cx.defer_in(window, |view, window, cx| {
+                // A title edited in the row keeps the keyboard.
+                let waiting = [&view.sidebar_focus, &view.screen_focus, &view.picker_focus]
+                    .into_iter()
+                    .any(|focus| focus.is_focused(window));
+                if let Some((_, canvas)) = view.canvas.as_ref().filter(|_| waiting) {
+                    canvas.update(cx, |canvas, cx| canvas.take_keyboard(window, cx));
+                }
+            });
+        }
+        let status = self.cover_status().or_else(|| self.opening_status());
+        self.follow_status_card(status.as_ref(), window, cx);
         let palette_sections = self.palette.is_some().then(|| self.palette_sections(cx));
-        if let Screen::Workspace {
+        let (overlay, main) = if let Screen::Workspace {
             folder,
             document,
             share,
@@ -1710,37 +1779,14 @@ impl Render for WorkspacesView {
                     cx,
                 ))
             } else if self.whats_new_open {
-                Some(self.overlay_sized(
-                    "whats-new-overlay",
-                    self.whats_new_title().into(),
-                    "Hide What's New",
-                    |view, cx| {
-                        view.whats_new_open = false;
-                        cx.notify();
-                    },
-                    None,
-                    whats_new::render(&self.whats_new_since, cx),
-                    (640.0, 680.0),
-                    cx,
-                ))
+                Some(self.whats_new_overlay(cx))
             } else {
                 None
             };
-            let palette = palette_sections.and_then(|sections| self.palette_overlay(sections, cx));
-            let update_dialog = self.update_ready_dialog(cx);
-            let tour = self.tour_overlay(window, cx);
             let tour_canvas = self.tour.track_canvas();
-            let theme = cx.cate().app.clone();
-            let sidebar = (!self.sidebar_hidden).then(|| self.sidebar(folder, cx));
-            let blocker = self.connection_blocker(cx);
-            let main = div()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .relative()
-                .flex()
-                .flex_col()
-                .bg(theme.canvas)
+            let blocker = self.connection_blocker(status.as_ref(), cx);
+            let main = self
+                .main_column(cx)
                 .children(self.tour.track_main())
                 .when_some(
                     self.canvas
@@ -1769,119 +1815,43 @@ impl Render for WorkspacesView {
                         )
                     },
                 )
-                .children(blocker)
-                // Legacy `LeftSidebarReopen`: beside the window controls.
-                .when(self.sidebar_hidden, |view| {
-                    view.child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .h(px(design::metrics::HEADER_HEIGHT))
-                            .pl(px(design::metrics::WINDOW_CONTROLS_INSET))
-                            .flex()
-                            .items_center()
-                            .child(bind_button_action(
-                                design::icon_button(
-                                    "show-sidebar",
-                                    design::Glyph::PanelLeft,
-                                    "Show Sidebar",
-                                ),
-                                cx,
-                                |view, _, cx| {
-                                    view.sidebar_hidden = false;
-                                    cx.notify();
-                                },
-                            )),
-                    )
-                });
-            return div()
-                .size_full()
-                .relative()
-                .flex()
-                .bg(theme.surface[0])
-                .text_color(theme.text_primary)
-                .text_size(px(design::metrics::TEXT_MD))
-                .capture_any_mouse_down(
-                    cx.listener(|view, _, _, _| presence_chrome::interact(&view.presence)),
-                )
-                .capture_key_down(
-                    cx.listener(|view, _, _, _| presence_chrome::interact(&view.presence)),
-                )
-                .capture_key_down(
-                    cx.listener(|view, event, window, cx| view.tour_key(event, window, cx)),
-                )
-                .on_action(
-                    cx.listener(|view, _: &palette::ToggleCommandPalette, window, cx| {
-                        view.toggle_palette(window, cx)
-                    }),
-                )
-                .on_action(cx.listener(|view, _: &palette::ToggleSidebar, _, cx| {
-                    view.sidebar_hidden = !view.sidebar_hidden;
-                    cx.notify();
-                }))
-                .on_action(cx.listener(|view, _: &palette::OpenSettings, _, cx| {
-                    if let Screen::Workspace { folder, .. } = &view.snapshot.screen {
-                        let folder = folder.clone();
-                        let page =
-                            shell::settings_shortcut_page(view.settings_page, view.open_pages());
-                        view.show_settings(&folder, Some(page), cx);
+                .children(blocker);
+            (overlay, main)
+        } else {
+            // Without it no shortcut and no menu item would reach the window.
+            if window.focused(cx).is_none() {
+                let focus = self.screen_focus.clone();
+                window.defer(cx, move |window, cx| {
+                    if window.focused(cx).is_none() {
+                        window.focus(&focus, cx);
                     }
-                }))
-                .on_action(
-                    cx.listener(|view, action: &shell::OpenSettingsPage, _, cx| {
-                        view.open_settings(action.0, cx)
-                    }),
-                )
-                .map(|root| app_menu::handle(root, cx))
-                .on_drag_move(cx.listener(
-                    |view, event: &gpui_kit::DragMoveEvent<sidebar::SidebarResize>, _, cx| {
-                        view.drag_sidebar(event, cx)
-                    },
-                ))
-                .on_drop(cx.listener(|view, _: &sidebar::SidebarResize, _, cx| {
-                    view.save_sidebar_width(cx)
-                }))
-                .children(sidebar)
-                .child(main)
-                .children(overlay)
-                .children(machine_folder)
-                .children(ssh_prompt)
-                .children(palette)
-                .children(update_dialog)
-                .children(tour)
-                .child(design::top_layer(window, cx))
-                .into_any_element();
-        }
-        if let Some(surface) = self.opening_surface(cx) {
-            let top = design::top_layer(window, cx);
-            let over = machine_folder.into_iter().chain(ssh_prompt).chain([top]);
-            return self.opening_frame(surface, over, cx);
-        }
-        let body = match &self.snapshot.screen {
-            Screen::Welcome => self.welcome_picker(cx),
-            // The worker's notice says why the desktop could not start.
-            _ => div().into_any_element(),
-        };
-        // Without it no shortcut and no menu item would reach the window.
-        if matches!(self.snapshot.screen, Screen::Welcome) && window.focused(cx).is_none() {
-            let focus = self.welcome_focus.clone();
-            window.defer(cx, move |window, cx| {
-                if window.focused(cx).is_none() {
-                    window.focus(&focus, cx);
-                }
-            });
-        }
-        // Device settings stay available on Welcome.
-        let settings = match (&self.snapshot.screen, self.settings_page) {
-            (Screen::Welcome, Some(page)) if page.is_device() => {
-                Some(self.settings_overlay(None, page, device_settings, cx))
+                });
             }
-            _ => None,
+            let main = match self.opening_surface(status.as_ref(), cx) {
+                Some(surface) => self
+                    .main_column(cx)
+                    .child(self.title_strip(cx))
+                    .child(surface),
+                None => self.welcome(window, cx),
+            };
+            (self.device_overlay(device_settings, cx), main)
         };
-        let top = design::top_layer(window, cx);
-        let over = settings.into_iter().chain(machine_folder).chain(ssh_prompt);
-        self.screen_frame(body, over.chain([top]), cx)
+        let palette = palette_sections.and_then(|sections| self.palette_overlay(sections, cx));
+        let update_dialog = self.update_ready_dialog(cx);
+        let tour = self
+            .workspace_on_canvas()
+            .and_then(|_| self.tour_overlay(window, cx));
+        self.window_frame(cx)
+            .children(self.sidebar_shown().then(|| self.sidebar(cx)))
+            .child(main.children(self.show_sidebar_button(cx)))
+            .children(overlay)
+            .children(machine_folder)
+            .children(ssh_prompt)
+            .children(palette)
+            .children(update_dialog)
+            .children(tour)
+            .child(design::top_layer(window, cx))
+            .into_any_element()
     }
 }
 
@@ -1911,9 +1881,9 @@ fn workspace_label(workspace: &DesktopWorkspace) -> String {
 /// The window title (legacy `useWindowTitle`): the shown workspace's name,
 /// as the sidebar shows it, then the app.
 fn window_title(snapshot: &Snapshot) -> String {
-    match &snapshot.screen {
-        Screen::Workspace { folder, .. } => format!("{} · Cate", snapshot.history.name(folder)),
-        _ => "Cate".into(),
+    match snapshot.screen.folder() {
+        Some(folder) => format!("{} · Cate", snapshot.history.name(folder)),
+        None => "Cate".into(),
     }
 }
 

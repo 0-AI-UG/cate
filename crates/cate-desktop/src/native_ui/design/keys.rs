@@ -92,6 +92,11 @@ fn parts(key: &Keystroke, mac: bool) -> Vec<String> {
         .collect()
 }
 
+/// The key `action` is bound to now, in one word.
+pub(in crate::native_ui) fn keys_of(action: Box<dyn Action>, cx: &App) -> Option<String> {
+    Keys::Of(action).label(cx)
+}
+
 /// A key cap (Electron `Kbd`): a quiet tinted chip.
 pub(in crate::native_ui) fn kbd(key: impl Into<SharedString>, cx: &App) -> Div {
     let theme = &cx.cate().app;

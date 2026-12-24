@@ -1,7 +1,9 @@
-//! Where a review agent runs (Electron `pickReviewTerminal`): in an open
-//! terminal or a new one. A Review panel on the canvas asks in the placement
-//! picker. A docked one asks in a menu of the docked terminals, and opens a
-//! new terminal beside itself when there are none.
+//! The panels that Review asks for by pointing. Where a review agent runs
+//! (Electron `pickReviewTerminal`): in an open terminal or a new one. Whose
+//! edits a Review panel shows: those of an open terminal. Where the changes of
+//! an agent open: in an open Review panel or a new one. A panel on the canvas
+//! asks in the placement picker. A docked one asks in a menu of the docked
+//! panels, and opens a new one beside itself when there are none.
 
 use super::{
     WorkspaceCanvas,
@@ -10,17 +12,17 @@ use super::{
 };
 use crate::native_ui::{
     design::{At, Menu, MenuRow, Picked, show_menu},
+    review_session::{ReviewAction, retarget},
     worker::Request,
 };
 use cate_model::{
-    AgentProvider, Document, EpochId, NodeId, Operation, PanelId, PanelKind, Placement,
-    PlacementTarget, TERMINAL_DEFINITION, WorktreeId, canvas::PlacementPlan,
+    AgentProvider, Document, EpochId, NodeId, Operation, PanelDefinition, PanelId, PanelKind,
+    Placement, PlacementTarget, REVIEW_DEFINITION, TERMINAL_DEFINITION, WorktreeId,
+    canvas::PlacementPlan, review::review_fields,
 };
-use cate_protocol::{
-    agent_rpc::{EditCheckout, ReviewPromptRequest},
-    terminal_rpc::SessionId,
-};
+use cate_protocol::agent_rpc::{EditCheckout, ReviewPromptRequest};
 use gpui_kit::{Context, Window};
+use std::collections::BTreeMap;
 
 /// A review that still needs a terminal.
 #[derive(Clone)]
@@ -73,21 +75,21 @@ fn reused(document: &Document, id: &PanelId, worktree: Option<WorktreeId>) -> Op
     })
 }
 
-/// The terminals that can take the review of a Review panel at `place`.
+/// The panels of one kind near a panel at some place.
 #[derive(Debug, PartialEq, Eq)]
-enum OpenTerminals {
-    /// On the Review panel's canvas, oldest node first.
+enum OpenPanels {
+    /// On that panel's canvas, oldest node first.
     Canvas(Vec<(NodeId, PanelId)>),
     /// In the docks of the windows.
     Docked(Vec<PanelId>),
 }
 
-fn open_terminals(document: &Document, place: &Placement) -> OpenTerminals {
-    let terminal = |id: &PanelId| {
+fn open_panels(document: &Document, place: &Placement, kind: PanelKind) -> OpenPanels {
+    let wanted = |id: &PanelId| {
         document
             .panels
             .get(id)
-            .is_some_and(|panel| panel.kind == PanelKind::Terminal)
+            .is_some_and(|panel| panel.kind == kind)
     };
     match place {
         Placement::Canvas { canvas, .. } => {
@@ -96,11 +98,11 @@ fn open_terminals(document: &Document, place: &Placement) -> OpenTerminals {
                 for (id, node) in board.nodes_by_creation() {
                     let mut panels = Vec::new();
                     collect_panels(&node.dock, &mut panels);
-                    let panels = panels.into_iter().filter(terminal);
+                    let panels = panels.into_iter().filter(wanted);
                     found.extend(panels.map(|panel| (id.clone(), panel)));
                 }
             }
-            OpenTerminals::Canvas(found)
+            OpenPanels::Canvas(found)
         }
         Placement::Window { .. } => {
             let mut panels = Vec::new();
@@ -111,8 +113,8 @@ fn open_terminals(document: &Document, place: &Placement) -> OpenTerminals {
             {
                 collect_panels(dock, &mut panels);
             }
-            panels.retain(terminal);
-            OpenTerminals::Docked(panels)
+            panels.retain(wanted);
+            OpenPanels::Docked(panels)
         }
     }
 }
@@ -124,7 +126,7 @@ impl WorkspaceCanvas {
         &mut self,
         review: &PanelId,
         provider: AgentProvider,
-        source: Option<SessionId>,
+        source: Option<PanelId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -153,12 +155,12 @@ impl WorkspaceCanvas {
             },
             worktree,
         };
-        match open_terminals(&self.document, &place) {
-            OpenTerminals::Canvas(panels) => self.pick_on_canvas(pending, panels, window, cx),
-            OpenTerminals::Docked(panels) if panels.is_empty() => {
+        match open_panels(&self.document, &place, PanelKind::Terminal) {
+            OpenPanels::Canvas(panels) => self.pick_on_canvas(pending, panels, window, cx),
+            OpenPanels::Docked(panels) if panels.is_empty() => {
                 self.review_beside(pending, review, window, cx);
             }
-            OpenTerminals::Docked(panels) => {
+            OpenPanels::Docked(panels) => {
                 self.open_review_terminals(pending, review, panels, window, cx);
             }
         }
@@ -184,6 +186,7 @@ impl WorkspaceCanvas {
                     Some(ExistingPanels {
                         panels,
                         choose: Box::new(move |view, panel| reuse.reuse(view, panel)),
+                        reveal: false,
                     }),
                     window,
                     cx,
@@ -213,18 +216,43 @@ impl WorkspaceCanvas {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        let create = move |view: &Self, operation| pending.create(view, operation);
+        let fields = Default::default();
+        self.create_beside(
+            &TERMINAL_DEFINITION,
+            fields,
+            None,
+            review,
+            create,
+            window,
+            cx,
+        );
+    }
+
+    /// A new panel in the tab after the docked panel `owner`.
+    #[allow(clippy::too_many_arguments)]
+    fn create_beside(
+        &mut self,
+        definition: &'static PanelDefinition,
+        fields: BTreeMap<String, serde_json::Value>,
+        worktree: Option<WorktreeId>,
+        owner: &PanelId,
+        create: impl FnOnce(&Self, Operation) -> bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(Placement::Window { stack, index, .. }) = self
             .document
             .placements()
             .ok()
-            .and_then(|mut places| places.remove(review))
+            .and_then(|mut places| places.remove(owner))
         else {
             return;
         };
         self.layout_send_failed = !self.place_panel(
-            &TERMINAL_DEFINITION,
-            Default::default(),
-            None,
+            definition,
+            fields,
+            worktree,
             move |view, mut operation| {
                 if let Operation::CreatePanel { target, .. } = &mut operation {
                     *target = PlacementTarget::Tab {
@@ -232,7 +260,7 @@ impl WorkspaceCanvas {
                         index: index + 1,
                     };
                 }
-                pending.create(view, operation)
+                create(view, operation)
             },
             None,
             window,
@@ -259,30 +287,193 @@ impl WorkspaceCanvas {
                 cx.notify();
             }),
         )];
-        for panel in panels {
-            let Some(record) = self.document.panels.get(&panel) else {
-                continue;
-            };
+        let reuse = move |view: &Self, panel: &PanelId| pending.clone().reuse(view, panel);
+        rows.extend(self.choice_rows(panels, reuse, cx));
+        show_choices("review-terminal-menu", "Review in", rows, window, cx);
+    }
+
+    /// Asks which open terminal's edits the Review panel shows (Electron
+    /// `selectPanel`).
+    pub(in crate::native_ui) fn pick_review_source(
+        &mut self,
+        review: &PanelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(place) = self.place_of(review) else {
+            return;
+        };
+        let owner = review.clone();
+        let choose = move |view: &Self, source: &PanelId| {
+            view.review_action(owner.clone(), ReviewAction::Source(Some(source.clone())));
+            true
+        };
+        match open_panels(&self.document, &place, PanelKind::Terminal) {
+            OpenPanels::Canvas(panels) if panels.is_empty() => {}
+            OpenPanels::Canvas(panels) => self.begin_placement(
+                &TERMINAL_DEFINITION,
+                Default::default(),
+                None,
+                Box::new(|_, _| false),
+                Vec::new(),
+                Some(ExistingPanels {
+                    panels,
+                    choose: Box::new(choose),
+                    reveal: false,
+                }),
+                window,
+                cx,
+            ),
+            OpenPanels::Docked(panels) => {
+                let rows = self.choice_rows(panels, choose, cx);
+                show_choices(
+                    "review-source-menu",
+                    "Select source panel",
+                    rows,
+                    window,
+                    cx,
+                );
+            }
+        }
+    }
+
+    /// Asks where the changes of the agent in `source` open, and opens them
+    /// there: a new Review panel or an open one, which then shows only that
+    /// agent's edits. Whether it could be asked.
+    pub(super) fn open_agent_changes(
+        &mut self,
+        source: &PanelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(place) = self.place_of(source) else {
+            return false;
+        };
+        if self.editable_epoch().is_none() {
+            return false;
+        }
+        let worktree = self.ready_worktree(source);
+        let fields = review_fields(worktree.as_ref(), source);
+        let create = |view: &Self, mut operation: Operation| {
+            if let Operation::CreatePanel { panel, .. } = &mut operation {
+                panel.title = "Agent changes".into();
+            }
+            view.review_layout(vec![operation])
+        };
+        let (checkout, agent) = (worktree.clone(), source.clone());
+        let choose = move |view: &Self, review: &PanelId| {
+            view.review_layout(retarget(review, checkout.clone(), agent.clone()))
+        };
+        match open_panels(&self.document, &place, PanelKind::Review) {
+            OpenPanels::Canvas(panels) => {
+                self.show_panel(source, window, cx);
+                let candidates = match self.plan_new_node(&REVIEW_DEFINITION, window) {
+                    Some(PlacementPlan::Pick(candidates)) => candidates,
+                    Some(PlacementPlan::Place(rect)) => vec![rect],
+                    None => return false,
+                };
+                self.begin_placement(
+                    &REVIEW_DEFINITION,
+                    fields,
+                    worktree,
+                    Box::new(create),
+                    candidates,
+                    (!panels.is_empty()).then(|| ExistingPanels {
+                        panels,
+                        choose: Box::new(choose),
+                        reveal: true,
+                    }),
+                    window,
+                    cx,
+                );
+            }
+            OpenPanels::Docked(panels) if panels.is_empty() => {
+                self.create_beside(
+                    &REVIEW_DEFINITION,
+                    fields,
+                    worktree,
+                    source,
+                    create,
+                    window,
+                    cx,
+                );
+            }
+            OpenPanels::Docked(panels) => {
+                let owner = source.clone();
+                let new = cx.listener(move |view, _: &Picked, window, cx| {
+                    let (fields, worktree) = (fields.clone(), worktree.clone());
+                    view.create_beside(
+                        &REVIEW_DEFINITION,
+                        fields,
+                        worktree,
+                        &owner,
+                        create,
+                        window,
+                        cx,
+                    );
+                    cx.notify();
+                });
+                let mut rows = vec![MenuRow::new("new", "New Review", new)];
+                rows.extend(self.choice_rows(panels, choose, cx));
+                show_choices(
+                    "agent-changes-menu",
+                    "Open agent changes in",
+                    rows,
+                    window,
+                    cx,
+                );
+            }
+        }
+        true
+    }
+
+    fn place_of(&self, panel: &PanelId) -> Option<Placement> {
+        self.document.placements().ok()?.remove(panel)
+    }
+
+    /// A row for each open panel, which `choose` gets when it is picked.
+    fn choice_rows(
+        &self,
+        panels: Vec<PanelId>,
+        choose: impl Fn(&Self, &PanelId) -> bool + Clone + 'static,
+        cx: &Context<Self>,
+    ) -> Vec<MenuRow> {
+        let row = |panel: PanelId| {
+            let record = self.document.panels.get(&panel)?;
             let title = self.terminal_tab_title(&panel, &record.title).into_owned();
-            let reuse = pending.clone();
-            rows.push(MenuRow::new(
+            let choose = choose.clone();
+            Some(MenuRow::new(
                 panel.as_str().to_owned(),
                 title,
                 cx.listener(move |view, _: &Picked, _, cx| {
-                    view.layout_send_failed = !reuse.clone().reuse(view, &panel);
+                    view.layout_send_failed = !choose(view, &panel);
                     cx.notify();
                 }),
-            ));
-        }
-        let menu = Menu {
-            id: "review-terminal-menu".into(),
-            label: "Review in".into(),
-            groups: vec![rows],
-            at: At::Pointer(window.mouse_position()),
+            ))
         };
-        // The agent menu closes after its click and hands the keyboard back.
-        window.defer(cx, move |window, cx| show_menu(menu, window, cx));
+        panels.into_iter().filter_map(row).collect()
     }
+}
+
+/// Shows `rows` at the pointer, once the menu that asked for them closed and
+/// handed the keyboard back.
+fn show_choices(
+    id: &'static str,
+    label: &'static str,
+    rows: Vec<MenuRow>,
+    window: &mut Window,
+    cx: &mut Context<WorkspaceCanvas>,
+) {
+    if rows.is_empty() {
+        return;
+    }
+    let menu = Menu {
+        id: id.into(),
+        label: label.into(),
+        groups: vec![rows],
+        at: At::Pointer(window.mouse_position()),
+    };
+    window.defer(cx, move |window, cx| show_menu(menu, window, cx));
 }
 
 #[cfg(test)]
@@ -363,12 +554,18 @@ mod tests {
         let document = workspace();
         let places = document.placements().unwrap();
         assert_eq!(
-            open_terminals(&document, &places[&panel("docked-review")]),
-            OpenTerminals::Docked(vec![panel("docked-terminal")])
+            open_panels(
+                &document,
+                &places[&panel("docked-review")],
+                PanelKind::Terminal
+            ),
+            OpenPanels::Docked(vec![panel("docked-terminal")])
         );
-        let OpenTerminals::Canvas(offered) =
-            open_terminals(&document, &places[&panel("canvas-review")])
-        else {
+        let OpenPanels::Canvas(offered) = open_panels(
+            &document,
+            &places[&panel("canvas-review")],
+            PanelKind::Terminal,
+        ) else {
             panic!("a Review panel on a canvas picks there");
         };
         let mut offered: Vec<_> = offered.into_iter().map(|(_, panel)| panel).collect();

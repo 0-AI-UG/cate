@@ -1,84 +1,184 @@
-//! The card over a workspace that cannot be used right now (legacy
-//! `ConnectionBlocker`, `StatusCard`, `RuntimeMismatchCard`): a connection
-//! that stopped retrying, a workspace engine that could not start, a runtime
-//! update waiting for consent, or access the runtime refused. It covers the
-//! main area only; the sidebar and other workspaces stay usable. The opening
-//! surface (`workspace_opening`) shows the same cards before a workspace shows.
+//! A workspace whose runtime is not connected, for whatever reason, cannot be
+//! used (Electron `ConnectionBlocker`): its panels take no pointer and no
+//! keyboard until it is back. A dropped connection shows one quiet line for as
+//! long as the workspace counts as in use, then the card with what helps. It
+//! covers the main area only; the sidebar and other workspaces stay usable.
+//! The opening surface (`workspace_opening`) shows the same cards before a
+//! workspace shows.
 
 use super::{
-    WorkspacesView, bind_button_action, connection_problem,
-    design::{
-        self, ActiveCateTheme, Glyph,
-        metrics::{TEXT_MD, TEXT_XS},
-        ui_px,
+    WorkspacesView, connection_problem,
+    design::{self, metrics::DIALOG_TOP},
+    status_card::{Progress, Status, StatusAction},
+    worker::{
+        BLOCKED_STATUS, Request, RuntimeUpdateControl, RuntimeUpdateStep, STOPPED_STATUS, Screen,
     },
-    worker::{BLOCKED_STATUS, Request, RuntimeUpdateControl, STOPPED_STATUS, Screen},
+    workspace_sections::RECONNECT_GRACE,
 };
-use cate_desktop::DesktopWorkspace;
+use cate_client::ConnectionFailure;
+use cate_desktop::{ConnectionOutage, ConnectionProblem, DesktopWorkspace};
 use gpui_kit::{
-    AnyElement, ClipboardItem, Context, FontWeight, IntoElement, ParentElement, Role, SharedString,
-    Styled, Window, div, prelude::*,
+    AnyElement, Context, FocusHandle, IntoElement, ParentElement, Styled, Task, Window, div,
+    prelude::*, relative,
+};
+use std::{
+    path::Path,
+    time::{Duration, Instant, SystemTime},
 };
 
-/// What the card says and offers.
-pub(super) struct Status {
-    pub title: SharedString,
-    pub message: Option<String>,
-    /// Shown under the message (an incompatible runtime's versions).
-    pub lines: Vec<String>,
-    pub details: Option<String>,
-    pub icon: Glyph,
-    pub actions: Vec<AnyElement>,
+/// A dip shorter than this shows nothing (Electron `GRACE_MS`).
+pub(super) const GRACE: Duration = Duration::from_millis(400);
+
+/// Said on a card that asks for an update.
+const OTHERS_USABLE: &str = "Other workspaces stay usable";
+
+fn update_line(from: &str, to: &str) -> String {
+    format!("{from} \u{2192} {to}")
+}
+
+/// How often "Last connected 5 minutes ago" is looked at again.
+const AGE: Duration = Duration::from_secs(30);
+
+/// Keeps the covered workspace from the person.
+pub(super) struct Cover {
+    /// Holds the keyboard until the card shows.
+    focus: FocusHandle,
+    /// What had the keyboard, and gets it back.
+    returns: Option<FocusHandle>,
+    outage: Option<OutageShown>,
+}
+
+struct OutageShown {
+    last_connected: SystemTime,
+    since: Instant,
+    _redraw: Task<()>,
+}
+
+/// How an outage shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OutageStage {
+    Hidden,
+    Line,
+    Card,
+}
+
+fn outage_stage(shown_for: Duration, disconnected_for: Duration) -> OutageStage {
+    if shown_for < GRACE {
+        OutageStage::Hidden
+    } else if disconnected_for < RECONNECT_GRACE {
+        OutageStage::Line
+    } else {
+        OutageStage::Card
+    }
+}
+
+pub(super) fn since(then: SystemTime) -> Duration {
+    SystemTime::now().duration_since(then).unwrap_or_default()
+}
+
+impl Cover {
+    pub fn new(cx: &mut Context<WorkspacesView>) -> Self {
+        Self {
+            focus: cx.focus_handle(),
+            returns: None,
+            outage: None,
+        }
+    }
+}
+
+/// Another folder on the machine of `workspace`.
+fn beside(workspace: &DesktopWorkspace, folder: &Path) -> DesktopWorkspace {
+    match workspace {
+        DesktopWorkspace::Remote { target, .. } => DesktopWorkspace::Remote {
+            target: target.clone(),
+            folder: folder.to_string_lossy().into_owned(),
+        },
+        DesktopWorkspace::Local(_) | DesktopWorkspace::Direct { .. } => {
+            DesktopWorkspace::Local(folder.to_owned())
+        }
+    }
 }
 
 impl WorkspacesView {
-    /// The blocking card of the shown workspace, if it is blocked.
-    pub(super) fn connection_blocker(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    /// Follows the outage of the shown workspace: it redraws when its line is
+    /// due, when the line becomes the card, and as its age changes.
+    pub(super) fn follow_outage(&mut self, next: &Screen, cx: &mut Context<Self>) {
+        let outage = match next {
+            Screen::Workspace { outage, .. } => outage.as_deref(),
+            _ => None,
+        };
+        let Some(outage) = outage else {
+            self.cover.outage = None;
+            return;
+        };
+        let last_connected = outage.last_connected;
+        if (self.cover.outage.as_ref()).is_some_and(|shown| shown.last_connected == last_connected)
+        {
+            return;
+        }
+        self.cover.outage = Some(OutageShown {
+            last_connected,
+            since: Instant::now(),
+            _redraw: cx.spawn(async move |view, cx| {
+                let mut wait = GRACE;
+                loop {
+                    cx.background_executor().timer(wait).await;
+                    if view.update(cx, |_, cx| cx.notify()).is_err() {
+                        return;
+                    }
+                    let left = RECONNECT_GRACE.saturating_sub(since(last_connected));
+                    wait = if left.is_zero() {
+                        AGE
+                    } else {
+                        left + Duration::from_millis(50)
+                    };
+                }
+            }),
+        });
+    }
+
+    /// Whether the shown workspace cannot be used now.
+    pub(super) fn covered(&self) -> bool {
+        matches!(
+            &self.snapshot.screen,
+            Screen::Workspace { outage, connection_problem, engine_recovery, runtime_update, status, .. }
+                if outage.is_some()
+                    || connection_problem.is_some()
+                    || engine_recovery.is_some()
+                    || runtime_update.is_some()
+                    || self.snapshot.updating.is_some()
+                    || matches!(*status, BLOCKED_STATUS | STOPPED_STATUS)
+        )
+    }
+
+    /// What the cover of the shown workspace says; none while it is usable or
+    /// a break is too short to mention.
+    pub(super) fn cover_status(&self) -> Option<Status> {
         let Screen::Workspace {
             folder,
             status,
             engine_recovery,
             connection_problem,
             runtime_update,
+            outage,
             ..
         } = &self.snapshot.screen
         else {
             return None;
         };
-        let status = if let Some(problem) = connection_problem.as_deref() {
-            let view = connection_problem::describe(problem);
-            let folder = folder.clone();
-            Status {
-                title: view.title.into(),
-                message: Some(view.message),
-                lines: view.versions.into_iter().flatten().collect(),
-                details: view.detail,
-                icon: Glyph::CircleAlert,
-                actions: vec![
-                    self.status_action("workspace-retry-connection", "Try again", 0, cx, {
-                        let folder = folder.clone();
-                        move |view, cx| view.request(Request::RetryConnection(folder.clone()), cx)
-                    }),
-                    self.close_workspace_action(&folder, 1, cx),
-                ],
-            }
-        } else if let Some(prompt) = engine_recovery.clone() {
+        let mut shown = if let Some(prompt) = engine_recovery.clone() {
             // Legacy has no engine rollback; this is its "Could not start"
-            // state, whose Try again restores the engine that started.
+            // state, whose Try again restores the engine that started. It
+            // comes first: until then every dial fails.
             let restoring = folder.clone();
             Status {
                 title: "Could not start".into(),
                 message: Some("The runtime did not start.".into()),
-                lines: Vec::new(),
-                details: None,
-                icon: Glyph::CircleAlert,
                 actions: vec![
-                    self.status_action(
+                    StatusAction::new(
                         "workspace-restore-engine",
                         "Try again",
-                        0,
-                        cx,
-                        move |view, cx| {
+                        move |view, _, cx| {
                             view.request(
                                 Request::RecoverEngine {
                                     folder: restoring.clone(),
@@ -88,36 +188,223 @@ impl WorkspacesView {
                             )
                         },
                     ),
-                    self.close_workspace_action(folder, 1, cx),
+                    self.close_workspace_action(folder),
                 ],
+                ..Status::default()
             }
+        } else if let Some(problem) = connection_problem.as_deref() {
+            let folder = folder.clone();
+            let retry = StatusAction::new("workspace-retry-connection", "Try again", {
+                let folder = folder.clone();
+                move |view, _, cx| view.request(Request::RetryConnection(folder.clone()), cx)
+            });
+            self.problem_status(&folder, problem, retry)
+        } else if let Some(updating) = self.updating_status() {
+            updating
         } else if let Some(control) = runtime_update.as_deref() {
-            self.runtime_update_status(folder, control, cx)
+            self.runtime_update_status(folder, control)
+        } else if let Some(outage) = outage.as_deref() {
+            self.outage_status(folder, outage)?
         } else if matches!(*status, BLOCKED_STATUS | STOPPED_STATUS) {
             Status {
                 title: (*status).into(),
-                message: None,
-                lines: Vec::new(),
-                details: None,
-                icon: Glyph::CircleAlert,
-                actions: Vec::new(),
+                ..Status::default()
             }
         } else {
             return None;
         };
-        Some(
+        shown.deliberate = true;
+        Some(shown)
+    }
+
+    fn outage_status(
+        &self,
+        folder: &DesktopWorkspace,
+        outage: &ConnectionOutage,
+    ) -> Option<Status> {
+        let shown = self.cover.outage.as_ref()?;
+        let age = since(outage.last_connected);
+        let stage = outage_stage(shown.since.elapsed(), age);
+        if stage == OutageStage::Hidden {
+            return None;
+        }
+        let compact = stage == OutageStage::Line;
+        let view = connection_problem::offline(age, &outage.problem, folder);
+        Some(Status {
+            title: if compact {
+                "Reconnecting".into()
+            } else {
+                view.title.into()
+            },
+            message: Some(view.message),
+            details: view.detail,
+            busy: compact,
+            compact,
+            actions: self.retry_or_close(folder),
+            ..Status::default()
+        })
+    }
+
+    /// What is wrong and what helps, for a shown workspace and for one that did
+    /// not open. `retry` tries that one again.
+    pub(super) fn problem_status(
+        &self,
+        folder: &DesktopWorkspace,
+        problem: &ConnectionProblem,
+        retry: StatusAction,
+    ) -> Status {
+        let view = connection_problem::describe(problem, folder);
+        let close = self.close_workspace_action(folder);
+        let mut status = Status {
+            title: view.title.into(),
+            message: Some(view.message),
+            details: view.detail,
+            ..Status::default()
+        };
+        status.actions = match problem {
+            ConnectionProblem::Incompatible { desktop, runtime }
+                if connection_problem::newer(desktop, runtime) =>
+            {
+                status.message = Some(self.snapshot.history.name(folder));
+                status.lines = vec![update_line(&desktop.product, &runtime.product)];
+                status.note = Some(OTHERS_USABLE);
+                vec![StatusAction::new(
+                    "check-for-updates",
+                    "Check for updates\u{2026}",
+                    |view, window, cx| view.check_for_updates(window, cx),
+                )]
+            }
+            // It also opens by itself once the running one has stopped.
+            ConnectionProblem::Overlap { requested, active } => {
+                let name = connection_problem::folder_name(active);
+                let running = beside(folder, active);
+                let (stopping, waiting) = (running.clone(), folder.clone());
+                let stop = StatusAction::new(
+                    "stop-running-workspace",
+                    format!("Stop {name}"),
+                    move |view, window, cx| {
+                        view.stop_running(stopping.clone(), Some(waiting.clone()), window, cx)
+                    },
+                );
+                // The folder lies inside the running workspace: open that one.
+                let open = requested.starts_with(active).then(|| {
+                    StatusAction::new(
+                        "open-running-workspace",
+                        format!("Open {name}"),
+                        move |view, _, cx| view.request(Request::OpenRunning(running.clone()), cx),
+                    )
+                });
+                [Some(stop), open, Some(close)]
+                    .into_iter()
+                    .flatten()
+                    .collect()
+            }
+            ConnectionProblem::FolderMissing { .. } => vec![close, retry],
+            ConnectionProblem::Failed {
+                reason: ConnectionFailure::Denied,
+                ..
+            } if matches!(folder, DesktopWorkspace::Direct { .. }) => {
+                let pair = StatusAction::new(
+                    "pair-workspace-again",
+                    "Pair again\u{2026}",
+                    |view, _, cx| view.pair_again(cx),
+                );
+                vec![pair, close]
+            }
+            _ => vec![retry, close],
+        };
+        status
+    }
+
+    /// The field for a new code. A workspace that did not open gives way to
+    /// Welcome, which has it.
+    fn pair_again(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.snapshot.screen, Screen::Workspace { .. }) {
+            self.request(Request::Back, cx);
+        }
+        self.show_join_field(zeroize::Zeroizing::default(), cx);
+    }
+
+    fn retry_or_close(&self, folder: &DesktopWorkspace) -> Vec<StatusAction> {
+        let retry = folder.clone();
+        vec![
+            StatusAction::new(
+                "workspace-retry-connection",
+                "Try again",
+                move |view, _, cx| view.request(Request::RetryConnection(retry.clone()), cx),
+            ),
+            self.close_workspace_action(folder),
+        ]
+    }
+
+    /// Keeps the keyboard out of the covered workspace, and gives it back.
+    pub(super) fn hold_covered_keyboard(
+        &mut self,
+        status: Option<&Status>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let on_card = self.status_card.focus.is_focused(window);
+        // The opening screen may leave it with its window, gone by now.
+        let held =
+            on_card || self.cover.focus.is_focused(window) || self.screen_focus.is_focused(window);
+        if !self.covered() {
+            if let Some(returns) = self.cover.returns.take()
+                && (held || window.focused(cx).is_none())
+            {
+                window.defer(cx, move |window, cx| window.focus(&returns, cx));
+            } else if held && matches!(self.snapshot.screen, Screen::Workspace { .. }) {
+                // The canvas takes it when nobody has it.
+                window.blur(cx);
+            }
+            return;
+        }
+        let inside = (self.canvas.as_ref())
+            .is_some_and(|(_, canvas)| canvas.read(cx).keyboard().contains_focused(window, cx));
+        let target = if status.is_some() {
+            &self.status_card.focus
+        } else {
+            &self.cover.focus
+        };
+        if inside {
+            self.cover.returns = window.focused(cx);
+        }
+        if inside || held && !target.is_focused(window) {
+            // After this frame, which is the first to draw the card.
+            let target = target.clone();
+            window.defer(cx, move |window, cx| window.focus(&target, cx));
+        }
+    }
+
+    /// Lies over the shown workspace while it cannot be used.
+    pub(super) fn connection_blocker(
+        &self,
+        status: Option<&Status>,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        self.covered().then(|| {
+            let quiet = status.is_none_or(|status| status.compact);
             div()
                 .id("connection-blocker")
                 .absolute()
                 .inset_0()
                 .occlude()
+                .track_focus(&self.cover.focus)
                 .flex()
+                .flex_col()
                 .items_center()
-                .justify_center()
-                .bg(design::backdrop())
-                .child(self.status_card(status, cx))
-                .into_any_element(),
-        )
+                .map(|cover| {
+                    if quiet {
+                        cover.justify_center()
+                    } else {
+                        cover
+                            .bg(design::backdrop())
+                            .child(div().flex_none().h(relative(DIALOG_TOP)))
+                    }
+                })
+                .children(status.map(|status| self.status_card(status, cx)))
+                .into_any_element()
+        })
     }
 
     /// The card for a runtime update waiting for consent, over a shown
@@ -126,93 +413,62 @@ impl WorkspacesView {
         &self,
         folder: &DesktopWorkspace,
         control: &RuntimeUpdateControl,
-        cx: &Context<Self>,
     ) -> Status {
-        let release = &control.target.product;
-        let target = control
-            .target
-            .build
-            .as_ref()
-            .and_then(|build| build.id.as_ref())
-            .map_or_else(|| release.clone(), |id| format!("{release} ({id})"));
         let (folder, request) = (folder.clone(), control.request);
         Status {
-            title: "Workspace update ready".into(),
-            message: Some(format!(
-                "{} updates to {target}. Stops terminals and agents for everyone.",
-                self.snapshot.history.name(&folder)
-            )),
-            lines: Vec::new(),
-            details: None,
-            icon: Glyph::RefreshCw,
-            actions: vec![
-                bind_button_action(
-                    design::primary_button("update-workspace-runtime", "Update and Stop Work…"),
-                    cx,
-                    move |view, _, cx| {
-                        view.request(
-                            Request::AnswerRuntimeUpdate {
-                                folder: folder.clone(),
-                                request,
-                                approved: true,
-                            },
-                            cx,
-                        )
-                    },
-                )
-                .into_any_element(),
+            title: "Update workspace runtime".into(),
+            message: Some(self.snapshot.history.name(&folder)),
+            lines: vec![
+                control.versions(),
+                "This stops the workspace\u{2019}s terminals and running agents for everyone."
+                    .into(),
             ],
+            failure: control.failure.clone(),
+            note: Some(OTHERS_USABLE),
+            // It ends everybody's work.
+            deliberate: true,
+            actions: vec![StatusAction::new(
+                "update-workspace-runtime",
+                "Update and restart",
+                move |view, _, cx| {
+                    view.request(
+                        Request::AnswerRuntimeUpdate {
+                            folder: folder.clone(),
+                            request,
+                            approved: true,
+                        },
+                        cx,
+                    )
+                },
+            )],
+            ..Status::default()
         }
     }
 
-    /// One of the card's actions: the first is the main one (legacy
-    /// `StatusCard` actions).
-    pub(super) fn status_action(
-        &self,
-        id: &'static str,
-        label: impl Into<SharedString>,
-        index: usize,
-        cx: &Context<Self>,
-        run: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-    ) -> AnyElement {
-        self.status_window_action(id, label, index, cx, move |view, _, cx| run(view, cx))
-    }
-
-    /// `status_action` for one that asks in the window.
-    fn status_window_action(
-        &self,
-        id: &'static str,
-        label: impl Into<SharedString>,
-        index: usize,
-        cx: &Context<Self>,
-        run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-    ) -> AnyElement {
-        let button = if index == 0 {
-            design::primary_button(id, label)
-        } else {
-            design::button(id, label)
+    /// While an update runs, until the runtime answers again.
+    pub(super) fn updating_status(&self) -> Option<Status> {
+        let title = match self.snapshot.updating? {
+            RuntimeUpdateStep::Updating => "Updating the workspace",
+            RuntimeUpdateStep::Reopening => "Reopening the workspace",
         };
-        bind_button_action(button, cx, run).into_any_element()
+        Some(Status {
+            title: title.into(),
+            busy: true,
+            progress: Some(Progress::default()),
+            ..Status::default()
+        })
     }
 
     /// Close Workspace (legacy `closeWorkspace`): a listed workspace leaves
     /// the list, and a shown one gives way to its nearest neighbour; one
     /// never listed just stops opening.
-    pub(super) fn close_workspace_action(
-        &self,
-        folder: &DesktopWorkspace,
-        index: usize,
-        cx: &Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn close_workspace_action(&self, folder: &DesktopWorkspace) -> StatusAction {
         let folder = folder.clone();
-        self.status_window_action(
+        StatusAction::new(
             "close-workspace",
             "Close Workspace",
-            index,
-            cx,
             move |view, window, cx| {
-                let listed = &view.snapshot.history.listed;
-                if !listed.contains(&folder) {
+                if !view.snapshot.history.listed.contains(&folder) {
                     view.request(Request::Back, cx);
                     return;
                 }
@@ -220,134 +476,24 @@ impl WorkspacesView {
             },
         )
     }
+}
 
-    pub(super) fn status_card(&self, status: Status, cx: &Context<Self>) -> AnyElement {
-        let theme = cx.cate().app.clone();
-        let details_open = self.blocker_details_open;
-        div()
-            .id("connection-status-card")
-            .role(Role::Group)
-            .aria_label(status.title.clone())
-            .w(ui_px(400.0))
-            .flex()
-            .flex_col()
-            .gap(ui_px(10.0))
-            .p_4()
-            .rounded(ui_px(10.0))
-            .border_1()
-            .border_color(theme.border_subtle)
-            .bg(theme.surface[1])
-            .shadow_lg()
-            .child(
-                div()
-                    .size(ui_px(36.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(ui_px(8.0))
-                    .border_1()
-                    .border_color(theme.border_subtle)
-                    .text_color(theme.text_secondary)
-                    .child(design::icon(status.icon).size(ui_px(18.0))),
-            )
-            .child(
-                div()
-                    .text_size(ui_px(18.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme.text_primary)
-                    .child(status.title),
-            )
-            .children(status.message.map(|message| {
-                div()
-                    .id("connection-status-message")
-                    .role(Role::Label)
-                    .aria_label(message.clone())
-                    .text_size(ui_px(TEXT_MD))
-                    .text_color(theme.text_secondary)
-                    .child(message)
-            }))
-            .children(status.lines.into_iter().enumerate().map(|(index, line)| {
-                div()
-                    .id(("connection-status-line", index))
-                    .role(Role::Label)
-                    .aria_label(line.clone())
-                    .text_size(ui_px(TEXT_XS))
-                    .text_color(theme.text_muted)
-                    .child(line)
-            }))
-            .when(!status.actions.is_empty(), |card| {
-                card.child(div().pt_2().flex().gap_2().children(status.actions))
-            })
-            .children(status.details.map(|details| {
-                let copied = details.clone();
-                div()
-                    .pt_3()
-                    .border_t_1()
-                    .border_color(theme.border_subtle)
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .text_size(ui_px(TEXT_XS))
-                    .text_color(theme.text_muted)
-                    .child(
-                        bind_button_action(
-                            gpui_kit::component::button::Button::new(
-                                "connection-technical-details",
-                            )
-                            .label("Technical details")
-                            .icon(design::icon(if details_open {
-                                Glyph::ChevronDown
-                            } else {
-                                Glyph::ChevronRight
-                            })),
-                            cx,
-                            |view, _, cx| {
-                                view.blocker_details_open = !view.blocker_details_open;
-                                cx.notify();
-                            },
-                        )
-                        .into_any_element(),
-                    )
-                    .when(details_open, |section| {
-                        section.child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .p_3()
-                                .rounded(ui_px(6.0))
-                                .border_1()
-                                .border_color(theme.border_subtle)
-                                .child(
-                                    div()
-                                        .flex()
-                                        .justify_between()
-                                        .child("Connection diagnostic")
-                                        .child(
-                                            bind_button_action(
-                                                gpui_kit::component::button::Button::new(
-                                                    "copy-connection-diagnostic",
-                                                )
-                                                .label("Copy"),
-                                                cx,
-                                                move |_, _, cx| {
-                                                    cx.write_to_clipboard(
-                                                        ClipboardItem::new_string(copied.clone()),
-                                                    )
-                                                },
-                                            )
-                                            .into_any_element(),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .text_color(theme.text_secondary)
-                                        .whitespace_normal()
-                                        .child(details),
-                                ),
-                        )
-                    })
-            }))
-            .into_any_element()
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dropped_connection_shows_after_400_milliseconds_and_becomes_a_card_after_a_minute() {
+        let ms = Duration::from_millis;
+        for (shown, disconnected, stage) in [
+            (ms(399), ms(399), OutageStage::Hidden),
+            (ms(400), ms(400), OutageStage::Line),
+            (ms(59_000), ms(59_999), OutageStage::Line),
+            (ms(59_000), ms(60_000), OutageStage::Card),
+            // The device slept meanwhile.
+            (ms(400), ms(7_200_000), OutageStage::Card),
+        ] {
+            assert_eq!(outage_stage(shown, disconnected), stage, "{disconnected:?}");
+        }
     }
 }

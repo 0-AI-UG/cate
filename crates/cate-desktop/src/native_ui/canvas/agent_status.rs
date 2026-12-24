@@ -8,15 +8,13 @@ use crate::native_ui::{
     agent_spawn::agent_logo,
     bind_button_action,
     design::{self, ActiveCateTheme, At, Glyph, Menu, MenuRow, Picked, Tipped, show_menu, ui_px},
-    review_session::{ReviewAction, ReviewScreens},
     worker::Request,
 };
 use cate_desktop::AgentNotificationSnapshot;
 use cate_model::{
-    AgentProvider, AgentStatus, PanelId, PanelKind, Placement,
+    AgentProvider, AgentStatus, PanelId,
     relations::{RelationContextMode, relation_target_ids},
 };
-use cate_protocol::terminal_rpc::SessionId;
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, App, Bounds, Context, Hsla, IntoElement, MouseDownEvent,
     Pixels, Point, Role, ScrollHandle, SharedString, Window, canvas,
@@ -33,15 +31,12 @@ use std::{sync::Arc, time::Duration};
 /// The terminal a connected panel's reference goes to, and its text.
 type PanelReference = (PanelId, cate_protocol::terminal_screen::Cursor, String);
 
-/// How long Review may take to list an agent's session before opening its
-/// changes counts as failed.
-const REVIEW_SOURCE_TIMEOUT: Duration = Duration::from_secs(10);
-/// The overlay card's alert when Review never lists the agent's session.
+/// The overlay card's alert when Review could not open.
 const CHANGES_FAILED: &str = "Could not open agent changes";
 
 /// The provider and status of the agent in a panel's current terminal. An
 /// entry for a replaced terminal or retired session is not this panel's agent.
-pub(super) fn panel_agent(
+pub(in crate::native_ui) fn panel_agent(
     activity: &AgentNotificationSnapshot,
     panel: &PanelId,
 ) -> Option<(AgentProvider, AgentStatus)> {
@@ -56,45 +51,6 @@ pub(super) fn panel_agent(
         .iter()
         .any(|session| session.id == entry.session && session.terminal == Some(entry.terminal))
         .then_some((entry.provider, entry.status))
-}
-
-/// Where opening an agent's changes stands once Review answers.
-#[derive(Debug, PartialEq, Eq)]
-enum PendingReview {
-    /// The Review lists the session; `selected` when it already filters to it.
-    Listed {
-        panel: PanelId,
-        selected: bool,
-    },
-    /// The Review's read failed (legacy `AgentOverlay` changes alert).
-    Failed,
-    Waiting,
-}
-
-/// The Review that opening `source`'s changes waits for: `target`, or any
-/// Review while a new one is being placed.
-fn pending_review(
-    screens: &ReviewScreens,
-    target: Option<&PanelId>,
-    source: &SessionId,
-) -> PendingReview {
-    let mut reviews = screens.panels.iter().filter(|(panel, screen)| {
-        target.is_none_or(|target| target == *panel) && screen.panel.as_ref() == Some(*panel)
-    });
-    if let Some((panel, screen)) = reviews
-        .clone()
-        .find(|(_, screen)| screen.sources.iter().any(|row| &row.id == source))
-    {
-        return PendingReview::Listed {
-            panel: panel.clone(),
-            selected: screen.source.as_ref() == Some(source),
-        };
-    }
-    if reviews.any(|(_, screen)| screen.error.is_some()) {
-        PendingReview::Failed
-    } else {
-        PendingReview::Waiting
-    }
 }
 
 /// The width over which a cut-off edge fades out.
@@ -186,7 +142,7 @@ impl WorkspaceCanvas {
         });
         let lines = entry.and_then(|entry| {
             let lines = self.agents.changed_lines(&entry.session)?;
-            Some((entry.session.clone(), lines.additions, lines.deletions))
+            Some((lines.additions, lines.deletions))
         });
         let hooks = entry.and_then(|entry| {
             let name = entry.provider.definition().display_name;
@@ -384,7 +340,8 @@ impl WorkspaceCanvas {
                 },
             ));
         }
-        if let Some((session, added, removed)) = lines {
+        if let Some((added, removed)) = lines {
+            let owner = panel.clone();
             let failed = self.agent_changes_failed.as_ref() == Some(panel);
             line = line.child(bind_button_action(
                 Button::new(format!("agent-status-changes-{id}"))
@@ -423,8 +380,7 @@ impl WorkspaceCanvas {
                     ),
                 cx,
                 move |view, window, cx| {
-                    view.agent_changes_failed = None;
-                    view.open_agent_changes(session.clone(), window, cx);
+                    view.review_agent_changes(&owner, window, cx);
                     cx.stop_propagation();
                 },
             ));
@@ -614,115 +570,11 @@ impl WorkspaceCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let entries = self.agent_activity.as_deref();
-        let session = entries.and_then(|activity| {
-            let mut entries = activity.activity.entries.iter();
-            Some(
-                entries
-                    .find(|entry| entry.session.panel == *panel)?
-                    .session
-                    .clone(),
-            )
-        });
-        if let Some(session) = session {
-            self.agent_changes_failed = None;
-            self.open_agent_changes(session, window, cx);
+        self.agent_changes_failed = None;
+        if !self.open_agent_changes(panel, window, cx) {
+            self.agent_changes_failed = Some(panel.clone());
         }
-    }
-
-    fn open_agent_changes(
-        &mut self,
-        session: SessionId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let review = self
-            .document
-            .panels
-            .iter()
-            .find(|(_, panel)| panel.kind == PanelKind::Review)
-            .map(|(id, _)| id.clone());
-        self.pending_review_source = Some((review.clone(), session.clone()));
-        let timer = cx.background_executor().timer(REVIEW_SOURCE_TIMEOUT);
-        self.pending_review_deadline = Some(cx.spawn(async move |view, cx| {
-            timer.await;
-            let _ = view.update(cx, |view, cx| {
-                view.pending_review_deadline = None;
-                // Still picking a spot for a new Review is not a failure.
-                let created = view
-                    .document
-                    .panels
-                    .values()
-                    .any(|panel| panel.kind == PanelKind::Review);
-                if created && view.pending_review_source.is_some() {
-                    view.fail_pending_review_source();
-                    cx.notify();
-                }
-            });
-        }));
-        let worktree = self.ready_worktree(&session.panel);
-        let Some(review) = review else {
-            if !self.in_checkout(Some(worktree), |view| view.create_review(window, cx)) {
-                self.fail_pending_review_source();
-            }
-            cx.notify();
-            return;
-        };
-        if let Ok(mut placements) = self.document.placements()
-            && let Some(Placement::Canvas { canvas, node, .. }) = placements.remove(&review)
-            && let Some(rect) = self
-                .document
-                .canvases
-                .get(&canvas)
-                .and_then(|canvas| canvas.nodes.get(&node))
-                .map(|node| node.rect)
-        {
-            self.select_canvas(Some(canvas));
-            self.select_node(Some(node));
-            self.go_to_rect(rect, window);
-        }
-        self.apply_pending_review_source();
         cx.notify();
-    }
-
-    /// Once Review lists the agent's session, filter to it.
-    pub(super) fn apply_pending_review_source(&mut self) {
-        let Some((target, source)) = self.pending_review_source.clone() else {
-            return;
-        };
-        // Review moves to the agent's checkout and lists its session there.
-        let worktree = |panel: &PanelId| Some(&self.document.panels.get(panel)?.worktree);
-        if let Some(review) = &target
-            && self.review.panel(review).is_some_and(|screen| {
-                screen.panel.as_ref() == target.as_ref() && screen.layout_editable
-            })
-            && worktree(review) != worktree(&source.panel)
-        {
-            self.pending_review_source = None;
-            self.pending_review_deadline = None;
-            self.review_action(review.clone(), ReviewAction::Source(Some(source)));
-            return;
-        }
-        match pending_review(&self.review, target.as_ref(), &source) {
-            PendingReview::Listed { panel, selected } => {
-                self.pending_review_source = None;
-                self.pending_review_deadline = None;
-                if !selected {
-                    self.review_action(panel, ReviewAction::Source(Some(source)));
-                }
-            }
-            PendingReview::Failed => self.fail_pending_review_source(),
-            PendingReview::Waiting => {}
-        }
-    }
-
-    /// Review could not be created or never listed the agent's session: the
-    /// overlay card of the agent's panel shows the alert.
-    fn fail_pending_review_source(&mut self) {
-        self.pending_review_deadline = None;
-        if let Some((_, source)) = self.pending_review_source.take() {
-            self.agent_changes_failed = Some(source.panel);
-        }
     }
 
     pub fn update_agent_activity(
@@ -769,11 +621,11 @@ impl WorkspaceCanvas {
 /// A tab title in its agent's state: the attention color while the agent
 /// waits for the user, a pulse while it works. Assistive technology reads
 /// the state as the title's status.
-pub(super) fn agent_title(
+pub(in crate::native_ui) fn agent_title(
     title: gpui_kit::Div,
     panel: &PanelId,
     (attention, busy): (bool, bool),
-    cx: &Context<WorkspaceCanvas>,
+    cx: &App,
 ) -> AnyElement {
     let theme = &cx.cate().app;
     let status = if attention {
@@ -838,63 +690,6 @@ mod tests {
             panel: PanelId::new(panel).unwrap(),
             generation,
         }
-    }
-
-    #[test]
-    fn opening_agent_changes_fails_only_on_the_targeted_review_error() {
-        use crate::native_ui::review_session::{ReviewScreen, ReviewSource};
-        let agent = session("agent", 1);
-        let review = |id: &str, sources: Vec<SessionId>, error| {
-            let panel = PanelId::new(id).unwrap();
-            let mut screen = ReviewScreen::default();
-            screen.panel = Some(panel.clone());
-            screen.sources = Arc::new(
-                sources
-                    .into_iter()
-                    .map(|id| ReviewSource {
-                        id,
-                        label: "Agent".into(),
-                    })
-                    .collect(),
-            );
-            screen.error = error;
-            (panel, Arc::new(screen))
-        };
-        let screens = |panels: Vec<(PanelId, Arc<ReviewScreen>)>| ReviewScreens {
-            panels: panels.into_iter().collect(),
-            ..Default::default()
-        };
-        let target = PanelId::new("review").unwrap();
-        // Review has not listed the session yet.
-        let waiting = screens(vec![review("review", vec![], None)]);
-        assert_eq!(
-            pending_review(&waiting, Some(&target), &agent),
-            PendingReview::Waiting
-        );
-        // Its read failed: the overlay card shows the alert.
-        let failed = screens(vec![review("review", vec![], Some("read failed"))]);
-        assert_eq!(
-            pending_review(&failed, Some(&target), &agent),
-            PendingReview::Failed
-        );
-        // Another Review's failure is not this action's.
-        let other = screens(vec![
-            review("review", vec![], None),
-            review("other", vec![], Some("read failed")),
-        ]);
-        assert_eq!(
-            pending_review(&other, Some(&target), &agent),
-            PendingReview::Waiting
-        );
-        // A Review being placed: any Review that lists the session answers.
-        let listed = screens(vec![review("other", vec![agent.clone()], None)]);
-        assert_eq!(
-            pending_review(&listed, None, &agent),
-            PendingReview::Listed {
-                panel: PanelId::new("other").unwrap(),
-                selected: false
-            }
-        );
     }
 
     #[test]

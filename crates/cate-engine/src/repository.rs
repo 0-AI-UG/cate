@@ -16,7 +16,6 @@ use std::{
 
 const MAX_GIT_LINK_BYTES: usize = 4096;
 const DOT_GIT: &str = ".git";
-pub(crate) mod agent_attribution;
 pub(crate) mod apply_command;
 mod branch_mutation;
 mod branches;
@@ -30,6 +29,8 @@ mod index_edits;
 mod merge;
 mod monitor;
 mod open_pull_request;
+pub(crate) mod patch;
+pub(crate) mod patch_history;
 mod pull;
 pub(crate) mod pull_request;
 mod push;
@@ -39,7 +40,7 @@ mod status;
 mod user_git;
 mod user_remote;
 pub(crate) mod worktrees;
-pub(crate) use comparison::{diff_sides, read_file_sides, verify_sides_scope};
+pub(crate) use comparison::{read_file_sides, verify_sides_scope};
 pub(crate) use git_identity::GitIdentity;
 pub(crate) use index_edits::commit::cleanup_signing_stages;
 pub(crate) use monitor::RepositoryMonitor;
