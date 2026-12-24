@@ -1,5 +1,5 @@
 // The learning set: canvases laid out the way we find good. The placement model
-// and the suggestions (connections, areas) are trained on nothing else, so this
+// and the suggested areas are trained on nothing else, so this
 // file is where their taste is changed. Then: npm run train:placement
 //
 // A canvas is a list of things in the order a person adds them:

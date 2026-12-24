@@ -80,7 +80,7 @@ describe('planPlacement', () => {
   it('places straight at the centre of the view on an empty canvas, picking or not', () => {
     const centred = { kind: 'place', point: { x: 600 - TERMINAL.width / 2, y: 400 - TERMINAL.height / 2 }, size: TERMINAL }
     expect(planPlacement(of({}), TERMINAL, VIEWPORT)).toEqual(centred)
-    expect(planPlacement(of({}), TERMINAL, VIEWPORT, { pick: false })).toEqual(centred)
+    expect(planPlacement(of({}), TERMINAL, VIEWPORT, { spots: 1 })).toEqual(centred)
   })
 
   it('places at the next free spot on an empty canvas not yet measured', () => {
@@ -96,9 +96,21 @@ describe('planPlacement', () => {
     })
   })
 
-  it('takes the spot offered first with picking off', () => {
+  it('offers as many as asked for, the best ones, and none for 0', () => {
+    const nodes = nodeMap(node('a', 0, 0, 640, 400, 0))
+    const offered = (spots?: number) => {
+      const plan = planPlacement(of(nodes), TERMINAL, VIEWPORT, { focusedNodeId: 'a', spots })
+      return plan.kind === 'pick' ? plan.candidates : null
+    }
+    const all = offered()!
+    expect(all.length).toBeGreaterThan(3)
+    expect(offered(3)).toEqual(all.slice(0, 3))
+    expect(offered(0)).toEqual([])
+  })
+
+  it('takes the spot offered first when only one is asked for', () => {
     const nodes = nodeMap(node('a', 0, 0))
-    expect(planPlacement(of(nodes), TERMINAL, VIEWPORT, { focusedNodeId: 'a', pick: false })).toEqual({
+    expect(planPlacement(of(nodes), TERMINAL, VIEWPORT, { focusedNodeId: 'a', spots: 1 })).toEqual({
       kind: 'place', ...recommendPlacements(of(nodes), 'a', TERMINAL, VIEWPORT, null)[0],
     })
   })

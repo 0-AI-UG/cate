@@ -15,7 +15,7 @@ import { Check, ChevronRight, GripVertical } from 'lucide-react'
 import type { ActionId, MenuAnchor } from '@kernel/interaction/contract'
 import { useFocusWhileShown, useListNavigation } from '../listNavigation'
 import { isMacKeyboard } from '../platform'
-import { isTextEntry } from '../textEntry'
+import { isTextEntry, isTextEntryFocused } from '../textEntry'
 import { useActionKeyLabel } from '../shortcuts/hooks'
 import { MoreButton } from './MoreButton'
 import { FloatingLayer, POPOVER_SURFACE } from './Popover'
@@ -110,8 +110,7 @@ export interface MenuListProps {
   /** `listbox` for a value picker (rows are options). Default `menu`. */
   role?: 'menu' | 'listbox'
   /** Take focus when shown (default), and give it back where it was when
-   *  the menu closes. A submenu opened by hovering its row leaves focus with
-   *  its parent. */
+   *  the menu closes. */
   autoFocus?: boolean
   /** The row active when shown; default none. */
   initialId?: string
@@ -146,17 +145,19 @@ export function MenuList({ entries, onPick, label, labelledBy, role = 'menu', au
   const generatedId = useId()
   const id = idProp ?? generatedId
   const rows = [...entries, ...tail].filter(isRow)
-  const [sub, setSub] = useState<{ row: number; rect: DOMRect; focus: boolean } | null>(null)
+  const [sub, setSub] = useState<OpenSubmenu | null>(null)
   const keyLabel = useActionKeyLabel()
 
-  const openSub = (row: number, focus: boolean): void => {
+  // An open submenu has the keys, so it shows its digits. Hovering a row does
+  // not take them from a field someone is typing in.
+  const openSub = (row: number, by: 'pick' | 'hover'): void => {
     const element = document.getElementById(`${id}-${row}`)
-    if (rows[row]?.submenu?.length && element) setSub({ row, rect: element.getBoundingClientRect(), focus })
+    if (rows[row]?.submenu?.length && element) setSub({ row, rect: element.getBoundingClientRect(), focus: by === 'pick' || !isTextEntryFocused(), first: by === 'pick' })
   }
   // Opening or closing a row keeps it active, though the rows under it change.
   const toggled = useRef(false)
   const pick = (index: number): void => {
-    if (rows[index].submenu?.length) { openSub(index, true); return }
+    if (rows[index].submenu?.length) { openSub(index, 'pick'); return }
     toggled.current = rows[index].expanded !== undefined
     onPick(rows[index].id)
   }
@@ -165,8 +166,8 @@ export function MenuList({ entries, onPick, label, labelledBy, role = 'menu', au
     isEnabled: (index) => rows[index].enabled !== false,
     initial: initialId === undefined ? -1 : rows.findIndex((row) => row.id === initialId),
     onPick: pick,
-    onRight: (index) => rows[index].expanded === false || rows[index].opensView ? pick(index) : openSub(index, true),
-    onLeft: (index) => rows[index].expanded ? pick(index) : onBack?.(),
+    onRight: (index) => rows[index].expanded === false || rows[index].opensView ? pick(index) : openSub(index, 'pick'),
+    onLeft: (index) => rows[index]?.expanded ? pick(index) : onBack?.(),
     typeInto,
   })
 
@@ -207,7 +208,7 @@ export function MenuList({ entries, onPick, label, labelledBy, role = 'menu', au
         aria-expanded={entry.opensView ? false : entry.expanded}
         data-menu-view={entry.opensView ? entry.id : undefined}
         aria-label={entry.ariaLabel}
-        onMouseEnter={() => { if (entry.enabled !== false && !typingInSubmenu()) { nav.setActive(row); if (entry.submenu?.length) openSub(row, false); else setSub(null) } }}
+        onMouseEnter={() => { if (entry.enabled !== false && !typingInSubmenu()) { nav.setActive(row); if (entry.submenu?.length) openSub(row, 'hover'); else setSub(null) } }}
         onMouseDown={entry.onDrag}
         onContextMenu={entry.onMenu && ((event) => { event.preventDefault(); entry.onMenu!() })}
         className={`${MENU_ROW} ${entry.onDrag ? DRAGGABLE_ROW : ''} ${row === nav.active ? 'bg-row-selected' : ''} ${entry.danger ? 'text-danger' : ''}`}
@@ -248,7 +249,11 @@ export function MenuList({ entries, onPick, label, labelledBy, role = 'menu', au
         tabIndex={-1}
         data-menu-keys=""
         className={`outline-none ${className}`}
-        onKeyDown={nav.onKeyDown}
+        onKeyDown={(event) => {
+          nav.onKeyDown(event)
+          // A field that let go of focus (Enter) leaves the keys to the menu.
+          if (document.activeElement === document.body) ref.current?.focus({ preventScroll: true })
+        }}
       >
         {header}
         <div className={rowsClassName}>
@@ -261,10 +266,9 @@ export function MenuList({ entries, onPick, label, labelledBy, role = 'menu', au
         <Submenu
           key={sub.row}
           ownerId={`${id}-${sub.row}`}
-          rect={sub.rect}
+          opened={sub}
           entries={rows[sub.row].submenu!}
           label={rows[sub.row].label}
-          focus={sub.focus}
           onPick={onPick}
           onBack={() => { setSub(null); ref.current?.focus({ preventScroll: true }) }}
         />
@@ -273,7 +277,6 @@ export function MenuList({ entries, onPick, label, labelledBy, role = 'menu', au
   )
 }
 
-/** A submenu beside its row, flipped left when it does not fit. */
 /** A menu drawn before it is placed (to measure it) is invisible, not
  *  `visibility: hidden`: a hidden list cannot take focus, and a menu shows its
  *  digits and takes its keys only while focused. */
@@ -281,17 +284,31 @@ export function unplaced(pos: unknown): CSSProperties | undefined {
   return pos ? undefined : { opacity: 0, pointerEvents: 'none' }
 }
 
-function Submenu({ ownerId, rect, entries, label, focus, onPick, onBack }: {
-  ownerId: string
+interface OpenSubmenu {
+  row: number
   rect: DOMRect
+  /** It takes the keys. */
+  focus: boolean
+  /** Its first row is active. */
+  first: boolean
+}
+
+/** A submenu beside its row, flipped left when it does not fit. */
+function Submenu({ ownerId, opened, entries, label, onPick, onBack }: {
+  ownerId: string
+  opened: OpenSubmenu
   entries: readonly MenuEntry[]
   label: string
-  focus: boolean
   onPick(id: string): void
   onBack(): void
 }): JSX.Element {
+  const { rect, focus, first } = opened
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
+  // Its row pressed again: the press gave the parent the focus.
+  useEffect(() => {
+    if (opened.focus) ref.current?.querySelector<HTMLElement>('[data-menu-keys]')?.focus({ preventScroll: true })
+  }, [opened])
   useEffect(() => {
     const box = ref.current?.getBoundingClientRect()
     if (!box) return
@@ -310,7 +327,7 @@ function Submenu({ ownerId, rect, entries, label, focus, onPick, onBack }: {
       style={{ left: pos?.left ?? rect.right, top: pos?.top ?? rect.top, ...unplaced(pos) }}
       onMouseDown={(event) => event.stopPropagation()}
     >
-      <MenuList entries={entries} label={label} autoFocus={focus} initialId={focus ? entries.find(isRow)?.id : undefined} onPick={onPick} onBack={onBack} />
+      <MenuList entries={entries} label={label} autoFocus={focus} initialId={first ? entries.find(isRow)?.id : undefined} onPick={onPick} onBack={onBack} />
     </FloatingLayer>
   )
 }
