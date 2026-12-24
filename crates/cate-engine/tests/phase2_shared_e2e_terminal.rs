@@ -752,6 +752,7 @@ async fn a_peer_can_restart_the_same_terminal_panel_with_discard_and_get_a_fresh
         })
         .await;
     }
+    await_terminal(&mut fixture.b, next, |entry| entry.exit.is_none()).await;
     let a_screen = fixture.a.open_screen(next).unwrap();
     raw_input(&mut fixture.b, next, b"echo fresh-$((1+1))\r").await;
     wait_screen(&mut fixture.a, a_screen, "fresh-2").await;
