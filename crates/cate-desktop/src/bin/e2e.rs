@@ -178,7 +178,7 @@ fn main() -> ExitCode {
         {
             return status;
         }
-        return match e2e_driver::install().and_then(|()| native_ui::run()) {
+        return match e2e_driver::install().and_then(|()| native_ui::run(e2e_driver::attach)) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("cate-desktop-e2e: {error}");

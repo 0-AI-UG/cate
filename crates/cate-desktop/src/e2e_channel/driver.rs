@@ -80,6 +80,14 @@ pub enum DriverRequest {
     Close {
         window: isize,
     },
+    /// The colors of the letters and icons drawn in this part of the window.
+    Colors {
+        window: isize,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+    },
     /// A PNG of the window as the compositor holds it.
     Capture {
         window: isize,
@@ -125,6 +133,8 @@ pub enum DriverReply {
     Done,
     Windows(Vec<DriverWindow>),
     Elements(Vec<Element>),
+    /// Each color once, as `#rrggbbaa`.
+    Colors(Vec<String>),
     /// The PNG follows as one raw frame.
     Image,
     Failed(String),
@@ -269,6 +279,25 @@ impl DriverClient {
     pub fn elements(&mut self, window: isize) -> io::Result<Vec<Element>> {
         match self.request(&DriverRequest::Elements { window })? {
             DriverReply::Elements(elements) => Ok(elements),
+            reply => Err(unexpected(&reply)),
+        }
+    }
+
+    /// The colors of the text drawn over `element`'s first `height` points.
+    pub fn colors(
+        &mut self,
+        window: isize,
+        element: &Element,
+        height: f64,
+    ) -> io::Result<Vec<String>> {
+        match self.request(&DriverRequest::Colors {
+            window,
+            x: element.x,
+            y: element.y,
+            width: element.width,
+            height,
+        })? {
+            DriverReply::Colors(colors) => Ok(colors),
             reply => Err(unexpected(&reply)),
         }
     }

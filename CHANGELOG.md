@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- A right click in the Rust desktop's Editor opens Cate's own menu with Cut, Copy, Paste and Select All. Plain text fields no longer open the native macOS menu.
 - The cards under Needs attention in the Rust desktop have their own menu: Review Changes, Dismiss, Rename and Close Agent. A dismissed agent comes back once it has worked and waits again; a question stays until it is answered. The menu closes when its card goes.
 - The Rust desktop shows a wallpaper behind the canvas: choose an own image in Settings > Appearance. Cate keeps a private copy, and the picture stays still while the canvas pans and zooms.
 - The Rust desktop's Editor colors the syntax of a file by its extension with the colors of the app theme.

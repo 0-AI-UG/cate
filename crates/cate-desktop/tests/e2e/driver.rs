@@ -21,6 +21,7 @@ mod terminal_ends;
 mod terminal_fit;
 mod terminal_many;
 mod terminal_selection;
+mod text_menu;
 mod windows;
 
 use super::artifact;

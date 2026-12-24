@@ -73,10 +73,14 @@ accessibility. A regular expression stays on its line, as in Monaco.
 `gpui-editor-edits.patch` lets the application read every selection of an
 editor and apply its own edits as one undo step, which Cate uses to toggle
 comments.
+`gpui-input-context-menu.patch` removes the native menu a right click opened in
+every input. An input opens a menu only when the application gives it one.
 `gpui-incremental-syntect.patch` colors an editor's text in the background and
 resumes at the edited lines. Upstream parses up to 64 KB again on the thread
 that draws, for every key. It also colors the keys of JSON apart from its
 strings.
+`gpui-rendered-scene.patch` lets the desktop's test driver read the frame GPUI
+hands to the GPU (`Window::rendered_scene`) without the benchmark feature.
 `gpui-macos-should-quit.patch` adds `App::on_should_quit` and a defaulted
 `Platform::on_should_quit` hook. The macOS delegate answers
 `applicationShouldTerminate:` with it, so `App::quit`, Dock Quit and Apple

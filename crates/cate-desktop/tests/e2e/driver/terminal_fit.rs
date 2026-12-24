@@ -79,12 +79,19 @@ fn a_terminal_in_the_window_takes_the_size_of_its_panel() {
 
     // A larger font leaves fewer cells.
     app.key("cmd-b");
+    let narrow = settled(&mut app, closed.len() + 1);
     app.click("AXButton", "Settings");
     app.click("AXButton", "Tools settings");
     app.click("AXButton", "Terminal font size");
-    app.click("AXMenuItem", "20");
-    let larger = settled(&mut app, closed.len() + 1);
-    let (last, before) = (larger.last().unwrap(), closed.last().unwrap());
+    // The list shows only its first sizes; the keyboard scrolls to this one.
+    app.wait_active("AXMenuItem", "Default");
+    for _ in 6..=20 {
+        app.key("down");
+    }
+    app.wait_active("AXMenuItem", "20");
+    app.key("enter");
+    let larger = settled(&mut app, narrow.len() + 1);
+    let (last, before) = (larger.last().unwrap(), narrow.last().unwrap());
     assert!(last.0 < before.0 && last.1 < before.1, "{larger:?}");
 }
 

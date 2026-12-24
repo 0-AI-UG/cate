@@ -1,6 +1,10 @@
 use super::{
-    bind_button_action, browser_tabs::web_url, editor_markdown,
-    editor_preview_resources::PreviewImages, repository::file_path_label,
+    bind_button_action,
+    browser_tabs::web_url,
+    design::{At, Menu, MenuRow, show_menu},
+    editor_markdown,
+    editor_preview_resources::PreviewImages,
+    repository::file_path_label,
 };
 use cate_client::{EditorHistoryDirection, EditorHistoryState, FileAttachment, FileReadId};
 use cate_desktop::MarkdownDiagramBlock;
@@ -10,15 +14,15 @@ use cate_protocol::file_rpc::{
     text::{DiskObservation, DiskVersion, MAX_TEXT_BYTES},
 };
 use gpui_kit::{
-    AnyElement, App, Context, Entity, EntityInputHandler, Focusable, IntoElement, KeyBinding,
-    Render, Window, actions,
-    base::{Disableable, StyledExt},
+    Action, AnyElement, App, Context, Entity, EntityInputHandler, Focusable, IntoElement,
+    KeyBinding, Pixels, Point, Render, Window, actions,
+    base::{Disableable, StyledExt, input::InputContextMenuCapabilities},
     component::{
         ActiveTheme, Sizable,
         button::{Button, ButtonVariants},
         input::{
-            Editor, EditorState, Escape as EscapeInput, Input, InputEditsEvent, InputEvent,
-            InputState, Position, Redo, Rope, RopeExt, TabSize, Undo,
+            Copy, Cut, Editor, EditorState, Escape as EscapeInput, Input, InputEditsEvent,
+            InputEvent, InputState, Paste, Position, Redo, Rope, RopeExt, SelectAll, TabSize, Undo,
         },
     },
     div,
@@ -49,6 +53,38 @@ fn save_key_bindings() -> [KeyBinding; 3] {
         KeyBinding::new("ctrl-g", GoToLine, Some(EDITOR_CONTEXT)),
         KeyBinding::new("cmd-/", ToggleComment, Some(EDITOR_CONTEXT)),
     ]
+}
+
+/// The menu of the text, as Monaco has one. A right click outside the
+/// selection has moved the caret there already.
+fn show_text_menu(
+    text: InputContextMenuCapabilities,
+    at: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let row = |id: &'static str, label: &'static str, action: Box<dyn Action>| {
+        let keys = action.boxed_clone();
+        MenuRow::new(id, label, move |_, window, cx| {
+            window.dispatch_action(action.boxed_clone(), cx);
+        })
+        .keys(Some(keys))
+    };
+    let copyable = text.is_copyable();
+    let menu = Menu {
+        id: "editor-text-menu".into(),
+        label: "Text Menu".into(),
+        groups: vec![
+            vec![
+                row("cut", "Cut", Box::new(Cut)).enabled(copyable && text.is_editable()),
+                row("copy", "Copy", Box::new(Copy)).enabled(copyable),
+                row("paste", "Paste", Box::new(Paste)).enabled(text.is_editable()),
+            ],
+            vec![row("select-all", "Select All", Box::new(SelectAll))],
+        ],
+        at: At::Pointer(at),
+    };
+    show_menu(menu, window, cx);
 }
 
 /// A Go to Line entry, `line` or `line:column` (1-based), as a 0-based
@@ -982,6 +1018,11 @@ impl EditorPane {
                         hard_tabs: indentation.tabs,
                     })
                     .default_value(text.to_string())
+            });
+            state.update(cx, |state, _| {
+                state.on_context_menu(std::rc::Rc::new(|_, text, at, window, cx| {
+                    show_text_menu(text, at, window, cx);
+                }));
             });
             let committed = state.read(cx).text().clone();
             cx.subscribe(&state, |view, state, event: &InputEditsEvent, cx| {
