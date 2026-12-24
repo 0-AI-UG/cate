@@ -1,7 +1,7 @@
 use super::layout_session::editable_epoch;
 use cate_client::{EditState, LocalEditId};
 use cate_desktop::LocalReconnectSession;
-use cate_model::{Batch, CanvasId, EpochId, Operation, Placement, Relation, RelationId};
+use cate_model::{Batch, EpochId, Operation, Relation, RelationId};
 use tokio::sync::oneshot;
 
 #[cfg(test)]
@@ -9,7 +9,6 @@ mod phase4_legacy_relation_edits;
 
 pub(super) struct RelationChange {
     pub epoch: EpochId,
-    pub canvas: CanvasId,
     pub id: RelationId,
     pub expected: Option<Relation>,
     pub replacement: Option<Relation>,
@@ -69,15 +68,6 @@ impl RelationWrites {
             return Err("The relation changed. Reopen it before editing.");
         }
         if change.expected.is_none() {
-            let placements = document
-                .placements()
-                .map_err(|_| "The canvas is unavailable.")?;
-            let node = |panel| match placements.get(panel) {
-                Some(Placement::Canvas { canvas, node, .. }) if *canvas == change.canvas => {
-                    Some(node)
-                }
-                _ => None,
-            };
             let takes_part = |panel| {
                 document
                     .panels
@@ -88,13 +78,6 @@ impl RelationWrites {
                 && !(takes_part(&relation.from) && takes_part(&relation.to))
             {
                 return Err("Only Terminal, Files, Browser and Review panels can be related.");
-            }
-            let endpoints = change
-                .replacement
-                .as_ref()
-                .and_then(|relation| node(&relation.from).zip(node(&relation.to)));
-            if !endpoints.is_some_and(|(from, to)| from != to) {
-                return Err("Choose two panels on different nodes in this canvas.");
             }
             // A pair has one relation: connecting it again keeps that
             // relation with the new sides, turned to the new direction.

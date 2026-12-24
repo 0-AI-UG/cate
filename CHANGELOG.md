@@ -350,6 +350,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Changed
 
+- A connection starts at a port in the Rust desktop: the focused canvas panel shows one round dot outside the middle of the edge nearest to the pointer, as Electron does. A click on it, or Return with the keyboard on it, lists the panels to connect to, also those in tabs and on other canvases. The icon in every tab bar is gone.
+
 - The Rust desktop's canvas moves in one motion: revealing a panel, zooming, fitting, the minimap and the placement picker pan and zoom together, a new target bends the running motion, quick zoom and pan steps add up, and a gesture stops it. A new panel is centred at the zoom you have, and a canvas behind another tab opens where it was sent.
 
 - Lists of values in the Rust desktop's settings and the Browser menu are Cate's own menu: the current value is marked and active when the list opens, and arrow keys, Home, End, Enter and 1 to 9 work as in every other menu. The Browser's Viewport choices are a submenu.

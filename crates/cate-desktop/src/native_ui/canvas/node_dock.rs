@@ -611,7 +611,7 @@ impl WorkspaceCanvas {
         }
     }
 
-    /// Move into Dock, the relation grip and Lock for a node's tab bar.
+    /// Move into Dock and Lock for a node's tab bar.
     fn node_controls(&self, node: &NodeId, dock: &Dock, cx: &Context<Self>) -> Vec<AnyElement> {
         let muted = cx.theme().muted_foreground;
         let mut controls = Vec::new();
@@ -635,7 +635,6 @@ impl WorkspaceCanvas {
                 .into_any_element(),
             );
         }
-        controls.extend(self.relation_grip(node, cx));
         // Legacy GrabButton: Lock or Unlock on this client, accented while
         // locked.
         let locked = self.node_locked(node);

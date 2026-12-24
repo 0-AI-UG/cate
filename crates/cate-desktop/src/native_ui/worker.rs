@@ -24,7 +24,7 @@ use super::{
     layout_session::{
         CanvasArrangementRequest, CanvasGeometryChange, CanvasSharedResize, LayoutEdits,
         LayoutWrites, PageZoom, arrange_canvas, change_canvas_geometry, change_shared_border,
-        create_related_panel, edit_dock,
+        edit_dock,
     },
     machine_folder::{MachineFolderAction, MachineFolderScreen},
     pull_requests::PullRequestsIntent,
@@ -389,14 +389,6 @@ pub(super) enum Request {
         folder: DesktopWorkspace,
         epoch: EpochId,
         operation: Box<cate_model::Operation>,
-    },
-    /// A relation grip dropped on empty canvas: the picked panel and the
-    /// relation to it.
-    CreateRelatedPanel {
-        folder: DesktopWorkspace,
-        epoch: EpochId,
-        create: Box<cate_model::Operation>,
-        relation: Box<(cate_model::RelationId, cate_model::Relation)>,
     },
     Review {
         folder: DesktopWorkspace,
@@ -3245,19 +3237,6 @@ impl Owner {
                 }) if requested == folder => {
                     notice =
                         layout_edits.track(edit_dock(connection.client_mut(), &epoch, *operation));
-                }
-                Some(Request::CreateRelatedPanel {
-                    folder: requested,
-                    epoch,
-                    create,
-                    relation,
-                }) if requested == folder => {
-                    notice = layout_edits.track(create_related_panel(
-                        connection.client_mut(),
-                        &epoch,
-                        *create,
-                        *relation,
-                    ));
                 }
                 Some(Request::ArrangeCanvas {
                     folder: requested,

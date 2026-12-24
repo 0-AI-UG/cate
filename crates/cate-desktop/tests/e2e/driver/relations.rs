@@ -1,0 +1,219 @@
+//! Connections between the panels of a canvas.
+
+use super::{App, DriverRequest, Element, MouseButton, MousePhase};
+use cate_desktop::e2e_channel::driver::{DrawnShape, ShapeKind};
+use std::{fs, path::Path};
+
+type At = (f64, f64);
+
+/// Long enough for a fade or an answer that must not come.
+const WHILE: std::time::Duration = std::time::Duration::from_millis(400);
+
+impl App {
+    /// A canvas with a Files panel and, focused, a Browser beside it.
+    fn start_with_two_panels(name: &'static str) -> Self {
+        let mut app = Self::start(name, &[], None);
+        app.key("c");
+        app.click("AXButton", "Add Files Panel");
+        app.wait_element("AXTextField", "Filter files");
+        app.click("AXButton", "Add Browser Panel");
+        app.wait_element("AXButton", "Create new browser at position 1");
+        app.key("enter");
+        app.wait_active("AXTextField", "Web address");
+        app.key("cmd-1");
+        app.standing_still("AXRadioButton", "Browser");
+        app
+    }
+
+    fn move_to(&mut self, at: At) {
+        self.mouse(MousePhase::Move, MouseButton::Left, at, 0);
+    }
+
+    fn port(&mut self) -> Element {
+        self.wait_element("AXButton", "Connect panel")
+    }
+
+    fn shapes(&mut self) -> Vec<DrawnShape> {
+        let window = self.window().expect("a key window").id;
+        self.driver.shapes(window).unwrap()
+    }
+
+    /// The dot in the port, once it is fully there.
+    fn port_dot(&mut self) -> Option<DrawnShape> {
+        let port = self.find("AXButton", "Connect panel")?;
+        let (x, y) = port.center();
+        self.shapes().into_iter().find(|shape| {
+            shape.kind == ShapeKind::Area
+                && shape.color.ends_with("ff")
+                && shape.width <= port.width
+                && (shape.x + shape.width / 2.0 - x).abs() < 0.6
+                && (shape.y + shape.height / 2.0 - y).abs() < 0.6
+        })
+    }
+
+    fn wait_port_shown(&mut self, when: &str) -> DrawnShape {
+        self.wait_for(&format!("the port to show {when}"), Self::port_dot)
+    }
+
+    fn wait_port_hidden(&mut self, when: &str) {
+        self.wait_for(&format!("the port to hide {when}"), |app| {
+            app.port_dot().is_none().then_some(())
+        });
+    }
+
+    /// The relations the engine has saved.
+    fn relations(&mut self) -> Vec<serde_json::Value> {
+        fn find(folder: &Path) -> Option<std::path::PathBuf> {
+            let entries = fs::read_dir(folder).ok()?.flatten();
+            entries.into_iter().find_map(|entry| {
+                let path = entry.path();
+                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    find(&path)
+                } else {
+                    (entry.file_name() == "document.json").then_some(path)
+                }
+            })
+        }
+        let file = find(self.fixture.root()).expect("the saved document");
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+        fn relations(value: &serde_json::Value) -> Option<&serde_json::Value> {
+            let fields = value.as_object()?;
+            let own = fields.get("relations");
+            own.or_else(|| fields.values().find_map(relations))
+        }
+        let relations = relations(&saved).and_then(|value| value.as_object());
+        relations.map_or_else(Vec::new, |all| all.values().cloned().collect())
+    }
+
+    fn wait_relations(&mut self, count: usize) -> Vec<serde_json::Value> {
+        self.wait_for(&format!("{count} saved connections"), |app| {
+            Some(app.relations()).filter(|relations| relations.len() == count)
+        })
+    }
+}
+
+/// The part of a name that is not made up when the panel is created.
+fn kind(end: &serde_json::Value) -> &str {
+    end.as_str().unwrap().split('-').next().unwrap()
+}
+
+#[test]
+fn a_focused_panel_shows_the_port_nearest_to_the_pointer() {
+    let mut app = App::start("relation-port", &[], None);
+    app.key("c");
+    app.click("AXButton", "Add Files Panel");
+    app.wait_element("AXTextField", "Filter files");
+    app.click("AXButton", "Reset Zoom");
+    app.standing_still("AXRadioButton", "Untitled");
+    assert!(app.find("AXButton", "Relation Grip").is_none());
+    let mut sizes = Vec::new();
+    for zoom in [1.0, 0.9] {
+        // Before the pointer comes near, it waits beside the right edge.
+        let (right, middle) = app.port().center();
+        app.move_to((right, middle + 81.0 * zoom));
+        std::thread::sleep(WHILE);
+        app.wait_port_hidden("out of reach");
+        app.move_to((right, middle + 79.0 * zoom));
+        let dot = app.wait_port_shown("within reach");
+        assert!((dot.width - 8.0 * zoom).abs() < 0.3, "{dot:?} at {zoom}");
+        // It is 14 from each edge, and the nearest one shows.
+        let tab = app.wait_element("AXRadioButton", "Untitled");
+        app.move_to((tab.x, middle));
+        let left = app.wait_for("the port of the left edge", |app| {
+            Some(app.port().center()).filter(|(x, _)| *x < right)
+        });
+        assert!((left.1 - middle).abs() < 1.0, "{left:?}");
+        app.move_to(((left.0 + right) / 2.0, tab.y));
+        let top = app.wait_for("the port of the upper edge", |app| {
+            Some(app.port().center()).filter(|(_, y)| *y < middle - 1.0)
+        });
+        assert!((top.0 - (left.0 + right) / 2.0).abs() < 1.0, "{top:?}");
+        app.wait_port_shown("at the upper edge");
+        sizes.push(((right - left.0) / zoom, 2.0 * (middle - top.1) / zoom));
+        // The wheel hides it until the pointer moves.
+        let window = app.window().unwrap().id;
+        app.driver
+            .send(&DriverRequest::Scroll {
+                window,
+                x: top.0,
+                y: top.1 - 20.0,
+                dx: 0,
+                dy: 1,
+            })
+            .unwrap();
+        app.wait_port_hidden("while the canvas scrolls");
+        let (x, y) = app.port().center();
+        app.move_to((x, y - 20.0));
+        app.wait_port_shown("again");
+        // Nor does it show while a button is held.
+        let at = (x, y - 30.0);
+        app.mouse(MousePhase::Down, MouseButton::Left, at, 1);
+        app.mouse(MousePhase::Drag, MouseButton::Left, (x, y - 31.0), 1);
+        app.wait_port_hidden("while a button is held");
+        app.mouse(MousePhase::Up, MouseButton::Left, at, 1);
+        if zoom == 1.0 {
+            app.click("AXRadioButton", "Untitled");
+            app.click("AXButton", "Zoom Out");
+            app.standing_still("AXRadioButton", "Untitled");
+        }
+    }
+    let ((width, height), (small_width, small_height)) = (sizes[0], sizes[1]);
+    assert!((width - small_width).abs() < 2.0, "{sizes:?}");
+    assert!((height - small_height).abs() < 2.0, "{sizes:?}");
+    // Without focus there is no port.
+    let (x, y) = app.wait_element("AXRadioButton", "Untitled").center();
+    app.press_at(MouseButton::Left, (x, y - 60.0));
+    app.wait_gone("AXButton", "Connect panel");
+}
+
+#[test]
+fn a_click_on_the_port_connects_the_picked_panel_once() {
+    let mut app = App::start_with_two_panels("relation-click");
+    let (x, y) = app.port().center();
+    app.move_to((x, y + 5.0));
+    app.wait_port_shown("near the pointer");
+    let port = app.port();
+    assert_eq!(
+        port.help,
+        "Drag to connect to a panel or empty canvas, click to pick a panel"
+    );
+    app.press_at(MouseButton::Left, port.center());
+    let menu = app.wait_element("AXMenu", "Connection Menu");
+    assert!(menu.y >= port.y + port.height, "{menu:?} {port:?}");
+    assert!(app.find("AXMenuItem", "Browser").is_none());
+    app.click("AXMenuItem", "Untitled");
+    let saved = app.wait_relations(1).remove(0);
+    assert_eq!(
+        (kind(&saved["from"]), kind(&saved["to"])),
+        ("browser", "files")
+    );
+    // The pair is connected now, so there is nothing left to pick.
+    app.wait_for("the port to offer no panel", |app| {
+        app.find("AXButton", "Connect panel")
+            .filter(|port| port.help == "Drag to connect to a panel or empty canvas")
+    });
+    let at = app.port().center();
+    app.press_at(MouseButton::Left, at);
+    std::thread::sleep(WHILE);
+    assert!(app.find("AXMenu", "Connection Menu").is_none());
+    let tab = app.wait_element("AXRadioButton", "Untitled").center();
+    app.press_at(MouseButton::Right, tab);
+    app.wait_element("AXMenuItem", "Rename Panel");
+    assert!(app.find("AXMenuItem", "Connect to").is_none());
+}
+
+#[test]
+fn the_keyboard_opens_the_ports_list() {
+    let mut app = App::start_with_two_panels("relation-keyboard");
+    app.wait_for("Tab to reach the port", |app| {
+        app.key("tab");
+        app.find("AXButton", "Connect panel")
+            .filter(|port| port.focused)
+    });
+    app.wait_port_shown("with the keyboard on it");
+    app.key("enter");
+    app.wait_element("AXMenu", "Connection Menu");
+    app.key("down");
+    app.key("enter");
+    app.wait_relations(1);
+}

@@ -237,7 +237,6 @@ async fn a_relation_waypoint_edit_is_undoable_without_losing_its_direction() {
                     folder: folder.clone(),
                     change: Box::new(RelationChange {
                         epoch: epoch.clone(),
-                        canvas: canvas.clone(),
                         id: id.clone(),
                         expected,
                         replacement,

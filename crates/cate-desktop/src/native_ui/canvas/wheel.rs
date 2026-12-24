@@ -101,6 +101,8 @@ impl WorkspaceCanvas {
     }
 
     fn scene_wheel(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The port comes back once the pointer moves.
+        self.show_port(None, cx);
         if self.gesture_active() {
             cx.stop_propagation();
             return;
@@ -141,6 +143,7 @@ impl WorkspaceCanvas {
     /// A pinch zooms around the pinch point, over panels and empty canvas
     /// alike, like legacy's Control-wheel.
     fn scene_pinch(&mut self, event: &PinchEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_port(None, cx);
         cx.stop_propagation();
         if self.gesture_active() {
             return;

@@ -2,20 +2,12 @@
 //! drags nor resizes the node) and the stacking order (a selected node comes
 //! to the front; Move to Front/Back). Neither reaches the document. A split
 //! node's grab strip has its first panel's menu plus Lock or Unlock, Move to
-//! Front and Move to Back. A node's relation grip (legacy
-//! PanelRelationHandle) connects its panel: a click lists the panels it can
-//! connect to, a drag onto another node connects that node's panel.
+//! Front and Move to Back.
 
 use super::WorkspaceCanvas;
-use crate::native_ui::design::{
-    ActiveCateTheme, At, Glyph, Menu, MenuRow, Picked, show_menu, ui_px,
-};
-use cate_desktop::facing_side;
+use crate::native_ui::design::{At, Menu, MenuRow, Picked, show_menu};
 use cate_model::{NodeId, PanelId};
-use gpui_kit::{
-    AnyElement, Context, CursorStyle, MouseButton, MouseDownEvent, Render, Role, Window,
-    component::Icon, div, prelude::*,
-};
+use gpui_kit::{Context, MouseDownEvent, Window};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Locks and stacking order of this client's canvas nodes.
@@ -66,99 +58,11 @@ impl NodeOrder {
     }
 }
 
-/// A relation grip being dragged: its node and shown panel.
-#[derive(Clone)]
-pub(super) struct RelationGrip {
-    pub(super) node: NodeId,
-    pub(super) panel: PanelId,
-}
-
-impl Render for RelationGrip {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = &cx.cate().app;
-        div()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .border_1()
-            .border_color(theme.border_subtle)
-            .bg(theme.surface[1])
-            .text_xs()
-            .text_color(theme.text_primary)
-            .child("Connect")
-    }
-}
-
 impl WorkspaceCanvas {
     /// Lock or Unlock `node` on this client.
     pub(super) fn toggle_node_lock(&mut self, node: &NodeId, cx: &mut Context<Self>) {
         self.dock_state.node_order.toggle_lock(node);
         cx.notify();
-    }
-
-    /// A grip dropped on `node` relates its panel to the node's shown panel.
-    pub(super) fn drop_relation_grip(
-        &mut self,
-        grip: &RelationGrip,
-        node: &NodeId,
-        cx: &mut Context<Self>,
-    ) {
-        // The canvas behind does not also take the drop.
-        cx.stop_propagation();
-        if &grip.node == node {
-            return;
-        }
-        let Some(target) = self.node_menu_panel(node) else {
-            return;
-        };
-        // The connection leaves and enters through the facing sides.
-        let rect = |node| self.canvas()?.nodes.get(node).map(|node| node.rect);
-        let sides = rect(&grip.node)
-            .zip(rect(node))
-            .map(|(from, to)| (facing_side(from, to), facing_side(to, from)));
-        self.connect_panels(grip.panel.clone(), target, sides);
-        cx.notify();
-    }
-
-    /// The grip in a node's tab bar, while the layout is editable.
-    pub(super) fn relation_grip(&self, node: &NodeId, cx: &Context<Self>) -> Option<AnyElement> {
-        self.editable_epoch()?;
-        let panel = self.node_menu_panel(node)?;
-        let muted = cx.cate().app.text_muted;
-        let grip = RelationGrip {
-            node: node.clone(),
-            panel,
-        };
-        let click = grip.clone();
-        Some(
-            div()
-                .id(format!("canvas-node-relation-grip-{}", node.as_str()))
-                .role(Role::Button)
-                .aria_label("Relation Grip")
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(ui_px(20.0))
-                .rounded_md()
-                .cursor(CursorStyle::OpenHand)
-                .hover(|button| button.opacity(0.7))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_drag(grip, |grip, _, _, cx| cx.new(|_| grip.clone()))
-                .on_click(
-                    cx.listener(move |view, event: &gpui_kit::ClickEvent, window, cx| {
-                        cx.stop_propagation();
-                        view.open_connection_targets(&click.panel, event.position(), window, cx);
-                    }),
-                )
-                .child(
-                    Icon::default()
-                        .path(Glyph::Spline.path())
-                        .size(ui_px(12.0))
-                        .text_color(muted),
-                )
-                .into_any_element(),
-        )
     }
 
     pub(super) fn node_locked(&self, node: &NodeId) -> bool {

@@ -155,7 +155,6 @@ async fn desktop_relation_edits_refuse_canvas_and_surface_in_both_directions() {
         };
         let change = |replacement| RelationChange {
             epoch: epoch.clone(),
-            canvas: canvas.clone(),
             id: id.clone(),
             expected: None,
             replacement: Some(replacement),

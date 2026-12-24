@@ -15,6 +15,7 @@ mod menus;
 mod outside;
 mod overlays;
 mod questions;
+mod relations;
 mod saving;
 mod scale;
 mod settings;

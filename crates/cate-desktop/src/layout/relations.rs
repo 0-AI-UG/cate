@@ -165,6 +165,47 @@ fn arrowhead(end: Point, normal: Point, zoom: f64) -> [Point; 3] {
 /// How far beyond the edge a relation's end sits on a declared side.
 const DECLARED_PORT_GAP: f64 = 12.0;
 
+/// From a panel's edge to the centre of its port, clear of the resize band.
+const PORT_GAP: f64 = 14.0;
+/// How near the pointer comes to a port that then shows.
+const PORT_REACH: f64 = 80.0;
+
+/// Where a port or a connection's end sits: `gap` outside the middle of
+/// `rect`'s edge on `side`.
+pub fn beside(rect: Rect, side: Side, gap: f64) -> Point {
+    let Point { x, y } = center(rect);
+    match side {
+        Side::Top => Point { x, y: rect.y - gap },
+        Side::Right => Point {
+            x: rect.x + rect.width + gap,
+            y,
+        },
+        Side::Bottom => Point {
+            x,
+            y: rect.y + rect.height + gap,
+        },
+        Side::Left => Point { x: rect.x - gap, y },
+    }
+}
+
+/// The centre of `rect`'s port on `side`.
+pub fn port(rect: Rect, side: Side) -> Point {
+    beside(rect, side, PORT_GAP)
+}
+
+/// The side whose port a pointer at `at` shows: the closest of the four, once
+/// the pointer is within reach of it (legacy `nearestPort`).
+pub fn nearest_port(rect: Rect, at: Point) -> Option<Side> {
+    let away = |side| distance(port(rect, side), at);
+    let mut best = Side::Top;
+    for side in [Side::Right, Side::Bottom, Side::Left] {
+        if away(side) < away(best) {
+            best = side;
+        }
+    }
+    (away(best) <= PORT_REACH).then_some(best)
+}
+
 /// The side of `from` that faces `to` (a point is an empty rect): the axis
 /// on which they are further apart relative to their sizes (legacy
 /// `facingSide`).
@@ -376,6 +417,37 @@ mod tests {
             .connection(rect(0.0, 260.0, 100.0, 80.0), open.0, &relation)
             .unwrap();
         assert_eq!(curve.segments[1][2], end);
+    }
+
+    #[test]
+    fn a_pointer_shows_the_nearest_port_within_reach() {
+        let rect = Rect {
+            x: 100.0,
+            y: 100.0,
+            width: 200.0,
+            height: 100.0,
+        };
+        for (x, y, side) in [
+            (320.0, 130.0, Some(Side::Right)),
+            (290.0, 150.0, Some(Side::Right)),
+            (170.0, 80.0, Some(Side::Top)),
+            (60.0, 160.0, Some(Side::Left)),
+            (200.0, 214.0, Some(Side::Bottom)),
+            (394.0, 150.0, Some(Side::Right)),
+            (395.0, 150.0, None),
+        ] {
+            assert_eq!(nearest_port(rect, Point { x, y }), side, "({x}, {y})");
+        }
+        assert_eq!(port(rect, Side::Right), Point { x: 314.0, y: 150.0 });
+        assert_eq!(port(rect, Side::Top), Point { x: 200.0, y: 86.0 });
+        // The middle of a large panel is out of reach of every port.
+        let large = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 600.0,
+            height: 400.0,
+        };
+        assert_eq!(nearest_port(large, Point { x: 300.0, y: 200.0 }), None);
     }
 
     #[test]

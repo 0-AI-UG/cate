@@ -63,7 +63,7 @@ mod panel_creation;
 mod panel_drag;
 pub(super) mod peek;
 mod placement_picker;
-mod relation_drop;
+mod relation_port;
 mod relations;
 mod reveal;
 mod review_panel;
@@ -689,13 +689,6 @@ impl WorkspaceCanvas {
             return;
         }
         if event.keystroke.key == "escape" && self.escape_tab_rename(window, cx) {
-            cx.stop_propagation();
-            return;
-        }
-        if event.keystroke.key == "escape"
-            && self.terminal_focus.is_none()
-            && (self.close_relation_drop(cx))
-        {
             cx.stop_propagation();
             return;
         }
@@ -1475,7 +1468,6 @@ impl WorkspaceCanvas {
             ))
             .child(self.scene_wheel_capture(cx))
             .on_drop(Self::file_drop_listener(cx))
-            .on_drop(cx.listener(Self::drop_relation_grip_on_canvas))
             // Legacy: a right or middle drag pans; a right click in place
             // opens the canvas menu on release.
             .on_mouse_down(MouseButton::Right, cx.listener(Self::button_pan_press))
@@ -1690,12 +1682,6 @@ impl WorkspaceCanvas {
                         .when(opacity < 1.0, |frame| frame.opacity(opacity))
                         // A right press inside a node is the panel's own.
                         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                        .on_drop({
-                            let node = id.clone();
-                            cx.listener(move |view, grip: &node_menu::RelationGrip, _, cx| {
-                                view.drop_relation_grip(grip, &node, cx);
-                            })
-                        })
                         .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
                             view.click_node(&node_id, None, event, window, cx);
                         }))
@@ -1742,6 +1728,7 @@ impl WorkspaceCanvas {
                         )
                     }),
             );
+            scene = scene.children(self.render_relation_port(viewport, window, cx));
             scene = scene.children(relation_labels);
             // On-screen terminals come first when screens run out.
             for node in offscreen {
@@ -1758,10 +1745,10 @@ impl WorkspaceCanvas {
         // Register after the midpoint controls so their capture-phase release
         // can clear the press state before the gesture claims the event.
         scene = scene.child(self.relation_bend_capture(cx));
+        scene = scene.child(self.relation_port_pointer(cx));
         scene = scene.children(self.render_tool_layer(window, cx));
         scene = scene.children(self.render_placement(window, cx));
         scene = scene.children(self.render_canvas_chrome(window, cx));
-        scene = scene.children(self.render_relation_drop(cx));
         scene = scene.children(self.screenshot_preview(cx));
         self.publish_canvas_demand(demanded, demanded_review, preferred_browser.as_ref());
         let focused = active

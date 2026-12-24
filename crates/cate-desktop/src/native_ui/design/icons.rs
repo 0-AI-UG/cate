@@ -515,7 +515,6 @@ glyphs! {
     Settings2 => "settings-2",
     Share => "share-2",
     Sparkles => "sparkles",
-    Spline => "spline",
     Split => "split",
     Square => "square",
     Terminal => "terminal",

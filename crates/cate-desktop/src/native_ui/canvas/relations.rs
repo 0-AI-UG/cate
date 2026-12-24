@@ -2,10 +2,10 @@
 //! no label): the canvas draws a neutral curve with an arrowhead at the
 //! target and a midpoint control that bends or removes the connection.
 //! Selecting a node lights up the relation graph of
-//! each panel it shows. A node's grip click or "Connect to" lists the
-//! panels it can connect to.
+//! each panel it shows. A click on the port (`relation_port`) or "Connect
+//! to" lists the panels a panel can connect to.
 
-use super::{WorkspaceCanvas, tab_menu::collect_panels};
+use super::WorkspaceCanvas;
 use crate::native_ui::{
     design::{ActiveCateTheme, At, Glyph, Menu, MenuRow, Picked, show_menu},
     relation_session::RelationChange,
@@ -321,18 +321,6 @@ impl WorkspaceCanvas {
         .into_any_element()
     }
 
-    /// Lists the panels `panel` can connect to (the grip's click).
-    pub(super) fn open_connection_targets(
-        &mut self,
-        panel: &PanelId,
-        at: gpui_kit::Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let rows = self.connection_rows(panel, cx);
-        show_connection_menu(rows, at, window, cx);
-    }
-
     /// "Connect to" in a panel's menu; none without a panel to connect to.
     pub(super) fn connect_rows(&self, panel: &PanelId, cx: &Context<Self>) -> Vec<MenuRow> {
         let targets = self.connection_rows(panel, cx);
@@ -346,26 +334,17 @@ impl WorkspaceCanvas {
         )]
     }
 
-    fn connection_rows(&self, panel: &PanelId, cx: &Context<Self>) -> Vec<MenuRow> {
-        let node = self.canvas().and_then(|canvas| {
-            canvas.nodes.iter().find_map(|(id, node)| {
-                let mut panels = Vec::new();
-                collect_panels(&node.dock, &mut panels);
-                panels.contains(panel).then_some(id)
-            })
-        });
-        let Some(node) = node.filter(|_| self.editable_epoch().is_some()) else {
-            return Vec::new();
-        };
-        self.connection_targets(node, panel)
+    /// The panels `panel` can connect to, each as a row that connects it.
+    pub(super) fn connection_rows(&self, panel: &PanelId, cx: &Context<Self>) -> Vec<MenuRow> {
+        self.connection_targets(panel)
             .into_iter()
             .map(|(target, title)| {
-                let source = panel.clone();
+                let (source, picked) = (panel.clone(), target.clone());
                 MenuRow::new(
                     format!("connect-{}", target.as_str()),
-                    title,
+                    title.to_owned(),
                     cx.listener(move |view, _: &Picked, _, cx| {
-                        view.connect_panels(source.clone(), target.clone(), None);
+                        view.connect_panels(source.clone(), picked.clone(), None);
                         cx.notify();
                     }),
                 )
@@ -392,39 +371,40 @@ impl WorkspaceCanvas {
                 cx.notify();
             }),
         );
-        show_connection_menu(vec![remove], at, window, cx);
+        list_panels(vec![remove], At::Pointer(at), window, cx);
     }
 
-    /// The panels on this canvas's other nodes that `source` can connect
-    /// to: they take part in relations and are not connected to it yet.
-    fn connection_targets(&self, node: &NodeId, source: &PanelId) -> Vec<(PanelId, String)> {
-        let Some(canvas) = self.canvas() else {
+    /// Whether `panel` exists and takes part in relations.
+    pub(super) fn may_connect(&self, panel: &PanelId) -> bool {
+        let record = self.document.panels.get(panel);
+        self.editable_epoch().is_some()
+            && record.is_some_and(|record| record.kind.takes_part_in_relations())
+    }
+
+    /// Every panel of the workspace that `source` can connect to and is not
+    /// connected to yet, with its title.
+    pub(super) fn connection_targets(&self, source: &PanelId) -> Vec<(&PanelId, &str)> {
+        if !self.may_connect(source) {
             return Vec::new();
-        };
-        let mut targets = Vec::new();
-        for (other, entry) in &canvas.nodes {
-            if other == node {
-                continue;
-            }
-            let mut panels = Vec::new();
-            collect_panels(&entry.dock, &mut panels);
-            for panel in panels {
-                let Some(record) = self.document.panels.get(&panel) else {
-                    continue;
-                };
-                if record.kind.takes_part_in_relations()
-                    && self.document.relation_between(source, &panel).is_none()
-                {
-                    let title = if record.title.is_empty() {
-                        panel.as_str().to_owned()
-                    } else {
-                        record.title.clone()
-                    };
-                    targets.push((panel, title));
-                }
-            }
         }
-        targets
+        let others = self.document.panels.iter().filter(|(panel, _)| {
+            *panel != source
+                && self.may_connect(panel)
+                && self.document.relation_between(source, panel).is_none()
+        });
+        others
+            .map(|(panel, record)| {
+                let title = record.title.as_str();
+                (
+                    panel,
+                    if title.is_empty() {
+                        panel.as_str()
+                    } else {
+                        title
+                    },
+                )
+            })
+            .collect()
     }
 
     /// Connects `from` to `to`, through `sides` when a drop chose them. A
@@ -462,8 +442,7 @@ impl WorkspaceCanvas {
         expected: Option<Relation>,
         replacement: Option<Relation>,
     ) {
-        let (Some(epoch), Some(canvas)) = (self.editable_epoch().cloned(), self.canvas.clone())
-        else {
+        let Some(epoch) = self.editable_epoch().cloned() else {
             return;
         };
         let (reply, _) = oneshot::channel();
@@ -471,7 +450,6 @@ impl WorkspaceCanvas {
             folder: self.folder.clone(),
             change: Box::new(RelationChange {
                 epoch,
-                canvas,
                 id,
                 expected,
                 replacement,
@@ -482,17 +460,12 @@ impl WorkspaceCanvas {
     }
 }
 
-fn show_connection_menu(
-    rows: Vec<MenuRow>,
-    at: gpui_kit::Point<Pixels>,
-    window: &mut Window,
-    cx: &mut App,
-) {
+pub(super) fn list_panels(rows: Vec<MenuRow>, at: At, window: &mut Window, cx: &mut App) {
     let menu = Menu {
         id: "canvas-connection-menu".into(),
         label: "Connection Menu".into(),
         groups: vec![rows],
-        at: At::Pointer(at),
+        at,
     };
     show_menu(menu, window, cx);
 }
