@@ -140,8 +140,19 @@ impl Public {
         })
     }
 
+    /// Opens the terminal that reads the page, behind the Browser.
+    fn open_reader(&mut self) {
+        // The shell starts once its terminal is drawn.
+        self.app.key("cmd-t");
+        self.app.click("AXRadioButton", "Terminal");
+        let reads = self.app.fixture.root().join("home/reads");
+        self.app
+            .wait_for("the terminal's shell", |_| reads.exists().then_some(()));
+        self.app.click("AXRadioButton", "Browser");
+    }
+
     /// Waits until the page has these words, and returns all it shows. Needs
-    /// an open terminal.
+    /// `open_reader`.
     fn read(&mut self, words: &str) -> String {
         let home = self.app.fixture.root().join("home");
         self.app
@@ -244,14 +255,7 @@ fn a_site_opens_only_with_a_certificate_that_is_valid_for_it() {
         public.hear(line);
     }
     public.app.wait_element("AXButton", "Secure shop");
-    // The shell starts once its terminal is drawn.
-    public.app.key("cmd-t");
-    public.app.click("AXRadioButton", "Terminal");
-    let reads = public.app.fixture.root().join("home/reads");
-    public
-        .app
-        .wait_for("the terminal's shell", |_| reads.exists().then_some(()));
-    public.app.click("AXRadioButton", "Browser");
+    public.open_reader();
     for (site, reason) in [
         ("old.example", "has expired"),
         ("wrong.example", "belongs to another site"),
@@ -463,4 +467,21 @@ fn a_page_host_reaches_no_files_programs_or_other_connections() {
         "{reached}"
     );
     assert!(!public.app.fixture.root().join("home/written").exists());
+}
+
+#[test]
+fn a_snapshot_reads_a_page_with_unnamed_sections() {
+    let mut public = Public::open("public-section", &[("section.example", Kind::Good)], |_| {
+        Answer::Page("<title>S</title><section><p>Inside a section</p></section>".into())
+    });
+    public.open_reader();
+    public.app.click("AXTextField", "Web address");
+    public
+        .app
+        .wait_for("the address to take the keyboard", |app| {
+            app.find("AXTextField", "Web address")
+                .filter(|address| address.focused)
+        });
+    public.go_to("https://section.example/");
+    public.read("Inside a section");
 }
