@@ -962,7 +962,7 @@ extension MacOSProbeInput {
             try await enableQuitWarning(app: app, pid: pid, until: deadline)
         }
         if panelClaims {
-            try await verifyFilesAndEditorClaims(workspace: workspace, app: app, pid: pid, until: deadline)
+            try await verifyFilesClaim(workspace: workspace, app: app, pid: pid, until: deadline)
         }
         let first = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
                                              until: deadline).window
@@ -1118,20 +1118,17 @@ extension MacOSProbeInput {
             result["focusedFilesOpenedSearch"] = true
             result["terminalAndBrowserReceivedUnclaimedShortcut"] = true
             result["browserZoomKeptCanvasZoom"] = true
-            result["commandSSavedMainAndDetachedEditors"] = true
         }
         try MacOSWindowProbe.printJSON(result)
     }
 
-    private static func verifyFilesAndEditorClaims(workspace: URL, app: AXUIElement, pid: Int32,
-                                                   until deadline: ContinuousClock.Instant) async throws {
+    private static func verifyFilesClaim(workspace: URL, app: AXUIElement, pid: Int32,
+                                         until deadline: ContinuousClock.Instant) async throws {
         let clock = ContinuousClock()
         let name = "claims-shortcut.txt"
         let file = workspace.appendingPathComponent(name)
-        let before = "CATECLAIMSORIGINAL\n"
-        let mainEdit = "CATECLAIMSMAIN\n"
-        let detachedEdit = "CATECLAIMSDETACHED\n"
-        try Data(before.utf8).write(to: file, options: .withoutOverwriting)
+        let contents = "CATECLAIMSORIGINAL\n"
+        try Data(contents.utf8).write(to: file, options: .withoutOverwriting)
         let files = try await showFocusedFilesSearch(containing: name, app: app, pid: pid, until: deadline)
         guard let tree = try unique(in: files.panel, pid: pid, role: kAXButtonRole, label: "Files sidebar") else {
             throw ProbeError("the Files panel with Search had no explorer toggle")
@@ -1139,37 +1136,7 @@ extension MacOSProbeInput {
         try press(tree, until: deadline, name: "Files sidebar")
         try await pressDesktopControl(name, app: app, pid: pid, until: deadline)
 
-        func save(from original: String, to edited: String, in window: AXUIElement) async throws {
-            guard focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true else {
-                throw ProbeError("the requested Editor window was not focused before editing")
-            }
-            try await replaceDesktopText("File contents", role: kAXTextAreaRole, from: original, to: edited,
-                                         app: app, pid: pid, until: deadline)
-            try await waitEditorShortcut("Save", app: app, pid: pid, until: deadline)
-            guard let editor = try unique(in: window, pid: pid, role: kAXTextAreaRole, label: "File contents"),
-                  AXUIElementSetAttributeValue(editor, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success,
-                  try Data(contentsOf: file) == Data(original.utf8) else {
-                throw ProbeError("the Editor did not hold an unsaved draft before Command-S")
-            }
-            let _: Bool = try await waitFor(
-                until: min(deadline, clock.now.advanced(by: .seconds(5))), failure: "the Editor did not take keyboard focus"
-            ) {
-                guard focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true,
-                      let liveEditor = try unique(in: window, pid: pid, role: kAXTextAreaRole, label: "File contents",
-                                                  expectedValue: edited) else { return nil }
-                let focused = attribute(liveEditor, kAXFocusedAttribute) as? Bool == true
-                    || ownedElement(app, kAXFocusedUIElementAttribute, pid: pid).map { CFEqual($0, liveEditor) } == true
-                return focused ? true : nil
-            }
-            try postAppShellKey(try layoutKeyCode(for: "s"), flags: .maskCommand,
-                                to: window, app: app, pid: pid, until: deadline)
-            let _: Bool = try await waitFor(
-                until: min(deadline, clock.now.advanced(by: .seconds(8))), failure: "Command-S did not write the focused Editor's draft"
-            ) {
-                try Data(contentsOf: file) == Data(edited.utf8) ? true : nil
-            }
-        }
-        try await save(from: before, to: mainEdit, in: files.window)
+        // The checks below expect a window without a Files panel.
         guard let detach = appShellMenuItem("Window", "Move Panel into New Window", app: app) else {
             throw ProbeError("the Window menu did not offer to detach the focused Editor")
         }
@@ -1180,27 +1147,22 @@ extension MacOSProbeInput {
             guard ownedWindowIDs(pid: pid).count == 2, let target = focusedWindow(app, pid: pid),
                   !CFEqual(target, files.window),
                   try unique(in: target, pid: pid, role: kAXTextAreaRole, label: "File contents",
-                             expectedValue: mainEdit) != nil else { return nil }
+                             expectedValue: contents) != nil else { return nil }
             return target
         }
-        try await save(from: mainEdit, to: detachedEdit, in: detached)
-        trace("Command-S saved exact file bytes from both the main and detached Editors")
         try closeAppShellWindow(detached, pid: pid, until: deadline)
         var confirmedClose = false
         let _: Bool = try await waitFor(
-            until: min(deadline, clock.now.advanced(by: .seconds(8))), failure: "the saved detached Editor did not close"
+            until: min(deadline, clock.now.advanced(by: .seconds(8))), failure: "the detached Editor did not close"
         ) {
             if ownedWindowIDs(pid: pid).count == 1,
                focusedWindow(app, pid: pid).map({ CFEqual($0, files.window) }) == true {
                 return true
             }
-            if messageDialog(in: detached, pid: pid, offering: ["Save", "Don't Save", "Cancel"]) != nil {
-                throw ProbeError("the detached Editor asked to save again after Command-S wrote its draft")
-            }
             if !confirmedClose, let question = messageDialog(in: detached, pid: pid,
                     titled: "Close this window and its 1 panel?", offering: ["OK", "Cancel"]),
                let ok = try unique(in: question, pid: pid, role: kAXButtonRole, label: "OK") {
-                try press(ok, until: deadline, name: "Close the saved detached panel")
+                try press(ok, until: deadline, name: "Close the detached panel")
                 confirmedClose = true
             }
             return nil

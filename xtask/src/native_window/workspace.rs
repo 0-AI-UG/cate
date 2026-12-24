@@ -477,10 +477,6 @@ impl Fixture {
         Ok(source)
     }
 
-    pub(super) fn editor_peer_harness(&self) -> &Path {
-        &self.seed
-    }
-
     fn fixture_file(&self) -> PathBuf {
         self.folder.join("fixture-folder/fixture-note.txt")
     }

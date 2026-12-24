@@ -126,7 +126,7 @@ struct MacOSWindowProbe {
                 return
             }
             if args.count == 4, args[0] == "desktop-markdown-preview",
-               let pid = Int32(args[1]), pid > 0, ["plain", "list", "quote", "link"].contains(args[3]) {
+               let pid = Int32(args[1]), pid > 0, ["plain", "list", "quote"].contains(args[3]) {
                 try display.requireInputSession()
                 guard #available(macOS 14.0, *) else {
                     throw ProbeError("native Markdown preview requires macOS 14 or newer")
@@ -142,11 +142,11 @@ struct MacOSWindowProbe {
                                   "desktop-repository-history", "desktop-canvas-worktrees",
                                   "desktop-workspace-history", "desktop-remote-picker", "desktop-terminal-fit",
                                   "desktop-terminal-link", "desktop-shell"] + browserModes
-            let extendedWorkspaceModes = ["desktop-review", "desktop-editor-conflict", "desktop-pdf", "desktop-app-shell"]
+            let extendedWorkspaceModes = ["desktop-review", "desktop-pdf", "desktop-app-shell"]
             if let mode = args.first, args.count == (extendedWorkspaceModes.contains(mode) ? 5 : workspaceModes.contains(mode) ? 4 : 3),
                ["desktop-terminal", "desktop-terminal-mouse", "desktop-terminal-keyboard", "desktop-terminal-link",
                 "desktop-terminal-fit", "desktop-live-agent",
-                "desktop-repository", "desktop-repository-history", "desktop-canvas-worktrees", "desktop-files-search-groups", "desktop-files", "desktop-save-path-dialog", "desktop-editor-close-choices", "desktop-pdf", "desktop-file-drop", "desktop-canvas-drop", "desktop-editor-conflict", "desktop-browser-library", "desktop-engine-recovery",
+                "desktop-repository", "desktop-repository-history", "desktop-canvas-worktrees", "desktop-files-search-groups", "desktop-files", "desktop-save-path-dialog", "desktop-editor-close-choices", "desktop-pdf", "desktop-file-drop", "desktop-canvas-drop", "desktop-browser-library", "desktop-engine-recovery",
                 "desktop-power", "desktop-review", "desktop-relations", "desktop-dock", "desktop-skill-sources", "desktop-warnings",
                 "desktop-workspace-history", "desktop-runtime-lifecycle", "desktop-remote-picker",
                 "desktop-shell", "desktop-app-shell"].contains(mode) ||
@@ -199,16 +199,16 @@ struct MacOSWindowProbe {
                     try await MacOSProbeInput.verifySavePathDialog(
                         pid: pid, workspace: URL(fileURLWithPath: args[3], isDirectory: true))
                 } else if args[0] == "desktop-editor-close-choices" {
-                    let workspace = URL(fileURLWithPath: args[3], isDirectory: true)
-                    if let multi = ProcessInfo.processInfo.environment["CATE_NATIVE_MULTI_EDITOR_CLOSE"] {
-                        try await MacOSProbeInput.verifyMultiEditorClose(
-                            pid: pid, workspace: workspace, report: report, undo: multi == "undo")
-                    } else {
-                        try await MacOSProbeInput.verifyEditorCloseChoices(pid: pid, workspace: workspace)
-                    }
+                    try await MacOSProbeInput.verifyEditorCloseChoices(
+                        pid: pid, workspace: URL(fileURLWithPath: args[3], isDirectory: true))
                 } else if args[0] == "desktop-files" {
                     let workspace = URL(fileURLWithPath: args[3], isDirectory: true)
-                    try await MacOSProbeInput.verifyMarkdownDefault(pid: pid, report: report)
+                    let deadline = ContinuousClock().now.advanced(by: .seconds(12))
+                    let app = AXUIElementCreateApplication(pid)
+                    try MacOSProbeInput.boundMessaging(app)
+                    try await MacOSProbeInput.addFilesPanel(app: app, pid: pid, until: deadline, activate: true)
+                    try await MacOSProbeInput.pressDesktopControl("Reveal Fixture Canvas", app: app, pid: pid,
+                                                                  until: deadline, activate: true)
                     try await MacOSProbeInput.verifyWholeDirectoryListing(
                         pid: pid, report: report, workspace: workspace)
                     try await MacOSProbeInput.verifyFiles(
@@ -228,10 +228,6 @@ struct MacOSWindowProbe {
                 } else if args[0] == "desktop-pdf" {
                     try await MacOSProbeInput.verifyPDF(
                         pid: pid, report: report, file: URL(fileURLWithPath: args[3]), seedDigest: args[4])
-                } else if args[0] == "desktop-editor-conflict" {
-                    try await MacOSProbeInput.verifyEditorConflicts(pid: pid, report: report,
-                        workspace: URL(fileURLWithPath: args[3], isDirectory: true),
-                        peerHarness: URL(fileURLWithPath: args[4]))
                 } else if args[0] == "desktop-browser-library" {
                     try await MacOSProbeInput.verifyBrowserLibrary(
                         pid: pid, report: report, workspace: URL(fileURLWithPath: args[3], isDirectory: true))

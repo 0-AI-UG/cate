@@ -2850,6 +2850,14 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_markdown_preview"
+        },
+        {
+          "source": {
+            "line": 7,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/markdown.rs",
+          "test": "copy_code_keeps_the_bytes_of_a_plain_a_listed_and_a_quoted_block"
         }
       ],
       "targets": [
@@ -50400,8 +50408,8 @@
             "line": 198,
             "column": 3
           },
-          "path": "xtask/src/native_window.rs",
-          "test": "verify_files"
+          "path": "crates/cate-desktop/tests/e2e/driver/markdown.rs",
+          "test": "a_markdown_file_opens_as_a_preview_with_its_source_and_a_relative_link"
         },
         {
           "source": {
@@ -50601,8 +50609,8 @@
             "line": 375,
             "column": 3
           },
-          "path": "xtask/tests/phase2_desktop_panels.rs",
-          "test": "closing_a_native_editor_handles_clean_and_save"
+          "path": "crates/cate-desktop/tests/e2e/driver/editor_questions.rs",
+          "test": "a_saved_editor_closes_without_a_question_and_save_in_the_question_writes_first"
         },
         {
           "source": {
@@ -51185,9 +51193,8 @@
             "line": 58,
             "column": 1
           },
-          "path": "crates/cate-desktop/tests/phase2_canvas_capture.rs",
-          "test": "mounted_markdown_copy_reports_completion_after_writing_the_exact_fence",
-          "gap": "markdown-copy-completion-feedback"
+          "path": "crates/cate-desktop/tests/e2e/driver/markdown.rs",
+          "test": "copy_code_keeps_the_bytes_of_a_plain_a_listed_and_a_quoted_block"
         },
         {
           "source": {
@@ -51228,15 +51235,6 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_editor_image_session.rs",
           "test": "native_editor_buffers_markdown_and_previews_png_without_a_text_buffer"
-        },
-        {
-          "source": {
-            "line": 82,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_canvas_capture.rs",
-          "test": "mounted_markdown_omits_copy_when_the_desktop_has_no_clipboard_capability",
-          "gap": "markdown-copy-control-without-clipboard-capability"
         }
       ],
       "targets": [
@@ -51723,8 +51721,8 @@
             "line": 46,
             "column": 1
           },
-          "path": "xtask/tests/phase2_desktop_panels.rs",
-          "test": "cancelling_the_workspace_html_browser_chooser_keeps_the_editor_document",
+          "path": "crates/cate-desktop/tests/e2e/driver/editor_questions.rs",
+          "test": "escape_from_open_in_browser_keeps_the_editor",
           "gap": "editor-html-browser-handoff"
         }
       ],
@@ -64453,8 +64451,8 @@
             "line": 200,
             "column": 3
           },
-          "path": "xtask/src/native_window.rs",
-          "test": "verify_files"
+          "path": "crates/cate-desktop/tests/e2e/driver/editor_conflicts.rs",
+          "test": "reload_keep_mine_and_keep_both_answer_a_change_on_disk_and_only_save_writes"
         },
         {
           "source": {

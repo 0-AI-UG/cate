@@ -34,7 +34,6 @@ pub(crate) enum RepositoryMode {
 enum FilesProbe {
     Workspace,
     EditorCloseChoices,
-    EditorConflict,
     SearchGroups,
     SavePathDialog,
 }
@@ -126,10 +125,8 @@ pub(crate) fn verify_live_agent(bundle: &Path) -> Result {
     verify_bundle(bundle, WindowMode::DesktopLiveAgent)
 }
 
-pub(crate) fn verify_files(bundle: &Path, conflicts: bool) -> Result {
-    let probe = if conflicts {
-        FilesProbe::EditorConflict
-    } else if std::env::var("CATE_NATIVE_SAVE_PATH_DIALOG").as_deref() == Ok("1") {
+pub(crate) fn verify_files(bundle: &Path) -> Result {
+    let probe = if std::env::var("CATE_NATIVE_SAVE_PATH_DIALOG").as_deref() == Ok("1") {
         FilesProbe::SavePathDialog
     } else if std::env::var("CATE_NATIVE_EDITOR_CLOSE_CHOICES").as_deref() == Ok("1") {
         FilesProbe::EditorCloseChoices
@@ -178,7 +175,7 @@ pub(crate) fn verify_editor_clients(bundle: &Path) -> Result {
 }
 
 pub(crate) fn verify_markdown_preview(bundle: &Path) -> Result {
-    for container in ["plain", "list", "quote", "link"] {
+    for container in ["plain", "list", "quote"] {
         verify_bundle(bundle, WindowMode::DesktopMarkdownPreview(container))?;
     }
     Ok(())
@@ -776,7 +773,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 WindowMode::DesktopFiles(FilesProbe::EditorCloseChoices) => {
                     "desktop-editor-close-choices"
                 }
-                WindowMode::DesktopFiles(FilesProbe::EditorConflict) => "desktop-editor-conflict",
                 WindowMode::DesktopFiles(FilesProbe::SearchGroups) => "desktop-files-search-groups",
                 WindowMode::DesktopFiles(FilesProbe::SavePathDialog) => "desktop-save-path-dialog",
                 WindowMode::DesktopPdf => "desktop-pdf",
@@ -926,12 +922,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                     .ok_or("native Review requires its fixture")?;
                 probe.arg(fixture.review_source()?).arg(&fixture.folder);
             }
-            if matches!(mode, WindowMode::DesktopFiles(FilesProbe::EditorConflict)) {
-                let fixture = workspace
-                    .as_ref()
-                    .ok_or("native editor conflict requires its fixture")?;
-                probe.arg(fixture.editor_peer_harness());
-            }
             if let (Some(guest), Some(bind)) = (&guest, &same_network_bind) {
                 probe
                     .arg(
@@ -956,13 +946,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 ) => Duration::from_secs(60),
                 // Covers Markdown, pagination, editor actions, and the final native drop, including diagnostics.
                 WindowMode::DesktopFiles(FilesProbe::Workspace) => Duration::from_secs(210),
-                WindowMode::DesktopFiles(FilesProbe::EditorCloseChoices)
-                    if std::env::var_os("CATE_NATIVE_MULTI_EDITOR_CLOSE").is_some() =>
-                {
-                    Duration::from_secs(70)
-                }
                 WindowMode::DesktopFiles(FilesProbe::EditorCloseChoices) => Duration::from_secs(45),
-                WindowMode::DesktopFiles(FilesProbe::EditorConflict) => Duration::from_secs(78),
                 WindowMode::DesktopFiles(FilesProbe::SearchGroups) => Duration::from_secs(35),
                 WindowMode::DesktopFiles(FilesProbe::SavePathDialog) => Duration::from_secs(45),
                 WindowMode::DesktopPdf => Duration::from_secs(45),
