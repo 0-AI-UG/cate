@@ -13,6 +13,8 @@ mod file_copy;
 mod file_find;
 mod file_search;
 mod file_switch;
+mod hover;
+mod hover_cards;
 mod inputs;
 mod markdown;
 mod menus;
@@ -594,6 +596,7 @@ fn open_worktrees_menu(app: &mut App) {
     });
     app.key("alt-cmd-w");
     app.wait_element("AXButton", "Create new worktree\u{2026}");
+    app.standing_still("AXMenu", "Worktrees");
 }
 
 #[test]

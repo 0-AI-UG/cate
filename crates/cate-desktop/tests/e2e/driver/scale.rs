@@ -11,6 +11,10 @@ fn tab_bars_and_minimap_follow_the_interface_size() {
         let device = [("appearance-settings.json", settings)];
         let mut app = App::start_with("scale", &[], None, &device);
         app.key("c");
+        if scale > 1.0 {
+            // The larger toolbar has no room beside the zoom card.
+            app.click("AXButton", "Toolbar");
+        }
         app.click("AXButton", "Add Terminal");
         let body = app.wait_element("AXButton", "Focus terminal");
         let bar = app
