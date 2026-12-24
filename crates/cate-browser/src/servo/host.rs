@@ -32,6 +32,10 @@ mod pdf_interaction;
 #[path = "key_press.rs"]
 mod key_press;
 
+#[cfg(feature = "servo-test-probes")]
+#[path = "test_reach.rs"]
+mod test_reach;
+
 #[cfg(feature = "servo-frame-probe")]
 #[path = "frame.rs"]
 mod frame;
@@ -693,9 +697,11 @@ impl Transfer {
             if mode == PageFrameMode::Adopt && self.environment.is_none() {
                 return Ok(PageFrameOutcome::Stale);
             }
-            let environment = self
-                .environment
-                .get_or_insert_with(|| frame::RenderEnvironment::routed(profile, dial));
+            let environment = self.environment.get_or_insert_with(|| {
+                #[cfg(feature = "servo-test-probes")]
+                test_reach::attempt(profile);
+                frame::RenderEnvironment::routed(profile, dial)
+            });
             let Some(state) = self.slots.selected_mut(&mut self.page) else {
                 return Ok(PageFrameOutcome::Stale);
             };

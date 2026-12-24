@@ -21,9 +21,6 @@ mod pdf;
 #[allow(unexpected_cfgs)]
 #[path = "servo/host.rs"]
 mod servo_host;
-#[allow(unexpected_cfgs)]
-#[cfg(all(target_os = "macos", feature = "servo-test-probes"))]
-mod test_reach;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SurfaceMode {
@@ -263,11 +260,6 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
         *destination = stage;
-    }
-    #[allow(unexpected_cfgs)]
-    #[cfg(all(target_os = "macos", feature = "servo-test-probes"))]
-    if matches!(surfaces, SurfaceMode::Pages(_)) {
-        test_reach::attempt(Path::new(&profile));
     }
     match run(
         input.lock(),
