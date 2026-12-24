@@ -22,7 +22,6 @@ use gpui_kit::{
     AnyElement, Context, FocusHandle, FontWeight, IntoElement, KeyDownEvent, Keystroke,
     ParentElement, Role, Styled, Window, component::ActiveTheme, div, prelude::*, px, relative,
 };
-use std::time::{Duration, Instant};
 
 const TRUST_TITLE: &str = "Do you trust this workspace?";
 /// The safe answer comes first and is active, so a stray Enter cannot trust.
@@ -37,54 +36,32 @@ pub(super) struct TrustQuestion {
     focus: FocusHandle,
 }
 
-/// A wait shorter than this shows no card (legacy `GRACE_MS`).
-const GRACE: Duration = Duration::from_millis(400);
-
-fn opening_card_due(started: Option<Instant>, now: Instant) -> bool {
-    started.is_some_and(|start| now.saturating_duration_since(start) >= GRACE)
-}
-
 impl WorkspacesView {
-    /// Starts the grace of a workspace that begins opening; any other screen
-    /// ends it.
-    pub(super) fn follow_opening(&mut self, next: &Screen, cx: &mut Context<Self>) {
-        if !matches!(next, Screen::Opening { .. }) {
-            self.opening_grace = None;
-            self.opening_started = None;
-            return;
-        }
-        if matches!(self.snapshot.screen, Screen::Opening { .. }) {
-            return;
-        }
-        self.opening_started = Some(Instant::now());
-        self.opening_grace = Some(cx.spawn(async move |view, cx| {
-            cx.background_executor().timer(GRACE).await;
-            let _ = view.update(cx, |_, cx| cx.notify());
-        }));
-    }
-
     /// The opening surface of the shown screen; None outside opening.
     pub(super) fn opening_surface(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let theme = cx.cate().app.clone();
+        let waiting = |line: Option<String>| {
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_8()
+                .child(design::logo(32.0, theme.text_muted))
+                .children(line.map(|line| {
+                    div()
+                        .id("workspace-opening-name")
+                        .role(Role::Label)
+                        .aria_label(line.clone())
+                        .text_size(ui_px(TEXT_MD))
+                        .text_color(theme.text_secondary)
+                        .child(line)
+                }))
+        };
         let (logo, card) = match &self.snapshot.screen {
-            // Legacy: plain waiting is the logo; a connection still not
-            // made after the grace says so.
-            Screen::Opening { .. } if opening_card_due(self.opening_started, Instant::now()) => (
-                None,
-                Some(self.status_card(
-                    Status {
-                        title: "Opening workspace".into(),
-                        message: Some("Connecting to the workspace.".into()),
-                        lines: Vec::new(),
-                        details: None,
-                        icon: Glyph::RefreshCw,
-                        actions: Vec::new(),
-                    },
-                    cx,
-                )),
-            ),
-            Screen::Starting | Screen::Opening { .. } => {
-                (Some(design::logo(32.0, theme.text_muted)), None)
+            Screen::Starting => (Some(waiting(None)), None),
+            Screen::Opening { folder } => {
+                let name = self.snapshot.history.name(folder);
+                (Some(waiting(Some(format!("Opening {name}")))), None)
             }
             Screen::Trust { request, folder } => {
                 (None, Some(self.trust_card(*request, folder, cx)))
@@ -454,20 +431,5 @@ mod tests {
         );
         assert_eq!(press("enter", false), (Some(ListKey::Pick(TRUST)), TRUST));
         assert_eq!(press("up", false), (Some(ListKey::Moved), DECLINE));
-    }
-
-    #[test]
-    fn the_opening_view_delays_its_status_card_for_400_milliseconds() {
-        let start = Instant::now();
-        assert!(!opening_card_due(Some(start), start));
-        assert!(!opening_card_due(
-            Some(start),
-            start + Duration::from_millis(399)
-        ));
-        assert!(opening_card_due(
-            Some(start),
-            start + Duration::from_millis(400)
-        ));
-        assert!(!opening_card_due(None, start + Duration::from_millis(400)));
     }
 }

@@ -94,10 +94,15 @@ impl Item {
 
 /// A workspace row's menu in Electron's order, each item with whether it is
 /// enabled. Opening another workspace is the row's click; the actions on a
-/// workspace's contents need it shown.
-fn workspace_items(current: bool, directory: bool, panels: bool) -> Vec<Vec<(Item, bool)>> {
+/// workspace's contents need its canvas on screen, so it is `current`.
+fn workspace_items(
+    shown: bool,
+    current: bool,
+    directory: bool,
+    panels: bool,
+) -> Vec<Vec<(Item, bool)>> {
     vec![
-        vec![(Item::SelectWorkspace, !current)],
+        vec![(Item::SelectWorkspace, !shown)],
         vec![
             (Item::Share, current),
             (Item::Skills, current),
@@ -135,10 +140,7 @@ impl WorkspacesView {
             }
             (target, _) => target,
         };
-        let Screen::Workspace { folder, .. } = &self.snapshot.screen else {
-            return;
-        };
-        let (label, groups) = self.sidebar_menu_rows(&folder.clone(), target, cx);
+        let (label, groups) = self.sidebar_menu_rows(target, cx);
         show_menu(
             Menu {
                 id: "sidebar-row-menu".into(),
@@ -172,7 +174,6 @@ impl WorkspacesView {
 
     fn sidebar_menu_rows(
         &self,
-        folder: &DesktopWorkspace,
         target: MenuTarget,
         cx: &mut Context<Self>,
     ) -> (&'static str, Vec<Vec<MenuRow>>) {
@@ -180,7 +181,8 @@ impl WorkspacesView {
             MenuTarget::Workspace(workspace) => (
                 "Workspace Menu",
                 workspace_items(
-                    workspace == folder,
+                    self.shown_workspace() == Some(workspace),
+                    self.workspace_on_canvas() == Some(workspace),
                     working_directory(workspace).is_some(),
                     !self.shown_document_panels().is_empty(),
                 ),
@@ -214,7 +216,7 @@ impl WorkspacesView {
                 MenuTarget::Selection(count) => format!("Close {count} Workspaces").into(),
                 _ => item.label().into(),
             };
-            let (folder, target) = (folder.clone(), target.clone());
+            let target = target.clone();
             let keys = item.command().map(|command| {
                 Box::new(super::app_menu::RunCommand(command)) as Box<dyn gpui_kit::Action>
             });
@@ -222,7 +224,7 @@ impl WorkspacesView {
                 item.label(),
                 label,
                 cx.listener(move |view, _: &Picked, window, cx| {
-                    view.run_sidebar_item(&folder, &target, item, window, cx);
+                    view.run_sidebar_item(&target, item, window, cx);
                     cx.notify();
                 }),
             )
@@ -238,7 +240,6 @@ impl WorkspacesView {
 
     fn run_sidebar_item(
         &mut self,
-        folder: &DesktopWorkspace,
         target: &MenuTarget,
         item: Item,
         window: &mut Window,
@@ -272,7 +273,7 @@ impl WorkspacesView {
                     cx,
                 );
             }
-            (MenuTarget::Workspace(_), Item::WorkspaceSettings) => {
+            (MenuTarget::Workspace(folder), Item::WorkspaceSettings) => {
                 self.show_settings(folder, Some(SettingsPage::Availability), cx)
             }
             (MenuTarget::Workspace(workspace), Item::CopyDirectory) => {
@@ -512,7 +513,7 @@ mod tests {
 
     #[test]
     fn workspace_menu_follows_the_legacy_order_and_needs_the_shown_workspace() {
-        let shown = workspace_items(true, true, true);
+        let shown = workspace_items(true, true, true, true);
         let labels: Vec<_> = shown
             .iter()
             .map(|group| {
@@ -538,7 +539,7 @@ mod tests {
             ]
         );
         assert!(!enabled(&shown, Item::SelectWorkspace));
-        let other = workspace_items(false, true, false);
+        let other = workspace_items(false, false, true, false);
         assert!(enabled(&other, Item::SelectWorkspace));
         assert!(!enabled(&other, Item::WorkspaceSettings));
         assert!(!enabled(&other, Item::CloseAllPanels));
@@ -546,7 +547,7 @@ mod tests {
         assert!(enabled(&other, Item::CloseWorkspace));
         assert!(enabled(&other, Item::RenameWorkspace));
         assert!(!enabled(
-            &workspace_items(true, false, false),
+            &workspace_items(true, true, false, false),
             Item::CopyDirectory
         ));
     }

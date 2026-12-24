@@ -31,6 +31,7 @@ mod scale;
 mod settings;
 mod settings_pages;
 mod shortcuts;
+mod sidebar;
 mod skills;
 mod terminal_ends;
 mod terminal_fit;

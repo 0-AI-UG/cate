@@ -676,7 +676,7 @@ impl WorkspacesView {
     }
 
     fn cycle_workspace(&mut self, step: isize, cx: &mut Context<Self>) {
-        if let super::Screen::Workspace { folder, .. } = &self.snapshot.screen
+        if let Some(folder) = self.shown_workspace()
             && let Some(next) = cycled(&self.snapshot.history.listed, folder, step)
         {
             self.switch_workspace(next, cx);

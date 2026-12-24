@@ -838,6 +838,21 @@ pub(super) enum Screen {
     Unavailable,
 }
 
+impl Screen {
+    /// The workspace this screen is about, connected or not.
+    pub(super) fn folder(&self) -> Option<&DesktopWorkspace> {
+        match self {
+            Self::Workspace { folder, .. }
+            | Self::Opening { folder }
+            | Self::Trust { folder, .. }
+            | Self::OpeningRuntimeUpdate { folder, .. }
+            | Self::OpeningFailed { folder, .. }
+            | Self::RuntimeStopped { folder, .. } => Some(folder),
+            Self::Starting | Self::Welcome | Self::Unavailable => None,
+        }
+    }
+}
+
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct SkillsScreen {
     pub catalog: SkillCatalogScreen,
@@ -1045,6 +1060,8 @@ enum NextOpen {
     Saved(DesktopWorkspace),
     Kept(DesktopWorkspace, Box<KeptSelection>),
     Machine(Box<PickedMachine>),
+    /// What the person asked for instead of the workspace that was opening.
+    Asked(Box<Request>),
 }
 
 struct DriveState<'a> {
@@ -1297,6 +1314,12 @@ impl Owner {
         let mut machine_folders = MachineFolders::default();
         loop {
             let mut machine = None;
+            let mut asked = None;
+            if let Some(NextOpen::Asked(_)) = &drive_state.next_open
+                && let Some(NextOpen::Asked(request)) = drive_state.next_open.take()
+            {
+                asked = Some(*request);
+            }
             let (folder, intent) = if let Some((folder, proof)) = drive_state.handoff.take() {
                 if *self.closing.borrow() {
                     break;
@@ -1319,13 +1342,19 @@ impl Owner {
                         machine = Some(picked.machine);
                         (picked.workspace, WorkspaceOpen::Folder(None))
                     }
+                    NextOpen::Asked(_) => unreachable!("taken above"),
                 }
             } else {
                 let mut machine_work = None;
                 let incoming = tokio::select! {
                     biased;
                     _ = self.closing.wait_for(|closing| *closing) => break,
-                    incoming = self.incoming.recv() => incoming,
+                    incoming = async {
+                        match asked.take() {
+                            Some(asked) => Some(asked),
+                            None => self.incoming.recv().await,
+                        }
+                    } => incoming,
                     _ = Self::wait_for_export(&mut self.exports) => continue,
                     work = machine_folders.finished() => {
                         machine_work = Some(work);
@@ -1348,6 +1377,15 @@ impl Owner {
                 let Some(incoming) = incoming else {
                     break;
                 };
+                let mut notice = None;
+                let served = Box::pin(self.serve_device(workspaces, incoming, &mut notice)).await;
+                let Some(incoming) = served else {
+                    if notice.is_some() {
+                        self.updates
+                            .send_modify(|snapshot| snapshot.notice = notice);
+                    }
+                    continue;
+                };
                 match incoming {
                     Request::Open(folder) => {
                         (DesktopWorkspace::Local(folder), WorkspaceOpen::Folder(None))
@@ -1367,74 +1405,6 @@ impl Owner {
                             }
                         }
                     }
-                    Request::ToggleCanvasSnapping => {
-                        let notice = self.toggle_canvas_snapping(workspaces).await;
-                        self.updates
-                            .send_modify(|snapshot| snapshot.notice = notice);
-                        continue;
-                    }
-                    Request::ToggleCanvasPlacementPicker => {
-                        let notice = self.toggle_canvas_placement_picker(workspaces).await;
-                        self.updates
-                            .send_modify(|snapshot| snapshot.notice = notice);
-                        continue;
-                    }
-                    Request::SetCanvasGridStyle(style) => {
-                        let notice = self.set_canvas_grid_style(workspaces, style).await;
-                        self.updates
-                            .send_modify(|snapshot| snapshot.notice = notice);
-                        continue;
-                    }
-                    Request::SetCanvasWallpaper(wallpaper) => {
-                        let notice = self.set_canvas_wallpaper(workspaces, wallpaper).await;
-                        self.updates
-                            .send_modify(|snapshot| snapshot.notice = notice);
-                        continue;
-                    }
-                    Request::ToggleWarnBeforeQuit => {
-                        let notice = self.toggle_warn_before_quit(workspaces).await;
-                        self.updates
-                            .send_modify(|snapshot| snapshot.notice = notice);
-                        continue;
-                    }
-                    Request::SaveAppearance(appearance) => {
-                        if let Some(notice) = self.save_appearance(workspaces, appearance).await {
-                            self.updates
-                                .send_modify(|snapshot| snapshot.notice = Some(notice));
-                        }
-                        continue;
-                    }
-                    Request::SaveShortcuts(shortcuts) => {
-                        if let Some(notice) = self.save_shortcuts(workspaces, shortcuts).await {
-                            self.updates
-                                .send_modify(|snapshot| snapshot.notice = Some(notice));
-                        }
-                        continue;
-                    }
-                    Request::SaveUiState(state) => {
-                        if let Some(notice) = self.save_ui_state(workspaces, state).await {
-                            self.updates
-                                .send_modify(|snapshot| snapshot.notice = Some(notice));
-                        }
-                        continue;
-                    }
-                    Request::SaveTerminalPreferences(terminal) => {
-                        if let Some(notice) =
-                            self.save_terminal_preferences(workspaces, terminal).await
-                        {
-                            self.updates
-                                .send_modify(|snapshot| snapshot.notice = Some(notice));
-                        }
-                        continue;
-                    }
-                    Request::SaveEditorPreferences(editor) => {
-                        if let Some(notice) = self.save_editor_preferences(workspaces, editor).await
-                        {
-                            self.updates
-                                .send_modify(|snapshot| snapshot.notice = Some(notice));
-                        }
-                        continue;
-                    }
                     Request::JoinWorkspace(code) => match self.read_join_code(&code) {
                         Some(invitation) => (
                             DesktopWorkspace::Direct {
@@ -1445,6 +1415,10 @@ impl Owner {
                         None => continue,
                     },
                     Request::OpenMachineFolder(target) => {
+                        // Asked while a workspace opened, which that ended.
+                        if matches!(self.updates.borrow().screen, Screen::Opening { .. }) {
+                            self.show(Screen::Welcome, None);
+                        }
                         self.open_machine_folder(workspaces, &mut machine_folders, target);
                         continue;
                     }
@@ -1465,14 +1439,6 @@ impl Owner {
                     // fails that machine in its dialog.
                     Request::CancelSshPrompt(prompt) => {
                         prompt.cancel();
-                        continue;
-                    }
-                    Request::ForgetMachine(target) => {
-                        let notice = self.forget_machine(workspaces, &target).await;
-                        if notice.is_some() {
-                            self.updates
-                                .send_modify(|snapshot| snapshot.notice = notice);
-                        }
                         continue;
                     }
                     Request::SavedWorkspace(folder, SavedWorkspaceAction::Open) => {
@@ -1509,32 +1475,6 @@ impl Owner {
                         self.show(Screen::Welcome, None);
                         continue;
                     }
-                    Request::RenameWorkspace(workspace, name) => {
-                        let notice = workspaces
-                            .history()
-                            .rename(&workspace, &name)
-                            .await
-                            .and(self.refresh_history(workspaces).await)
-                            .err()
-                            .map(|error| error.to_string());
-                        if notice.is_some() {
-                            self.updates
-                                .send_modify(|snapshot| snapshot.notice = notice);
-                        }
-                        continue;
-                    }
-                    Request::ReorderWorkspaces(order) => {
-                        let notice = Self::reorder_history(workspaces, &order)
-                            .await
-                            .err()
-                            .map(|error| error.to_string());
-                        let refreshed = self.refresh_history(workspaces).await;
-                        self.updates.send_modify(|snapshot| {
-                            snapshot.notice =
-                                notice.or_else(|| refreshed.err().map(|error| error.to_string()))
-                        });
-                        continue;
-                    }
                     Request::AskLeaving {
                         workspaces: wanted,
                         answer,
@@ -1567,17 +1507,6 @@ impl Owner {
                                 continue;
                             }
                         }
-                    }
-                    Request::SavedWorkspace(workspace, SavedWorkspaceAction::Forget) => {
-                        let result = workspaces.forget_closed(&workspace).await;
-                        let refreshed = self.refresh_history(workspaces).await;
-                        let notice = match (result, refreshed) {
-                            (Ok(true), Ok(())) => None,
-                            (Ok(false), Ok(())) => Some("The saved workspace list changed.".into()),
-                            (Err(error), _) | (_, Err(error)) => Some(error.to_string()),
-                        };
-                        self.show(Screen::Welcome, notice);
-                        continue;
                     }
                     _ => continue,
                 }
@@ -1615,7 +1544,9 @@ impl Owner {
                     Ok(Some(prepared)) => machine = Some(prepared),
                     Ok(None) => {
                         self.close_ssh_scope().await;
-                        self.show(Screen::Welcome, None);
+                        if drive_state.next_open.is_none() {
+                            self.show(Screen::Welcome, None);
+                        }
                         continue;
                     }
                     Err(error) => {
@@ -2853,8 +2784,33 @@ impl Owner {
                 *next_open = Some(NextOpen::Saved(picked));
                 return Ok(None);
             }
+            let incoming = match incoming {
+                Some(request) if !matches!(request, Request::ReorderWorkspaces(_)) => {
+                    let served =
+                        Box::pin(self.serve_device(workspaces, request, &mut notice)).await;
+                    if served.is_none() {
+                        continue;
+                    }
+                    served
+                }
+                incoming => incoming,
+            };
             match incoming {
                 None => return Ok(None),
+                Some(Request::SavedWorkspace(workspace, SavedWorkspaceAction::Open)) => {
+                    if workspace == folder {
+                        continue;
+                    }
+                    if let Some(client) = connection.client_mut()
+                        && !files
+                            .leave_workspace_flushing(client, Some((&mut self.drafts, &folder)))
+                            .await
+                    {
+                        continue;
+                    }
+                    *next_open = Some(NextOpen::Saved(workspace));
+                    return Ok(None);
+                }
                 Some(Request::ShowKeptWorkspace { workspace, shown }) => {
                     if shown.is_closed() {
                         continue;
@@ -3170,49 +3126,6 @@ impl Owner {
                         }
                         shown
                     });
-                }
-                Some(Request::ToggleCanvasSnapping) => {
-                    notice = self.toggle_canvas_snapping(workspaces).await;
-                }
-                Some(Request::ToggleCanvasPlacementPicker) => {
-                    notice = self.toggle_canvas_placement_picker(workspaces).await;
-                }
-                Some(Request::SetCanvasGridStyle(style)) => {
-                    notice = self.set_canvas_grid_style(workspaces, style).await;
-                }
-                Some(Request::SetCanvasWallpaper(wallpaper)) => {
-                    notice = self.set_canvas_wallpaper(workspaces, wallpaper).await;
-                }
-                Some(Request::ToggleWarnBeforeQuit) => {
-                    notice = self.toggle_warn_before_quit(workspaces).await;
-                }
-                Some(Request::SaveAppearance(appearance)) => {
-                    notice = self.save_appearance(workspaces, appearance).await;
-                }
-                Some(Request::SaveShortcuts(shortcuts)) => {
-                    notice = self.save_shortcuts(workspaces, shortcuts).await;
-                }
-                Some(Request::SaveTerminalPreferences(terminal)) => {
-                    notice = self.save_terminal_preferences(workspaces, terminal).await;
-                }
-                Some(Request::SaveEditorPreferences(editor)) => {
-                    notice = self.save_editor_preferences(workspaces, editor).await;
-                }
-                Some(Request::SaveUiState(state)) => {
-                    notice = self.save_ui_state(workspaces, state).await;
-                }
-                Some(Request::ChangeNotificationPreference(change)) => {
-                    notice = match workspaces.change_notification_preference(change).await {
-                        Ok(settings) => {
-                            self.updates.send_modify(|snapshot| {
-                                snapshot.notification_settings = Some(settings)
-                            });
-                            None
-                        }
-                        Err(error) => {
-                            Some(format!("Could not save notification settings. {error}"))
-                        }
-                    };
                 }
                 Some(Request::LayoutHistory {
                     folder: requested,
@@ -3664,11 +3577,6 @@ impl Owner {
                 Some(Request::CloseMachineFolder) => {
                     self.close_machine_folder(&mut machine_folders)
                 }
-                Some(Request::ForgetMachine(target)) => {
-                    if let Some(failure) = self.forget_machine(workspaces, &target).await {
-                        notice = Some(failure);
-                    }
-                }
                 Some(Request::RetryConnection(requested)) if requested == folder => {
                     if let DesktopWorkspaceConnection::Local(workspace) = connection {
                         if let Err(error) = workspace.retry_connection(workspaces.host()) {
@@ -3704,26 +3612,6 @@ impl Owner {
                         *closing_shown = true;
                         *next_open = next.map(NextOpen::Saved);
                         return Ok(None);
-                    }
-                }
-                Some(Request::SavedWorkspace(workspace, SavedWorkspaceAction::Forget))
-                    if workspace != folder =>
-                {
-                    let result = workspaces.forget_closed(&workspace).await;
-                    if let Err(error) =
-                        result.and(self.refresh_history(workspaces).await.map(|()| true))
-                    {
-                        notice = Some(error.to_string());
-                    }
-                }
-                Some(Request::RenameWorkspace(workspace, name)) => {
-                    if let Err(error) = workspaces
-                        .history()
-                        .rename(&workspace, &name)
-                        .await
-                        .and(self.refresh_history(workspaces).await)
-                    {
-                        notice = Some(error.to_string());
                     }
                 }
                 Some(Request::ReorderWorkspaces(order)) => {
@@ -4228,6 +4116,78 @@ impl Owner {
         self.updates
             .send_modify(|snapshot| snapshot.join_error = failure);
         read.ok()
+    }
+
+    /// Does what every screen allows: changes of this device's settings and
+    /// of the workspace list. A failure becomes the `notice`; any other
+    /// request comes back.
+    async fn serve_device(
+        &self,
+        workspaces: &DesktopWorkspaces,
+        request: Request,
+        notice: &mut Option<String>,
+    ) -> Option<Request> {
+        let failure = match request {
+            Request::ToggleCanvasSnapping => self.toggle_canvas_snapping(workspaces).await,
+            Request::ToggleCanvasPlacementPicker => {
+                self.toggle_canvas_placement_picker(workspaces).await
+            }
+            Request::SetCanvasGridStyle(style) => {
+                self.set_canvas_grid_style(workspaces, style).await
+            }
+            Request::SetCanvasWallpaper(wallpaper) => {
+                self.set_canvas_wallpaper(workspaces, wallpaper).await
+            }
+            Request::ToggleWarnBeforeQuit => self.toggle_warn_before_quit(workspaces).await,
+            Request::SaveAppearance(appearance) => {
+                self.save_appearance(workspaces, appearance).await
+            }
+            Request::SaveShortcuts(shortcuts) => self.save_shortcuts(workspaces, shortcuts).await,
+            Request::SaveTerminalPreferences(terminal) => {
+                self.save_terminal_preferences(workspaces, terminal).await
+            }
+            Request::SaveEditorPreferences(editor) => {
+                self.save_editor_preferences(workspaces, editor).await
+            }
+            Request::SaveUiState(state) => self.save_ui_state(workspaces, state).await,
+            Request::ChangeNotificationPreference(change) => {
+                match workspaces.change_notification_preference(change).await {
+                    Ok(settings) => {
+                        self.updates.send_modify(|snapshot| {
+                            snapshot.notification_settings = Some(settings)
+                        });
+                        None
+                    }
+                    Err(error) => Some(format!("Could not save notification settings. {error}")),
+                }
+            }
+            Request::ForgetMachine(target) => self.forget_machine(workspaces, &target).await,
+            Request::RenameWorkspace(workspace, name) => workspaces
+                .history()
+                .rename(&workspace, &name)
+                .await
+                .and(self.refresh_history(workspaces).await)
+                .err()
+                .map(|error| error.to_string()),
+            Request::ReorderWorkspaces(order) => Self::reorder_history(workspaces, &order)
+                .await
+                .and(self.refresh_history(workspaces).await)
+                .err()
+                .map(|error| error.to_string()),
+            Request::SavedWorkspace(workspace, SavedWorkspaceAction::Forget) => {
+                let forgotten = workspaces.forget_closed(&workspace).await;
+                match (forgotten, self.refresh_history(workspaces).await) {
+                    (Ok(true), Ok(())) => None,
+                    (Ok(false), Ok(())) => Some("The saved workspace list changed.".into()),
+                    (Err(error), _) | (_, Err(error)) => Some(error.to_string()),
+                }
+            }
+            request => return Some(request),
+        };
+        if failure.is_some() {
+            *notice = failure;
+        }
+        None
     }
 
     async fn forget_machine(

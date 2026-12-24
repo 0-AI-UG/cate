@@ -437,14 +437,13 @@ impl WorkspacesView {
         }
     }
 
-    /// Opens another workspace: back to the workspace list, then open it.
+    /// Shows another workspace in place of what the window shows.
     pub(super) fn switch_workspace(&mut self, workspace: DesktopWorkspace, cx: &mut Context<Self>) {
         self.thread_switch = None;
         self.thread_navigation = None;
         self.thread_peek = None;
         self.thread_peek_end = None;
         self.thread_peek_return = None;
-        self.request(Request::Back, cx);
         self.request(
             Request::SavedWorkspace(workspace, SavedWorkspaceAction::Open),
             cx,
@@ -682,12 +681,14 @@ impl WorkspacesView {
             .into_any_element()
     }
 
-    /// The left sidebar of a workspace window.
-    pub(super) fn sidebar(&self, folder: &DesktopWorkspace, cx: &Context<Self>) -> AnyElement {
+    /// The left sidebar, beside every screen.
+    pub(super) fn sidebar(&self, cx: &Context<Self>) -> AnyElement {
         let theme = cx.cate().app.clone();
+        let shown = self.shown_workspace();
         // Who else is in the shown workspace (legacy `ShareSlot`).
         let share = match &self.snapshot.screen {
             Screen::Workspace {
+                folder,
                 presence: Some(presence),
                 ..
             } => {
@@ -712,27 +713,38 @@ impl WorkspacesView {
             _ => None,
         };
         // Legacy `DEFAULT_OVERLAY_BUTTONS`: Repository, then Usage.
-        let repository = matches!(
-            &self.snapshot.screen,
-            Screen::Workspace { repository, .. } if !matches!(repository, RepositoryScreen::Unavailable)
-        )
-        .then(|| {
-            let folder = folder.clone();
-            bind_button_action(
-                design::icon_button("workspace-repository", Glyph::GitPullRequest, "Repository"),
-                cx,
-                move |view, _, cx| view.open_repository(&folder, RepositoryTab::SourceControl, cx),
-            )
-        });
+        let repository = match &self.snapshot.screen {
+            Screen::Workspace {
+                folder, repository, ..
+            } if !matches!(repository, RepositoryScreen::Unavailable) => {
+                let folder = folder.clone();
+                Some(bind_button_action(
+                    design::icon_button(
+                        "workspace-repository",
+                        Glyph::GitPullRequest,
+                        "Repository",
+                    ),
+                    cx,
+                    move |view, _, cx| {
+                        view.open_repository(&folder, RepositoryTab::SourceControl, cx)
+                    },
+                ))
+            }
+            _ => None,
+        };
         let usage = {
-            let folder = folder.clone();
             bind_button_action(
                 design::icon_button("workspace-historical-usage", Glyph::ChartNoAxes, "Usage"),
                 cx,
                 move |view, _, cx| {
+                    let Some(folder) = view.workspace_on_canvas().cloned() else {
+                        view.usage_without_workspace = !view.usage_without_workspace;
+                        cx.notify();
+                        return;
+                    };
                     view.request(
                         Request::HistoricalUsage {
-                            folder: folder.clone(),
+                            folder,
                             intent: UsageIntent::Toggle,
                         },
                         cx,
@@ -741,18 +753,17 @@ impl WorkspacesView {
             )
         };
         let settings_shown = shown_page(self.settings_page, self.open_pages()).is_some();
-        let settings = {
-            let folder = folder.clone();
-            bind_button_action(
-                design::icon_button("workspace-settings", Glyph::Settings, "Settings")
-                    .selected(settings_shown),
-                cx,
-                move |view, _, cx| {
-                    let shown = shown_page(view.settings_page, view.open_pages()).is_some();
-                    view.show_settings(&folder, (!shown).then_some(SettingsPage::Appearance), cx);
-                },
-            )
-        };
+        let settings = bind_button_action(
+            design::icon_button("workspace-settings", Glyph::Settings, "Settings")
+                .selected(settings_shown),
+            cx,
+            |view, _, cx| {
+                let shown = shown_page(view.settings_page, view.open_pages()).is_some();
+                let folder = view.workspace_on_canvas().cloned();
+                let page = (!shown).then_some(SettingsPage::Appearance);
+                view.show_settings_in(folder.as_ref(), page, cx);
+            },
+        );
         // Unread notes after an update tint the button (legacy `pending`).
         let unread = self.whats_new_launch() == super::whats_new::Launch::Pending;
         let whats_new = bind_button_action(
@@ -772,19 +783,23 @@ impl WorkspacesView {
         let matches = |workspace: &DesktopWorkspace| {
             agent_threads::matches_search(&query, &[&self.snapshot.history.name(workspace)])
         };
-        if !listed.contains(folder) && matches(folder) {
+        if let Some(folder) = shown.filter(|shown| !listed.contains(shown) && matches(shown)) {
             let row = self.workspace_row(listed.len(), folder, true, true, share.take(), cx);
-            workspaces.push(workspace_card(
-                folder,
-                row,
-                Some(self.expanded(folder, cx)),
-                &theme,
-            ));
+            let expanded = Some(self.expanded(folder, cx));
+            workspaces.push(workspace_card(folder, row, expanded, &theme));
         }
-        let connected = matches!(self.snapshot.screen, Screen::Workspace { .. });
+        // One that did not open is shown and still not in use.
+        let in_use = shown.filter(|_| {
+            !matches!(
+                self.snapshot.screen,
+                Screen::OpeningRuntimeUpdate { .. }
+                    | Screen::OpeningFailed { .. }
+                    | Screen::RuntimeStopped { .. }
+            )
+        });
         for (section, entries) in sections(
             listed,
-            connected.then_some(folder),
+            in_use,
             &self.snapshot.kept,
             tokio::time::Instant::now(),
         ) {
@@ -800,55 +815,68 @@ impl WorkspacesView {
             if !self.section_collapsed(section) {
                 for index in entries {
                     let workspace = &listed[index];
-                    let current = workspace == folder;
+                    let current = Some(workspace) == shown;
                     let share = if current { share.take() } else { None };
                     let row = self.workspace_row(index, workspace, current, in_use, share, cx);
-                    let expanded = current.then(|| self.expanded(folder, cx));
+                    let expanded = current.then(|| self.expanded(workspace, cx));
                     rows.push(workspace_card(workspace, row, expanded, &theme));
                 }
             }
             workspaces.push(self.section(section, rows, cx));
         }
         workspaces.extend(self.background_section(&query, cx));
+        // Until the list is read there is nothing to say about it.
+        let empty = shown.is_none()
+            && listed.is_empty()
+            && !matches!(self.snapshot.screen, Screen::Starting);
+        let empty = empty.then(|| {
+            div()
+                .px_4()
+                .py_8()
+                .text_center()
+                .text_size(ui_px(design::metrics::TEXT_XS))
+                .text_color(theme.text_muted)
+                .child("No workspaces yet")
+        });
+        let search = self
+            .sidebar_search
+            .as_ref()
+            .filter(|_| !listed.is_empty() || shown.is_some());
         let projects = div()
             .flex()
             .flex_col()
+            .children(empty)
             .children(workspaces)
             .into_any_element();
         // Threads of every open workspace (legacy `ThreadList`), above
         // the projects.
-        let content = match &self.snapshot.screen {
-            Screen::Workspace {
-                document: Some(_), ..
-            } => {
-                let entity = cx.entity().downgrade();
-                let open: Vec<_> = self
-                    .threads
-                    .in_order(&self.snapshot.history.listed)
-                    .map(|(workspace, read)| agent_threads::OpenThreads {
-                        workspace,
-                        name: self.snapshot.history.name(workspace).into(),
-                        read,
-                        focused: (workspace == folder)
-                            .then(|| self.canvas.as_ref()?.1.read(cx).focused_panel())
-                            .flatten(),
-                        renaming: (workspace == folder).then(|| self.card_rename()).flatten(),
-                    })
-                    .collect();
-                agent_threads::render(
-                    &open,
-                    &query,
-                    self.attention_collapsed(),
-                    projects,
-                    move |action, window, cx| {
-                        let _ =
-                            entity.update(cx, |view, cx| view.thread_action(action, window, cx));
-                    },
-                    cx,
-                )
-            }
-            _ => projects,
-        };
+        let entity = cx.entity().downgrade();
+        let open: Vec<_> = self
+            .threads
+            .in_order(listed)
+            .map(|(workspace, read)| {
+                let current = Some(workspace) == shown;
+                agent_threads::OpenThreads {
+                    workspace,
+                    name: self.snapshot.history.name(workspace).into(),
+                    read,
+                    focused: current
+                        .then(|| self.canvas.as_ref()?.1.read(cx).focused_panel())
+                        .flatten(),
+                    renaming: current.then(|| self.card_rename()).flatten(),
+                }
+            })
+            .collect();
+        let content = agent_threads::render(
+            &open,
+            &query,
+            self.attention_collapsed(),
+            projects,
+            move |action, window, cx| {
+                let _ = entity.update(cx, |view, cx| view.thread_action(action, window, cx));
+            },
+            cx,
+        );
         div()
             .id("app-sidebar")
             .relative()
@@ -910,18 +938,14 @@ impl WorkspacesView {
                                         )
                                         .selected(self.workspace_picker_open),
                                         cx,
-                                        |view, _, cx| {
-                                            view.workspace_picker_open =
-                                                !view.workspace_picker_open;
-                                            cx.notify();
-                                        },
+                                        |view, window, cx| view.toggle_workspace_picker(window, cx),
                                     ))
                                     .child(self.track_workspace_picker_trigger()),
                             )
                             .children(self.workspace_picker_popover(cx)),
                     ),
             )
-            .children(self.sidebar_search.as_ref().map(|search| {
+            .children(search.map(|search| {
                 div().flex_none().px_2().pt_1().pb_1().child(
                     Input::new(search)
                         .small()
@@ -1133,7 +1157,6 @@ impl WorkspacesView {
         let name = self.snapshot.history.name(workspace);
         !self.sidebar_hidden
             && !self.attention_collapsed()
-            && self.shown_workspace().is_some()
             && self.threads.thread(workspace, panel).is_some_and(|thread| {
                 agent_threads::matches_search(&self.sidebar_query(cx), &[&thread.title, &name])
             })

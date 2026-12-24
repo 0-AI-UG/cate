@@ -134,6 +134,7 @@ impl WorkspacesView {
         let section = |title: &'static str| design::section_label(title, cx).pt_2();
         div()
             .id("workspace-picker")
+            .track_focus(&self.picker_focus)
             .role(Role::List)
             .aria_label("Open a workspace")
             .w_full()
@@ -445,6 +446,17 @@ impl WorkspacesView {
         .detach();
     }
 
+    /// The ways to open a workspace: the picker below the sidebar's plus
+    /// button, or the keyboard in the one the welcome screen shows.
+    pub(super) fn toggle_workspace_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.snapshot.screen, Screen::Welcome) {
+            window.focus(&self.picker_focus, cx);
+        } else {
+            self.workspace_picker_open = !self.workspace_picker_open;
+        }
+        cx.notify();
+    }
+
     /// Folds the picker and its fields (legacy `closeWorkspacePicker`).
     pub(super) fn close_workspace_picker(&mut self) {
         self.workspace_picker_open = false;
@@ -517,10 +529,6 @@ impl WorkspacesView {
     }
 
     fn run_pick(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
-        let current = match &self.snapshot.screen {
-            Screen::Workspace { folder, .. } => Some(folder.clone()),
-            _ => None,
-        };
         match pick {
             // The fields stay in the picker; the native folder dialog keeps
             // it until a folder is chosen.
@@ -532,15 +540,13 @@ impl WorkspacesView {
             _ => {}
         }
         self.close_workspace_picker();
-        match (pick, current) {
-            (Pick::Machine(target), _) => self.request(Request::OpenMachineFolder(target), cx),
-            (Pick::Workspace(workspace), Some(current)) if workspace == current => cx.notify(),
-            (Pick::Workspace(workspace), Some(_)) => self.switch_workspace(workspace, cx),
-            (Pick::Workspace(workspace), None) => self.request(
-                Request::SavedWorkspace(workspace, SavedWorkspaceAction::Open),
-                cx,
-            ),
-            (Pick::AddMachine | Pick::Join | Pick::Folder, _) => {}
+        match pick {
+            Pick::Machine(target) => self.request(Request::OpenMachineFolder(target), cx),
+            Pick::Workspace(workspace) if self.workspace_on_canvas() == Some(&workspace) => {
+                cx.notify()
+            }
+            Pick::Workspace(workspace) => self.switch_workspace(workspace, cx),
+            Pick::AddMachine | Pick::Join | Pick::Folder => {}
         }
     }
 }

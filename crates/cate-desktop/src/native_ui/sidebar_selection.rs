@@ -112,7 +112,7 @@ impl WorkspacesView {
     ) {
         // The list takes the keyboard so Delete closes the selection.
         window.focus(&self.sidebar_focus, cx);
-        let shown = matches!(&self.snapshot.screen, super::Screen::Workspace { folder, .. } if *folder == workspace);
+        let shown = self.shown_workspace() == Some(&workspace);
         let plain = !(modifiers.shift || modifiers.platform || modifiers.control);
         if plain && (clicks >= 2 || shown) {
             self.sidebar_selection.clear();

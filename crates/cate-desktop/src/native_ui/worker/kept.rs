@@ -214,7 +214,38 @@ impl Owner {
         opening: &DesktopWorkspace,
         request: Option<Request>,
     ) -> bool {
+        let mut notice = None;
+        let request = match request {
+            Some(request) => {
+                let served = Box::pin(self.serve_device(workspaces, request, &mut notice)).await;
+                if notice.is_some() {
+                    self.updates
+                        .send_modify(|snapshot| snapshot.notice = notice);
+                }
+                let Some(request) = served else {
+                    return false;
+                };
+                Some(request)
+            }
+            None => None,
+        };
         match request {
+            Some(Request::SavedWorkspace(workspace, SavedWorkspaceAction::Open)) => {
+                if workspace == *opening {
+                    return false;
+                }
+                *next_open = Some(NextOpen::Saved(workspace));
+                true
+            }
+            // They need no workspace, so the one opening gives way.
+            Some(
+                request @ (Request::Open(_)
+                | Request::JoinWorkspace(_)
+                | Request::OpenMachineFolder(_)),
+            ) => {
+                *next_open = Some(NextOpen::Asked(Box::new(request)));
+                true
+            }
             Some(Request::AskLeaving {
                 workspaces: wanted,
                 answer,

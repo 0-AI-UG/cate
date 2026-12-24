@@ -1,0 +1,107 @@
+//! The sidebar beside every screen, and what its workspaces show.
+
+use super::{App, Command, FixtureProcess, MouseButton, fs, start_engine};
+use std::path::{Path, PathBuf};
+
+/// Another workspace beside the fixture's project, with its own engine.
+struct Beside {
+    folder: PathBuf,
+    engine: FixtureProcess,
+}
+
+impl App {
+    /// Serves a second folder, which the app does not know yet.
+    fn serve_beside(&self, name: &str) -> Beside {
+        let folder = self.fixture.root().join(name);
+        fs::create_dir(&folder).unwrap();
+        let project = self.project();
+        let mut serve = Command::new(self.serve.get_program());
+        serve.env_clear().current_dir(self.fixture.root());
+        serve.args(self.serve.get_args().map(|argument| {
+            if Path::new(argument) == project {
+                folder.as_os_str()
+            } else {
+                argument
+            }
+        }));
+        let engine = start_engine(&mut serve);
+        Beside { folder, engine }
+    }
+
+    /// Picks a folder in the native panel of Open Folder.
+    fn open_folder(&mut self, folder: &Path) {
+        self.click("AXButton", "Open Workspace…");
+        self.click("AXButton", "Open Folder…");
+        self.answer_panel("open panel Open Workspace", &[folder]);
+    }
+
+    fn row(folder: &Path) -> String {
+        folder.display().to_string()
+    }
+
+    fn click_row(&mut self, folder: &Path) {
+        self.click("AXButton", &Self::row(folder));
+    }
+}
+
+/// Stops the process where it is, so what connects to it waits.
+fn pause(engine: &FixtureProcess) {
+    let paused = Command::new("/bin/kill")
+        .args(["-STOP", &engine.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(paused.success());
+}
+
+#[test]
+fn the_sidebar_is_there_without_a_workspace() {
+    let mut app = App::launch("sidebar-screens", &[], None, &[], false);
+    let project = App::row(&app.project());
+    app.wait_active("AXButton", "Don't open");
+    app.wait_element("AXButton", &project);
+    app.click("AXButton", "Settings");
+    app.wait_element("AXWindow", "Settings");
+    app.key("escape");
+    app.wait_gone("AXWindow", "Settings");
+
+    app.click("AXButton", "Don't open");
+    app.wait_element("AXList", "Open a workspace");
+    app.click("AXButton", "Usage");
+    app.wait_element("AXStaticText", "Open a workspace to see usage.");
+    app.key("escape");
+    app.wait_gone("AXStaticText", "Open a workspace to see usage.");
+    app.click("AXButton", "Hide Sidebar");
+    app.wait_gone("AXButton", "Settings");
+    app.click("AXButton", "Show Sidebar");
+    app.wait_element("AXButton", "Settings");
+}
+
+#[test]
+fn choosing_another_workspace_leaves_the_one_that_opens() {
+    let mut app = App::launch("sidebar-opening", &[], None, &[], false);
+    app.click("AXButton", "Trust and open");
+    app.wait_element("AXGroup", "Open a surface");
+    let project = app.project();
+    let beside = app.serve_beside("beside");
+
+    // Its trust question is open, and the list still takes changes.
+    app.open_folder(&beside.folder);
+    app.wait_active("AXButton", "Don't open");
+    let row = app.wait_element("AXButton", &App::row(&beside.folder));
+    app.press_at(MouseButton::Right, row.center());
+    app.click("AXMenuItem", "Rename Workspace");
+    app.text("Elsewhere\n");
+    app.click_row(&project);
+    app.wait_element("AXGroup", "Open a surface");
+    assert!(app.find("AXButton", "Don't open").is_none());
+
+    // A workspace that does not answer says its name and can be left too.
+    pause(&beside.engine);
+    app.click("AXButton", "Open Elsewhere");
+    app.wait_element("AXStaticText", "Opening Elsewhere");
+    app.click_row(&project);
+    app.wait_element("AXGroup", "Open a surface");
+    // Its canvas has the keyboard.
+    app.key("c");
+    app.wait_element("AXRadioButton", "Canvas");
+}
