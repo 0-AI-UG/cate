@@ -9,6 +9,10 @@
 //! The listener authenticates and routes the request before replying with
 //! one byte. Zero means that the tunnel is ready. One means denial.
 
+use super::{
+    client_network::{self, Admitted, ClientNetwork},
+    proxy_dial::{self, Stream},
+};
 use crate::WorkspaceTunnelOpening;
 use std::{
     io,
@@ -18,12 +22,13 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt, copy_bidirectional},
     net::{TcpListener, TcpStream},
-    sync::{mpsc, oneshot},
+    sync::{mpsc, oneshot, watch},
     task::{JoinHandle, JoinSet},
     time::timeout,
 };
+use url::Url;
 use zeroize::Zeroizing;
 
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
@@ -34,10 +39,14 @@ pub(super) const MAX_DIAL_HOST_BYTES: usize = 254;
 const VERSION: &[u8; 4] = b"CBP1";
 const READY: u8 = 0;
 const DENIED: u8 = 1;
-const MAX_CONNECTIONS: usize = 16;
+/// As many as Chromium opens for one profile. One page of a news site takes
+/// dozens, and idle ones stay open for the next request.
+const MAX_CONNECTIONS: usize = 256;
 const MAX_PENDING_OPENINGS: usize = 8;
 const HEADER_DEADLINE: Duration = Duration::from_secs(2);
 const TUNNEL_DEADLINE: Duration = Duration::from_secs(8);
+/// Shorter than the host waits, so that it learns the outcome.
+const CLIENT_DEADLINE: Duration = Duration::from_secs(14);
 const REPLY_DEADLINE: Duration = Duration::from_secs(1);
 
 /// One window's lease on the connector of one browser profile. Every window
@@ -57,9 +66,28 @@ struct SharedConnector {
     nonce: Arc<Zeroizing<[u8; 32]>>,
     #[cfg(all(target_os = "macos", feature = "native-ui"))]
     lifetime: Arc<()>,
+    policy: Arc<watch::Sender<Policy>>,
     /// Any leasing window still attached may admit the next dial.
     requests: tokio::sync::Mutex<mpsc::Receiver<LoopbackDial>>,
     listener: JoinHandle<()>,
+}
+
+/// What pages may reach, and how. A connection ends when this changes.
+#[derive(Clone)]
+struct Policy {
+    /// The private addresses of this device's network, which pages may use
+    /// while every connection to the runtime is on this machine.
+    private: bool,
+    /// The device's proxy setting, which can hold a login.
+    proxy: Arc<Zeroizing<String>>,
+}
+
+fn narrow(policy: &watch::Sender<Policy>, reaches_client_network: bool) {
+    policy.send_if_modified(|policy| {
+        let narrower = policy.private && !reaches_client_network;
+        policy.private &= reaches_client_network;
+        narrower
+    });
 }
 
 /// Immutable launch credentials associated with one live window lease.
@@ -112,7 +140,18 @@ impl PageLaunch {
 impl PageConnector {
     /// Bind a fresh IPv4 loopback endpoint. Supply a fresh random nonce for
     /// this host and carry it to the host on the authenticated launch channel.
+    /// Its pages reach public hosts and the runtime's machine.
     pub async fn bind(address: SocketAddr, nonce: [u8; 32]) -> io::Result<Self> {
+        Self::bind_with(address, nonce, false, "", client_network::current()).await
+    }
+
+    async fn bind_with(
+        address: SocketAddr,
+        nonce: [u8; 32],
+        reaches_client_network: bool,
+        proxy: &str,
+        network: Arc<dyn ClientNetwork>,
+    ) -> io::Result<Self> {
         if address != (Ipv4Addr::LOCALHOST, 0).into() || nonce == [0; 32] {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -125,7 +164,18 @@ impl PageConnector {
         #[cfg(all(target_os = "macos", feature = "native-ui"))]
         let launch_nonce = nonce.clone();
         let (sender, requests) = mpsc::channel(MAX_PENDING_OPENINGS);
-        let listener = tokio::spawn(serve(listener, nonce, sender));
+        let (policy, followed) = watch::channel(Policy {
+            private: reaches_client_network,
+            proxy: Arc::new(Zeroizing::new(proxy.to_owned())),
+        });
+        let policy = Arc::new(policy);
+        let dialer = Arc::new(Dialer {
+            nonce,
+            requests: sender,
+            network,
+            policy: followed,
+        });
+        let listener = tokio::spawn(serve(listener, dialer));
         Ok(Self {
             shared: Arc::new(SharedConnector {
                 endpoint,
@@ -133,6 +183,7 @@ impl PageConnector {
                 nonce: launch_nonce,
                 #[cfg(all(target_os = "macos", feature = "native-ui"))]
                 lifetime: Arc::new(()),
+                policy,
                 requests: tokio::sync::Mutex::new(requests),
                 listener,
             }),
@@ -198,22 +249,50 @@ impl Drop for SharedConnector {
 
 /// Process-wide connectors, one per browser profile, leased by windows.
 #[derive(Default)]
-pub(crate) struct PageConnectors(
-    tokio::sync::Mutex<
-        std::collections::BTreeMap<std::path::PathBuf, std::sync::Weak<SharedConnector>>,
-    >,
-);
+pub(crate) struct PageConnectors(tokio::sync::Mutex<Connectors>);
+
+#[derive(Default)]
+struct Connectors {
+    /// The device's proxy setting, for the next connector too.
+    proxy: Arc<Zeroizing<String>>,
+    live: std::collections::BTreeMap<std::path::PathBuf, std::sync::Weak<SharedConnector>>,
+}
 
 impl PageConnectors {
-    /// Lease the profile's live connector, or bind one with `nonce`.
+    pub(super) async fn set_proxy(&self, setting: &str) {
+        let mut connectors = self.0.lock().await;
+        if connectors.proxy.as_str() == setting {
+            return;
+        }
+        connectors.proxy = Arc::new(Zeroizing::new(setting.to_owned()));
+        for shared in connectors
+            .live
+            .values()
+            .filter_map(std::sync::Weak::upgrade)
+        {
+            let proxy = Arc::clone(&connectors.proxy);
+            shared.policy.send_modify(|policy| policy.proxy = proxy);
+        }
+    }
+
+    /// Lease the profile's live connector, or bind one with `nonce`. A
+    /// workspace on another machine takes this device's private network away.
     pub(crate) async fn lease(
         &self,
         profile: &std::path::Path,
         nonce: [u8; 32],
+        reaches_client_network: bool,
     ) -> io::Result<PageConnector> {
         let mut connectors = self.0.lock().await;
-        connectors.retain(|_, shared| shared.strong_count() > 0);
-        if let Some(shared) = connectors.get(profile).and_then(std::sync::Weak::upgrade) {
+        connectors
+            .live
+            .retain(|_, shared| shared.strong_count() > 0);
+        if let Some(shared) = connectors
+            .live
+            .get(profile)
+            .and_then(std::sync::Weak::upgrade)
+        {
+            narrow(&shared.policy, reaches_client_network);
             return Ok(PageConnector {
                 shared,
                 #[cfg(all(target_os = "macos", feature = "native-ui"))]
@@ -222,8 +301,17 @@ impl PageConnectors {
                 page_epoch: None,
             });
         }
-        let connector = PageConnector::bind((Ipv4Addr::LOCALHOST, 0).into(), nonce).await?;
-        connectors.insert(profile.to_owned(), Arc::downgrade(&connector.shared));
+        let connector = PageConnector::bind_with(
+            (Ipv4Addr::LOCALHOST, 0).into(),
+            nonce,
+            reaches_client_network,
+            &connectors.proxy,
+            client_network::current(),
+        )
+        .await?;
+        connectors
+            .live
+            .insert(profile.to_owned(), Arc::downgrade(&connector.shared));
         Ok(connector)
     }
 }
@@ -244,36 +332,93 @@ impl LoopbackDial {
     }
 }
 
-async fn serve(
-    listener: TcpListener,
+/// What one page connection needs to find its way.
+struct Dialer {
     nonce: Arc<Zeroizing<[u8; 32]>>,
     requests: mpsc::Sender<LoopbackDial>,
-) {
+    network: Arc<dyn ClientNetwork>,
+    policy: watch::Receiver<Policy>,
+}
+
+async fn serve(listener: TcpListener, dialer: Arc<Dialer>) {
     let mut connections = JoinSet::new();
     loop {
         tokio::select! {
-            _ = requests.closed() => return,
+            _ = dialer.requests.closed() => return,
             _ = connections.join_next(), if !connections.is_empty() => {}
             accepted = listener.accept(), if connections.len() < MAX_CONNECTIONS => {
                 let Ok((socket, peer)) = accepted else { return };
                 if peer.ip().is_loopback() {
-                    connections.spawn(serve_connection(socket, nonce.clone(), requests.clone()));
+                    let dialer = Arc::clone(&dialer);
+                    connections.spawn(async move { dialer.serve(socket).await });
                 }
             }
         }
     }
 }
 
-async fn serve_connection(
-    mut socket: TcpStream,
-    nonce: Arc<Zeroizing<[u8; 32]>>,
-    requests: mpsc::Sender<LoopbackDial>,
-) {
-    let result = async {
-        let port = timeout(HEADER_DEADLINE, read_loopback_port(&mut socket, &nonce)).await??;
+enum Opened {
+    Runtime(Box<crate::WorkspaceTunnel>),
+    Client(Stream),
+    /// Takes one plain request at a time.
+    Forwards(Stream, Option<Zeroizing<String>>),
+}
+
+impl Dialer {
+    async fn serve(&self, mut socket: TcpStream) {
+        let mut followed = self.policy.clone();
+        let result = async {
+            let target = timeout(HEADER_DEADLINE, read_target(&mut socket, &self.nonce)).await??;
+            let policy = followed.borrow_and_update().clone();
+            self.open(&target, &policy)
+                .await
+                .map(|opened| (opened, target))
+        }
+        .await;
+        let status = if result.is_ok() { READY } else { DENIED };
+        if !timeout(REPLY_DEADLINE, socket.write_u8(status))
+            .await
+            .is_ok_and(|result| result.is_ok())
+        {
+            return;
+        }
+        match result {
+            Ok((Opened::Runtime(tunnel), _)) => {
+                let _ = tunnel.forward(socket).await;
+            }
+            Ok((Opened::Client(mut stream), _)) => {
+                let _ = socket.set_nodelay(true);
+                tokio::select! {
+                    _ = copy_bidirectional(&mut socket, &mut stream) => {}
+                    _ = followed.changed() => {}
+                }
+            }
+            Ok((Opened::Forwards(proxy, login), target)) => {
+                let _ = socket.set_nodelay(true);
+                let login = login.as_ref().map(|login| login.as_str());
+                tokio::select! {
+                    _ = proxy_dial::forward(&mut socket, proxy, login, &target) => {}
+                    _ = followed.changed() => {}
+                }
+            }
+            Err(_) => {}
+        }
+    }
+
+    async fn open(&self, target: &Url, policy: &Policy) -> io::Result<Opened> {
+        let admitted = timeout(
+            CLIENT_DEADLINE,
+            client_network::admit(&self.network, target, &policy.proxy, policy.private),
+        )
+        .await??;
+        let port = match admitted {
+            Admitted::RuntimeLoopback(port) => port,
+            Admitted::Client(stream) => return Ok(Opened::Client(stream)),
+            Admitted::Forwards(stream, login) => return Ok(Opened::Forwards(stream, login)),
+        };
         timeout(TUNNEL_DEADLINE, async {
             let (reply, opening) = oneshot::channel();
-            requests
+            self.requests
                 .try_send(LoopbackDial { port, reply })
                 .map_err(|_| io::Error::other("workspace browser dial is unavailable"))?;
             opening
@@ -281,24 +426,14 @@ async fn serve_connection(
                 .map_err(|_| io::Error::other("workspace browser dial was retired"))??
                 .connect()
                 .await
+                .map(|tunnel| Opened::Runtime(Box::new(tunnel)))
         })
         .await?
     }
-    .await;
-    let status = if result.is_ok() { READY } else { DENIED };
-    if timeout(REPLY_DEADLINE, socket.write_u8(status))
-        .await
-        .is_ok_and(|result| result.is_ok())
-        && let Ok(tunnel) = result
-    {
-        let _ = tunnel.forward(socket).await;
-    }
 }
 
-async fn read_loopback_port(
-    socket: &mut (impl AsyncRead + Unpin),
-    nonce: &[u8; 32],
-) -> io::Result<NonZeroU16> {
+/// The address of an authenticated host's dial, as the URL it came from.
+async fn read_target(socket: &mut (impl AsyncRead + Unpin), nonce: &[u8; 32]) -> io::Result<Url> {
     let mut provided = Zeroizing::new([0; 32]);
     socket.read_exact(&mut *provided).await?;
     let difference = provided
@@ -319,24 +454,7 @@ async fn read_loopback_port(
     let mut host = [0; MAX_DIAL_HOST_BYTES];
     let host = &mut host[..header.host_bytes()];
     socket.read_exact(host).await?;
-    let authority = header.authority(host)?;
-    let loopback = match authority.host {
-        DialHost::Ip(ip) => {
-            let ip = ip.to_canonical();
-            ip.is_loopback() || ip.is_unspecified()
-        }
-        DialHost::Domain(name) => {
-            let name = name.strip_suffix('.').unwrap_or(&name);
-            name == "localhost" || name.ends_with(".localhost")
-        }
-    };
-    if !loopback {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "browser dial denied",
-        ));
-    }
-    Ok(authority.port)
+    header.authority(host)?.url()
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -358,6 +476,24 @@ pub(super) struct DialAuthority {
     pub(super) scheme: DialScheme,
     pub(super) host: DialHost,
     pub(super) port: NonZeroU16,
+}
+
+impl DialAuthority {
+    fn url(&self) -> io::Result<Url> {
+        let scheme = match self.scheme {
+            DialScheme::Http => "http",
+            DialScheme::Https => "https",
+            DialScheme::Ws => "ws",
+            DialScheme::Wss => "wss",
+        };
+        let host = match &self.host {
+            DialHost::Ip(IpAddr::V6(address)) => format!("[{address}]"),
+            DialHost::Ip(address) => address.to_string(),
+            DialHost::Domain(name) => name.to_string(),
+        };
+        Url::parse(&format!("{scheme}://{host}:{}/", self.port))
+            .map_err(|_| invalid("invalid browser dial host"))
+    }
 }
 
 #[derive(Debug)]
@@ -460,7 +596,7 @@ fn invalid(message: &'static str) -> io::Error {
 mod tests {
     use super::*;
 
-    const TEST_NONCE: [u8; 32] = [17; 32];
+    pub(super) const TEST_NONCE: [u8; 32] = [17; 32];
 
     fn header(scheme: u8, port: u16, length: u8) -> [u8; DIAL_HEADER_BYTES] {
         let [high, low] = port.to_be_bytes();
@@ -584,7 +720,7 @@ mod tests {
             .unwrap()
     }
 
-    async fn peer(
+    pub(super) async fn peer(
         connector: &PageConnector,
         nonce: &[u8; 32],
         scheme: u8,
@@ -599,7 +735,7 @@ mod tests {
         socket
     }
 
-    async fn status(peer: &mut TcpStream) -> u8 {
+    pub(super) async fn status(peer: &mut TcpStream) -> u8 {
         timeout(HEADER_DEADLINE, peer.read_u8())
             .await
             .unwrap()
@@ -642,6 +778,106 @@ mod tests {
             connector.shared.requests.try_lock().unwrap().try_recv(),
             Err(mpsc::error::TryRecvError::Empty)
         ));
+    }
+
+    /// A connector on a network where `names` have one listener on this
+    /// machine at port 443 of each of their addresses.
+    async fn on_paper(private: bool, names: &[(&str, &[&str])]) -> (PageConnector, TcpListener) {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let mut paper = client_network::PaperNetwork::default();
+        for (name, addresses) in names {
+            let addresses: Vec<IpAddr> =
+                addresses.iter().map(|text| text.parse().unwrap()).collect();
+            for address in &addresses {
+                paper.listeners.insert(
+                    SocketAddr::new(*address, 443),
+                    listener.local_addr().unwrap(),
+                );
+            }
+            paper.names.insert((*name).to_owned(), addresses);
+        }
+        let connector = PageConnector::bind_with(
+            (Ipv4Addr::LOCALHOST, 0).into(),
+            TEST_NONCE,
+            private,
+            "",
+            Arc::new(paper),
+        )
+        .await
+        .unwrap();
+        (connector, listener)
+    }
+
+    #[tokio::test]
+    async fn a_public_host_is_reached_from_this_device_without_the_workspace() {
+        let (connector, site) = on_paper(false, &[("shop.example", &["93.184.216.34"])]).await;
+        for (scheme, host) in [
+            (1, b"shop.example".as_slice()),
+            (2, b"shop.example"),
+            (3, b"93.184.216.34"),
+            (4, b"shop.example"),
+        ] {
+            let mut page = peer(&connector, &TEST_NONCE, scheme, 443, host).await;
+            assert_eq!(status(&mut page).await, READY);
+            let (mut answer, _) = site.accept().await.unwrap();
+            page.write_all(b"asked").await.unwrap();
+            let mut heard = [0; 5];
+            answer.read_exact(&mut heard).await.unwrap();
+            answer.write_all(&heard).await.unwrap();
+            drop(answer);
+            let mut told = Vec::new();
+            page.read_to_end(&mut told).await.unwrap();
+            assert_eq!(told, b"asked");
+        }
+        let mut unknown = peer(&connector, &TEST_NONCE, 2, 443, b"nowhere.example").await;
+        assert_eq!(status(&mut unknown).await, DENIED);
+        assert!(connector.shared.requests.try_lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn private_addresses_are_reached_only_while_the_runtime_is_on_this_machine() {
+        let names: [(&str, &[&str]); 2] = [
+            ("printer.example", &["192.168.1.9"]),
+            ("both.example", &["10.0.0.9", "93.184.216.34"]),
+        ];
+        let hosts = [b"printer.example".as_slice(), b"192.168.1.9"];
+        let (far, site) = on_paper(false, &names).await;
+        for host in hosts {
+            let mut page = peer(&far, &TEST_NONCE, 1, 443, host).await;
+            assert_eq!(status(&mut page).await, DENIED, "{host:?}");
+        }
+        let mut public = peer(&far, &TEST_NONCE, 1, 443, b"both.example").await;
+        assert_eq!(status(&mut public).await, READY);
+        drop(site);
+
+        let (near, site) = on_paper(true, &names).await;
+        for host in hosts {
+            let mut page = peer(&near, &TEST_NONCE, 1, 443, host).await;
+            assert_eq!(status(&mut page).await, READY, "{host:?}");
+            site.accept().await.unwrap();
+        }
+        // The same runtime seen through a network ends what was open.
+        let mut page = peer(&near, &TEST_NONCE, 1, 443, b"192.168.1.9").await;
+        assert_eq!(status(&mut page).await, READY);
+        narrow(&near.shared.policy, false);
+        let ended = timeout(HEADER_DEADLINE, page.read(&mut [0])).await.unwrap();
+        assert!(matches!(ended, Ok(0) | Err(_)));
+        let mut page = peer(&near, &TEST_NONCE, 1, 443, b"192.168.1.9").await;
+        assert_eq!(status(&mut page).await, DENIED);
+    }
+
+    #[tokio::test]
+    async fn a_name_that_means_this_machine_is_the_runtimes_machine() {
+        let (mut connector, _site) =
+            on_paper(true, &[("dev.example", &["93.184.216.34", "127.0.0.1"])]).await;
+        let mut page = peer(&connector, &TEST_NONCE, 2, 443, b"dev.example").await;
+        let request = timeout(HEADER_DEADLINE, connector.next_request())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(request.port().get(), 443);
+        drop(request);
+        assert_eq!(status(&mut page).await, DENIED);
     }
 
     #[tokio::test]
@@ -699,7 +935,7 @@ mod tests {
     async fn a_reopened_profile_retires_pending_dials_and_requires_its_new_launch_nonce() {
         let profiles = PageConnectors::default();
         let profile = std::path::Path::new("reopened-profile");
-        let mut original = profiles.lease(profile, TEST_NONCE).await.unwrap();
+        let mut original = profiles.lease(profile, TEST_NONCE, true).await.unwrap();
         let mut pending = peer(&original, &TEST_NONCE, 1, 9000, b"localhost").await;
         let opening = timeout(HEADER_DEADLINE, original.next_request())
             .await
@@ -719,13 +955,13 @@ mod tests {
 
         let nonce = [24; 32];
         let (first, second) = tokio::join!(
-            profiles.lease(profile, nonce),
-            profiles.lease(profile, nonce)
+            profiles.lease(profile, nonce, true),
+            profiles.lease(profile, nonce, true)
         );
         let mut first = first.unwrap();
         let second = second.unwrap();
         let neighboring = profiles
-            .lease(std::path::Path::new("neighbor"), [25; 32])
+            .lease(std::path::Path::new("neighbor"), [25; 32], true)
             .await
             .unwrap();
         assert_eq!(first.endpoint(), second.endpoint());
@@ -748,11 +984,11 @@ mod tests {
     async fn a_profile_connector_keeps_routing_after_the_launching_window_closes() {
         let connectors = PageConnectors::default();
         let profile = std::path::Path::new("profile");
-        let mut launching = connectors.lease(profile, TEST_NONCE).await.unwrap();
+        let mut launching = connectors.lease(profile, TEST_NONCE, true).await.unwrap();
         // The nonce of a later lease is unused while the connector lives.
-        let mut other = connectors.lease(profile, [18; 32]).await.unwrap();
+        let mut other = connectors.lease(profile, [18; 32], true).await.unwrap();
         let separate = connectors
-            .lease(std::path::Path::new("other-profile"), TEST_NONCE)
+            .lease(std::path::Path::new("other-profile"), TEST_NONCE, true)
             .await
             .unwrap();
         assert_eq!(launching.endpoint(), other.endpoint());
@@ -791,7 +1027,7 @@ mod tests {
         #[cfg(all(target_os = "macos", feature = "native-ui"))]
         {
             assert!(!closed.connector_is_live());
-            let rebound = connectors.lease(profile, TEST_NONCE).await.unwrap();
+            let rebound = connectors.lease(profile, TEST_NONCE, true).await.unwrap();
             assert!(!rebound.page_launch().same_connector(&closed));
         }
     }
@@ -800,3 +1036,7 @@ mod tests {
 #[cfg(test)]
 #[path = "page_connector/phase2_desktop_web_partitions.rs"]
 mod phase2_desktop_web_partitions;
+
+#[cfg(test)]
+#[path = "page_connector/proxies.rs"]
+mod proxies;

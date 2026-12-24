@@ -11,6 +11,8 @@ use std::{io, path::PathBuf, sync::Arc};
 pub struct DesktopBrowserPageSource {
     browsers: Arc<BrowserHosts>,
     attachment: PreviewAttachment,
+    /// The runtime is on this machine, not reached through a network.
+    reaches_client_network: bool,
     profile: PathBuf,
     executable: PathBuf,
     pdf_assets: Option<PathBuf>,
@@ -42,6 +44,9 @@ impl DesktopWorkspaces {
         Ok(Some(Arc::new(DesktopBrowserPageSource {
             browsers: Arc::clone(&self.browsers),
             attachment,
+            reaches_client_network: workspace
+                .client()
+                .is_some_and(|client| client.runs_on_this_machine()),
             profile: self.browser_directory(workspace)?,
             executable: config.executable.clone(),
             pdf_assets: config.pdf_assets.clone(),
@@ -60,7 +65,10 @@ impl DesktopBrowserPageSource {
 
     /// This window's lease on the profile connector all its windows share.
     pub async fn page_connector(&self) -> io::Result<crate::PageConnector> {
-        let connector = self.browsers.lease_connector(&self.profile).await?;
+        let connector = self
+            .browsers
+            .lease_connector(&self.profile, self.reaches_client_network)
+            .await?;
         Ok(connector.for_page_epoch(self.attachment.epoch.clone()))
     }
 

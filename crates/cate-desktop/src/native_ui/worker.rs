@@ -254,6 +254,8 @@ pub(super) enum Request {
     SaveShortcuts(cate_desktop::ShortcutPreferences),
     /// Persist this device's terminal settings.
     SaveTerminalPreferences(cate_desktop::TerminalPreferences),
+    /// Persist this device's Browser settings.
+    SaveBrowserPreferences(cate_desktop::BrowserPreferences),
     /// Persist this device's editor settings (the view already shows them).
     SaveEditorPreferences(cate_desktop::EditorPreferences),
     /// Persist this device's shell state (sidebar width, What's New seen).
@@ -705,6 +707,8 @@ pub(super) struct Snapshot {
     pub shortcuts: Option<cate_desktop::ShortcutPreferences>,
     /// This device's terminal settings, once read.
     pub terminal_preferences: Option<cate_desktop::TerminalPreferences>,
+    /// This device's Browser settings, once read.
+    pub browser_preferences: Option<cate_desktop::BrowserPreferences>,
     /// This device's editor settings, once read.
     pub editor_preferences: Option<cate_desktop::EditorPreferences>,
     /// This device's shell state, once read.
@@ -744,6 +748,7 @@ impl Snapshot {
             appearance: None,
             shortcuts: None,
             terminal_preferences: None,
+            browser_preferences: None,
             editor_preferences: None,
             ui_state: None,
             notification_feed: None,
@@ -1403,6 +1408,15 @@ impl Owner {
             Err(error) => {
                 preference_error
                     .get_or_insert_with(|| format!("Could not read editor settings. {error}"));
+            }
+        }
+        match workspaces.browser_preferences().await {
+            Ok(browser) => self
+                .updates
+                .send_modify(|snapshot| snapshot.browser_preferences = Some(browser)),
+            Err(error) => {
+                preference_error
+                    .get_or_insert_with(|| format!("Could not read Browser settings. {error}"));
             }
         }
         match workspaces.terminal_preferences().await {
@@ -4449,6 +4463,9 @@ impl Owner {
             Request::SaveTerminalPreferences(terminal) => {
                 self.save_terminal_preferences(workspaces, terminal).await
             }
+            Request::SaveBrowserPreferences(browser) => {
+                self.save_browser_preferences(workspaces, browser).await
+            }
             Request::SaveEditorPreferences(editor) => {
                 self.save_editor_preferences(workspaces, editor).await
             }
@@ -4676,6 +4693,21 @@ impl Owner {
                 None
             }
             Err(error) => Some(format!("Could not save editor settings. {error}")),
+        }
+    }
+
+    async fn save_browser_preferences(
+        &self,
+        workspaces: &DesktopWorkspaces,
+        browser: cate_desktop::BrowserPreferences,
+    ) -> Option<String> {
+        match workspaces.save_browser_preferences(browser.clone()).await {
+            Ok(()) => {
+                self.updates
+                    .send_modify(|snapshot| snapshot.browser_preferences = Some(browser));
+                None
+            }
+            Err(error) => Some(format!("Could not save Browser settings. {error}")),
         }
     }
 

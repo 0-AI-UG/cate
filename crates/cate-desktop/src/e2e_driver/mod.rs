@@ -29,6 +29,7 @@ mod colors;
 mod emulation;
 mod input;
 mod outside;
+mod page;
 mod pictures;
 mod shapes;
 
@@ -164,9 +165,18 @@ fn answer(request: DriverRequest) -> Answer {
         DriverRequest::Pictures { window } => find(window)
             .and_then(|window| pictures::drawn(&window))
             .map(DriverReply::Pictures),
+        DriverRequest::Page { window, x, y } => find(window)
+            .and_then(|window| page::drawn(&window, (x, y)))
+            .map(DriverReply::Page),
         DriverRequest::Shapes { window } => find(window)
             .and_then(|window| shapes::drawn(&window))
             .map(DriverReply::Shapes),
+        DriverRequest::PageImage { window, x, y } => {
+            return match find(window).and_then(|window| page::png(&window, (x, y))) {
+                Ok(png) => (DriverReply::Image, Some(png)),
+                Err(error) => (DriverReply::Failed(error), None),
+            };
+        }
         DriverRequest::Capture { window } => {
             return match find(window).and_then(|window| capture::png(&window)) {
                 Ok(png) => (DriverReply::Image, Some(png)),

@@ -217,8 +217,7 @@ impl MacOsBrowserBroker {
         let (pid, input, output, diagnostics) = completion(reply)
             .await
             .map_err(|error| page_error("broker-xpc", error))?;
-        // The page host is unconfined, but its error output takes the same
-        // bounded path as a confined resource host's.
+        // Its error output takes the same bounded path as a resource host's.
         super::sandbox::forward_diagnostics(diagnostics);
         let input =
             Sender::from_owned_fd(input).map_err(|error| page_error("broker-pipes", error))?;

@@ -6,9 +6,10 @@ the complete Syn replay, the routed surface and main resource outcome
 attachments, the native pull and attachment-restricted PDF overlays, and the
 scoped and expanded favicon overlays. Every download is verified before use.
 The composition must match the retained v4 lock, source evidence and
-first-party digests. Then the yanked pin-project-lite is repinned and the
-first-party crate sources of cate-browser and its workspace dependencies are
-replaced by the committed sources at --sources (default HEAD). The Servo
+first-party digests. Then public-sites.patch is applied, the yanked
+pin-project-lite is repinned and the first-party crate sources of cate-browser
+and its workspace dependencies are replaced by the committed sources at
+--sources (default HEAD). The Servo
 renderer lives in crates/cate-browser/src/servo/frame.rs. By default the
 driver stops after the overlay. Pass --build to run the eight-target audit and
 the locked offline host build. Pass --dry-run to check the local inputs
@@ -17,6 +18,7 @@ without fetching.
 
 import argparse
 import hashlib
+from importlib.util import module_from_spec, spec_from_file_location
 import json
 import os
 from pathlib import Path
@@ -30,6 +32,9 @@ import zipfile
 
 
 FIXTURE = Path(__file__).resolve().parent
+SPEC = spec_from_file_location("native_pull_sources", FIXTURE / "derive-native-pull-source-evidence.py")
+SOURCES = module_from_spec(SPEC)
+SPEC.loader.exec_module(SOURCES)
 REPO = FIXTURE.parents[1]
 REPORTS = REPO / "reports"
 GIB = 1024 ** 3
@@ -85,6 +90,9 @@ TITLE_EVIDENCE = "rewrite-title-host-source-evidence.json"
 SCOPED_PATCH_SHA256 = "8d306e88925806ab7e51de2a0c899b10455a93a7412cc1f5de6e2a848b8ecbf8"
 DERIVE_MORE_PATCH_SHA256 = "ee7c3dc468521eaac3be124fb9099adcbbea2d57db205db8e5cd055ab8b4cf78"
 SOURCE_EVIDENCE_SHA256 = "56e22cd0b1f8ee249575267c9966d753183198351be92e1267c1cf628f4a379b"
+# What public websites need beyond the reviewed v4 sources.
+PUBLIC_SITES_PATCH_SHA256 = "564dc2592e8957b05288be912f3cca5e80ea3eb12d7b7cad3d4b6111a4ad18e5"
+PUBLIC_SITES_SOURCE_EVIDENCE_SHA256 = "23ec7e9c6601f7cbe342c0983b2fc461b8483f3d88ba3e047014b4781a82e0f7"
 AUDIT_SHA256 = "3e80fd1c55ea546a7e2b6fa98a97ac1c1bb60462f5ebd230ad141ab93e8b1965"
 EXTRA_LOCKED_SOURCES = ("servo-paint-api", "servo", "servo-constellation", "servo-constellation-traits")
 SYN_SEEDS = (
@@ -310,6 +318,25 @@ def compose(root, crates, pdf):
     return candidate
 
 
+def apply_public_sites(candidate):
+    step("public websites overlay")
+    patch = FIXTURE / "public-sites.patch"
+    apply_patch(candidate / "servo-src", patch, PUBLIC_SITES_PATCH_SHA256)
+    record = candidate / "source-evidence.json"
+    evidence = json.loads(record.read_bytes())
+    changed = {line.split("/")[1] for line in patch.read_text().splitlines() if line.startswith("+++ b/")}
+    for row in (evidence["selected_source_verified"], *evidence["verified_patched_sources"]):
+        key = f"{row['name']}-{row['version']}"
+        if key in changed:
+            row.update(SOURCES.source_tree(candidate / "servo-src" / key))
+            changed.remove(key)
+    require(not changed, f"the evidence has no row for {changed}")
+    record.write_text(json.dumps(evidence, indent=2, sort_keys=True) + "\n")
+    require(digest(record) == PUBLIC_SITES_SOURCE_EVIDENCE_SHA256,
+            f"public websites source evidence {digest(record)} differs from its pin")
+    print(f"source evidence {PUBLIC_SITES_SOURCE_EVIDENCE_SHA256}: OK")
+
+
 def overlay_sources(candidate, revision):
     commit = subprocess.run(["git", "-C", REPO, "rev-parse", "--verify", f"{revision}^{{commit}}"],
                             capture_output=True, text=True)
@@ -491,6 +518,7 @@ def main():
     export_sources(root)
     crates, pdf = fetch_all(work, root, [path.resolve() for path in args.archive_cache])
     candidate = compose(root, crates, pdf)
+    apply_public_sites(candidate)
     repin_yanked(candidate / "workspace", crates, [path.resolve() for path in args.archive_cache])
     overlay_sources(candidate, args.sources)
     if not args.build:

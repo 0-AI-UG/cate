@@ -715,7 +715,9 @@ impl WorkspacesView {
             SettingsPage::Appearance => self.appearance_page(cx),
             SettingsPage::Notifications => self.notifications_page(cx),
             SettingsPage::Editor => Self::editor_page(&mut self.editor_settings_inputs, window, cx),
-            SettingsPage::Browser => self.browser_page(cx),
+            SettingsPage::Browser => {
+                Self::browser_page(&self.snapshot, &mut self.browser_settings_input, window, cx)
+            }
             SettingsPage::Shortcuts => self.shortcuts_page(cx),
             SettingsPage::Canvas => self.canvas_page(cx),
             SettingsPage::Providers

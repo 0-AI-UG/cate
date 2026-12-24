@@ -23,6 +23,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - The row of an open workspace in the Rust desktop's sidebar has a Share button, or a mark once others on the network can join, and says why the workspace is not connected. Only a click on the name of the shown workspace renames it; its tooltip has the folder's path.
 - The menu of every open workspace in the Rust desktop's sidebar shares it, opens its skills and settings and closes its panels, and the palette lists the same actions for the shown workspace. Shift-Command-S shares it, and the sidebar has a Skills button.
 - The workspace picker in the Rust desktop has the keyboard at once, lists every remembered workspace with those shared with you as a group of their own, and asks before it forgets one. While a pairing code is tried the picker says Joining, and the code stays when it fails.
+- The Rust desktop's Browser opens public websites, with their redirects, web sockets and files from other hosts. `localhost` stays the machine of the workspace. Private addresses of this Mac's network open only in a workspace on this Mac.
+- A site whose certificate has expired, belongs to another site or comes from an unknown authority does not open in the Rust desktop's Browser. The page says which it is.
+- Websites in the Rust desktop's Browser cannot lead a page to files of this Mac, and get no camera, microphone, location, clipboard or notifications.
+- `cate browser snapshot` in the Rust desktop reads pages with unnamed sections. Before, it failed with too much recursion.
+- On macOS the process that draws websites in the Rust desktop's Browser is confined: it cannot read files of this Mac outside of its own profile, start programs or open connections of its own.
+- Settings > Browser in the Rust desktop has the proxy setting: HTTP and HTTPS proxies with or without a login, SOCKS proxies, proxy scripts and a bypass list. Without one the Browser follows the proxy of the system. Workspaces on other machines take HTTP proxies only.
 - A right click in the Rust desktop's Editor opens Cate's own menu with Cut, Copy, Paste and Select All. Plain text fields no longer open the native macOS menu.
 - The cards under Needs attention in the Rust desktop have their own menu: Review Changes, Dismiss, Rename and Close Agent. A dismissed agent comes back once it has worked and waits again; a question stays until it is answered. The menu closes when its card goes.
 - The Rust desktop shows a wallpaper behind the canvas: choose Headland, Mesa, Delta, Tarn, Hillside or an own image in Settings > Appearance. Of an own image Cate keeps a private copy. The picture stays still while the canvas pans and zooms, and all windows share one decoded copy.
@@ -387,6 +393,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- The Rust desktop's Browser no longer crashes now and then when it opens the first page.
 - Markdown previews and pictures fill their pane in the Rust desktop's Files panel again. Before, a Markdown file opened to an empty pane.
 - Typing in a detached Editor of the Rust desktop keeps every letter while the main window is empty. Before, the main window's "Open a surface" list took its shortcut letters and opened panels.
 - Copy code in a Markdown preview of the Rust desktop says Copied for a moment.

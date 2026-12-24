@@ -109,6 +109,18 @@ pub enum DriverRequest {
     Pictures {
         window: isize,
     },
+    /// The web page drawn at this point, and its color there.
+    Page {
+        window: isize,
+        x: f64,
+        y: f64,
+    },
+    /// The whole picture of the web page drawn at this point, as a PNG.
+    PageImage {
+        window: isize,
+        x: f64,
+        y: f64,
+    },
     /// The areas, shadows and lines drawn in the window.
     Shapes {
         window: isize,
@@ -205,6 +217,8 @@ pub enum DriverReply {
     /// Each color once, as `#rrggbbaa`.
     Colors(Vec<String>),
     Pictures(Vec<DrawnPicture>),
+    /// The page's picture and the color as `#rrggbb`; none without a page.
+    Page(Option<(DrawnPicture, String)>),
     Shapes(Vec<DrawnShape>),
     /// The PNG follows as one raw frame.
     Image,
@@ -395,6 +409,24 @@ impl DriverClient {
     pub fn pictures(&mut self, window: isize) -> io::Result<Vec<DrawnPicture>> {
         match self.request(&DriverRequest::Pictures { window })? {
             DriverReply::Pictures(pictures) => Ok(pictures),
+            reply => Err(unexpected(&reply)),
+        }
+    }
+
+    pub fn page(
+        &mut self,
+        window: isize,
+        (x, y): (f64, f64),
+    ) -> io::Result<Option<(DrawnPicture, String)>> {
+        match self.request(&DriverRequest::Page { window, x, y })? {
+            DriverReply::Page(page) => Ok(page),
+            reply => Err(unexpected(&reply)),
+        }
+    }
+
+    pub fn page_image(&mut self, window: isize, (x, y): (f64, f64)) -> io::Result<Vec<u8>> {
+        match self.request(&DriverRequest::PageImage { window, x, y })? {
+            DriverReply::Image => read_frame(&mut self.0, MAX_FRAME_BYTES),
             reply => Err(unexpected(&reply)),
         }
     }

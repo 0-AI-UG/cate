@@ -241,7 +241,7 @@ impl WebViewDelegate for FrameReady {
             } else {
                 navigation.deny();
             }
-        } else if pdf_host(&navigation.url) {
+        } else if !opens_in_a_page(&navigation.url) {
             navigation.deny();
         }
     }
@@ -253,6 +253,18 @@ impl WebViewDelegate for FrameReady {
         } else if pdf_host(load.request().url.as_url()) {
             PdfRoute::deny(load);
         }
+    }
+}
+
+/// Whether a website may lead a page or a frame here. Files, the pages of the
+/// renderer itself and Cate's own hosts stay closed.
+#[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+fn opens_in_a_page(url: &Url) -> bool {
+    match url.scheme() {
+        "http" | "https" => !pdf_host(url),
+        "about" => matches!(url.path(), "blank" | "srcdoc"),
+        "blob" | "data" | "javascript" => true,
+        _ => false,
     }
 }
 
@@ -1171,6 +1183,13 @@ impl RenderEnvironment {
         let builder = ServoBuilder::default()
             .preferences(preferences)
             .event_loop_waker(Box::new(Waker(wake)));
+        // macOS fills the main bundle's information on its first read and does
+        // not guard that against other threads. The first drawing surface and
+        // Servo's font thread both read it, and at the same moment that ended
+        // the host. A surface opened before Servo starts its threads reads it
+        // alone.
+        #[cfg(target_os = "macos")]
+        drop(SoftwareRenderingContext::new(PhysicalSize::new(1, 1)));
         let servo = configure(builder, opts).build();
 
         #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
@@ -1192,7 +1211,16 @@ impl RenderEnvironment {
     #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
     pub(super) fn routed(profile: &Path, dial: super::super::page_dial::Endpoint) -> Rc<Self> {
         let (port, token) = dial.credentials();
-        Self::new(profile, true, |builder, opts| {
+        Self::new(profile, true, |builder, #[allow(unused_mut)] mut opts| {
+            // Release hosts are built without this feature and know only the
+            // certificate authorities of the system.
+            #[cfg(feature = "servo-test-probes")]
+            {
+                let authority = profile.join("test-authority.pem");
+                opts.certificate_path = authority
+                    .is_file()
+                    .then(|| authority.to_str().expect("a UTF-8 profile").to_owned());
+            }
             builder
                 .opts(opts)
                 .network_dialer(std::sync::Arc::new(servo::WorkspaceDial::new(port, token)))

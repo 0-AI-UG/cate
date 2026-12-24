@@ -24,6 +24,8 @@ mod history_connection;
 pub use history_connection::{HistoryChange, HistoryConnection};
 mod saved_passwords;
 pub use saved_passwords::{SavedLogins, SavedPasswords};
+mod web_route;
+pub use web_route::{WebRoute, web_route};
 mod notification;
 pub use notification::{
     AGENT_WAIT_SETTLE, AgentNotificationActivity, NotificationEvent, NotificationGate,

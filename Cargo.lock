@@ -710,6 +710,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "url",
 ]
 
 [[package]]
@@ -736,6 +737,7 @@ dependencies = [
 name = "cate-desktop"
 version = "2.1.0"
 dependencies = [
+ "base64",
  "block2",
  "cate-client",
  "cate-foundation",
@@ -747,6 +749,8 @@ dependencies = [
  "gix-imara-diff",
  "gpui-kit",
  "gpui-pre-apple",
+ "hyper",
+ "hyper-util",
  "image",
  "jiff",
  "objc2",
@@ -759,11 +763,14 @@ dependencies = [
  "raw-window-handle",
  "resvg",
  "rustix",
+ "rustls",
+ "rustls-platform-verifier",
  "serde",
  "serde_json",
  "sha2",
  "tar",
  "tokio",
+ "tokio-rustls",
  "url",
  "zeroize",
 ]

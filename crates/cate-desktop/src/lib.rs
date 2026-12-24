@@ -28,6 +28,8 @@ pub use browser::{
 };
 #[cfg(unix)]
 mod app;
+#[cfg(unix)]
+pub use app::BrowserPreferences;
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 pub use app::DesktopBrowserPageSource;
 #[cfg(unix)]

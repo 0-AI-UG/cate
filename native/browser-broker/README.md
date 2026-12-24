@@ -43,6 +43,10 @@ rights directly to the client's receive port. The client still authenticates
 the child and handles the ordinary browser nonce bootstrap over the returned
 pipes. The broker owns asynchronous reaping. A disconnected client triggers
 SIGTERM and then SIGKILL if its child still owns the PID after two seconds.
+The broker starts every host through `sandbox-exec`. The policy in `main.m`
+denies by default and adds the system baseline, installed fonts, the host's own
+program and resources, its profile and, for a page host, its connector's port.
+The host keeps its PID, pipes and registered Mach slot.
 The page host receives exactly `CATE_PAGE_DIAL_PORT` and `CATE_PAGE_DIAL_TOKEN`
 in its environment. The port is decimal and the token uses lowercase hex.
 Other browser launches receive an empty environment. The Desktop copies a
