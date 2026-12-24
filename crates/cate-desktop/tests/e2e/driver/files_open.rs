@@ -209,7 +209,6 @@ fn save_as_lists_the_folders_first_and_stays_in_the_workspace() {
 }
 
 #[test]
-#[ignore = "gap: files-tree-git-decoration-badges"]
 fn file_rows_show_their_git_state() {
     let files = [
         ("clean.txt", "clean\n"),

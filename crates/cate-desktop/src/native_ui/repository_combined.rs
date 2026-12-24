@@ -1,8 +1,8 @@
-use super::{ExpandedRepositoryFile, RepositoryIndexEdit, file_path_label};
+use super::{ExpandedRepositoryFile, file_path_label};
 use cate_protocol::{
     file_rpc::FilePath,
     repository_rpc::{
-        BranchPosition, ChangedFile, CombinedDiffRequest, CombinedFileDiff,
+        BranchPosition, ChangeKind, ChangedFile, CombinedDiffRequest, CombinedFileDiff,
         CombinedRepositoryStatus, CombinedStatusRow, DiffLineCounts, FileDiff, FileStatus,
         IndexEdit, WorktreeRepositorySelection,
     },
@@ -140,8 +140,24 @@ impl CombinedRow {
     pub fn action(&self, edit: IndexEdit) -> Option<&FileStatus> {
         match edit {
             IndexEdit::Stage => self.working.as_ref(),
+            IndexEdit::Unstage => self.staged.as_ref().or(self.conflict()),
+        }
+    }
+
+    /// The change in the area `edit` takes from.
+    pub fn in_area(&self, edit: IndexEdit) -> Option<&FileStatus> {
+        match edit {
+            IndexEdit::Stage => self.working.as_ref(),
             IndexEdit::Unstage => self.staged.as_ref(),
         }
+    }
+
+    /// A merge conflict is one change of both areas. Stage records the file
+    /// as its resolution, Unstage goes back to the version of HEAD.
+    fn conflict(&self) -> Option<&FileStatus> {
+        self.working
+            .as_ref()
+            .filter(|row| row.kind == ChangeKind::Conflicted)
     }
 
     pub fn label(&self) -> String {
@@ -174,8 +190,6 @@ pub(in crate::native_ui) struct CombinedRepository {
     pub working: Option<Arc<FileDiff>>,
     pub net: Option<DiffLineCounts>,
     pub diff_ready: bool,
-    stage: Option<RepositoryIndexEdit>,
-    unstage: Option<RepositoryIndexEdit>,
 }
 
 impl CombinedRepository {
@@ -229,40 +243,33 @@ impl CombinedRepository {
         self.working = None;
         self.net = None;
         self.diff_ready = false;
-        self.clear_plans();
-    }
-
-    pub fn clear_plans(&mut self) {
-        self.stage = None;
-        self.unstage = None;
-    }
-
-    pub fn diff(&self, edit: IndexEdit) -> Option<&FileDiff> {
-        match edit {
-            IndexEdit::Stage => self.working.as_deref(),
-            IndexEdit::Unstage => self.staged.as_deref(),
-        }
-    }
-
-    pub fn plan(&self, edit: IndexEdit) -> Option<&RepositoryIndexEdit> {
-        match edit {
-            IndexEdit::Stage => self.stage.as_ref(),
-            IndexEdit::Unstage => self.unstage.as_ref(),
-        }
-    }
-
-    pub fn set_plan(&mut self, edit: IndexEdit, state: Option<RepositoryIndexEdit>) {
-        match edit {
-            IndexEdit::Stage => self.stage = state,
-            IndexEdit::Unstage => self.unstage = state,
-        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cate_protocol::repository_rpc::{ChangeArea, ChangeKind};
+    use cate_protocol::repository_rpc::ChangeArea;
+
+    #[test]
+    fn a_conflicted_file_can_be_staged_and_unstaged() {
+        let working = FileStatus {
+            area: ChangeArea::Working,
+            kind: ChangeKind::Conflicted,
+            path: FilePath::Utf8("both.txt".into()),
+            previous_path: None,
+        };
+        let mut row = CombinedRow {
+            staged: None,
+            working: Some(working.clone()),
+        };
+        for edit in [IndexEdit::Stage, IndexEdit::Unstage] {
+            assert_eq!(row.action(edit), Some(&working));
+        }
+        assert_eq!(row.in_area(IndexEdit::Unstage), None);
+        row.working.as_mut().unwrap().kind = ChangeKind::Modified;
+        assert_eq!(row.action(IndexEdit::Unstage), None);
+    }
 
     #[test]
     fn combined_inventory_updates_counts_without_replacing_the_action_row() {

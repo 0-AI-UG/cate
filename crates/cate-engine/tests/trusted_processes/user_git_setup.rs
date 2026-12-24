@@ -31,6 +31,8 @@ mod commits;
 mod discards;
 #[path = "user_git_setup/editor_moves.rs"]
 mod editor_moves;
+#[path = "user_git_setup/large_files.rs"]
+mod large_files;
 #[path = "user_git_setup/patience.rs"]
 mod patience;
 #[path = "user_git_setup/pull_request_opening.rs"]

@@ -379,7 +379,7 @@ impl RepositorySession {
                 self.worktree_request,
                 Some(WorktreeRequest::List(_) | WorktreeRequest::InspectPullRequest(_))
             )
-            || matches!(self.discard_state(), Some(RepositoryDiscard::Preparing(..)))
+            || matches!(self.discard_state(), Some(RepositoryDiscard::Preparing(_)))
             || self.preparing()
     }
 
@@ -387,8 +387,7 @@ impl RepositorySession {
     fn preparing(&self) -> bool {
         !self.change.holds()
             && (self.commit_preparation_pending()
-                || matches!(self.index_state(), Some(RepositoryIndexEdit::Preparing))
-                || self.combined_preparing().is_some())
+                || matches!(self.index_state(), Some(RepositoryIndexEdit::Preparing)))
     }
 
     pub fn mutating_repository_file(&self) -> bool {
@@ -457,21 +456,8 @@ impl RepositorySession {
                 self.queue_commit(preparation, message);
                 return;
             }
-            RepositoryAction::PrepareDiscard(request, diff) => {
-                if matches!(
-                    self.discard_state(),
-                    None | Some(RepositoryDiscard::Refused(_))
-                ) && self.discard_matches(&request, &diff)
-                    && matches!(&self.screen, RepositoryScreen::Open(snapshot)
-                        if snapshot.visible_discard().is_some_and(|(_, current)| Arc::ptr_eq(current, &diff)))
-                {
-                    self.set_discard_state(Some(RepositoryDiscard::Preparing(request, diff)));
-                }
-                return;
-            }
             RepositoryAction::ConfirmDiscard(plan) => {
-                if self.confirming_discard(&plan) && self.discard_matches(&plan.request, &plan.diff)
-                {
+                if self.confirming_discard(&plan) {
                     self.set_discard_state(Some(RepositoryDiscard::Applying(plan)));
                 }
                 return;
@@ -480,6 +466,10 @@ impl RepositorySession {
                 if self.confirming_discard(&plan) {
                     self.set_discard_state(None);
                 }
+                return;
+            }
+            RepositoryAction::DismissChangeError => {
+                self.set_change_error(None);
                 return;
             }
             _ => {}
@@ -520,12 +510,22 @@ impl RepositorySession {
                     self.publish_combined_expansions();
                 }
             }
-            RepositoryAction::RetryCombinedIndexEdit(edit)
-                if snapshot.combined.as_ref().is_some_and(|combined| {
-                    matches!(combined.plan(edit), Some(RepositoryIndexEdit::Refused(_)))
-                }) =>
-            {
-                self.invalidate_combined();
+            RepositoryAction::IndexFile { key, edit } => {
+                if self.index_apply.is_none()
+                    && let Some(request) = snapshot.file_edit(&key, edit)
+                {
+                    self.index_all = Some(vec![request]);
+                    let snapshot = Arc::make_mut(snapshot);
+                    snapshot.index_all = Some(edit);
+                    snapshot.change_error = None;
+                }
+            }
+            RepositoryAction::DiscardFile(key) => {
+                if let Some(request) = snapshot.file_discard(&key) {
+                    let snapshot = Arc::make_mut(snapshot);
+                    snapshot.discard = Some(RepositoryDiscard::Preparing(request));
+                    snapshot.change_error = None;
+                }
             }
             RepositoryAction::History => self.request_source(SourceRequest::History),
             RepositoryAction::Branches => {
@@ -1052,25 +1052,11 @@ impl RepositorySession {
                 Arc::make_mut(snapshot).apply_command = ApplyCommandCopy::Reading;
             }
             RepositoryAction::ApplyIndexEdit(plan) => {
-                let edit = plan.request.edit;
-                let combined = snapshot.combined.is_some();
-                let state = if combined {
-                    snapshot
-                        .combined
-                        .as_ref()
-                        .and_then(|combined| combined.plan(edit))
-                } else {
-                    snapshot.index_edit.as_ref()
-                };
-                if matches!(state, Some(RepositoryIndexEdit::Ready(current)) if Arc::ptr_eq(current, &plan))
-                    && self.index_request_for(edit).as_ref() == Some(&plan.request)
+                if matches!(&snapshot.index_edit, Some(RepositoryIndexEdit::Ready(current)) if Arc::ptr_eq(current, &plan))
+                    && self.index_request().as_ref() == Some(&plan.request)
                 {
                     self.index_apply = Some(plan);
-                    if combined {
-                        self.set_combined_plan(edit, Some(RepositoryIndexEdit::Applying));
-                    } else {
-                        self.set_index_state(Some(RepositoryIndexEdit::Applying));
-                    }
+                    self.set_index_state(Some(RepositoryIndexEdit::Applying));
                 }
             }
             RepositoryAction::IndexAll(edit) => {
@@ -1080,7 +1066,9 @@ impl RepositorySession {
                 {
                     self.index_all = Some(requests);
                     if let RepositoryScreen::Open(snapshot) = &mut self.screen {
-                        Arc::make_mut(snapshot).index_all = Some(edit);
+                        let snapshot = Arc::make_mut(snapshot);
+                        snapshot.index_all = Some(edit);
+                        snapshot.change_error = None;
                     }
                 }
             }
@@ -1159,9 +1147,6 @@ impl RepositorySession {
             snapshot.branch_deletion = None;
             snapshot.branch_cleanup = None;
             snapshot.index_edit = None;
-            if let Some(combined) = &mut snapshot.combined {
-                combined.clear_plans();
-            }
             snapshot.error = None;
         }
     }
@@ -1180,9 +1165,6 @@ impl RepositorySession {
             }
             snapshot.error = None;
             snapshot.index_edit = None;
-            if let Some(combined) = &mut snapshot.combined {
-                combined.clear_plans();
-            }
             self.source_request = None;
             self.source_retry = None;
             self.worktree_request = Some(request);
@@ -1431,45 +1413,6 @@ impl RepositorySession {
         true
     }
 
-    fn combined_preparing(&self) -> Option<IndexEdit> {
-        let RepositoryScreen::Open(snapshot) = &self.screen else {
-            return None;
-        };
-        let combined = snapshot.combined.as_ref()?;
-        [IndexEdit::Stage, IndexEdit::Unstage]
-            .into_iter()
-            .find(|edit| matches!(combined.plan(*edit), Some(RepositoryIndexEdit::Preparing)))
-    }
-
-    fn set_combined_plan(&mut self, edit: IndexEdit, state: Option<RepositoryIndexEdit>) {
-        if let RepositoryScreen::Open(snapshot) = &mut self.screen
-            && let Some(combined) = &mut Arc::make_mut(snapshot).combined
-        {
-            combined.set_plan(edit, state);
-        }
-    }
-
-    fn index_request_for(&self, edit: IndexEdit) -> Option<IndexEditRequest> {
-        let RepositoryScreen::Open(snapshot) = &self.screen else {
-            return None;
-        };
-        let Some(combined) = &snapshot.combined else {
-            return self.index_request().filter(|request| request.edit == edit);
-        };
-        if !self.observed_index(snapshot) || !snapshot.inventory_ready || snapshot.error.is_some() {
-            return None;
-        }
-        let selected = combined.rows.get(snapshot.selected.as_ref()?)?;
-        let row = selected.action(edit)?;
-        combined.diff(edit)?;
-        Some(IndexEditRequest {
-            path: row.path.clone(),
-            previous_path: row.previous_path.clone(),
-            checkout: snapshot.checkout.clone(),
-            edit,
-        })
-    }
-
     /// Every displayed Changes row with a change in the edit's source area,
     /// in path order (legacy stages or unstages them one by one).
     fn index_all_requests(&self, edit: IndexEdit) -> Option<Vec<IndexEditRequest>> {
@@ -1488,7 +1431,7 @@ impl RepositorySession {
             .as_ref()?
             .rows
             .values()
-            .filter_map(|row| row.action(edit))
+            .filter_map(|row| row.in_area(edit))
             .map(|row| IndexEditRequest {
                 path: row.path.clone(),
                 previous_path: row.previous_path.clone(),
@@ -1505,8 +1448,8 @@ impl RepositorySession {
         if let RepositoryScreen::Open(snapshot) = &mut self.screen {
             Arc::make_mut(snapshot).index_all = None;
         }
-        if let Some(message) = failure {
-            self.fail(message);
+        if failure.is_some() {
+            self.set_change_error(failure);
         }
     }
 
@@ -1526,20 +1469,6 @@ impl RepositorySession {
             None => self.revision.as_ref().map(|revision| &revision.epoch),
         };
         observed_epoch.is_some() && observed_epoch == self.epoch.as_ref()
-    }
-
-    fn displayed_index_diff(
-        &self,
-        request: &IndexEditRequest,
-    ) -> Option<&cate_protocol::repository_rpc::FileDiff> {
-        let RepositoryScreen::Open(snapshot) = &self.screen else {
-            return None;
-        };
-        if let Some(combined) = &snapshot.combined {
-            combined.diff(request.edit)
-        } else {
-            self.review.diff(&request.path)
-        }
     }
 
     fn select_checkout(&mut self, checkout: Option<WorktreeRepositorySelection>) {
@@ -1609,83 +1538,62 @@ impl RepositorySession {
         matches!(self.discard_state(), Some(RepositoryDiscard::Confirming(current)) if Arc::ptr_eq(current, plan))
     }
 
-    fn discard_matches(&self, request: &DiscardRequest, diff: &FileDiff) -> bool {
-        let RepositoryScreen::Open(snapshot) = &self.screen else {
-            return false;
-        };
-        self.observed_index(snapshot)
-            && snapshot
-                .visible_discard()
-                .is_some_and(|(current, displayed)| {
-                    &current == request && displayed.as_ref() == diff
-                })
-            && (snapshot.combined.is_some() || self.review.diff(&request.path) == Some(diff))
+    /// Kept while the list is read again, unlike `error`.
+    fn set_change_error(&mut self, error: Option<String>) {
+        if let RepositoryScreen::Open(snapshot) = &mut self.screen
+            && snapshot.change_error != error
+        {
+            Arc::make_mut(snapshot).change_error = error;
+        }
     }
 
     fn accept_discard_plan(
         &mut self,
         request: &DiscardRequest,
-        diff: &Arc<FileDiff>,
-        plan: DiscardPlan,
+        result: Result<DiscardPlan, DocumentTransportError>,
     ) {
-        if !matches!(self.discard_state(), Some(RepositoryDiscard::Preparing(current, displayed))
-            if current == request && Arc::ptr_eq(displayed, diff))
+        if !matches!(self.discard_state(), Some(RepositoryDiscard::Preparing(current))
+            if current == request)
         {
             return;
         }
-        if !self.discard_matches(request, diff) {
-            self.set_discard_state(None);
-        } else if &plan.request == request && &plan.diff == diff.as_ref() {
-            self.set_discard_state(Some(RepositoryDiscard::Confirming(Arc::new(plan))));
-        } else {
-            self.set_discard_state(Some(RepositoryDiscard::Refused(
-                "This file changed. Review its changes and retry.".into(),
-            )));
-        }
+        let refusal = match result {
+            Ok(plan) if &plan.request == request => {
+                self.set_discard_state(Some(RepositoryDiscard::Confirming(Arc::new(plan))));
+                return;
+            }
+            Ok(_) => "This file changed. Try again.".into(),
+            Err(error) => format!("Could not discard this file. {error}"),
+        };
+        self.set_discard_state(None);
+        self.set_change_error(Some(refusal));
     }
 
     async fn prepare_discard(
         &mut self,
         client: &mut LocalReconnectSession,
         request: DiscardRequest,
-        diff: Arc<FileDiff>,
     ) {
         if !self.current_connection(client) {
             self.reconcile(Some(client));
             return;
         }
-        if !self.discard_matches(&request, &diff) {
-            self.set_discard_state(None);
-            return;
-        }
         let result = client.repository_prepare_discard(&request).await;
         if !self.current_connection(client) {
             self.reconcile(Some(client));
-            return;
-        }
-        match result {
-            Ok(plan) => self.accept_discard_plan(&request, &diff, plan),
-            Err(error) if access_withdrawn(&error) => {
-                self.retire();
-                client.refresh_trust();
-            }
-            Err(error) => self.set_discard_state(Some(RepositoryDiscard::Refused(format!(
-                "Could not prepare this discard. {error}"
-            )))),
+        } else if matches!(&result, Err(error) if access_withdrawn(error)) {
+            self.retire();
+            client.refresh_trust();
+        } else {
+            self.accept_discard_plan(&request, result);
         }
     }
 
     fn set_index_state(&mut self, state: Option<RepositoryIndexEdit>) {
-        if let RepositoryScreen::Open(snapshot) = &mut self.screen {
-            if snapshot.combined.is_some() && state.is_none() {
-                Arc::make_mut(snapshot)
-                    .combined
-                    .as_mut()
-                    .expect("combined view")
-                    .clear_plans();
-            } else if snapshot.index_edit != state {
-                Arc::make_mut(snapshot).index_edit = state;
-            }
+        if let RepositoryScreen::Open(snapshot) = &mut self.screen
+            && snapshot.index_edit != state
+        {
+            Arc::make_mut(snapshot).index_edit = state;
         }
     }
 
@@ -1718,17 +1626,7 @@ impl RepositorySession {
     }
 
     fn queue_index_edit(&mut self) {
-        if let RepositoryScreen::Open(snapshot) = &self.screen
-            && snapshot.combined.is_some()
-        {
-            for edit in [IndexEdit::Stage, IndexEdit::Unstage] {
-                let available = matches!(&self.screen, RepositoryScreen::Open(snapshot)
-                    if snapshot.combined.as_ref().is_some_and(|combined| combined.plan(edit).is_none()));
-                if available && self.index_request_for(edit).is_some() {
-                    self.set_combined_plan(edit, Some(RepositoryIndexEdit::Preparing));
-                }
-            }
-        } else if self.index_state().is_none() && self.index_request().is_some() {
+        if self.index_state().is_none() && self.index_request().is_some() {
             self.set_index_state(Some(RepositoryIndexEdit::Preparing));
         }
     }
@@ -1742,17 +1640,8 @@ impl RepositorySession {
     }
 
     async fn prepare_index_edit(&mut self, client: &mut LocalReconnectSession) {
-        let combined = self.combined_preparing();
-        let request = match combined {
-            Some(edit) => self.index_request_for(edit),
-            None => self.index_request(),
-        };
-        let Some(request) = request else {
-            if let Some(edit) = combined {
-                self.set_combined_plan(edit, None);
-            } else {
-                self.set_index_state(None);
-            }
+        let Some(request) = self.index_request() else {
+            self.set_index_state(None);
             return;
         };
         if !self.current_connection(client) {
@@ -1762,24 +1651,6 @@ impl RepositorySession {
         let result = client.repository_prepare_index_edit(&request).await;
         if !self.current_connection(client) {
             self.reconcile(Some(client));
-            return;
-        }
-        if let Some(edit) = combined {
-            let state = match result {
-                Ok(plan) => {
-                    self.accept_combined_plan(&request, plan);
-                    return;
-                }
-                Err(error) if access_withdrawn(&error) => {
-                    self.retire();
-                    client.refresh_trust();
-                    return;
-                }
-                Err(error) => {
-                    RepositoryIndexEdit::Refused(format!("Could not prepare this file. {error}"))
-                }
-            };
-            self.set_combined_plan(edit, Some(state));
             return;
         }
         match result {
@@ -1792,27 +1663,6 @@ impl RepositorySession {
                 "Could not prepare this file. {error}"
             )))),
         }
-    }
-
-    fn accept_combined_plan(&mut self, request: &IndexEditRequest, plan: IndexEditPlan) {
-        let edit = request.edit;
-        if !matches!(&self.screen, RepositoryScreen::Open(snapshot)
-            if snapshot.combined.as_ref().is_some_and(|combined| matches!(combined.plan(edit), Some(RepositoryIndexEdit::Preparing))))
-        {
-            return;
-        }
-        if self.index_request_for(edit).as_ref() != Some(request) {
-            self.set_combined_plan(edit, None);
-            return;
-        }
-        let state = if plan.request == *request
-            && self.displayed_index_diff(request) == Some(&plan.diff)
-        {
-            RepositoryIndexEdit::Ready(Arc::new(plan))
-        } else {
-            RepositoryIndexEdit::Refused("This file changed. Reload its changes and retry.".into())
-        };
-        self.set_combined_plan(edit, Some(state));
     }
 
     fn accept_index_plan(&mut self, request: &IndexEditRequest, plan: IndexEditPlan) {
@@ -1860,7 +1710,6 @@ impl RepositorySession {
         if changed || self.worktree_cursor.as_ref() != Some(&cursor) {
             self.retire_commit_preparation();
             self.set_index_state(None);
-            self.set_discard_state(None);
             let refresh = self.ignoring_whitespace()
                 || self
                     .worktree_cursor
@@ -1892,7 +1741,6 @@ impl RepositorySession {
         if self.revision.as_ref() != Some(&revision) {
             self.retire_commit_preparation();
             self.set_index_state(None);
-            self.set_discard_state(None);
             self.invalidate_combined();
         }
         if self.review.observe_revision(revision.clone()) {
@@ -1922,7 +1770,6 @@ impl RepositorySession {
                 Err(error) => {
                     self.retire_commit_preparation();
                     self.set_index_state(None);
-                    self.set_discard_state(None);
                     if !self.selected_checkout_changed(&error)
                         && let RepositoryScreen::Open(snapshot) = &mut self.screen
                     {
@@ -1960,7 +1807,6 @@ impl RepositorySession {
             }
             Err(error) => {
                 self.set_index_state(None);
-                self.set_discard_state(None);
                 Some(format!("Checking repository changes failed. {error}"))
             }
             _ => return,
@@ -1975,8 +1821,8 @@ impl RepositorySession {
     }
 
     pub async fn step(&mut self, client: &mut LocalReconnectSession) {
-        if let Some(RepositoryDiscard::Preparing(request, diff)) = self.discard_state().cloned() {
-            self.prepare_discard(client, request, diff).await;
+        if let Some(RepositoryDiscard::Preparing(request)) = self.discard_state().cloned() {
+            self.prepare_discard(client, request).await;
             return;
         }
         if let Some(request) = self.apply_command.clone() {
@@ -2006,8 +1852,7 @@ impl RepositorySession {
             _ => {}
         }
         if !self.change.holds()
-            && (matches!(self.index_state(), Some(RepositoryIndexEdit::Preparing))
-                || self.combined_preparing().is_some())
+            && matches!(self.index_state(), Some(RepositoryIndexEdit::Preparing))
         {
             self.prepare_index_edit(client).await;
             return;
@@ -2662,129 +2507,6 @@ mod tests {
         (session, path, diff)
     }
 
-    fn discard_selection(session: &mut RepositorySession) -> (DiscardRequest, Arc<FileDiff>) {
-        let RepositoryScreen::Open(snapshot) = &session.screen else {
-            panic!("open review");
-        };
-        let (request, diff) = snapshot.visible_discard().unwrap();
-        let diff = Arc::clone(diff);
-        session.act(RepositoryAction::PrepareDiscard(
-            request.clone(),
-            Arc::clone(&diff),
-        ));
-        (request, diff)
-    }
-
-    #[test]
-    fn discard_requires_fresh_explicit_confirmation_and_cancel_retires_it() {
-        let (mut session, _, _) = index_selection(Comparison::Working, None);
-        let (request, diff) = discard_selection(&mut session);
-        let plan = DiscardPlan {
-            request: request.clone(),
-            observation: [7; 32],
-            diff: (*diff).clone(),
-        };
-        assert!(matches!(
-            session.discard_state(),
-            Some(RepositoryDiscard::Preparing(..))
-        ));
-        session.accept_discard_plan(&request, &diff, plan.clone());
-        let Some(RepositoryDiscard::Confirming(first)) = session.discard_state().cloned() else {
-            panic!("pending discard confirmation");
-        };
-        assert!(!session.mutating_repository_file());
-        session.act(RepositoryAction::CancelDiscard(Arc::clone(&first)));
-        session.act(RepositoryAction::ConfirmDiscard(Arc::clone(&first)));
-        assert!(session.discard_state().is_none());
-        assert!(!session.mutating_repository_file());
-
-        let (request, diff) = discard_selection(&mut session);
-        session.accept_discard_plan(&request, &diff, plan);
-        let Some(RepositoryDiscard::Confirming(current)) = session.discard_state().cloned() else {
-            panic!("fresh discard confirmation");
-        };
-        session.act(RepositoryAction::ConfirmDiscard(first));
-        assert!(!session.mutating_repository_file());
-        session.act(RepositoryAction::ConfirmDiscard(Arc::clone(&current)));
-        assert!(session.mutating_repository_file());
-        assert!(
-            matches!(session.discard_state(), Some(RepositoryDiscard::Applying(plan))
-            if Arc::ptr_eq(plan, &current))
-        );
-    }
-
-    #[test]
-    fn discard_is_offered_for_every_kind_git_restores_and_for_untracked_files() {
-        for (kind, offered) in [
-            (ChangeKind::Modified, true),
-            (ChangeKind::TypeChanged, true),
-            (ChangeKind::Deleted, true),
-            (ChangeKind::Untracked, true),
-            (ChangeKind::Added, false),
-            (ChangeKind::Renamed, false),
-            (ChangeKind::Conflicted, false),
-        ] {
-            let (session, _, _) = text_selection(Comparison::Working, kind, None);
-            let RepositoryScreen::Open(snapshot) = &session.screen else {
-                panic!("open review");
-            };
-            assert_eq!(snapshot.visible_discard().is_some(), offered, "{kind:?}");
-        }
-    }
-
-    #[test]
-    fn deleted_text_discard_binds_the_index_patch_and_linked_observation() {
-        let (mut session, _, _) = text_selection(Comparison::Working, ChangeKind::Deleted, None);
-        let checkout = WorktreeRepositorySelection {
-            registration: FilePath::Utf8("linked".into()),
-            observation: "a".repeat(64),
-        };
-        let RepositoryScreen::Open(snapshot) = &mut session.screen else {
-            panic!("open review");
-        };
-        Arc::make_mut(snapshot).checkout = Some(checkout.clone());
-        let cursor = WorktreeWatchCursor {
-            epoch: session.epoch.clone().unwrap(),
-            checkout,
-            status: "1".repeat(64),
-            content: "2".repeat(64),
-        };
-        session.worktree_cursor = Some(cursor.clone());
-        let (request, diff) = discard_selection(&mut session);
-        assert_eq!(request.checkout.as_ref(), Some(&cursor.checkout));
-        assert_eq!(diff.new, DiffSide::Missing);
-        let plan = DiscardPlan {
-            request: request.clone(),
-            observation: [7; 32],
-            diff: (*diff).clone(),
-        };
-        let mut changed = plan.clone();
-        changed.diff.old = DiffSide::Text {
-            text: "a newer staged version\n".into(),
-        };
-        session.accept_discard_plan(&request, &diff, changed);
-        assert!(matches!(
-            session.discard_state(),
-            Some(RepositoryDiscard::Refused(_))
-        ));
-        assert!(!session.mutating_repository_file());
-
-        let (request, diff) = discard_selection(&mut session);
-        session.accept_discard_plan(&request, &diff, plan);
-        let Some(RepositoryDiscard::Confirming(plan)) = session.discard_state().cloned() else {
-            panic!("linked checkout discard confirmation");
-        };
-        session.observe_worktree(WorktreeWatchResult::Unchanged {
-            cursor: WorktreeWatchCursor {
-                content: "3".repeat(64),
-                ..cursor
-            },
-        });
-        session.act(RepositoryAction::ConfirmDiscard(plan));
-        assert!(session.discard_state().is_none());
-        assert!(!session.mutating_repository_file());
-    }
-
     #[test]
     fn index_all_queues_every_displayed_row_of_its_area() {
         use cate_protocol::repository_rpc::{ChangeArea, CombinedStatusRow, FileStatus};
@@ -2943,199 +2665,6 @@ mod tests {
         assert!(!available(&session), "a filtered inventory disables it");
         session.act(RepositoryAction::IndexAll(IndexEdit::Unstage));
         assert!(session.index_all.is_none());
-    }
-
-    #[test]
-    fn combined_plans_bind_both_patches_and_retire_with_primary_or_linked_observations() {
-        use cate_protocol::repository_rpc::{
-            ChangeArea, CombinedStatusRow, DiffLineCounts, FileStatus,
-        };
-        for linked in [false, true] {
-            let epoch = EpochId::new("combined").unwrap();
-            let path = FilePath::Utf8("tracked.txt".into());
-            let checkout = linked.then(|| WorktreeRepositorySelection {
-                registration: FilePath::Utf8("linked".into()),
-                observation: "a".repeat(64),
-            });
-            let mut session = RepositorySession {
-                epoch: Some(epoch.clone()),
-                screen: RepositoryScreen::Open(Arc::new(RepositorySnapshot {
-                    checkout: checkout.clone(),
-                    ..RepositorySnapshot::default()
-                })),
-                ..RepositorySession::default()
-            };
-            let observe = |session: &mut RepositorySession, content| {
-                if let Some(checkout) = &checkout {
-                    session.observe_worktree(WorktreeWatchResult::Unchanged {
-                        cursor: WorktreeWatchCursor {
-                            epoch: epoch.clone(),
-                            checkout: checkout.clone(),
-                            status: "one".into(),
-                            content: format!("{content}"),
-                        },
-                    });
-                } else {
-                    session.observe_primary(RepositoryRevision {
-                        epoch: epoch.clone(),
-                        status: 1,
-                        content,
-                    });
-                }
-            };
-            session.act(RepositoryAction::CompareCombined);
-            observe(&mut session, 1);
-            let row = |area| FileStatus {
-                path: path.clone(),
-                previous_path: None,
-                area,
-                kind: ChangeKind::Modified,
-            };
-            let status = |net| CombinedRepositoryStatus {
-                repository_present: true,
-                head: None,
-                rows: vec![CombinedStatusRow {
-                    index_path: path.clone(),
-                    staged: Some(row(ChangeArea::Staged)),
-                    working: Some(row(ChangeArea::Working)),
-                    net: Some(net),
-                }],
-                ..Default::default()
-            };
-            let zero = DiffLineCounts {
-                additions: 0,
-                deletions: 0,
-            };
-            session.accept_combined_status(status(zero));
-            let RepositoryScreen::Open(snapshot) = session.screen() else {
-                panic!("combined view");
-            };
-            let row = Arc::clone(&snapshot.combined.as_ref().unwrap().rows[&path]);
-            let request = row.request(checkout.clone());
-            session.act(RepositoryAction::SelectCombined {
-                key: path.clone(),
-                checkout: checkout.clone(),
-            });
-            let side = |text: &str| DiffSide::Text { text: text.into() };
-            let staged = FileDiff {
-                old: side("head"),
-                new: side("index"),
-                hunks: None,
-            };
-            let working = FileDiff {
-                old: side("index"),
-                new: side("head"),
-                hunks: None,
-            };
-            let result = CombinedFileDiff {
-                staged: Some(staged.clone()),
-                working: Some(working.clone()),
-                net: Some(DiffLineCounts {
-                    additions: 0,
-                    deletions: 0,
-                }),
-            };
-            session.accept_combined_diff(&request, result.clone());
-            let stage = session.index_request_for(IndexEdit::Stage).unwrap();
-            let unstage = session.index_request_for(IndexEdit::Unstage).unwrap();
-            assert_eq!(stage.checkout, checkout);
-            assert_eq!(stage.path, path);
-            assert_eq!(unstage.checkout, checkout);
-            assert_eq!(unstage.path, path);
-            let stage_plan = IndexEditPlan {
-                request: stage.clone(),
-                observation: [1; 32],
-                diff: working.clone(),
-            };
-            let unstage_plan = IndexEditPlan {
-                request: unstage.clone(),
-                observation: [2; 32],
-                diff: staged.clone(),
-            };
-            session.accept_combined_plan(
-                &stage,
-                IndexEditPlan {
-                    diff: staged,
-                    ..stage_plan.clone()
-                },
-            );
-            let RepositoryScreen::Open(snapshot) = session.screen() else {
-                panic!("combined view");
-            };
-            assert!(matches!(
-                snapshot.combined.as_ref().unwrap().plan(IndexEdit::Stage),
-                Some(RepositoryIndexEdit::Refused(_))
-            ));
-            session.set_combined_plan(IndexEdit::Stage, Some(RepositoryIndexEdit::Preparing));
-            session.accept_combined_plan(&stage, stage_plan.clone());
-            session.accept_combined_plan(&unstage, unstage_plan);
-            let RepositoryScreen::Open(snapshot) = session.screen() else {
-                panic!("combined view");
-            };
-            let combined = snapshot.combined.as_ref().unwrap();
-            assert_eq!(combined.net.as_ref().unwrap().additions, 0);
-            assert_eq!(combined.inventory_net[&path], zero);
-            let Some(RepositoryIndexEdit::Ready(plan)) = combined.plan(IndexEdit::Stage) else {
-                panic!("stage plan");
-            };
-            let stale = Arc::clone(plan);
-            assert!(matches!(
-                combined.plan(IndexEdit::Unstage),
-                Some(RepositoryIndexEdit::Ready(_))
-            ));
-            observe(&mut session, 2);
-            session.act(RepositoryAction::ApplyIndexEdit(stale));
-            assert!(!session.mutating_repository_file());
-            session.accept_combined_diff(&request, result.clone());
-            let RepositoryScreen::Open(snapshot) = session.screen() else {
-                panic!("combined view");
-            };
-            assert!(!snapshot.combined.as_ref().unwrap().diff_ready);
-            assert!(snapshot.combined.as_ref().unwrap().inventory_net.is_empty());
-            session.pending = false;
-            session.fail("Combined inventory changed during capture.".into());
-            session.act(RepositoryAction::CompareCombined);
-            assert!(session.pending);
-            assert_eq!(session.selected_path.as_ref(), Some(&path));
-            let refreshed = DiffLineCounts {
-                additions: 1,
-                deletions: 0,
-            };
-            session.accept_combined_status(status(refreshed));
-            let RepositoryScreen::Open(snapshot) = session.screen() else {
-                panic!("combined view");
-            };
-            assert_eq!(snapshot.selected.as_ref(), Some(&path));
-            assert_eq!(
-                snapshot.combined.as_ref().unwrap().inventory_net[&path],
-                refreshed
-            );
-            session.accept_combined_diff(&request, result.clone());
-            session.accept_combined_plan(&stage, stage_plan);
-            let RepositoryScreen::Open(snapshot) = session.screen() else {
-                panic!("combined view");
-            };
-            let Some(RepositoryIndexEdit::Ready(plan)) =
-                snapshot.combined.as_ref().unwrap().plan(IndexEdit::Stage)
-            else {
-                panic!("refreshed stage plan");
-            };
-            let raw_plan = Arc::clone(plan);
-            session.act(RepositoryAction::SetIgnoreWhitespace(true));
-            session.accept_combined_status(status(refreshed));
-            session.accept_combined_diff(&request, result.clone());
-            session.act(RepositoryAction::ApplyIndexEdit(raw_plan));
-            assert!(!session.mutating_repository_file());
-            assert!(session.index_request_for(IndexEdit::Stage).is_none());
-            assert!(session.index_request_for(IndexEdit::Unstage).is_none());
-            assert!(session.discard_state().is_none());
-
-            session.act(RepositoryAction::SetIgnoreWhitespace(false));
-            session.accept_combined_status(status(zero));
-            session.accept_combined_diff(&request, result);
-            assert_eq!(session.index_request_for(IndexEdit::Stage), Some(stage));
-            assert_eq!(session.combined_preparing(), Some(IndexEdit::Stage));
-        }
     }
 
     #[test]

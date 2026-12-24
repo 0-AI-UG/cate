@@ -13,7 +13,7 @@ use gix::{
 use sha2::{Digest, Sha256};
 use std::{
     ffi::OsStr,
-    fs::Metadata,
+    fs::{self, Metadata},
     io,
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::Path,
@@ -64,6 +64,59 @@ pub(super) fn capture(
         Some(WorkingCapture::Present(working)) => Ok(Some(working)),
         _ => Ok(None),
     }
+}
+
+/// What only Git itself can stage: a symbolic link, or a file too large to
+/// hold in memory. Its identity, size and times stand for its content, as they
+/// do in the Git index.
+pub(super) fn capture_native(
+    read: &RepositoryRead<'_>,
+    path: &[u8],
+) -> Result<Option<[u8; 32]>, RpcError> {
+    if !valid_repository_path(path) {
+        return Err(error(
+            RpcErrorCode::InvalidRequest,
+            "invalid Git working path",
+        ));
+    }
+    let native = Path::new(OsStr::from_bytes(path));
+    let checkout = ConfinedDirectory::open(read.root).map_err(capture_error)?;
+    let metadata = match fs::symlink_metadata(read.root.join(native)) {
+        Ok(metadata) => metadata,
+        // `capture` tells a deleted file from an unreadable one.
+        Err(_) => return Ok(None),
+    };
+    let link = metadata.is_symlink();
+    if !link && !(metadata.is_file() && metadata.len() > MAX_WORKING_BYTES as u64) {
+        return Ok(None);
+    }
+    let parent = native
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    checkout
+        .unaliased_directory_identity(parent)
+        .map_err(capture_error)?;
+    let mut proof = Sha256::new();
+    proof.update(b"cate-git-native-file-v1");
+    for value in [metadata.dev(), metadata.ino(), metadata.len()] {
+        proof.update(value.to_le_bytes());
+    }
+    proof.update(metadata.mode().to_le_bytes());
+    for value in [
+        metadata.mtime(),
+        metadata.mtime_nsec(),
+        metadata.ctime(),
+        metadata.ctime_nsec(),
+    ] {
+        proof.update(value.to_le_bytes());
+    }
+    if link {
+        let target = fs::read_link(read.root.join(native)).map_err(capture_error)?;
+        field(&mut proof, target.as_os_str().as_bytes());
+    }
+    read.verify()?;
+    Ok(Some(proof.finalize().into()))
 }
 
 /// The working file Discard replaces on a host without a login shell. It has

@@ -193,3 +193,77 @@ fn the_changes_tell_how_the_branch_stands_and_fetch_pull_and_push() {
     // The list stays, with the file nobody committed.
     app.wait_element("AXButton", "new.txt");
 }
+
+#[test]
+fn a_rename_is_staged_and_unstaged_as_one() {
+    let mut app = App::start("repository-rename", &[], None);
+    let project = app.project();
+    let contents = numbered("line", 40);
+    commit(
+        &project,
+        &[("before.txt", &contents), ("other.txt", "other\n")],
+    );
+    fs::rename(project.join("before.txt"), project.join("after.txt")).unwrap();
+    fs::write(project.join("other.txt"), "changed\n").unwrap();
+    let staged = |project: &Path| git(project, &["diff", "--cached", "--name-status", "-M"]);
+
+    app.open_changes("after.txt");
+    app.click("AXButton", "Stage after.txt");
+    app.wait_element("AXButton", "Unstage after.txt");
+    app.wait_gone("AXButton", "Stage after.txt");
+    assert_eq!(staged(&project), "R100\tbefore.txt\tafter.txt\n");
+    app.click("AXButton", "Unstage after.txt");
+    app.wait_element("AXButton", "Stage after.txt");
+    assert_eq!(staged(&project), "");
+    let indexed = git(&project, &["ls-files", "before.txt", "after.txt"]);
+    assert_eq!(indexed, "before.txt\n");
+    assert_eq!(
+        fs::read_to_string(project.join("after.txt")).unwrap(),
+        contents
+    );
+}
+
+#[test]
+fn discard_asks_and_restores_only_that_file() {
+    const DISCARD: &str = "Discard working changes to lose.txt? Staged changes will be preserved.";
+    let mut app = App::start("repository-discard", &[], None);
+    let project = app.project();
+    commit(&project, &[("keep.txt", "old\n"), ("lose.txt", "old\n")]);
+    let write = |file: &str, text: &str| fs::write(project.join(file), text).unwrap();
+    let read = |file: &str| fs::read_to_string(project.join(file)).unwrap();
+    write("lose.txt", "staged\n");
+    git(&project, &["add", "lose.txt"]);
+    write("lose.txt", "working\n");
+    write("keep.txt", "working\n");
+    write("new.txt", "new\n");
+
+    app.open_changes("lose.txt");
+    // An untracked file has no older version, and Cancel keeps it.
+    app.click("AXButton", "Discard new.txt");
+    app.wait_element("AXWindow", "Delete untracked file new.txt?");
+    app.click("AXButton", "Cancel");
+    app.wait_gone("AXWindow", "Delete untracked file new.txt?");
+    app.click("AXButton", "Discard lose.txt");
+    app.wait_element("AXWindow", DISCARD);
+    assert_eq!(read("lose.txt"), "working\n");
+    // Another file may change while the question is open.
+    write("keep.txt", "later\n");
+    app.click("AXButton", "OK");
+    app.wait_gone("AXButton", "Discard lose.txt");
+    app.wait_element("AXButton", "Unstage lose.txt");
+    assert_eq!(read("lose.txt"), "staged\n");
+    assert_eq!(read("keep.txt"), "later\n");
+    assert_eq!(read("new.txt"), "new\n");
+    assert_eq!(git(&project, &["show", ":lose.txt"]), "staged\n");
+    assert_eq!(git(&project, &["show", ":keep.txt"]), "old\n");
+
+    // The file changed after the question was asked: it stays.
+    app.click("AXButton", "Discard keep.txt");
+    let question = DISCARD.replace("lose.txt", "keep.txt");
+    app.wait_element("AXWindow", &question);
+    write("keep.txt", "newer\n");
+    app.click("AXButton", "OK");
+    app.click("AXButton", "Dismiss");
+    app.wait_gone("AXButton", "Dismiss");
+    assert_eq!(read("keep.txt"), "newer\n");
+}

@@ -502,6 +502,7 @@ glyphs! {
     Library => "library",
     Lock => "lock",
     LockOpen => "lock-open",
+    Minus => "minus",
     Palette => "palette",
     PanelLeft => "panel-left",
     Plus => "plus",

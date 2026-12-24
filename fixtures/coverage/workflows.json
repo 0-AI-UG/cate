@@ -55493,8 +55493,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/e2e/driver/files_open.rs",
-          "test": "file_rows_show_their_git_state",
-          "gap": "files-tree-git-decoration-badges"
+          "test": "file_rows_show_their_git_state"
         },
         {
           "source": {
@@ -57084,8 +57083,8 @@
             "line": 58,
             "column": 1
           },
-          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
-          "test": "discard_requires_fresh_explicit_confirmation_and_cancel_retires_it"
+          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/changes_list.rs",
+          "test": "a_discard_applies_only_the_plan_the_person_confirmed"
         },
         {
           "source": {
@@ -57116,8 +57115,8 @@
             "line": 127,
             "column": 1
           },
-          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
-          "test": "combined_plans_bind_both_patches_and_retire_with_primary_or_linked_observations"
+          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/changes_list.rs",
+          "test": "a_row_is_staged_without_being_expanded_also_when_whitespace_is_ignored"
         },
         {
           "source": {
@@ -57238,12 +57237,12 @@
           "test": "raw_expansions_keep_independent_reads_and_focus_exact_actions"
         },
         {
-          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
-          "test": "discard_requires_fresh_explicit_confirmation_and_cancel_retires_it"
+          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/changes_list.rs",
+          "test": "a_discard_applies_only_the_plan_the_person_confirmed"
         },
         {
-          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
-          "test": "combined_plans_bind_both_patches_and_retire_with_primary_or_linked_observations"
+          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/changes_list.rs",
+          "test": "a_row_is_staged_without_being_expanded_also_when_whitespace_is_ignored"
         },
         {
           "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
@@ -57613,8 +57612,8 @@
           "test": "cleanup_branches_confirms_only_displayed_noncurrent_local_targets"
         },
         {
-          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
-          "test": "combined_plans_bind_both_patches_and_retire_with_primary_or_linked_observations"
+          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/changes_list.rs",
+          "test": "a_row_is_staged_without_being_expanded_also_when_whitespace_is_ignored"
         },
         {
           "path": "crates/cate-desktop/src/native_ui/repository_session.rs",

@@ -27,6 +27,7 @@ mod errors;
 mod file_drop;
 mod file_export;
 mod files;
+mod files_changes;
 mod files_panels;
 mod files_session;
 mod files_views;

@@ -409,15 +409,13 @@ fn capture_index_side(
     max_bytes: usize,
 ) -> Result<CapturedSide, RpcError> {
     let path = BStr::new(path.as_os_str().as_bytes());
-    let Some(entry) = index.entry_by_path_and_stage(path, Stage::Unconflicted) else {
-        let has_conflict = [Stage::Base, Stage::Ours, Stage::Theirs]
-            .into_iter()
-            .any(|stage| index.entry_by_path_and_stage(path, stage).is_some());
-        return Ok(if has_conflict {
-            CapturedSide::Unsupported
-        } else {
-            CapturedSide::Missing
-        });
+    // A conflicted file compares with this side. Git left the other side
+    // between the conflict markers of the working file.
+    let Some(entry) = [Stage::Unconflicted, Stage::Ours]
+        .into_iter()
+        .find_map(|stage| index.entry_by_path_and_stage(path, stage))
+    else {
+        return Ok(CapturedSide::Missing);
     };
     if !matches!(entry.mode, Mode::FILE | Mode::FILE_EXECUTABLE) {
         return Ok(CapturedSide::Unsupported);

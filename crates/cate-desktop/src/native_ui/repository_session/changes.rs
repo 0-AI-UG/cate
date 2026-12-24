@@ -124,11 +124,10 @@ impl RepositorySession {
             }));
         }
         if let Some(plan) = self.index_apply.take() {
-            if self.index_request_for(plan.request.edit).as_ref() != Some(&plan.request)
-                || self.displayed_index_diff(&plan.request) != Some(&plan.diff)
+            if self.index_request().as_ref() != Some(&plan.request)
+                || self.review.diff(&plan.request.path) != Some(&plan.diff)
             {
                 self.set_index_state(None);
-                self.invalidate_combined();
                 return None;
             }
             return Some(Box::pin(async move {
@@ -142,9 +141,6 @@ impl RepositorySession {
         }
         if let Some(RepositoryDiscard::Applying(plan)) = self.discard_state().cloned() {
             self.set_discard_state(None);
-            if !self.discard_matches(&plan.request, &plan.diff) {
-                return None;
-            }
             return Some(Box::pin(async move {
                 Answer::Discard(requests.call::<rpc::ApplyDiscard>(&plan).await)
             }));
@@ -269,7 +265,9 @@ impl RepositorySession {
             self.set_index_state(None);
         }
         if let Err(error) = result {
-            self.fail(format!("The runtime did not confirm the discard. {error}"));
+            self.set_change_error(Some(format!(
+                "The runtime did not confirm the discard. {error}"
+            )));
         }
     }
 

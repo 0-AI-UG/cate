@@ -188,3 +188,100 @@ fn another_section_leaves_the_changes_as_they_were() {
     assert!(session.source_request.is_none() && shown(&session).sources.is_none());
     assert_eq!(shown_text(&session, "one").as_deref(), Some("first"));
 }
+
+#[test]
+fn a_row_is_staged_without_being_expanded_also_when_whitespace_is_ignored() {
+    let mut session = changes(&["one", "two"]);
+    session.act(RepositoryAction::SetIgnoreWhitespace(true));
+    session.accept_combined_status(list(&["one", "two"]));
+    session.act(RepositoryAction::IndexFile {
+        key: path("two"),
+        edit: IndexEdit::Stage,
+    });
+    let requests = session.index_all.take().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].path, path("two"));
+    // One change at a time, and a row only offers what it has.
+    let edit = |session: &RepositorySession, edit| shown(session).file_edit(&path("one"), edit);
+    assert!(edit(&session, IndexEdit::Stage).is_none());
+    session.finish_index_all(None);
+    assert!(edit(&session, IndexEdit::Stage).is_some());
+    assert!(edit(&session, IndexEdit::Unstage).is_none());
+}
+
+#[test]
+fn a_refused_change_is_told_until_it_is_dismissed() {
+    let mut session = changes(&["one"]);
+    session.finish_index_all(Some("refused".into()));
+    session.accept_combined_status(list(&["one"]));
+    assert_eq!(shown(&session).change_error.as_deref(), Some("refused"));
+    session.act(RepositoryAction::DismissChangeError);
+    assert_eq!(shown(&session).change_error, None);
+}
+
+fn discard_plan(session: &mut RepositorySession, name: &str) -> Arc<DiscardPlan> {
+    session.act(RepositoryAction::DiscardFile(path(name)));
+    let Some(RepositoryDiscard::Preparing(request)) = session.discard_state().cloned() else {
+        panic!("a plan is prepared first");
+    };
+    assert_eq!(request.path, path(name));
+    let plan = DiscardPlan {
+        request: request.clone(),
+        observation: [0; 32],
+        diff: FileDiff {
+            old: DiffSide::TooLarge,
+            new: DiffSide::TooLarge,
+            hunks: None,
+        },
+    };
+    session.accept_discard_plan(&request, Ok(plan));
+    let Some(RepositoryDiscard::Confirming(plan)) = session.discard_state().cloned() else {
+        panic!("a person confirms the plan");
+    };
+    assert!(!session.mutating_repository_file());
+    plan
+}
+
+#[test]
+fn a_discard_applies_only_the_plan_the_person_confirmed() {
+    let mut session = changes(&["keep", "lose"]);
+    let cancelled = discard_plan(&mut session, "lose");
+    session.act(RepositoryAction::CancelDiscard(Arc::clone(&cancelled)));
+    session.act(RepositoryAction::ConfirmDiscard(Arc::clone(&cancelled)));
+    assert!(session.discard_state().is_none());
+
+    let current = discard_plan(&mut session, "lose");
+    session.act(RepositoryAction::ConfirmDiscard(cancelled));
+    assert!(!session.mutating_repository_file());
+    // The question stays while other files change.
+    session.observe_primary(RepositoryRevision {
+        epoch: EpochId::new("changes-list").unwrap(),
+        status: 2,
+        content: 2,
+    });
+    session.accept_combined_status(list(&["keep", "lose", "new"]));
+    session.act(RepositoryAction::ConfirmDiscard(Arc::clone(&current)));
+    assert!(matches!(session.discard_state(),
+        Some(RepositoryDiscard::Applying(plan)) if Arc::ptr_eq(plan, &current)));
+    assert!(session.mutating_repository_file());
+}
+
+#[test]
+fn discard_is_offered_for_every_kind_git_restores_and_for_untracked_files() {
+    for (kind, offered) in [
+        (ChangeKind::Modified, true),
+        (ChangeKind::TypeChanged, true),
+        (ChangeKind::Deleted, true),
+        (ChangeKind::Untracked, true),
+        (ChangeKind::Added, false),
+        (ChangeKind::Renamed, false),
+        (ChangeKind::Conflicted, false),
+    ] {
+        let mut session = changes(&[]);
+        let mut status = list(&["file"]);
+        status.rows[0].working.as_mut().unwrap().kind = kind;
+        session.accept_combined_status(status);
+        let discard = shown(&session).file_discard(&path("file"));
+        assert_eq!(discard.is_some(), offered, "{kind:?}");
+    }
+}
