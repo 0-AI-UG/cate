@@ -35,13 +35,13 @@ pub use app::DesktopUiState;
 #[cfg(unix)]
 #[cfg(unix)]
 pub use app::{
-    AppearancePreferences, CanvasGridStyle, DesktopBrowserHostConfig, DesktopBundledEngineConfig,
-    DesktopBusyUpdate, DesktopDevice, DesktopDeviceConfig, DesktopDiagramPreview,
-    DesktopFeedConfig, DesktopLocalWorkspaces, DesktopMarkdownDiagram, DesktopNavigation,
-    DesktopOpeningWorkspace, DesktopPdfPreview, DesktopRuntimeStop, DesktopSavedWorkspaceOpen,
-    DesktopSshReleaseConfig, DesktopTrustPrompt, DesktopWindowOpening, DesktopWindowRequest,
-    DesktopWindowStart, DesktopWorkspace, DesktopWorkspaceConnection, DesktopWorkspaces,
-    DeviceWorkspaceHistory, DirectSelectedWorkspace, MarkdownDiagramBlock,
+    AppearancePreferences, CanvasGridStyle, CanvasWallpaper, DesktopBrowserHostConfig,
+    DesktopBundledEngineConfig, DesktopBusyUpdate, DesktopDevice, DesktopDeviceConfig,
+    DesktopDiagramPreview, DesktopFeedConfig, DesktopLocalWorkspaces, DesktopMarkdownDiagram,
+    DesktopNavigation, DesktopOpeningWorkspace, DesktopPdfPreview, DesktopRuntimeStop,
+    DesktopSavedWorkspaceOpen, DesktopSshReleaseConfig, DesktopTrustPrompt, DesktopWindowOpening,
+    DesktopWindowRequest, DesktopWindowStart, DesktopWorkspace, DesktopWorkspaceConnection,
+    DesktopWorkspaces, DeviceWorkspaceHistory, DirectSelectedWorkspace, MarkdownDiagramBlock,
     NotificationPreferenceChange, PreparedWorkspace, RunningHere, WorkspaceHistorySnapshot,
     is_pdf_path,
 };

@@ -553,22 +553,22 @@ impl DesktopWorkspaces {
         .map_err(io::Error::other)?
     }
 
-    /// The image file behind the canvases (Settings › Appearance).
-    pub async fn canvas_wallpaper(&self) -> io::Result<Option<PathBuf>> {
+    /// The picture behind the canvases (Settings › Appearance).
+    pub async fn canvas_wallpaper(&self) -> io::Result<Option<super::CanvasWallpaper>> {
         let directory = self.data.device.clone();
         tokio::task::spawn_blocking(move || super::canvas_preferences::wallpaper(&directory))
             .await
             .map_err(io::Error::other)?
     }
 
-    /// Uses a copy of the image at `source`, or none; the copy's path.
+    /// Uses this wallpaper, an own image as a copy; what the canvases then show.
     pub async fn set_canvas_wallpaper(
         &self,
-        source: Option<PathBuf>,
-    ) -> io::Result<Option<PathBuf>> {
+        wallpaper: Option<super::CanvasWallpaper>,
+    ) -> io::Result<Option<super::CanvasWallpaper>> {
         let directory = self.data.device.clone();
         tokio::task::spawn_blocking(move || {
-            super::canvas_preferences::set_wallpaper(&directory, source.as_deref())
+            super::canvas_preferences::set_wallpaper(&directory, wallpaper.as_ref())
         })
         .await
         .map_err(io::Error::other)?
