@@ -8,7 +8,7 @@ use super::{App, artifact};
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
 use certificates::{Certificates, Kind};
 use serde_json::json;
-use std::{fs, os::unix::fs::DirBuilderExt, path::PathBuf};
+use std::{fs, io::Write, os::unix::fs::DirBuilderExt, path::PathBuf, time::Instant};
 use web::{Answer, Request, Web};
 
 /// What a terminal runs: it reads the page as an agent does, when asked.
@@ -53,7 +53,12 @@ impl Public {
                 let mut network = json!({ "names": {}, "listeners": {} });
                 for (at, (name, _)) in names.iter().enumerate() {
                     let address = format!("93.184.216.{}", at + 1);
-                    for (public, port) in [(80, web.port()), (443, web.secure_port())] {
+                    let secure = if name.starts_with("h2.") {
+                        web.fast_port()
+                    } else {
+                        web.secure_port()
+                    };
+                    for (public, port) in [(80, web.port()), (443, secure)] {
                         network["listeners"][format!("{address}:{public}")] =
                             format!("127.0.0.1:{port}").into();
                     }
@@ -238,4 +243,96 @@ fn a_site_opens_only_with_a_certificate_that_is_valid_for_it() {
     // Nothing was asked of the three.
     public.heard.extend(public.web.heard());
     assert_eq!(public.heard, ["shop.example/", "shop.example/live"]);
+}
+
+#[test]
+fn a_site_sees_an_ordinary_browser_and_gets_no_device() {
+    let mut public = Public::open(
+        "public-identity",
+        &[("app.example", Kind::Good), ("h2.example", Kind::Good)],
+        |request| match request.path.as_str() {
+            "/" => Answer::Full(
+                "200 OK",
+                "Content-Type: text/html\r\nSet-Cookie: visit=first; Secure; HttpOnly\r\n".into(),
+                web::page(
+                    "<title>Identity</title><script>
+                    const text = (url, options) => fetch(url, options).then(r => r.text());
+                    (async () => {
+                        const [agent, language] = (await text('/sent')).split('\\n');
+                        say('agent ' + (agent === navigator.userAgent) + ' ' + agent);
+                        say('language ' + (language.split(/[,;]/)[0] === navigator.language));
+                        say('cookie ' + await text('/cookie'));
+                        say('text ' + await text('/squeezed'));
+                        say('kept ' + (await text('/kept') === await text('/kept')));
+                        say('protocol ' + await text('https://h2.example/'));
+                        const device = ['bluetooth', 'clipboard', 'geolocation', 'hid',
+                            'mediaDevices', 'permissions', 'serial', 'usb', 'wakeLock', 'xr'];
+                        say('device ' + device.filter(name => navigator[name]).join());
+                        say('notify ' + ('Notification' in window));
+                        for (const address of ['file:///etc/hosts', 'about:memory',
+                                'resource:///about-memory.html', 'chrome://allowcert']) {
+                            await said;
+                            try { location = address; } catch {}
+                            await new Promise(done => setTimeout(done, 300));
+                            say('stayed ' + address);
+                        }
+                    })().catch(error => say('failed ' + error));
+                    </script>",
+                ),
+            ),
+            "/sent" => {
+                let sent = |name| request.header(name).unwrap_or_default().to_owned();
+                let text = format!("{}\n{}", sent("user-agent"), sent("accept-language"));
+                Answer::Full("200 OK", String::new(), text.into())
+            }
+            "/cookie" => {
+                let cookie = request.header("cookie").unwrap_or_default().to_owned();
+                Answer::Full("200 OK", String::new(), cookie.into())
+            }
+            "/squeezed" => {
+                assert!(request.header("accept-encoding").unwrap().contains("gzip"));
+                let mut squeezed = flate2::write::GzEncoder::new(Vec::new(), Default::default());
+                squeezed.write_all(b"in full").unwrap();
+                let headers = "Content-Encoding: gzip\r\n".to_owned();
+                Answer::Full("200 OK", headers, squeezed.finish().unwrap())
+            }
+            "/kept" => {
+                let now = format!("{:?}", Instant::now());
+                let headers = "Cache-Control: max-age=600\r\n".to_owned();
+                Answer::Full("200 OK", headers, now.into())
+            }
+            _ => Answer::Full("404 Not Found", String::new(), Vec::new()),
+        },
+    );
+    public.go_to("https://app.example/");
+    let agent = public.hear("agent ");
+    assert!(agent.starts_with("agent true Mozilla/5.0 "), "{agent}");
+    assert!(!agent.to_lowercase().contains("cate"), "{agent}");
+    for line in [
+        "language true",
+        "cookie visit=first",
+        "text in full",
+        "kept true",
+        "protocol HTTP/2.0",
+    ] {
+        public.hear(line);
+    }
+    assert_eq!(public.hear("device "), "device ");
+    assert_eq!(public.hear("notify "), "notify false");
+    for address in [
+        "file:///etc/hosts",
+        "about:memory",
+        "resource:///about-memory.html",
+        "chrome://allowcert",
+    ] {
+        public.hear(&format!("stayed {address}"));
+    }
+    assert_eq!(
+        public
+            .heard
+            .iter()
+            .filter(|line| line.ends_with("/kept"))
+            .count(),
+        1
+    );
 }

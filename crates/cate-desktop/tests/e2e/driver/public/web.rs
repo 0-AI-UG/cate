@@ -13,7 +13,10 @@ use std::{
 /// `say` tells the site something, in order.
 const SCRIPT: &str = "<script>
 let said = Promise.resolve();
-function say(text) { said = said.then(() => fetch('/say/' + encodeURIComponent(text))); }
+function say(text) {
+    const tell = () => fetch('/say/' + encodeURIComponent(text));
+    said = said.then(tell, tell);
+}
 </script>";
 
 pub(super) struct Request {
@@ -45,6 +48,7 @@ type Site = dyn Fn(&Request) -> Answer + Send + Sync;
 pub(super) struct Web {
     port: u16,
     secure_port: u16,
+    fast_port: u16,
     heard: Arc<Mutex<Vec<String>>>,
 }
 
@@ -76,12 +80,18 @@ impl Web {
         Self {
             port: listen(None),
             secure_port: listen(Some(certificates.server())),
+            fast_port: fast(certificates),
             heard,
         }
     }
 
     pub(super) fn secure_port(&self) -> u16 {
         self.secure_port
+    }
+
+    /// Speaks only HTTP/2.
+    pub(super) fn fast_port(&self) -> u16 {
+        self.fast_port
     }
 
     pub(super) fn port(&self) -> u16 {
@@ -93,6 +103,49 @@ impl Web {
     pub(super) fn heard(&self) -> Vec<String> {
         std::mem::take(&mut self.heard.lock().unwrap())
     }
+}
+
+/// A page that can `say` things.
+pub(super) fn page(contents: &str) -> Vec<u8> {
+    format!("<!doctype html>{SCRIPT}{contents}").into()
+}
+
+/// A site that speaks only HTTP/2, and answers with the protocol it heard.
+fn fast(certificates: &Certificates) -> u16 {
+    use hyper::{Request, Response, body::Incoming, service::service_fn};
+    use hyper_util::rt::{TokioExecutor, TokioIo};
+    let mut tls = rustls::ServerConfig::clone(&certificates.server());
+    tls.alpn_protocols = vec![b"h2".to_vec()];
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    std::thread::spawn(move || {
+        runtime.block_on(async move {
+            let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            while let Ok((stream, _)) = listener.accept().await {
+                let acceptor = acceptor.clone();
+                tokio::spawn(async move {
+                    let Ok(stream) = acceptor.accept(stream).await else {
+                        return;
+                    };
+                    let answer = service_fn(|request: Request<Incoming>| async move {
+                        Response::builder()
+                            .header("access-control-allow-origin", "*")
+                            .body(format!("{:?}", request.version()))
+                    });
+                    let _ = hyper::server::conn::http2::Builder::new(TokioExecutor::new())
+                        .serve_connection(TokioIo::new(stream), answer)
+                        .await;
+                });
+            }
+        });
+    });
+    port
 }
 
 fn secure(
@@ -139,9 +192,8 @@ fn answer(
     heard.lock().unwrap().push(asked);
     match site(&request) {
         Answer::Page(page) => {
-            let page = format!("<!doctype html>{SCRIPT}{page}");
             let kind = "Content-Type: text/html; charset=utf-8\r\n";
-            write(&mut stream, "200 OK", kind, page.as_bytes())
+            write(&mut stream, "200 OK", kind, &self::page(&page))
         }
         Answer::Full(status, headers, body) => write(&mut stream, status, &headers, &body),
         Answer::Echo => echo(

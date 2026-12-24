@@ -748,6 +748,8 @@ dependencies = [
  "gix-imara-diff",
  "gpui-kit",
  "gpui-pre-apple",
+ "hyper",
+ "hyper-util",
  "image",
  "jiff",
  "objc2",
@@ -766,6 +768,7 @@ dependencies = [
  "sha2",
  "tar",
  "tokio",
+ "tokio-rustls",
  "url",
  "zeroize",
 ]

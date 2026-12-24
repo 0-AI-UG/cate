@@ -241,7 +241,7 @@ impl WebViewDelegate for FrameReady {
             } else {
                 navigation.deny();
             }
-        } else if pdf_host(&navigation.url) {
+        } else if !opens_in_a_page(&navigation.url) {
             navigation.deny();
         }
     }
@@ -253,6 +253,18 @@ impl WebViewDelegate for FrameReady {
         } else if pdf_host(load.request().url.as_url()) {
             PdfRoute::deny(load);
         }
+    }
+}
+
+/// Whether a website may lead a page or a frame here. Files, the pages of the
+/// renderer itself and Cate's own hosts stay closed.
+#[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+fn opens_in_a_page(url: &Url) -> bool {
+    match url.scheme() {
+        "http" | "https" => !pdf_host(url),
+        "about" => matches!(url.path(), "blank" | "srcdoc"),
+        "blob" | "data" | "javascript" => true,
+        _ => false,
     }
 }
 
