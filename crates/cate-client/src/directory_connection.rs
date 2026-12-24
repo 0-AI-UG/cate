@@ -315,7 +315,9 @@ impl DirectoryConnection {
                     attempts: 0,
                 });
             }
-            let request = if let Some(cleanup) = &mut self.cleanup {
+            let request = if self.cleanup.is_some() && self.watch_retry.is_some() {
+                None
+            } else if let Some(cleanup) = &mut self.cleanup {
                 if cleanup.attempts >= 3 {
                     return Err(DirectoryConnectionIssue::DeadlineExceeded);
                 }
@@ -509,6 +511,19 @@ impl DirectoryConnection {
                 if matches!(kind, Pending::Close) && error.code == RpcErrorCode::Conflict =>
             {
                 return self.retry(kind);
+            }
+            // The runtime is busy, as when many listings close at once: the
+            // same close is sent again later.
+            Reply::Error(error)
+                if matches!(kind, Pending::Close)
+                    && error.code == RpcErrorCode::ResourceExhausted =>
+            {
+                self.cleanup.as_mut().expect("pending cleanup").attempts = 0;
+                self.watch_retry = Some(DirectoryWatchRetry {
+                    connection,
+                    request: id,
+                });
+                return Ok(());
             }
             Reply::Error(error)
                 if matches!(kind, Pending::List)
