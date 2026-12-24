@@ -99,11 +99,11 @@ fn run(
             && servo_host::supports_document_titles()
             && pdf_stage.is_some()
         {
-            RendererStatus::PageSlotsPdfControls
+            RendererStatus::PagePdfEvents
         } else if matches!(surfaces, SurfaceMode::Pages(_))
             && servo_host::supports_document_titles()
         {
-            RendererStatus::PageSlotsControls
+            RendererStatus::PageEvents
         } else if matches!(surfaces, SurfaceMode::Pages(_)) {
             RendererStatus::PageKeyboard
         } else {

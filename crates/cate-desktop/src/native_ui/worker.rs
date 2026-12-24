@@ -320,11 +320,10 @@ pub(super) enum Request {
         delta_x: i32,
         delta_y: i32,
     },
-    BrowserPageClick {
+    BrowserPageMouse {
         folder: DesktopWorkspace,
         demand: BrowserCanvasDemand,
-        x: u16,
-        y: u16,
+        event: cate_protocol::browser_host::PageMouse,
     },
     BrowserAutofill {
         folder: DesktopWorkspace,
@@ -3548,11 +3547,10 @@ impl Owner {
                     );
                     browser_pages.scroll(connection, current, demand, x, y, delta_x, delta_y);
                 }
-                Some(Request::BrowserPageClick {
+                Some(Request::BrowserPageMouse {
                     folder: requested,
                     demand,
-                    x,
-                    y,
+                    event,
                 }) if requested == folder => {
                     let latest = self.demanded_canvas.borrow();
                     let current = latest.active_browser_input(
@@ -3561,7 +3559,7 @@ impl Owner {
                         files.pdf(),
                         &demand,
                     );
-                    browser_pages.click(connection, current, demand, x, y);
+                    browser_pages.mouse(connection, current, demand, event);
                 }
                 Some(Request::BrowserAutofill {
                     folder: requested,

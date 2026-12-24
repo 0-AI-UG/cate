@@ -16,8 +16,9 @@ use cate_model::{
 use cate_protocol::{
     browser_data_rpc::PageOperationOutcome,
     browser_host::{
-        MAX_PAGE_SCROLL_DELTA, MAX_RETAINED_PAGE_SLOTS, PageHistoryDirection, PageHistoryState,
-        PageKey, PageKeyPress, PageKeyUse, page_zoom_millis, valid_page_key_text,
+        MAX_PAGE_MOUSE_EVENTS, MAX_PAGE_SCROLL_DELTA, MAX_RETAINED_PAGE_SLOTS,
+        PageHistoryDirection, PageHistoryState, PageKey, PageKeyPress, PageKeyUse, PageMouse,
+        PageMouseAction, PageMouseButton, PageState, page_zoom_millis, valid_page_key_text,
     },
     browser_password_rpc::SavedLogin,
     file_rpc::{FilePath, FileSourcePage},
@@ -48,6 +49,7 @@ const AUTOMATION_DRAW_GRACE: Duration = Duration::from_secs(120);
 const BUSY_RETRY_LIMIT: u8 = 8;
 /// As many as a window's request queue holds, so a slow page loses no typing.
 const MAX_PENDING_KEYS: usize = 1024;
+const MAX_PENDING_MOUSE: usize = 1024;
 /// Between attempts while the host still shows a frame or handles a press.
 const BUSY_KEY_RETRY: Duration = Duration::from_millis(15);
 
@@ -118,6 +120,10 @@ pub(in crate::native_ui) enum BrowserUpdate {
         demand: BrowserCanvasDemand,
         url: String,
         observation: Option<FaviconObservation>,
+    },
+    State {
+        demand: BrowserCanvasDemand,
+        state: PageState,
     },
     PdfInteraction {
         demand: BrowserCanvasDemand,
@@ -205,7 +211,9 @@ pub(super) struct BrowserPages {
 struct PageWork {
     refresh: RefreshSchedule,
     wheel: Option<Wheel>,
-    click: Option<Click>,
+    mouse: VecDeque<QueuedMouse>,
+    /// Keys and mouse events reach the page in the order they came.
+    inputs: u64,
     autofill_offer: Option<AutofillOffer>,
     autofill: Option<PendingFill>,
     keys: VecDeque<QueuedKey>,
@@ -235,6 +243,8 @@ pub(super) enum JobOutcome {
     Input(PageScrollOutcome),
     /// A key, which comes back when the host was busy.
     Key(PageScrollOutcome, Option<Box<QueuedKey>>),
+    /// Mouse events, which come back when the host was busy.
+    Mouse(PageScrollOutcome, Vec<QueuedMouse>),
     Focused(Option<(String, login_form::ObservedForm)>),
     Reload(PageScrollOutcome),
     PdfInteraction(PdfInteractionOutcome),
@@ -392,11 +402,11 @@ struct Wheel {
     delta_y: i32,
 }
 
-struct Click {
+pub(super) struct QueuedMouse {
     demand: BrowserCanvasDemand,
     url: String,
-    x: u16,
-    y: u16,
+    event: PageMouse,
+    order: u64,
 }
 
 struct PendingFill {
@@ -410,6 +420,7 @@ pub(super) struct QueuedKey {
     url: String,
     key: PageStroke,
     focus: Arc<BrowserKeyboardFocus>,
+    order: u64,
 }
 
 struct QueuedReload {
@@ -476,9 +487,22 @@ impl QueuedKey {
     }
 }
 
-impl Click {
+impl QueuedMouse {
     fn matches(&self, demand: &BrowserCanvasDemand, url: &str) -> bool {
-        &self.demand == demand && self.url == url && demand.contains(self.x, self.y)
+        &self.demand == demand && self.url == url && demand.contains(self.event.x, self.event.y)
+    }
+
+    /// Of moves in a row the page only needs the last. Moves also make room
+    /// for the presses and releases that must not get lost.
+    fn enqueue(self, queue: &mut VecDeque<Self>) {
+        if let Some(last) = queue.back_mut()
+            && last.event.action == PageMouseAction::Move
+            && self.event.action == PageMouseAction::Move
+        {
+            *last = self;
+        } else if queue.len() < MAX_PENDING_MOUSE {
+            queue.push_back(self);
+        }
     }
 }
 
@@ -621,7 +645,7 @@ impl PageWork {
             return;
         };
         self.wheel = self.wheel.take().filter(|wheel| wheel.matches(demand, url));
-        self.click = self.click.take().filter(|click| click.matches(demand, url));
+        self.mouse.retain(|event| event.matches(demand, url));
         self.keys.retain(|key| key.matches(demand, url));
         self.reload = self
             .reload
@@ -649,7 +673,7 @@ impl PageWork {
                 .push((driven.id, PageOperationOutcome::NoRenderer));
         }
         self.wheel = None;
-        self.click = None;
+        self.mouse.clear();
         self.keys.clear();
         self.pdf_actions.clear();
         self.autofill_offer = None;
@@ -702,7 +726,7 @@ impl PageWork {
             let force = reload.force;
             let frame = demand.frame(generation);
             self.wheel = None;
-            self.click = None;
+            self.mouse.clear();
             self.keys.clear();
             self.title = None;
             return Some(Job {
@@ -716,22 +740,6 @@ impl PageWork {
                         source.reload(&launch, &frame).await
                     };
                     result.map(JobOutcome::Reload)
-                }),
-            });
-        }
-        if let Some(click) = self.click.take() {
-            let autofill_enabled = login_form::enabled() && pdf.is_none();
-            let frame = click.demand.frame(generation);
-            return Some(Job {
-                demand: Some(click.demand),
-                task: tokio::spawn(async move {
-                    let result = source.click(&launch, &frame, click.x, click.y).await?;
-                    if result == PageScrollOutcome::Applied && autofill_enabled {
-                        return Ok(JobOutcome::Focused(
-                            login_form::observe(&source, &launch, &frame, &click.url).await,
-                        ));
-                    }
-                    Ok(JobOutcome::Input(result))
                 }),
             });
         }
@@ -754,9 +762,34 @@ impl PageWork {
             });
         }
         // An already due repaint runs between keys during sustained typing.
-        if self.refresh.due.is_none_or(|due| due > now)
-            && let Some(key) = self.keys.pop_front()
-        {
+        let repaint_first = self.refresh.due.is_some_and(|due| due <= now);
+        if !repaint_first && let Some(events) = self.next_mouse() {
+            let autofill = login_form::enabled()
+                && pdf.is_none()
+                && events
+                    .iter()
+                    .any(|event| event.event.action == PageMouseAction::Up(PageMouseButton::Left));
+            let frame = current.frame(generation);
+            return Some(Job {
+                demand: Some(current.clone()),
+                task: tokio::spawn(async move {
+                    let batch = events.iter().map(|event| event.event).collect();
+                    let outcome = source.mouse(&launch, &frame, batch).await?;
+                    if outcome == PageScrollOutcome::Applied && autofill {
+                        let url = &events[0].url;
+                        return Ok(JobOutcome::Focused(
+                            login_form::observe(&source, &launch, &frame, url).await,
+                        ));
+                    }
+                    if outcome == PageScrollOutcome::Busy {
+                        tokio::time::sleep(BUSY_KEY_RETRY).await;
+                        return Ok(JobOutcome::Mouse(outcome, events));
+                    }
+                    Ok(JobOutcome::Mouse(outcome, Vec::new()))
+                }),
+            });
+        }
+        if !repaint_first && let Some(key) = self.keys.pop_front() {
             let frame = key.demand.frame(generation);
             return Some(Job {
                 demand: Some(key.demand.clone()),
@@ -781,6 +814,18 @@ impl PageWork {
                     .map(JobOutcome::Input)
             }),
         })
+    }
+
+    /// The mouse events that came before the next key.
+    fn next_mouse(&mut self) -> Option<Vec<QueuedMouse>> {
+        let key = self.keys.front().map_or(u64::MAX, |key| key.order);
+        let ready = self
+            .mouse
+            .iter()
+            .take(MAX_PAGE_MOUSE_EVENTS)
+            .take_while(|event| event.order < key)
+            .count();
+        (ready > 0).then(|| self.mouse.drain(..ready).collect())
     }
 
     fn navigation_step(
@@ -1044,26 +1089,32 @@ impl BrowserPages {
         }
     }
 
-    pub(super) fn click(
+    pub(super) fn mouse(
         &mut self,
         connection: &DesktopWorkspaceConnection,
         current: Option<&BrowserCanvasDemand>,
         demand: BrowserCanvasDemand,
-        x: u16,
-        y: u16,
+        event: PageMouse,
     ) {
-        if !demand.contains(x, y) {
+        if self.pdf.is_some() || !demand.contains(event.x, event.y) {
             return;
         }
         let Some(url) = self.input_url(connection, current, &demand) else {
             return;
         };
-        if let Some(work) = self.pages.get_mut(&demand.panel)
-            && work.click.is_none()
-        {
-            work.autofill_offer = None;
-            work.autofill = None;
-            work.click = Some(Click { demand, url, x, y });
+        if let Some(work) = self.pages.get_mut(&demand.panel) {
+            if matches!(event.action, PageMouseAction::Down(_)) {
+                work.autofill_offer = None;
+                work.autofill = None;
+            }
+            work.inputs += 1;
+            QueuedMouse {
+                demand,
+                url,
+                event,
+                order: work.inputs,
+            }
+            .enqueue(&mut work.mouse);
         }
     }
 
@@ -1166,11 +1217,13 @@ impl BrowserPages {
             return;
         };
         if let Some(work) = self.pages.get_mut(&demand.panel) {
+            work.inputs += 1;
             QueuedKey {
                 demand,
                 url,
                 key,
                 focus,
+                order: work.inputs,
             }
             .enqueue(&mut work.keys);
         }
@@ -1389,7 +1442,7 @@ impl BrowserPages {
                         Some(false) => PullMode::Fresh,
                         None => {
                             if !work.refresh.changed_only && work.refresh.due.is_none() {
-                                work.click = None;
+                                work.mouse.clear();
                                 work.keys.clear();
                                 if let Some(driven) = work.driven.take() {
                                     self.reports
@@ -1602,8 +1655,20 @@ impl BrowserPages {
                             key.retry(&mut work.keys);
                         }
                     }
+                    Ok(JobOutcome::Mouse(PageScrollOutcome::Busy, events)) => {
+                        if let Some(demand) = demand
+                            && let Some(work) = self.pages.get_mut(&demand.panel)
+                            && work.reload.is_none()
+                            && work.navigation.is_none()
+                        {
+                            for event in events.into_iter().rev() {
+                                work.mouse.push_front(event);
+                            }
+                        }
+                    }
                     Ok(
                         JobOutcome::Input(PageScrollOutcome::Applied)
+                        | JobOutcome::Mouse(PageScrollOutcome::Applied, _)
                         | JobOutcome::Key(PageScrollOutcome::Applied, _),
                     ) => {
                         if let Some(demand) = demand
@@ -1675,7 +1740,12 @@ impl BrowserPages {
                             work.refresh.due = Some(Instant::now());
                         }
                     }
-                    Ok(JobOutcome::Input(_) | JobOutcome::Key(..) | JobOutcome::Retired) => {}
+                    Ok(
+                        JobOutcome::Input(_)
+                        | JobOutcome::Key(..)
+                        | JobOutcome::Mouse(..)
+                        | JobOutcome::Retired,
+                    ) => {}
                 }
             }
             Event::RefreshDue => {}
@@ -1714,7 +1784,7 @@ impl BrowserPages {
             || self
                 .pages
                 .get(&demand.panel)
-                .is_none_or(|work| work.click.is_some())
+                .is_none_or(|work| !work.mouse.is_empty())
         {
             return;
         }
@@ -2046,6 +2116,14 @@ async fn observe_web_page(
             .send(BrowserUpdate::History {
                 demand: page.demand.clone(),
                 history,
+            })
+            .await;
+    }
+    if let Some(state) = observed.state {
+        let _ = frames
+            .send(BrowserUpdate::State {
+                demand: page.demand.clone(),
+                state,
             })
             .await;
     }
@@ -2445,16 +2523,54 @@ mod tests {
         assert!(!moved.matches(&next, url));
     }
 
+    fn pressed(demand: &BrowserCanvasDemand, url: &str, x: u16, y: u16) -> QueuedMouse {
+        QueuedMouse {
+            demand: demand.clone(),
+            url: url.into(),
+            event: PageMouse {
+                action: PageMouseAction::Down(PageMouseButton::Left),
+                modifiers: Default::default(),
+                x,
+                y,
+            },
+            order: 0,
+        }
+    }
+
+    #[test]
+    fn mouse_and_keys_reach_the_page_in_order_and_moves_in_a_row_merge() {
+        let page = demand();
+        let url = "http://localhost:8080/frame";
+        let mut work = PageWork::default();
+        let event = |order, x, action| {
+            let mut event = pressed(&page, url, x, 1);
+            event.event.action = action;
+            event.order = order;
+            event
+        };
+        event(1, 1, PageMouseAction::Move).enqueue(&mut work.mouse);
+        event(2, 2, PageMouseAction::Move).enqueue(&mut work.mouse);
+        event(3, 2, PageMouseAction::Down(PageMouseButton::Left)).enqueue(&mut work.mouse);
+        work.keys.push_back(QueuedKey {
+            demand: page.clone(),
+            url: url.into(),
+            key: PageKey::Enter.into(),
+            focus: Arc::new(BrowserKeyboardFocus::new()),
+            order: 4,
+        });
+        event(5, 2, PageMouseAction::Up(PageMouseButton::Left)).enqueue(&mut work.mouse);
+        let orders = |events: Vec<QueuedMouse>| events.iter().map(|e| e.order).collect::<Vec<_>>();
+        assert_eq!(work.next_mouse().map(orders), Some(vec![2, 3]));
+        assert!(work.next_mouse().is_none());
+        work.keys.clear();
+        assert_eq!(work.next_mouse().map(orders), Some(vec![5]));
+    }
+
     #[test]
     fn queued_browser_page_click_requires_the_exact_viewport_and_confirmed_url() {
         let viewport = demand();
         let url = "http://localhost:8080/frame";
-        let mut click = Click {
-            demand: viewport.clone(),
-            url: url.into(),
-            x: viewport.width - 1,
-            y: viewport.height - 1,
-        };
+        let mut click = pressed(&viewport, url, viewport.width - 1, viewport.height - 1);
         assert!(click.matches(&viewport, url));
         assert!(!click.matches(&viewport, "http://localhost:8080/replaced"));
         let resized = BrowserCanvasDemand {
@@ -2463,7 +2579,7 @@ mod tests {
             ..viewport.clone()
         };
         assert!(!click.matches(&resized, url));
-        click.x = viewport.width;
+        click.event.x = viewport.width;
         assert!(!click.matches(&viewport, url));
     }
 
@@ -2477,6 +2593,7 @@ mod tests {
             url: url.into(),
             key: PageKey::Text(index.to_string()).into(),
             focus: Arc::clone(&focus),
+            order: 0,
         };
         let mut queue = VecDeque::new();
         for index in 0..MAX_PENDING_KEYS + 2 {
@@ -2516,17 +2633,13 @@ mod tests {
     fn browser_input_rejects_another_attachment_panel_or_tab_at_the_same_url() {
         let demand = demand();
         let url = "https://page.example/repeated";
-        let click = Click {
-            demand: demand.clone(),
-            url: url.into(),
-            x: 10,
-            y: 11,
-        };
+        let click = pressed(&demand, url, 10, 11);
         let key = QueuedKey {
             demand: demand.clone(),
             url: url.into(),
             key: PageKey::Enter.into(),
             focus: Arc::new(BrowserKeyboardFocus::new()),
+            order: 0,
         };
         let wheel = Wheel {
             demand: demand.clone(),

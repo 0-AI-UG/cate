@@ -4,7 +4,9 @@ use crate::{
     PageScrollOutcome, PdfInteractionOutcome, PdfPageAction,
     browser::{BrowserHosts, PageAnswer, PageInput, PageQuery},
 };
-use cate_protocol::browser_host::{PageHistoryDirection, PageKey, PageKeyPress, PageKeyUse};
+use cate_protocol::browser_host::{
+    PageHistoryDirection, PageKey, PageKeyPress, PageKeyUse, PageMouse,
+};
 use std::{io, path::PathBuf, sync::Arc};
 
 /// Access to the shared browser slot on one admitted workspace attachment.
@@ -168,6 +170,17 @@ impl DesktopBrowserPageSource {
     ) -> io::Result<PageScrollOutcome> {
         self.browsers
             .page_input(&self.profile, launch, demand, PageInput::Click { x, y })
+            .await
+    }
+
+    pub async fn mouse(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        events: Vec<PageMouse>,
+    ) -> io::Result<PageScrollOutcome> {
+        self.browsers
+            .page_input(&self.profile, launch, demand, PageInput::Mouse(events))
             .await
     }
 

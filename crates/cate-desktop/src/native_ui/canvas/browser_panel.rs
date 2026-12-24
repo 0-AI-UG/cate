@@ -24,7 +24,7 @@ use cate_model::{
 };
 use cate_protocol::browser_host::{
     MAX_PAGE_SCROLL_DELTA, PageHistoryDirection, PageHistoryState, PageKey, PageKeyPress,
-    valid_page_key_text,
+    PageMouseButton, PageState, valid_page_key_text,
 };
 use objc2_core_foundation::CFRetained;
 use objc2_core_video::CVPixelBuffer;
@@ -56,9 +56,9 @@ fn reconcile_selection(document: &Document, selection: &mut BTreeMap<PanelId, u6
     }
 }
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, AppContext, Bounds, ClickEvent, Context, DevicePixels,
-    Entity, FocusHandle, Focusable, IntoElement, KeyBinding, KeyDownEvent, Keystroke, MouseButton,
-    MouseDownEvent, NoAction, ObjectFit, Pixels, Point, ScrollEvent, Size, Subscription, Window,
+    AnyElement, AnyWindowHandle, App, AppContext, Bounds, Context, DevicePixels, Entity,
+    FocusHandle, Focusable, IntoElement, KeyBinding, KeyDownEvent, Keystroke, MouseButton,
+    NoAction, ObjectFit, Pixels, Point, ScrollEvent, Size, Subscription, Window,
     base::StyledExt,
     canvas,
     component::{
@@ -76,9 +76,11 @@ mod address_suggestions;
 use address_suggestions::AddressSuggestions;
 mod browser_data;
 mod ime;
+mod page_mouse;
 mod page_presses;
 pub(super) use browser_data::BrowserChrome;
 use browser_data::{BROWSER_HISTORY_URL, BROWSER_PASSWORDS_URL};
+use page_mouse::MousePage;
 use page_presses::PageRoute;
 pub(in crate::native_ui) use page_presses::code as key_code;
 
@@ -237,7 +239,9 @@ struct BrowserVisual {
     focused_generation: Option<u64>,
     /// The next demand takes the keyboard, as this page has it already.
     keeps_keyboard: bool,
-    pressed_generation: Option<u64>,
+    /// The page and the buttons pressed in it that it waits to see released.
+    pressed: Option<(u64, Vec<PageMouseButton>)>,
+    state: PageState,
     keyboard_focus: Option<Arc<BrowserKeyboardFocus>>,
     ime: ime::BrowserIme,
     ime_anchor: Option<Point<Pixels>>,
@@ -249,7 +253,7 @@ struct BrowserFrame {
     demand: BrowserCanvasDemand,
     buffer: CFRetained<CVPixelBuffer>,
     wheel_input: bool,
-    primary_click: bool,
+    mouse: bool,
     keyboard_input: bool,
     reload: bool,
     paint_traced: Cell<bool>,
@@ -260,7 +264,7 @@ struct PaintedPage {
     generation: u64,
     geometry: PageGeometry,
     wheel_input: bool,
-    primary_click: bool,
+    mouse: bool,
     keyboard_input: bool,
 }
 
@@ -276,7 +280,8 @@ impl BrowserVisual {
             self.unavailable = false;
             self.focused_generation = None;
             self.keeps_keyboard = false;
-            self.pressed_generation = None;
+            self.pressed = None;
+            self.state = PageState::default();
             self.retire_keyboard_focus();
         }
     }
@@ -330,7 +335,7 @@ impl BrowserVisual {
             self.frame = None;
             self.autofill_offer = None;
             self.unavailable = false;
-            self.pressed_generation = None;
+            self.pressed = None;
             self.retire_keyboard_focus();
         }
         self.demand.clone()
@@ -351,10 +356,6 @@ impl BrowserVisual {
         self.unavailable = false;
         self.demand = None;
         true
-    }
-
-    fn take_primary_press(&mut self, generation: u64) -> bool {
-        self.pressed_generation.take() == Some(generation)
     }
 
     fn retire_keyboard_focus(&mut self) {
@@ -913,7 +914,7 @@ impl WorkspaceCanvas {
             }
         };
         let wheel_input = import.supports_wheel_input();
-        let primary_click = import.supports_primary_click();
+        let mouse = import.supports_mouse();
         let keyboard_input = import.supports_keyboard_input();
         let reload = import.supports_reload();
         let owner = surface.window;
@@ -957,7 +958,7 @@ impl WorkspaceCanvas {
                                     demand,
                                     buffer,
                                     wheel_input,
-                                    primary_click,
+                                    mouse,
                                     keyboard_input,
                                     reload,
                                     paint_traced: Cell::new(false),
@@ -1102,18 +1103,13 @@ impl WorkspaceCanvas {
     ) -> AnyElement {
         let measuring = Rc::clone(&surface.visual);
         let painting = Rc::clone(&measuring);
-        let press_visual = Rc::clone(&measuring);
-        let click_visual = Rc::clone(&measuring);
         let key_visual = Rc::clone(&measuring);
         let scroll_visual = Rc::clone(&measuring);
-        let click_focus = surface.focus.clone();
         let key_focus = surface.focus.clone();
         let scroll_focus = surface.focus.clone();
         let ime_focus = surface.focus.clone();
         let ime_canvas = cx.weak_entity();
         let ime_reset = self.terminal_ime.reset();
-        let press_panel = target.panel.clone();
-        let click_panel = target.panel.clone();
         let key_panel = target.panel.clone();
         let edit_panel = target.panel.clone();
         let scroll_panel = target.panel.clone();
@@ -1121,8 +1117,15 @@ impl WorkspaceCanvas {
         let folder = self.folder.clone();
         let view = cx.weak_entity();
         let painted = Rc::new(Cell::new(None::<PaintedPage>));
-        let pressed = Rc::clone(&painted);
-        let clicked = Rc::clone(&painted);
+        let mouse = MousePage {
+            panel: target.panel.clone(),
+            node,
+            visual: Rc::clone(&measuring),
+            painted: Rc::clone(&painted),
+            focus: surface.focus.clone(),
+        };
+        let dragged = mouse.clone();
+        let drag_view = cx.weak_entity();
         let scrolled = Rc::clone(&painted);
         let keyed = Rc::clone(&painted);
         let edited = Rc::clone(&painted);
@@ -1167,71 +1170,7 @@ impl WorkspaceCanvas {
                 )
             })
             .track_focus(&surface.focus)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |view, event: &MouseDownEvent, window, _| {
-                    let generation = pressed.get().and_then(|page| {
-                        (page.primary_click
-                            && window.is_window_active()
-                            && !event.modifiers.modified()
-                            && page.geometry.position(event.position).is_some()
-                            && view
-                                .visible_browser_demand(&press_panel, page.generation, window)
-                                .is_some())
-                        .then_some(page.generation)
-                    });
-                    press_visual.borrow_mut().pressed_generation = generation;
-                }),
-            )
-            .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
-                let Some(page) = clicked.get() else {
-                    return;
-                };
-                if event.is_keyboard() || event.modifiers().shift {
-                    return;
-                }
-                let Some((x, y)) = page.geometry.position(event.position()) else {
-                    return;
-                };
-                let Some(demand) =
-                    view.visible_browser_demand(&click_panel, page.generation, window)
-                else {
-                    return;
-                };
-                let pressed_here = matches!(event, ClickEvent::Mouse(_))
-                    && click_visual
-                        .borrow_mut()
-                        .take_primary_press(page.generation);
-                view.select_pane(node.clone(), &click_panel);
-                view.terminal_focus = None;
-                view.terminal_keys.observe(None);
-                view.retire_terminal_ime();
-                {
-                    let mut visual = click_visual.borrow_mut();
-                    visual.retire_keyboard_focus();
-                    visual.autofill_offer = None;
-                    visual.focused_generation = Some(page.generation);
-                    visual.ime_anchor = Some(event.position());
-                }
-                click_focus.focus(window, cx);
-                if page.keyboard_input {
-                    let _ = view.browser_keyboard_focus(&click_panel, window, cx);
-                }
-                if page.primary_click
-                    && pressed_here
-                    && window.is_window_active()
-                    && !event.modifiers().modified()
-                {
-                    let _ = view.requests.try_send(Request::BrowserPageClick {
-                        folder: view.folder.clone(),
-                        demand,
-                        x,
-                        y,
-                    });
-                }
-                cx.stop_propagation();
-                cx.notify();
-            }))
+            .map(|page| mouse.listen(page, surface, cx))
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
                 let stroke = &event.keystroke;
                 let app = shortcuts::page_then_app(stroke, cx);
@@ -1449,6 +1388,7 @@ impl WorkspaceCanvas {
                     },
                     move |bounds, demand, window, cx| {
                         painted.set(None);
+                        dragged.follow_drag(drag_view, window);
                         let visual = painting.borrow();
                         let Some(frame) = &visual.frame else {
                             return;
@@ -1465,12 +1405,12 @@ impl WorkspaceCanvas {
                                     window.is_visible()
                                 ));
                             }
-                            if frame.wheel_input || frame.primary_click || frame.keyboard_input {
+                            if frame.wheel_input || frame.mouse || frame.keyboard_input {
                                 painted.set(Some(PaintedPage {
                                     generation: key.generation,
                                     geometry,
                                     wheel_input: frame.wheel_input,
-                                    primary_click: frame.primary_click,
+                                    mouse: frame.mouse,
                                     keyboard_input: frame.keyboard_input,
                                 }));
                             }
@@ -2717,16 +2657,16 @@ mod browser_tests {
         let mut visual = BrowserVisual::default();
         visual.select(Some(target.clone()));
         let original = visual.measure(&target, Some((800, 600))).unwrap();
-        visual.pressed_generation = Some(original.generation);
-        assert!(visual.take_primary_press(original.generation));
-        assert!(!visual.take_primary_press(original.generation));
+        visual.press(original.generation, PageMouseButton::Left);
+        assert!(visual.release(original.generation, PageMouseButton::Left));
+        assert!(!visual.release(original.generation, PageMouseButton::Left));
 
-        visual.pressed_generation = Some(original.generation);
+        visual.press(original.generation, PageMouseButton::Left);
         let resized = visual.measure(&target, Some((900, 600))).unwrap();
-        assert!(!visual.take_primary_press(resized.generation));
-        visual.pressed_generation = Some(resized.generation);
+        assert!(!visual.release(resized.generation, PageMouseButton::Left));
+        visual.press(resized.generation, PageMouseButton::Left);
         visual.select(None);
-        assert!(!visual.take_primary_press(resized.generation));
+        assert!(!visual.release(resized.generation, PageMouseButton::Left));
     }
 
     #[test]

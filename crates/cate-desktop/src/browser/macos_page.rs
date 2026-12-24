@@ -14,8 +14,8 @@ use cate_model::PanelId;
 use cate_protocol::browser_host::{
     ADOPT_PAGE_FRAME, PULL_CHANGED_PAGE_FRAME, PULL_CHANGED_PDF_FRAME, PULL_PAGE_FRAME,
     PULL_PDF_FRAME, PageClickRequest, PageHistoryDirection, PageHistoryState, PageKey,
-    PageKeyPress, PageKeyUse, PageScrollRequest, PdfInteractionRequest, PdfInteractionTarget,
-    RendererStatus,
+    PageKeyPress, PageKeyUse, PageMouse, PageScrollRequest, PageState, PdfInteractionRequest,
+    PdfInteractionTarget, RendererStatus,
 };
 use objc2_core_foundation::CFRetained;
 use objc2_core_video::CVPixelBuffer;
@@ -107,6 +107,7 @@ struct RetainedPage {
     displayed: bool,
     history_observed: Option<(FrameDemand, PageHistoryState)>,
     favicon_observed: Option<(u64, u64)>,
+    state_observed: Option<(FrameDemand, PageState)>,
     /// The page zoom in thousandths the host last applied to this slot.
     zoom: Option<u16>,
 }
@@ -241,6 +242,7 @@ impl RetainedPages {
                 displayed: false,
                 history_observed: None,
                 favicon_observed: None,
+                state_observed: None,
                 zoom: None,
             };
             page.add_view(launch, demand);
@@ -384,6 +386,7 @@ pub(crate) enum PageInput {
     },
     /// Give the pending file chooser these files (none dismisses it).
     Files(Vec<(String, Vec<u8>)>),
+    Mouse(Vec<PageMouse>),
 }
 
 /// A page read that returns data. Hosts without page controls report
@@ -424,6 +427,7 @@ pub enum PdfPageAction {
 pub struct PageObservations {
     pub history: Option<PageHistoryState>,
     pub favicon: Option<Option<PageFavicon>>,
+    pub state: Option<PageState>,
 }
 
 enum PageTarget<'a> {
@@ -453,6 +457,11 @@ impl MacosPageImport {
 
     pub fn supports_primary_click(&self) -> bool {
         self.renderer.supports_page_click()
+    }
+
+    /// Whether the page takes the whole mouse.
+    pub fn supports_mouse(&self) -> bool {
+        self.renderer.supports_page_events()
     }
 
     pub fn supports_keyboard_input(&self) -> bool {
@@ -958,6 +967,9 @@ impl BrowserHost {
                     .answer_page_dialog(navigation, accept, text.as_deref())
                     .await
             }
+            PageInput::Mouse(events) if renderer.supports_page_events() => {
+                control.mouse_page(navigation, &events).await
+            }
             PageInput::Files(files) if renderer.supports_page_controls() => {
                 control.answer_page_files(navigation, &files).await
             }
@@ -1372,7 +1384,23 @@ impl BrowserHosts {
                 page.favicon_observed = Some((navigation, revision));
                 icon
             });
-        Ok(PageObservations { history, favicon })
+        let state = if renderer.supports_page_events() {
+            control.page_state(navigation).await?.filter(|state| {
+                page.state_observed
+                    .as_ref()
+                    .is_none_or(|(last, seen)| last != demand || seen != state)
+            })
+        } else {
+            None
+        };
+        if let Some(state) = &state {
+            page.state_observed = Some((demand.clone(), state.clone()));
+        }
+        Ok(PageObservations {
+            history,
+            favicon,
+            state,
+        })
     }
 
     pub(crate) async fn pdf_interaction(

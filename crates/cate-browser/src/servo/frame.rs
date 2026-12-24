@@ -48,6 +48,10 @@ mod pdf_interaction;
 mod embedder_controls;
 
 #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+#[path = "frame/page_events.rs"]
+mod page_events;
+
+#[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
 #[path = "frame/key_press.rs"]
 mod key_press;
 #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
@@ -651,6 +655,7 @@ impl LivePage {
             Ok(target) => target,
             Err(status) => return status,
         };
+        renderer.hold(&renderer.view, Modifiers::empty());
         // Servo takes positive wheel deltas toward the top and left.
         let delta = WheelDelta {
             x: -f64::from(request.delta_x),
@@ -716,6 +721,12 @@ impl LivePage {
         if renderer.ready.pdf.is_some() {
             return Err(ProbeFrameStatus::Unavailable);
         }
+        if press.edit_command().is_none() {
+            // Servo takes the modifiers of every key event as held from then on.
+            renderer
+                .modifiers
+                .set(page_events::modifiers(press.modifiers));
+        }
         renderer
             .ready
             .clipboard
@@ -741,6 +752,7 @@ impl LivePage {
             PageKey::Home => (Key::Named(NamedKey::Home), Code::Home),
             PageKey::End => (Key::Named(NamedKey::End), Code::End),
         };
+        renderer.modifiers.set(Modifiers::empty());
         for state in [KeyState::Down, KeyState::Up] {
             renderer.view.notify_input_event(InputEvent::Keyboard(
                 KeyboardEvent::new_without_event(
@@ -1147,6 +1159,9 @@ pub(super) struct RenderEnvironment {
     private_view: Rc<Cell<bool>>,
     #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
     view_count: Cell<usize>,
+    /// The modifier keys Servo has as held.
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    modifiers: Cell<Modifiers>,
 }
 
 impl RenderEnvironment {
@@ -1193,6 +1208,8 @@ impl RenderEnvironment {
             private_view,
             #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
             view_count: Cell::new(0),
+            #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+            modifiers: Cell::new(Modifiers::empty()),
         })
     }
 

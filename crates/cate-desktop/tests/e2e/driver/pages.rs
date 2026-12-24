@@ -4,7 +4,7 @@
 mod site;
 
 use super::{App, MouseButton, artifact};
-use cate_desktop::e2e_channel::driver::DrawnPicture;
+use cate_desktop::e2e_channel::driver::{DrawnPicture, MousePhase};
 use site::Site;
 
 const PAGE: (&str, &str) = ("AXGroup", "Browser page");
@@ -14,6 +14,15 @@ struct Pages {
     app: App,
     site: Site,
     heard: Vec<String>,
+}
+
+impl Drop for Pages {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.heard.extend(self.site.heard());
+            eprintln!("the page also said {:?}", self.heard);
+        }
+    }
 }
 
 impl Pages {
@@ -95,6 +104,33 @@ impl Pages {
         (page.x + at[0] * page.width, page.y + at[1] * page.height)
     }
 
+    fn hear_exactly(&mut self, line: &str) {
+        let said = self.hear(line);
+        assert_eq!(said, line);
+    }
+
+    fn move_to(&mut self, at: (f64, f64)) {
+        self.app.mouse(MousePhase::Move, MouseButton::Left, at, 0);
+    }
+
+    /// Waits until the window asks for this pointer shape.
+    fn points(&mut self, shape: &str) {
+        self.app.wait_for(&format!("the {shape} pointer"), |app| {
+            let window = app.window()?.id;
+            (app.driver.cursor(window).ok()? == shape).then_some(())
+        });
+    }
+
+    fn drag(&mut self, from: (f64, f64), to: &[(f64, f64)]) {
+        self.app.mouse(MousePhase::Move, MouseButton::Left, from, 0);
+        self.app.mouse(MousePhase::Down, MouseButton::Left, from, 1);
+        for at in to {
+            self.app.mouse(MousePhase::Drag, MouseButton::Left, *at, 1);
+        }
+        let end = *to.last().unwrap();
+        self.app.mouse(MousePhase::Up, MouseButton::Left, end, 1);
+    }
+
     fn click(&mut self, name: &str) {
         let at = self.place(name);
         self.app.press_at(MouseButton::Left, at);
@@ -127,4 +163,103 @@ fn a_page_loads_and_takes_clicks_and_typed_text() {
     pages.app.key("enter");
     pages.hear("sent two words");
     pages.app.wait_element("AXButton", "First page");
+}
+
+/// Says every button event with its button, its click count and the keys held.
+const MOUSE_PAGE: &str = "<style>
+    body { margin: 0; background: #ffffff; font: 24px monospace } #pad { height: 90px; background: #1d67bb; cursor: crosshair }
+    #range { width: 300px; display: block } #text { display: inline-block; cursor: text }
+</style><div id=pad></div><a id=link href='#'>link</a><p id=text><b id=from>al</b>pha beta gam<b id=to>ma</b></p><input type=range id=range min=0 max=100 value=0>
+<script>
+    const keys = e => (e.shiftKey ? 'S' : '') + (e.ctrlKey ? 'C' : '') + (e.altKey ? 'A' : '') + (e.metaKey ? 'M' : '');
+    for (const name of ['mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu'])
+        pad.addEventListener(name, e => say(`${name} ${e.button} ${e.detail} ${keys(e)}`));
+    pad.onmouseenter = () => { pad.style.background = '#f1a92b'; say('enter'); };
+    pad.onmouseleave = () => { pad.style.background = '#1d67bb'; say('leave'); };
+    text.onmouseup = () => say('selected ' + getSelection());
+    range.oninput = () => say('range ' + range.value);
+    onload = () => { for (const name of ['pad', 'link', 'text', 'range', 'from', 'to']) place(name); };
+</script>";
+
+#[test]
+fn a_page_gets_the_whole_mouse_and_shows_its_pointer() {
+    let mut pages = Pages::open("page-mouse", &[("/", MOUSE_PAGE)]);
+    let pad = pages.place("pad");
+    let link = pages.place("link");
+    let text = pages.place("text");
+    let range = pages.place("range");
+    let (from, to) = (pages.place("from"), pages.place("to"));
+
+    // Hover needs neither a click nor the keyboard. Servo fires no
+    // `mouseenter` when the pointer comes from outside the page.
+    pages.move_to(pad);
+    pages.points("crosshair");
+    pages.move_to(link);
+    pages.hear("leave");
+    pages.points("pointer");
+    pages.move_to(pad);
+    pages.hear("enter");
+    pages.move_to(text);
+    pages.points("text");
+
+    // Clicks at the same place would count as double clicks.
+    let mut place = pad;
+    for (button, held, lines) in [
+        (
+            MouseButton::Left,
+            "",
+            ["mousedown 0 1 ", "mouseup 0 1 ", "click 0 1 "].as_slice(),
+        ),
+        (
+            MouseButton::Right,
+            "",
+            &["mousedown 2 1 ", "contextmenu 2 0 ", "mouseup 2 1 "],
+        ),
+        (
+            MouseButton::Middle,
+            "",
+            &["mousedown 1 1 ", "mouseup 1 1 ", "auxclick 1 1 "],
+        ),
+        (MouseButton::Left, "cmd", &["click 0 1 M"]),
+        (MouseButton::Left, "alt-shift", &["click 0 1 SA"]),
+        (MouseButton::Left, "ctrl", &["contextmenu 2 0 "]),
+        // The keys of the last click are not held any more.
+        (MouseButton::Left, "", &["click 0 1 "]),
+    ] {
+        pages.heard.clear();
+        place.0 += 30.0;
+        pages.app.click_with(held, button, place);
+        for line in lines {
+            pages.hear_exactly(line);
+        }
+    }
+
+    pages.app.press_at(MouseButton::Left, pad);
+    pages.app.mouse(MousePhase::Down, MouseButton::Left, pad, 2);
+    pages.app.mouse(MousePhase::Up, MouseButton::Left, pad, 2);
+    pages.hear("dblclick 0 2");
+
+    for clicks in 1..=2 {
+        pages
+            .app
+            .mouse(MousePhase::Down, MouseButton::Left, text, clicks);
+        pages
+            .app
+            .mouse(MousePhase::Up, MouseButton::Left, text, clicks);
+    }
+    pages.hear("selected beta");
+    pages
+        .app
+        .mouse(MousePhase::Down, MouseButton::Left, text, 3);
+    pages.app.mouse(MousePhase::Up, MouseButton::Left, text, 3);
+    pages.hear("selected alpha beta gamma");
+
+    // A drag selects text, and a slider follows the pointer out of the page.
+    pages.drag(from, &[text, to]);
+    pages.hear("selected lpha beta gamm");
+    pages.drag(
+        range,
+        &[(range.0 + 20.0, range.1), (range.0 + 4000.0, range.1)],
+    );
+    pages.hear("range 100");
 }

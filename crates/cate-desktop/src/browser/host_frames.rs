@@ -14,8 +14,9 @@ use cate_protocol::browser_host::{
 #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
 use cate_protocol::browser_host::{
     CAPTURE_PAGE, EVALUATE_PAGE_SCRIPT, FORCE_RELOAD_PAGE, MAX_PAGE_CAPTURE_SIDE,
-    MAX_PAGE_SCRIPT_BYTES, MAX_PAGE_SCRIPT_RESULT_BYTES, MAX_PAGE_ZOOM_MILLIS,
-    MIN_PAGE_ZOOM_MILLIS, PRESS_PAGE_KEY, PageKeyPress, PageKeyUse, SET_PAGE_ZOOM,
+    MAX_PAGE_MOUSE_EVENTS, MAX_PAGE_SCRIPT_BYTES, MAX_PAGE_SCRIPT_RESULT_BYTES,
+    MAX_PAGE_STATE_BYTES, MAX_PAGE_ZOOM_MILLIS, MIN_PAGE_ZOOM_MILLIS, MOUSE_PAGE, PAGE_STATE,
+    PRESS_PAGE_KEY, PageKeyPress, PageKeyUse, PageMouse, PageState, SET_PAGE_ZOOM,
     decode_copied_len,
 };
 #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
@@ -420,22 +421,64 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, T> BrowserFrameProbe<R, W, T> 
         navigation: u64,
         clear: bool,
     ) -> io::Result<Result<String, PageScrollOutcome>> {
-        if self.pending.is_some() {
-            return Ok(Err(PageScrollOutcome::Busy));
-        }
         let mut record = [cate_protocol::browser_host::PAGE_CONTROL; 10];
         record[1..9].copy_from_slice(&navigation.to_be_bytes());
         record[9] = u8::from(clear);
+        self.page_json(&record, MAX_PAGE_SCRIPT_RESULT_BYTES).await
+    }
+
+    /// What the page shows outside its picture.
+    #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+    pub(crate) async fn page_state(&mut self, navigation: u64) -> io::Result<Option<PageState>> {
+        let mut record = [PAGE_STATE; 9];
+        record[1..].copy_from_slice(&navigation.to_be_bytes());
+        self.page_json(&record, MAX_PAGE_STATE_BYTES)
+            .await?
+            .ok()
+            .map(|json| {
+                serde_json::from_str(&json).map_err(|_| invalid("invalid browser page state"))
+            })
+            .transpose()
+    }
+
+    /// Hands the page these mouse events in order.
+    #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+    pub(crate) async fn mouse_page(
+        &mut self,
+        navigation: u64,
+        events: &[PageMouse],
+    ) -> io::Result<PageScrollOutcome> {
+        if !(1..=MAX_PAGE_MOUSE_EVENTS).contains(&events.len()) {
+            return Err(invalid("invalid browser mouse event count"));
+        }
+        let mut record = vec![MOUSE_PAGE];
+        record.extend_from_slice(&navigation.to_be_bytes());
+        record.push(events.len() as u8);
+        for event in events {
+            record.extend_from_slice(&event.encode());
+        }
+        self.page_input(&record).await
+    }
+
+    #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+    async fn page_json(
+        &mut self,
+        record: &[u8],
+        limit: usize,
+    ) -> io::Result<Result<String, PageScrollOutcome>> {
+        if self.pending.is_some() {
+            return Ok(Err(PageScrollOutcome::Busy));
+        }
         self.exchange(
             DEADLINE,
             "browser page controls deadline",
             async |input, output| {
-                input.write_all(&record).await?;
+                input.write_all(record).await?;
                 input.flush().await?;
                 match status(output.read_u8().await?)? {
                     ProbeFrameStatus::Ok => {
                         let length = output.read_u32().await? as usize;
-                        if length > MAX_PAGE_SCRIPT_RESULT_BYTES {
+                        if length > limit {
                             return Err(invalid("oversized browser page controls"));
                         }
                         let mut json = vec![0; length];

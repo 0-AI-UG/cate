@@ -244,7 +244,7 @@ impl PageWork {
                 force: false,
             });
             self.wheel = None;
-            self.click = None;
+            self.mouse.clear();
             self.keys.clear();
             self.title = None;
         }

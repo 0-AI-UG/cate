@@ -75,12 +75,12 @@ fn hiding_a_focused_browser_retires_its_input_before_remounting_the_same_guest_s
     let fixed = |width, height| physical_viewport(target.viewport, width, height, 2.0, (0.0, 0.0));
     let original = visual.measure(&target, fixed(120.0, 210.0)).unwrap();
     visual.focused_generation = Some(original.generation);
-    visual.pressed_generation = Some(original.generation);
+    visual.press(original.generation, PageMouseButton::Left);
     visual.keyboard_focus = Some(Arc::new(BrowserKeyboardFocus::new()));
     assert!(visual.measure(&target, fixed(0.0, 210.0)).is_none());
     assert!(visual.focused_generation.is_none());
     assert!(visual.keyboard_focus.is_none());
-    assert!(!visual.take_primary_press(original.generation));
+    assert!(!visual.release(original.generation, PageMouseButton::Left));
     let restored = visual.measure(&target, fixed(500.0, 600.0)).unwrap();
     assert_ne!(original.generation, restored.generation);
     assert_eq!(
@@ -238,7 +238,7 @@ fn browser_demand_changes_only_for_new_backing_size_and_retires_on_cleanup() {
         std::slice::from_ref(&initial)
     );
 
-    visual.pressed_generation = Some(initial.generation);
+    visual.press(initial.generation, PageMouseButton::Left);
     let unchanged = visual.measure(&target, backing(1.0)).unwrap();
     assert_eq!(unchanged, initial);
     assert!(!publish(Some(&unchanged)));
@@ -247,7 +247,7 @@ fn browser_demand_changes_only_for_new_backing_size_and_retires_on_cleanup() {
     let scaled = visual.measure(&target, backing(2.0)).unwrap();
     assert_eq!((scaled.width, scaled.height), (640, 360));
     assert_ne!(scaled.generation, initial.generation);
-    assert!(!visual.take_primary_press(initial.generation));
+    assert!(!visual.release(initial.generation, PageMouseButton::Left));
     assert!(publish(Some(&scaled)));
     assert_eq!(
         published.borrow_and_update().as_slice(),
