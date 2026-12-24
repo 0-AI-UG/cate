@@ -188,14 +188,15 @@ describe('handleDelete', () => {
 })
 
 describe('other actions', () => {
-  it('writes rename and recolor as metadata, creating it for an untracked checkout', async () => {
+  it('writes rename and recolor as metadata, and leaves a checkout the runtime has not added yet to it', async () => {
     const host = await render(fakeHost({ worktrees: [{ id: 'wt', path: wt.path, color: 'cyan', label: 'old', status: 'ready' }] }))
     act(() => api.makeCallbacks(wt, null).onRename(undefined))
     expect(host.setWorktree).toHaveBeenLastCalledWith({ id: 'wt', path: wt.path, color: 'cyan', status: 'ready' })
     act(() => api.makeCallbacks(wt, null).onRecolor('magenta'))
     expect(host.setWorktree).toHaveBeenLastCalledWith({ id: 'wt', path: wt.path, color: 'magenta', label: 'old', status: 'ready' })
     act(() => api.makeCallbacks({ ...wt, id: '/other', path: '/other' }, null).onRename('New'))
-    expect(host.setWorktree).toHaveBeenLastCalledWith(expect.objectContaining({ path: '/other', label: 'New', status: 'ready' }))
+    expect(host.setWorktree).toHaveBeenCalledTimes(2)
+    expect(setError).toHaveBeenLastCalledWith(expect.stringContaining('still adding this worktree'))
   })
 
   it('refreshes after every action that ran', async () => {

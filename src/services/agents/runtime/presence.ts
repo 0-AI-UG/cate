@@ -58,6 +58,9 @@ export interface AgentPresenceTracker {
   /** The agent whose pid a hook post registered for the terminal, until a
    *  scan sees that pid gone. No liveness check: the post just proved it. */
   registeredAgent(terminalId: string): AgentId | null
+  /** Resolves once the terminal's registered agent process is gone, also
+   *  after `drop`; one that will not exit is waited for EXIT_WAIT_MS. */
+  exited(terminalId: string): Promise<void>
   /** The terminal itself is gone — drop its registration. */
   drop(terminalId: string): void
 }
@@ -70,6 +73,9 @@ export interface AgentPresenceDeps {
    *  Default: signal 0. */
   isAlive?: (pid: number) => boolean
 }
+
+const EXIT_WAIT_MS = 3_000
+const EXIT_POLL_MS = 50
 
 interface Registration {
   agentId: AgentId
@@ -145,6 +151,14 @@ export function createAgentPresenceTracker(deps: AgentPresenceDeps): AgentPresen
     },
 
     registeredAgent: (terminalId) => registrations.get(terminalId)?.agentId ?? null,
+
+    async exited(terminalId) {
+      const pid = registrations.get(terminalId)?.pid
+      const deadline = Date.now() + EXIT_WAIT_MS
+      while (pid !== undefined && isAlive(pid) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, EXIT_POLL_MS))
+      }
+    },
 
     drop(terminalId) {
       registrations.delete(terminalId)

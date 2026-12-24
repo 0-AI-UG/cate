@@ -28,7 +28,11 @@ export type TerminalOp =
   /** A fresh shell in the panel's checkout. `dirty` while a program runs
    *  unless `discard`. */
   | { kind: 'restart'; discard?: boolean }
-  /** Binds the panel to another checkout (null: the root) with a fresh shell. */
+  /** Binds the panel to another checkout (null: the root) with a fresh shell,
+   *  where a running agent resumes its session, or starts anew without one.
+   *  `dirty` while an
+   *  agent works (`resumes: true` when it would) or a program runs, unless
+   *  `discard`. */
   | { kind: 'switchWorktree'; worktreeId: string | null; discard?: boolean }
 
 export interface TerminalCreateOptions extends PanelCreateOptions {

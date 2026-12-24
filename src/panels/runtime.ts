@@ -65,10 +65,11 @@ export interface PanelModule {
 /** A panel type's runtime entry over exactly the services it uses. */
 export type PanelRuntime<K extends keyof PanelServices = never> = (services: Pick<PanelServices, K>) => PanelModule
 
-const terminal: PanelRuntime<'root' | 'terminal'> = (services) => {
+const terminal: PanelRuntime<'root' | 'terminal' | 'agents'> = (services) => {
   const panels = createTerminalPanels({
     terminal: services.terminal,
     root: services.root,
+    agents: services.agents,
   })
   return {
     definition: panels.definition,

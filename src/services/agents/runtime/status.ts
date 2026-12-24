@@ -108,8 +108,8 @@ export interface AgentStatusMachine {
   /** Presence from an activity scan. `processOnly`: seen only as the
    *  foreground process, no hook-registered pid. `bootsSilently`: its hooks are
    *  installed and trusted, so a prompt it takes will be reported.
-   *  `cursorShown`: the terminal shows the cursor. */
-  notePresence(terminalId: string, present: boolean, processOnly: boolean, agentId: AgentId | null, bootsSilently?: boolean, cursorShown?: boolean): void
+   *  `readsInput`: its TUI shows the cursor and takes pastes. */
+  notePresence(terminalId: string, present: boolean, processOnly: boolean, agentId: AgentId | null, bootsSilently?: boolean, readsInput?: boolean): void
   status(terminalId: string): AgentStatus
   agentId(terminalId: string): AgentId | null
   present(terminalId: string): boolean
@@ -293,13 +293,13 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
       }
     },
 
-    notePresence(terminalId, present, processOnly, agentId, bootsSilently = false, cursorShown = true) {
+    notePresence(terminalId, present, processOnly, agentId, bootsSilently = false, readsInput = true) {
       const t = trackerFor(terminalId)
       t.bootsSilently = bootsSilently
       t.wasPresent = t.present
       t.present = present
       if (present && !t.wasPresent) t.presentSince = now()
-      if (cursorShown && t.presentSince !== undefined && now() - t.presentSince >= AGENT_BOOT_MS) t.inputShown = true
+      if (readsInput && t.presentSince !== undefined && now() - t.presentSince >= AGENT_BOOT_MS) t.inputShown = true
       const resumeChanged = t.resumeObserved === true && (!present || (agentId !== null && t.agentId !== agentId))
       if (present && agentId) t.agentId = agentId
       if (resumeChanged) t.resumeObserved = undefined

@@ -19,6 +19,7 @@ import type { CanvasViewStore } from './store'
 import { CanvasViewProvider } from './context'
 import { installCanvasSlots, type NodeDockProps } from './slots'
 import CanvasNode from './CanvasNode'
+import { useCanvasUi } from './uiState'
 import { useDragStore } from '../drag'
 import { INITIAL_DRAG_STATE, type DragState } from '../drag/types'
 
@@ -133,6 +134,18 @@ const twoNodes = () => canvasDocument([
 ])
 
 describe('CanvasNode', () => {
+  it('a node outside the focused worktree recedes without turning see-through', () => {
+    const store = open(threeNodes())
+    render(store, ['n1'])
+    const node = () => container.querySelector<HTMLElement>('[data-node-id="n1"]')!
+    expect(node().querySelector('[data-worktree-dim]')).toBeNull()
+    act(() => useCanvasUi.getState().setFocusedWorktree('other'))
+    expect(node().querySelector('[data-worktree-dim]')).not.toBeNull()
+    expect(node().style.opacity).toBe('1')
+    act(() => useCanvasUi.getState().clearWorktreeLens())
+    expect(node().querySelector('[data-worktree-dim]')).toBeNull()
+  })
+
   it('hides the drag source while the ghost stands in', () => {
     const store = open(twoNodes())
     act(() => store.getState().focusNode('n1'))
