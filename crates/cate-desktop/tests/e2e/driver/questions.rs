@@ -1,6 +1,6 @@
 //! Questions before work is lost or a workspace is trusted.
 
-use super::{App, Command, MouseButton, fs};
+use super::{App, Command, MouseButton, engines, fs};
 
 /// Whether the process still runs `sleep`.
 pub(super) fn runs(pid: &str) -> bool {
@@ -152,5 +152,33 @@ fn closing_a_canvas_asks_about_its_running_program_and_undo_restores_it() {
     app.wait_for("the program to end", |_| (!runs(&pid)).then_some(()));
     app.key("cmd-z");
     app.wait_element("AXRadioButton", "Canvas");
+    app.wait_element("AXButton", "Focus terminal");
+}
+
+/// Whether the test's own child has ended.
+fn ended(pid: u32) -> bool {
+    let output = Command::new("/bin/ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    let state = String::from_utf8_lossy(&output.stdout);
+    state.trim().is_empty() || state.contains('Z')
+}
+
+/// Nothing runs, so nothing is asked. Opening it again shows what was there.
+#[test]
+fn a_stopped_workspace_opens_again_with_its_canvas() {
+    let mut app = App::start_prepared("stop-and-open", None, |root, _| engines::install(root));
+    app.click("AXButton", "Terminal");
+    app.wait_element("AXButton", "Focus terminal");
+    app.click("AXButton", "Settings");
+    app.click("AXButton", "Runtime settings");
+    app.click("AXButton", "Stop Workspace\u{2026}");
+    app.wait_element("AXGroup", "Workspace stopped");
+    // The fixture's own runtime is gone; what opens now is another one.
+    app.wait_for("the runtime to end", |app| {
+        ended(app.engine.id()).then_some(())
+    });
+    app.click("AXButton", "Open Workspace");
     app.wait_element("AXButton", "Focus terminal");
 }

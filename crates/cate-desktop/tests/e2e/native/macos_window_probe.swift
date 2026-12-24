@@ -114,17 +114,6 @@ struct MacOSWindowProbe {
                     bind: args[5])
                 return
             }
-            if args.count == 6, args[0] == "desktop-runtime-mismatch",
-               let pid = Int32(args[1]), pid > 0 {
-                try display.requireInputSession()
-                guard #available(macOS 14.0, *) else {
-                    throw ProbeError("the native runtime mismatch requires macOS 14 or newer")
-                }
-                try await MacOSProbeInput.verifyRuntimeMismatch(
-                    pid: pid, report: URL(fileURLWithPath: args[2]), runtimeCompatibility: args[3],
-                    appCompatibility: args[4], appRelease: args[5])
-                return
-            }
             if args.count == 4, args[0] == "desktop-markdown-preview",
                let pid = Int32(args[1]), pid > 0, ["plain", "list", "quote"].contains(args[3]) {
                 try display.requireInputSession()
@@ -144,9 +133,9 @@ struct MacOSWindowProbe {
             let extendedWorkspaceModes = ["desktop-review", "desktop-pdf", "desktop-app-shell"]
             if let mode = args.first, args.count == (extendedWorkspaceModes.contains(mode) ? 5 : workspaceModes.contains(mode) ? 4 : 3),
                ["desktop-live-agent",
-                "desktop-repository", "desktop-repository-history", "desktop-canvas-worktrees", "desktop-files", "desktop-pdf", "desktop-file-drop", "desktop-canvas-drop", "desktop-browser-library", "desktop-engine-recovery",
+                "desktop-repository", "desktop-repository-history", "desktop-canvas-worktrees", "desktop-files", "desktop-pdf", "desktop-file-drop", "desktop-canvas-drop", "desktop-browser-library",
                 "desktop-review", "desktop-relations", "desktop-dock", "desktop-warnings",
-                "desktop-workspace-history", "desktop-runtime-lifecycle", "desktop-remote-picker",
+                "desktop-workspace-history", "desktop-remote-picker",
                 "desktop-shell", "desktop-app-shell"].contains(mode) ||
                browserModes.contains(mode),
                let pid = Int32(args[1]), pid > 0 {
@@ -167,8 +156,6 @@ struct MacOSWindowProbe {
                 } else if args[0] == "desktop-workspace-history" {
                     try await MacOSProbeInput.verifyWorkspaceHistory(pid: pid, report: report,
                         workspace: URL(fileURLWithPath: args[3], isDirectory: true))
-                } else if args[0] == "desktop-runtime-lifecycle" {
-                    try await MacOSProbeInput.verifyRuntimeLifecycle(pid: pid, report: report)
                 } else if args[0] == "desktop-remote-picker" {
                     try await MacOSProbeInput.verifyRemotePicker(pid: pid, report: report,
                         workspace: URL(fileURLWithPath: args[3], isDirectory: true))
@@ -216,8 +203,6 @@ struct MacOSWindowProbe {
                         usePhysicalInput: mode != "desktop-browser-panel",
                         verifyEditorWheelRouting: mode == "desktop-browser-wheel-routing",
                         verifyTitleDrag: mode == "desktop-browser-title-drag")
-                } else if args[0] == "desktop-engine-recovery" {
-                    try await MacOSProbeInput.verifyEngineRecovery(pid: pid, report: report)
                 } else if args[0] == "desktop-review" {
                     try await MacOSProbeInput.verifyReview(pid: pid, source: args[3],
                         workspace: URL(fileURLWithPath: args[4], isDirectory: true), report: report)

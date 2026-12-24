@@ -166,16 +166,10 @@ impl WorkspacesView {
         else {
             return None;
         };
-        let mut shown = if let Some(problem) = connection_problem.as_deref() {
-            let folder = folder.clone();
-            let retry = StatusAction::new("workspace-retry-connection", "Try again", {
-                let folder = folder.clone();
-                move |view, _, cx| view.request(Request::RetryConnection(folder.clone()), cx)
-            });
-            self.problem_status(&folder, problem, retry)
-        } else if let Some(prompt) = engine_recovery.clone() {
+        let mut shown = if let Some(prompt) = engine_recovery.clone() {
             // Legacy has no engine rollback; this is its "Could not start"
-            // state, whose Try again restores the engine that started.
+            // state, whose Try again restores the engine that started. It
+            // comes first: until then every dial fails.
             let restoring = folder.clone();
             Status {
                 title: "Could not start".into(),
@@ -198,6 +192,13 @@ impl WorkspacesView {
                 ],
                 ..Status::default()
             }
+        } else if let Some(problem) = connection_problem.as_deref() {
+            let folder = folder.clone();
+            let retry = StatusAction::new("workspace-retry-connection", "Try again", {
+                let folder = folder.clone();
+                move |view, _, cx| view.request(Request::RetryConnection(folder.clone()), cx)
+            });
+            self.problem_status(&folder, problem, retry)
         } else if let Some(updating) = self.updating_status() {
             updating
         } else if let Some(control) = runtime_update.as_deref() {
@@ -344,12 +345,18 @@ impl WorkspacesView {
         cx: &mut Context<Self>,
     ) {
         let on_card = self.status_card.focus.is_focused(window);
-        let held = on_card || self.cover.focus.is_focused(window);
+        // The opening screen may leave it with its frame, gone by now.
+        let held = on_card
+            || self.cover.focus.is_focused(window)
+            || self.status_card.frame.is_focused(window);
         if !self.covered() {
             if let Some(returns) = self.cover.returns.take()
                 && (held || window.focused(cx).is_none())
             {
                 window.defer(cx, move |window, cx| window.focus(&returns, cx));
+            } else if held && matches!(self.snapshot.screen, Screen::Workspace { .. }) {
+                // The canvas takes it when nobody has it.
+                window.blur(cx);
             }
             return;
         }

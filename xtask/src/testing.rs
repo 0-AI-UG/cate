@@ -684,14 +684,6 @@ pub(crate) fn older_fixture_engine(
     product_fixture_engine(root, target, isolated, name, compatibility)
 }
 
-/// An older product whose runtime speaks the next wire version: a runtime this
-/// desktop cannot use and must not try to replace.
-#[cfg(unix)]
-pub(crate) fn newer_wire_fixture_engine(root: &Path, target: &Path, name: &str) -> Result<PathBuf> {
-    let compatibility = cate_protocol::COMPATIBILITY_VERSION + 1;
-    product_fixture_engine(root, target, false, name, Some(compatibility))
-}
-
 #[cfg(unix)]
 fn product_fixture_engine(
     root: &Path,

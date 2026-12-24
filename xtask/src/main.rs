@@ -267,16 +267,13 @@ fn help() {
   test-native --desktop <app>   Verify a signed Cate desktop window on macOS\n\
   test-native --desktop-workspace <app> Render a live isolated workspace in signed Cate\n\
   test-native --desktop-workspace-history <app> Close, restore, and forget a local workspace in signed Cate\n\
-  test-native --desktop-runtime-lifecycle <app> Confirm and cancel Stop, then explicitly restart the workspace runtime\n\
   test-native --desktop-remote-picker <app>     Open a fixture SSH workspace through the native picker\n\
   test-native --desktop-warnings <app> Verify the preserved document warning in signed Cate\n\
-  test-native --desktop-engine-recovery <app> Recover a previous signed engine from the workspace header\n\
   test-native --desktop-review <app> Verify agent Review source filtering and captured diffs\n\
   test-native --desktop-relations <app> Verify the minimap shortcut, the canvas menu and the color of connections\n\
   test-native --desktop-dock <app> Verify the empty-window chooser, new tabs and Split Right\n\
   test-native --desktop-shell <app> Drive the menu bar, shell shortcuts and sidebar row menus in signed Cate\n\
   test-native --desktop-app-shell <app> Open File > New Window, replay Help > Show Tutorial and change Settings › Sidebar in signed Cate\n\
-  test-native --desktop-runtime-mismatch <app> Show both wire versions for a newer runtime, then Retry once it is replaced\n\
   test-native --desktop-terminal-ime Verify AppKit marked-text callbacks on a terminal canvas\n\
   test-native --desktop-live-agent <app> Observe a running Codex fixture in signed Cate\n\
   test-native --desktop-repository <app> Verify staged and working diffs in signed Cate\n\
@@ -336,7 +333,6 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
         && (flag == "--desktop-workspace"
             || flag == "--desktop-warnings"
             || flag == "--desktop-workspace-history"
-            || flag == "--desktop-runtime-lifecycle"
             || flag == "--desktop-remote-picker"
             || flag == "--desktop-live-agent"
             || flag == "--desktop-repository"
@@ -356,13 +352,11 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
             || flag == "--desktop-browser-address-drag"
             || flag == "--desktop-browser-tab-close"
             || flag == "--desktop-browser-concurrent"
-            || flag == "--desktop-engine-recovery"
             || flag == "--desktop-review"
             || flag == "--desktop-relations"
             || flag == "--desktop-dock"
             || flag == "--desktop-shell"
             || flag == "--desktop-app-shell"
-            || flag == "--desktop-runtime-mismatch"
             || flag == "--desktop")
     {
         #[cfg(target_os = "macos")]
@@ -374,8 +368,6 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
             native_window::verify_workspace_history(Path::new(bundle))
         } else if flag == "--desktop-remote-picker" {
             native_window::verify_remote_picker(Path::new(bundle))
-        } else if flag == "--desktop-runtime-lifecycle" {
-            native_window::verify_runtime_lifecycle(Path::new(bundle))
         } else if flag == "--desktop-live-agent" {
             native_window::verify_live_agent(Path::new(bundle))
         } else if flag == "--desktop-repository"
@@ -417,8 +409,6 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
             native_window::verify_browser_tab_close(Path::new(bundle))
         } else if flag == "--desktop-browser-concurrent" {
             native_window::verify_browser_concurrent(Path::new(bundle))
-        } else if flag == "--desktop-engine-recovery" {
-            native_window::verify_engine_recovery(Path::new(bundle))
         } else if flag == "--desktop-review" {
             native_window::verify_review(Path::new(bundle))
         } else if flag == "--desktop-relations" {
@@ -429,8 +419,6 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
             native_window::verify_shell(Path::new(bundle))
         } else if flag == "--desktop-app-shell" {
             native_window::verify_app_shell(Path::new(bundle))
-        } else if flag == "--desktop-runtime-mismatch" {
-            native_window::verify_runtime_mismatch(Path::new(bundle))
         } else {
             native_window::verify_desktop(Path::new(bundle))
         };

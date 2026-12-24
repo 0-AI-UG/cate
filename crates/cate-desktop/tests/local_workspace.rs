@@ -1180,64 +1180,6 @@ fn seed_native_desktop_runtime_lifecycle_fixture() {
 }
 
 #[test]
-#[ignore = "fixture producer for the signed native desktop engine recovery probe"]
-fn seed_native_desktop_engine_recovery_fixture() {
-    use std::io::Read;
-
-    run(async {
-        let (fixture, root, device) = native_engine_recovery_paths();
-        let mut secret = Vec::new();
-        std::io::stdin().take(257).read_to_end(&mut secret).unwrap();
-        let signer = SigningKey::from_pkcs8(&secret).unwrap();
-        secret.fill(0);
-        let previous = install_update_source_with_signer(&root, &signer);
-        let quoted = |path: &Path| format!("'{}'", path.to_str().unwrap().replace('\'', "'\\''"));
-        let failing = fixture.join("failing-engine");
-        fs::write(
-            &failing,
-            format!(
-                "#!/bin/sh\ncase \"$1\" in\nversion) exec {} \"$@\" ;;\nserve) printf 'candidate serve attempted\\n' >> {} ;;\nesac\nexit 78\n",
-                quoted(&executable()),
-                quoted(&fixture.join("candidate-serve-attempts")),
-            ),
-        )
-        .unwrap();
-        fs::set_permissions(&failing, fs::Permissions::from_mode(0o700)).unwrap();
-        let failed = install_with_signer(&root, &failing, &signer, |_| {});
-        let pins =
-            DeviceEnginePins::initialize(device, root, failed.release().manifest().target.clone())
-                .await
-                .unwrap();
-        let verifier = InstalledEngineVerifier::new();
-        assert!(pins.select_current(&verifier, &previous).await.unwrap());
-        assert!(pins.select_current(&verifier, &failed).await.unwrap());
-        assert_eq!(
-            pins.current().await.unwrap().as_ref(),
-            Some(&failed.release().manifest().build)
-        );
-    });
-}
-
-#[test]
-#[ignore = "fixture assertion for the signed native desktop engine recovery probe"]
-fn verify_native_desktop_engine_recovery_fixture() {
-    run(async {
-        let (fixture, root, device) = native_engine_recovery_paths();
-        let pins = DeviceEnginePins::open(device, root, cate_protocol::BuildInfo::default().target)
-            .await
-            .unwrap();
-        assert_eq!(
-            pins.current().await.unwrap().as_deref(),
-            Some("cate-test-update-source")
-        );
-        assert_eq!(
-            fs::read(fixture.join("candidate-serve-attempts")).unwrap(),
-            b"candidate serve attempted\n"
-        );
-    });
-}
-
-#[test]
 #[ignore = "fixture producer for test-update --scenario packaged-app-recovery"]
 fn seed_packaged_app_recovery_engine() {
     run(async {

@@ -1709,9 +1709,8 @@
             "line": 7,
             "column": 1
           },
-          "path": "crates/cate-desktop/tests/phase2_canvas_resume/runtime_isolation.rs",
-          "test": "the_native_canvas_keeps_panning_while_its_owned_runtime_cannot_answer_activity",
-          "gap": "signed-probe-takes-the-focus"
+          "path": "crates/cate-desktop/tests/e2e/driver/connections.rs",
+          "test": "the_canvas_pans_while_its_runtime_cannot_answer"
         },
         {
           "source": {

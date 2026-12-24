@@ -170,14 +170,6 @@ struct CanvasResumeProbe {
 
     private func measure(_ mode: String, root: URL) async throws -> [PanSample] {
         switch mode {
-        case "runtime-stopped":
-            try announce("canvas-runtime-ready", in: root)
-            try await waitForMarker("canvas-runtime-stopped", in: root)
-            let first = try await pan(whileAway: nil, pixels: -24)
-            let continued = try await pan(whileAway: nil, pixels: -24)
-            try announce("canvas-runtime-panned", in: root)
-            try await waitForMarker("canvas-runtime-resumed", in: root)
-            return [first, continued]
         case "runtime-backlog":
             let control = try await pan(whileAway: nil, pixels: -24,
                                         freeze: Backlog(root: root, generateOutput: false))
@@ -193,13 +185,6 @@ struct CanvasResumeProbe {
 
     private func announce(_ name: String, in root: URL) throws {
         try Data().write(to: root.appendingPathComponent(name), options: .atomic)
-    }
-
-    private func waitForMarker(_ name: String, in root: URL, budget: Duration = .seconds(8)) async throws {
-        let path = root.appendingPathComponent(name).path
-        let _: Bool = try await Self.wait(until: clock.now.advanced(by: budget), for: name) {
-            FileManager.default.fileExists(atPath: path) ? true : nil
-        }
     }
 
     private struct Backlog {

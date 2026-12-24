@@ -108,9 +108,8 @@ impl App {
     }
 
     fn wait_workspace(&mut self) {
-        self.wait_for("the workspace window", |app| {
-            app.find("AXGroup", "Open a surface")
-        });
+        // It takes keys once its rows can be used.
+        self.wait_element("AXButton", "Canvas");
     }
 
     /// Starts the app with the workspace. Without `trusted` it asks first.

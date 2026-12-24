@@ -1026,6 +1026,8 @@ enum WorkspaceOpen {
 #[derive(Default)]
 struct WorkspaceViewSeed {
     notice: Option<String>,
+    /// Why an update during the open did not work.
+    update_failed: Option<String>,
     handoff: Option<FileHandoff>,
     activity: Option<Arc<cate_desktop::AgentNotificationSnapshot>>,
 }
@@ -2171,7 +2173,7 @@ impl Owner {
                 result = Box::pin(opening.step(workspaces.host())) => {
                     match result.map_err(io::Error::other)? {
                     Some(SelectedWorkspaceProgress::HistoryRecorded(result)) => {
-                        break result.err().map(|error| format!("Saving workspace history: {error}")).or(update_failed);
+                        break result.err().map(|error| format!("Saving workspace history: {error}"));
                     }
                     Some(SelectedWorkspaceProgress::Updating(stage)) => {
                         show_update(&self.updates, update_step(stage, update_approved));
@@ -2251,6 +2253,7 @@ impl Owner {
             connection,
             WorkspaceViewSeed {
                 notice: history_notice,
+                update_failed,
                 handoff,
                 activity: None,
             },
@@ -2316,6 +2319,7 @@ impl Owner {
     ) -> io::Result<Option<WorkspaceStopped>> {
         let WorkspaceViewSeed {
             mut notice,
+            mut update_failed,
             handoff: mut incoming_handoff,
             activity: mut initial_activity,
         } = seed;
@@ -2353,7 +2357,6 @@ impl Owner {
         )> = None;
         let mut published_runtime_update = None;
         let mut update_approved = false;
-        let mut update_failed = None;
         let mut repository = RepositorySession::default();
         let mut worktree_lifecycle = WorktreeLifecycle::default();
         let git_ended = Arc::new(Notify::new());
@@ -2756,6 +2759,12 @@ impl Owner {
                     None
                 }
             };
+            // The card for a failed update says it; a dialog would cover it.
+            if engine_recovery.is_none() {
+                notice = notice.or(update_failed.take());
+            } else if let Some(failure) = update_failed.take() {
+                eprintln!("cate-desktop: {failure}");
+            }
             let canvas_changed = changed
                 || (document.is_some()
                     && published_document.as_ref().is_some_and(|published| {
@@ -3049,7 +3058,6 @@ impl Owner {
                                 show_update(&self.updates, None);
                                 if !matches!(result, Ok(None)) {
                                     update_failed = update_failure(result);
-                                    notice.clone_from(&update_failed);
                                 }
                             }
                             _ => {}

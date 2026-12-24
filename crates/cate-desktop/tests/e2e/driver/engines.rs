@@ -32,6 +32,18 @@ impl Engines {
         }
     }
 
+    /// The build new runtimes start with.
+    pub(super) fn current(&self) -> String {
+        let target = BuildInfo::default().target;
+        let (device, engines) = (self.root.join("device"), self.root.join("engines"));
+        wait(async {
+            let pins = DeviceEnginePins::open(device, engines, target)
+                .await
+                .unwrap();
+            pins.current().await.unwrap().unwrap()
+        })
+    }
+
     /// Installs `source` and makes it the current one. `change` says what of
     /// its release differs from the engine under test.
     pub(super) fn install(&self, source: &Path, change: impl FnOnce(&mut EngineReleaseManifest)) {
@@ -66,16 +78,19 @@ impl Engines {
         .install(&engines, fs::File::open(source).unwrap())
         .unwrap();
         let device = self.root.join("device");
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(async {
-                let pins = DeviceEnginePins::initialize(device, engines, manifest.target)
-                    .await
-                    .unwrap();
-                let verifier = InstalledEngineVerifier::new();
-                assert!(pins.select_current(&verifier, &installed).await.unwrap());
-            });
+        wait(async {
+            let pins = DeviceEnginePins::initialize(device, engines, manifest.target)
+                .await
+                .unwrap();
+            let verifier = InstalledEngineVerifier::new();
+            assert!(pins.select_current(&verifier, &installed).await.unwrap());
+        });
     }
+}
+
+fn wait<T>(work: impl Future<Output = T>) -> T {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build();
+    runtime.unwrap().block_on(work)
 }

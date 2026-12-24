@@ -1,6 +1,10 @@
 //! A workspace whose connection breaks, and how it comes back.
 
-use super::{App, MouseButton, TOOL, artifact, engines, start_desktop, start_engine};
+use super::{
+    App, DriverRequest, MouseButton, TOOL, artifact,
+    engines::{self, Engines},
+    start_desktop, start_engine,
+};
 use cate_foundation::{
     paths::{DataPaths, WorkspacePaths},
     prepare_private_directory,
@@ -369,15 +373,37 @@ fn a_refused_folder_opens_by_itself_once_the_other_one_ended() {
     let mut app = refused_inner_folder("overlap-waits");
     app.engine.kill().unwrap();
     // It is tried again every 20 seconds.
+    wait_long(&mut app, "the folder to open", |app| {
+        app.find("AXButton", "Trust and open").is_some()
+    });
+}
+
+fn wait_long(app: &mut App, what: &str, mut ready: impl FnMut(&mut App) -> bool) {
     let started = Instant::now();
-    while app.find("AXButton", "Trust and open").is_none() {
+    while !ready(app) {
         assert!(
-            started.elapsed() < Duration::from_secs(40),
-            "it did not open"
+            started.elapsed() < Duration::from_secs(60),
+            "timed out waiting for {what}"
         );
         std::thread::sleep(Duration::from_millis(200));
     }
 }
+
+/// The workspace runs with the older engine, which is installed too.
+fn older_runtime(root: &Path, serve: &mut Command) -> Engines {
+    let older = artifact("CATE_E2E_OLDER_ENGINE");
+    let mut command = Command::new(&older);
+    command.env_clear().current_dir(root).args(serve.get_args());
+    *serve = command;
+    let engines = Engines::new(root);
+    engines.install(&older, |release| {
+        release.build = OLDER_BUILD.into();
+        release.version = "0.0.0".into();
+    });
+    engines
+}
+
+const OLDER_BUILD: &str = "cate-test-update-source";
 
 /// An older runtime works on; an update would end its program, so it waits for
 /// an answer. Then the card stays until the new runtime has the workspace.
@@ -385,14 +411,7 @@ fn a_refused_folder_opens_by_itself_once_the_other_one_ended() {
 fn a_busy_older_runtime_is_updated_after_a_question() {
     let mut installed = None;
     let mut app = App::start_prepared("older-runtime", None, |root, serve| {
-        let engines = installed.insert(engines::Engines::new(root));
-        engines.install(&artifact("CATE_E2E_OLDER_ENGINE"), |release| {
-            release.build = "cate-test-update-source".into();
-            release.version = "0.0.0".into();
-        });
-        let mut older = Command::new(artifact("CATE_E2E_OLDER_ENGINE"));
-        older.env_clear().current_dir(root).args(serve.get_args());
-        *serve = older;
+        installed = Some(older_runtime(root, serve));
     });
     app.click("AXButton", "Terminal");
     app.wait_element("AXButton", "Focus terminal");
@@ -432,18 +451,115 @@ fn a_busy_older_runtime_is_updated_after_a_question() {
         (shown("Updating the workspace") || shown("Reopening the workspace")).then_some(())
     });
     // Checking the new engine reads all of it, slowly in a test build.
-    let started = Instant::now();
-    loop {
+    wait_long(&mut app, "the workspace on the new engine", |app| {
         let elements = app.elements();
-        if !elements.iter().any(|e| e.label.ends_with(" the workspace"))
+        !elements.iter().any(|e| e.label.ends_with(" the workspace"))
             && elements.iter().any(|e| e.label == "Focus terminal")
-        {
-            break;
-        }
-        assert!(
-            started.elapsed() < Duration::from_secs(60),
-            "the new engine did not take over"
+    });
+}
+
+/// Like Electron: Enter in the password field answers `ssh`.
+#[test]
+fn enter_sends_the_ssh_password() {
+    let list = listed(r#"{"target":{"kind":"ssh","command":"ssh box"},"folder":"/srv/shop"}"#);
+    let mut app = App::start_with(
+        "ssh-password",
+        &[],
+        None,
+        &[("local-workspace-history.json", &list)],
+    );
+    let root = app.fixture.root().to_owned();
+    let ssh = root.join("tools/ssh");
+    let script = format!(
+        "#!/bin/sh\n\"$SSH_ASKPASS\" \"dev@box's password:\" > '{0}/answer' && \
+         mv '{0}/answer' '{0}/password'\nexit 255\n",
+        root.display()
+    );
+    fs::write(&ssh, script).unwrap();
+    let row = app.wait_for("the listed workspace", |app| {
+        let rows = app.elements();
+        rows.into_iter()
+            .find(|e| e.role == "AXButton" && e.label.contains("/srv/shop"))
+    });
+    app.press_at(MouseButton::Left, row.center());
+    app.wait_focused("AXTextField SSH response");
+    app.text("hunter two");
+    app.key("enter");
+    let password = app.wait_for("the password at ssh", |_| {
+        fs::read_to_string(root.join("password")).ok()
+    });
+    assert_eq!(password.trim_end_matches('\n'), "hunter two");
+    app.wait_gone("AXGroup", "SSH Authentication");
+}
+
+/// The runtime stands still, not the canvas; the terminal answers afterwards.
+#[test]
+fn the_canvas_pans_while_its_runtime_cannot_answer() {
+    let mut app = App::start("runtime-stands-still", &[], None);
+    app.click("AXButton", "Canvas");
+    app.click("AXButton", "Add Terminal");
+    app.wait_element("AXButton", "Focus terminal");
+    app.click("AXButton", "Focus terminal");
+    let pid = rustix::process::Pid::from_raw(app.engine.id() as i32).unwrap();
+    let signal = |signal| rustix::process::kill_process(pid, signal).unwrap();
+    let before = app.wait_element("AXButton", "Focus terminal");
+    let window = app.window().unwrap().id;
+    signal(rustix::process::Signal::STOP);
+    // The free canvas, left below the toolbar.
+    app.driver
+        .send(&DriverRequest::Scroll {
+            window,
+            x: 330.0,
+            y: 640.0,
+            dx: 0,
+            dy: -40,
+        })
+        .unwrap();
+    app.wait_for("the canvas to pan by 40 points", |app| {
+        app.find("AXButton", "Focus terminal")
+            .filter(|terminal| (before.y - terminal.y - 40.0).abs() < 1.0)
+    });
+    let answered = app.fixture.root().join("home/answered");
+    app.text(": > \"$HOME/answered\"\n");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!answered.exists());
+    signal(rustix::process::Signal::CONT);
+    app.wait_for("the terminal to answer", |_| {
+        answered.exists().then_some(())
+    });
+}
+
+/// The newest engine cannot serve; the one before it takes over when asked.
+#[test]
+fn try_again_starts_the_previous_engine() {
+    let mut installed = None;
+    let prepare = |root: &Path, serve: &mut Command| {
+        let engines = installed.insert(older_runtime(root, serve));
+        let failing = root.join("failing-engine");
+        let script = format!(
+            "#!/bin/sh\ncase \"$1\" in\nversion) exec '{}' \"$@\" ;;\n\
+             serve) echo serve >> '{}/failed-serves' ;;\nesac\nexit 78\n",
+            artifact("CATE_E2E_ENGINE").display(),
+            root.display()
         );
-        std::thread::sleep(Duration::from_millis(200));
-    }
+        fs::write(&failing, script).unwrap();
+        fs::set_permissions(&failing, fs::Permissions::from_mode(0o700)).unwrap();
+        engines.install(&failing, |_| {});
+    };
+    // Nothing runs, so the update starts by itself.
+    let mut app = App::launch_prepared("previous-engine", &[], None, &[], true, prepare);
+    let failed = app.fixture.root().join("failed-serves");
+    app.wait_for("the newest engine to fail", |_| {
+        failed.exists().then_some(())
+    });
+    // It has ten seconds to answer.
+    wait_long(&mut app, "the failed update", |app| {
+        app.find("AXGroup", "Could not start").is_some()
+    });
+    assert!(app.find("AXButton", "OK").is_none(), "a dialog on the card");
+    app.click("AXButton", "Try again");
+    app.wait_gone("AXGroup", "Could not start");
+    app.wait_element("AXButton", "Terminal");
+    assert_eq!(fs::read_to_string(failed).unwrap(), "serve\n");
+    assert_eq!(installed.unwrap().current(), OLDER_BUILD);
 }
