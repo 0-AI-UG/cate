@@ -1511,6 +1511,15 @@ impl Owner {
                     _ => continue,
                 }
             };
+            // A workspace the window still has open shows its live connection.
+            let (show, _shown) = tokio::sync::oneshot::channel();
+            let kept =
+                if matches!(intent, WorkspaceOpen::Saved) && drive_state.open.can_show(&folder) {
+                    drive_state.open.take_live(&folder, show).await
+                } else {
+                    None
+                };
+            let intent = kept.map_or(intent, WorkspaceOpen::Kept);
             self.close_machine_folder(&mut machine_folders);
             if !matches!(intent, WorkspaceOpen::Start(_)) {
                 stopped_workspace = None;

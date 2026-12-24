@@ -39,6 +39,34 @@ impl App {
         folder.display().to_string()
     }
 
+    /// Trusts and opens a folder this device did not know.
+    fn trust_folder(&mut self, folder: &Path) {
+        self.open_folder(folder);
+        self.wait_active("AXButton", "Don't open");
+        self.click("AXButton", "Trust and open");
+        self.wait_open(folder);
+    }
+
+    /// Waits until the window shows this workspace's canvas.
+    fn wait_open(&mut self, folder: &Path) {
+        let name = folder.file_name().unwrap().to_str().unwrap();
+        let title = format!("{name} \u{b7} Cate");
+        self.wait_for(&format!("{name} to show"), |app| {
+            app.window().filter(|window| window.title == title)?;
+            app.find("AXGroup", "Drop files into workspace temporary folder")
+        });
+    }
+
+    /// Waits until a workspace that is not shown is connected again.
+    fn wait_kept(&mut self, folder: &Path) {
+        let row = Self::row(folder);
+        self.wait_for(&format!("{row} to stay connected"), |app| {
+            app.find("AXButton", &row)?;
+            let status = app.find_in(&row, "AXImage", "Reconnecting");
+            status.is_none().then_some(())
+        });
+    }
+
     fn click_row(&mut self, folder: &Path) {
         self.click("AXButton", &Self::row(folder));
     }
@@ -104,4 +132,19 @@ fn choosing_another_workspace_leaves_the_one_that_opens() {
     // Its canvas has the keyboard.
     app.key("c");
     app.wait_element("AXRadioButton", "Canvas");
+}
+
+/// The runtime does not answer meanwhile, so nothing was dialed again.
+#[test]
+fn an_open_workspace_shows_its_live_connection() {
+    let mut app = App::launch("sidebar-live", &[], None, &[], false);
+    app.click("AXButton", "Trust and open");
+    let project = app.project();
+    app.wait_open(&project);
+    let beside = app.serve_beside("beside");
+    app.trust_folder(&beside.folder);
+    app.wait_kept(&project);
+    pause(&app.engine);
+    app.click_row(&project);
+    app.wait_open(&project);
 }
