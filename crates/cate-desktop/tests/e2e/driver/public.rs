@@ -1,12 +1,20 @@
 //! Public websites in a Browser, drawn by the real page host. The names and
 //! addresses are public, the sites are listeners on this machine.
 
+mod certificates;
 mod web;
 
 use super::{App, artifact};
+use cate_foundation::paths::{DataPaths, WorkspacePaths};
+use certificates::{Certificates, Kind};
 use serde_json::json;
-use std::fs;
+use std::{fs, os::unix::fs::DirBuilderExt, path::PathBuf};
 use web::{Answer, Request, Web};
+
+/// What a terminal runs: it reads the page as an agent does, when asked.
+const READER: &str = ": > \"$HOME/reads\"; while :; do if [ -e \"$HOME/look\" ]; then \
+     '{cli}' browser snapshot > \"$HOME/seen\" 2>&1; /bin/rm \"$HOME/look\"; \
+     fi; /bin/sleep 0.05; done";
 
 /// The app on a network with one site behind these names.
 struct Public {
@@ -28,26 +36,46 @@ impl Public {
     /// Opens a Browser whose names lead to `site`, each at its own address.
     fn open(
         name: &'static str,
-        names: &[&str],
+        names: &[(&str, Kind)],
         site: impl Fn(&Request) -> Answer + Send + Sync + 'static,
     ) -> Self {
-        let web = Web::serve(site);
-        let mut network = json!({ "names": {}, "listeners": {} });
-        for (at, name) in names.iter().enumerate() {
-            let address = format!("93.184.216.{}", at + 1);
-            network["listeners"][format!("{address}:80")] =
-                format!("127.0.0.1:{}", web.port()).into();
-            network["names"][*name] = json!([address]);
-        }
+        let mut web = None;
         let mut app = App::launch_program(
             artifact("CATE_E2E_PAGE_APP"),
             name,
             &[],
-            None,
+            Some(&READER.replace("{cli}", artifact("CATE_E2E_CLI").to_str().unwrap())),
             &[],
             true,
-            |root, _| fs::write(root.join("network.json"), network.to_string()).unwrap(),
+            |root, _| {
+                let certificates = Certificates::make(&root.join("certificates"), names);
+                let web = web.insert(Web::serve(&certificates, site));
+                let mut network = json!({ "names": {}, "listeners": {} });
+                for (at, (name, _)) in names.iter().enumerate() {
+                    let address = format!("93.184.216.{}", at + 1);
+                    for (public, port) in [(80, web.port()), (443, web.secure_port())] {
+                        network["listeners"][format!("{address}:{public}")] =
+                            format!("127.0.0.1:{port}").into();
+                    }
+                    network["names"][*name] = json!([address]);
+                }
+                fs::write(root.join("network.json"), network.to_string()).unwrap();
+                // Only a page host built for tests looks for this file.
+                let data = DataPaths::new(root).unwrap();
+                let paths = WorkspacePaths::new(&root.join("project"), &data).unwrap();
+                let profile = data
+                    .device
+                    .join("browser")
+                    .join(format!("local-{}", paths.runtime_id()));
+                fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(&profile)
+                    .unwrap();
+                fs::copy(certificates.authority(), profile.join("test-authority.pem")).unwrap();
+            },
         );
+        let web = web.unwrap();
         app.wait_workspace();
         app.click("AXButton", "Browser");
         app.wait_for("the address field to have the keyboard", |app| {
@@ -68,6 +96,31 @@ impl Public {
         self.app.key("enter");
     }
 
+    /// The page as it is drawn now, as a PNG.
+    fn picture(&mut self) -> Vec<u8> {
+        self.app.wait_for("the page to be drawn", |app| {
+            let at = app.find("AXGroup", "Browser page")?.center();
+            let window = app.window()?.id;
+            app.driver.page_image(window, at).ok()
+        })
+    }
+
+    /// Waits until the page has these words, and returns all it shows. Needs
+    /// an open terminal.
+    fn read(&mut self, words: &str) -> String {
+        let home = self.app.fixture.root().join("home");
+        self.app
+            .wait_for(&format!("the page to say {words:?}"), |app| {
+                fs::write(home.join("look"), "").unwrap();
+                app.wait_for("the terminal to read the page", |_| {
+                    (!home.join("look").exists()).then_some(())
+                });
+                fs::read_to_string(home.join("seen"))
+                    .ok()
+                    .filter(|seen| seen.contains(words))
+            })
+    }
+
     /// Waits until the site was asked for, or told, a line starting like this.
     fn hear(&mut self, line: &str) -> String {
         let (web, heard) = (&self.web, &mut self.heard);
@@ -84,7 +137,11 @@ impl Public {
 fn a_public_site_loads_with_its_redirects_other_hosts_and_web_sockets() {
     let mut public = Public::open(
         "public-site",
-        &["news.example", "www.news.example", "cdn.news.example"],
+        &[
+            ("news.example", Kind::Good),
+            ("www.news.example", Kind::Good),
+            ("cdn.news.example", Kind::Good),
+        ],
         |request| match (request.host.as_str(), request.path.as_str()) {
             ("news.example", "/") => Answer::Full(
                 "301 Moved Permanently",
@@ -118,4 +175,67 @@ fn a_public_site_loads_with_its_redirects_other_hosts_and_web_sockets() {
     public.hear("socket hello");
     public.hear("missing");
     public.app.wait_element("AXButton", "Public news");
+}
+
+#[test]
+fn a_site_opens_only_with_a_certificate_that_is_valid_for_it() {
+    let mut public = Public::open(
+        "public-certificates",
+        &[
+            ("shop.example", Kind::Good),
+            ("old.example", Kind::Expired),
+            ("wrong.example", Kind::Other),
+            ("self.example", Kind::SelfSigned),
+        ],
+        |request| match (request.host.as_str(), request.path.as_str()) {
+            ("shop.example", "/live") => Answer::Echo,
+            ("shop.example", "/") => Answer::Page(
+                "<title>Secure shop</title><script>
+                const socket = new WebSocket('wss://shop.example/live');
+                socket.onopen = () => socket.send('hello');
+                socket.onmessage = event => say('socket ' + event.data);
+                fetch('https://old.example/').catch(() => say('refused'));
+                const other = new WebSocket('wss://self.example/live');
+                other.onopen = () => say('opened');
+                other.onclose = () => say('closed');
+                </script>"
+                    .into(),
+            ),
+            _ => Answer::Page("<title>Reached</title>".into()),
+        },
+    );
+    public.go_to("https://shop.example/");
+    for line in ["socket hello", "refused", "closed"] {
+        public.hear(line);
+    }
+    public.app.wait_element("AXButton", "Secure shop");
+    // The shell starts once its terminal is drawn.
+    public.app.key("cmd-t");
+    public.app.click("AXRadioButton", "Terminal");
+    let reads = public.app.fixture.root().join("home/reads");
+    public
+        .app
+        .wait_for("the terminal's shell", |_| reads.exists().then_some(()));
+    public.app.click("AXRadioButton", "Browser");
+    for (site, reason) in [
+        ("old.example", "has expired"),
+        ("wrong.example", "belongs to another site"),
+        (
+            "self.example",
+            "comes from an authority this device does not trust",
+        ),
+    ] {
+        public.app.click("AXTextField", "Web address");
+        public.go_to(&format!("https://{site}/"));
+        let page = public.read(&format!("The certificate of this site {reason}"));
+        // There is nothing to press that would open the site anyway.
+        assert!(!page.contains("button") && !page.contains("link"), "{page}");
+        if let Some(folder) = std::env::var_os("CATE_E2E_PICTURES") {
+            let picture = public.picture();
+            fs::write(PathBuf::from(folder).join(format!("{site}.png")), picture).unwrap();
+        }
+    }
+    // Nothing was asked of the three.
+    public.heard.extend(public.web.heard());
+    assert_eq!(public.heard, ["shop.example/", "shop.example/live"]);
 }

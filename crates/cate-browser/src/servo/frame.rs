@@ -1199,7 +1199,16 @@ impl RenderEnvironment {
     #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
     pub(super) fn routed(profile: &Path, dial: super::super::page_dial::Endpoint) -> Rc<Self> {
         let (port, token) = dial.credentials();
-        Self::new(profile, true, |builder, opts| {
+        Self::new(profile, true, |builder, #[allow(unused_mut)] mut opts| {
+            // Release hosts are built without this feature and know only the
+            // certificate authorities of the system.
+            #[cfg(feature = "servo-test-probes")]
+            {
+                let authority = profile.join("test-authority.pem");
+                opts.certificate_path = authority
+                    .is_file()
+                    .then(|| authority.to_str().expect("a UTF-8 profile").to_owned());
+            }
             builder
                 .opts(opts)
                 .network_dialer(std::sync::Arc::new(servo::WorkspaceDial::new(port, token)))

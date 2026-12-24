@@ -32,6 +32,7 @@ MAIN_RESOURCE_SOURCE_EVIDENCE_SHA256 = "08004fa1a2b33598e4086f63b307050b53d22bca
 TITLE_SOURCE_EVIDENCE_SHA256 = "ed3b4873c210b99677d92d5ef62823316caf5592eaa95cd7761045dfa28c3aaa"
 NATIVE_PULL_SOURCE_EVIDENCE_SHA256 = "35a4fd4c84de8b8ba6bd445c8c96af01f99e15c14987a250e0b08160ca6711ec"
 SCOPED_FAVICON_SOURCE_EVIDENCE_SHA256 = "c81aa1e0dcb4df4326a9479cacfe74f7e9574527695dfaf4ef21d42728d12674"
+PUBLIC_SITES_SOURCE_EVIDENCE_SHA256 = "23ec7e9c6601f7cbe342c0983b2fc461b8483f3d88ba3e047014b4781a82e0f7"
 EXPANDED_FAVICON_SOURCE_EVIDENCE_SHA256 = "56e22cd0b1f8ee249575267c9966d753183198351be92e1267c1cf628f4a379b"
 NATIVE_PULL_HOST_SOURCES = {
     "crates/cate-browser/src/pdf.rs": "9eab0d876a06df665dc9969b109128f9e6f0a8a3b6574fa8d7e91c279b04d599",
@@ -214,6 +215,7 @@ def main():
             candidate_lock = digest(args.candidate / "workspace/Cargo.lock")
             if candidate_lock in CURRENT_SOURCE_LOCKS:
                 selected_lock = candidate_lock
+                selected_evidence = PUBLIC_SITES_SOURCE_EVIDENCE_SHA256
     elif page_titles:
         selected_lock, selected_build, selected_evidence, schema = (
             MAIN_RESOURCE_LOCK_SHA256, MAIN_RESOURCE_BUILD, TITLE_SOURCE_EVIDENCE_SHA256, 5,

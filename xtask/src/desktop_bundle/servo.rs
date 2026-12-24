@@ -32,6 +32,8 @@ const SCOPED_FAVICON_SOURCE_EVIDENCE_SHA256: &str =
     "c81aa1e0dcb4df4326a9479cacfe74f7e9574527695dfaf4ef21d42728d12674";
 const EXPANDED_FAVICON_SOURCE_EVIDENCE_SHA256: &str =
     "56e22cd0b1f8ee249575267c9966d753183198351be92e1267c1cf628f4a379b";
+const PUBLIC_SITES_SOURCE_EVIDENCE_SHA256: &str =
+    "23ec7e9c6601f7cbe342c0983b2fc461b8483f3d88ba3e047014b4781a82e0f7";
 const SOURCE_EVIDENCE_LOCK_SHA256: &str =
     "086e66ddf7d430e869fa26b612f0880890ca84bc4b5dc36bbd14d35cfde9924d";
 // The reviewed host lock adds the already-locked dpi and rustls to cate-browser.
@@ -68,7 +70,9 @@ pub(crate) enum HostCandidate {
     NativePull,
     ScopedFavicon,
     ExpandedFavicon,
+    /// Current first-party sources on Servo as it was before public websites.
     CurrentSources,
+    PublicSites,
 }
 
 impl HostCandidate {
@@ -95,7 +99,8 @@ impl HostCandidate {
             | Self::NativePull
             | Self::ScopedFavicon
             | Self::ExpandedFavicon
-            | Self::CurrentSources => "servo-main-resource-outcome",
+            | Self::CurrentSources
+            | Self::PublicSites => "servo-main-resource-outcome",
         }
     }
 
@@ -113,6 +118,7 @@ impl HostCandidate {
             Self::NativePull => NATIVE_PULL_SOURCE_EVIDENCE_SHA256,
             Self::ScopedFavicon => SCOPED_FAVICON_SOURCE_EVIDENCE_SHA256,
             Self::ExpandedFavicon | Self::CurrentSources => EXPANDED_FAVICON_SOURCE_EVIDENCE_SHA256,
+            Self::PublicSites => PUBLIC_SITES_SOURCE_EVIDENCE_SHA256,
         }
     }
 
@@ -123,6 +129,7 @@ impl HostCandidate {
             (Self::HistoryFrames, NATIVE_PULL_SOURCE_EVIDENCE_SHA256) => Self::NativePull,
             (Self::HistoryFrames, SCOPED_FAVICON_SOURCE_EVIDENCE_SHA256) => Self::ScopedFavicon,
             (Self::HistoryFrames, EXPANDED_FAVICON_SOURCE_EVIDENCE_SHA256) => Self::ExpandedFavicon,
+            (Self::CurrentSources, PUBLIC_SITES_SOURCE_EVIDENCE_SHA256) => Self::PublicSites,
             _ => locked,
         };
         if candidate.source_evidence_sha256() != receipt.source_evidence_sha256 {
@@ -204,6 +211,7 @@ impl Receipt {
                         | HostCandidate::ScopedFavicon
                         | HostCandidate::ExpandedFavicon
                         | HostCandidate::CurrentSources
+                        | HostCandidate::PublicSites
                 )
                 && self.browser_protocol_version.map_or(
                     self.compatibility == cate_protocol::COMPATIBILITY_VERSION,
@@ -486,7 +494,8 @@ fn verify_frame(bytes: &[u8], host: &str, candidate: HostCandidate) -> Result<Op
             | HostCandidate::NativePull
             | HostCandidate::ScopedFavicon
             | HostCandidate::ExpandedFavicon
-            | HostCandidate::CurrentSources,
+            | HostCandidate::CurrentSources
+            | HostCandidate::PublicSites,
             None,
             Some(routed),
         ) => {
@@ -496,7 +505,8 @@ fn verify_frame(bytes: &[u8], host: &str, candidate: HostCandidate) -> Result<Op
                     | HostCandidate::NativePull
                     | HostCandidate::ScopedFavicon
                     | HostCandidate::ExpandedFavicon
-                    | HostCandidate::CurrentSources => 5,
+                    | HostCandidate::CurrentSources
+                    | HostCandidate::PublicSites => 5,
                     HostCandidate::HistoryFrames => 4,
                     _ => 3,
                 }
@@ -521,6 +531,7 @@ fn verify_frame(bytes: &[u8], host: &str, candidate: HostCandidate) -> Result<Op
             | HostCandidate::ScopedFavicon
             | HostCandidate::ExpandedFavicon
             | HostCandidate::CurrentSources
+            | HostCandidate::PublicSites
     );
     let supports_titles = matches!(
         candidate,
@@ -529,6 +540,7 @@ fn verify_frame(bytes: &[u8], host: &str, candidate: HostCandidate) -> Result<Op
             | HostCandidate::ScopedFavicon
             | HostCandidate::ExpandedFavicon
             | HostCandidate::CurrentSources
+            | HostCandidate::PublicSites
     );
     if !exact_mode
         || frame.main_resource_outcome != supports_outcome.then_some(true)
@@ -936,6 +948,7 @@ pub(crate) fn stage_development(
             | HostCandidate::ScopedFavicon
             | HostCandidate::ExpandedFavicon
             | HostCandidate::CurrentSources
+            | HostCandidate::PublicSites
     ) {
         return Err("native development requires an audited routed Servo host".into());
     }

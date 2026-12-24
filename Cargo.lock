@@ -760,6 +760,7 @@ dependencies = [
  "raw-window-handle",
  "resvg",
  "rustix",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",

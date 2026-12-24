@@ -65,6 +65,7 @@ required-features = ["e2e", "native-ui"]
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2-foundation = { workspace = true, features = ["NSRange", "NSString"] }
+rustls.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = { workspace = true, optional = true }

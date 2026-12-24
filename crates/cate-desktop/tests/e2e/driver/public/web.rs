@@ -1,6 +1,7 @@
 //! Websites with public names. The app's paper network leads their addresses
 //! to a listener on this machine.
 
+use super::certificates::Certificates;
 use std::{
     io::{self, Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
@@ -43,26 +44,44 @@ type Site = dyn Fn(&Request) -> Answer + Send + Sync;
 
 pub(super) struct Web {
     port: u16,
+    secure_port: u16,
     heard: Arc<Mutex<Vec<String>>>,
 }
 
 impl Web {
-    pub(super) fn serve(site: impl Fn(&Request) -> Answer + Send + Sync + 'static) -> Self {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let heard = Arc::new(Mutex::new(Vec::new()));
+    pub(super) fn serve(
+        certificates: &Certificates,
+        site: impl Fn(&Request) -> Answer + Send + Sync + 'static,
+    ) -> Self {
         let site: Arc<Site> = Arc::new(site);
-        let log = Arc::clone(&heard);
-        std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                let (site, log) = (Arc::clone(&site), Arc::clone(&log));
-                std::thread::spawn(move || {
-                    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-                    answer(stream, &*site, &log)
-                });
-            }
-        });
-        Self { port, heard }
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let listen = |tls: Option<Arc<rustls::ServerConfig>>| {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let (site, log) = (Arc::clone(&site), Arc::clone(&heard));
+            std::thread::spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    let (site, log, tls) = (Arc::clone(&site), Arc::clone(&log), tls.clone());
+                    std::thread::spawn(move || {
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                        match tls {
+                            None => answer(stream, &*site, &log),
+                            Some(tls) => secure(stream, tls, &*site, &log),
+                        }
+                    });
+                }
+            });
+            port
+        };
+        Self {
+            port: listen(None),
+            secure_port: listen(Some(certificates.server())),
+            heard,
+        }
+    }
+
+    pub(super) fn secure_port(&self) -> u16 {
+        self.secure_port
     }
 
     pub(super) fn port(&self) -> u16 {
@@ -76,7 +95,29 @@ impl Web {
     }
 }
 
-fn answer(mut stream: TcpStream, site: &Site, heard: &Mutex<Vec<String>>) -> io::Result<()> {
+fn secure(
+    mut stream: TcpStream,
+    tls: Arc<rustls::ServerConfig>,
+    site: &Site,
+    heard: &Mutex<Vec<String>>,
+) -> io::Result<()> {
+    let mut connection = rustls::ServerConnection::new(tls).map_err(io::Error::other)?;
+    if let Err(error) = connection.complete_io(&mut stream) {
+        eprintln!(
+            "{:?}: no secure connection: {error}",
+            connection.server_name()
+        );
+        return Err(error);
+    }
+    let stream = rustls::StreamOwned::new(connection, stream);
+    answer(stream, site, heard)
+}
+
+fn answer(
+    mut stream: impl Read + Write,
+    site: &Site,
+    heard: &Mutex<Vec<String>>,
+) -> io::Result<()> {
     let mut head = Vec::new();
     while !head.ends_with(b"\r\n\r\n") && head.len() < 64 * 1024 {
         let mut byte = [0];
@@ -110,16 +151,17 @@ fn answer(mut stream: TcpStream, site: &Site, heard: &Mutex<Vec<String>>) -> io:
     }
 }
 
-fn write(stream: &mut TcpStream, status: &str, headers: &str, body: &[u8]) -> io::Result<()> {
+fn write(stream: &mut impl Write, status: &str, headers: &str, body: &[u8]) -> io::Result<()> {
     write!(
         stream,
         "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     )?;
-    stream.write_all(body)
+    stream.write_all(body)?;
+    stream.flush()
 }
 
-fn echo(mut stream: TcpStream, key: &str) -> io::Result<()> {
+fn echo(mut stream: impl Read + Write, key: &str) -> io::Result<()> {
     let mut digest = Command::new("/bin/sh")
         .args([
             "-c",
