@@ -213,6 +213,52 @@ async fn loopback_stream_delivers_queued_chunks_before_end_after_the_consumer_pa
 }
 
 #[tokio::test]
+async fn a_page_elsewhere_has_all_its_connections_open_at_once() {
+    const OF_ONE_PAGE: usize = 16;
+    timeout(WAIT, async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("project");
+        fs::create_dir(&workspace).unwrap();
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+        let mut runtime = config.start_local_terminals().await.unwrap();
+        let host = identity();
+        let device = identity();
+        let access = runtime.configure_direct(loopback(), &host).await.unwrap();
+        assert!(access.approve(device.public_key()).await.unwrap());
+        let (stop, stopped) = oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
+        let listener = TcpListener::bind(loopback()).await.unwrap();
+        let endpoint = NetworkWorkspaceEndpoint::direct(
+            loopback(),
+            access.local_addr(),
+            *host.public_key(),
+            device.clone(),
+        )
+        .unwrap();
+        let mut control = LocalReconnectSession::network(
+            LocalDocumentSession::new(ClientId::new("page-connections").unwrap()),
+            endpoint,
+            declare(&device),
+        );
+        while !matches!(control.state(), ReconnectState::Live { .. }) {
+            control.step().await.unwrap();
+        }
+        let port = NonZeroU16::new(listener.local_addr().unwrap().port()).unwrap();
+        let mut open = Vec::new();
+        for _ in 0..OF_ONE_PAGE {
+            let channel = control.open_loopback_tunnel(port).await.unwrap();
+            open.push((channel, listener.accept().await.unwrap()));
+        }
+        drop(open);
+        drop(control);
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    })
+    .await
+    .expect("every connection of the page opens");
+}
+
+#[tokio::test]
 async fn ipv6_only_loopback_tunnel_uses_admitted_local_resource() {
     timeout(Duration::from_secs(30), async {
         let (listener, _ipv4_reservation) = ipv6_only_listener().await;
@@ -484,13 +530,16 @@ async fn the_surviving_browser_window_routes_loopback_through_its_live_workspace
     use cate_desktop::PageConnector;
     use tokio::net::TcpStream;
 
-    async fn browser_peer(connector: &PageConnector, nonce: [u8; 32], port: u16) -> TcpStream {
+    const NONCE: [u8; 32] = [63; 32];
+    /// `cate:` and the nonce, as the page host logs in.
+    const LOGIN: &str = "Y2F0ZTozZjNmM2YzZjNmM2YzZjNmM2YzZjNmM2YzZjNmM2YzZjNmM2YzZjNmM2YzZjNmM2YzZjNmM2YzZjNmM2YzZjNm";
+    const READY: &[u8] = b"HTTP/1.1 200 Connection Established\r\n\r\n";
+    async fn browser_peer(connector: &PageConnector, port: u16) -> TcpStream {
         let mut browser = TcpStream::connect(connector.endpoint()).await.unwrap();
-        browser.write_all(&nonce).await.unwrap();
-        let mut request = b"CBP1\x01".to_vec();
-        request.extend_from_slice(&port.to_be_bytes());
-        request.extend_from_slice(b"\x09localhost");
-        browser.write_all(&request).await.unwrap();
+        let request = format!(
+            "CONNECT localhost:{port} HTTP/1.1\r\nProxy-Authorization: Basic {LOGIN}\r\n\r\n"
+        );
+        browser.write_all(request.as_bytes()).await.unwrap();
         browser
     }
 
@@ -515,8 +564,7 @@ async fn the_surviving_browser_window_routes_loopback_through_its_live_workspace
         }
         let [mut closed, mut live] = clients;
 
-        let nonce = [63; 32];
-        let first = PageConnector::bind(loopback(), nonce).await.unwrap();
+        let first = PageConnector::bind(loopback(), NONCE).await.unwrap();
         let mut survivor = first.lease();
         assert_eq!(first.endpoint(), survivor.endpoint());
         closed.disconnect();
@@ -524,12 +572,14 @@ async fn the_surviving_browser_window_routes_loopback_through_its_live_workspace
 
         let origin = TcpListener::bind(loopback()).await.unwrap();
         let port = origin.local_addr().unwrap().port();
-        let mut browser = browser_peer(&survivor, nonce, port).await;
+        let mut browser = browser_peer(&survivor, port).await;
         let request = survivor.next_request().await.unwrap();
         assert_eq!(request.port().get(), port);
         let opening = live.prepare_loopback_tunnel(request.port()).await.unwrap();
         request.complete(Ok(opening));
-        assert_eq!(browser.read_u8().await.unwrap(), 0);
+        let mut ready = [0; READY.len()];
+        browser.read_exact(&mut ready).await.unwrap();
+        assert_eq!(ready, READY);
 
         let get = b"GET /private-window HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
         let expected = b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nsurvived";
@@ -551,12 +601,14 @@ async fn the_surviving_browser_window_routes_loopback_through_its_live_workspace
         tokio::join!(browse, serve);
 
         live.disconnect();
-        let mut denied = browser_peer(&survivor, nonce, port).await;
+        let mut denied = browser_peer(&survivor, port).await;
         let request = survivor.next_request().await.unwrap();
         let opening = live.prepare_loopback_tunnel(request.port()).await.map_err(io::Error::other);
         assert!(opening.is_err());
         request.complete(opening);
-        assert_eq!(denied.read_u8().await.unwrap(), 1);
+        let mut answer = [0; 12];
+        denied.read_exact(&mut answer).await.unwrap();
+        assert_eq!(&answer, b"HTTP/1.1 502");
         assert!(timeout(Duration::from_millis(50), origin.accept()).await.is_err());
         drop(survivor);
         stop.send(()).unwrap();
