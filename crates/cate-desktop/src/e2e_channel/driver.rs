@@ -90,6 +90,13 @@ pub enum DriverRequest {
         width: f64,
         height: f64,
     },
+    /// Opens this sample menu at a place in the window.
+    MenuSample {
+        window: isize,
+        name: String,
+        x: f64,
+        y: f64,
+    },
     /// The text on the app's own pasteboard, never the person's.
     Clipboard,
     /// Puts text on the app's own pasteboard, as if another app had copied it.

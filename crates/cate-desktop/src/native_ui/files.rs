@@ -3418,13 +3418,16 @@ impl Render for FilesPane {
                     })
                     .when(self.snapshot.search.is_some(), |bar| {
                         bar.child(
-                            design::icon_button(
-                                "workspace-search-clear",
-                                Glyph::Close,
-                                "Clear search",
-                            )
-                            .on_click(cx.listener(
-                                |view, _, window, cx| {
+                            design::Tone::Muted
+                                .of(
+                                    design::icon_button(
+                                        "workspace-search-clear",
+                                        Glyph::Close,
+                                        "Clear search",
+                                    ),
+                                    cx,
+                                )
+                                .on_click(cx.listener(|view, _, window, cx| {
                                     view.query_error = None;
                                     if let Some(query) = &view.query {
                                         query.update(cx, |input, cx| {
@@ -3433,8 +3436,7 @@ impl Render for FilesPane {
                                     }
                                     (view.on_action)(FilesAction::CancelSearch);
                                     cx.notify();
-                                },
-                            )),
+                                })),
                         )
                     })
                     .children(details),

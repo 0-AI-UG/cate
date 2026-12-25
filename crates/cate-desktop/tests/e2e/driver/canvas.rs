@@ -425,7 +425,7 @@ fn command_backspace_keeps_a_panel_that_is_only_selected() {
         // Time for a wrong close to reach the runtime and come back.
         std::thread::sleep(Duration::from_millis(400));
         assert!(app.find("AXTextField", "Filter files").is_some(), "{way}");
-        // It was selected: Delete Selected Panels closes it.
+        // It was selected: Delete Selection closes it.
         app.key("backspace");
         app.wait_for(&format!("no panel after {way}"), |app| {
             app.find("AXTextField", "Filter files")

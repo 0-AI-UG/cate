@@ -404,7 +404,9 @@ fn panning_with_the_hand_tool_over_a_zoomed_terminal_selects_nothing() {
     app.press_at(MouseButton::Left, at);
     assert_eq!(copied(&mut app), "untouched");
 
-    app.click("AXButton", "Hand Tool");
+    // The button shows the tool in use and takes the other one.
+    app.click("AXButton", "Select Tool");
+    app.wait_element("AXButton", "Hand Tool");
     assert_eq!(drag(&mut app), 90.0);
     assert_eq!(copied(&mut app), "untouched");
 }
