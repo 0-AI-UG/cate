@@ -149,6 +149,13 @@ dbg_macro = "deny"
 todo = "deny"
 unimplemented = "deny"
 
+# Panics keep file and line; full debug data made builds slow and folders huge.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
