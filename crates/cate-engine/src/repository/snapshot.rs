@@ -45,8 +45,9 @@ const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 /// What one snapshot copies at most. Files beyond it are recorded without
 /// their lines.
 const MAX_COPIED_BYTES: u64 = 256 * 1024 * 1024;
-/// More changed files than this are not looked at.
-const MAX_FILES: usize = 100_000;
+/// More files than this at once are no edit: the next snapshot starts from
+/// them.
+const MAX_FILES: usize = if cfg!(test) { 500 } else { 20_000 };
 /// A longer difference is recorded as the names of its files.
 const MAX_PATCH_BYTES: usize = 64 * 1024 * 1024;
 const MAX_LIST_BYTES: usize = 64 * 1024 * 1024;
@@ -269,7 +270,8 @@ impl Snapshot<'_> {
                 candidates.insert(path.into());
             }
         }
-        if candidates.len() > MAX_FILES {
+        if candidates.len() > MAX_FILES && !previous.tree.is_empty() {
+            let _ = fs::remove_file(self.directory.join(STATE));
             return Err(error(
                 RpcErrorCode::ResourceExhausted,
                 "too many files changed at once in this checkout",

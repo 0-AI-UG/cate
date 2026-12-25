@@ -342,6 +342,20 @@ fn a_difference_too_large_as_a_whole_names_its_files() {
 }
 
 #[test]
+fn far_too_many_files_at_once_are_where_the_next_snapshot_starts() {
+    let checkout = Checkout::new();
+    checkout.snapshot();
+    for number in 0..=MAX_FILES {
+        checkout.write(&format!("{number}.txt"), "x\n");
+    }
+    let refused = checkout.try_snapshot().unwrap_err();
+    assert_eq!(refused.code, RpcErrorCode::ResourceExhausted);
+    assert_eq!(checkout.snapshot(), []);
+    checkout.write("1.txt", "y\n");
+    assert_eq!(checkout.names(), ["1.txt"]);
+}
+
+#[test]
 fn files_git_cannot_read_do_not_hide_the_others() {
     let checkout = Checkout::new();
     checkout.snapshot();
