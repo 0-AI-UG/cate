@@ -26,7 +26,7 @@ use cate_protocol::{
         MergeWorktreeRequest, MoveEditorOutcome, MoveEditorRequest, PushBranchRequest,
         StartWorktreeRequest, UpdateWorktreeOutcome, UpdateWorktreeRequest, WorktreeBases,
         WorktreeInventory, WorktreePullRequest, WorktreePullRequestsRequest, WorktreeReports,
-        WorktreeRepositorySelection,
+        WorktreeRepositorySelection, WorktreeSummaryRequest,
     },
     runtime_rpc::{WorkspaceSettings, WorkspaceSettingsFeed},
 };
@@ -201,7 +201,8 @@ struct Discard {
 /// What the runtime says of a checkout to discard.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Checkout {
-    Known(CheckoutSummary),
+    /// With the commits that go with it.
+    Known(CheckoutSummary, u32),
     Missing,
     Unknown,
 }
@@ -269,42 +270,75 @@ fn plural(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
-/// The merge of worktree `id`'s attached branch into the primary's, as
-/// observed in both inventories.
+/// The local branch of `base`, the full name of the branch work starts from.
+/// One only `origin` has carries its commit there.
+fn local_base(base: &FilePath, inventory: &BranchInventory) -> Option<Branch> {
+    let FilePath::Utf8(name) = base else {
+        return None;
+    };
+    let short = name
+        .strip_prefix("refs/remotes/origin/")
+        .or_else(|| name.strip_prefix("refs/heads/"))?;
+    let local = FilePath::Utf8(format!("refs/heads/{short}"));
+    let named = |name: &FilePath| {
+        inventory
+            .branches
+            .iter()
+            .find(|branch| branch.name == *name)
+    };
+    named(&local).or_else(|| named(base)).map(|branch| Branch {
+        name: local.clone(),
+        commit: branch.commit.clone(),
+        remote: false,
+    })
+}
+
+/// The merge of worktree `id`'s attached branch into `base`, as observed in
+/// both inventories. It runs in the one of `checkouts` that is on the base.
 fn merge_confirmation(
     document: &Document,
     id: &WorktreeId,
     checkout: WorktreeRepositorySelection,
+    base: Option<&FilePath>,
+    checkouts: &Checkouts,
     primary: &BranchInventory,
     linked: &BranchInventory,
 ) -> Result<WorktreeConfirmation, String> {
-    let (Some(destination), Some(source)) = (attached_branch(primary), attached_branch(linked))
-    else {
+    let destination = base.and_then(|base| local_base(base, primary));
+    let (Some(destination), Some(source)) = (destination, attached_branch(linked)) else {
         return Err(
-            "Could not resolve the base branch. Both checkouts must be on a branch.".into(),
+            "Could not resolve the base branch. The worktree must be on a branch, and the repository needs a main branch.".into(),
         );
     };
+    let into = short_branch(&destination);
+    let current = checkouts
+        .primary
+        .as_ref()
+        .and_then(|place| place.branch.as_deref());
+    let mut places = checkouts.primary.iter().chain(&checkouts.linked);
+    let switch = !places.any(|place| place.branch.as_deref() == Some(&into));
     let request = MergeWorktreeRequest {
         source_checkout: checkout,
         source: source.clone(),
-        destination: destination.clone(),
+        destination,
+        switch,
     };
     if !request.valid() {
-        return Err(format!(
-            "Could not merge {}: it is the primary checkout's branch.",
-            short_branch(source)
+        return Err(format!("Could not merge {into}: it is the base branch."));
+    }
+    let mut detail = format!(
+        "Merges the work in “{}” into {into}.",
+        worktree_label(document, id, Some(short_branch(source)))
+    );
+    if switch {
+        let from = current.map_or_else(String::new, |current| format!(" from {current}"));
+        detail.push_str(&format!(
+            "\n\nNo checkout is on {into}, so the main checkout will switch to it{from}."
         ));
     }
     Ok(WorktreeConfirmation {
-        message: format!(
-            "Merge {} into {}?",
-            short_branch(source),
-            short_branch(destination)
-        ),
-        detail: format!(
-            "Merges the work in “{}” into the primary checkout.",
-            worktree_label(document, id, Some(short_branch(source)))
-        ),
+        message: format!("Merge {} into {into}?", short_branch(source)),
+        detail,
         confirm: "Merge",
         action: Confirmed::Merge {
             id: id.clone(),
@@ -331,12 +365,19 @@ async fn read_checkout(
     document: &Document,
     inventory: &WorktreeInventory,
     id: &WorktreeId,
+    discarding: &[FilePath],
 ) -> Checkout {
     if let Some(selection) = worktree_selection(document, inventory, id) {
-        return client
-            .call::<rpc::WorktreeSummary>(&selection)
-            .await
-            .map_or(Checkout::Unknown, Checkout::Known);
+        let Ok(summary) = read_summary(client, selection, discarding).await else {
+            return Checkout::Unknown;
+        };
+        let record = document.worktrees.get(id);
+        let pull = match record.filter(|_| summary.unshared > 0) {
+            Some(record) => pull_request(client, record).await,
+            None => None,
+        };
+        let lost = summary.commits_lost(pull.as_ref());
+        return Checkout::Known(summary, lost);
     }
     let record = document.worktrees.get(id);
     let missing = inventory.linked.iter().any(|linked| {
@@ -351,8 +392,26 @@ async fn read_checkout(
     }
 }
 
+/// The pull request of one checkout, as far as GitHub answers.
+async fn pull_request(
+    client: &RepositoryRequests,
+    record: &cate_model::Worktree,
+) -> Option<WorktreePullRequest> {
+    let request = WorktreePullRequestsRequest {
+        numbers: record
+            .pr_number
+            .map(|number| (record.path.clone(), number))
+            .into_iter()
+            .collect(),
+        only: Some([record.path.clone()].into()),
+    };
+    let report = client.call::<rpc::WorktreePullRequests>(&request).await;
+    report.ok()?.found.pop()
+}
+
 /// What discarding a worktree loses, one line each (legacy `warning`).
-/// Commits count when no other branch, remote branch or tag has them.
+/// Commits count when no other branch, remote branch, tag or merged pull
+/// request has them.
 fn warnings(
     document: &Document,
     id: &WorktreeId,
@@ -369,19 +428,19 @@ fn warnings(
             format!("Its {panels} will move to the primary checkout.")
         });
     }
-    if matches!(checkout, Checkout::Known(summary) if summary.dirty()) {
+    if matches!(checkout, Checkout::Known(summary, _) if summary.dirty()) {
         lines.push("WARNING: uncommitted changes here will be lost.".into());
     }
     match checkout {
-        Checkout::Known(summary) if summary.unshared > 0 => lines.push(format!(
+        Checkout::Known(_, lost) if *lost > 0 => lines.push(format!(
             "WARNING: {} will be lost.",
             plural(
-                summary.unshared as usize,
+                *lost as usize,
                 "unpublished commit",
                 "unpublished commits"
             )
         )),
-        Checkout::Known(_) => {}
+        Checkout::Known(..) => {}
         Checkout::Missing => lines.push(
             "The worktree folder is missing. Its saved entry will be cleaned up.".into(),
         ),
@@ -405,7 +464,7 @@ fn discard_confirmation(
     for (id, checkout) in worktrees.iter().zip(checkouts) {
         lost.push(warnings(document, id, &checkout, close_panels));
         let shown = match checkout {
-            Checkout::Known(summary) => Some(summary),
+            Checkout::Known(summary, _) => Some(summary),
             Checkout::Missing | Checkout::Unknown => None,
         };
         let branch = shown
@@ -468,8 +527,20 @@ fn closes_panels(settings: &WorkspaceSettingsFeed) -> bool {
 async fn prepare_discard(
     client: &RepositoryRequests,
     document: &Document,
+    checkouts: &Checkouts,
     worktrees: &[WorktreeId],
 ) -> Result<WorktreeConfirmation, String> {
+    // A commit on two of them is lost only when both go. A branch that changes
+    // while this reads makes the runtime refuse the discard.
+    let discarding: Vec<_> = worktrees
+        .iter()
+        .filter_map(|id| {
+            let path = &document.worktrees.get(id)?.path;
+            let place = checkouts.linked.iter().find(|place| place.path == *path)?;
+            let branch = place.branch.as_ref()?;
+            Some(FilePath::Utf8(format!("refs/heads/{branch}")))
+        })
+        .collect();
     let settings = client
         .call::<WorkspaceSettings>(&())
         .await
@@ -478,11 +549,11 @@ async fn prepare_discard(
         .call::<rpc::Worktrees>(&())
         .await
         .map_err(|error| failed("Reading the worktrees", &error))?;
-    let mut checkouts = Vec::new();
+    let mut read = Vec::new();
     for id in worktrees {
-        checkouts.push(read_checkout(client, document, &inventory, id).await);
+        read.push(read_checkout(client, document, &inventory, id, &discarding).await);
     }
-    discard_confirmation(document, worktrees, checkouts, closes_panels(&settings))
+    discard_confirmation(document, worktrees, read, closes_panels(&settings))
 }
 
 fn failed(what: &str, error: &DocumentTransportError) -> String {
@@ -596,7 +667,7 @@ impl WorktreeLifecycle {
             Arc::make_mut(&mut self.screen.reports).summarize(reports);
         }
         if let Some(found) = client.take_worktree_pull_requests() {
-            Arc::make_mut(&mut self.screen.reports).find_pull_requests(found);
+            Arc::make_mut(&mut self.screen.reports).find_pull_requests(found.found);
         }
         if let Some(request) = &self.reports_wanted
             && client.request_worktree_reports(request)
@@ -694,11 +765,12 @@ impl WorktreeLifecycle {
             .core()
             .projection()
             .map(|projection| projection.confirmed().document.clone());
+        let checkouts = Arc::clone(&self.screen.checkouts);
         self.running_job = true;
         self.running.start(ended, async move {
             Done::Job(match document {
                 None => Err("The workspace document is not loaded yet.".to_owned()),
-                Some(document) => run(&requests, &document, job).await,
+                Some(document) => run(&requests, &document, &checkouts, job).await,
             })
         });
         changed
@@ -790,6 +862,7 @@ enum JobResult {
 async fn run(
     client: &RepositoryRequests,
     document: &Document,
+    checkouts: &Checkouts,
     job: Job,
 ) -> Result<JobResult, String> {
     match job {
@@ -799,10 +872,10 @@ async fn run(
             .await
             .map(JobResult::PullRequest),
         Job::Update(id) => update(client, document, &id).await.map(done),
-        Job::PrepareMerge(id) => prepare_merge(client, document, &id)
+        Job::PrepareMerge(id) => prepare_merge(client, document, checkouts, &id)
             .await
             .map(|confirmation| JobResult::Confirm(Box::new(confirmation))),
-        Job::PrepareDiscard(worktrees) => prepare_discard(client, document, &worktrees)
+        Job::PrepareDiscard(worktrees) => prepare_discard(client, document, checkouts, &worktrees)
             .await
             .map(|confirmation| JobResult::Confirm(Box::new(confirmation))),
         Job::ForgetMissing(request) => forget_missing(client, &request).await.map(done),
@@ -960,12 +1033,31 @@ async fn update(
     }
 }
 
+/// How the checkout stands, by its own Git. The branches `discarding` go
+/// together with it.
+async fn read_summary(
+    client: &RepositoryRequests,
+    checkout: WorktreeRepositorySelection,
+    discarding: &[FilePath],
+) -> Result<CheckoutSummary, DocumentTransportError> {
+    let request = WorktreeSummaryRequest {
+        checkout,
+        discarding: discarding.to_vec(),
+    };
+    client.call::<rpc::WorktreeSummary>(&request).await
+}
+
 async fn prepare_merge(
     client: &RepositoryRequests,
     document: &Document,
+    checkouts: &Checkouts,
     id: &WorktreeId,
 ) -> Result<WorktreeConfirmation, String> {
     let checkout = selection(client, document, id).await?;
+    let base = read_summary(client, checkout.clone(), &[])
+        .await
+        .map_err(|error| failed("Reading the worktree", &error))?
+        .base;
     let primary = client
         .call::<rpc::Branches>(&())
         .await
@@ -974,7 +1066,8 @@ async fn prepare_merge(
         .call::<rpc::WorktreeBranches>(&checkout)
         .await
         .map_err(|error| failed("Reading the worktree branches", &error))?;
-    merge_confirmation(document, id, checkout, &primary, &linked)
+    let base = base.as_ref().map(|base| &base.name);
+    merge_confirmation(document, id, checkout, base, checkouts, &primary, &linked)
 }
 
 /// What the person accepted to lose of a checkout that now holds `now`, after
@@ -1017,7 +1110,7 @@ async fn apply(
                     && let Some(shown) = request.shown.take()
                 {
                     let now = match selection(client, document, &request.worktree).await {
-                        Ok(checkout) => client.call::<rpc::WorktreeSummary>(&checkout).await.ok(),
+                        Ok(checkout) => read_summary(client, checkout, &[]).await.ok(),
                         Err(_) => None,
                     };
                     request.shown = Some(match now {

@@ -19,12 +19,12 @@ crate::rpc::methods! {
     RemoveWorktree, REMOVE_WORKTREE, "repository.removeWorktree", RemoveWorktreeRequest => WorktreeArchive, Workspace, 30000;
     ReadWorktreeBases, READ_WORKTREE_BASES, "repository.worktreeBases", WorktreeBasesRequest => WorktreeBases, Workspace, 3690000;
     StartWorktree, START_WORKTREE, "repository.startWorktree", StartWorktreeRequest => StartedWorktree, Workspace, 3660000;
-    WorktreeSummary, WORKTREE_SUMMARY, "repository.worktreeSummary", WorktreeRepositorySelection => CheckoutSummary, Workspace, 15000;
+    WorktreeSummary, WORKTREE_SUMMARY, "repository.worktreeSummary", WorktreeSummaryRequest => CheckoutSummary, Workspace, 15000;
     WorktreeSummaries, WORKTREE_SUMMARIES, "repository.worktreeSummaries", () => WorktreeReports, Workspace, 60000;
     ForgetMissingWorktrees, FORGET_MISSING_WORKTREES, "repository.forgetMissingWorktrees", ForgetMissingWorktreesRequest => (), Workspace, 60000;
     MoveEditor, MOVE_EDITOR, "repository.moveEditor", MoveEditorRequest => MoveEditorOutcome, Workspace, 15000;
     InitializeRepository, INITIALIZE_REPOSITORY, "repository.initialize", () => (), Workspace, 30000;
-    WorktreePullRequests, WORKTREE_PULL_REQUESTS, "repository.worktreePullRequests", WorktreePullRequestsRequest => Vec<WorktreePullRequest>, Workspace, 120000;
+    WorktreePullRequests, WORKTREE_PULL_REQUESTS, "repository.worktreePullRequests", WorktreePullRequestsRequest => WorktreePullRequestReport, Workspace, 120000;
     PublishBranch, PUBLISH_BRANCH, "repository.publishBranch", PushBranchRequest => (), Workspace, 3660000;
     CreatePullRequest, CREATE_PULL_REQUEST, "repository.createPullRequest", PushBranchRequest => CreatedPullRequest, Workspace, 3740000;
     DiscardWorktree, DISCARD_WORKTREE, "repository.discardWorktree", DiscardWorktreeRequest => DiscardedWorktree, Workspace, 120000;
@@ -229,16 +229,52 @@ pub struct CheckoutSummary {
     pub head: Option<String>,
     /// Full reference name; absent on a detached HEAD.
     pub branch: Option<FilePath>,
-    /// Commits the branch has and its upstream lacks, and the reverse. Zero
-    /// without an upstream.
+    /// The branch it is pushed to, such as `origin/topic`. Absent when it was
+    /// never published, its remote branch is gone, or it only follows the
+    /// branch it started from.
+    pub upstream: Option<String>,
+    /// Commits the branch has and `upstream` lacks, and the reverse. Zero
+    /// without one.
     pub ahead: u32,
     pub behind: u32,
     pub staged: u32,
     /// Changed tracked files, conflicted ones included.
     pub unstaged: u32,
     pub untracked: u32,
+    /// Commits on no remote branch: what publishing would send.
+    pub unpublished: u32,
     /// Commits that no other branch, remote-tracking branch or tag reaches.
     pub unshared: u32,
+    /// Against the branch new work starts from; absent when there is none.
+    pub base: Option<BaseStanding>,
+}
+
+/// How a checkout stands to `origin`'s default branch, or to the local main
+/// branch of a repository without one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BaseStanding {
+    /// Full name under refs/remotes/origin or refs/heads.
+    pub name: FilePath,
+    pub ahead: u32,
+    pub behind: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorktreeSummaryRequest {
+    pub checkout: WorktreeRepositorySelection,
+    /// Full names of branches deleted together with this one. They save none
+    /// of its commits, so `unshared` leaves them out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub discarding: Vec<FilePath>,
+}
+
+impl WorktreeSummaryRequest {
+    pub fn valid(&self) -> bool {
+        self.discarding.len() <= MAX_LINKED_WORKTREES
+            && self.discarding.iter().all(FilePath::within_limit)
+    }
 }
 
 impl CheckoutSummary {
@@ -252,6 +288,15 @@ impl CheckoutSummary {
             && self.branch == now.branch
             && self.unshared >= now.unshared
             && (self.dirty() || !now.dirty())
+    }
+
+    /// Commits that are gone once the checkout and its branch are deleted. What
+    /// a merged pull request holds is safe, also when it was squashed.
+    pub fn commits_lost(&self, pull_request: Option<&WorktreePullRequest>) -> u32 {
+        pull_request
+            .filter(|pull| pull.state == PullRequestState::Merged)
+            .and_then(|pull| pull.ahead)
+            .map_or(self.unshared, |ahead| ahead.min(self.unshared))
     }
 }
 
@@ -342,6 +387,17 @@ pub struct WorktreePullRequestsRequest {
     /// The pull request each checkout at this path was made for. The others
     /// are looked up by their branch.
     pub numbers: std::collections::BTreeMap<String, u32>,
+    /// Look only at the checkouts at these paths.
+    pub only: Option<std::collections::BTreeSet<String>>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorktreePullRequestReport {
+    pub found: Vec<WorktreePullRequest>,
+    /// The checkouts GitHub could not be asked about. One that is in neither
+    /// list has no pull request.
+    pub unknown: Vec<FilePath>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -353,6 +409,21 @@ pub struct WorktreePullRequest {
     pub state: PullRequestState,
     pub draft: bool,
     pub url: String,
+    /// Absent when no check ran.
+    pub checks: Option<PullRequestChecks>,
+    /// Commits the checkout has past the pull request's last one. Absent when
+    /// that commit is not in this repository.
+    pub ahead: Option<u32>,
+}
+
+/// All checks of a pull request in one: a failing one counts before a running
+/// one, and that before those that passed or were skipped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PullRequestChecks {
+    Passing,
+    Pending,
+    Failing,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -471,6 +542,9 @@ pub struct WorktreeBasesRequest {
 pub struct WorktreeBases {
     /// The branches, with the newest commit first.
     pub branches: BranchInventory,
+    /// What `WorktreeBase::Default` starts from; absent when that is the
+    /// primary checkout's commit.
+    pub default: Option<FilePath>,
     /// Open pull requests of the workspace's GitHub repository. Empty when
     /// `gh` cannot list them.
     pub pull_requests: Vec<OpenPullRequest>,
@@ -501,6 +575,9 @@ pub struct StartWorktreeRequest {
 pub enum WorktreeBase {
     /// The commit the primary checkout is on.
     Head,
+    /// The branch new work starts from: `origin`'s default branch, else the
+    /// local main branch. Without either, as `Head`.
+    Default,
     /// A full name under refs/heads or refs/remotes.
     Branch(FilePath),
     /// This pull request. `name` is then the branch it wants merged.
@@ -511,7 +588,7 @@ impl StartWorktreeRequest {
     pub fn valid(&self) -> bool {
         self.name.len() <= MAX_WORKTREE_NAME_BYTES
             && match &self.from {
-                WorktreeBase::Head => true,
+                WorktreeBase::Head | WorktreeBase::Default => true,
                 WorktreeBase::Branch(name) => name.within_limit(),
                 WorktreeBase::PullRequest(number) => *number > 0,
             }
@@ -623,8 +700,13 @@ pub struct MergeWorktreeRequest {
     pub source_checkout: WorktreeRepositorySelection,
     /// The linked checkout's attached branch and full tip observed before confirmation.
     pub source: Branch,
-    /// The primary checkout's attached branch and full tip observed before confirmation.
+    /// The branch to merge into and its full tip observed before confirmation.
+    /// The merge runs in the checkout that is on it. A branch that only
+    /// `origin` has yet carries the commit it has there.
     pub destination: Branch,
+    /// The person agreed that the primary checkout switches to `destination`,
+    /// which no checkout is on.
+    pub switch: bool,
 }
 
 impl MergeWorktreeRequest {
