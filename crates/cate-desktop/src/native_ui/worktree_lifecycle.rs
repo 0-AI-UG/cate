@@ -14,7 +14,7 @@ use super::{
     background::Background, canvas::Losses, checkout_names::folder_name,
     repository::attached_branch, terminal_file_link::worktree_selection, worker::admitted_epoch,
 };
-use cate_client::TrustState;
+use cate_client::{DocumentConnectionIssue, TrustState};
 use cate_desktop::{DocumentTransportError, LocalReconnectSession, RepositoryRequests};
 use cate_model::{Document, EpochId, PanelId, WorktreeId};
 use cate_protocol::{
@@ -537,6 +537,16 @@ async fn prepare_discard(
     discard_confirmation(document, worktrees, read, closes_panels(&settings))
 }
 
+/// Why the runtime refused, in its own words, so that a person can read it.
+fn reason(error: &DocumentTransportError) -> String {
+    match error {
+        DocumentTransportError::Controller(DocumentConnectionIssue::Remote(refused)) => {
+            refused.message.clone()
+        }
+        error => error.to_string(),
+    }
+}
+
 fn failed(what: &str, error: &DocumentTransportError) -> String {
     format!("{what} failed. {error}")
 }
@@ -967,6 +977,7 @@ async fn forget_missing(
         .call::<rpc::ForgetMissingWorktrees>(request)
         .await
         .map_err(|error| {
+            let error = reason(&error);
             if request.worktree.is_none() {
                 format!("Cleanup failed: {error}")
             } else {
@@ -1094,7 +1105,8 @@ async fn apply(
                         }
                     }
                     Err(error) => {
-                        errors.push(format!("Discard failed for “{}”: {error}", entry.label))
+                        let why = reason(&error);
+                        errors.push(format!("Discard failed for “{}”: {why}", entry.label))
                     }
                 }
             }

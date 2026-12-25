@@ -185,7 +185,8 @@ fn labels(question: &Question) -> Vec<&'static str> {
 fn one_question_names_all_work_and_offers_saving_only_where_something_can_be_saved() {
     let ask = |blockers: &[CloseBlocker]| work_question("Close 4 panels?".into(), blockers);
     let file = |panel| blocker(panel, ClosingWork::UnsavedFile, "text");
-    let both = ask(&[program("a", "1"), file("b"), program("c", "1"), file("d")]);
+    // Programs are named first, whatever order the panels come in.
+    let both = ask(&[file("b"), program("a", "1"), file("d"), program("c", "1")]);
     assert_eq!(both.message, "Close 4 panels?");
     assert_eq!(
         both.detail.as_deref(),

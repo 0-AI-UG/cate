@@ -193,20 +193,22 @@ fn discarded(CloseBlocker { panel, stamp, .. }: CloseBlocker) -> (PanelId, Disca
 
 /// "3 running programs and 1 editor with unsaved edits"
 fn describe(blockers: &[CloseBlocker]) -> String {
-    let mut counts: Vec<([&str; 2], usize)> = Vec::new();
-    for blocker in blockers {
-        let noun = match blocker.work {
-            ClosingWork::Program { .. } => ["running program", "running programs"],
-            ClosingWork::UnsavedFile => ["editor with unsaved edits", "editors with unsaved edits"],
-        };
-        match counts.iter_mut().find(|(counted, _)| *counted == noun) {
-            Some((_, count)) => *count += 1,
-            None => counts.push((noun, 1)),
-        }
-    }
+    let programs = blockers
+        .iter()
+        .filter(|blocker| matches!(blocker.work, ClosingWork::Program { .. }))
+        .count();
+    let counts = [
+        (programs, "running program", "running programs"),
+        (
+            blockers.len() - programs,
+            "editor with unsaved edits",
+            "editors with unsaved edits",
+        ),
+    ];
     let counts = counts
         .into_iter()
-        .map(|([one, many], count)| format!("{count} {}", if count == 1 { one } else { many }));
+        .filter(|(count, _, _)| *count > 0)
+        .map(|(count, one, many)| format!("{count} {}", if count == 1 { one } else { many }));
     counts.collect::<Vec<_>>().join(" and ")
 }
 
