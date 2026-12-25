@@ -10,21 +10,17 @@ const OFF: PowerState = { requested: false, endsAt: null, busy: false, holding: 
 /** `state` is what the machine said last; `known` once it said something. */
 export function usePower(machine: string) {
   const power = useMachine(machine)?.power ?? null
-  const [state, setState] = useState<PowerState>(OFF)
-  const [known, setKnown] = useState(false)
+  // With who said it: another machine's state never shows as this one's.
+  const [said, setSaid] = useState<{ power: typeof power; state: PowerState } | null>(null)
   useEffect(() => {
-    if (!power) {
-      setKnown(false)
-      return
-    }
+    if (!power) return
     // The channel starts with a snapshot, so no separate `get` is needed.
     const mirror = mirrorChannel<PowerState>(() => power.subscribe())
     const stop = mirror.subscribe((channel) => {
-      if (!channel) return
-      setState(channel.snapshot)
-      setKnown(true)
+      if (channel) setSaid({ power, state: channel.snapshot })
     })
     return () => { stop(); mirror.dispose() }
   }, [power])
-  return { power, state, known }
+  const known = power !== null && said?.power === power
+  return { power, state: known ? said!.state : OFF, known }
 }
