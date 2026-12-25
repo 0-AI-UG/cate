@@ -171,6 +171,14 @@ describe('link', () => {
     flood.cancel()
   })
 
+  it('a write its pipe refuses ends the link and never throws at the sender, who may have others to reach', async () => {
+    const [pipe] = duplexPair()
+    const link = linkOver({ ...pipe, write: () => { throw new Error('websocket closed') } }, 'message')
+    const dropped = closing(link.machine)
+    expect(() => link.machine.send(cancel(1))).not.toThrow()
+    await expect(dropped).resolves.toEqual(['websocket closed', undefined])
+  })
+
   it('fails what waits on a channel when the link is gone', async () => {
     const { client } = setup()
     client.close('lost')

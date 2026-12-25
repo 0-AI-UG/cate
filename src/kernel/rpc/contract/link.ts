@@ -40,7 +40,15 @@ export function linkOver(
   let closeListener: (reason?: string) => void = () => {}
 
   const send = (channel: number, frame: Frame) => {
-    if (!closed) duplex.write(encode(channel, frame))
+    if (closed) return
+    const bytes = encode(channel, frame)
+    // A pipe that is going away refuses writes before it says so. That ends
+    // this link; whoever sends to several clients still reaches the others.
+    try {
+      duplex.write(bytes)
+    } catch (err) {
+      queueMicrotask(() => drop(err instanceof Error ? err.message : String(err)))
+    }
   }
   const sendClose = (channel: number, reason?: string, error?: Error) => send(channel, {
     kind: 'msg',
