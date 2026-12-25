@@ -3,7 +3,6 @@
 
 mod agents;
 mod area;
-mod bar;
 mod create;
 mod edit;
 mod gesture;
@@ -196,16 +195,14 @@ impl WorkspaceCanvas {
             .collect()
     }
 
-    /// The notes, and the bar of the one selected item.
+    /// The notes of the shown canvas.
     pub(super) fn render_notes(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(canvas) = self.canvas() else {
             return Vec::new();
         };
         let notes = canvas.notes.iter();
-        let mut drawn: Vec<_> = notes
+        notes
             .map(|(id, note)| self.render_note(id, note, cx))
-            .collect();
-        drawn.extend(self.render_item_bar(cx));
-        drawn
+            .collect()
     }
 }

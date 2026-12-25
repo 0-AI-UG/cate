@@ -801,7 +801,6 @@ fn seeded_mixed_batches_preserve_invariants_and_roll_back_failures() {
                     ..rect()
                 },
                 text: format!("note {step}"),
-                color: None,
                 author: None,
             },
         },

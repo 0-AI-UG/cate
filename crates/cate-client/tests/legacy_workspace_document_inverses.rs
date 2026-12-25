@@ -87,7 +87,6 @@ fn note(name: &str, text: &str) -> Operation {
             note: CanvasNote {
                 rect: rect(20.0, 20.0),
                 text: text.into(),
-                color: None,
                 author: Some("Mac".into()),
             },
         },
@@ -697,7 +696,6 @@ fn seeded_layout_history_round_trips_mixed_confirmed_operation_types() {
                         id: NoteId::new("mark").unwrap(),
                         patch: NotePatch {
                             text: Some(value.clone()),
-                            color: Some((step % 2 == 0).then(|| "blue".into())),
                             ..Default::default()
                         },
                     },

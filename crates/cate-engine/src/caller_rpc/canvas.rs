@@ -68,7 +68,6 @@ fn add_note(
             note: CanvasNote {
                 rect: spot.rect,
                 text,
-                color: None,
                 author: title.map(|title| title.chars().take(MAX_ITEM_NAME).collect()),
             },
         },
@@ -259,7 +258,6 @@ mod tests {
             area: CanvasArea {
                 rect,
                 title: title.into(),
-                color: None,
                 worktree: None,
                 creation,
             },
@@ -272,7 +270,6 @@ mod tests {
             note: CanvasNote {
                 rect,
                 text: text.into(),
-                color: None,
                 author: None,
             },
         })

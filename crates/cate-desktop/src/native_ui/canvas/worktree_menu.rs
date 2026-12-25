@@ -463,12 +463,11 @@ impl WorkspaceCanvas {
             let record = row.record.clone().expect("recoloring rows have a record");
             let current = row.color.clone();
             let view = cx.weak_entity();
-            let pick = move |key: Option<&'static str>, window: &mut Window, cx: &mut App| {
+            let pick = move |key: &'static str, window: &mut Window, cx: &mut App| {
                 let _ = view.update(cx, |view, cx| {
                     view.dock_state.worktree_menu.recoloring = None;
                     view.focus_worktree_menu(window, cx);
-                    let operation = key.and_then(|key| recolor(&view.document, &record, key));
-                    if let Some(operation) = operation {
+                    if let Some(operation) = recolor(&view.document, &record, key) {
                         view.send_worktree_edit(operation);
                     }
                     cx.notify();
@@ -481,7 +480,7 @@ impl WorkspaceCanvas {
                 .gap(ui_px(6.0))
                 .pl(ui_px(20.0))
                 .pt_1()
-                .children(design::swatches(&id, Some(&current), None, pick, cx))
+                .children(design::swatches(&id, Some(&current), pick, cx))
         });
         let key = row.key.clone();
         let pointed = row.key.clone();

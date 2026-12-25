@@ -716,7 +716,6 @@ mod tests {
                     area: CanvasArea {
                         rect: full,
                         title: "API".into(),
-                        color: None,
                         worktree: Some(WorktreeId::new("bound").unwrap()),
                         creation: 1,
                     },

@@ -21,13 +21,12 @@ pub(super) fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
     }
 }
 
-fn area(id: &str, title: &str, rect: Rect, color: Option<&str>) -> CanvasItem {
+fn area(id: &str, title: &str, rect: Rect) -> CanvasItem {
     CanvasItem::Area {
         id: AreaId::new(id).unwrap(),
         area: CanvasArea {
             rect,
             title: title.into(),
-            color: color.map(Into::into),
             worktree: None,
             creation: 0,
         },
@@ -40,7 +39,6 @@ fn note(id: &str, text: &str, rect: Rect, author: Option<&str>) -> CanvasItem {
         note: CanvasNote {
             rect,
             text: text.into(),
-            color: Some("yellow".into()),
             author: author.map(Into::into),
         },
     }
@@ -98,8 +96,8 @@ fn areas_and_notes_scale_as_a_whole_with_the_canvas() {
     let mut app = App::start("areas-zoom", &[], None);
     let chrome = empty_canvas(&mut app);
     app.put_on_canvas(vec![
-        area("api", "API", rect(40.0, 60.0, 460.0, 380.0), Some("blue")),
-        area("nested", "Tests", rect(60.0, 240.0, 300.0, 180.0), None),
+        area("api", "API", rect(40.0, 60.0, 460.0, 380.0)),
+        area("nested", "Tests", rect(60.0, 240.0, 300.0, 180.0)),
         note(
             "todo",
             "- use pnpm\n- a line that is too long for the note, so it goes on below",
@@ -118,12 +116,7 @@ fn zoom_to_fit_and_the_minimap_include_areas_and_notes() {
     let mut app = App::start("areas-fit", &[], None);
     empty_canvas(&mut app);
     app.put_on_canvas(vec![
-        area(
-            "far",
-            "Far",
-            rect(-1600.0, -1000.0, 800.0, 600.0),
-            Some("red"),
-        ),
+        area("far", "Far", rect(-1600.0, -1000.0, 800.0, 600.0)),
         note("near", "Near", rect(0.0, 0.0, 240.0, 160.0), None),
     ]);
     app.wait_for("the canvas to hold both", |app| {
@@ -144,7 +137,7 @@ fn zoom_to_fit_and_the_minimap_include_areas_and_notes() {
 }
 
 #[test]
-fn a_note_is_made_written_colored_and_taken_back() {
+fn a_note_is_made_written_and_taken_back() {
     let mut app = App::start("notes-write", &[], None);
     empty_canvas(&mut app);
     for zoom in [50, 100, 200] {
@@ -166,24 +159,6 @@ fn a_note_is_made_written_colored_and_taken_back() {
                 .values()
                 .all(|note| note.text == "- first\n- second")
         });
-        let at = app.wait_element("AXGroup", "Note").center();
-        app.press_at(MouseButton::Right, at);
-        let green = app.wait_for("green in the menu", |app| {
-            app.find_in("Note menu", "AXButton", "green")
-        });
-        app.press_at(MouseButton::Left, green.center());
-        let green = |canvas: &Canvas| {
-            canvas
-                .notes
-                .values()
-                .all(|note| note.color.as_deref() == Some("green"))
-        };
-        app.wait_canvas("a green note", green);
-        app.key("cmd-z");
-        app.wait_canvas("no color", |canvas| {
-            canvas.notes.values().all(|note| note.color.is_none())
-        });
-        app.wait_element("AXToolbar", "Note");
         app.picture(&format!("note-{zoom}.png"));
         app.key("backspace");
         app.wait_canvas("no note", |canvas| canvas.notes.is_empty());
@@ -264,12 +239,11 @@ fn deleting_an_area_asks_what_goes_with_it() {
     let mut app = App::start("areas-delete", &[], None);
     empty_canvas(&mut app);
     app.put_on_canvas(vec![
-        area("work", "Work", rect(96.0, 96.0, 480.0, 360.0), Some("blue")),
+        area("work", "Work", rect(96.0, 96.0, 480.0, 360.0)),
         note("in", "In it", rect(144.0, 192.0, 240.0, 120.0), None),
     ]);
     let shown = app.wait_element("AXGroup", "Area Work");
     app.press_at(MouseButton::Left, header(&shown, 1.0));
-    app.wait_element("AXToolbar", "Area");
     app.key("backspace");
     app.click("AXButton", "Cancel");
     app.wait_gone("AXButton", "Cancel");
@@ -307,14 +281,13 @@ fn a_terminal_made_in_a_bound_area_works_there_and_the_area_makes_room() {
         app.document().worktrees.into_keys().next()
     });
     app.zoom_to(100);
-    let mut api = area("api", "API", rect(20.0, 40.0, 760.0, 560.0), None);
+    let mut api = area("api", "API", rect(20.0, 40.0, 760.0, 560.0));
     if let CanvasItem::Area { area, .. } = &mut api {
         area.worktree = Some(side.clone());
     }
     app.put_on_canvas(vec![api]);
     let shown = app.wait_element("AXGroup", "Area API");
     app.press_at(MouseButton::Left, header(&shown, 1.0));
-    app.wait_element("AXToolbar", "Area");
     for (made, zoom) in [50, 100, 200].into_iter().enumerate() {
         app.zoom_to(zoom);
         app.click("AXButton", "Add Terminal");
@@ -349,12 +322,7 @@ fn an_area_around_new_work_is_suggested_and_made_with_it() {
     let note_at = rect(at.x - 280.0, at.y, 240.0, 160.0);
     app.put_on_canvas(vec![
         note("plan", "Fix the login", note_at, None),
-        area(
-            "other",
-            "Other",
-            rect(at.x, at.y + 3000.0, 800.0, 600.0),
-            None,
-        ),
+        area("other", "Other", rect(at.x, at.y + 3000.0, 800.0, 600.0)),
         note(
             "n",
             "Else",
@@ -417,7 +385,6 @@ fn an_area_shows_its_agents_reviews_their_changes_and_its_notes_reach_them() {
                 inside.width + 40.0,
                 inside.height + 260.0,
             ),
-            Some("blue"),
         ),
         note(
             "todo",
@@ -473,7 +440,6 @@ fn a_terminal_writes_and_lists_the_notes_of_its_canvas() {
         "api",
         "API",
         rect(-600.0, -600.0, 3000.0, 2400.0),
-        None,
     )]);
     app.click("AXButton", "Add Terminal");
     let picked = "Create new terminal at position 1";

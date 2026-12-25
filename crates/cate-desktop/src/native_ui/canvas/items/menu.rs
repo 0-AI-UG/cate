@@ -1,15 +1,13 @@
-//! The menus of items, their colors, an area's worktree, and taking items off
+//! The menus of items, an area's worktree, and taking items off
 //! the canvas.
 
 use super::super::{WorkspaceCanvas, worktree_menu::menu_rows, worktree_tab_switch::choice_id};
-use crate::native_ui::design::{
-    ActiveCateTheme, At, Menu, MenuRow, Picked, active_row, close_menu, show_menu, swatches, ui_px,
-};
+use crate::native_ui::design::{ActiveCateTheme, At, Menu, MenuRow, Picked, active_row, show_menu};
 use cate_model::{
     AreaId, AreaPatch, CanvasItem, CanvasItemId, CanvasItemPatch, CanvasThings, Operation,
     WorktreeId,
 };
-use gpui_kit::{Context, MouseDownEvent, PromptLevel, Stateful, Window, div, prelude::*};
+use gpui_kit::{Context, MouseDownEvent, PromptLevel, Stateful, Window};
 
 /// The menu of an area's worktree switch.
 fn switch_menu(area: &AreaId) -> String {
@@ -77,32 +75,6 @@ impl WorkspaceCanvas {
             CanvasItem::Note { id, note } => Some(self.send_note_row(id, note, cx)),
             CanvasItem::Skill { .. } => None,
         };
-        let colors = self.recolors(item).then(|| {
-            let (item, view) = (item.clone(), cx.weak_entity());
-            MenuRow::control("color", move |_, cx| {
-                let (item, view) = (item.clone(), view.clone());
-                let current = item.color().map(str::to_owned);
-                let none = cx.cate().app.surface[5];
-                let pick = move |color: Option<&'static str>, window: &mut _, cx: &mut _| {
-                    close_menu(window, cx);
-                    let _ = view.update(cx, |view, _| view.recolor(&item.id(), color));
-                };
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(ui_px(8.0))
-                    .px_2()
-                    .py_1()
-                    .children(swatches(
-                        "item-color",
-                        current.as_deref(),
-                        Some(none),
-                        pick,
-                        cx,
-                    ))
-                    .into_any_element()
-            })
-        });
         let remove = MenuRow::new(
             "remove",
             remove,
@@ -111,33 +83,10 @@ impl WorkspaceCanvas {
         let menu = Menu {
             id: "canvas-item-menu".into(),
             label: label.into(),
-            groups: vec![
-                edit.into_iter().chain(agents).collect(),
-                colors.into_iter().collect(),
-                vec![remove],
-            ],
+            groups: vec![edit.into_iter().chain(agents).collect(), vec![remove]],
             at: At::Pointer(event.position),
         };
         show_menu(menu, window, cx);
-    }
-
-    /// Whether the item draws in a color of its own: a bound area has its
-    /// worktree's.
-    pub(super) fn recolors(&self, item: &CanvasItem) -> bool {
-        match item {
-            CanvasItem::Area { area, .. } => self.document.area_worktree(area).is_none(),
-            _ => true,
-        }
-    }
-
-    pub(super) fn recolor(&mut self, id: &CanvasItemId, color: Option<&str>) {
-        let item = self.canvas().and_then(|canvas| canvas.item(id));
-        if let (Some(item), Some(canvas)) = (item, self.canvas.clone())
-            && item.color() != color
-        {
-            let patch = item.colored(color.map(Into::into));
-            self.submit_items(vec![Operation::UpdateItem { canvas, patch }]);
-        }
     }
 
     /// Takes an item off the canvas. An area that holds something asks what

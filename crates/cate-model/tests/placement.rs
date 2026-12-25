@@ -314,7 +314,6 @@ fn note(id: &str, x: f64, y: f64) -> Operation {
             note: CanvasNote {
                 rect: rect(x, y, NOTE.width, NOTE.height),
                 text: String::new(),
-                color: None,
                 author: None,
             },
         },
@@ -329,7 +328,6 @@ fn area(id: &str, x: f64, y: f64, width: f64, height: f64) -> Operation {
             area: CanvasArea {
                 rect: rect(x, y, width, height),
                 title: id.into(),
-                color: None,
                 worktree: None,
                 creation: 0,
             },

@@ -2,7 +2,7 @@
 //! holds, and what moves with it. Membership follows from position.
 
 use super::*;
-use crate::canvas::{area_of_rect, is_within_area};
+use crate::canvas::{area_chain, area_of_rect, is_within_area};
 use std::collections::BTreeSet;
 
 /// The size of a new area and a new note, in canvas units.
@@ -60,15 +60,6 @@ impl CanvasNote {
 }
 
 impl CanvasItem {
-    /// The palette color a person picked.
-    pub fn color(&self) -> Option<&str> {
-        match self {
-            Self::Area { area, .. } => area.color.as_deref(),
-            Self::Note { note, .. } => note.color.as_deref(),
-            Self::Skill { skill, .. } => skill.color.as_deref(),
-        }
-    }
-
     /// The change that puts it at `rect`.
     pub fn at(&self, rect: Rect) -> CanvasItemPatch {
         let rect = Some(rect);
@@ -91,34 +82,6 @@ impl CanvasItem {
                 id: id.clone(),
                 patch: SkillPatch {
                     rect,
-                    ..Default::default()
-                },
-            },
-        }
-    }
-
-    /// The change that gives it `color`; none is the default color.
-    pub fn colored(&self, color: Option<String>) -> CanvasItemPatch {
-        let color = Some(color);
-        match self {
-            Self::Area { id, .. } => CanvasItemPatch::Area {
-                id: id.clone(),
-                patch: AreaPatch {
-                    color,
-                    ..Default::default()
-                },
-            },
-            Self::Note { id, .. } => CanvasItemPatch::Note {
-                id: id.clone(),
-                patch: NotePatch {
-                    color,
-                    ..Default::default()
-                },
-            },
-            Self::Skill { id, .. } => CanvasItemPatch::Skill {
-                id: id.clone(),
-                patch: SkillPatch {
-                    color,
                     ..Default::default()
                 },
             },
@@ -161,22 +124,54 @@ impl Document {
             .filter(|id| self.worktrees.contains_key(id))
     }
 
+    /// The worktree work in `area` happens in: its own, else that of the
+    /// innermost bound area around it.
+    pub fn area_checkout(&self, canvas: &CanvasId, area: &AreaId) -> Option<&WorktreeId> {
+        let areas = &self.canvases.get(canvas)?.areas;
+        area_chain(areas, Some(area)).find_map(|id| self.area_worktree(&areas[id]))
+    }
+
     /// The worktree of the bound area a new node at `rect` lands in.
     pub fn area_worktree_at(&self, canvas: &CanvasId, rect: Rect) -> Option<&WorktreeId> {
         let areas = &self.canvases.get(canvas)?.areas;
-        self.area_worktree(&areas[area_of_rect(areas, rect)?])
+        self.area_checkout(canvas, area_of_rect(areas, rect)?)
+    }
+
+    /// The panels that work in `worktree` once `area` is bound to it: all it
+    /// holds but those of a nested area bound to another.
+    pub fn area_worktree_panels(
+        &self,
+        canvas: &CanvasId,
+        area: &AreaId,
+        worktree: &WorktreeId,
+    ) -> Vec<PanelId> {
+        let Some(record) = self.canvases.get(canvas) else {
+            return Vec::new();
+        };
+        let mut nodes = self.area_holdings(canvas, area).nodes;
+        nodes.retain(|id| {
+            let inner = area_of_rect(&record.areas, record.nodes[id].rect);
+            let bound = area_chain(&record.areas, inner).find_map(|at| {
+                if at == area {
+                    Some(worktree)
+                } else {
+                    self.area_worktree(&record.areas[at])
+                }
+            });
+            bound == Some(worktree)
+        });
+        self.panels_of_nodes(canvas, &nodes)
     }
 
     /// The palette key an item draws in: a bound area's is its worktree's.
-    /// `None` is the default color.
-    pub fn item_color<'a>(&'a self, item: &'a CanvasItem) -> Option<&'a str> {
-        let bound = match item {
-            CanvasItem::Area { area, .. } => self.area_worktree(area),
+    /// Color stands for a worktree only, so all else has `None`.
+    pub fn item_color(&self, item: &CanvasItem) -> Option<&str> {
+        match item {
+            CanvasItem::Area { area, .. } => {
+                let worktree = self.area_worktree(area)?;
+                Some(&self.worktrees[worktree].color)
+            }
             _ => None,
-        };
-        match bound {
-            Some(worktree) => Some(&self.worktrees[worktree].color),
-            None => item.color(),
         }
     }
 

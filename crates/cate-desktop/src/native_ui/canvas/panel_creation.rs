@@ -380,7 +380,6 @@ mod tests {
                 area: CanvasArea {
                     rect: rect(0.0, 1000.0),
                     title: "API".into(),
-                    color: None,
                     worktree: Some(id("bound")),
                     creation: 1,
                 },

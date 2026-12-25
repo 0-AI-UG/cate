@@ -9,7 +9,6 @@ use std::collections::BTreeSet;
 /// the document keeps, in characters.
 pub const MAX_ITEM_NAME: usize = 200;
 pub const MAX_NOTE_TEXT: usize = 20_000;
-const MAX_ITEM_COLOR: usize = 64;
 
 /// The size of an item with one skill, and the header, rows and foot of a list.
 const SKILL_SIZE: (f64, f64) = (240.0, 40.0);
@@ -22,8 +21,6 @@ const SKILL_LIST: (f64, f64, f64) = (34.0, 30.0, 6.0);
 pub struct CanvasArea {
     pub rect: Rect,
     pub title: String,
-    /// The worktree palette color a person picked, on any kind of item.
-    pub color: Option<String>,
     /// New panels created inside start in this worktree. It may be gone.
     pub worktree: Option<WorktreeId>,
     /// Creation index among the areas of its canvas, from
@@ -39,7 +36,6 @@ pub struct CanvasArea {
 pub struct CanvasNote {
     pub rect: Rect,
     pub text: String,
-    pub color: Option<String>,
     /// Who wrote it: a person's device name or an agent's panel title.
     pub author: Option<String>,
 }
@@ -52,7 +48,6 @@ pub struct CanvasSkill {
     pub rect: Rect,
     /// Each skill's folder name, in the order shown: at least one, none twice.
     pub names: Vec<String>,
-    pub color: Option<String>,
 }
 
 /// One item with its ID.
@@ -151,18 +146,15 @@ macro_rules! patch {
 patch!(AreaPatch of CanvasArea {
     rect: Rect,
     title: String,
-    color: Option<String>,
     worktree: Option<WorktreeId>,
 });
 patch!(NotePatch of CanvasNote {
     rect: Rect,
     text: String,
-    color: Option<String>,
 });
 patch!(SkillPatch of CanvasSkill {
     rect: Rect,
     names: Vec<String>,
-    color: Option<String>,
 });
 
 impl CanvasSkill {
@@ -457,20 +449,15 @@ impl Document {
     pub(super) fn validate_items(&self) -> Result<(), DocumentError> {
         let invalid = DocumentError::InvalidDocument;
         let name = |name: &str| name.chars().count() <= MAX_ITEM_NAME;
-        let color = |color: &Option<String>| {
-            let length = color.as_ref().map(|color| color.chars().count());
-            length.is_none_or(|length| (1..=MAX_ITEM_COLOR).contains(&length))
-        };
         let mut ids = BTreeSet::new();
         for item in self.canvases.values().flat_map(Canvas::items) {
             if !ids.insert(item.id()) {
                 return Err(invalid("duplicate canvas item"));
             }
             let valid = match &item {
-                CanvasItem::Area { area, .. } => name(&area.title) && color(&area.color),
+                CanvasItem::Area { area, .. } => name(&area.title),
                 CanvasItem::Note { note, .. } => {
                     note.text.chars().count() <= MAX_NOTE_TEXT
-                        && color(&note.color)
                         && note.author.as_deref().is_none_or(name)
                 }
                 CanvasItem::Skill { skill, .. } => {
@@ -478,7 +465,6 @@ impl Document {
                     !names.is_empty()
                         && names.len() == skill.names.len()
                         && names.iter().all(|skill| !skill.is_empty() && name(skill))
-                        && color(&skill.color)
                 }
             };
             if !valid || !item.rect().is_valid() {
