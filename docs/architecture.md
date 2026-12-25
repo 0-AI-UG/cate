@@ -11,25 +11,25 @@ Cate is a workspace for people and coding agents: terminals, agents, editors,
 browsers and reviews on a shared canvas. Three ideas shape everything:
 
 1. **The runtime is the application.** Everything that is not rendering, input
-   or a native OS primitive runs in the runtime daemon of the workspace. A
-   desktop window or a phone is a client: it renders what the runtime holds
+   or a native OS primitive runs in the runtime, the one daemon of a machine.
+   A desktop window or a phone is a client: it renders what the runtime holds
    and forwards input.
 2. **One path.** Every concern has one home and one code path. A person, an
    agent and the CLI doing the same thing run the same code. Generic code
    never branches on a panel type, a platform, or local versus remote.
-3. **Workspaces are shared.** Several people and devices work in one live
-   workspace. The application is in the runtime, so that is only another
-   client connecting.
+3. **A machine runs Cate, workspaces are open on it, clients connect to
+   machines.** Several people and devices work in one live workspace; that is
+   only another client connecting.
 
 **Decisions**
 
-- One daemon per workspace, on every machine. Workspaces share no state; a
-  new one starts from defaults.
+- One daemon per machine and OS user. Workspaces are modules inside it that
+  share no state and never reach each other.
 - Every client is the same to the runtime: no roles, no per-client
-  permissions. Sharing a workspace means trusting the person with it.
+  permissions. Connecting a device trusts it with every workspace there.
 - Every network connection is mutually authenticated and encrypted with
   pinned keys, and only known devices connect.
-- Workspace state lives on the runtime's machine, outside the repository.
+- What the runtime keeps is on its machine, outside the repository.
 - Clients share one core, not a UI: the desktop draws it in React, iOS in
   SwiftUI.
 - In a browser panel, `localhost` is the runtime's machine on every client.
@@ -42,8 +42,9 @@ browsers and reviews on a shared canvas. Three ideas shape everything:
 
 | Term | Meaning |
 |---|---|
-| **Workspace** | A project folder with its worktrees, panels and layout, served by one runtime |
-| **Runtime**, daemon | The process serving one workspace; the same build on every machine |
+| **Machine** | A computer, as one OS user, that runs Cate; what clients connect to |
+| **Workspace** | A project folder with its worktrees, panels and layout, on one machine |
+| **Runtime**, daemon | The process serving a machine and its workspaces; the same build everywhere |
 | **Client** | A running Cate app: the client core plus its shell's UI |
 | **Shell** | A platform app around the client core: desktop (Electron) or iOS |
 | **Device** | The machine a client runs on, known by its key |
@@ -55,7 +56,8 @@ browsers and reviews on a shared canvas. Three ideas shape everything:
 | **Relation** | A line a person drew, along which context flows to a panel |
 | **Capability** | A typed group of runtime methods and streams, declared once |
 | **Client feature** | Something only some clients can do, from one closed list |
-| **Transport** | How a client reaches a runtime: local socket, machine (SSH, WSL) or network |
+| **Transport** | How a client reaches a machine: local socket, command (SSH, WSL) or network |
+| **Channel** | One workspace, or the machine itself, inside a client's connection |
 | **Cate Connect** | Our coordination service and relay; never trusted with content |
 | **Agent session** | One conversation of an agent CLI in a terminal panel |
 | **Caller** | Whoever uses the `cate` API: the CLI in a terminal, or a client |
@@ -68,10 +70,10 @@ Code has a **layer** and a **side**. Layers, from top to bottom:
 |---|---|
 | `shells` | desktop, mobile |
 | `panels` | framework, terminal, editor, browser, review, canvas, surface |
-| `client` | core, connections, workspaces, document, host |
+| `client` | core, connections, machines, document, host |
 | `services` | terminal, browser, agents |
 | `workspace` | document, lifecycle, canvas, files, repository, skills, relations, notifications |
-| `runtime` | daemon, data, transports, security, pairing, connect, push, tunnel, power |
+| `runtime` | daemon, workspaces, data, transports, security, pairing, connect, push, tunnel, power |
 | `kernel` | rpc, api, settings, lifecycle, state, log, interaction |
 
 Every module has the same shape, with only the sides it needs:
@@ -88,9 +90,9 @@ Every module has the same shape, with only the sides it needs:
   lower layer that needs a higher one owns a slot the higher one fills.
 - **Public entries only.** Across modules, import a contract or a side's
   index, never internals.
-- **One composition root**, `src/runtime/daemon/` (`entry.ts`, `main.ts`,
-  `compose/`), wires the runtime sides. A runtime side exports a factory with
-  explicit dependencies; it never reaches for globals.
+- **One composition root**, `src/runtime/daemon/`, wires the runtime sides:
+  the machine once, and a workspace each time one opens. A runtime side exports
+  a factory with explicit dependencies; it never reaches for globals.
 - **UI lives in shells.** A module's desktop UI is in
   `shells/desktop/ui/<layer>/<module>/`, its iOS UI in `ios/`. React, the DOM,
   xterm and Monaco are imported nowhere else.
@@ -126,11 +128,14 @@ the sync comes with it.
 | **Document** | runtime | panels, windows, canvases, areas, notes, relations, worktrees | every client |
 | **Session** | panel session | terminal screen, editor buffer, browser tabs, agent status | every viewer |
 | **Resource** | runtime capability | processes, files, git | through the runtime |
-| **Workspace data** | runtime | workspace settings, secrets, trust, devices, history | every client |
-| **Device** | one device | client settings, workspace list, window layouts, viewports, cookies | never |
+| **Workspace data** | runtime | secrets, trust, history | every client |
+| **Machine** | runtime | workspace list, machine settings, keys, devices | every client |
+| **Device** | one device | client settings, machine list, sidebar order, window layouts, viewports, cookies | never |
 | **Client** | one client, in memory | focus, selection, active tab, undo, view options | never |
 
-- **State has one owner.** Code that only copies state between processes or
+- **State has one owner.** What is true of the project belongs to the
+  workspace, of the computer to the machine, of a person's screen or keyboard
+  to the device. Code that only copies state between processes or
   windows means the state is in the wrong place.
 - **Records are state, never commands.** A document change never starts,
   kills or restarts anything. Work on a resource is an explicit operation.
@@ -151,17 +156,16 @@ the sync comes with it.
 - **Undo** is per client, covers only its own document ops, and is sent as a
   new op.
 
-**On disk.** Workspace state is in `~/.cate/workspaces/<runtimeId>/`, outside
-the repository, because a cloned repository must not ship trust, credentials
-or commands that run. The project's own `.cate/` holds only skills, temporary
+**On disk.** Machine state is in `~/.cate/machine/`, workspace state in
+`~/.cate/workspaces/<workspaceId>/`, outside the repository, because a cloned
+repository must not ship trust, credentials or commands that run. The project's own `.cate/` holds only skills, temporary
 files and worktree checkouts. Device state goes through the `DeviceStore` each
 shell implements. State files are written through `kernel/state`, each by one
 process; secrets have a file of their own.
 
 **Settings.** A module declares its settings in its contract. What is about a
-person's screen, keyboard or device is a client setting; what the runtime
-needs, or what changes shared state, is a workspace setting. Prefer a good
-default to a setting.
+person's screen or keyboard is a client setting; what the runtime needs is a
+machine setting. A workspace has none. Prefer a good default to a setting.
 
 ## 5. Runtime and clients
 
@@ -171,10 +175,14 @@ has an id, so sending it again is safe. State a client watches across
 reconnects is a resumable stream. Large data is fetched, never pushed. Peers
 connect only with equal compatibility versions; there is no negotiation.
 
+**Connections.** A client has one connection to each machine. In it, one
+channel serves the machine, which lists and opens its workspaces, and one each
+open workspace. All speak the same protocol.
+
 **Transports.** A transport decides who is admitted, never how a client is
 served. Behind the door every client is the same. The local socket is
-protected by the OS user, a machine bridge by SSH or the Windows user, the
-network by pinned keys.
+protected by the OS user, a command bridge by SSH or the Windows user, the
+network by pinned keys. All of them lead to the same machine.
 
 **Security.** Network traffic runs inside a Noise handshake, also through
 Cate Connect, which can refuse service but never read or change anything. A
@@ -186,16 +194,18 @@ it nothing.
 applies nothing from the repository. The gate sits inside each runtime module
 that runs processes, so no caller can go around it.
 
-**Lifetime.** The daemon is nobody's child. A workspace setting says what
-keeps it running; leaving is deliberate, and asks first when it would end
-work. Only one runtime serves a folder, and workspaces never nest.
+**Lifetime.** The daemon is nobody's child. A workspace stays open while a
+client uses it or what the machine setting names keeps it running; the daemon
+stays while a workspace is open or the network can reach it. Leaving is
+deliberate, and asks first when it would end work. A workspace that fails
+closes alone. Workspaces never nest.
 
 **The `cate` API.** Everything outside the UI drives Cate through one router.
 A method is declared once, in its module's contract; dispatch, permissions,
 help and the CLI are generated from it. Its handler calls the same functions
-and ops clients use. A caller's token reaches only this API. The access
-settings keep agents to what a person allows; they are no boundary against
-programs of the same OS user.
+and ops clients use. A caller's token names its workspace and reaches only
+this API. The access settings keep agents to what a person allows; they are no
+boundary against programs of the same OS user.
 
 **Clients.** A client declares its features when it connects. Work that needs
 a feature, such as driving a web page, goes to a client that has it. What a
@@ -215,13 +225,14 @@ client cannot show stays in the document and keeps running.
 | `log` | Logging |
 | `interaction` | Actions, shortcuts, themes, error words, and `ClientUi`, the port through which views reach the person |
 
-**Runtime** hosts a workspace.
+**Runtime** is the machine: it knows no document, panel or agent.
 
 | Module | Owns |
 |---|---|
 | `daemon` | The program, its installs, lifetime, updates and composition |
-| `data` | The workspace data directory; its socket is the lock |
-| `transports` | Local, machine and network transports, both ends |
+| `workspaces` | The machine's workspaces: listing, opening and closing them |
+| `data` | The data directories; the machine's socket is the lock |
+| `transports` | Local, command and network transports, both ends |
 | `security` | Keys, the handshake, known devices |
 | `pairing` | Network access and joining with a code |
 | `connect` | The client of Cate Connect |
@@ -234,7 +245,7 @@ client cannot show stays in the document and keeps running.
 | Module | Owns |
 |---|---|
 | `document` | The schema, its ops and their inverses, order and persistence, presence |
-| `lifecycle` | Opening, closing, trust |
+| `lifecycle` | Trust, and what a workspace says about itself |
 | `canvas` | Geometry: placement, arrangement, what is inside an area, curves |
 | `files` | Files, search, and one shared buffer per open file |
 | `repository` | Git, worktrees, pull requests, and where a checkout's work stands |
@@ -265,8 +276,8 @@ client cannot show stays in the document and keeps running.
 | Module | Owns |
 |---|---|
 | `core` | `startClientCore`, the one entry every shell calls |
-| `connections` | One connection per workspace: reconnecting, its status, updates |
-| `workspaces` | The device's workspace list, joining, machines, leaving |
+| `connections` | One connection per machine and its channels: reconnecting, its status, updates |
+| `machines` | The machines this device knows, connecting new ones, their workspaces, leaving |
 | `document` | The document mirror, window layouts, client state, attention |
 | `host` | Creating, placing, opening and closing panels; edits of canvas items |
 
