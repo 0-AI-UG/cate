@@ -66,8 +66,8 @@ impl App {
         });
         self.press_at(MouseButton::Left, more.center());
         self.click("AXMenuItem", "Discard this work\u{2026}");
-        self.wait_element("AXGroup", "Discard \u{201c}topic\u{201d}?");
         self.in_worktrees("AXButton", "Discard");
+        self.wait_element("AXGroup", "Discard \u{201c}topic\u{201d}?");
     }
 
     /// Where this element of the Worktrees popup stands, opening the popup
