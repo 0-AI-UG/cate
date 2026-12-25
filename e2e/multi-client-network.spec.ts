@@ -10,7 +10,6 @@
 
 import { test, expect } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { readFileSync, readdirSync } from 'node:fs'
 import { networkInterfaces } from 'node:os'
 import path from 'node:path'
 import {
@@ -19,6 +18,7 @@ import {
   launchApp,
   makeHome,
   makeProject,
+  runtimePid,
   seedOnCanvas,
   type LaunchResult,
 } from './fixtures/electron-app'
@@ -37,12 +37,6 @@ let homeA: string
 let homeB: string
 let pairedId: string
 let devServer: DevServer | undefined
-
-function runtimePid(home: string): number {
-  const dir = path.join(home, '.cate', 'workspaces')
-  const [id] = readdirSync(dir)
-  return (JSON.parse(readFileSync(path.join(dir, id!, 'runtime.json'), 'utf8')) as { pid: number }).pid
-}
 
 test.beforeAll(async () => {
   test.setTimeout(120_000)

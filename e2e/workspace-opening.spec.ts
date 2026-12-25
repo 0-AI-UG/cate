@@ -29,7 +29,7 @@ test('a restart shows the last workspace without an empty layout or the welcome 
   const home = makeHome()
   const userDataDir = path.join(home, 'ud')
   const first = await launchApp({ home, userDataDir })
-  await closeApp(first.electronApp, { home, keepRuntimes: true })
+  await closeApp(first.electronApp, { home, keepRuntime: true })
   const second = await launchApp({ home, userDataDir, workspace: false, onWindow: watch })
   try {
     await second.mainWindow.waitForSelector('[data-canvas-container]', { timeout: 30_000 })
