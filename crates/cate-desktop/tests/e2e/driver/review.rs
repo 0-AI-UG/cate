@@ -703,5 +703,5 @@ fn the_scope_of_a_closed_terminal_keeps_its_agents_logo() {
     app.click("AXButton", "Close");
     app.wait_gone("AXButton", "Go to Claude Code");
     app.wait_element("AXImage", "Claude Code");
-    app.wait_element("AXButton", "Clear review scope: Claude Code");
+    app.wait_element("AXButton", "Clear review scope: Terminal");
 }

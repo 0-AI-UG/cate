@@ -423,12 +423,12 @@ fn scope_chip(
         .next()
         .and_then(|edit| edit.provider.supported())
         .map(|provider| {
-            img(agent_logo(provider))
+            div()
                 .id("review-scope-agent")
                 .role(Role::Image)
                 .aria_label(provider.definition().display_name)
-                .size(ui_px(13.0))
                 .flex_none()
+                .child(img(agent_logo(provider)).size(ui_px(13.0)))
         });
     let title = match live {
         Some(target) => {
@@ -445,16 +445,21 @@ fn scope_chip(
                 .into_any_element()
         }
         None => div()
-            .id("review-scope-label")
-            .role(Role::Label)
-            .aria_value(label.clone())
             .min_w_0()
             .px_1p5()
             .flex()
             .items_center()
             .gap_1p5()
             .children(closed_logo)
-            .child(div().min_w_0().truncate().child(label.clone()))
+            .child(
+                div()
+                    .id("review-scope-label")
+                    .role(Role::Label)
+                    .aria_value(label.clone())
+                    .min_w_0()
+                    .truncate()
+                    .child(label.clone()),
+            )
             .into_any_element(),
     };
     div()
