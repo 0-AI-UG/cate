@@ -402,6 +402,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Changed
 
+- Closing a canvas, a window or several panels in the Rust desktop asks one question for everything that would be lost, such as "Open work: 1 running program and 1 editor with unsaved edits." Save and Close saves the files first. When a save fails, or when new work started while the question was open, nothing closes and Cate says why.
+- Discarding a worktree in the Rust desktop names the running programs and unsaved files of its panels in its one question. Removing the entry of a missing worktree asks only when its panels would lose something.
 - Everything on the canvas of the Rust desktop scales with its zoom, as in Electron: tabs, titles, icons, borders and shadows of a panel, its content, connections with their ports, and the places offered for a new panel. Text breaks its lines alike at every zoom, and menus and labels keep their size.
 - Everything in the Rust desktop that names a checkout uses its label, else its branch, else its folder, also in the Repository view and in paired workspaces.
 - A connection starts at a port in the Rust desktop: the focused canvas panel shows one round dot outside the middle of the edge nearest to the pointer, as Electron does. A click on it, or Return with the keyboard on it, lists the panels to connect to, also those in tabs and on other canvases. The icon in every tab bar is gone.

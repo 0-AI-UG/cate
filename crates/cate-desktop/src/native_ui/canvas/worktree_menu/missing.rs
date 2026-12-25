@@ -1,7 +1,7 @@
 //! Worktrees whose checkout Git no longer lists, with their cleanup, and the
 //! folder that is not a repository yet (legacy `WorktreeToolbarMenu`).
 
-use super::super::WorkspaceCanvas;
+use super::super::{Losses, WorkspaceCanvas};
 use crate::native_ui::{
     bind_button_action,
     design::{self, ActiveCateTheme, Glyph, Tipped, ui_px},
@@ -10,7 +10,7 @@ use crate::native_ui::{
 use cate_model::{Document, WorktreeId};
 use cate_protocol::repository_rpc::ForgetMissingWorktreesRequest;
 use gpui_kit::{
-    AnyElement, Context, Role,
+    AnyElement, Context, PromptLevel, Role, Window,
     base::Disableable,
     component::{
         Icon, Sizable,
@@ -42,6 +42,24 @@ pub(super) fn missing_title(count: usize) -> String {
     format!("Couldn’t find {count} {branches}")
 }
 
+/// Electron `agreeToLose`: the question before saved entries go, or `None`
+/// when their panels lose nothing.
+pub(super) fn forget_question(
+    only: bool,
+    losses: &[(WorktreeId, Losses)],
+) -> Option<(String, String)> {
+    let lost: Vec<_> = losses
+        .iter()
+        .filter_map(|(_, losses)| losses.lost.as_deref())
+        .collect();
+    let message = match losses.len() {
+        _ if only => "Remove this saved entry?".into(),
+        1 => "Remove the saved entry of 1 missing worktree?".into(),
+        count => format!("Remove the saved entries of {count} missing worktrees?"),
+    };
+    (!lost.is_empty()).then(|| (message, format!("{} will be lost.", lost.join(" and "))))
+}
+
 impl WorkspaceCanvas {
     pub(super) fn missing_worktrees(&self) -> Vec<(WorktreeId, String)> {
         let checkouts = &self.dock_state.worktree_menu.lifecycle.checkouts;
@@ -67,17 +85,8 @@ impl WorkspaceCanvas {
                     cx.stop_propagation();
                     view.focus_worktree_menu(window, cx);
                     let only = worktrees.first().filter(|_| !all).cloned();
-                    view.ask_then(worktrees.clone(), window, cx, move |view, answers| {
-                        let Some(answers) = answers else { return };
-                        view.send_worktree_intent(WorktreeIntent::ForgetMissing(
-                            ForgetMissingWorktreesRequest {
-                                worktree: only,
-                                discard: answers
-                                    .into_values()
-                                    .flat_map(|answers| answers.discard)
-                                    .collect(),
-                            },
-                        ));
+                    view.with_losses(worktrees.clone(), window, cx, |view, losses, window, cx| {
+                        view.forget_missing(only, losses, window, cx);
                     });
                 },
             )
@@ -140,6 +149,36 @@ impl WorkspaceCanvas {
                 .children(rows)
                 .into_any_element(),
         )
+    }
+
+    /// Drops the entries, asking only when their panels would lose work.
+    fn forget_missing(
+        &mut self,
+        only: Option<WorktreeId>,
+        losses: Vec<(WorktreeId, Losses)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let question = forget_question(only.is_some(), &losses);
+        let discard = losses.into_iter().flat_map(|(_, losses)| losses.discard);
+        let intent = WorktreeIntent::ForgetMissing(ForgetMissingWorktreesRequest {
+            worktree: only,
+            discard: discard.collect(),
+        });
+        let Some((message, detail)) = question else {
+            return self.send_worktree_intent(intent);
+        };
+        let buttons = ["OK", "Cancel"];
+        let answer = window.prompt(PromptLevel::Info, &message, Some(&detail), &buttons, cx);
+        cx.spawn(async move |view, cx| {
+            if answer.await == Ok(0) {
+                let _ = view.update(cx, |view, cx| {
+                    view.send_worktree_intent(intent);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     pub(super) fn plain_folder_notice(&self, cx: &Context<Self>) -> AnyElement {

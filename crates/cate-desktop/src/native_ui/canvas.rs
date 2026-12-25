@@ -46,6 +46,7 @@ mod canvas_close;
 mod closing;
 pub(super) use browser_panel::{KEYBOARD_CONTEXT, bind_browser_keys, key_code, page_key};
 mod detached;
+pub(super) use closing::Losses;
 pub(super) use detached::{Covered, DetachedWindow};
 mod dropped_files;
 mod editor_close;
