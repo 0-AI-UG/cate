@@ -71,6 +71,7 @@ function createService(fetch: SkillsRuntimeDeps['fetch'] = fakeFetch): SkillsRun
     cliEnabled: () => cliSkill,
     bundledSkillsDir: BUNDLED,
     fetch,
+    githubToken: async () => undefined,
     listCheckouts: () => checkouts,
   })
 }

@@ -24,7 +24,7 @@ export interface GithubAccount {
   loginState(owner: number): GitHubLoginState
   startLogin(owner: number): GitHubLoginState
   cancelLogin(owner: number): void
-  /** The github.com token `gh` would use, for anonymous-tolerant API calls. */
+  /** The github.com token `gh` would use, for GitHub calls outside `gh`. */
   token(): Promise<string | undefined>
   dispose(): void
 }

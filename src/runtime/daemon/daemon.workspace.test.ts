@@ -1,7 +1,7 @@
 // End to end: a daemon composed with every module, in a temp HOME, driven by
 // real RpcClients over the local socket.
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFile, execFileSync } from 'node:child_process'
@@ -14,6 +14,7 @@ import { createLogger, installLogSink } from '@kernel/log/contract'
 import { dialLocal } from '@runtime/transports/node'
 import { workspaceCapability } from '@workspace/lifecycle/contract'
 import { vcsCapability } from '@workspace/repository/contract'
+import { skillsCapability } from '@workspace/skills/contract'
 import { MAIN_WINDOW, documentCapability, type DocOp } from '@workspace/document/contract'
 import { sessionCapability } from '@panels/framework/contract'
 import { agentsCapability } from '@services/agents/contract'
@@ -138,6 +139,30 @@ describe.skipIf(process.platform === 'win32')('daemon workspace', () => {
     expect(backup).toBeDefined()
     expect(warning.body).toContain(document)
     expect(warning.body).toContain(backup)
+  })
+
+  it('reads skills from a private repository with the GitHub CLI sign-in of the computer', async () => {
+    const bin = path.join(tmp, 'bin')
+    fs.mkdirSync(bin)
+    fs.writeFileSync(path.join(bin, 'gh'), '#!/bin/sh\n[ "$1 $2" = "auth token" ] && echo signed-in-token\n', { mode: 0o755 })
+    vi.stubEnv('PATH', `${bin}${path.delimiter}${process.env.PATH}`)
+    vi.stubEnv('GH_TOKEN', '')
+    vi.stubEnv('GITHUB_TOKEN', '')
+    // GitHub hides a private repository from everyone who may not see it.
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      if (new Headers(init.headers).get('authorization') !== 'Bearer signed-in-token') return new Response('', { status: 404 })
+      if (url.startsWith('https://raw.')) return new Response('---\nname: secret\ndescription: Ours\n---\n')
+      return Response.json(url.includes('/git/trees/') ? { tree: [{ path: 'secret/SKILL.md', type: 'blob' }] } : { default_branch: 'main', stargazers_count: 0, pushed_at: '' })
+    })
+    try {
+      const { client } = await serve()
+      await createCapabilityProxy(client, workspaceCapability).setTrust({ trusted: true })
+      const { skills } = await createCapabilityProxy(client, skillsCapability).previewSource({ repo: 'me/private' })
+      expect(skills.map((skill) => skill.name)).toEqual(['secret'])
+    } finally {
+      vi.unstubAllGlobals()
+      vi.unstubAllEnvs()
+    }
   })
 
   it('a project opened through a symlink is the same workspace, and git works at the root it reports', async () => {

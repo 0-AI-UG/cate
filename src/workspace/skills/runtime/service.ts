@@ -50,8 +50,9 @@ export interface SkillsRuntimeDeps {
   /** The runtime tarball's `skills/` dir (`cate-cli/`, `cate-theme/`). */
   bundledSkillsDir?: string
   fetch?: FetchLike
-  /** GitHub token for the crawl (lifts the rate limit, reaches private repos). */
-  githubToken?: () => Promise<string | undefined>
+  /** The computer's GitHub sign-in, for the crawl (lifts the rate limit,
+   *  reaches private repos). */
+  githubToken: () => Promise<string | undefined>
   /** Worktree checkouts that get copies of the root's skills. */
   listCheckouts?: () => string[]
   ensureCateGitignore?: (cateDir: string) => Promise<void>
@@ -82,7 +83,7 @@ export function createSkillsRuntime(deps: SkillsRuntimeDeps) {
     running.add(job)
     try { return await job } finally { running.delete(job) }
   }
-  const githubToken = deps.githubToken ?? (async () => undefined)
+  const { githubToken } = deps
   const withDirs = createDirLocks()
   const installer = createSkillInstaller({ files, withDirs, root })
   const mirror = createSkillMirror({ files, withDirs, log, ensureCateGitignore: deps.ensureCateGitignore })

@@ -36,7 +36,7 @@ import {
   searchCapabilityImpl,
 } from '@workspace/files/runtime'
 import { vcsCapability } from '@workspace/repository/contract'
-import { createRepositoryRuntime, vcsCapabilityImpl } from '@workspace/repository/runtime'
+import { createRepositoryRuntime, vcsCapabilityImpl, type GithubAccount } from '@workspace/repository/runtime'
 import { skillsCapability } from '@workspace/skills/contract'
 import { createSkillsRuntime, skillsCapabilityImpl } from '@workspace/skills/runtime'
 import { createConnectedEditors, type SharedEditor } from '@workspace/relations/runtime'
@@ -85,6 +85,8 @@ export interface WorkspaceDeps {
   settings: MachineSettingsStore<MachineSettings>
   /** The machine's agent CLIs, which every workspace starts agents from. */
   agents: MachineAgents
+  /** The machine's GitHub account, which skills are read with. */
+  github: Pick<GithubAccount, 'token'>
   log: Logger
   /** An agent wants attention, for devices that are away. */
   notifyAway: (event: NotificationEvent) => void
@@ -187,6 +189,7 @@ function composeWorkspace(deps: WorkspaceDeps, listed: () => ListedWorkspace, pa
     document,
     cliEnabled: () => settings.get('cliEnabled'),
     bundledSkillsDir: layout.skills,
+    githubToken: () => deps.github.token(),
     listCheckouts: () => files.paths.checkouts(),
     ensureCateGitignore: prepareCateDir,
     log: log.child('skills'),

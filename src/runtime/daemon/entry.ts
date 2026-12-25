@@ -219,6 +219,7 @@ export async function serveMachine(options: ServeOptions = {}): Promise<ServeRes
         installDir,
         settings,
         agents,
+        github,
         log,
         notifyAway: (event) => {
           push.notify({ id: entry.id, name: listed().name }, event)
