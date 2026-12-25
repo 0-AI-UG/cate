@@ -10,15 +10,20 @@ import type { MachineTarget } from '@client/connections'
 /** The key of this computer. */
 export const THIS_MACHINE = 'this'
 
+const pairedKey = (machineId: string): string => `paired:${machineId}`
+
 export function keyOf(target: MachineTarget): string {
   switch (target.kind) {
     case 'this': return THIS_MACHINE
-    case 'paired': return `paired:${target.machineId}`
+    case 'paired': return pairedKey(target.machineId)
     default: return machineKey(target)
   }
 }
 
 export const workspaceIdOn = (machine: string, idOnMachine: string): string => `${machine}/${idOnMachine}`
+
+/** A workspace of a paired machine, as the machine's pushes name it. */
+export const pairedWorkspaceId = (machineId: string, id: string): string => workspaceIdOn(pairedKey(machineId), id)
 
 /** The key of the machine a workspace is on. */
 export const machineOf = (workspaceId: string): string => workspaceId.slice(0, workspaceId.lastIndexOf('/'))

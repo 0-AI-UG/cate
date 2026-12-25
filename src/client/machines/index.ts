@@ -10,8 +10,8 @@ export {
   type WorkspaceEntry,
 } from './machineList'
 export { MACHINES_DOCUMENT } from './machinesFile'
-export { THIS_MACHINE, machineOf } from './address'
-export { reconcileWindow, selectionAfter, windowContent, type WindowContent, type WindowState } from './windowContent'
+export { THIS_MACHINE, machineOf, pairedWorkspaceId } from './address'
+export { reconcileSelection, selectionAfter, windowContent, type WindowContent } from './windowContent'
 export { pairMachine, pairErrorMessage, pairingMachineId, type PairDeps } from './pairing'
 export { createTrustStore, trustStore, type TrustApi, type TrustPrompt, type TrustStore } from './trust'
 export { joinRunning, openTrusted, subscribeWorkspacePhase, workspacePhase, workspacePhaseOf, type OpeningDeps, type WorkspacePhase } from './opening'
