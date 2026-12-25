@@ -319,4 +319,6 @@ it('answers a reader while calls keep ending, with every edit made before it ask
   }
   expect(answered).toBe(true)
   expect((await listed).flatMap((record) => record.files.map((file) => file.path))).toContain('first.ts')
+  // The last calls are still being recorded: they finish before the folder goes.
+  await store.dispose()
 })
