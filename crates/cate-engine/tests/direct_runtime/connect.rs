@@ -22,7 +22,8 @@ use runtime_rpc::{
     DirectNetwork, DirectNetworkChange, DirectNetworkMode, DirectNetworkSnapshot,
     DirectRevokeRequest, InviteDirectDevice, RevokeDirectDevice, SetDirectNetwork,
 };
-use std::process::Command;
+use std::{num::NonZeroU16, process::Command};
+use tokio::io::duplex;
 
 /// Loopback, but nobody listens there.
 const NOBODY: &str = "127.0.0.2";
@@ -524,6 +525,18 @@ async fn a_desktop_joins_from_another_network_and_comes_back_through_the_relay()
             desktop_file(joined.client_mut().unwrap()).await,
             b"from anywhere"
         );
+        // What a page asks of localhost goes to the workspace's machine.
+        let origin = TcpListener::bind(loopback()).await.unwrap();
+        let port = NonZeroU16::new(origin.local_addr().unwrap().port()).unwrap();
+        let page = joined.client_mut().unwrap();
+        let opening = page.prepare_loopback_tunnel(port).await.unwrap();
+        let channel = opening.connect().await.unwrap();
+        let (proxy, application) = duplex(8192);
+        let (carried, ()) = tokio::join!(
+            channel.forward(proxy),
+            tunnel::exchange(&origin, application)
+        );
+        carried.unwrap();
         // It works once.
         let late = desktop(&root.join("late"), Some(service.clone())).await;
         assert_eq!(

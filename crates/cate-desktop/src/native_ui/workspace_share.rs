@@ -724,6 +724,7 @@ pub(super) fn render(
                         div()
                             .id("share-connect-problem")
                             .role(Role::Alert)
+                            .aria_label(problem)
                             .px_2()
                             .py_1()
                             .text_size(ui_px(TEXT_XS))
@@ -741,6 +742,7 @@ pub(super) fn render(
                         div()
                             .id("share-same-network-problem")
                             .role(Role::Alert)
+                            .aria_label(problem.message())
                             .flex()
                             .items_center()
                             .justify_between()
@@ -928,9 +930,15 @@ fn narrowing(
             send(view, intent, cx)
         })
     };
+    let question = if access == Access::HostOnly {
+        LEAVES_ALL
+    } else {
+        LEAVES_DISTANT
+    };
     div()
         .id("share-narrowing")
         .role(Role::Alert)
+        .aria_label(question)
         .px_2()
         .py_1()
         .flex()
@@ -940,11 +948,7 @@ fn narrowing(
             div()
                 .text_size(ui_px(TEXT_XS))
                 .text_color(cx.theme().warning)
-                .child(if access == Access::HostOnly {
-                    LEAVES_ALL
-                } else {
-                    LEAVES_DISTANT
-                }),
+                .child(question),
         )
         .child(
             div()

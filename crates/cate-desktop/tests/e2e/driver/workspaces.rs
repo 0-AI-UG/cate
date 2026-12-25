@@ -53,7 +53,7 @@ impl App {
     }
 
     /// Leaves the trust question of the project for Welcome.
-    fn show_welcome(&mut self) {
+    pub(super) fn show_welcome(&mut self) {
         self.wait_active("AXButton", "Don't open");
         self.key("enter");
         self.wait_element("AXList", "Open a workspace");

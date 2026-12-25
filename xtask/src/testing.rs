@@ -638,8 +638,8 @@ pub(crate) fn e2e(args: &[String]) -> Result {
     let mut executables = binaries(
         build,
         Some(BUILD_ID),
-        &["cate-engine", "cate-cli", "cate-browser"],
-        &["cate-engine", "cate", "cate-browser-host"],
+        &["cate-engine", "cate-cli", "cate-browser", "cate-connect"],
+        &["cate-engine", "cate", "cate-browser-host", "cate-connect"],
     )?;
     let engine = executables
         .remove("cate-engine")
@@ -650,11 +650,15 @@ pub(crate) fn e2e(args: &[String]) -> Result {
     let browser = executables
         .remove("cate-browser-host")
         .ok_or("Cargo did not report the E2E browser host")?;
+    let connect = executables
+        .remove("cate-connect")
+        .ok_or("Cargo did not report the Cate Connect service")?;
     let mut test = std::process::Command::new(harness);
     test.arg("--test-threads=1")
         .env("CATE_E2E_ENGINE", engine)
         .env("CATE_E2E_CLI", cli)
-        .env("CATE_E2E_BROWSER_HOST", browser);
+        .env("CATE_E2E_BROWSER_HOST", browser)
+        .env("CATE_E2E_CONNECT", connect);
     #[cfg(unix)]
     test.env("CATE_E2E_OLDER_ENGINE", older);
     if let Some(id) = filter {
