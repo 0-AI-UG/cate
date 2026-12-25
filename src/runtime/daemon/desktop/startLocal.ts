@@ -28,11 +28,6 @@ export interface LocalRuntime {
   started: boolean
 }
 
-/** Dials the machine's socket once, without starting the daemon. */
-export async function attachLocalRuntime(env: NodeJS.ProcessEnv = process.env): Promise<ByteDuplex> {
-  return dialLocal(await ensureLocalEndpoint(cateHome(env)))
-}
-
 /** Connects to the machine's daemon, starting it first if nothing answers. */
 export async function startLocalRuntime(options: StartLocalOptions): Promise<LocalRuntime> {
   const env = options.env ?? process.env

@@ -1,4 +1,4 @@
-export { attachLocalRuntime, startLocalRuntime, type LocalRuntime, type StartLocalOptions } from './startLocal'
+export { startLocalRuntime, type LocalRuntime, type StartLocalOptions } from './startLocal'
 export {
   createMachineProvisioner,
   dialMachine,

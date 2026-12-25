@@ -11,7 +11,7 @@ import { processCapability } from '@services/terminal/contract'
 import { workspaceCapability } from '@workspace/lifecycle/contract'
 import { envOutsideCate } from '../../../test/outsideCate'
 import { clientOver } from '../../../test/machineClient'
-import { attachLocalRuntime, startLocalRuntime } from './startLocal'
+import { startLocalRuntime } from './startLocal'
 
 const repoRoot = path.resolve(__dirname, '../../../..')
 // Inside the repo so the bundle's external native modules still resolve.
@@ -38,9 +38,6 @@ it.skipIf(process.platform === 'win32')('starts the runtime when nothing answers
   fs.mkdirSync(root)
   const options = { launch: { node: process.execPath, bundle }, env: { ...envOutsideCate(), HOME: tmp, CATE_HOME: cateHome } }
 
-  await expect(attachLocalRuntime(options.env)).rejects.toThrow()
-  expect(fs.existsSync(cateHome)).toBe(false)
-
   const first = await startLocalRuntime(options)
   expect(first.started).toBe(true)
   const machine = await clientOver(linkOver(first.duplex, 'stream'))
@@ -60,8 +57,6 @@ it.skipIf(process.platform === 'win32')('starts the runtime when nothing answers
     await waitFor(async () => !(await terminal.list()).find((entry) => entry.id === missing.id)?.alive)
     expect((await runtime.info()).pid).toBe(info.pid)
 
-    const observed = await attachLocalRuntime(options.env)
-    observed.close()
     const second = await startLocalRuntime(options)
     expect(second.started).toBe(false)
     second.duplex.close()
