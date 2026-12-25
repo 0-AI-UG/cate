@@ -4,6 +4,10 @@ use std::process::ExitCode;
 macro_rules! terminal_ime_probe_module {
     ($location:ident) => {};
 }
+#[cfg(all(target_os = "macos", feature = "native-ui", feature = "e2e"))]
+macro_rules! menu_sample_module {
+    () => {};
+}
 
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 mod native_ui;

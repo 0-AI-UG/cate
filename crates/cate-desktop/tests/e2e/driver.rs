@@ -25,6 +25,7 @@ mod hover_cards;
 mod inputs;
 mod layouts;
 mod markdown;
+mod menu_parts;
 mod menus;
 mod outside;
 mod overlays;
