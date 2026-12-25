@@ -106,10 +106,9 @@ export const CateHookBridge = async ({ client, serverUrl, directory }) => {
         const status = part?.state?.status;
         if (part?.sessionID !== sessionID || part.type !== "tool" || typeof part.tool !== "string"
             || (status !== "completed" && status !== "error") || typeof part.callID !== "string") return;
-        if (parentSessionID && status === "error") return;
         // A chat step: its name, what it worked on and whether it failed. It
         // also asks the runtime to look at what changed (cate-engine
-        // agent_edits capture).
+        // agent_edits capture), which a failed call can have done too.
         await post({ type, sessionID, parentSessionID, directory, part: {
           type: part.type, tool: part.tool.slice(0, 64), callID: part.callID, sessionID: part.sessionID,
           state: { status, input: stepInput(part.state.input) },

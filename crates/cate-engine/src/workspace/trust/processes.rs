@@ -1829,8 +1829,17 @@ impl TrustHandle {
                     // A completed tool part is a chat step and asks for a look
                     // at the checkout, without changing activity or allowing
                     // the tool event to select a session. A sub-agent has its
-                    // own session and works in its parent's turn.
-                    if agent.record_step(provider, &payload, inner._endpoint.paths().workspace()) {
+                    // own session and works in its parent's turn; what it
+                    // failed to do is no step of the chat.
+                    let failed_child =
+                        active != session && payload["part"]["state"]["status"] == "error";
+                    if !failed_child
+                        && agent.record_step(
+                            provider,
+                            &payload,
+                            inner._endpoint.paths().workspace(),
+                        )
+                    {
                         inner.agent_changes.send_replace(());
                     }
                     inner.edit_captures.observe(

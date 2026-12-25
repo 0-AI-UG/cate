@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 
 const source = await readFile(".opencode/plugin/cate-hook.js");
@@ -23,9 +24,13 @@ await tool(child, "edit", "child-edit", {
 await tool(child, "bash", "running", {
   status: "running", input: { command: "running fixture marker" },
 });
+await writeFile("failed.txt", "half\n");
 await tool(child, "bash", "refused", {
   status: "error", input: { command: "refused fixture marker" }, error: "The user rejected permission to use this specific tool call.",
 });
+// Nothing else ends until the test has read what the failed call left.
+await writeFile("opencode-call-failed", "");
+while (!existsSync("opencode-go-on")) await new Promise((resolve) => setTimeout(resolve, 10));
 for (const [name, path, text] of [
   ["write", "written.txt", "text\n"],
   ["apply_patch", "patched.txt", "after\n"],
