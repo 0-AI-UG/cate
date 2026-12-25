@@ -35,6 +35,7 @@ mod pull;
 pub(crate) mod pull_request;
 mod push;
 mod remotes;
+pub(crate) mod snapshot;
 mod stash;
 mod status;
 mod user_git;
@@ -45,7 +46,7 @@ pub(crate) use git_identity::GitIdentity;
 pub(crate) use index_edits::commit::cleanup_signing_stages;
 pub(crate) use monitor::RepositoryMonitor;
 pub(crate) use user_git::{
-    Grant as GitGrant, GrantEnd, HostedGit, Limits as GitLimits, SILENCE as GIT_SILENCE,
+    Grant as GitGrant, GrantEnd, HostedGit, Limits as GitLimits, SILENCE as GIT_SILENCE, UserGit,
 };
 
 pub(crate) async fn open_worktree_text(
