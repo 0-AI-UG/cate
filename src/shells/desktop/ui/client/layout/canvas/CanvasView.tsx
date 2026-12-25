@@ -21,7 +21,6 @@ import { PanelConnectionLayer } from './PanelConnectionLayer'
 import { AreasLayer } from './items/AreasLayer'
 import { NotesLayer } from './items/NotesLayer'
 import { SkillsLayer } from './items/SkillsLayer'
-import { SelectedItemBar } from './items/SelectedItemBar'
 
 export interface CanvasViewProps {
   workspaceId: string
@@ -58,7 +57,6 @@ function CanvasNodes({ workspaceId, canvasId, store }: Omit<CanvasViewProps, 'ca
       <AreasLayer workspaceId={workspaceId} canvasId={canvasId} />
       <NotesLayer workspaceId={workspaceId} canvasId={canvasId} />
       <SkillsLayer workspaceId={workspaceId} canvasId={canvasId} />
-      <SelectedItemBar workspaceId={workspaceId} canvasId={canvasId} />
       <PanelConnectionLayer workspaceId={workspaceId} canvasId={canvasId} />
       <NodeFrames workspaceId={workspaceId} mounted={mounted} />
       {mounted.map((nodeId) => (

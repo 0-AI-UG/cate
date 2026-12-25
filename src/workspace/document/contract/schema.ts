@@ -67,14 +67,10 @@ export interface CanvasNode {
 export const MAX_ITEM_NAME = 200
 export const MAX_NOTE_TEXT = 20_000
 
-/** What every canvas item is, whatever its kind: something at a place, with a
- *  color. */
+/** What every canvas item is, whatever its kind: something at a place. */
 export interface CanvasItemRecord {
   id: string
   rect: Rect
-  /** The worktree palette color a person picked; absent is the default color.
-   *  What it draws in is `itemColorKey`. */
-  color?: string
 }
 
 /** A titled region of a canvas. What is in it is derived from position

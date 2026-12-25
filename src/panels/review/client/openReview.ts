@@ -5,7 +5,7 @@ import { documentStoreFor } from '@client/document'
 import { createPanel, revealPanel } from '@client/host'
 import { runtimeFor } from '@kernel/rpc/client'
 import { peekAgentPanels } from '@services/agents/client'
-import { areaHoldings, areaWorktree, canvasPanelOf, findArea, type AreaId, type PanelId, type PlaceTarget } from '@workspace/document/contract'
+import { areaHoldings, areaCheckout, canvasPanelOf, findArea, type AreaId, type PanelId, type PlaceTarget } from '@workspace/document/contract'
 import type { ReviewCreateOptions, ReviewOp, ReviewOpenRequest, ReviewScope } from '../contract'
 
 function sendReviewOp(workspaceId: string, panelId: PanelId, op: ReviewOp): Promise<unknown> {
@@ -77,7 +77,7 @@ export function openAreaChanges(workspaceId: string, areaId: AreaId): PanelId | 
   const doc = documentStoreFor(workspaceId)?.getSnapshot()
   const found = doc ? findArea(doc, areaId) : null
   if (!doc || !found) return null
-  const worktreeId = areaWorktree(doc, found.area)
+  const worktreeId = areaCheckout(doc, found.canvasId, found.area)
   const near = areaHoldings(doc, found.canvasId, areaId).panels[0] ?? canvasPanelOf(doc, found.canvasId)?.id
   return addReview(workspaceId, {
     repoPath: worktreeId ? doc.worktrees[worktreeId].path : '',

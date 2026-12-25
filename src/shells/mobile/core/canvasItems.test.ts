@@ -57,30 +57,28 @@ beforeEach(() => {
 
 describe('canvas areas and notes for the app', () => {
   it('sends areas largest first in their worktree color, with the panels in them, and notes with whom they go to', () => {
-    h.doc = applyOp(h.doc, { kind: 'addArea', canvasId: C, area: { id: 'inner', rect: rect(50, 50, 400, 400), title: 'API', worktreeId: 'w', color: 'blue' } }).doc
+    h.doc = applyOp(h.doc, { kind: 'addArea', canvasId: C, area: { id: 'inner', rect: rect(50, 50, 400, 400), title: 'API', worktreeId: 'w' } }).doc
     h.doc = applyOp(h.doc, { kind: 'addArea', canvasId: C, area: { id: 'outer', rect: rect(0, 0, 2000, 2000), title: 'Feature' } }).doc
-    h.doc = applyOp(h.doc, { kind: 'addNote', canvasId: C, note: { id: 'n', rect: rect(200, 300), text: 'use pnpm', author: 'Anna', color: 'red' } }).doc
+    h.doc = applyOp(h.doc, { kind: 'addNote', canvasId: C, note: { id: 'n', rect: rect(200, 300), text: 'use pnpm', author: 'Anna' } }).doc
     const { areas, notes } = canvasItemsOf(h.doc, h.doc.canvases[C], theme)
     expect(areas.map((a) => a.id)).toEqual(['outer', 'inner'])
     expect(areas[1]).toEqual({
       id: 'inner', title: 'API', rect: { x: 50, y: 50, width: 400, height: 400 },
-      color: colorHex(worktreeColor('green', theme)!), colorKey: 'blue', worktreeId: 'w', panels: ['agent'],
+      color: colorHex(worktreeColor('green', theme)!), worktreeId: 'w', panels: ['agent'],
       holds: { nodes: ['n1'], notes: ['n'], skills: [], areas: [] },
     })
     expect(areas[0]).toMatchObject({ color: null, worktreeId: null, panels: ['agent'], holds: { nodes: ['n1'], notes: ['n'], skills: [], areas: ['inner'] } })
     expect(notes).toEqual([{
       id: 'n', text: 'use pnpm', rect: { x: 200, y: 300, width: 100, height: 100 },
-      color: colorHex(worktreeColor('red', theme)!), colorKey: 'red', author: 'Anna', sendTo: ['agent'],
+      author: 'Anna', sendTo: ['agent'],
     }])
   })
 
   it('adds, edits, moves and removes notes', async () => {
     const id = (await api['canvas.addNote']({ ...base, center: { x: 120, y: 80 }, text: 'hi' }))!
     expect(h.doc.canvases[C].notes[id]).toMatchObject({ text: 'hi', author: 'iPhone', rect: { origin: { x: 0, y: 0 } } })
-    expect(await api['canvas.updateNote']({ ...base, noteId: id, text: 'bye', color: 'blue', origin: { x: 500, y: 20 } })).toBe(true)
-    expect(h.doc.canvases[C].notes[id]).toMatchObject({ text: 'bye', color: 'blue', rect: { origin: { x: 500, y: 20 } } })
-    expect(await api['canvas.updateNote']({ ...base, noteId: id, color: null })).toBe(true)
-    expect(h.doc.canvases[C].notes[id].color).toBeUndefined()
+    expect(await api['canvas.updateNote']({ ...base, noteId: id, text: 'bye', origin: { x: 500, y: 20 } })).toBe(true)
+    expect(h.doc.canvases[C].notes[id]).toMatchObject({ text: 'bye', rect: { origin: { x: 500, y: 20 } } })
     expect(await api['canvas.sendNote']({ ...base, noteId: id, panelId: 'agent' })).toBe(true)
     expect(h.send).toHaveBeenCalledWith({ panelId: 'agent', prompt: 'bye' })
     expect(await api['canvas.removeNote']({ ...base, noteId: id })).toBe(true)
@@ -89,14 +87,14 @@ describe('canvas areas and notes for the app', () => {
 
   it('sends, moves and removes skills', async () => {
     h.doc = applyOp(h.doc, { kind: 'addArea', canvasId: C, area: { id: 'a', rect: rect(0, 0, 900, 900), title: 'API' } }).doc
-    h.doc = applyOp(h.doc, { kind: 'addSkill', canvasId: C, skill: { id: 's', names: ['pdf'], rect: rect(20, 20, 240, 40), color: 'red' } }).doc
+    h.doc = applyOp(h.doc, { kind: 'addSkill', canvasId: C, skill: { id: 's', names: ['pdf'], rect: rect(20, 20, 240, 40) } }).doc
     const { areas, skills } = canvasItemsOf(h.doc, h.doc.canvases[C], theme)
     expect(areas[0].holds.skills).toEqual(['s'])
-    expect(skills).toEqual([{ id: 's', names: ['pdf'], rect: { x: 20, y: 20, width: 240, height: 40 }, color: colorHex(worktreeColor('red', theme)!), colorKey: 'red' }])
-    expect(await api['canvas.updateSkill']({ ...base, skillId: 's', color: null, origin: { x: 60, y: 80 } })).toBe(true)
+    expect(skills).toEqual([{ id: 's', names: ['pdf'], rect: { x: 20, y: 20, width: 240, height: 40 } }])
+    expect(await api['canvas.updateSkill']({ ...base, skillId: 's', origin: { x: 60, y: 80 } })).toBe(true)
     expect(h.doc.canvases[C].skills.s).toEqual({ id: 's', names: ['pdf'], rect: rect(60, 80, 240, 40) })
     expect(await api['canvas.removeSkill']({ ...base, skillId: 's' })).toBe(true)
-    expect(await api['canvas.updateSkill']({ ...base, skillId: 's', color: 'red' })).toBe(false)
+    expect(await api['canvas.updateSkill']({ ...base, skillId: 's', origin: { x: 0, y: 0 } })).toBe(false)
   })
 
   it('adds areas around nodes, binds, moves with contents and removes them', async () => {

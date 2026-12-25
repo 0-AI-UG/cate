@@ -3,7 +3,7 @@
 // instead of branching on the panel type.
 
 import type { Size } from '@workspace/canvas/contract'
-import type { AnyPanelDefinition, PanelOpenKind } from '@panels/framework/contract'
+import { holdsWorktree, type AnyPanelDefinition, type PanelOpenKind } from '@panels/framework/contract'
 import type { PanelCheckoutHooks } from '@workspace/repository/contract'
 
 /** Floor for a dock pane, whatever its panels ask for. */
@@ -85,6 +85,9 @@ export function panelTypeOpening(kind: PanelOpenKind): string | undefined {
 /** Checkout hooks from the panel definitions, so no code branches on type. */
 export const panelCheckoutHooks: PanelCheckoutHooks = {
   checkoutPath: (record) => panelDefinition(record.type)?.checkoutPath?.(record),
-  bound: (type) => !!panelDefinition(type)?.switchesWorktree,
+  bound: (type) => {
+    const definition = panelDefinition(type)
+    return !!definition && holdsWorktree(definition)
+  },
   workingDir: (record) => panelDefinition(record.type)?.checkoutPath?.(record),
 }

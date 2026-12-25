@@ -53,7 +53,7 @@ function Skill({ workspaceId, canvasId, item: skill }: CanvasItemProps & { item:
   }
 
   const menuRef = useItemContextMenu({
-    workspaceId, canvasId, item, label: 'Skill list menu', removeLabel: 'Remove List from Canvas',
+    label: 'Skill list menu', removeLabel: 'Remove List from Canvas',
     onRemove: () => removeCanvasItem(workspaceId, canvasId, { kind: 'skill', id: skill.id }),
   })
 
@@ -99,9 +99,7 @@ function SkillName({ workspaceId, canvasId, item, name }: CanvasItemProps & { it
   }, [workspaceId, name, skill])
 
   const ref = useItemContextMenu({
-    workspaceId, canvasId, item: { kind: 'skill', item }, label: 'Skill menu', removeLabel: 'Remove from Canvas',
-    // A list has one color, in its own menu.
-    recolors: !inList,
+    label: 'Skill menu', removeLabel: 'Remove from Canvas',
     rows: () => [absent ? { id: 'install', label: 'Install Again' } : { id: 'open', label: 'Open SKILL.md', enabled: !!path }],
     onPick: (picked) => { if (picked === 'open') open(); else void reinstall() },
     onRemove: () => { removeSkill(workspaceId, canvasId, item.id, name) },

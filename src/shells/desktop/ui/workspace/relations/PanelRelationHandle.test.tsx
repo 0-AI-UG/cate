@@ -10,7 +10,8 @@ import { RelationCanvasProvider, type RelationPanelKind } from './host'
 import { PanelRelationHandle, nearestPort } from './PanelRelationHandle'
 import { installRelationUiHost } from './host'
 import { installRelationUiPort } from './port'
-import { panelDefinition } from '@panels/definitions'
+import { registerPanelDefinitions } from '@client/host'
+import { PANEL_DEFINITIONS, panelDefinition } from '@panels/definitions'
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -47,6 +48,7 @@ const rect = (left: number, top: number, width: number, height: number) => () =>
 }) as DOMRect
 
 beforeEach(() => {
+  registerPanelDefinitions(PANEL_DEFINITIONS)
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)

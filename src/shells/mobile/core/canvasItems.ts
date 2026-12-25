@@ -40,7 +40,6 @@ export function canvasItemsOf(doc: WorkspaceDocument, canvas: CanvasModel, theme
         title: area.title,
         rect: box(area.rect),
         color: hex(itemColorKey(doc, { kind: 'area', item: area }), theme),
-        colorKey: area.color ?? null,
         worktreeId: areaWorktree(doc, area) ?? null,
         panels: held.panels,
         holds: { nodes: held.nodes, notes: heldIds('note'), skills: heldIds('skill'), areas: heldIds('area') },
@@ -50,8 +49,6 @@ export function canvasItemsOf(doc: WorkspaceDocument, canvas: CanvasModel, theme
       id: note.id,
       text: note.text,
       rect: box(note.rect),
-      color: hex(itemColorKey(doc, { kind: 'note', item: note }), theme),
-      colorKey: note.color ?? null,
       author: note.author ?? null,
       sendTo: notePanels(doc, canvas.id, note.id),
     })),
@@ -59,8 +56,6 @@ export function canvasItemsOf(doc: WorkspaceDocument, canvas: CanvasModel, theme
       id: skill.id,
       names: skill.names,
       rect: box(skill.rect),
-      color: hex(itemColorKey(doc, { kind: 'skill', item: skill }), theme),
-      colorKey: skill.color ?? null,
     })),
   }
 }
@@ -70,12 +65,11 @@ export function createCanvasItemHandlers(): Handlers<CanvasItemMethod> {
     async 'canvas.addNote'({ workspaceId, canvasId, center, text }) {
       return createNote(workspaceId, canvasId, snapToGrid(originCentredOn(center, NOTE_SIZE)), text)
     },
-    async 'canvas.updateNote'({ workspaceId, canvasId, noteId, text, color, origin }) {
+    async 'canvas.updateNote'({ workspaceId, canvasId, noteId, text, origin }) {
       const note = documentStoreFor(workspaceId)?.getSnapshot().canvases[canvasId]?.notes[noteId]
       if (!note) return false
       return updateNote(workspaceId, canvasId, noteId, {
         ...(text !== undefined ? { text } : {}),
-        ...(color !== undefined ? { color } : {}),
         ...(origin ? { rect: { origin, size: note.rect.size } } : {}),
       })
     },
@@ -83,11 +77,10 @@ export function createCanvasItemHandlers(): Handlers<CanvasItemMethod> {
       return removeNote(workspaceId, canvasId, noteId)
     },
     'canvas.sendNote': ({ workspaceId, canvasId, noteId, panelId }) => sendNoteToAgent(workspaceId, canvasId, noteId, panelId),
-    async 'canvas.updateSkill'({ workspaceId, canvasId, skillId, color, origin }) {
+    async 'canvas.updateSkill'({ workspaceId, canvasId, skillId, origin }) {
       const skill = documentStoreFor(workspaceId)?.getSnapshot().canvases[canvasId]?.skills[skillId]
       if (!skill) return false
       return updateSkill(workspaceId, canvasId, skillId, {
-        ...(color !== undefined ? { color } : {}),
         ...(origin ? { rect: { origin, size: skill.rect.size } } : {}),
       })
     },
@@ -97,10 +90,9 @@ export function createCanvasItemHandlers(): Handlers<CanvasItemMethod> {
     async 'canvas.addArea'({ workspaceId, canvasId, center, around }) {
       return createArea(workspaceId, canvasId, snapToGrid(originCentredOn(center, AREA_SIZE)), around)
     },
-    async 'canvas.updateArea'({ workspaceId, canvasId, areaId, title, color, worktreeId }) {
+    async 'canvas.updateArea'({ workspaceId, canvasId, areaId, title, worktreeId }) {
       return updateArea(workspaceId, canvasId, areaId, {
         ...(title !== undefined ? { title } : {}),
-        ...(color !== undefined ? { color } : {}),
         ...(worktreeId !== undefined ? { worktreeId } : {}),
       })
     },

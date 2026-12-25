@@ -261,11 +261,9 @@ export interface MobileCanvasArea {
   id: string
   title: string
   rect: MobileCanvasRect
-  /** `itemColorKey` in the active theme as `#rrggbbaa`; null: the plain
-   *  outline color. */
+  /** Its worktree's color in the active theme as `#rrggbbaa`; null while
+   *  unbound: the plain outline color. */
   color: string | null
-  /** Its own palette key, null when it has none (the menu's check mark). */
-  colorKey: string | null
   /** The worktree it is bound to, while that worktree exists. */
   worktreeId: string | null
   /** The panels in it (ids of `panels`), what its header counts. */
@@ -279,10 +277,6 @@ export interface MobileCanvasNote {
   id: string
   text: string
   rect: MobileCanvasRect
-  /** Its palette key in the active theme as `#rrggbbaa`; null: the default
-   *  note color. */
-  color: string | null
-  colorKey: string | null
   author: string | null
   /** The panels it can be sent to (`notePanels`). */
   sendTo: string[]
@@ -294,9 +288,6 @@ export interface MobileCanvasSkill {
   id: string
   names: string[]
   rect: MobileCanvasRect
-  /** As a note's. */
-  color: string | null
-  colorKey: string | null
 }
 
 /** An agent a panel hosts, as the agents home and the session show it. */
@@ -436,9 +427,6 @@ export interface MobileTheme {
   /** The terminal palette's `background`, `foreground`, `cursor` and
    *  `selectionBackground`. */
   terminal: Record<string, string>
-  /** The colors a worktree or canvas item can take (`worktreePalette`):
-   *  each palette key with its color as `#rrggbbaa`, in menu order. */
-  palette: Array<{ key: string; color: string }>
   /** The terminal's 16 ANSI colors in order (`TERMINAL_ANSI_KEYS`: `black`
    *  ... `brightWhite`); empty when one is no plain color. */
   ansi: string[]
@@ -787,20 +775,20 @@ export interface MobileCoreMethods {
   'canvas.addNote': { params: { workspaceId: string; canvasId: string; center: Point; text: string }; result: string | null }
   /** Changes a note: its text, its color (null clears it) or, with
    *  `origin`, where it sits. False when the op failed. */
-  'canvas.updateNote': { params: { workspaceId: string; canvasId: string; noteId: string; text?: string; color?: string | null; origin?: Point }; result: boolean }
+  'canvas.updateNote': { params: { workspaceId: string; canvasId: string; noteId: string; text?: string; origin?: Point }; result: boolean }
   'canvas.removeNote': { params: { workspaceId: string; canvasId: string; noteId: string }; result: boolean }
   /** Sends a note's text to an agent of `sendTo` as its prompt. */
   'canvas.sendNote': { params: { workspaceId: string; canvasId: string; noteId: string; panelId: string }; result: boolean }
   /** Changes a skill on a canvas: its color (null clears it) or, with
    *  `origin`, where it sits. False when the op failed. */
-  'canvas.updateSkill': { params: { workspaceId: string; canvasId: string; skillId: string; color?: string | null; origin?: Point }; result: boolean }
+  'canvas.updateSkill': { params: { workspaceId: string; canvasId: string; skillId: string; origin?: Point }; result: boolean }
   /** Takes a skill, or a list of them, off the canvas; they stay installed. */
   'canvas.removeSkill': { params: { workspaceId: string; canvasId: string; skillId: string }; result: boolean }
   /** Adds an area centred on `center`, or around the nodes `around`; its
    *  id, or null. */
   'canvas.addArea': { params: { workspaceId: string; canvasId: string; center: Point; around?: string[] }; result: string | null }
   /** Renames, recolors (null clears) or binds (null unbinds) an area. */
-  'canvas.updateArea': { params: { workspaceId: string; canvasId: string; areaId: string; title?: string; color?: string | null; worktreeId?: string | null }; result: boolean }
+  'canvas.updateArea': { params: { workspaceId: string; canvasId: string; areaId: string; title?: string; worktreeId?: string | null }; result: boolean }
   /** Moves an area to `origin` with what it holds, as one undo step. */
   'canvas.moveArea': { params: { workspaceId: string; canvasId: string; areaId: string; origin: Point }; result: boolean }
   /** Removes an area, with `contents` what is in it too (`holds`): its panels

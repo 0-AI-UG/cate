@@ -37,6 +37,9 @@ export interface AgentStartPorts {
     /** A terminal panel's PTY, or null for a panel that is no terminal.
      *  `busy`: it runs a program other than a shell. */
     state(panelId: string): { alive: boolean; busy: boolean; starting?: boolean } | null
+    /** The worktree of the bound area an existing terminal sits in, or a new
+     *  one placed there lands in. */
+    areaWorktree(target: { panelId: string } | { placement: AgentPlacement }): string | undefined
     /** Looks at what the panel's PTY runs now, for `busy`. */
     refresh(panelId: string): Promise<void>
   }
@@ -96,7 +99,7 @@ export function createAgentStarter(agents: AgentsCore, ports: AgentStartPorts, s
       && !agents.panels.state(panelId)?.present
   }
 
-  /** The checkout to run in: the asked worktree, else the caller's own. */
+  /** The checkout to run in: the asked or area's worktree, else the caller's. */
   const checkoutFor = (callerPanelId: string | undefined, worktreeId: string | undefined): { cwd: string; worktreeId?: string } => {
     if (worktreeId) {
       const cwd = agents.document.worktreePath(worktreeId)
@@ -146,7 +149,10 @@ export function createAgentStarter(agents: AgentsCore, ports: AgentStartPorts, s
 
       // The agent is picked before any worktree exists, so a refused start
       // leaves none.
-      const existing = args.newWorktree ? null : checkoutFor(callerPanelId, args.worktreeId)
+      // An asked worktree goes first, then the area's, then the caller's.
+      const worktreeId = args.worktreeId
+        ?? ports.terminals.areaWorktree(args.terminalPanelId ? { panelId: args.terminalPanelId } : { placement })
+      const existing = args.newWorktree ? null : checkoutFor(callerPanelId, worktreeId)
       const agentId = await chooseAgent(args.agentId, existing?.cwd ?? agents.root)
 
       const created = args.newWorktree ? await ports.worktrees.create(args.newWorktree) : null

@@ -1,5 +1,6 @@
-// The worktree switch on the tab of a panel that moves between checkouts
-// (`switchesWorktree`). Hidden with fewer than two worktrees.
+// The worktree switch on the tab of a panel that holds a worktree
+// (`holdsWorktree`): one that moves between checkouts, or a surface, which
+// hands it to the type picked in it. Hidden with fewer than two worktrees.
 
 import { panelCheckoutHooks } from '@client/host'
 import type { PanelRecord } from '@workspace/document/contract'

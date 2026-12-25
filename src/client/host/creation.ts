@@ -34,19 +34,25 @@ export interface CreationPick {
 const PREFIX = 'new:'
 
 /** Menu entries for `definitions`, ids parsed by `creationPick`. Each shows
- *  the key of its type's `panel.new.<type>` action. */
+ *  the key of its type's `panel.new.<type>` action. In a bound area
+ *  (`inBoundArea`) the area says the worktree, so a plain entry comes before
+ *  the one that names another. */
 export function creationMenuItems(
   definitions: readonly AnyPanelDefinition[],
   worktrees: readonly WorktreeChoice[],
-  label: (definition: AnyPanelDefinition) => string = (definition) => definition.creation?.title ?? `New ${definition.label}`,
+  { label = (definition) => definition.creation?.title ?? `New ${definition.label}`, inBoundArea = false }: {
+    label?: (definition: AnyPanelDefinition) => string
+    inBoundArea?: boolean
+  } = {},
 ): ContextMenuItem[] {
-  return definitions.map((definition) => definition.creation?.inWorktree && worktrees.length > 1
-    ? {
-      label: label(definition),
-      action: newPanelActionId(definition.type),
-      submenu: worktrees.map((worktree) => ({ id: `${PREFIX}${definition.type}:${worktree.id}`, label: worktree.label })),
-    }
-    : { id: `${PREFIX}${definition.type}`, label: label(definition), action: newPanelActionId(definition.type) })
+  return definitions.flatMap((definition): ContextMenuItem[] => {
+    const title = label(definition)
+    const action = newPanelActionId(definition.type)
+    const plain = { id: `${PREFIX}${definition.type}`, label: title, action }
+    if (!definition.creation?.inWorktree || worktrees.length < 2) return [plain]
+    const submenu = worktrees.map((worktree) => ({ id: `${PREFIX}${definition.type}:${worktree.id}`, label: worktree.label }))
+    return inBoundArea ? [plain, { label: `${title} in`, submenu }] : [{ label: title, action, submenu }]
+  })
 }
 
 /** The creation a menu id from `creationMenuItems` names, or null. */

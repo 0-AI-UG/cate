@@ -5,7 +5,6 @@
 export { DockView, dockKey, type DockViewProps } from './DockView'
 export { EmptyDockChooser } from './EmptyDockChooser'
 export { SurfaceChoiceList } from './SurfaceChoiceList'
-export { pickCreation } from './pickCreation'
 export { DockTabStack, type DockTabStackProps } from './DockTabStack'
 export { DockTabBar, TabPill, type DockTabBarProps } from './DockTabBar'
 export { DockLayout } from './DockLayout'

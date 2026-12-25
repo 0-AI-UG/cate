@@ -2,7 +2,8 @@
 // panels draw nothing and editors hold no live Monaco. Focused, locked and
 // keep-mounted nodes (native surfaces, whose guest would reload) are exempt.
 // Mounting one can take longer than a frame, so while the camera glides only
-// the exempt ones mount; the rest show as a NodeFrame until it lands.
+// the exempt ones mount, and not one created just now (a new terminal costs
+// several frames); the rest show as a NodeFrame until it lands.
 
 import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import { createStore } from 'zustand/vanilla'
@@ -117,6 +118,8 @@ export function useMountedNodeIds(store: CanvasViewStore, keepMounted: ReadonlyS
     let queue: NodeId[] = []
     let publishedNodes: CanvasView['nodes'] | undefined
     const mounted = new Set(mounts.getState())
+    /** Created and not mounted yet. */
+    const created = new Set<NodeId>()
 
     const publish = () => {
       const { nodes } = store.getState()
@@ -134,13 +137,17 @@ export function useMountedNodeIds(store: CanvasViewStore, keepMounted: ReadonlyS
         const next = queue.find((id) => !mounted.has(id))
         if (next === undefined) return
         mounted.add(next)
+        created.delete(next)
         publish()
         stage()
       })
     }
     const reconcile = (state: CanvasView, moving: boolean) => {
       const visible = selectVisibleNodeIds(state, keepMounted)
-      queue = state.gliding ? visible.nearby.filter((id) => visible.exempt.has(id)) : visible.nearby
+      queue = state.gliding ? visible.nearby.filter((id) => visible.exempt.has(id) && !created.has(id)) : visible.nearby
+      // The person is about to type in the focused one.
+      const focused = focusedNodeId(state)
+      if (focused && queue.includes(focused)) queue = [focused, ...queue.filter((id) => id !== focused)]
       if (moving) {
         if (byHand) for (const id of visible.inViewport) mounted.add(id)
         for (const id of mounted) if (!state.nodes[id]) mounted.delete(id)
@@ -161,6 +168,8 @@ export function useMountedNodeIds(store: CanvasViewStore, keepMounted: ReadonlyS
         || state.selectionActive !== previous.selectionActive
         || state.gliding !== previous.gliding
       if (!cameraChanged && !structural) return
+      if (state.nodes !== previous.nodes) for (const id in state.nodes) if (!previous.nodes[id]) created.add(id)
+      if (previous.gliding && !state.gliding) created.clear()
 
       // Grow coverage during camera movement and defer unmounts until idle.
       // Nodes already crossing the viewport bypass the offscreen mount budget

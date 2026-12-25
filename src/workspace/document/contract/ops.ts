@@ -87,7 +87,6 @@ export interface RelationPatch {
 /** What can change on an item of any kind. null clears an optional field. */
 export interface CanvasItemPatch {
   rect?: Rect
-  color?: string | null
 }
 
 export interface AreaPatch extends CanvasItemPatch {

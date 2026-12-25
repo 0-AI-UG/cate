@@ -328,16 +328,6 @@ extension CanvasModel.Area {
     var tint: Color? { color.flatMap(Color.init(hex:)) }
 }
 
-extension CanvasModel.Note {
-    /// `color` as a color; nil for a plain card.
-    var tint: Color? { color.flatMap(Color.init(hex:)) }
-}
-
-extension CanvasModel.Skill {
-    /// `color` as a color; nil for a plain card.
-    var tint: Color? { color.flatMap(Color.init(hex:)) }
-}
-
 /// An area on the map: a raised floor behind the tiles, lightly tinted with
 /// its color, and above it a header with its title, its worktree and how many of its
 /// agents work or wait. The map's long press on the header moves it
@@ -413,7 +403,7 @@ private struct MapArea<Actions: View>: View {
 }
 
 /// A note on the map, under the tiles: its author, its text cut to the card
-/// and its menu, in its color. The map's tap edits it and its long press
+/// and its menu. The map's tap edits it and its long press
 /// moves it (`MapScroll`).
 private struct MapNote<Actions: View>: View {
     @Environment(\.palette) private var palette
@@ -452,7 +442,6 @@ private struct MapNote<Actions: View>: View {
         .padding(TileMetrics.padding / 2 * draw)
         .frame(width: frame.width / shrink, height: frame.height / shrink)
         .background(palette.surface, in: shape)
-        .overlay { shape.fill(note.tint?.opacity(0.09) ?? .clear).allowsHitTesting(false) }
         .overlay { shape.strokeBorder(touch.hovered == .note(note.id) ? palette.accent : palette.border, lineWidth: touch.hovered == .note(note.id) ? 2 : 1) }
         .overlay(alignment: .bottomTrailing) {
             if linkable { ConnectHandle(size: TileMetrics.noteMenu * draw).padding(TileMetrics.padding * draw / 2) }
@@ -472,7 +461,7 @@ private struct MapNote<Actions: View>: View {
 }
 
 /// A skill on the map, or a list of them, under the tiles: the names and one
-/// menu, in its color.
+/// menu.
 /// The map's long press moves it (`MapScroll`).
 private struct MapSkill<Actions: View>: View {
     @Environment(\.palette) private var palette
@@ -506,7 +495,6 @@ private struct MapSkill<Actions: View>: View {
         }
         .frame(width: frame.width / shrink, height: frame.height / shrink)
         .background(palette.surface, in: shape)
-        .overlay { shape.fill(skill.tint?.opacity(0.09) ?? .clear).allowsHitTesting(false) }
         .overlay { shape.strokeBorder(palette.border, lineWidth: 1) }
         .scaleEffect(shrink, anchor: .topLeading)
         .frame(width: frame.width, height: frame.height, alignment: .topLeading)
@@ -770,7 +758,7 @@ struct CanvasPlace: View {
         }
     }
 
-    /// A note's menu: edit it, send it to an agent it can go to, color or
+    /// A note's menu: edit it, send it to an agent it can go to, or
     /// delete it.
     @ViewBuilder private func noteMenu(_ note: CanvasModel.Note, panels: [String: Panel], agents: [String: Agent]) -> some View {
         Button("Edit", systemImage: "pencil") { editingNote = note.id }
@@ -787,22 +775,16 @@ struct CanvasPlace: View {
             }
             .disabled(note.text.isEmpty)
         }
-        PaletteColorPicker(selection: note.colorKey) { key in
-            item("canvas.updateNote", ["noteId": note.id, "color": key.map { $0 as Any } ?? NSNull()])
-        }
         Button("Delete", systemImage: "trash", role: .destructive) { item("canvas.removeNote", ["noteId": note.id]) }
     }
 
-    /// A skill's menu: color it or take it off the canvas.
+    /// A skill's menu: take it off the canvas.
     @ViewBuilder private func skillMenu(_ skill: CanvasModel.Skill) -> some View {
-        PaletteColorPicker(selection: skill.colorKey) { key in
-            item("canvas.updateSkill", ["skillId": skill.id, "color": key.map { $0 as Any } ?? NSNull()])
-        }
         Button("Remove from Canvas", systemImage: "trash", role: .destructive) { item("canvas.removeSkill", ["skillId": skill.id]) }
     }
 
-    /// An area's header menu: rename it, bind it to a worktree, color it
-    /// while unbound, review its changes or remove it.
+    /// An area's header menu: rename it, bind it to a worktree,
+    /// review its changes or remove it.
     @ViewBuilder private func areaMenu(_ area: CanvasModel.Area, worktrees: [Worktree]) -> some View {
         Button("Rename", systemImage: "pencil") {
             title = area.title
@@ -824,12 +806,6 @@ struct CanvasPlace: View {
                 Label("Worktree", systemImage: "arrow.triangle.branch")
             }
             .pickerStyle(.menu)
-        }
-        // A bound area draws in its worktree's color.
-        if area.worktreeId == nil {
-            PaletteColorPicker(selection: area.colorKey) { key in
-                item("canvas.updateArea", ["areaId": area.id, "color": key.map { $0 as Any } ?? NSNull()])
-            }
         }
         Button("Review Changes", systemImage: "doc.text.magnifyingglass") { review(area) }
             .disabled(area.panels.isEmpty && area.worktreeId == nil)
