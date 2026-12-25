@@ -16,8 +16,8 @@ configFiles:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.1.5"
-    CURRENT_PROJECT_VERSION: "27"
+    MARKETING_VERSION: "0.1.6"
+    CURRENT_PROJECT_VERSION: "28"
 packages:
   # The terminal screen (TerminalPanelView.swift). Pinned below 1.19, whose
   # build-info plugin breaks iOS builds from xcodebuild.
