@@ -302,3 +302,24 @@ it('reads many new files in a few Git calls', async () => {
   expect(await history.capture(cwd, files.map((file) => ({ path: file, hunks: hunks as never })))).toBe((await git('rev-parse', 'HEAD')).stdout.trim())
   expect(reads.length).toBeLessThan(8)
 })
+
+it('disposed, waits for the snapshot that runs and takes no more', async () => {
+  let release!: () => void
+  let snapshots = 0
+  duringSnapshot = () => {
+    snapshots++
+    return new Promise<void>((resolve) => { release = resolve })
+  }
+  store.ingestHook('one', 'codex', null, call('first'), null)
+  await vi.waitFor(() => expect(snapshots).toBe(1))
+  let disposed = false
+  const disposing = store.dispose().then(() => { disposed = true })
+  await settle()
+  expect(disposed).toBe(false)
+  release()
+  await disposing
+  duringSnapshot = async () => { snapshots++ }
+  store.ingestHook('one', 'codex', null, call('last'), null)
+  await settle()
+  expect(snapshots).toBe(1)
+})

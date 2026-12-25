@@ -63,7 +63,7 @@ export interface AgentsRuntime {
   /** The `agents` capability and the `cate.agent.*` handlers. */
   capability(): CapabilityImpl<typeof agentsCapability>
   apiHandlers(): CateServiceHandlers<typeof agentApi>
-  dispose(): void
+  dispose(): Promise<void>
 }
 
 export function createAgentsRuntime(deps: AgentsRuntimeDeps): AgentsRuntime {
@@ -120,6 +120,6 @@ export function createAgentsRuntime(deps: AgentsRuntimeDeps): AgentsRuntime {
     },
     capability: () => agentsCapabilityImpl(core, starter, usage, setup),
     apiHandlers: () => createAgentApiHandlers(core, starter),
-    dispose: () => { offSettings?.(); setup.dispose(); core.dispose() },
+    dispose: () => { offSettings?.(); setup.dispose(); return core.dispose() },
   }
 }

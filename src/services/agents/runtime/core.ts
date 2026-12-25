@@ -135,7 +135,7 @@ export interface AgentsCore extends AgentsBase {
    *  its session; an unchanged revision omits records. */
   changes(cwd: string, knownRevision?: string): Promise<AgentChangesSnapshot>
   cachedChanges(cwd: string): AgentChangesSnapshot | undefined
-  dispose(): void
+  dispose(): Promise<void>
 }
 
 export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: AgentsBase) => AgentTerminals): AgentsCore {
@@ -284,7 +284,7 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
       shownPanels.dispose()
       panels.dispose()
       terminals.dispose()
-      hooks.dispose()
+      return hooks.dispose()
     },
   }
 }

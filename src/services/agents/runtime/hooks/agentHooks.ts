@@ -148,7 +148,8 @@ export interface AgentHooks {
   endpoint(): Promise<{ url: string; dir: string; tokenFor: (terminalId: string) => string }>
   /** Close the ingestion endpoint. The stable hooks dir is left in place —
    *  repo hook files embed its bridge paths, which must survive restarts. */
-  dispose(): void
+  /** Resolves once nothing writes the recorded edits any more. */
+  dispose(): Promise<void>
 }
 
 export interface AgentHooksDeps {
@@ -945,6 +946,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       if (pending) {
         void pending.then((state) => { state.server.close() }).catch(() => {})
       }
+      return changes.dispose()
     },
   }
 }

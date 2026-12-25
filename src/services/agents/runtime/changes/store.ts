@@ -86,6 +86,7 @@ export function createAgentChangesStore(directory: string, panelTitle?: (panelId
   // snapshots are ordered as they happened even within one millisecond.
   let last = 0
   const now = () => (last = Math.max(Date.now(), last + 0.001))
+  let disposed = false
   const queues = new Map<string, Set<Promise<void>>>()
   const hash = (value: string) => createHash('sha256').update(value).digest('hex')
   const folderFor = (cwd: string) => path.join(directory, hash(canonical(cwd)) + '.d')
@@ -251,6 +252,7 @@ export function createAgentChangesStore(directory: string, panelTitle?: (panelId
   }
   /** One capture at a time per checkout; a request during one runs another after it. */
   const capture = (cwd: string): void => {
+    if (disposed) return
     let writer = captures.get(cwd)
     if (!writer) {
       writer = createRevisionWriter(() => captureOnce(cwd).catch((error) => onError?.(error)))
@@ -325,6 +327,12 @@ export function createAgentChangesStore(directory: string, panelTitle?: (panelId
         close((span) => span.session === session)
       }
       if (snapshot) capture(terminal.cwd)
+    },
+    /** Takes no more snapshots and waits for one that runs: the checkout's
+     *  private Git state has one writer, also when its workspace reopens. */
+    async dispose(): Promise<void> {
+      disposed = true
+      await Promise.all([...captures.values()].map((writer) => writer.flush()))
     },
   }
 }
