@@ -1009,7 +1009,7 @@
       "foundation_tests": [
         {
           "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
-          "test": "measurement_keeps_canvas_zoom_separate_from_the_page_viewport"
+          "test": "the_page_viewport_is_the_panel_in_pixels"
         }
       ]
     },
