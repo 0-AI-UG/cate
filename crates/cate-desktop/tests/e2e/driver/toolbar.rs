@@ -242,10 +242,10 @@ fn a_new_panel_lands_where_its_ghost_shows_and_nowhere_else() {
     let shown = ghost(&mut app);
     app.release((603.0, 304.0));
     let tab = app.wait_element("AXRadioButton", "Untitled");
-    let near = |a: f64, b: f64| (a - b).abs() <= 2.0;
-    assert!(near(tab.y, shown.y), "{tab:?} {shown:?}");
+    // The tab stands in the node's upper left corner.
+    let (right, down) = (tab.x - shown.x, tab.y - shown.y);
     assert!(
-        tab.x >= shown.x && tab.x < shown.x + 60.0,
+        (0.0..5.0).contains(&right) && (0.0..5.0).contains(&down),
         "{tab:?} {shown:?}"
     );
 }
