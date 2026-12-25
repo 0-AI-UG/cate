@@ -309,6 +309,7 @@ fn help() {
   verify-engine-release         Verify signed binary/metadata on its native host; see CONTRIBUTING.md\n\
   retire-engine-release         Retire one unused signed build from a lease-managed Unix installation root\n\
   prune-engine-releases         Retire unused signed builds while keeping the selected build and pins\n\
+  browser-engine [--target <triple>] Download and check the pinned Chromium for the browser host\n\
   architecture [--target <triple>] Validate resolved production graph and features\n\
   perf --terminal-screen        Measure release screen redraw, echo, and scroll projection\n\
   perf --terminal-pty           Measure the admitted eight-view native PTY lifecycle\n\
@@ -476,6 +477,11 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
         }
         "check" => check(target_arg(args)?.as_deref()),
         "architecture" => architecture::check(target_arg(args)?.as_deref()),
+        "browser-engine" => {
+            let target = target_arg(args)?.map(Ok).unwrap_or_else(host)?;
+            println!("{}", building::browser_engine::fetch(&target)?.display());
+            Ok(())
+        }
         "test" if args.is_empty() => testing::run(),
         "test" => match args {
             [package_flag, package, kind, target, rest @ ..]

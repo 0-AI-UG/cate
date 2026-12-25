@@ -48,6 +48,14 @@ MIT notice; `LICENSE` and `license-origin.json` retain the canonical upstream
 project notice at a separately pinned commit and record that distinction. Source,
 manifest patch, notice and origin metadata are inventoried by the same checks.
 
+`cef-dll-sys` is the binding of the Chromium Embedded Framework.
+`cate-no-build-download.patch` removes its build script, which would fetch the
+framework by itself and needs CMake and Ninja. `cargo xtask browser-engine`
+fetches the pinned archive instead, and the browser host compiles the loader
+from it. Only the generated binding for macOS on Apple silicon is kept. The
+archive names Apache-2.0 or MIT without a text; `LICENSE-APACHE` is the
+standard one.
+
 For Gitoxide 0.90.0, `gix-tempfile` 26.0.1 selects its existing standard-library
 registry by default. `clru` 0.6.3 aligns with Hashbrown 0.17 and `gix-macros`
 0.2.1 aligns with Syn 3. The pinned patches and retained upstream files are

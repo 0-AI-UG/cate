@@ -101,6 +101,12 @@ name = "lebe"
 version = "=0.5.3"
 allow = ["BSD-3-Clause"]
 
+# Finds functions of the browser engine for its binding.
+[[licenses.exceptions]]
+name = "libloading"
+version = "=0.9.1"
+allow = ["ISC"]
+
 [[licenses.exceptions]]
 name = "option-ext"
 version = "=0.2.0"

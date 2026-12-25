@@ -10,6 +10,7 @@ use std::{
     process::{Command, Stdio},
 };
 
+pub(crate) mod browser_engine;
 #[cfg(target_os = "macos")]
 mod notices;
 #[cfg(target_os = "macos")]

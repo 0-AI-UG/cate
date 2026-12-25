@@ -175,6 +175,11 @@ async fn supervise(
         .transpose()?
         .flatten();
     #[cfg(target_os = "macos")]
+    let browser = match desktop {
+        Some(_) => crate::desktop_bundle::browser_host::build_for_development()?,
+        None => None,
+    };
+    #[cfg(target_os = "macos")]
     let mut desktop_hash = desktop
         .as_deref()
         .filter(|_| sources.is_some())
@@ -184,7 +189,13 @@ async fn supervise(
     let desktop = desktop
         .map(|path| {
             native::prepare(&directory)?;
-            native::stage(&directory, &id, &path, None, pdf_stage.as_deref())
+            native::stage(
+                &directory,
+                &id,
+                &path,
+                browser.as_ref(),
+                pdf_stage.as_deref(),
+            )
         })
         .transpose()?;
     #[cfg(not(target_os = "macos"))]
@@ -279,7 +290,13 @@ async fn supervise(
                     };
                     Ok(Some((
                         hash,
-                        native::stage(stage, &record.id, &path, None, pdf_stage.as_deref())?,
+                        native::stage(
+                            stage,
+                            &record.id,
+                            &path,
+                            browser.as_ref(),
+                            pdf_stage.as_deref(),
+                        )?,
                     )))
                 });
                 let (hash, replacement) = match prepared {

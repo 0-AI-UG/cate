@@ -5,7 +5,7 @@ Embed the broker under
 with bundle identifier `com.cate.app.browser-broker`, package type `XPC!`, and
 `XPCService.ServiceType` set to `Application`. The client opens that embedded
 service with `xpc_connection_create`. The broker looks up only
-`Cate.app/Contents/MacOS/cate-browser-host`.
+`Cate.app/Contents/Helpers/CateBrowser.app/Contents/MacOS/cate-browser-host`.
 
 In release bundles the broker verifies its own Apple signing chain and signing
 identifier, derives its team from the signing information, and checks the
@@ -30,7 +30,7 @@ codes.
 | Request `op` | Request fields | Success reply fields |
 | --- | --- | --- |
 | `authenticate` | None. Used by the ad-hoc development client before launch. | None |
-| `launch` | `profile` absolute owner-private directory, optional `pdf-assets` and `diagram-assets` absolute paths. A page host sets `surface-probe` and supplies a `private-endpoint` Mach send right, `dial-port` unsigned integer from 1 to 65535, and 32-byte `dial-token` data. | `host-pid` unsigned integer, `stdin` writable XPC FD, `stdout` readable XPC FD, `stderr` readable XPC FD carrying the host's error output |
+| `launch` | `profile` absolute owner-private directory, optional `pdf-assets` and `diagram-assets` absolute paths. A page host sets `surface-probe` and supplies a `private-endpoint` Mach send right, `dial-port` unsigned integer from 1 to 65535, and 32-byte `dial-token` data. `direct-network` true lets its pages use this device's network themselves; without it everything goes through the dial port. | `host-pid` unsigned integer, `stdin` writable XPC FD, `stdout` readable XPC FD, `stderr` readable XPC FD carrying the host's error output, `events` readable XPC FD on which the host names the slot of each page that has something new |
 | `wait` | None | `exit-code` signed integer, or `-1` when signaled. `signal` signed integer, or zero on normal exit. A pending wait completes when the child exits. |
 | `terminate` | None | The broker requests termination. The client can use `wait` for the exit result. |
 
@@ -40,10 +40,8 @@ rights directly to the client's receive port. The client still authenticates
 the child and handles the ordinary browser nonce bootstrap over the returned
 pipes. The broker owns asynchronous reaping. A disconnected client triggers
 SIGTERM and then SIGKILL if its child still owns the PID after two seconds.
-The broker starts every host through `sandbox-exec`. The policy in `main.m`
-denies by default and adds the system baseline, installed fonts, the host's own
-program and resources, its profile and, for a page host, its connector's port.
-The host keeps its PID, pipes and registered Mach slot.
+The host is the browser process of Chromium. Chromium puts its page, GPU and
+network processes in its own sandbox, which cannot start inside another one.
 The page host receives exactly `CATE_PAGE_DIAL_PORT` and `CATE_PAGE_DIAL_TOKEN`
 in its environment. The port is decimal and the token uses lowercase hex.
 Other browser launches receive an empty environment. The Desktop copies a

@@ -667,7 +667,7 @@ pub(crate) fn e2e(args: &[String]) -> Result {
     #[cfg(unix)]
     test.env("CATE_E2E_OLDER_ENGINE", older);
     #[cfg(target_os = "macos")]
-    test.env("CATE_E2E_PAGE_APP", page_app(&app, &browser)?);
+    test.env("CATE_E2E_PAGE_APP", page_app(&app)?);
     #[cfg(not(target_os = "macos"))]
     let _ = app;
     if let Some(id) = filter {
@@ -684,17 +684,18 @@ pub(crate) fn e2e(args: &[String]) -> Result {
 /// The driven desktop as a development bundle, the only app the page broker
 /// serves.
 #[cfg(target_os = "macos")]
-fn page_app(app: &Path, browser: &Path) -> Result<PathBuf> {
+fn page_app(app: &Path) -> Result<PathBuf> {
     use crate::dev::native;
     let directory = app
         .parent()
         .ok_or("the driven desktop has no directory")?
         .join("e2e-pages");
+    let browser = crate::desktop_bundle::browser_host::build_for_development()?;
     let desktop = native::stage(
         &directory,
         &format!("e2e-{}", std::process::id()),
         app,
-        Some(browser),
+        browser.as_ref(),
         native::pdf_stage()?.as_deref(),
     )?;
     Ok(desktop.executable)

@@ -201,6 +201,11 @@ fn retained_primary_notice(package: &Package) -> Option<(&'static str, &'static 
             "licenses/hexane-1.0.0-alpha.5-LICENSE-project-MIT",
             "7a06f577e39ec132eb8657abc3471f81f668ff3810a160db79b9b18a9568242b",
         )),
+        // The binding and its vendored half are one project with one license.
+        ("cef", "158.1.1+158.0.7") => Some((
+            "third_party/cef-dll-sys/LICENSE-APACHE",
+            "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        )),
         _ => None,
     }
 }

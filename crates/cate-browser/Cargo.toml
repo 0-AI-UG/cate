@@ -16,11 +16,23 @@ cate-protocol.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 cate-foundation.workspace = true
-rustix = { workspace = true, features = ["fs"] }
+rustix = { workspace = true, features = ["fs", "stdio"] }
 serde.workspace = true
 serde_json.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+cef = { version = "=158.1.1", default-features = false, optional = true }
+url = { workspace = true, optional = true }
+
+[features]
+# Needs the pinned Chromium of `cargo xtask browser-engine`.
+chromium = ["dep:cef", "dep:url"]
 
 [[bin]]
 name = "cate-browser-host"
 path = "src/main.rs"
+
+[[bin]]
+name = "cate-browser-helper"
+path = "src/helper.rs"
+required-features = ["chromium"]

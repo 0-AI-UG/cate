@@ -172,7 +172,9 @@ fn verify_development_browser_panel(bundle: &Path, mode: BrowserPanelMode) -> Re
         }
     }
     let broker = bundle.join("Contents/XPCServices/CateBrowserBroker.xpc");
-    let host = bundle.join("Contents/MacOS/cate-browser-host");
+    let host = bundle
+        .join("Contents")
+        .join(crate::desktop_bundle::browser_host::HOST);
     for executable in [
         bundle.join("Contents/MacOS/cate-desktop"),
         broker.join("Contents/MacOS/cate-browser-broker"),

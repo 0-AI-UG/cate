@@ -132,7 +132,7 @@ fn bundle_executables(app: &Path) -> Vec<PathBuf> {
     let mut executables = vec![
         contents.join(crate::desktop_bundle::bonjour::HELPER_RELATIVE_PATH),
         contents.join("XPCServices/CateBrowserBroker.xpc/Contents/MacOS/cate-browser-broker"),
-        contents.join("MacOS/cate-browser-host"),
+        contents.join(crate::desktop_bundle::browser_host::HOST),
     ];
     executables.retain(|path| path.is_file());
     executables.push(contents.join("MacOS/cate-desktop"));

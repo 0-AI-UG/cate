@@ -2,7 +2,7 @@ use super::{Desktop, START_TIMEOUT, WorkspacePaths, clean_status};
 use crate::{
     Result,
     assets::copy_pdf,
-    desktop_bundle::{bonjour, browser_broker},
+    desktop_bundle::{bonjour, browser_broker, browser_host},
     run,
 };
 use cate_foundation::{SigningKey, prepare_private_directory};
@@ -46,7 +46,7 @@ pub(crate) fn stage(
     directory: &Path,
     id: &str,
     binary: &Path,
-    browser_host: Option<&Path>,
+    browser: Option<&browser_host::Built>,
     pdf_stage: Option<&Path>,
 ) -> Result<Desktop> {
     let bundle = directory.join("Cate Dev.app");
@@ -65,17 +65,17 @@ pub(crate) fn stage(
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o700))?;
     let helper = bonjour::stage_helper(&contents, directory, &executable)?;
     let mut browser_marker = "";
-    if let Some(browser_host) = browser_host {
+    if let Some(browser) = browser {
         let resources = contents.join("Resources");
         fs::create_dir(&resources)?;
         if let Some(pdf_stage) = pdf_stage {
             copy_pdf(pdf_stage, &resources.join("pdf"))?;
         }
         browser_broker::stage(&contents, &crate::host()?)?;
-        let host = macos.join("cate-browser-host");
-        fs::copy(browser_host, &host)?;
-        fs::set_permissions(&host, fs::Permissions::from_mode(0o700))?;
-        sign(&host)?;
+        browser_host::stage(&contents, browser)?;
+        for part in browser_host::signed_parts(&contents) {
+            sign(&part)?;
+        }
         sign(&contents.join("XPCServices/CateBrowserBroker.xpc"))?;
         browser_marker = "    <key>CateAllowAdHocBrowserBroker</key><true/>";
     }

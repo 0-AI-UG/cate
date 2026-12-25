@@ -119,6 +119,7 @@ pub(crate) fn run() -> Result {
     let desktop = built
         .remove("cate-desktop")
         .ok_or("Cargo did not report the release desktop")?;
+    let browser = crate::desktop_bundle::browser_host::build(true)?;
     let pdf_stage = native::pdf_stage()?;
     let mut nonce = [0; 8];
     cate_foundation::fill_random(&mut nonce)?;
@@ -136,7 +137,7 @@ pub(crate) fn run() -> Result {
             &app,
             &nonce[..8],
             &desktop,
-            None,
+            Some(&browser),
             pdf_stage.as_deref(),
         )?);
         let page = PageServer::start()?;

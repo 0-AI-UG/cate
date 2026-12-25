@@ -14,6 +14,8 @@ pub(crate) mod bonjour;
 #[cfg(target_os = "macos")]
 pub(crate) mod browser_broker;
 #[cfg(target_os = "macos")]
+pub(crate) mod browser_host;
+#[cfg(target_os = "macos")]
 pub(crate) mod engine;
 
 #[cfg(target_os = "macos")]
