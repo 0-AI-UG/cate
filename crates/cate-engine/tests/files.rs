@@ -6738,6 +6738,7 @@ fn admitted_worktree_merge_preserves_primary_on_conflict_and_creates_ordered_par
                     commit: worker_tip.clone(),
                     remote: false,
                 },
+                switch: false,
                 destination: repo::Branch {
                     name: FilePath::Utf8("refs/heads/main".into()),
                     commit: primary_tip.clone(),
@@ -6809,7 +6810,7 @@ fn admitted_worktree_merge_preserves_primary_on_conflict_and_creates_ordered_par
             assert!(
                 matches!(&dirty_refusal, Reply::Error(error)
                     if error.code == RpcErrorCode::Conflict
-                        && error.message.contains("before merging into the primary checkout")),
+                        && error.message.contains("in main before merging into it")),
                 "unexpected dirty-primary reply: {dirty_refusal:?}"
             );
             assert_eq!(oid(primary, "HEAD"), primary_tip);
@@ -7194,6 +7195,7 @@ fn admitted_worktree_merge_exempts_only_the_verified_managed_checkout() {
         let mut request = repo::MergeWorktreeRequest {
             source_checkout: selection,
             source,
+            switch: false,
             destination: destination.clone(),
         };
         assert!(!primary.join(".gitignore").exists());
@@ -7212,7 +7214,7 @@ fn admitted_worktree_merge_exempts_only_the_verified_managed_checkout() {
             assert!(
                 matches!(&refusal, Reply::Error(error)
                     if error.code == RpcErrorCode::Conflict
-                        && error.message.contains("before merging into the primary checkout")),
+                        && error.message.contains("in main before merging into it")),
                 "unexpected dirty-primary reply for {path}: {refusal:?}"
             );
             assert_eq!(fs::read(&untracked).unwrap(), b"untracked primary bytes\n");

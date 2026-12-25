@@ -659,8 +659,13 @@ pub struct MergeWorktreeRequest {
     pub source_checkout: WorktreeRepositorySelection,
     /// The linked checkout's attached branch and full tip observed before confirmation.
     pub source: Branch,
-    /// The primary checkout's attached branch and full tip observed before confirmation.
+    /// The branch to merge into and its full tip observed before confirmation.
+    /// The merge runs in the checkout that is on it. A branch that only
+    /// `origin` has yet carries the commit it has there.
     pub destination: Branch,
+    /// The person agreed that the primary checkout switches to `destination`,
+    /// which no checkout is on.
+    pub switch: bool,
 }
 
 impl MergeWorktreeRequest {

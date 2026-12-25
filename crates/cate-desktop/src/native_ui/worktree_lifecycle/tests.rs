@@ -1,6 +1,6 @@
 use super::*;
 use cate_model::{Panel, PanelId, PanelKind, Worktree, WorktreeStatus};
-use cate_protocol::repository_rpc::{LinkedWorktree, WorktreeReport};
+use cate_protocol::repository_rpc::{CheckoutPlace, LinkedWorktree, WorktreeReport};
 
 const PRIMARY_TIP: &str = "1111111111111111111111111111111111111111";
 const LINKED_TIP: &str = "2222222222222222222222222222222222222222";
@@ -211,61 +211,99 @@ fn a_refresh_keeps_the_bases_it_replaces_until_the_answer() {
     assert_eq!(session.screen().bases.error, None);
 }
 
+fn on(primary: &str, linked: &str) -> Checkouts {
+    let place = |path: &str, branch: &str| CheckoutPlace {
+        path: path.into(),
+        branch: Some(branch.into()),
+    };
+    Checkouts {
+        primary: Some(place("/work", primary)),
+        linked: vec![place("/work/.cate/worktrees/feature", linked)],
+        ..Checkouts::default()
+    }
+}
+
 /// Legacy "merges the worktree's branch into base after asking": the
 /// confirmation names both short branches and carries the exact observed
 /// branch tips and checkout the runtime checks.
 #[test]
 fn a_merge_confirmation_carries_the_observed_branches() {
     let (document, id, _) = fixture();
-    let confirmation = merge_confirmation(
-        &document,
-        &id,
-        selection(),
-        &inventory("main", PRIMARY_TIP),
-        &inventory("feature", LINKED_TIP),
-    )
-    .unwrap();
-    assert_eq!(confirmation.message, "Merge feature into main?");
-    assert_eq!(confirmation.confirm, "Merge");
-    assert_eq!(
-        confirmation.action,
-        Confirmed::Merge {
-            id,
-            request: MergeWorktreeRequest {
-                source_checkout: selection(),
-                source: branch("feature", LINKED_TIP),
-                destination: branch("main", PRIMARY_TIP),
-            },
-        }
+    let base = FilePath::Utf8("refs/remotes/origin/main".into());
+    let confirm = |checkouts: &Checkouts, primary: &BranchInventory| {
+        let linked = inventory("feature", LINKED_TIP);
+        let base = Some(&base);
+        merge_confirmation(
+            &document,
+            &id,
+            selection(),
+            base,
+            checkouts,
+            primary,
+            &linked,
+        )
+        .unwrap()
+    };
+    let request = |switch| Confirmed::Merge {
+        id: id.clone(),
+        request: MergeWorktreeRequest {
+            source_checkout: selection(),
+            source: branch("feature", LINKED_TIP),
+            destination: branch("main", PRIMARY_TIP),
+            switch,
+        },
+    };
+    let here = confirm(&on("main", "feature"), &inventory("main", PRIMARY_TIP));
+    assert_eq!(here.message, "Merge feature into main?");
+    assert_eq!(here.detail, "Merges the work in “Feature A” into main.");
+    assert_eq!(here.confirm, "Merge");
+    assert_eq!(here.action, request(false));
+
+    // The main checkout is on other work.
+    let mut other = inventory("rootwork", LINKED_TIP);
+    other.branches.push(branch("main", PRIMARY_TIP));
+    let switches = confirm(&on("rootwork", "feature"), &other);
+    assert!(
+        switches.detail.ends_with(
+            "No checkout is on main, so the main checkout will switch to it from rootwork."
+        ),
+        "{}",
+        switches.detail
     );
+    assert_eq!(switches.action, request(true));
+    // Another checkout is on main, and only origin has main yet.
+    let mut held = on("rootwork", "feature");
+    held.linked.push(CheckoutPlace {
+        path: "/elsewhere".into(),
+        branch: Some("main".into()),
+    });
+    assert_eq!(confirm(&held, &other).action, request(false));
+    let last = other.branches.last_mut().unwrap();
+    last.name = base.clone();
+    last.remote = true;
+    let remote = confirm(&on("rootwork", "feature"), &other);
+    assert_eq!(remote.action, request(true));
 }
 
 #[test]
-fn a_merge_needs_two_attached_distinct_branches() {
+fn a_merge_needs_a_base_and_another_branch() {
     let (document, id, _) = fixture();
+    let main = FilePath::Utf8("refs/heads/main".into());
+    let refused = |base, linked: &BranchInventory| {
+        let (places, primary) = (on("main", "feature"), inventory("main", PRIMARY_TIP));
+        merge_confirmation(&document, &id, selection(), base, &places, &primary, linked)
+            .unwrap_err()
+    };
     let mut detached = inventory("feature", LINKED_TIP);
     detached.current = None;
-    assert!(
-        merge_confirmation(
-            &document,
-            &id,
-            selection(),
-            &inventory("main", PRIMARY_TIP),
-            &detached
-        )
-        .unwrap_err()
-        .starts_with("Could not resolve the base branch")
-    );
-    assert!(
-        merge_confirmation(
-            &document,
-            &id,
-            selection(),
-            &inventory("main", PRIMARY_TIP),
-            &inventory("main", PRIMARY_TIP),
-        )
-        .is_err()
-    );
+    for error in [
+        refused(Some(&main), &detached),
+        refused(None, &inventory("feature", LINKED_TIP)),
+    ] {
+        assert!(error.starts_with("Could not resolve the base branch"));
+    }
+    let same = refused(Some(&main), &inventory("main", PRIMARY_TIP));
+    assert_eq!(same, "Could not merge main: it is the base branch.");
 }
 
 /// Legacy `discardWorktrees`: the confirmation names what is lost, and the

@@ -26,7 +26,7 @@ use cate_protocol::{
         MergeWorktreeRequest, MoveEditorOutcome, MoveEditorRequest, PushBranchRequest,
         StartWorktreeRequest, UpdateWorktreeOutcome, UpdateWorktreeRequest, WorktreeBases,
         WorktreeInventory, WorktreePullRequest, WorktreePullRequestsRequest, WorktreeReports,
-        WorktreeRepositorySelection,
+        WorktreeRepositorySelection, WorktreeSummaryRequest,
     },
     runtime_rpc::{WorkspaceSettings, WorkspaceSettingsFeed},
 };
@@ -269,42 +269,75 @@ fn plural(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
-/// The merge of worktree `id`'s attached branch into the primary's, as
-/// observed in both inventories.
+/// The local branch of `base`, the full name of the branch work starts from.
+/// One only `origin` has carries its commit there.
+fn local_base(base: &FilePath, inventory: &BranchInventory) -> Option<Branch> {
+    let FilePath::Utf8(name) = base else {
+        return None;
+    };
+    let short = name
+        .strip_prefix("refs/remotes/origin/")
+        .or_else(|| name.strip_prefix("refs/heads/"))?;
+    let local = FilePath::Utf8(format!("refs/heads/{short}"));
+    let named = |name: &FilePath| {
+        inventory
+            .branches
+            .iter()
+            .find(|branch| branch.name == *name)
+    };
+    named(&local).or_else(|| named(base)).map(|branch| Branch {
+        name: local.clone(),
+        commit: branch.commit.clone(),
+        remote: false,
+    })
+}
+
+/// The merge of worktree `id`'s attached branch into `base`, as observed in
+/// both inventories. It runs in the one of `checkouts` that is on the base.
 fn merge_confirmation(
     document: &Document,
     id: &WorktreeId,
     checkout: WorktreeRepositorySelection,
+    base: Option<&FilePath>,
+    checkouts: &Checkouts,
     primary: &BranchInventory,
     linked: &BranchInventory,
 ) -> Result<WorktreeConfirmation, String> {
-    let (Some(destination), Some(source)) = (attached_branch(primary), attached_branch(linked))
-    else {
+    let destination = base.and_then(|base| local_base(base, primary));
+    let (Some(destination), Some(source)) = (destination, attached_branch(linked)) else {
         return Err(
-            "Could not resolve the base branch. Both checkouts must be on a branch.".into(),
+            "Could not resolve the base branch. The worktree must be on a branch, and the repository needs a main branch.".into(),
         );
     };
+    let into = short_branch(&destination);
+    let current = checkouts
+        .primary
+        .as_ref()
+        .and_then(|place| place.branch.as_deref());
+    let mut places = checkouts.primary.iter().chain(&checkouts.linked);
+    let switch = !places.any(|place| place.branch.as_deref() == Some(&into));
     let request = MergeWorktreeRequest {
         source_checkout: checkout,
         source: source.clone(),
-        destination: destination.clone(),
+        destination,
+        switch,
     };
     if !request.valid() {
-        return Err(format!(
-            "Could not merge {}: it is the primary checkout's branch.",
-            short_branch(source)
+        return Err(format!("Could not merge {into}: it is the base branch."));
+    }
+    let mut detail = format!(
+        "Merges the work in “{}” into {into}.",
+        worktree_label(document, id, Some(short_branch(source)))
+    );
+    if switch {
+        let from = current.map_or_else(String::new, |current| format!(" from {current}"));
+        detail.push_str(&format!(
+            "\n\nNo checkout is on {into}, so the main checkout will switch to it{from}."
         ));
     }
     Ok(WorktreeConfirmation {
-        message: format!(
-            "Merge {} into {}?",
-            short_branch(source),
-            short_branch(destination)
-        ),
-        detail: format!(
-            "Merges the work in “{}” into the primary checkout.",
-            worktree_label(document, id, Some(short_branch(source)))
-        ),
+        message: format!("Merge {} into {into}?", short_branch(source)),
+        detail,
         confirm: "Merge",
         action: Confirmed::Merge {
             id: id.clone(),
@@ -333,11 +366,7 @@ async fn read_checkout(
     id: &WorktreeId,
 ) -> Checkout {
     if let Some(selection) = worktree_selection(document, inventory, id) {
-        return client
-            .call::<rpc::WorktreeSummary>(&rpc::WorktreeSummaryRequest {
-                checkout: selection,
-                discarding: Vec::new(),
-            })
+        return read_summary(client, selection, &[])
             .await
             .map_or(Checkout::Unknown, Checkout::Known);
     }
@@ -697,11 +726,12 @@ impl WorktreeLifecycle {
             .core()
             .projection()
             .map(|projection| projection.confirmed().document.clone());
+        let checkouts = Arc::clone(&self.screen.checkouts);
         self.running_job = true;
         self.running.start(ended, async move {
             Done::Job(match document {
                 None => Err("The workspace document is not loaded yet.".to_owned()),
-                Some(document) => run(&requests, &document, job).await,
+                Some(document) => run(&requests, &document, &checkouts, job).await,
             })
         });
         changed
@@ -793,6 +823,7 @@ enum JobResult {
 async fn run(
     client: &RepositoryRequests,
     document: &Document,
+    checkouts: &Checkouts,
     job: Job,
 ) -> Result<JobResult, String> {
     match job {
@@ -802,7 +833,7 @@ async fn run(
             .await
             .map(JobResult::PullRequest),
         Job::Update(id) => update(client, document, &id).await.map(done),
-        Job::PrepareMerge(id) => prepare_merge(client, document, &id)
+        Job::PrepareMerge(id) => prepare_merge(client, document, checkouts, &id)
             .await
             .map(|confirmation| JobResult::Confirm(Box::new(confirmation))),
         Job::PrepareDiscard(worktrees) => prepare_discard(client, document, &worktrees)
@@ -963,12 +994,31 @@ async fn update(
     }
 }
 
+/// How the checkout stands, by its own Git. The branches `discarding` go
+/// together with it.
+async fn read_summary(
+    client: &RepositoryRequests,
+    checkout: WorktreeRepositorySelection,
+    discarding: &[FilePath],
+) -> Result<CheckoutSummary, DocumentTransportError> {
+    let request = WorktreeSummaryRequest {
+        checkout,
+        discarding: discarding.to_vec(),
+    };
+    client.call::<rpc::WorktreeSummary>(&request).await
+}
+
 async fn prepare_merge(
     client: &RepositoryRequests,
     document: &Document,
+    checkouts: &Checkouts,
     id: &WorktreeId,
 ) -> Result<WorktreeConfirmation, String> {
     let checkout = selection(client, document, id).await?;
+    let base = read_summary(client, checkout.clone(), &[])
+        .await
+        .map_err(|error| failed("Reading the worktree", &error))?
+        .base;
     let primary = client
         .call::<rpc::Branches>(&())
         .await
@@ -977,7 +1027,8 @@ async fn prepare_merge(
         .call::<rpc::WorktreeBranches>(&checkout)
         .await
         .map_err(|error| failed("Reading the worktree branches", &error))?;
-    merge_confirmation(document, id, checkout, &primary, &linked)
+    let base = base.as_ref().map(|base| &base.name);
+    merge_confirmation(document, id, checkout, base, checkouts, &primary, &linked)
 }
 
 /// What the person accepted to lose of a checkout that now holds `now`, after
@@ -1020,13 +1071,7 @@ async fn apply(
                     && let Some(shown) = request.shown.take()
                 {
                     let now = match selection(client, document, &request.worktree).await {
-                        Ok(checkout) => {
-                            let again = rpc::WorktreeSummaryRequest {
-                                checkout,
-                                discarding: Vec::new(),
-                            };
-                            client.call::<rpc::WorktreeSummary>(&again).await.ok()
-                        }
+                        Ok(checkout) => read_summary(client, checkout, &[]).await.ok(),
                         Err(_) => None,
                     };
                     request.shown = Some(match now {
