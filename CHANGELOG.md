@@ -426,6 +426,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- Update of a worktree in the Rust desktop takes the base branch as origin has it now and says how many commits it is behind. Fetch works without a remote named origin, and is no error without any remote.
+- Review branch in the Rust desktop shows what the current branch would bring into the picked one, as in Electron. Before, it showed the opposite.
+- New worktrees in the Rust desktop get colours that differ more: green, magenta, blue, yellow, red and cyan come before any bright shade, and a freed colour comes again first.
+- Discarding worktrees in the Rust desktop counts the commits that are really lost: a commit on two of them is named when both go, and what a merged pull request holds is not, also when it was squashed.
+- A new worktree in the Rust desktop starts from the default branch of origin when no branch is picked, not from what the main checkout shows, and its branch does not follow the one it started from.
+- Changes of a linked worktree in the Rust desktop no longer says at times that "Git repository data could not be verified" while a file is staged or another program adds one.
+- Merging a worktree in the Rust desktop goes to the base branch, in the checkout that is on it. Before, it went to whatever branch the main checkout showed. If no checkout is on the base, the question says that the main checkout will switch.
+- Push and Publish in the Rust desktop send a branch to its own branch on the remote. For a worktree made from a pull request that is the pull request's branch, also in a fork. A branch that only started from another one, such as main, is never pushed there, and a fork that takes no pushes says so.
 - Letters typed while a terminal of the Rust desktop returns from its history are no longer lost, also right after its search closes.
 - A page with an alert or an invalid form field no longer ends the page host of the Rust desktop's Browser, and page text cannot reach the host's private stream. A page that loads slowly no longer holds up the other pages.
 - Pages in the Rust desktop's Browser are laid out in the size Electron gives them and drawn at the display's full resolution. Before, text was tiny on a Retina display, and the Mobile and Desktop sizes were blurred. They keep their layout while the canvas zooms, and their picture while a panel is resized.
@@ -435,11 +443,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - A page that changes its own address while it loads, as the checks before many public sites do, no longer loads again and again in the Rust desktop's Browser.
 - Browser tabs in the Rust desktop keep their page while others are shown, also while a PDF preview is open. Before, the ninth tab made the first one load again.
 - A page of a workspace on another machine in the Rust desktop's Browser can hold 16 connections to that machine over the network instead of 2, so a dev server with live reload no longer waits.
-- Discarding worktrees in the Rust desktop counts the commits that are really lost: a commit on two of them is named when both go, and what a merged pull request holds is not, also when it was squashed.
-- A new worktree in the Rust desktop starts from the default branch of origin when no branch is picked, not from what the main checkout shows, and its branch does not follow the one it started from.
-- Changes of a linked worktree in the Rust desktop no longer says at times that "Git repository data could not be verified" while a file is staged or another program adds one.
-- Merging a worktree in the Rust desktop goes to the base branch, in the checkout that is on it. Before, it went to whatever branch the main checkout showed. If no checkout is on the base, the question says that the main checkout will switch.
-- Push and Publish in the Rust desktop send a branch to its own branch on the remote. For a worktree made from a pull request that is the pull request's branch, also in a fork. A branch that only started from another one, such as main, is never pushed there, and a fork that takes no pushes says so.
 - Markdown previews and pictures fill their pane in the Rust desktop's Files panel again. Before, a Markdown file opened to an empty pane.
 - Typing in a detached Editor of the Rust desktop keeps every letter while the main window is empty. Before, the main window's "Open a surface" list took its shortcut letters and opened panels.
 - Copy code in a Markdown preview of the Rust desktop says Copied for a moment.

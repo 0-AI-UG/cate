@@ -6993,7 +6993,7 @@ fn admitted_worktree_update_keeps_native_conflicts_in_the_linked_checkout() {
                     registration: entry.registration.clone(),
                     observation: entry.observation.clone().unwrap(),
                 },
-                primary: repo::Branch {
+                base: repo::Branch {
                     name: FilePath::Utf8("refs/heads/main".into()),
                     commit: oid(primary, "HEAD"),
                     remote: false,
@@ -7020,10 +7020,10 @@ fn admitted_worktree_update_keeps_native_conflicts_in_the_linked_checkout() {
             let starting_index = fs::read(&worker_index).unwrap();
             for (primary_commit, linked_commit) in [
                 (base.clone(), request.linked.commit.clone()),
-                (request.primary.commit.clone(), base),
+                (request.base.commit.clone(), base),
             ] {
                 let mut stale = request.clone();
-                stale.primary.commit = primary_commit;
+                stale.base.commit = primary_commit;
                 stale.linked.commit = linked_commit;
                 rejected(
                     peer.call::<repo::UpdateWorktree>(&stale).await,
@@ -7056,14 +7056,14 @@ fn admitted_worktree_update_keeps_native_conflicts_in_the_linked_checkout() {
             );
             assert_eq!(
                 git_bytes(&worker, &["show", "-s", "--format=%P", "HEAD"]),
-                format!("{} {}\n", request.linked.commit, request.primary.commit).as_bytes()
+                format!("{} {}\n", request.linked.commit, request.base.commit).as_bytes()
             );
             assert_eq!(fs::read(&worker_file).unwrap(), b"worker committed\n");
             assert_eq!(
                 fs::read(worker.join("primary.txt")).unwrap(),
                 b"primary committed\n"
             );
-            assert_eq!(oid(primary, "HEAD"), request.primary.commit);
+            assert_eq!(oid(primary, "HEAD"), request.base.commit);
             assert_eq!(fs::read(&primary_index).unwrap(), original_primary_index);
             assert_eq!(fs::read(&primary_log).unwrap(), original_primary_log);
             assert_eq!(fs::read(&primary_file).unwrap(), b"primary working\n");
@@ -7076,7 +7076,7 @@ fn admitted_worktree_update_keeps_native_conflicts_in_the_linked_checkout() {
             );
             commit(primary, "shared.txt", b"primary side\n");
             commit(&worker, "shared.txt", b"worker side\n");
-            request.primary.commit = oid(primary, "HEAD");
+            request.base.commit = oid(primary, "HEAD");
             request.linked.commit = oid(&worker, "HEAD");
             let conflict_primary_index = fs::read(&primary_index).unwrap();
             let conflict_primary_log = fs::read(&primary_log).unwrap();
@@ -7092,7 +7092,7 @@ fn admitted_worktree_update_keeps_native_conflicts_in_the_linked_checkout() {
             );
             assert_eq!(
                 fs::read(&worker_merge_head).unwrap(),
-                format!("{}\n", request.primary.commit).as_bytes()
+                format!("{}\n", request.base.commit).as_bytes()
             );
             assert_eq!(git_bytes(&worker, &["show", ":1:shared.txt"]), b"base\n");
             assert_eq!(
@@ -7106,7 +7106,7 @@ fn admitted_worktree_update_keeps_native_conflicts_in_the_linked_checkout() {
             let markers = fs::read_to_string(&worker_shared).unwrap();
             assert!(markers.starts_with("<<<<<<< HEAD\nworker side\n"));
             assert!(markers.contains("\n=======\nprimary side\n>>>>>>> "));
-            assert_eq!(oid(primary, "HEAD"), request.primary.commit);
+            assert_eq!(oid(primary, "HEAD"), request.base.commit);
             assert_eq!(
                 git_bytes(primary, &["symbolic-ref", "HEAD"]),
                 b"refs/heads/main\n"

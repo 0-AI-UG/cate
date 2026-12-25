@@ -327,6 +327,7 @@ or option Cate does not need goes, and dead code goes with it.
 | Sending an agent a prompt | the prompt queue (`cate-engine/workspace/trust/processes/prompts`) |
 | What an agent is doing | `AgentActivity::status` (`cate-model/agents`) |
 | Whether to notify, and when | `NotificationGate` (`cate-client/notification`) |
+| Where a branch starts and is pushed, and what its worktree's state is | `default_base`, `Upstream` (`cate-engine/repository/upstream`), `CheckoutSummary` (`cate-protocol/repository_rpc`) |
 | Which worktrees a panel can use | `worktree_choices` (desktop `canvas/worktree_tint`) |
 | Where a drag lands | `resolve_dock_drop`, `drop_placement` (`cate-model/canvas/drop`) |
 | Moving the canvas camera | `canvas/camera` (desktop) |

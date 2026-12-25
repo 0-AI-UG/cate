@@ -548,7 +548,7 @@ impl WorkspaceCanvas {
 
     /// A row's "More actions" (legacy `runWorktreeContextMenu`): Publish
     /// branch and the pull request, then Update from and Merge into the
-    /// primary for a linked worktree, then Rename… and Change color…, then
+    /// base for a linked worktree, then Rename… and Change color…, then
     /// Discard for a linked worktree.
     fn worktree_actions(
         &self,
@@ -584,16 +584,9 @@ impl WorkspaceCanvas {
             ),
         ];
         if let Some(id) = row.key.clone() {
-            git.push(send(
-                "update",
-                format!("Update from {primary}"),
-                WorktreeIntent::Update(id.clone()),
-            ));
-            git.push(send(
-                "merge",
-                format!("Merge into {primary}"),
-                WorktreeIntent::PrepareMerge(id),
-            ));
+            let (update, merge) = self.base_labels(row, primary);
+            git.push(send("update", update, WorktreeIntent::Update(id.clone())));
+            git.push(send("merge", merge, WorktreeIntent::PrepareMerge(id)));
         }
         let mut record_rows = Vec::new();
         if let Some(record) = row.record.clone() {

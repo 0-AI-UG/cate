@@ -68397,7 +68397,7 @@
             "column": 3
           },
           "path": "crates/cate-model/src/document/worktree_colors.rs",
-          "test": "new_worktrees_take_the_first_free_color_after_the_primary"
+          "test": "a_freed_or_recolored_hue_comes_again_before_a_new_shade"
         },
         {
           "source": {
@@ -68405,7 +68405,7 @@
             "column": 3
           },
           "path": "crates/cate-model/src/document/worktree_colors.rs",
-          "test": "a_full_palette_cycles_by_checkout_count"
+          "test": "every_hue_comes_before_any_bright_shade_then_the_least_used"
         },
         {
           "source": {

@@ -1234,7 +1234,7 @@ mod tests {
 
         // The primary checkout holds green; the first record takes the next
         // palette color (legacy `pickWorktreeColor`).
-        assert_eq!(record.color, "cyan");
+        assert_eq!(record.color, "magenta");
         let adopted = id.clone();
 
         // Adopting again is idempotent and publishes nothing new.
@@ -1277,8 +1277,8 @@ mod tests {
             .map(|record| (record.path.clone(), record.color.clone()))
             .collect();
         assert_eq!(colors.len(), 2);
-        assert!(colors.contains(&(checkout.to_str().unwrap().into(), "cyan".into())));
-        assert!(colors.contains(&(other.to_str().unwrap().into(), "magenta".into())));
+        assert!(colors.contains(&(checkout.to_str().unwrap().into(), "magenta".into())));
+        assert!(colors.contains(&(other.to_str().unwrap().into(), "blue".into())));
 
         // Forgetting the stale adoption retires its record, but not while a
         // panel is still bound to it.

@@ -22,11 +22,11 @@ use cate_protocol::{
     file_rpc::FilePath,
     repository_rpc::{
         self as rpc, Branch, BranchInventory, CheckoutSummary, Checkouts, CheckoutsState,
-        CheckoutsWatch, DiscardWorktreeRequest, ForgetMissingWorktreesRequest, LinkedCheckout,
-        MergeWorktreeRequest, MoveEditorOutcome, MoveEditorRequest, PushBranchRequest,
-        StartWorktreeRequest, UpdateWorktreeOutcome, UpdateWorktreeRequest, WorktreeBases,
-        WorktreeInventory, WorktreePullRequest, WorktreePullRequestsRequest, WorktreeReports,
-        WorktreeRepositorySelection, WorktreeSummaryRequest,
+        CheckoutsWatch, DiscardWorktreeRequest, FetchRemoteRequest, ForgetMissingWorktreesRequest,
+        LinkedCheckout, MergeWorktreeRequest, MoveEditorOutcome, MoveEditorRequest,
+        PushBranchRequest, StartWorktreeRequest, UpdateWorktreeOutcome, UpdateWorktreeRequest,
+        WorktreeBases, WorktreeInventory, WorktreePullRequest, WorktreePullRequestsRequest,
+        WorktreeReports, WorktreeRepositorySelection, WorktreeSummaryRequest,
     },
     runtime_rpc::{WorkspaceSettings, WorkspaceSettingsFeed},
 };
@@ -270,6 +270,8 @@ fn plural(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
+const NO_BASE: &str = "Could not resolve the base branch. The worktree must be on a branch, and the repository needs a main branch.";
+
 /// The local branch of `base`, the full name of the branch work starts from.
 /// One only `origin` has carries its commit there.
 fn local_base(base: &FilePath, inventory: &BranchInventory) -> Option<Branch> {
@@ -306,9 +308,7 @@ fn merge_confirmation(
 ) -> Result<WorktreeConfirmation, String> {
     let destination = base.and_then(|base| local_base(base, primary));
     let (Some(destination), Some(source)) = (destination, attached_branch(linked)) else {
-        return Err(
-            "Could not resolve the base branch. The worktree must be on a branch, and the repository needs a main branch.".into(),
-        );
+        return Err(NO_BASE.into());
     };
     let into = short_branch(&destination);
     let current = checkouts
@@ -996,29 +996,36 @@ async fn forget_missing(
         })
 }
 
+/// Merge the branch work starts from into worktree `id`, as `origin` has it
+/// now. Without an answer from there what was fetched last has to do.
 async fn update(
     client: &RepositoryRequests,
     document: &Document,
     id: &WorktreeId,
 ) -> Result<(), String> {
+    let _ = client
+        .call::<rpc::FetchRemote>(&FetchRemoteRequest { remote: None })
+        .await;
     let checkout = selection(client, document, id).await?;
-    let primary = client
-        .call::<rpc::Branches>(&())
+    let base = read_summary(client, checkout.clone(), &[])
         .await
-        .map_err(|error| failed("Reading the branches", &error))?;
+        .map_err(|error| failed("Reading the worktree", &error))?
+        .base;
     let linked = client
         .call::<rpc::WorktreeBranches>(&checkout)
         .await
         .map_err(|error| failed("Reading the worktree branches", &error))?;
-    let (Some(base), Some(branch)) = (attached_branch(&primary), attached_branch(&linked)) else {
-        return Err(
-            "Could not resolve the base branch. Both checkouts must be on a branch.".into(),
-        );
+    let base = base.and_then(|base| {
+        let mut branches = linked.branches.iter();
+        branches.find(|branch| branch.name == base.name)
+    });
+    let (Some(base), Some(branch)) = (base, attached_branch(&linked)) else {
+        return Err(NO_BASE.into());
     };
-    let base_name = short_branch(base);
+    let base_name = short_name(&base.name);
     let request = UpdateWorktreeRequest {
         checkout,
-        primary: base.clone(),
+        base: base.clone(),
         linked: branch.clone(),
     };
     if !request.valid() {
