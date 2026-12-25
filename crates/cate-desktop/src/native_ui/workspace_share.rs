@@ -4,8 +4,8 @@
 //! person's consent; narrower access asks first, since it cuts devices off.
 //!
 //! "Host computer only" is Direct access off and "Nearby" is the Direct
-//! listener on this machine's local network address. "Anywhere" needs Cate
-//! Connect, which the native runtime does not have yet: choosing it fails.
+//! listener on this machine's local network address. "Anywhere" also registers
+//! the workspace with Cate Connect; the runtime says how that goes.
 
 use super::{
     WorkspacesView, bind_button_action,
@@ -49,7 +49,6 @@ use zeroize::Zeroizing;
 
 /// How long a code works (the runtime's invitation lifetime).
 const CODE_LIFETIME: Duration = Duration::from_secs(120);
-const ANYWHERE_UNAVAILABLE: &str = "Anywhere access is not available yet.";
 
 #[derive(Clone, Default)]
 pub(super) struct ShareScope(Arc<()>);
@@ -67,6 +66,10 @@ pub(super) enum Access {
     Nearby,
     Anywhere,
 }
+
+/// What narrower access asks first.
+const LEAVES_ALL: &str = "Every paired device disconnects, this one too if it reaches the workspace that way. Only someone on its machine can turn network access back on. Continue?";
+const LEAVES_DISTANT: &str = "Paired devices that are not on the same network disconnect, this one too if it reaches the workspace that way. Only someone on its machine can turn network access back on. Continue?";
 
 impl Access {
     const ALL: [(Self, &'static str, &'static str); 3] = [
@@ -151,10 +154,12 @@ pub(super) enum ShareIntent {
     ConfirmNarrowing {
         scope: ShareScope,
         confirmed: bool,
+        bind: Option<SocketAddr>,
     },
     /// Opens or closes the invite row. Opening it, above the line saying what
     /// invited devices can do, is the confirmation the runtime requires for a
-    /// code. With access off, `bind` turns on Nearby first.
+    /// code. With access off it turns on Anywhere first, or Nearby at `bind`
+    /// where Anywhere is not set up.
     Invite {
         scope: ShareScope,
         bind: Option<SocketAddr>,
@@ -252,9 +257,11 @@ impl WorkspaceShare {
         }
         match intent {
             ShareIntent::Choose { access, bind, .. } => self.choose(client, access, bind),
-            ShareIntent::ConfirmNarrowing { confirmed, .. } => {
-                if self.screen.narrowing.take() == Some(Access::HostOnly) && confirmed {
-                    self.set_network(client, rpc::DirectNetworkMode::Off);
+            ShareIntent::ConfirmNarrowing {
+                confirmed, bind, ..
+            } => {
+                if let Some(access) = self.screen.narrowing.take().filter(|_| confirmed) {
+                    self.set_access(client, access, bind);
                 }
             }
             ShareIntent::Invite { bind, .. } if !self.screen.invite => {
@@ -336,9 +343,22 @@ impl WorkspaceShare {
         }
         self.screen.error = None;
         self.screen.narrowing = None;
+        if (access as u8) < current as u8 {
+            self.screen.narrowing = Some(access);
+        } else {
+            self.set_access(client, access, bind);
+        }
+    }
+
+    fn set_access(
+        &mut self,
+        client: &mut LocalReconnectSession,
+        access: Access,
+        bind: Option<SocketAddr>,
+    ) {
         match access {
-            Access::Anywhere => self.screen.error = Some(ANYWHERE_UNAVAILABLE.into()),
-            Access::HostOnly => self.screen.narrowing = Some(Access::HostOnly),
+            Access::Anywhere => self.set_network(client, rpc::DirectNetworkMode::Connect),
+            Access::HostOnly => self.set_network(client, rpc::DirectNetworkMode::Off),
             Access::Nearby => match bind {
                 Some(bind) => self.set_network(client, rpc::DirectNetworkMode::Direct { bind }),
                 None => {
@@ -365,7 +385,7 @@ impl WorkspaceShare {
         self.queue(client, command, Operation::ChangeNetwork);
     }
 
-    /// Asks for a code, turning on same-network access first (legacy).
+    /// Asks for a code, turning on access first (legacy).
     fn start_invite(&mut self, client: &mut LocalReconnectSession, bind: Option<SocketAddr>) {
         self.screen.error = None;
         self.inviting = true;
@@ -373,7 +393,13 @@ impl WorkspaceShare {
             self.advance_invite(client);
             return;
         }
+        let set_up = self
+            .screen
+            .network
+            .as_ref()
+            .is_some_and(|network| network.connect != rpc::ConnectState::NotSetUp);
         match bind {
+            _ if set_up => self.set_network(client, rpc::DirectNetworkMode::Connect),
             Some(bind) => self.set_network(client, rpc::DirectNetworkMode::Direct { bind }),
             None => self.fail_invite(SameNetworkProblem::NoPrivateAddress.message()),
         }
@@ -687,7 +713,26 @@ pub(super) fn render(
             .child(section("Who can join", None, cx))
             .child(access_rows(screen, &send, cx))
             .children(
-                (screen.narrowing == Some(Access::HostOnly)).then(|| narrowing(screen, &send, cx)),
+                screen
+                    .narrowing
+                    .map(|access| narrowing(screen, access, &send, cx)),
+            )
+            .children(
+                screen
+                    .network
+                    .as_ref()
+                    .filter(|_| current == Some(Access::Anywhere))
+                    .and_then(|network| network.connect.problem())
+                    .map(|problem| {
+                        div()
+                            .id("share-connect-problem")
+                            .role(Role::Alert)
+                            .px_2()
+                            .py_1()
+                            .text_size(ui_px(TEXT_XS))
+                            .text_color(cx.theme().warning)
+                            .child(problem)
+                    }),
             )
             .children(
                 screen
@@ -699,11 +744,16 @@ pub(super) fn render(
                         div()
                             .id("share-same-network-problem")
                             .role(Role::Alert)
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
                             .px_2()
                             .py_1()
                             .text_size(ui_px(TEXT_XS))
                             .text_color(cx.theme().warning)
-                            .child(problem.message())
+                            .child(div().min_w_0().child(problem.message()))
+                            .child(use_anywhere(screen, &send, cx))
                     }),
             )
             .child(invite_row(screen, &send, cx))
@@ -833,7 +883,33 @@ fn access_rows(screen: &ShareScreen, send: &Send, cx: &Context<WorkspacesView>) 
         .into_any_element()
 }
 
-fn narrowing(screen: &ShareScreen, send: &Send, cx: &Context<WorkspacesView>) -> AnyElement {
+fn use_anywhere(screen: &ShareScreen, send: &Send, cx: &Context<WorkspacesView>) -> AnyElement {
+    let send = send.clone();
+    let scope = screen.scope.clone();
+    let can_change = screen
+        .network
+        .as_ref()
+        .is_some_and(|network| network.can_change);
+    let button = design::primary_button("share-use-anywhere", "Use Anywhere")
+        .small()
+        .disabled(!can_change || screen.busy || screen.narrowing.is_some());
+    bind_button_action(button, cx, move |view, _, cx| {
+        let intent = ShareIntent::Choose {
+            scope: scope.clone(),
+            access: Access::Anywhere,
+            bind: None,
+        };
+        send(view, intent, cx)
+    })
+    .into_any_element()
+}
+
+fn narrowing(
+    screen: &ShareScreen,
+    access: Access,
+    send: &Send,
+    cx: &Context<WorkspacesView>,
+) -> AnyElement {
     let answer = |id: &'static str, label: &'static str, confirmed: bool| {
         let send = send.clone();
         let scope = screen.scope.clone();
@@ -844,7 +920,15 @@ fn narrowing(screen: &ShareScreen, send: &Send, cx: &Context<WorkspacesView>) ->
         };
         bind_button_action(button.small(), cx, move |view, _, cx| {
             let scope = scope.clone();
-            send(view, ShareIntent::ConfirmNarrowing { scope, confirmed }, cx)
+            let bind = (confirmed && access == Access::Nearby)
+                .then(same_network_bind)
+                .flatten();
+            let intent = ShareIntent::ConfirmNarrowing {
+                scope,
+                confirmed,
+                bind,
+            };
+            send(view, intent, cx)
         })
     };
     div()
@@ -859,7 +943,11 @@ fn narrowing(screen: &ShareScreen, send: &Send, cx: &Context<WorkspacesView>) ->
             div()
                 .text_size(ui_px(TEXT_XS))
                 .text_color(cx.theme().warning)
-                .child("Every paired device disconnects, this one too if it reaches the workspace that way. Only someone on its machine can turn network access back on. Continue?"),
+                .child(if access == Access::HostOnly {
+                    LEAVES_ALL
+                } else {
+                    LEAVES_DISTANT
+                }),
         )
         .child(
             div()

@@ -146,8 +146,18 @@ pub(super) fn share_slot(
             share(event, window, cx)
         });
     if others.is_empty() {
-        return if let Some(DirectNetworkMode::Direct { .. }) = network {
-            let label = "Shared: paired devices can join on this network";
+        let shared = match network {
+            Some(DirectNetworkMode::Connect) => Some((
+                Glyph::Globe,
+                "Shared: paired devices can join from anywhere",
+            )),
+            Some(DirectNetworkMode::Direct { .. }) => Some((
+                Glyph::Wifi,
+                "Shared: paired devices can join on this network",
+            )),
+            Some(DirectNetworkMode::Off) | None => None,
+        };
+        return if let Some((glyph, label)) = shared {
             slot.aria_label(label)
                 .tip(label)
                 .size(ui_px(20.0))
@@ -155,7 +165,7 @@ pub(super) fn share_slot(
                 .text_color(theme.text_primary)
                 .opacity(0.9)
                 .hover(|slot| slot.opacity(1.0))
-                .child(design::icon(Glyph::Wifi).size(ui_px(13.0)))
+                .child(design::icon(glyph).size(ui_px(13.0)))
         } else {
             let label = "Share this workspace";
             slot.aria_label(label)
