@@ -10,10 +10,11 @@ pub use key_press::{
 };
 pub use page_events::{
     ANSWER_PAGE_REQUEST, MAX_OPENED_PAGES, MAX_PAGE_ANSWER_BYTES, MAX_PAGE_CHOICE_CHARS,
-    MAX_PAGE_CHOICES, MAX_PAGE_MESSAGE_CHARS, MAX_PAGE_MOUSE_EVENTS, MAX_PAGE_STATE_BYTES,
-    MOUSE_PAGE, OpenedPage, PAGE_MOUSE_BYTES, PAGE_STATE, PageAnswer, PageArea, PageAsk,
-    PageChoice, PageLoad, PageMouse, PageMouseAction, PageMouseButton, PageReply, PageRequest,
-    PageState, STOP_PAGE, TAKE_OPENED_PAGE, page_text,
+    MAX_PAGE_CHOICES, MAX_PAGE_MESSAGE_CHARS, MAX_PAGE_MOUSE_EVENTS, MAX_PAGE_PROXY_BYTES,
+    MAX_PAGE_STATE_BYTES, MOUSE_PAGE, OpenedPage, PAGE_MOUSE_BYTES, PAGE_STATE, PageAnswer,
+    PageArea, PageAsk, PageChoice, PageLoad, PageMouse, PageMouseAction, PageMouseButton,
+    PageProxy, PageProxyLogin, PageReply, PageRequest, PageState, SET_PAGE_PROXY, SHOW_PAGE,
+    STOP_PAGE, TAKE_OPENED_PAGE, page_text,
 };
 pub use pdf_interaction::{
     MAX_PDF_INTERACTION_PAYLOAD_BYTES, PdfInteractionRequest, PdfInteractionTarget,
@@ -78,7 +79,7 @@ pub const FORCE_RELOAD_PAGE: u8 = 30;
 /// Web navigation, a big-endian u32 length and a UTF-8 script. Ok is followed
 /// by a big-endian u32 length and the UTF-8 JSON encoding of the result, in
 /// which DOM references are null. A script error or an oversized result
-/// replies `Unavailable` and a script still running after five seconds
+/// replies `Unavailable` and a script still running after four seconds
 /// replies `Busy`, both without payload.
 pub const EVALUATE_PAGE_SCRIPT: u8 = 31;
 /// Web navigation. Ok is followed by big-endian u16 width and height and
@@ -856,7 +857,7 @@ impl RendererStatus {
     }
 
     /// `MOUSE_PAGE`, `PAGE_STATE`, `ANSWER_PAGE_REQUEST`,
-    /// `TAKE_OPENED_PAGE` and `STOP_PAGE`.
+    /// `TAKE_OPENED_PAGE`, `STOP_PAGE` and `SHOW_PAGE`.
     pub fn supports_page_events(self) -> bool {
         matches!(self, Self::PageEvents | Self::PagePdfEvents)
     }

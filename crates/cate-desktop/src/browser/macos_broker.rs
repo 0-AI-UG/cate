@@ -23,6 +23,7 @@ struct NativeLaunch {
     input_fd: c_int,
     output_fd: c_int,
     diagnostics_fd: c_int,
+    events_fd: c_int,
 }
 
 #[repr(C)]
@@ -50,6 +51,7 @@ unsafe extern "C" {
         pdf_assets: *const c_char,
         diagram_assets: *const c_char,
         surface_mode: bool,
+        direct_network: bool,
         dial_port: u16,
         dial_token: *const u8,
         callback: extern "C" fn(*mut c_void, c_int, NativeLaunch),
@@ -164,6 +166,8 @@ pub(crate) struct BrokerLaunch {
     pub(crate) broker: MacOsBrowserBroker,
     pub(crate) input: Sender,
     pub(crate) output: Receiver,
+    /// The slot of each page that has something new.
+    pub(crate) events: Receiver,
 }
 
 #[derive(Clone)]
@@ -178,6 +182,7 @@ impl MacOsBrowserBroker {
         profile: &Path,
         pdf_assets: Option<&Path>,
         diagram_assets: Option<&Path>,
+        direct_network: bool,
         dial_port: u16,
         dial_token: &[u8; 32],
     ) -> io::Result<BrokerLaunch> {
@@ -208,13 +213,14 @@ impl MacOsBrowserBroker {
                 optional_path(pdf_assets.as_ref()),
                 optional_path(diagram_assets.as_ref()),
                 true,
+                direct_network,
                 dial_port,
                 dial_token.as_ptr(),
                 launched,
                 context(sender),
             );
         }
-        let (pid, input, output, diagnostics) = completion(reply)
+        let (pid, input, output, diagnostics, events) = completion(reply)
             .await
             .map_err(|error| page_error("broker-xpc", error))?;
         // Its error output takes the same bounded path as a resource host's.
@@ -223,6 +229,8 @@ impl MacOsBrowserBroker {
             Sender::from_owned_fd(input).map_err(|error| page_error("broker-pipes", error))?;
         let output =
             Receiver::from_owned_fd(output).map_err(|error| page_error("broker-pipes", error))?;
+        let events =
+            Receiver::from_owned_fd(events).map_err(|error| page_error("broker-pipes", error))?;
         let (exit_sender, exit) = watch::channel(None);
         // SAFETY: C returns the heap-owned sender to this callback exactly
         // once, including when dropping the client cancels the wait.
@@ -231,6 +239,7 @@ impl MacOsBrowserBroker {
             broker: Self { client, pid, exit },
             input,
             output,
+            events,
         })
     }
 
@@ -285,20 +294,21 @@ impl MacOsBrowserBroker {
     }
 }
 
-type LaunchResult = io::Result<(u32, OwnedFd, OwnedFd, OwnedFd)>;
+type LaunchResult = io::Result<(u32, OwnedFd, OwnedFd, OwnedFd, OwnedFd)>;
 
 extern "C" fn launched(context: *mut c_void, error: c_int, reply: NativeLaunch) {
     let result = status(error).map(|()| {
-        // SAFETY: A successful reply transfers three distinct, direction-checked
+        // SAFETY: A successful reply transfers four distinct, direction-checked
         // descriptors. They each have exactly one owner after this conversion.
-        let (input, output, diagnostics) = unsafe {
+        let (input, output, diagnostics, events) = unsafe {
             (
                 OwnedFd::from_raw_fd(reply.input_fd),
                 OwnedFd::from_raw_fd(reply.output_fd),
                 OwnedFd::from_raw_fd(reply.diagnostics_fd),
+                OwnedFd::from_raw_fd(reply.events_fd),
             )
         };
-        (reply.pid as u32, input, output, diagnostics)
+        (reply.pid as u32, input, output, diagnostics, events)
     });
     // SAFETY: The launch registered this exact oneshot sender for this callback.
     let sender = unsafe { take_context::<oneshot::Sender<LaunchResult>>(context) };

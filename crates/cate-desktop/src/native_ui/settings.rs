@@ -261,10 +261,12 @@ pub(super) fn bundled_bonjour(desktop_executable: &Path) -> Option<DesktopBonjou
     })
 }
 
+/// Chromium wants its host in an app with the frameworks and helpers beside it.
+const BROWSER_HOST: &str = "Helpers/CateBrowser.app/Contents/MacOS/cate-browser-host";
+
 pub(super) fn bundled_browser_host(desktop_executable: &Path) -> Option<DesktopBrowserHostConfig> {
     let contents = bundle_contents(desktop_executable)?;
-    let binaries = desktop_executable.parent()?;
-    let executable = binaries.join("cate-browser-host");
+    let executable = contents.join(BROWSER_HOST);
     if !executable.symlink_metadata().ok()?.is_file() {
         return None;
     }
@@ -596,7 +598,7 @@ mod tests {
     }
 
     #[test]
-    fn bundled_browser_host_uses_only_the_app_sibling_and_its_resource_directories() {
+    fn bundled_browser_host_uses_only_the_nested_app_and_its_resource_directories() {
         let fixture = TestRun::new().unwrap();
         let contents = fixture.root().join("Cate.app/Contents");
         let binaries = contents.join("MacOS");
@@ -606,7 +608,8 @@ mod tests {
 
         let external = fixture.root().join("external");
         fs::write(&external, b"fixture executable").unwrap();
-        let host = binaries.join("cate-browser-host");
+        let host = contents.join(BROWSER_HOST);
+        fs::create_dir_all(host.parent().unwrap()).unwrap();
         symlink(&external, &host).unwrap();
         assert!(bundled_browser_host(&desktop).is_none());
         fs::remove_file(&host).unwrap();

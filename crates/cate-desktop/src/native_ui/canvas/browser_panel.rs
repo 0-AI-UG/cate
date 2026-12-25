@@ -1558,6 +1558,9 @@ impl WorkspaceCanvas {
                         window.paint_surface(geometry.bounds, frame.buffer.clone());
                         visual.drawn.set(Some(geometry));
                         if !frame.paint_traced.replace(true) {
+                            #[cfg(feature = "e2e")]
+                            cate_desktop::e2e_channel::driver::PAGES_DRAWN
+                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             key.trace(format_args!(
                                 "paint enqueued active={} visible={}",
                                 window.is_window_active(),

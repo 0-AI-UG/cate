@@ -17,7 +17,7 @@ use cate_protocol::browser_host::{
     MAX_PAGE_ANSWER_BYTES, MAX_PAGE_CAPTURE_SIDE, MAX_PAGE_MOUSE_EVENTS, MAX_PAGE_SCALE_MILLIS,
     MAX_PAGE_SCRIPT_BYTES, MAX_PAGE_SCRIPT_RESULT_BYTES, MAX_PAGE_STATE_BYTES,
     MIN_PAGE_SCALE_MILLIS, MOUSE_PAGE, PAGE_STATE, PRESS_PAGE_KEY, PageAnswer, PageKeyPress,
-    PageKeyUse, PageMouse, PageState, SET_PAGE_ZOOM, STOP_PAGE, TAKE_OPENED_PAGE,
+    PageKeyUse, PageMouse, PageState, SET_PAGE_ZOOM, SHOW_PAGE, STOP_PAGE, TAKE_OPENED_PAGE,
     decode_copied_len,
 };
 #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
@@ -26,6 +26,8 @@ use cate_protocol::browser_host::{
     PAGE_SLOT_BYTES, PageHistoryDirection, PageHistoryState, RELOAD_PAGE, RETIRE_PAGE_SLOT,
     SELECT_PAGE_SLOT, TRAVERSE_PAGE_HISTORY,
 };
+#[cfg(all(target_os = "macos", feature = "native-ui"))]
+use cate_protocol::browser_host::{MAX_PAGE_PROXY_BYTES, PageProxy, SET_PAGE_PROXY};
 #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
 use std::num::NonZeroU64;
 use std::{io, time::Duration};
@@ -299,6 +301,23 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, T> BrowserFrameProbe<R, W, T> 
             .await
     }
 
+    /// How pages of a host with this device's network reach the web.
+    #[cfg(all(target_os = "macos", feature = "native-ui"))]
+    pub(crate) async fn set_page_proxy(
+        &mut self,
+        proxy: &PageProxy,
+    ) -> io::Result<PageScrollOutcome> {
+        let proxy = zeroize::Zeroizing::new(serde_json::to_vec(proxy)?);
+        if proxy.len() > MAX_PAGE_PROXY_BYTES {
+            return Err(invalid("the proxy setting is too long"));
+        }
+        let mut record = zeroize::Zeroizing::new(vec![SET_PAGE_PROXY]);
+        record.extend((proxy.len() as u16).to_be_bytes());
+        record.extend(&*proxy);
+        self.page_action(&record, "browser page proxy deadline")
+            .await
+    }
+
     /// Returns the script's JSON result, or why the host did not run it.
     #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
     pub(crate) async fn evaluate_page_script(
@@ -465,6 +484,20 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, T> BrowserFrameProbe<R, W, T> 
         let mut record = [STOP_PAGE; 9];
         record[1..].copy_from_slice(&navigation.to_be_bytes());
         self.page_action(&record, "browser stop deadline").await
+    }
+
+    /// A page nobody sees draws nothing.
+    #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+    pub(crate) async fn show_page(
+        &mut self,
+        slot: u64,
+        visible: bool,
+    ) -> io::Result<PageScrollOutcome> {
+        let mut record = [SHOW_PAGE; 10];
+        record[1..9].copy_from_slice(&slot.to_be_bytes());
+        record[9] = visible.into();
+        self.page_action(&record, "browser page visibility deadline")
+            .await
     }
 
     /// Puts a page that another one opened into the selected slot.
@@ -790,7 +823,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, T> BrowserFrameProbe<R, W, T> 
                         ProbeFrameStatus::Unchanged
                             if matches!(
                                 opcode,
-                                PULL_PAGE_FRAME | PULL_CHANGED_PAGE_FRAME | PULL_CHANGED_PDF_FRAME
+                                PULL_PAGE_FRAME
+                                    | PULL_CHANGED_PAGE_FRAME
+                                    | PULL_PDF_FRAME
+                                    | PULL_CHANGED_PDF_FRAME
                             ) =>
                         {
                             Ok(PullResponse::Unchanged)

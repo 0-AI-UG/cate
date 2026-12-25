@@ -14,6 +14,8 @@ use std::{
 
 /// Tells `cate-desktop-e2e` to run the desktop itself under the driver.
 pub const DRIVER_ENV: &str = "CATE_E2E_DRIVER";
+/// Counted where the app draws a page's picture for the first time.
+pub static PAGES_DRAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 const MAX_FRAME_BYTES: u32 = 64 * 1024 * 1024;
 const CONNECT_DEADLINE: Duration = Duration::from_secs(20);
 const REPLY_DEADLINE: Duration = Duration::from_secs(10);
@@ -144,6 +146,9 @@ pub struct DrawnPicture {
     pub height: f64,
     /// Width and height of the shown part of the picture itself.
     pub pixels: (i32, i32),
+    /// How many pictures of web pages the app has drawn until now.
+    #[serde(default)]
+    pub pages_drawn: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -8,6 +8,8 @@ use std::{
     process::ExitCode,
 };
 
+#[cfg(all(target_os = "macos", feature = "chromium"))]
+mod chromium;
 #[cfg(unix)]
 mod diagram;
 #[cfg(unix)]
@@ -63,56 +65,111 @@ fn unsupported() -> io::Error {
     )
 }
 
+/// The page operations of a host that draws pages.
 #[cfg(unix)]
-fn run(
+trait Pages {
+    const STATUS: RendererStatus;
+    fn handles(opcode: u8) -> bool;
+    fn control(
+        &mut self,
+        opcode: u8,
+        input: &mut impl Read,
+        output: &mut impl Write,
+    ) -> io::Result<()>;
+    /// The resources of a PDF may have gone.
+    fn resources_changed(&mut self) {}
+}
+
+#[cfg(unix)]
+type SharedPdf = std::sync::Arc<std::sync::Mutex<pdf::PdfResources>>;
+
+/// A host with resources only.
+#[cfg(unix)]
+struct NoPages {
+    _lock: cate_foundation::PrivateFileLock,
+}
+
+#[cfg(unix)]
+impl Pages for NoPages {
+    const STATUS: RendererStatus = RendererStatus::Unavailable;
+
+    fn handles(_: u8) -> bool {
+        false
+    }
+
+    fn control(&mut self, _: u8, _: &mut impl Read, _: &mut impl Write) -> io::Result<()> {
+        Err(unsupported())
+    }
+}
+
+#[cfg(unix)]
+fn run<P: Pages>(
     input: impl Read,
     output: impl Write,
     profile: &Path,
     pdf_stage: Option<&Path>,
     diagram_stage: Option<&Path>,
+    pages: impl FnOnce(cate_foundation::PrivateFileLock, Option<SharedPdf>) -> io::Result<P>,
 ) -> io::Result<()> {
     control(
         input,
         output,
-        RendererStatus::Unavailable,
+        P::STATUS,
         || {
             let lock = lock_profile(profile)?;
             let resources = pdf_stage
                 .map(|stage| pdf::PdfResources::open(profile, stage))
-                .transpose()?;
+                .transpose()?
+                .map(|resources| SharedPdf::new(resources.into()));
             let diagrams = diagram_stage
                 .map(diagram::DiagramResources::open)
                 .transpose()?;
-            Ok((resources, diagrams, lock))
+            Ok((pages(lock, resources.clone())?, resources, diagrams))
         },
-        |(resources, diagrams, _), opcode, input, output| {
+        |(pages, resources, diagrams), opcode, input, output| {
             use cate_protocol::browser_host::{CLOSE_DIAGRAM, OPEN_DIAGRAM, READ_DIAGRAM_RESOURCE};
-            if matches!(opcode, OPEN_DIAGRAM | READ_DIAGRAM_RESOURCE | CLOSE_DIAGRAM) {
+            if P::handles(opcode) {
+                pages.control(opcode, input, output)
+            } else if matches!(opcode, OPEN_DIAGRAM | READ_DIAGRAM_RESOURCE | CLOSE_DIAGRAM) {
                 diagrams
                     .as_mut()
                     .ok_or_else(unsupported)?
                     .control(opcode, input, output)
             } else {
                 resources
-                    .as_mut()
+                    .as_ref()
                     .ok_or_else(unsupported)?
-                    .control(opcode, input, output)
+                    .lock()
+                    .map_err(|_| io::Error::other("the PDF resources failed"))?
+                    .control(opcode, input, output)?;
+                pages.resources_changed();
+                Ok(())
             }
         },
     )
 }
 
-#[cfg(not(unix))]
-fn run(
-    input: impl Read,
-    output: impl Write,
-    _: &Path,
-    _: Option<&Path>,
-    _: Option<&Path>,
+#[cfg(unix)]
+fn run_resources(
+    profile: &Path,
+    pdf_stage: Option<&Path>,
+    diagram_stage: Option<&Path>,
 ) -> io::Result<()> {
+    run(
+        io::stdin().lock(),
+        io::stdout().lock(),
+        profile,
+        pdf_stage,
+        diagram_stage,
+        |lock, _| Ok(NoPages { _lock: lock }),
+    )
+}
+
+#[cfg(not(unix))]
+fn run_resources(_: &Path, _: Option<&Path>, _: Option<&Path>) -> io::Result<()> {
     control(
-        input,
-        output,
+        io::stdin().lock(),
+        io::stdout().lock(),
         RendererStatus::Unavailable,
         || -> io::Result<()> {
             Err(io::Error::new(
@@ -122,6 +179,38 @@ fn run(
         },
         |_, _, _, _| Err(unsupported()),
     )
+}
+
+/// Chromium takes this thread and the control stream another one. Chromium's
+/// helpers inherit the standard streams, which are the launcher's pipes until
+/// here.
+#[cfg(all(target_os = "macos", feature = "chromium"))]
+fn run_pages(
+    profile: std::path::PathBuf,
+    pdf_stage: Option<std::path::PathBuf>,
+    diagram_stage: Option<std::path::PathBuf>,
+    direct_network: bool,
+) -> io::Result<()> {
+    use std::{fs::File, os::fd::AsFd};
+
+    let input = File::from(io::stdin().as_fd().try_clone_to_owned()?);
+    let output = File::from(io::stdout().as_fd().try_clone_to_owned()?);
+    let events = File::options().write(true).open("/dev/fd/3")?;
+    rustix::stdio::dup2_stdin(File::open("/dev/null")?)?;
+    rustix::stdio::dup2_stdout(io::stderr())?;
+    if let Err(error) = cate_foundation::raise_open_files() {
+        eprintln!("cate-browser-host: the open file limit stays low: {error}");
+    }
+    chromium::run(events, direct_network, move |start| {
+        run(
+            io::BufReader::new(input),
+            io::BufWriter::new(output),
+            &profile,
+            pdf_stage.as_deref(),
+            diagram_stage.as_deref(),
+            |lock, pdf| start.chromium(profile.clone(), lock, pdf),
+        )
+    })
 }
 
 #[cfg(unix)]
@@ -155,12 +244,20 @@ fn main() -> ExitCode {
         }
     };
     let (mut pdf_stage, mut diagrams) = (None, None);
+    let (mut pages, mut direct_network) = (false, false);
     while let Some(flag) = args.next() {
         let destination = match flag.to_str() {
             Some("--pdf-assets") => &mut pdf_stage,
             Some("--diagram-assets") => &mut diagrams,
-            // Pages are asked for, and answered with a renderer that is not available.
-            Some("--page-surfaces") => continue,
+            // A host without Chromium answers that it has no renderer.
+            Some("--page-surfaces") => {
+                pages = true;
+                continue;
+            }
+            Some("--direct-network") => {
+                direct_network = true;
+                continue;
+            }
             _ => {
                 eprintln!("cate-browser-host: unknown resource option");
                 return ExitCode::FAILURE;
@@ -175,13 +272,31 @@ fn main() -> ExitCode {
         }
         *destination = stage;
     }
-    match run(
-        input.lock(),
-        output.lock(),
-        Path::new(&profile),
-        pdf_stage.as_deref().map(Path::new),
-        diagrams.as_deref().map(Path::new),
-    ) {
+    #[cfg(all(target_os = "macos", feature = "chromium"))]
+    let result = if pages {
+        run_pages(
+            profile.into(),
+            pdf_stage.map(Into::into),
+            diagrams.map(Into::into),
+            direct_network,
+        )
+    } else {
+        run_resources(
+            Path::new(&profile),
+            pdf_stage.as_deref().map(Path::new),
+            diagrams.as_deref().map(Path::new),
+        )
+    };
+    #[cfg(not(all(target_os = "macos", feature = "chromium")))]
+    let result = {
+        let _ = (pages, direct_network);
+        run_resources(
+            Path::new(&profile),
+            pdf_stage.as_deref().map(Path::new),
+            diagrams.as_deref().map(Path::new),
+        )
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("cate-browser-host: {error}");

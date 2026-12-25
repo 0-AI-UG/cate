@@ -25,8 +25,6 @@ serde.workspace = true
 sha2.workspace = true
 zeroize.workspace = true
 base64.workspace = true
-rustls.workspace = true
-tokio-rustls.workspace = true
 rustix = { workspace = true, features = ["fs", "process"] }
 tokio = { workspace = true, features = ["fs", "net", "process", "time", "rt", "macros", "sync"] }
 
@@ -49,7 +47,7 @@ path = "src/main.rs"
 default = []
 e2e = []
 signed-native-tests = ["e2e"]
-native-ui = ["dep:block2", "dep:gix-imara-diff", "dep:gpui-kit", "dep:gpui-apple", "dep:image", "dep:jiff", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-core-graphics", "dep:objc2-core-video", "dep:objc2-foundation", "dep:qrcodegen", "dep:raw-window-handle", "dep:resvg"]
+native-ui = ["dep:block2", "dep:gix-imara-diff", "dep:gpui-kit", "dep:gpui-apple", "dep:image", "dep:jiff", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-core-foundation", "dep:objc2-core-graphics", "dep:objc2-core-video", "dep:objc2-foundation", "dep:qrcodegen", "dep:raw-window-handle", "dep:resvg"]
 
 [[bin]]
 name = "cate-desktop-e2e"
@@ -68,8 +66,8 @@ required-features = ["e2e", "native-ui"]
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2-foundation = { workspace = true, features = ["NSRange", "NSString"] }
-hyper = { workspace = true, features = ["http2", "server"] }
-hyper-util = { workspace = true, features = ["tokio"] }
+rustls.workspace = true
+tokio-rustls.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = { workspace = true, optional = true }
@@ -80,11 +78,10 @@ image = { workspace = true, optional = true, features = ["webp"] }
 jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo"], optional = true }
 objc2 = { workspace = true, optional = true }
 objc2-app-kit = { workspace = true, features = ["block2", "NSAlert", "NSApplication", "NSButton", "NSControl", "NSEvent", "NSGraphicsContext", "NSResponder", "NSTextInputContext", "NSView", "NSWindow"], optional = true }
-objc2-core-foundation = { workspace = true, features = ["CFArray", "CFDate", "CFDictionary", "CFError", "CFNumber", "CFRunLoop", "CFString", "CFURL"] }
+objc2-core-foundation = { workspace = true, features = ["CFArray", "CFDictionary", "CFString"], optional = true }
 objc2-core-graphics = { workspace = true, features = ["CGWindow"], optional = true }
 objc2-core-video = { workspace = true, optional = true }
 objc2-foundation = { workspace = true, features = ["NSString"], optional = true }
 qrcodegen = { workspace = true, optional = true }
 raw-window-handle = { workspace = true, optional = true }
 resvg = { workspace = true, optional = true }
-rustls-platform-verifier.workspace = true

@@ -7,8 +7,9 @@ use super::{
     macos_frame::MacosFrameCopy,
     no_host,
     page_connector::PageConnector,
+    page_news::{PageNews, PageNewsDesk},
     pdf::{PdfOrigin, State as PdfState},
-    resolve_host,
+    resolve_host, web_proxy,
 };
 use cate_model::PanelId;
 use cate_protocol::browser_host::{
@@ -23,9 +24,11 @@ use std::{
     fmt, io,
     num::NonZeroU64,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 use tokio::{io::AsyncRead, time::timeout};
+use zeroize::Zeroizing;
 
 // Include code validation and both independently bounded native XPC exchanges.
 const BROKER_LAUNCH_DEADLINE: Duration = Duration::from_secs(15);
@@ -36,10 +39,17 @@ pub struct MacosPageHost(BrowserHost);
 pub(super) struct PageProcess {
     pub(super) broker: MacOsBrowserBroker,
     pub(super) launch: PageLaunch,
+    /// Its pages use this device's network themselves, with the proxy it was
+    /// told last.
+    direct: bool,
+    proxy: Option<Arc<Zeroizing<String>>>,
     navigation: Option<(FrameDemand, u64)>,
     pdf_navigation: Option<PdfOrigin>,
+    /// Of the page of slot zero, which keeps it from one PDF to the next.
+    pdf_scale: Option<u16>,
     renderer: Option<RendererStatus>,
     retained: RetainedPages,
+    news: PageNewsDesk,
 }
 
 impl PageProcess {
@@ -48,7 +58,7 @@ impl PageProcess {
     /// at a time keeps exclusive PDF and slotless pages. Slotted web pages
     /// can have more than one view of the same workspace tab.
     pub(super) fn serves(&self, launch: &PageLaunch) -> bool {
-        shares_host(&self.launch, launch)
+        shares_host(&self.launch, launch) && self.direct == launch.is_direct()
     }
 
     /// Whether `launch`'s window holds the exclusive page. A live window
@@ -113,12 +123,17 @@ struct RetainedPage {
     /// The last page this one opened that the desktop knows.
     opened: u64,
     closed: bool,
+    /// Whether the host draws it, as the host last got it.
+    drawn: bool,
+    /// The view that has its newest picture.
+    taken_by: Option<(PageLaunch, u64)>,
 }
 
 struct PageView {
     launch: PageLaunch,
     attachment: u64,
     host: u64,
+    visible: bool,
 }
 
 impl RetainedPage {
@@ -142,7 +157,22 @@ impl RetainedPage {
             launch: launch.clone(),
             attachment: demand.attachment,
             host: demand.host,
+            visible: true,
         });
+    }
+
+    /// Lets the host draw the page only while a window shows it.
+    async fn draw_if_seen(&mut self, control: &mut BrowserControl) -> io::Result<()> {
+        let seen = self
+            .views
+            .iter()
+            .any(|view| view.visible && view.launch.is_live());
+        if self.drawn != seen
+            && control.show_page(self.id.get(), seen).await? == PageScrollOutcome::Applied
+        {
+            self.drawn = seen;
+        }
+        Ok(())
     }
 
     fn shared_with_another(&self, launch: &PageLaunch) -> bool {
@@ -198,6 +228,7 @@ impl RetainedPages {
             let mut page = self.0.remove(index);
             let id = page.id;
             page.add_view(launch, demand);
+            page.draw_if_seen(control).await?;
             self.0.push(page);
             id
         } else {
@@ -249,6 +280,8 @@ impl RetainedPages {
                 scale: None,
                 opened: 0,
                 closed: false,
+                drawn: true,
+                taken_by: None,
             };
             page.add_view(launch, demand);
             self.0.push(page);
@@ -279,6 +312,9 @@ impl RetainedPages {
                 break;
             }
             self.0.remove(index);
+        }
+        for page in &mut self.0 {
+            page.draw_if_seen(control).await?;
         }
         Ok(())
     }
@@ -458,6 +494,7 @@ enum PageTarget<'a> {
     },
     Pdf {
         origin: &'a PdfOrigin,
+        scale: u16,
         changed_only: bool,
     },
 }
@@ -642,10 +679,12 @@ impl BrowserHost {
             return Err(no_host());
         }
         let (port, token) = launch.details();
+        let direct = launch.is_direct();
         let native = bounded_broker_launch(MacOsBrowserBroker::launch(
             profile,
             stages.pdf.as_deref(),
             stages.diagram.as_deref(),
+            direct,
             port,
             token,
         ))
@@ -655,10 +694,14 @@ impl BrowserHost {
         let mut process = HostProcess::Page(PageProcess {
             broker: native.broker,
             launch,
+            direct,
+            proxy: None,
             navigation: None,
             pdf_navigation: None,
+            pdf_scale: None,
             renderer: None,
             retained: RetainedPages::default(),
+            news: PageNewsDesk::open(native.events),
         });
         let control: BrowserControl = match BrowserFrameProbe::connect(input, output).await {
             Ok(control) => control,
@@ -688,15 +731,16 @@ impl BrowserHost {
             .page_renderer()
             .await
             .map_err(|error| page_error("renderer-status", error))?;
-        let setup = match target {
-            PageTarget::Web { setup, .. } => Some(setup),
-            PageTarget::Pdf { .. } => None,
+        let (setup, pdf_scale) = match target {
+            PageTarget::Web { setup, .. } => (Some(setup), None),
+            PageTarget::Pdf { scale, .. } => (None, Some(scale)),
         };
         let (payload, mut opcode, pdf) = match target {
             PageTarget::Web { url, opcode, .. } => (url, opcode, None),
             PageTarget::Pdf {
                 origin,
                 changed_only,
+                ..
             } => {
                 if !renderer.supports_pdf_frames() {
                     return Ok(BrowserPagePull::Unavailable);
@@ -723,6 +767,22 @@ impl BrowserHost {
             return Err(no_host());
         };
         let mut control = self.control.take().ok_or_else(no_host)?;
+        let proxy = launch.proxy();
+        if process.direct
+            && renderer.supports_page_events()
+            && process.proxy.as_ref() != Some(&proxy)
+        {
+            // Before any page of it loads.
+            let told = web_proxy::direct(&proxy)?;
+            let applied = control
+                .set_page_proxy(&told)
+                .await
+                .map_err(|error| page_error("page-control", error))?;
+            if applied != PageScrollOutcome::Applied {
+                return Err(page_error("page-proxy", io::ErrorKind::InvalidInput.into()));
+            }
+            process.proxy = Some(proxy);
+        }
         let slot = if renderer.supports_page_slots() {
             let route = if pdf.is_some() {
                 process.retained.select_pdf(&mut control, launch).await
@@ -782,8 +842,34 @@ impl BrowserHost {
             }
             process.retained.by_id_mut(id).scale = Some(scale);
         }
+        if let Some(scale) = pdf_scale
+            && renderer.supports_page_events()
+            && process.pdf_scale != Some(scale)
+        {
+            let applied = control
+                .set_page_zoom(0, scale)
+                .await
+                .map_err(|error| page_error("page-control", error))?;
+            if applied != PageScrollOutcome::Applied {
+                self.control = Some(control);
+                return Ok(BrowserPagePull::Busy);
+            }
+            process.pdf_scale = Some(scale);
+        }
+        process
+            .news
+            .assign(slot.map_or(0, NonZeroU64::get), &demand.panel, demand.tab);
         let (current, displayed, shared_navigation) = if let Some(id) = slot {
             let page = process.retained.by_id_mut(id);
+            if opcode == PULL_CHANGED_PAGE_FRAME
+                && page
+                    .taken_by
+                    .as_ref()
+                    .is_some_and(|(window, host)| !window.matches(launch) || *host != demand.host)
+            {
+                // Another window took the picture this one has not seen.
+                opcode = PULL_PAGE_FRAME;
+            }
             (
                 &mut page.navigation,
                 Some(&mut page.displayed),
@@ -882,6 +968,9 @@ impl BrowserHost {
         }
         if adopt {
             *current = Some((demand.clone(), navigation));
+        }
+        if let Some(id) = slot {
+            process.retained.by_id_mut(id).taken_by = Some((launch.clone(), demand.host));
         }
         self.control = Some(control);
         Ok(BrowserPagePull::Frame(MacosPageImport {
@@ -1077,6 +1166,29 @@ impl BrowserHost {
         })
     }
 
+    async fn hide_page(
+        &mut self,
+        launch: &PageLaunch,
+        panel: &PanelId,
+        tab: u64,
+    ) -> io::Result<()> {
+        self.drain_query().await?;
+        let (HostProcess::Page(process), Some(control)) =
+            (&mut self.process, self.control.as_mut())
+        else {
+            return Err(no_host());
+        };
+        for page in &mut process.retained.0 {
+            if page.panel == *panel && page.tab == tab {
+                for view in &mut page.views {
+                    view.visible &= !view.launch.matches(launch);
+                }
+                page.draw_if_seen(control).await?;
+            }
+        }
+        Ok(())
+    }
+
     async fn retire_window_slots(&mut self, launch: &PageLaunch) -> io::Result<()> {
         if !matches!(&self.process, HostProcess::Page(process)
             if process.retained.0.iter().any(|page| page.launch.matches(launch)))
@@ -1145,6 +1257,51 @@ impl BrowserHosts {
                 Ok(process.renderer.map(RendererStatus::supports_page_slots))
             }
             _ => Ok(None),
+        }
+    }
+
+    /// What changes on the pages of this connector's host, once it runs.
+    pub(crate) async fn page_news(
+        &self,
+        directory: &Path,
+        launch: &PageLaunch,
+    ) -> io::Result<Option<PageNews>> {
+        let Some(slot) = self.hosts.lock().await.get(directory).cloned() else {
+            return Ok(None);
+        };
+        let entry = timeout(DEADLINE, slot.lock())
+            .await
+            .map_err(io::Error::other)?;
+        Ok(match entry.as_ref() {
+            Some(WorkspaceHost::Running(host)) => match &host.process {
+                HostProcess::Page(process) if process.serves(launch) => {
+                    Some(process.news.subscribe())
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+    }
+
+    /// This window no longer shows that tab.
+    pub(crate) async fn hide_page(
+        &self,
+        directory: &Path,
+        launch: &PageLaunch,
+        panel: &PanelId,
+        tab: u64,
+    ) -> io::Result<()> {
+        let Some(slot) = self.hosts.lock().await.get(directory).cloned() else {
+            return Ok(());
+        };
+        let mut entry = timeout(DEADLINE, slot.lock())
+            .await
+            .map_err(io::Error::other)?;
+        match entry.as_mut() {
+            Some(WorkspaceHost::Running(host)) if matches!(&host.process, HostProcess::Page(process) if process.serves(launch)) => {
+                host.hide_page(launch, panel, tab).await
+            }
+            _ => Ok(()),
         }
     }
 
@@ -1238,6 +1395,7 @@ impl BrowserHosts {
         demand: &FrameDemand,
         width: u16,
         height: u16,
+        scale: u16,
         origin: &PdfOrigin,
         changed_only: bool,
     ) -> io::Result<BrowserPagePull> {
@@ -1249,6 +1407,7 @@ impl BrowserHosts {
             height,
             PageTarget::Pdf {
                 origin,
+                scale,
                 changed_only,
             },
         )

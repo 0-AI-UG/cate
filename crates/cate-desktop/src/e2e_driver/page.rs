@@ -3,6 +3,7 @@
 
 use super::colors;
 use cate_desktop::e2e_channel::driver::DrawnPicture;
+use cate_desktop::e2e_channel::driver::PAGES_DRAWN;
 use gpui_kit::{PaintSurface, ScaledPixels, Window, point};
 use objc2_app_kit::NSWindow;
 use objc2_core_video::{
@@ -11,6 +12,7 @@ use objc2_core_video::{
     CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
     kCVPixelFormatType_32BGRA,
 };
+use std::sync::atomic::Ordering;
 
 /// The page at this point of the window with its color there.
 pub(super) fn drawn(
@@ -57,6 +59,7 @@ fn page_at(window: &Window, (x, y): (f64, f64)) -> Result<Option<(DrawnPicture, 
             width: points(size.width),
             height: points(size.height),
             pixels: (width as i32, height as i32),
+            pages_drawn: PAGES_DRAWN.load(Ordering::Relaxed),
         },
         color,
     )))

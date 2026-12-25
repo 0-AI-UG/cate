@@ -148,6 +148,7 @@ fn surface_probe_requires_explicit_launch_mode() {
 }
 
 #[test]
+#[cfg(not(all(target_os = "macos", feature = "chromium")))]
 fn a_host_without_the_engine_says_that_pages_are_not_available() {
     let profile = Profile::new();
     let mut command = Command::new(env!("CARGO_BIN_EXE_cate-browser-host"));

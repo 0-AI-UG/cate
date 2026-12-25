@@ -1,7 +1,5 @@
 mod client_network;
-mod proxy_dial;
-#[cfg(target_os = "macos")]
-mod system_proxy;
+mod http_proxy;
 mod web_proxy;
 pub(crate) use web_proxy::check as check_proxy;
 mod diagram;
@@ -16,6 +14,8 @@ mod macos_frame;
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 mod macos_page;
 mod page_connector;
+#[cfg(all(target_os = "macos", feature = "native-ui"))]
+mod page_news;
 mod pdf;
 #[cfg(target_os = "macos")]
 mod sandbox;
@@ -37,6 +37,8 @@ use page_connector::PageConnectors;
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 pub use page_connector::PageLaunch;
 pub use page_connector::{LoopbackDial, PageConnector};
+#[cfg(all(target_os = "macos", feature = "native-ui"))]
+pub use page_news::PageNews;
 pub use pdf::{PdfOrigin, PdfResourceChunk};
 
 use cate_foundation::prepare_private_directory;

@@ -1,7 +1,6 @@
 //! Websites with public names. The app's paper network leads their addresses
 //! to a listener on this machine.
 
-use super::certificates::Certificates;
 use std::{
     io::{self, Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
@@ -48,14 +47,13 @@ type Site = dyn Fn(&Request) -> Answer + Send + Sync;
 pub(super) struct Web {
     port: u16,
     secure_port: u16,
-    fast_port: u16,
     proxy_port: u16,
     heard: Arc<Mutex<Vec<String>>>,
 }
 
 impl Web {
     pub(super) fn serve(
-        certificates: &Certificates,
+        secure: Arc<rustls::ServerConfig>,
         site: impl Fn(&Request) -> Answer + Send + Sync + 'static,
     ) -> Self {
         let site: Arc<Site> = Arc::new(site);
@@ -71,19 +69,17 @@ impl Web {
                         let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
                         match tls {
                             None => answer(stream, &*site, &log),
-                            Some(tls) => secure(stream, tls, &*site, &log),
+                            Some(tls) => answer_securely(stream, tls, &*site, &log),
                         }
                     });
                 }
             });
             port
         };
-        let secure_port = listen(Some(certificates.server()));
         Self {
             port: listen(None),
-            secure_port,
-            proxy_port: proxy(certificates, secure_port, Arc::clone(&heard)),
-            fast_port: fast(certificates),
+            secure_port: listen(Some(Arc::clone(&secure))),
+            proxy_port: proxy(secure, Arc::clone(&heard)),
             heard,
         }
     }
@@ -95,11 +91,6 @@ impl Web {
     /// An HTTP proxy, with TLS for those who start it.
     pub(super) fn proxy_port(&self) -> u16 {
         self.proxy_port
-    }
-
-    /// Speaks only HTTP/2.
-    pub(super) fn fast_port(&self) -> u16 {
-        self.fast_port
     }
 
     pub(super) fn port(&self) -> u16 {
@@ -140,9 +131,10 @@ fn listen<F: Future<Output = ()> + Send + 'static>(
     port
 }
 
-/// A proxy that knows every site, and tells what it was asked with which login.
-fn proxy(certificates: &Certificates, site: u16, heard: Arc<Mutex<Vec<String>>>) -> u16 {
-    let acceptor = tokio_rustls::TlsAcceptor::from(certificates.server());
+/// A proxy that answers for every site, and tells what it was asked with which
+/// login.
+fn proxy(secure: Arc<rustls::ServerConfig>, heard: Arc<Mutex<Vec<String>>>) -> u16 {
+    let acceptor = tokio_rustls::TlsAcceptor::from(secure);
     listen(move |stream| {
         let (acceptor, heard) = (acceptor.clone(), Arc::clone(&heard));
         async move {
@@ -152,11 +144,11 @@ fn proxy(certificates: &Certificates, site: u16, heard: Arc<Mutex<Vec<String>>>)
             }
             let _ = if first == [0x16] {
                 match acceptor.accept(stream).await {
-                    Ok(stream) => through_proxy(stream, site, &heard).await,
+                    Ok(stream) => through_proxy(stream, &heard).await,
                     Err(error) => Err(error),
                 }
             } else {
-                through_proxy(stream, site, &heard).await
+                through_proxy(stream, &heard).await
             };
         }
     })
@@ -164,10 +156,9 @@ fn proxy(certificates: &Certificates, site: u16, heard: Arc<Mutex<Vec<String>>>)
 
 async fn through_proxy(
     mut stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
-    site: u16,
     heard: &Mutex<Vec<String>>,
 ) -> io::Result<()> {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let mut head = Vec::new();
     while !head.ends_with(b"\r\n\r\n") {
         head.push(stream.read_u8().await?);
@@ -176,14 +167,23 @@ async fn through_proxy(
     let line = head.lines().next().unwrap_or_default();
     let login = head
         .lines()
-        .find_map(|line| line.strip_prefix("Proxy-Authorization: "))
+        .find_map(|line| {
+            let (name, value) = line.split_once(": ")?;
+            name.eq_ignore_ascii_case("proxy-authorization")
+                .then_some(value)
+        })
         .unwrap_or("no login");
     let asked = line.trim_end_matches(" HTTP/1.1");
     heard.lock().unwrap().push(format!("proxy {asked} {login}"));
-    if asked.starts_with("CONNECT ") {
-        stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await?;
-        let mut site = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, site)).await?;
-        copy_bidirectional(&mut stream, &mut site).await?;
+    if login == "no login" {
+        let head = "HTTP/1.1 407 Proxy Authentication Required";
+        let ask = "Proxy-Authenticate: Basic realm=\"test\"\r\nContent-Length: 0";
+        let answer = format!("{head}\r\n{ask}\r\nConnection: close\r\n\r\n");
+        stream.write_all(answer.as_bytes()).await?;
+    } else if asked.starts_with("CONNECT ") {
+        stream
+            .write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
+            .await?;
     } else {
         let page = "<title>Behind the proxy</title>";
         let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close";
@@ -193,32 +193,7 @@ async fn through_proxy(
     stream.shutdown().await
 }
 
-/// A site that speaks only HTTP/2, and answers with the protocol it heard.
-fn fast(certificates: &Certificates) -> u16 {
-    use hyper::{Request, Response, body::Incoming, service::service_fn};
-    use hyper_util::rt::{TokioExecutor, TokioIo};
-    let mut tls = rustls::ServerConfig::clone(&certificates.server());
-    tls.alpn_protocols = vec![b"h2".to_vec()];
-    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
-    listen(move |stream| {
-        let acceptor = acceptor.clone();
-        async move {
-            let Ok(stream) = acceptor.accept(stream).await else {
-                return;
-            };
-            let answer = service_fn(|request: Request<Incoming>| async move {
-                Response::builder()
-                    .header("access-control-allow-origin", "*")
-                    .body(format!("{:?}", request.version()))
-            });
-            let _ = hyper::server::conn::http2::Builder::new(TokioExecutor::new())
-                .serve_connection(TokioIo::new(stream), answer)
-                .await;
-        }
-    })
-}
-
-fn secure(
+fn answer_securely(
     mut stream: TcpStream,
     tls: Arc<rustls::ServerConfig>,
     site: &Site,

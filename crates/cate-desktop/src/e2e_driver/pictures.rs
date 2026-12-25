@@ -40,6 +40,7 @@ fn pictures_in(window: &Window) -> Vec<DrawnPicture> {
                 sprite.tile.bounds.size.width.0,
                 sprite.tile.bounds.size.height.0,
             ),
+            pages_drawn: 0,
         })
     });
     pictures.collect()

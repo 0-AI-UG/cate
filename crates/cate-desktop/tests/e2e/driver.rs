@@ -27,6 +27,7 @@ mod menus;
 mod outside;
 mod overlays;
 mod pages;
+mod pdfs;
 mod public;
 mod questions;
 mod relations;

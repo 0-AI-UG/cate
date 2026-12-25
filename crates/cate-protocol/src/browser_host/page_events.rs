@@ -21,12 +21,49 @@ pub const TAKE_OPENED_PAGE: u8 = 41;
 /// The big-endian u64 navigation whose page stops loading. Replies with one
 /// frame status byte. Part of the page events level.
 pub const STOP_PAGE: u8 = 42;
+/// A big-endian slot ID, zero for the implicit page, and a byte: 1 while the
+/// person can see the page. A hidden page goes on but draws nothing. Replies
+/// with one frame status byte. Part of the page events level.
+pub const SHOW_PAGE: u8 = 43;
+/// A big-endian u16 length and a `PageProxy` as JSON, for a host whose pages
+/// use this device's network themselves. What is open ends. Replies with one
+/// frame status byte. Part of the page events level.
+pub const SET_PAGE_PROXY: u8 = 44;
+pub const MAX_PAGE_PROXY_BYTES: usize = 16 * 1024;
 /// How many pages of one page may wait for a slot.
 pub const MAX_OPENED_PAGES: usize = 8;
 pub const MAX_PAGE_ANSWER_BYTES: usize = 64 * 1024;
 pub const MAX_PAGE_MOUSE_EVENTS: usize = 64;
 pub const PAGE_MOUSE_BYTES: usize = 7;
 pub const MAX_PAGE_STATE_BYTES: usize = 1024 * 1024;
+
+/// How pages that use this device's network themselves reach the web.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "camelCase", deny_unknown_fields)]
+pub enum PageProxy {
+    /// As the system says.
+    #[default]
+    System,
+    Script {
+        url: String,
+    },
+    /// Rules and exceptions in Chromium's form, without the login.
+    Fixed {
+        servers: String,
+        bypass: String,
+        login: Option<PageProxyLogin>,
+    },
+}
+
+/// Only for the proxy at this address.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PageProxyLogin {
+    pub host: String,
+    pub port: u16,
+    pub name: String,
+    pub password: String,
+}
 
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

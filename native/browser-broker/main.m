@@ -22,6 +22,8 @@ static NSString *const appID = @"com.cate.app";
 static NSString *peerRequirement;
 static NSString *peerExecutable;
 static NSString *browserHost;
+// Where a host tells which of its pages has something new.
+enum { EventsDescriptor = STDERR_FILENO + 1 };
 static dispatch_queue_t launchQueue;
 static bool launchDisabled;
 
@@ -82,7 +84,8 @@ static bool configure(void) {
         if (!peerRequirement) return false;
         peerExecutable = executable;
     }
-    browserHost = [contents.path stringByAppendingPathComponent:@"MacOS/cate-browser-host"];
+    browserHost = [contents.path stringByAppendingPathComponent:
+        @"Helpers/CateBrowser.app/Contents/MacOS/cate-browser-host"];
     struct stat file;
     return lstat(browserHost.fileSystemRepresentation, &file) == 0 && S_ISREG(file.st_mode)
         && (file.st_mode & (S_IXUSR | S_IXGRP | S_IXOTH)) != 0;
@@ -115,56 +118,6 @@ static int private_profile(const char *path) {
     return -1;
 }
 
-// Everything a browser host can reach. It has the system, installed fonts, its
-// own program and resources, its profile and its private connector. It cannot
-// read the person's files, start another program or open another connection.
-static const char hostPolicy[] =
-    "(version 1)\n"
-    "(deny default)\n"
-    "(import \"system.sb\")\n"
-    "(allow process-exec file-read* (literal (param \"HOST\")))\n"
-    "(allow file-read* (subpath \"/Library/Fonts\"))\n"
-    "(allow mach-lookup (global-name \"com.apple.fonts\")"
-    " (global-name \"com.apple.FontObjectsServer\"))\n"
-    "(allow iokit-open (iokit-user-client-class \"IOSurfaceRootUserClient\"))\n"
-    "(allow file-read-metadata (path-ancestors (param \"HOST\"))"
-    " (path-ancestors (param \"PROFILE\")))\n"
-    "(allow file-read* file-write* (subpath (param \"PROFILE\")))\n"
-    "(if (param \"PDF\") (allow file-read* (subpath (param \"PDF\"))))\n"
-    "(if (param \"PDF\") (allow file-read-metadata (path-ancestors (param \"PDF\"))))\n"
-    "(if (param \"DIAGRAMS\") (allow file-read* (subpath (param \"DIAGRAMS\"))))\n"
-    "(if (param \"DIAGRAMS\")"
-    " (allow file-read-metadata (path-ancestors (param \"DIAGRAMS\"))))\n"
-    "(if (param \"PORT\") (allow network-outbound"
-    " (remote tcp (string-append \"localhost:\" (param \"PORT\")))))\n";
-
-// The sandbox compares resolved paths.
-static NSString *resolved_parameter(const char *name, const char *path) {
-    char resolved[PATH_MAX];
-    if (!realpath(path, resolved)) return nil;
-    NSString *text = [NSString stringWithUTF8String:resolved];
-    return text ? [NSString stringWithFormat:@"%s=%@", name, text] : nil;
-}
-
-// The command that starts a host inside its sandbox, or nil for a missing path.
-static NSArray<NSString *> *confined_command(NSString *host, const char *profile, const char *pdf,
-                                             const char *diagrams, uint16_t port) {
-    NSMutableArray<NSString *> *command = [@[@"/usr/bin/sandbox-exec"] mutableCopy];
-    const char *paths[][2] = {
-        {"HOST", host.fileSystemRepresentation}, {"PROFILE", profile}, {"PDF", pdf},
-        {"DIAGRAMS", diagrams},
-    };
-    for (size_t index = 0; index < sizeof(paths) / sizeof(paths[0]); index++) {
-        if (!paths[index][1]) continue;
-        NSString *parameter = resolved_parameter(paths[index][0], paths[index][1]);
-        if (!parameter) return nil;
-        [command addObjectsFromArray:@[@"-D", parameter]];
-    }
-    if (port) [command addObjectsFromArray:@[@"-D", [NSString stringWithFormat:@"PORT=%u", port]]];
-    [command addObjectsFromArray:@[@"-p", @(hostPolicy), host]];
-    return command;
-}
-
 static void close_pair(int fds[2]) {
     if (fds[0] >= 0) close(fds[0]);
     if (fds[1] >= 0) close(fds[1]);
@@ -173,7 +126,7 @@ static void close_pair(int fds[2]) {
 static int make_pipe(int fds[2]) {
     if (pipe(fds) != 0) return errno;
     for (size_t end = 0; end < 2; end++) {
-        int private = fcntl(fds[end], F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+        int private = fcntl(fds[end], F_DUPFD_CLOEXEC, EventsDescriptor + 1);
         if (private < 0) return errno;
         close(fds[end]);
         fds[end] = private;
@@ -233,8 +186,8 @@ static void erase_dial_token(PageDialEnvironment *environment) {
 }
 
 static int launch_child(char *const arguments[], int profile, int childInput, int childOutput,
-                        int childDiagnostics, mach_port_t endpoint, char *const environment[],
-                        pid_t *child) {
+                        int childDiagnostics, int childEvents, mach_port_t endpoint,
+                        char *const environment[], pid_t *child) {
     if (launchDisabled) return EIO;
     posix_spawn_file_actions_t actions;
     int result = posix_spawn_file_actions_init(&actions);
@@ -250,6 +203,7 @@ static int launch_child(char *const arguments[], int profile, int childInput, in
     if (!result) result = posix_spawn_file_actions_adddup2(&actions, childInput, STDIN_FILENO);
     if (!result) result = posix_spawn_file_actions_adddup2(&actions, childOutput, STDOUT_FILENO);
     if (!result) result = posix_spawn_file_actions_adddup2(&actions, childDiagnostics, STDERR_FILENO);
+    if (!result) result = posix_spawn_file_actions_adddup2(&actions, childEvents, EventsDescriptor);
     mach_port_array_t ports = NULL;
     mach_msg_type_number_t count = 0;
     bool installed = false;
@@ -369,17 +323,15 @@ static int launch_child(char *const arguments[], int profile, int childInput, in
     int profile = private_profile(profilePath);
     if (profile < 0) return errno;
     mach_port_t endpoint = xpc_dictionary_copy_mach_send(request, "private-endpoint");
-    int input[] = {-1, -1}, output[] = {-1, -1}, diagnostics[] = {-1, -1};
+    int input[] = {-1, -1}, output[] = {-1, -1}, diagnostics[] = {-1, -1},
+        events[] = {-1, -1};
     int result = surfaceProbe && !MACH_PORT_VALID(endpoint) ? EINVAL : make_pipe(input);
     if (!result) result = make_pipe(output);
     if (!result) result = make_pipe(diagnostics);
+    if (!result) result = make_pipe(events);
     if (!result) {
-        NSArray<NSString *> *confined = confined_command(
-            browserHost, profilePath, pdf, diagrams,
-            surfaceProbe ? (uint16_t)xpc_dictionary_get_uint64(request, "dial-port") : 0);
-        char *arguments[24] = {NULL};
-        size_t argc = 0;
-        for (NSString *argument in confined) arguments[argc++] = (char *)argument.UTF8String;
+        char *arguments[10] = {(char *)browserHost.fileSystemRepresentation};
+        size_t argc = 1;
         arguments[argc++] = "--profile";
         arguments[argc++] = (char *)profilePath;
         if (pdf) {
@@ -390,12 +342,15 @@ static int launch_child(char *const arguments[], int profile, int childInput, in
             arguments[argc++] = "--diagram-assets";
             arguments[argc++] = (char *)diagrams;
         }
-        if (surfaceProbe) arguments[argc] = "--page-surfaces";
+        if (surfaceProbe) arguments[argc++] = "--page-surfaces";
+        if (surfaceProbe && xpc_dictionary_get_bool(request, "direct-network")) {
+            arguments[argc] = "--direct-network";
+        }
         PageDialEnvironment environment = {0};
-        result = confined ? dial_environment(request, surfaceProbe, &environment) : ENOENT;
+        result = dial_environment(request, surfaceProbe, &environment);
         if (!result) {
             result = launch_child(arguments, profile, input[0], output[1], diagnostics[1],
-                                  endpoint, environment.entries, &_pid);
+                                  events[1], endpoint, environment.entries, &_pid);
         }
         erase_dial_token(&environment);
     }
@@ -415,12 +370,14 @@ static int launch_child(char *const arguments[], int profile, int childInput, in
             xpc_dictionary_set_fd(reply, "stdin", input[1]);
             xpc_dictionary_set_fd(reply, "stdout", output[0]);
             xpc_dictionary_set_fd(reply, "stderr", diagnostics[0]);
+            xpc_dictionary_set_fd(reply, "events", events[0]);
         }
         [self reapIfExited];
     }
     close_pair(input);
     close_pair(output);
     close_pair(diagnostics);
+    close_pair(events);
     return result;
 }
 

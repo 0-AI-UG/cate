@@ -1549,7 +1549,8 @@ extension MacOSProbeInput {
         guard let desktop = NSRunningApplication(processIdentifier: pid)?.executableURL else {
             throw ProbeError("cannot identify the signed Browser fixture executable")
         }
-        let host = desktop.deletingLastPathComponent().appendingPathComponent("cate-browser-host").path
+        let host = desktop.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Helpers/CateBrowser.app/Contents/MacOS/cate-browser-host").path
         let count = proc_listallpids(nil, 0)
         guard count > 0 else { throw ProbeError("cannot enumerate native Browser host processes") }
         var pids = [pid_t](repeating: 0, count: Int(count) + 64)

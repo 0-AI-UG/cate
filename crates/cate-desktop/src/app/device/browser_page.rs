@@ -1,9 +1,10 @@
 use super::{DesktopPdfPreview, DesktopWorkspaceConnection, DesktopWorkspaces, PreviewAttachment};
 use crate::{
-    BrowserPagePull, FrameDemand, MacosPageRelease, PageLaunch, PageObservations,
+    BrowserPagePull, FrameDemand, MacosPageRelease, PageLaunch, PageNews, PageObservations,
     PageScrollOutcome, PageSetup, PdfInteractionOutcome, PdfPageAction,
     browser::{BrowserHosts, PageAnswer, PageInput, PageQuery},
 };
+use cate_model::PanelId;
 use cate_protocol::browser_host::{
     PageHistoryDirection, PageKey, PageKeyPress, PageKeyUse, PageMouse,
 };
@@ -65,6 +66,18 @@ impl DesktopBrowserPageSource {
             .await
     }
 
+    /// The changes of the host's pages, once a pull has started it.
+    pub async fn news(&self, launch: &PageLaunch) -> io::Result<Option<PageNews>> {
+        self.browsers.page_news(&self.profile, launch).await
+    }
+
+    /// This window no longer shows the page of that tab.
+    pub async fn hide(&self, launch: &PageLaunch, panel: &PanelId, tab: u64) -> io::Result<()> {
+        self.browsers
+            .hide_page(&self.profile, launch, panel, tab)
+            .await
+    }
+
     /// This window's lease on the profile connector all its windows share.
     pub async fn page_connector(&self) -> io::Result<crate::PageConnector> {
         let connector = self
@@ -123,12 +136,14 @@ impl DesktopBrowserPageSource {
     }
 
     /// Pull a frame from an exact capture already installed on this host.
+    #[expect(clippy::too_many_arguments)]
     pub async fn pull_pdf(
         &self,
         launch: &PageLaunch,
         demand: &FrameDemand,
         width: u16,
         height: u16,
+        scale: u16,
         preview: &DesktopPdfPreview,
         changed_only: bool,
     ) -> io::Result<BrowserPagePull> {
@@ -142,6 +157,7 @@ impl DesktopBrowserPageSource {
                 demand,
                 width,
                 height,
+                scale,
                 preview.origin(),
                 changed_only,
             )

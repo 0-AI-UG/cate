@@ -6,6 +6,10 @@ mod site;
 use super::{App, MouseButton, artifact};
 use cate_desktop::e2e_channel::driver::{DrawnPicture, MousePhase};
 use site::Site;
+use std::{
+    process::Command,
+    time::{Duration, Instant},
+};
 
 const PAGE: (&str, &str) = ("AXGroup", "Browser page");
 
@@ -93,13 +97,11 @@ impl Pages {
     }
 
     fn shows(&mut self, color: &str) {
-        let mut last = String::new();
         self.app
             .wait_for(&format!("the page to show {color}"), |app| {
                 let at = app.find(PAGE.0, PAGE.1)?.center();
                 let window = app.window()?.id;
-                last = app.driver.page(window, at).unwrap()?.1;
-                (last == color).then_some(())
+                (app.driver.page(window, at).unwrap()?.1 == color).then_some(())
             });
     }
 
@@ -197,7 +199,7 @@ fn a_page_loads_and_takes_clicks_and_typed_text() {
 /// Says every button event with its button, its click count and the keys held.
 const MOUSE_PAGE: &str = "<style>
     body { margin: 0; background: #ffffff; font: 24px monospace } #pad { height: 90px; background: #1d67bb; cursor: crosshair }
-    #range { width: 300px; display: block } #text { display: inline-block; cursor: text }
+    #range { width: 300px; display: block } #text { width: fit-content; cursor: text }
 </style><div id=pad></div><a id=link href='#'>link</a><p id=text><b id=from>al</b>pha beta gam<b id=to>ma</b></p><input type=range id=range min=0 max=100 value=0>
 <script>
     const keys = e => (e.shiftKey ? 'S' : '') + (e.ctrlKey ? 'C' : '') + (e.altKey ? 'A' : '') + (e.metaKey ? 'M' : '');
@@ -283,6 +285,8 @@ fn a_page_gets_the_whole_mouse_and_shows_its_pointer() {
     pages.hear("selected alpha beta gamma");
 
     // A drag selects text, and a slider follows the pointer out of the page.
+    // Selected text itself would be dragged.
+    pages.app.press_at(MouseButton::Left, pad);
     pages.drag(from, &[text, to]);
     pages.hear("selected lpha beta gamm");
     pages.drag(
@@ -442,7 +446,10 @@ fn a_page_asks_with_dialogs_menus_and_the_file_panel() {
     pages.app.press_at(MouseButton::Left, color);
     pages.app.click("AXButton", "#2f9e44");
     pages.hear_exactly("color #2f9e44");
-    pages.app.press_at(MouseButton::Left, date);
+    // The field's end opens the calendar.
+    pages
+        .app
+        .press_at(MouseButton::Left, (date.0 + 26.0, date.1));
     pages.app.click("AXButton", "March 24, 2026");
     pages.hear_exactly("date 2026-03-24");
 
@@ -602,6 +609,7 @@ fn a_page_shows_its_load_stops_and_says_why_it_failed() {
         &mut pages,
         "The site ended the connection without an answer.",
     );
+    pages.site.mend("/gone");
     pages.app.click("AXButton", "Try Again");
     pages.shows("#2f9e44");
     go(&mut pages, "/circle");
@@ -645,4 +653,102 @@ fn a_page_shows_its_load_stops_and_says_why_it_failed() {
     for part in 1..=6 {
         pages.hear(&format!("get /part{part}"));
     }
+}
+
+const MOVING_PAGE: &str = "<style>body { margin: 0; background: #1d67bb } #bar { width: 100px; height: 300px; background: #f1a92b }</style><div id=bar></div><script>
+    let drawn = 0, since = 0;
+    requestAnimationFrame(function step(now) {
+        bar.style.transform = `translateX(${now / 2 % 600}px)`;
+        drawn += 1;
+        if (now - since >= 1000) { say('drew ' + drawn); drawn = 0; since = now; }
+        requestAnimationFrame(step);
+    });
+</script>";
+
+/// How many pictures of a moving page reach the window each second.
+/// The processes Chromium runs for the page host of the app under test, with
+/// what each is for.
+fn helpers(app: &App) -> Vec<(i32, String)> {
+    let list = Command::new("/bin/ps")
+        .args(["-axwwo", "pid=,ppid=,args="])
+        .output()
+        .unwrap();
+    let list = String::from_utf8_lossy(&list.stdout).into_owned();
+    let profiles = app.fixture.root().join("device/browser");
+    let profiles = profiles.to_str().unwrap();
+    list.lines()
+        .filter(|line| line.contains("cate-browser-host Helper") && line.contains(profiles))
+        .map(|line| {
+            let pid = line.split_whitespace().next().unwrap().parse().unwrap();
+            let kind = line.split("--type=").nth(1).unwrap();
+            (pid, kind.split(' ').next().unwrap().to_owned())
+        })
+        .collect()
+}
+
+#[allow(unsafe_code)]
+fn is_sandboxed(process: i32) -> bool {
+    unsafe extern "C" {
+        fn sandbox_check(process: i32, operation: *const std::ffi::c_char, filter: i32) -> i32;
+    }
+    // SAFETY: Without an operation macOS only says whether this process has a
+    // sandbox.
+    unsafe { sandbox_check(process, std::ptr::null(), 0) == 1 }
+}
+
+#[test]
+fn pages_run_in_sandboxed_processes_that_end_with_the_app() {
+    let mut pages = Pages::open(
+        "page-processes",
+        &[("/", "<body style='background: #1d67bb'>")],
+    );
+    let running = pages.app.wait_for("the processes of the page", |app| {
+        let running = helpers(app);
+        ["gpu-process", "utility", "renderer"]
+            .iter()
+            .all(|kind| running.iter().any(|(_, found)| found == kind))
+            .then_some(running)
+    });
+    pages
+        .app
+        .wait_for("every process to be in its sandbox", |app| {
+            helpers(app)
+                .iter()
+                .all(|(process, _)| is_sandboxed(*process))
+                .then_some(())
+        });
+    drop(pages);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let left = || {
+        running
+            .iter()
+            .filter(|(process, _)| {
+                Command::new("/bin/kill")
+                    .args(["-0", &process.to_string()])
+                    .output()
+                    .is_ok_and(|kill| kill.status.success())
+            })
+            .collect::<Vec<_>>()
+    };
+    while !left().is_empty() {
+        assert!(Instant::now() < deadline, "still there: {:?}", left());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+#[ignore = "a measurement, for an optimized build"]
+fn moving_page_speed() {
+    let mut pages = Pages::open("page-speed", &[("/", MOVING_PAGE)]);
+    std::thread::sleep(Duration::from_secs(2));
+    let (from, start) = (pages.picture().0.pages_drawn, Instant::now());
+    std::thread::sleep(Duration::from_secs(5));
+    let (to, seconds) = (pages.picture().0.pages_drawn, start.elapsed().as_secs_f64());
+    pages.heard.extend(pages.site.heard());
+    let drew = pages.heard.iter().filter(|line| line.starts_with("drew "));
+    eprintln!(
+        "{:.1} pictures of the page a second in the window; in the page {:?}",
+        (to - from) as f64 / seconds,
+        drew.collect::<Vec<_>>()
+    );
 }

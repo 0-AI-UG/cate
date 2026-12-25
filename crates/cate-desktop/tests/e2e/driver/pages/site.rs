@@ -23,6 +23,7 @@ function place(name) {
 pub(super) struct Site {
     address: SocketAddr,
     heard: Arc<Mutex<Vec<String>>>,
+    visited: Arc<Mutex<BTreeSet<String>>>,
 }
 
 impl Site {
@@ -34,13 +35,24 @@ impl Site {
         let heard = Arc::new(Mutex::new(Vec::new()));
         let log = Arc::clone(&heard);
         let visited = Arc::new(Mutex::new(BTreeSet::new()));
+        let visits = Arc::clone(&visited);
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let (log, visited) = (Arc::clone(&log), Arc::clone(&visited));
+                let (log, visited) = (Arc::clone(&log), Arc::clone(&visits));
                 std::thread::spawn(move || answer(stream, pages, &log, &visited));
             }
         });
-        Self { address, heard }
+        Self {
+            address,
+            heard,
+            visited,
+        }
+    }
+
+    /// Ends the trouble of a path that drops connections. A browser asks again
+    /// by itself, so the first visit is not enough.
+    pub(super) fn mend(&self, path: &str) {
+        self.visited.lock().unwrap().insert(path.to_owned());
     }
 
     pub(super) fn url(&self, path: &str) -> String {
@@ -54,7 +66,7 @@ impl Site {
 }
 
 /// `hold` never answers, `part` sends the page and never ends, `drop` closes
-/// the connection and `circle` always sends the page to itself.
+/// the connection until `mend` and `circle` always sends the page to itself.
 fn misbehave(mut stream: TcpStream, path: &str, trouble: &str, page: &str) {
     let answer = match trouble {
         "hold" => String::new(),
@@ -104,7 +116,15 @@ fn answer(
         .strip_prefix("/say/")
         .map_or_else(|| format!("get {path}"), decode);
     let page = pages.iter().find(|(name, _)| *name == path);
-    let first = visited.lock().unwrap().insert(path.to_owned());
+    let drops = page.is_some_and(|(_, page)| page.starts_with("!drop"));
+    let first = {
+        let mut visited = visited.lock().unwrap();
+        if drops {
+            !visited.contains(path)
+        } else {
+            visited.insert(path.to_owned())
+        }
+    };
     heard.lock().unwrap().push(line);
     let page = match page {
         Some((name, page)) => match page.strip_prefix('!') {

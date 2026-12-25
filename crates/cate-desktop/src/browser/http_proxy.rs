@@ -1,20 +1,13 @@
-//! Connections through a proxy: tunnels for everything secure and for web
-//! sockets, and single plain requests that an HTTP proxy forwards itself.
+//! HTTP as proxies speak it, in both directions: a page host asks Cate for
+//! tunnels and plain requests, and Cate may ask another proxy.
 
-use super::{
-    client_network::{self, ClientNetwork},
-    web_proxy::{Kind, Proxy},
-};
-use std::{
-    io,
-    net::{IpAddr, SocketAddr},
-    sync::Arc,
-};
+use std::io;
 use tokio::io::{
     AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
     copy, copy_buf, split,
 };
-use url::{Host, Url};
+use url::Url;
+use zeroize::Zeroizing;
 
 const MAX_HEAD_BYTES: usize = 256 * 1024;
 const MAX_CONNECT_REPLY_BYTES: usize = 16 * 1024;
@@ -22,50 +15,69 @@ const MAX_LINE_BYTES: usize = 4 * 1024;
 
 pub(super) trait Bytes: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Bytes for T {}
-pub(super) type Stream = Box<dyn Bytes>;
 
-/// A connection to the proxy itself.
-pub(super) async fn reach(network: &Arc<dyn ClientNetwork>, proxy: &Proxy) -> io::Result<Stream> {
-    let addresses = match proxy.host.parse::<IpAddr>() {
-        Ok(address) => vec![address],
-        Err(_) => network.lookup(proxy.host.clone()).await?,
-    };
-    let addresses = addresses
-        .into_iter()
-        .map(|address| SocketAddr::new(address, proxy.port))
-        .collect();
-    let stream = client_network::connect(network, addresses).await?;
-    if proxy.kind != Kind::Https {
-        return Ok(Box::new(stream));
-    }
-    let name = rustls::pki_types::ServerName::try_from(proxy.host.clone())
-        .map_err(|_| invalid("the proxy has no name a certificate could show"))?;
-    let stream = tokio_rustls::TlsConnector::from(network.trust()?)
-        .connect(name, stream)
-        .await?;
-    Ok(Box::new(stream))
+/// What a page asks for first on its connection.
+pub(super) struct Asked {
+    head: Head,
+    pub(super) wants: Wants,
 }
 
-/// Bytes to the host of `url` and back, through the proxy.
-pub(super) async fn tunnel(
-    network: &Arc<dyn ClientNetwork>,
-    proxy: &Proxy,
+/// Always with the host in Chromium's own spelling, and its port.
+pub(super) enum Wants {
+    /// Bytes to this host and back, in an `https` address.
+    Tunnel(Url),
+    /// One plain request.
+    Request(Url),
+}
+
+impl Asked {
+    pub(super) async fn read(from: &mut (impl AsyncBufRead + Unpin)) -> io::Result<Self> {
+        let head = read_head(from).await?;
+        let (method, target) = head.request()?;
+        let target = std::str::from_utf8(target).map_err(|_| unreadable())?;
+        let wants = if method.eq_ignore_ascii_case(b"CONNECT") {
+            // Nothing but a host and an explicit port.
+            let digits = target.rsplit_once(':').map(|(_, port)| port);
+            if !digits.is_some_and(|port| port.bytes().all(|byte| byte.is_ascii_digit()))
+                || target.contains(['/', '?', '#', '@', '\\'])
+            {
+                return Err(unreadable());
+            }
+            Wants::Tunnel(Url::parse(&format!("https://{target}/")).map_err(|_| unreadable())?)
+        } else {
+            let url = Url::parse(target).map_err(|_| unreadable())?;
+            if url.scheme() != "http" || !url.username().is_empty() || url.password().is_some() {
+                return Err(unreadable());
+            }
+            Wants::Request(url)
+        };
+        Ok(Self { head, wants })
+    }
+
+    /// The value of the login the page host gave.
+    pub(super) fn login(&self) -> &[u8] {
+        let mut logins = self
+            .head
+            .fields
+            .iter()
+            .filter(|(name, _)| name == "proxy-authorization");
+        match (logins.next(), logins.next()) {
+            (Some((_, login)), None) => login,
+            _ => b"",
+        }
+    }
+}
+
+/// Opens a tunnel to the host of `url` on a connection to another proxy.
+pub(super) async fn connect(
+    stream: &mut (impl Bytes + ?Sized),
+    login: Option<&Zeroizing<String>>,
     url: &Url,
-) -> io::Result<Stream> {
-    let mut stream = reach(network, proxy).await?;
-    match proxy.kind {
-        Kind::Http | Kind::Https => connect(&mut stream, proxy, url).await?,
-        Kind::Socks4 => socks4(network, &mut stream, url).await?,
-        Kind::Socks5 => socks5(&mut stream, url).await?,
-    }
-    Ok(stream)
-}
-
-async fn connect(stream: &mut Stream, proxy: &Proxy, url: &Url) -> io::Result<()> {
-    let target = format!("{}:{}", host(url)?, port(url)?);
-    let mut request =
-        zeroize::Zeroizing::new(format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n"));
-    if let Some(login) = &proxy.login {
+) -> io::Result<()> {
+    let port = url.port_or_known_default().ok_or_else(unreadable)?;
+    let target = format!("{}:{port}", url.host_str().ok_or_else(unreadable)?);
+    let mut request = Zeroizing::new(format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n"));
+    if let Some(login) = login {
         request.push_str("Proxy-Authorization: ");
         request.push_str(login);
         request.push_str("\r\n");
@@ -93,103 +105,35 @@ async fn connect(stream: &mut Stream, proxy: &Proxy, url: &Url) -> io::Result<()
     }
 }
 
-async fn socks4(
-    network: &Arc<dyn ClientNetwork>,
-    stream: &mut Stream,
-    url: &Url,
-) -> io::Result<()> {
-    // This kind of proxy takes only IPv4 addresses.
-    let name = host(url)?;
-    let answers = match name.parse::<IpAddr>() {
-        Ok(address) => vec![address],
-        Err(_) => network.lookup(name).await?,
-    };
-    let address = answers
-        .into_iter()
-        .find_map(|answer| match answer {
-            IpAddr::V4(address) if !address.is_loopback() => Some(address),
-            _ => None,
-        })
-        .ok_or_else(|| invalid("the host has no address this proxy takes"))?;
-    let mut request = vec![4, 1];
-    request.extend(port(url)?.to_be_bytes());
-    request.extend(address.octets());
-    request.push(0);
-    stream.write_all(&request).await?;
-    stream.flush().await?;
-    let mut reply = [0; 8];
-    stream.read_exact(&mut reply).await?;
-    if reply[..2] == [0, 90] {
-        Ok(())
-    } else {
-        Err(refused())
-    }
+/// Who gets a page's plain request.
+pub(super) enum To<'a> {
+    Site,
+    Proxy(Option<&'a Zeroizing<String>>),
 }
 
-async fn socks5(stream: &mut Stream, url: &Url) -> io::Result<()> {
-    stream.write_all(&[5, 1, 0]).await?;
-    stream.flush().await?;
-    let mut method = [0; 2];
-    stream.read_exact(&mut method).await?;
-    if method != [5, 0] {
-        return Err(refused());
-    }
-    let mut request = vec![5, 1, 0];
-    let name = host(url)?;
-    match name.trim_matches(['[', ']']).parse::<IpAddr>() {
-        Ok(IpAddr::V4(address)) => {
-            request.push(1);
-            request.extend(address.octets());
-        }
-        Ok(IpAddr::V6(address)) => {
-            request.push(4);
-            request.extend(address.octets());
-        }
-        Err(_) => {
-            request.push(3);
-            request.push(u8::try_from(name.len()).map_err(|_| invalid("the name is too long"))?);
-            request.extend(name.as_bytes());
-        }
-    }
-    request.extend(port(url)?.to_be_bytes());
-    stream.write_all(&request).await?;
-    stream.flush().await?;
-    let mut reply = [0; 4];
-    stream.read_exact(&mut reply).await?;
-    if reply[..2] != [5, 0] {
-        return Err(refused());
-    }
-    let bound = match reply[3] {
-        1 => 4,
-        4 => 16,
-        3 => usize::from(stream.read_u8().await?),
-        _ => return Err(refused()),
-    };
-    stream.read_exact(&mut vec![0; bound + 2]).await?;
-    Ok(())
-}
-
-/// Hands one plain request of the page to an HTTP proxy, and its answer back.
+/// Hands one plain request of the page on, and its answer back.
 ///
-/// The proxy opens what the request names, so the name comes from the checked
-/// `url`, and nothing after the request's body goes to the proxy: a second
-/// request in there could name any host.
+/// A proxy opens what the request names, so the name comes from the checked
+/// address, and nothing after the request's body goes on: a second request in
+/// there could name any host.
 pub(super) async fn forward(
-    page: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    proxy: Stream,
-    login: Option<&str>,
-    url: &Url,
+    page: &mut (impl AsyncBufRead + AsyncWrite + Unpin),
+    stream: impl Bytes,
+    to: To<'_>,
+    asked: Asked,
 ) -> io::Result<()> {
-    let (page_read, mut page_write) = split(page);
-    let (proxy_read, mut proxy_write) = split(proxy);
-    let (mut page_read, mut proxy_read) = (BufReader::new(page_read), BufReader::new(proxy_read));
+    let (mut page_read, mut page_write) = split(page);
+    let (stream_read, mut stream_write) = split(stream);
+    let mut stream_read = BufReader::new(stream_read);
+    // Reads no further than the page's connection already has.
+    let mut page_read = BufReader::new(&mut page_read);
 
-    let (request, body) = read_head(&mut page_read).await?.for_proxy(url, login)?;
-    proxy_write.write_all(&request).await?;
-    proxy_write.flush().await?;
+    let (request, body) = asked.onward(&to)?;
+    stream_write.write_all(&request).await?;
+    stream_write.flush().await?;
     let send = async {
-        // A proxy may answer before it has the whole body, and then stop.
-        let _ = body.copy(&mut page_read, &mut proxy_write).await;
+        // A site may answer before it has the whole body, and then stop.
+        let _ = body.copy(&mut page_read, &mut stream_write).await;
         // The page reads its answer until it goes.
         while !page_read.fill_buf().await?.is_empty() {
             let read = page_read.buffer().len();
@@ -199,18 +143,46 @@ pub(super) async fn forward(
     };
     let receive = async {
         loop {
-            let (head, last) = read_head(&mut proxy_read).await?.for_page()?;
+            let (head, last) = read_head(&mut stream_read).await?.for_page()?;
             page_write.write_all(&head).await?;
             if last {
                 break;
             }
         }
-        copy_buf(&mut proxy_read, &mut page_write).await?;
+        copy_buf(&mut stream_read, &mut page_write).await?;
         page_write.shutdown().await
     };
     tokio::select! {
         done = send => done,
         done = receive => done,
+    }
+}
+
+impl Asked {
+    fn onward(self, to: &To) -> io::Result<(Vec<u8>, Body)> {
+        let Wants::Request(url) = &self.wants else {
+            return Err(unreadable());
+        };
+        let (method, _) = self.head.request()?;
+        let body = self.head.body()?;
+        let authority = match url.port() {
+            Some(port) => format!("{}:{port}", url.host_str().ok_or_else(unreadable)?),
+            None => url.host_str().ok_or_else(unreadable)?.to_owned(),
+        };
+        let mut head = [method, b" "].concat();
+        if matches!(to, To::Proxy(_)) {
+            head.extend(format!("http://{authority}").bytes());
+        }
+        head.extend(url.path().bytes());
+        if let Some(query) = url.query() {
+            head.extend(format!("?{query}").bytes());
+        }
+        head.extend(format!(" HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n").bytes());
+        if let To::Proxy(Some(login)) = to {
+            head.extend(format!("Proxy-Authorization: {}\r\n", login.as_str()).bytes());
+        }
+        self.head.write_fields(&mut head, |name| name != "host");
+        Ok((head, body))
     }
 }
 
@@ -287,37 +259,17 @@ async fn read_line(
 }
 
 impl Head {
-    fn for_proxy(self, url: &Url, login: Option<&str>) -> io::Result<(Vec<u8>, Body)> {
+    /// Its method and what it asks for.
+    fn request(&self) -> io::Result<(&[u8], &[u8])> {
         let parts: Vec<&[u8]> = self.line.split(|byte| *byte == b' ').collect();
-        let [method, path, b"HTTP/1.1" | b"HTTP/1.0"] = parts[..] else {
-            return Err(unreadable());
-        };
-        if method.is_empty()
-            || !method.iter().all(u8::is_ascii_alphabetic)
-            || method.eq_ignore_ascii_case(b"CONNECT")
-            || !path.starts_with(b"/")
-        {
-            return Err(unreadable());
+        match parts[..] {
+            [method, target, b"HTTP/1.1" | b"HTTP/1.0"]
+                if !method.is_empty() && method.iter().all(u8::is_ascii_alphabetic) =>
+            {
+                Ok((method, target))
+            }
+            _ => Err(unreadable()),
         }
-        let body = self.body()?;
-        let authority = match url.port() {
-            Some(port) => format!("{}:{port}", host(url)?),
-            None => host(url)?,
-        };
-        let mut head = [
-            method,
-            b" http://",
-            authority.as_bytes(),
-            path,
-            b" HTTP/1.1\r\n",
-        ]
-        .concat();
-        head.extend(format!("Host: {authority}\r\nConnection: close\r\n").bytes());
-        if let Some(login) = login {
-            head.extend(format!("Proxy-Authorization: {login}\r\n").bytes());
-        }
-        self.write_fields(&mut head, |name| name != "host");
-        Ok((head, body))
     }
 
     /// The head for the page, and whether the answer's body follows it.
@@ -415,20 +367,6 @@ impl Body {
     }
 }
 
-/// With the brackets of an IPv6 address.
-fn host(url: &Url) -> io::Result<String> {
-    match url.host() {
-        Some(Host::Ipv6(address)) => Ok(format!("[{address}]")),
-        Some(host) => Ok(host.to_string()),
-        None => Err(invalid("the address has no host")),
-    }
-}
-
-fn port(url: &Url) -> io::Result<u16> {
-    url.port_or_known_default()
-        .ok_or_else(|| invalid("the address has no port"))
-}
-
 fn refused() -> io::Error {
     io::Error::new(io::ErrorKind::ConnectionRefused, "the proxy refused")
 }
@@ -446,29 +384,28 @@ mod tests {
     use super::*;
     use tokio::io::duplex;
 
-    /// What the proxy gets for these bytes of a page, and the page for the
-    /// answer.
-    async fn forwarded(sent: &str, answer: &str) -> io::Result<(String, String)> {
-        let (mut page, mut near) = duplex(64 * 1024);
-        let (mut proxy, far) = duplex(64 * 1024);
+    /// What goes on for these bytes of a page, and the page for the answer.
+    async fn forwarded(sent: &str, answer: &str, to: To<'_>) -> io::Result<(String, String)> {
+        let (mut page, near) = duplex(64 * 1024);
+        let (mut onward, far) = duplex(64 * 1024);
         page.write_all(sent.as_bytes()).await?;
-        proxy.write_all(answer.as_bytes()).await?;
-        let url = Url::parse("http://shop.example:81/ignored").unwrap();
+        onward.write_all(answer.as_bytes()).await?;
+        let mut near = BufReader::new(near);
+        let asked = Asked::read(&mut near).await?;
         let talk = async {
             let mut heard = String::new();
             page.read_to_string(&mut heard).await?;
             io::Result::Ok(heard)
         };
         let forward = async {
-            let done = forward(&mut near, Box::new(far), Some("Basic abc"), &url).await;
+            let done = forward(&mut near, far, to, asked).await;
             drop(near);
             done
         };
-        proxy.flush().await?;
         let answered = async {
             let mut got = String::new();
-            // The answer ends when the proxy closes.
-            let (mut read, mut write) = split(proxy);
+            // The answer ends when the other side closes.
+            let (mut read, mut write) = split(onward);
             write.shutdown().await?;
             read.read_to_string(&mut got).await?;
             io::Result::Ok(got)
@@ -481,49 +418,81 @@ mod tests {
     const FINE: &str = "HTTP/1.1 200 OK\r\nKeep-Alive: 5\r\nContent-Length: 2\r\n\r\nhi";
 
     #[tokio::test]
-    async fn a_plain_request_names_the_checked_host_to_the_proxy() {
-        let (got, heard) = forwarded(
-            "GET /a?b HTTP/1.1\r\nHost: other.example\r\nConnection: keep-alive\r\n\
-             Proxy-Authorization: Basic page\r\nCookie: a=1\r\n\r\n",
-            FINE,
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            got,
-            "GET http://shop.example:81/a?b HTTP/1.1\r\nHost: shop.example:81\r\n\
-             Connection: close\r\nProxy-Authorization: Basic abc\r\ncookie: a=1\r\n\r\n"
-        );
-        assert_eq!(
-            heard,
-            "HTTP/1.1 200 OK\r\nConnection: close\r\ncontent-length: 2\r\n\r\nhi"
-        );
+    async fn a_plain_request_goes_on_with_the_checked_host() {
+        let login = Zeroizing::new("Basic abc".to_owned());
+        for (to, line, own) in [
+            (To::Site, "GET /a?b", ""),
+            (
+                To::Proxy(Some(&login)),
+                "GET http://shop.example:81/a?b",
+                "Proxy-Authorization: Basic abc\r\n",
+            ),
+        ] {
+            let (got, heard) = forwarded(
+                "GET http://shop.example:81/a?b HTTP/1.1\r\nHost: other.example\r\n\
+                 Proxy-Connection: keep-alive\r\nProxy-Authorization: Basic page\r\n\
+                 Cookie: a=1\r\n\r\n",
+                FINE,
+                to,
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                got,
+                format!(
+                    "{line} HTTP/1.1\r\nHost: shop.example:81\r\nConnection: close\r\n\
+                     {own}cookie: a=1\r\n\r\n"
+                )
+            );
+            assert_eq!(
+                heard,
+                "HTTP/1.1 200 OK\r\nConnection: close\r\ncontent-length: 2\r\n\r\nhi"
+            );
+        }
     }
 
     #[tokio::test]
-    async fn nothing_behind_a_request_reaches_the_proxy() {
+    async fn nothing_behind_a_request_goes_on() {
         let second = "GET http://10.0.0.1/ HTTP/1.1\r\n\r\n";
         for body in [
             "Content-Length: 3\r\n\r\nxyz",
             "Transfer-Encoding: chunked\r\n\r\n3\r\nxyz\r\n0\r\n\r\n",
             "\r\n",
         ] {
-            let sent = format!("POST / HTTP/1.1\r\nHost: a\r\n{body}{second}");
-            let (got, _) = forwarded(&sent, FINE).await.unwrap();
+            let sent = format!("POST http://a.example/ HTTP/1.1\r\nHost: a\r\n{body}{second}");
+            let (got, _) = forwarded(&sent, FINE, To::Proxy(None)).await.unwrap();
             assert!(!got.contains("10.0.0.1"), "{got}");
             assert_eq!(got.contains("xyz"), body.contains("xyz"));
         }
+    }
+
+    #[tokio::test]
+    async fn requests_two_readers_could_read_differently_are_refused() {
         for sent in [
-            "GET http://10.0.0.1/ HTTP/1.1\r\n\r\n",
-            "CONNECT / HTTP/1.1\r\n\r\n",
-            "GET / HTTP/1.1\nHost: a\r\n\r\n",
-            "GET / HTTP/1.1\r\nHost : a\r\n\r\n",
-            "GET / HTTP/1.1\r\nA: b\r\n c\r\n\r\n",
-            "POST / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n",
-            "POST / HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n",
-            "POST / HTTP/1.1\r\nTransfer-Encoding: gzip, chunked\r\n\r\n",
+            "GET / HTTP/1.1\r\nHost: a\r\n\r\n",
+            "GET https://a.example/ HTTP/1.1\r\n\r\n",
+            "GET ftp://a.example/ HTTP/1.1\r\n\r\n",
+            "GET http://name:word@a.example/ HTTP/1.1\r\n\r\n",
+            "GET http://a.example/ HTTP/1.1\nHost: a\r\n\r\n",
+            "GET http://a.example/ HTTP/1.1\r\nHost : a\r\n\r\n",
+            "GET http://a.example/ HTTP/1.1\r\nA: b\r\n c\r\n\r\n",
+            "POST http://a.example/ HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n",
+            "POST http://a.example/ HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n",
+            "POST http://a.example/ HTTP/1.1\r\nTransfer-Encoding: gzip, chunked\r\n\r\n",
         ] {
-            assert!(forwarded(sent, FINE).await.is_err(), "{sent}");
+            assert!(forwarded(sent, FINE, To::Site).await.is_err(), "{sent}");
+        }
+        for target in [
+            "a.example",
+            "/",
+            "a.example:x",
+            "a.example:1/b",
+            "n@a.example:1",
+            ":1",
+        ] {
+            let sent = format!("CONNECT {target} HTTP/1.1\r\n\r\n");
+            let asked = Asked::read(&mut sent.as_bytes()).await;
+            assert!(asked.is_err(), "{target}");
         }
     }
 }

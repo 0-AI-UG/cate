@@ -6,7 +6,7 @@ use cate_client::{DocumentConnectionId, LocalEditId};
 use cate_desktop::{
     BrowserPagePull, DesktopBrowserPageSource, DesktopPdfPreview, DesktopWorkspaceConnection,
     DesktopWorkspaces, FrameDemand, LoopbackDial, MacosPageImport, MacosPageRelease, PageConnector,
-    PageLaunch, PageScrollOutcome, PageSetup, PdfInteractionOutcome, PdfPageAction,
+    PageLaunch, PageNews, PageScrollOutcome, PageSetup, PdfInteractionOutcome, PdfPageAction,
     browser_page_error_context,
 };
 use cate_model::{
@@ -48,11 +48,8 @@ pub(in crate::native_ui) use login_form::AutofillOffer;
 
 const PASSWORD_RPC_DEADLINE: Duration = Duration::from_secs(2);
 const COPY_DEADLINE: Duration = Duration::from_secs(5);
-/// How often a page that stands still is asked for a change.
-const FRAME_INTERVAL: Duration = Duration::from_millis(60);
-/// A page that moved this short ago is asked again at once.
-const MOVING: Duration = Duration::from_millis(250);
-const MOVING_INTERVAL: Duration = Duration::from_millis(2);
+/// Between attempts while another window has the host.
+const BUSY_RETRY: Duration = Duration::from_millis(60);
 const AUTOMATION_DRAW_GRACE: Duration = Duration::from_secs(120);
 const BUSY_RETRY_LIMIT: u8 = 8;
 /// As many as a window's request queue holds, so a slow page loses no typing.
@@ -218,6 +215,9 @@ pub(super) struct BrowserPages {
     arriving: VecDeque<ArrivingPage>,
     last_scheduled: Option<PanelId>,
     supports_slots: Option<bool>,
+    news: Option<PageNews>,
+    /// Tabs whose pages the host draws for this window.
+    drawn: BTreeSet<(PanelId, u64)>,
     generation: u64,
     /// The page operation the running job performs.
     driving: Option<u64>,
@@ -277,7 +277,7 @@ struct Job {
 pub(super) enum JobOutcome {
     Pulled(PullOutcome, Option<(PagePull, Option<String>)>),
     Navigation(PagePull, String),
-    Input(PageScrollOutcome),
+    Input,
     /// A key, which comes back when the host was busy.
     Key(PageScrollOutcome, Option<Box<QueuedKey>>),
     /// An answer to a page, which comes back when the host was busy.
@@ -292,6 +292,7 @@ pub(super) enum JobOutcome {
     Driven(u64, PageScrollOutcome, bool),
     /// A semantic page operation's result (snapshot, find, click by id...).
     Answered(u64, cate_protocol::browser_data_rpc::PageOperationResult),
+    Hidden,
     Retired,
 }
 
@@ -648,7 +649,8 @@ struct RefreshSchedule {
     changed_only: bool,
     busy_retries: u8,
     suspended: bool,
-    moved: Option<Instant>,
+    /// The news of the page this has looked at.
+    seen: u64,
     /// Input and frames take turns, so neither holds up the other.
     input_next: bool,
 }
@@ -681,6 +683,13 @@ impl RefreshSchedule {
         self.due = (drawing && self.demand.is_some()).then_some(now);
     }
 
+    /// The page has news since the last look.
+    fn note(&mut self, revision: u64, now: Instant) {
+        if self.demand.is_some() && std::mem::replace(&mut self.seen, revision) != revision {
+            self.due = Some(now);
+        }
+    }
+
     fn next_draw(&self) -> Option<Instant> {
         self.due.filter(|_| !self.suspended)
     }
@@ -694,23 +703,12 @@ impl RefreshSchedule {
             PullOutcome::Frame => {
                 self.changed_only = true;
                 self.busy_retries = 0;
-                self.moved = Some(now);
-                self.due = Some(now);
             }
-            PullOutcome::Unchanged => {
-                self.busy_retries = 0;
-                let moving = self.moved.is_some_and(|moved| now < moved + MOVING);
-                self.due = Some(
-                    now + if moving {
-                        MOVING_INTERVAL
-                    } else {
-                        FRAME_INTERVAL
-                    },
-                );
-            }
+            // The host tells when there is more.
+            PullOutcome::Unchanged => self.busy_retries = 0,
             PullOutcome::Busy if self.busy_retries < BUSY_RETRY_LIMIT => {
                 self.busy_retries += 1;
-                self.due = Some(now + FRAME_INTERVAL);
+                self.due = Some(now + BUSY_RETRY);
             }
             PullOutcome::Busy | PullOutcome::Unavailable | PullOutcome::RetainedPdfUnavailable => {
                 self.due = None;
@@ -748,6 +746,8 @@ async fn unavailable(
 pub(super) enum Event {
     Dial(LoopbackDial),
     ListenerClosed,
+    /// Pages changed; `false` when the host is gone.
+    News(bool),
     Finished(io::Result<JobOutcome>),
     RefreshDue,
 }
@@ -889,16 +889,10 @@ impl PageWork {
             return Some(Job {
                 demand: Some(current.clone()),
                 task: tokio::spawn(async move {
-                    let filled = fill
-                        .offer
+                    fill.offer
                         .fill(&source, &launch, &frame, &fill.login, fill.password)
                         .await;
-                    let result = if filled.is_some() {
-                        PageScrollOutcome::Applied
-                    } else {
-                        PageScrollOutcome::Stale
-                    };
-                    Ok(JobOutcome::Input(result))
+                    Ok(JobOutcome::Input)
                 }),
             });
         }
@@ -954,7 +948,7 @@ impl PageWork {
                         wheel.delta_y,
                     )
                     .await
-                    .map(JobOutcome::Input)
+                    .map(|_| JobOutcome::Input)
             }),
         })
     }
@@ -1592,6 +1586,10 @@ impl BrowserPages {
         let Some(frames) = frames.filter(|_| normal_step && self.job.is_none()) else {
             return;
         };
+        if let Some(job) = self.hide_job(&active) {
+            self.job = Some(job);
+            return;
+        }
         let start = schedule_start(&active, self.last_scheduled.as_ref());
         for (demand, url) in active.iter().cycle().skip(start).take(active.len()) {
             let work = self
@@ -1660,6 +1658,9 @@ impl BrowserPages {
                     .find(|page| page.is_for(&demand, &url))
                     .map(|page| page.id),
             };
+            if pdf.is_none() {
+                self.drawn.insert((demand.panel.clone(), demand.tab));
+            }
             self.job = Some(Job {
                 demand: Some(demand.clone()),
                 task: tokio::spawn(async move {
@@ -1704,6 +1705,12 @@ impl BrowserPages {
                     None => pending().await,
                 }
             } => Event::Finished(result),
+            alive = async {
+                match &mut self.news {
+                    Some(news) => news.changed().await,
+                    None => pending().await,
+                }
+            } => Event::News(alive),
             () = async {
                 match due {
                     Some(due) => sleep_until(due).await,
@@ -1763,6 +1770,18 @@ impl BrowserPages {
                         .await
                         .ok()
                         .flatten();
+                }
+                if result.is_ok()
+                    && self.news.is_none()
+                    && let Some(host) = &self.host
+                {
+                    self.news = host
+                        .source
+                        .news(&host.connector.page_launch())
+                        .await
+                        .ok()
+                        .flatten();
+                    self.note_news();
                 }
                 let demand = job
                     .demand
@@ -1829,14 +1848,11 @@ impl BrowserPages {
                         }
                     }
                     Ok(JobOutcome::Focused(form)) => {
-                        if let Some(demand) = demand {
-                            if let Some(work) = self.pages.get_mut(&demand.panel) {
-                                work.refresh.due = Some(Instant::now());
-                            }
-                            if let (Some((origin, form)), Some(updates)) = (form, updates) {
-                                self.publish_autofill(connection, demand, origin, form, updates)
-                                    .await;
-                            }
+                        if let (Some(demand), Some((origin, form)), Some(updates)) =
+                            (demand, form, updates)
+                        {
+                            self.publish_autofill(connection, demand, origin, form, updates)
+                                .await;
                         }
                     }
                     Ok(JobOutcome::Key(PageScrollOutcome::Busy, Some(key))) => {
@@ -1867,17 +1883,6 @@ impl BrowserPages {
                             for event in events.into_iter().rev() {
                                 work.mouse.push_front(event);
                             }
-                        }
-                    }
-                    Ok(
-                        JobOutcome::Input(PageScrollOutcome::Applied)
-                        | JobOutcome::Mouse(PageScrollOutcome::Applied, _)
-                        | JobOutcome::Key(PageScrollOutcome::Applied, _),
-                    ) => {
-                        if let Some(demand) = demand
-                            && let Some(work) = self.pages.get_mut(&demand.panel)
-                        {
-                            work.refresh.due = Some(Instant::now());
                         }
                     }
                     Ok(JobOutcome::Reload(outcome)) => {
@@ -1948,16 +1953,64 @@ impl BrowserPages {
                         }
                     }
                     Ok(
-                        JobOutcome::Input(_)
+                        JobOutcome::Input
                         | JobOutcome::Key(..)
                         | JobOutcome::Mouse(..)
+                        | JobOutcome::Hidden
                         | JobOutcome::Retired,
                     ) => {}
+                }
+            }
+            Event::News(true) => self.note_news(),
+            Event::News(false) => {
+                self.news = None;
+                let now = Instant::now();
+                for work in self.pages.values_mut() {
+                    work.refresh.request_first_frame(now);
                 }
             }
             Event::RefreshDue => {}
         }
         self.flush_reports(connection);
+    }
+
+    /// Pages with news are due.
+    fn note_news(&mut self) {
+        let Some(news) = &self.news else { return };
+        let now = Instant::now();
+        for work in self.pages.values_mut() {
+            if let Some(demand) = &work.refresh.demand {
+                let revision = news.revision(&demand.panel, demand.tab);
+                work.refresh.note(revision, now);
+            }
+        }
+    }
+
+    /// Tells the host about a page this window showed and no longer shows.
+    fn hide_job(&mut self, active: &[(&BrowserCanvasDemand, String)]) -> Option<Job> {
+        let host = self.host.as_ref()?;
+        let hidden = self.drawn.iter().find(|(panel, tab)| {
+            !active.iter().any(|(demand, _)| {
+                demand.panel == *panel
+                    && demand.tab == *tab
+                    && self
+                        .pages
+                        .get(panel)
+                        .is_some_and(|work| !work.refresh.suspended)
+            })
+        });
+        let (panel, tab) = hidden.cloned()?;
+        self.drawn.remove(&(panel.clone(), tab));
+        let (source, launch) = (Arc::clone(&host.source), host.connector.page_launch());
+        Some(Job {
+            demand: None,
+            task: tokio::spawn(async move {
+                source
+                    .hide(&launch, &panel, tab)
+                    .await
+                    .map(|()| JobOutcome::Hidden)
+            }),
+        })
     }
 
     fn is_current(
@@ -2050,6 +2103,8 @@ impl BrowserPages {
         self.pdf = None;
         self.clear_pdf_demand();
         self.supports_slots = None;
+        self.news = None;
+        self.drawn.clear();
         self.last_scheduled = None;
         for work in self.pages.values_mut() {
             let _ = work.navigation_step(connection, None, None, false);
@@ -2197,6 +2252,7 @@ async fn pull(
                 &frame,
                 width,
                 height,
+                setup.scale,
                 pdf,
                 matches!(mode, PullMode::Changed),
             )
@@ -2450,10 +2506,11 @@ mod tests {
         assert_eq!(work.refresh.next_draw(), None);
         work.refresh.finish(&page, PullOutcome::Frame, now);
         assert_eq!(work.refresh.next_draw(), None);
-        assert_eq!(work.refresh.take_due(now + FRAME_INTERVAL), None);
+        work.refresh.note(1, now);
+        assert_eq!(work.refresh.take_due(now), None);
 
-        work.observe_drawing(true, now + FRAME_INTERVAL);
-        assert_eq!(work.refresh.take_due(now + FRAME_INTERVAL), Some(true));
+        work.observe_drawing(true, now);
+        assert_eq!(work.refresh.take_due(now), Some(true));
         assert_eq!(work.refresh.demand.as_ref(), Some(&page));
     }
 
@@ -2485,38 +2542,38 @@ mod tests {
     }
 
     #[test]
-    fn browser_page_refresh_follows_a_moving_page_and_waits_for_a_still_one() {
+    fn a_page_is_looked_at_once_for_its_news_and_never_without() {
         let now = Instant::now();
         let first = demand();
         let mut schedule = RefreshSchedule::default();
         schedule.observe(Some(&first), now);
         assert_eq!(schedule.take_due(now), Some(false));
         assert_eq!(schedule.take_due(now), None);
-
-        // A moving page is asked again at once, and soon after it stood still.
         schedule.finish(&first, PullOutcome::Frame, now);
+        assert_eq!(schedule.next_draw(), None);
+
+        schedule.note(1, now);
+        assert_eq!(schedule.take_due(now), Some(true));
+        // News that comes during a look needs another one.
+        schedule.note(2, now);
+        schedule.finish(&first, PullOutcome::Unchanged, now);
         assert_eq!(schedule.take_due(now), Some(true));
         schedule.finish(&first, PullOutcome::Unchanged, now);
-        assert_eq!(schedule.take_due(now), None);
-        let after_frame = now + MOVING;
-        assert_eq!(schedule.take_due(after_frame), Some(true));
+        schedule.note(2, now);
+        assert_eq!(schedule.next_draw(), None);
 
-        schedule.finish(&first, PullOutcome::Unchanged, after_frame);
-        assert_eq!(schedule.take_due(after_frame), None);
-        let after_unchanged = after_frame + FRAME_INTERVAL;
-        assert_eq!(schedule.take_due(after_unchanged), Some(true));
-
-        schedule.observe(None, after_unchanged);
-        schedule.finish(&first, PullOutcome::Frame, after_unchanged);
-        assert_eq!(schedule.take_due(after_unchanged + FRAME_INTERVAL), None);
+        schedule.observe(None, now);
+        schedule.finish(&first, PullOutcome::Frame, now);
+        schedule.note(3, now);
+        assert_eq!(schedule.next_draw(), None);
 
         let replacement = BrowserCanvasDemand {
             generation: 2,
             ..first.clone()
         };
-        schedule.observe(Some(&replacement), after_unchanged);
-        schedule.finish(&first, PullOutcome::Frame, after_unchanged);
-        assert_eq!(schedule.take_due(after_unchanged), Some(false));
+        schedule.observe(Some(&replacement), now);
+        schedule.finish(&first, PullOutcome::Frame, now);
+        assert_eq!(schedule.take_due(now), Some(false));
     }
 
     #[test]
@@ -2531,7 +2588,7 @@ mod tests {
                 schedule.finish(&demand, PullOutcome::Busy, now),
                 retry == BUSY_RETRY_LIMIT
             );
-            now += FRAME_INTERVAL;
+            now += BUSY_RETRY;
         }
         assert_eq!(schedule.take_due(now), None);
         schedule.observe(Some(&demand), now);
@@ -2552,7 +2609,7 @@ mod tests {
             now
         ));
         assert!(schedule.finish(&next, PullOutcome::Unavailable, now));
-        assert_eq!(schedule.take_due(now + FRAME_INTERVAL), None);
+        assert_eq!(schedule.take_due(now + BUSY_RETRY), None);
         assert!(!schedule.finish(&next, PullOutcome::Frame, now));
         assert!(!schedule.finish(&next, PullOutcome::Unavailable, now));
     }
