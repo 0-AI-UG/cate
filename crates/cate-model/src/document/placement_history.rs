@@ -1,4 +1,4 @@
-use super::{operations::without_panels, *};
+use super::{dock::without_panels, *};
 use std::collections::BTreeSet;
 
 const MAX_MOVED_PANELS: usize = 256;
@@ -6,16 +6,17 @@ const MAX_MOVED_PANELS: usize = 256;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum PlacementRootChange {
+    /// The window's list; empty for a window that is not there.
     Window {
         window: WindowId,
-        expected: Option<Dock>,
-        replacement: Option<Dock>,
+        expected: Vec<PanelId>,
+        replacement: Vec<PanelId>,
     },
     Canvas {
         canvas: CanvasId,
         node: NodeId,
-        expected: Option<CanvasNode>,
-        replacement: Option<CanvasNode>,
+        expected: Option<Box<CanvasNode>>,
+        replacement: Option<Box<CanvasNode>>,
     },
 }
 
@@ -38,13 +39,13 @@ impl PlacementRootChange {
     pub(super) fn capture(root: Root, before: &Document, after: &Document) -> Self {
         match root {
             Root::Window(window) => Self::Window {
-                expected: after.window_dock(&window).cloned(),
-                replacement: before.window_dock(&window).cloned(),
+                expected: after.window_panels(&window).to_vec(),
+                replacement: before.window_panels(&window).to_vec(),
                 window,
             },
             Root::Canvas(canvas, node) => Self::Canvas {
-                expected: after.canvas_node(&canvas, &node).cloned(),
-                replacement: before.canvas_node(&canvas, &node).cloned(),
+                expected: after.canvas_node(&canvas, &node),
+                replacement: before.canvas_node(&canvas, &node),
                 canvas,
                 node,
             },
@@ -74,29 +75,79 @@ impl PlacementRootChange {
         }
     }
 
-    pub(super) fn docks(&self) -> (Option<&Dock>, Option<&Dock>) {
+    pub(super) fn changes(&self) -> bool {
         match self {
             Self::Window {
                 expected,
                 replacement,
                 ..
-            } => (expected.as_ref(), replacement.as_ref()),
+            } => expected != replacement,
             Self::Canvas {
                 expected,
                 replacement,
                 ..
-            } => (
-                expected.as_ref().map(|node| &node.dock),
-                replacement.as_ref().map(|node| &node.dock),
-            ),
+            } => {
+                expected.as_ref().map(|node| &node.dock)
+                    != replacement.as_ref().map(|node| &node.dock)
+            }
         }
     }
 
-    pub(super) fn matches(&self, current: &Document) -> bool {
+    /// Both sides hold the same once the `selected` panels are left out, and
+    /// at least one side has some of them.
+    pub(super) fn moves_only(&self, selected: &impl Fn(&PanelId) -> bool) -> bool {
+        match self {
+            Self::Window {
+                expected,
+                replacement,
+                ..
+            } => {
+                let rest = |panels: &'_ [PanelId]| -> Vec<PanelId> {
+                    panels.iter().filter(|id| !selected(id)).cloned().collect()
+                };
+                expected.iter().chain(replacement).any(selected)
+                    && rest(expected) == rest(replacement)
+            }
+            Self::Canvas {
+                expected,
+                replacement,
+                ..
+            } => {
+                let rest = |node: &Option<Box<CanvasNode>>| {
+                    node.as_ref()
+                        .and_then(|node| without_panels(node.dock.clone(), selected))
+                };
+                let (old, new) = (rest(expected), rest(replacement));
+                (old.as_ref() != expected.as_ref().map(|node| &node.dock)
+                    || new.as_ref() != replacement.as_ref().map(|node| &node.dock))
+                    && same_dock(old.as_ref(), new.as_ref())
+            }
+        }
+    }
+
+    /// The change starts where none of the `selected` panels are.
+    pub(super) fn starts_without(&self, selected: &impl Fn(&PanelId) -> bool) -> bool {
+        match self {
+            Self::Window { expected, .. } => !expected.iter().any(selected),
+            Self::Canvas { expected, .. } => expected
+                .as_ref()
+                .is_none_or(|node| !node.dock.panels().any(selected)),
+        }
+    }
+
+    /// Whether the change still applies. A window only has to have the
+    /// `selected` panels it is expected to have: which others joined, left or
+    /// moved there since does not matter.
+    pub(super) fn matches(&self, current: &Document, selected: &impl Fn(&PanelId) -> bool) -> bool {
         match self {
             Self::Window {
                 window, expected, ..
-            } => current.window_dock(window) == expected.as_ref(),
+            } => {
+                let of = |panels: &'_ [PanelId]| -> BTreeSet<PanelId> {
+                    panels.iter().filter(|id| selected(id)).cloned().collect()
+                };
+                of(current.window_panels(window)) == of(expected)
+            }
             Self::Canvas {
                 canvas,
                 node,
@@ -110,28 +161,38 @@ impl PlacementRootChange {
                     (Some(current), Some(expected)) if replacement.is_some() => {
                         current.dock == expected.dock
                     }
-                    (current, expected) => current == expected.as_ref(),
+                    (current, expected) => current == expected.as_deref(),
                 }
             }
         }
     }
 
-    pub(super) fn restore(&self, document: &mut Document) {
+    /// Puts the `selected` panels where the change has them. In a window each
+    /// goes after the nearest panel it followed that is still there.
+    pub(super) fn restore(&self, document: &mut Document, selected: &impl Fn(&PanelId) -> bool) {
         match self {
             Self::Window {
                 window,
                 replacement,
                 ..
             } => {
-                if replacement.is_some() || *window == WindowId::main() {
-                    document.windows.insert(
-                        window.clone(),
-                        Window {
-                            dock: replacement.clone(),
-                        },
-                    );
-                } else {
+                let mut panels = document.window_panels(window).to_vec();
+                panels.retain(|id| !selected(id));
+                for (index, id) in replacement.iter().enumerate() {
+                    if !selected(id) {
+                        continue;
+                    }
+                    let at = replacement[..index]
+                        .iter()
+                        .rev()
+                        .find_map(|before| panels.iter().position(|panel| panel == before))
+                        .map_or(0, |before| before + 1);
+                    panels.insert(at, id.clone());
+                }
+                if panels.is_empty() && *window != WindowId::main() {
                     document.windows.remove(window);
+                } else {
+                    document.windows.insert(window.clone(), Window { panels });
                 }
             }
             Self::Canvas {
@@ -149,7 +210,7 @@ impl PlacementRootChange {
                     if let Some(current) = nodes.get(node) {
                         replacement.rect = current.rect;
                     }
-                    nodes.insert(node.clone(), replacement);
+                    nodes.insert(node.clone(), *replacement);
                 } else {
                     nodes.remove(node);
                 }
@@ -182,8 +243,7 @@ impl Document {
         let mut changed = BTreeSet::new();
         for root in affected {
             let change = PlacementRootChange::capture(root.clone(), before, self);
-            let (expected, replacement) = change.docks();
-            if expected != replacement {
+            if change.changes() {
                 changed.insert(root);
                 roots.push(change);
             }
@@ -208,12 +268,9 @@ impl Document {
         }
     }
 
-    fn window_dock(&self, window: &WindowId) -> Option<&Dock> {
-        self.windows.get(window)?.dock.as_ref()
-    }
-
-    fn canvas_node(&self, canvas: &CanvasId, node: &NodeId) -> Option<&CanvasNode> {
-        self.canvases.get(canvas)?.nodes.get(node)
+    fn canvas_node(&self, canvas: &CanvasId, node: &NodeId) -> Option<Box<CanvasNode>> {
+        let node = self.canvases.get(canvas)?.nodes.get(node)?;
+        Some(Box::new(node.clone()))
     }
 
     pub(super) fn compare_placements(
@@ -232,15 +289,16 @@ impl Document {
         if affected.len() != roots.len() {
             return Err(invalid());
         }
+        let selected = |id: &PanelId| panels.contains(id);
         if panels.iter().any(|id| !self.panels.contains_key(id))
-            || roots.iter().any(|root| !root.matches(self))
+            || roots.iter().any(|root| !root.matches(self, &selected))
         {
             return Ok(());
         }
         let current = self.placements()?;
         let mut candidate = self.clone();
         for root in roots {
-            root.restore(&mut candidate);
+            root.restore(&mut candidate, &selected);
         }
         // A stale restoration may now collide with a reused dock or node ID.
         let Ok(next) = candidate.placements() else {
@@ -252,20 +310,8 @@ impl Document {
         }) {
             return Err(invalid());
         }
-        let selected = |id: &PanelId| panels.contains(id);
-        for root in roots {
-            let (expected, replacement) = root.docks();
-            let old = expected
-                .cloned()
-                .and_then(|dock| without_panels(dock, &selected));
-            let new = replacement
-                .cloned()
-                .and_then(|dock| without_panels(dock, &selected));
-            if (old.as_ref() == expected && new.as_ref() == replacement)
-                || !same_dock(old.as_ref(), new.as_ref())
-            {
-                return Err(invalid());
-            }
+        if !roots.iter().all(|root| root.moves_only(&selected)) {
+            return Err(invalid());
         }
         *self = candidate;
         Ok(())

@@ -257,3 +257,16 @@ fn historical_codex_counts_folders_under_the_workspace_but_not_a_neighbor() {
         [6, 16]
     );
 }
+
+#[test]
+fn usage_history_reads_the_default_folder_below_home() {
+    let mut fixture = Fixture::new();
+    fixture.rollout(DATED, "local", fixture.header("local", &fixture.workspace));
+    let person = fixture.home.with_file_name("person");
+    fs::create_dir(&person).unwrap();
+    fs::rename(&fixture.home, person.join(".codex")).unwrap();
+    fixture.profile.environment =
+        BTreeMap::from([("HOME".into(), person.to_str().unwrap().into())]);
+    let history = fixture.discover();
+    assert_eq!(history.sessions().collect::<Vec<_>>(), ["local"]);
+}

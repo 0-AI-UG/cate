@@ -1,12 +1,10 @@
 //! The prompt for reviewing recorded edits (legacy `recordedReviewPrompt`).
 
-use super::{Attribution, Edit, History, error};
-use crate::repository::apply_command::write_hunks;
+use super::{Edit, EditStore, StoredFile, error, native};
+use cate_model::PanelId;
 use cate_protocol::{
     RpcError, RpcErrorCode as Code,
-    agent_rpc::{EditCheckout, EditCoverage, EditDiff, MAX_PROMPT_BYTES},
-    repository_rpc::DiffSide,
-    terminal_rpc::SessionId,
+    agent_rpc::{EditCheckout, EditCoverage, MAX_PROMPT_BYTES},
 };
 use std::fmt::Write as _;
 
@@ -16,20 +14,17 @@ const CLOSING: &str = "Report actionable findings in your response with file pat
 /// headings.
 const MAX_REVIEW_CHARACTERS: usize = 120_000;
 
-impl History {
+impl EditStore {
     /// Every retained edit of `checkout` and `source`, newest first; `None`
     /// takes all of them.
     pub(super) fn review_prompt(
         &self,
         checkout: Option<&EditCheckout>,
-        source: Option<&SessionId>,
+        source: Option<&PanelId>,
     ) -> Result<String, RpcError> {
         let mut prompt = INTRODUCTION.to_owned();
         let (mut edits, mut characters) = (0, 0);
-        for record in self.records.iter().rev() {
-            if !record.within(checkout, source) {
-                continue;
-            }
+        for record in self.within(checkout, source) {
             for file in &record.files {
                 edits += 1;
                 prompt.push_str("\n\n");
@@ -57,57 +52,46 @@ impl History {
 }
 
 /// Writes one file's heading and patch; answers the patch's characters.
-fn write_edit(prompt: &mut String, record: &Edit, edit: &EditDiff) -> usize {
-    let coverage = match edit.file.coverage {
+fn write_edit(prompt: &mut String, record: &Edit, file: &StoredFile) -> usize {
+    let coverage = match file.coverage {
+        EditCoverage::Patch => "patch",
         EditCoverage::Fragment => "fragment",
         EditCoverage::Unavailable => "unavailable",
     };
-    let path = crate::workspace::native_path(edit.file.changed.path.clone()).map_or_else(
-        |_| "unreadable path".into(),
-        |path| path.display().to_string(),
-    );
     let _ = write!(
         prompt,
-        "Record {} · {}: {path} ({coverage})",
+        "Record {} · {}: {} ({coverage})",
         record.id,
-        record.provider.as_str()
+        record.provider.as_str(),
+        native(&file.changed.path).display(),
     );
-    if let Some(Attribution::Matched(commit)) = &record.attribution {
-        let _ = write!(prompt, " · commit {commit}");
+    if let Some(commit) = &file.commit {
+        let _ = write!(prompt, " · commit {}", commit.id);
     }
     prompt.push('\n');
-    let patch = prompt.len();
-    let text = |side: &DiffSide| match side {
-        DiffSide::Missing => Some(String::new()),
-        DiffSide::Text { text } => Some(text.clone()),
-        DiffSide::Binary | DiffSide::TooLarge | DiffSide::Unsupported => None,
-    };
-    if let Some(fragment) = &edit.fragment
-        && let Some(hunks) = &fragment.hunks
-        && let (Some(old), Some(new)) = (text(&fragment.old), text(&fragment.new))
-    {
-        write_hunks(prompt, &old, &new, hunks);
-    }
-    prompt[patch..].encode_utf16().count()
+    let patch = file.patch.as_deref().unwrap_or_default();
+    prompt.push_str(patch);
+    patch.encode_utf16().count()
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        super::tests::{edit, source},
+        super::tests::{edit, source, store},
         *,
     };
+    use cate_protocol::agent_rpc::EditCommit;
 
     #[test]
     fn the_review_prompt_holds_exactly_the_selected_edits() {
         let (first, second) = (source("one"), source("two"));
-        let mut committed = edit(2, second.clone(), &[(0, 1, 0, 1)]);
-        committed.attribution = Some(Attribution::Matched("c".repeat(40)));
-        let history = History {
-            last_id: 2,
-            records: [edit(1, first.clone(), &[(0, 1, 0, 1)]), committed].into(),
-            ..History::default()
-        };
+        let mut committed = edit(2, &second, "a", "b");
+        committed.files[0].commit = Some(EditCommit {
+            id: "c".repeat(40),
+            message: None,
+            date: None,
+        });
+        let history = store([edit(1, &first, "a", "b"), committed]);
         let all = history.review_prompt(None, None).unwrap();
         assert!(all.starts_with(INTRODUCTION) && all.ends_with(CLOSING));
         let newer = format!(
@@ -119,13 +103,13 @@ mod tests {
             all.find(&newer).unwrap() < all.find(older).unwrap(),
             "{all}"
         );
-        assert!(all.contains("Record 1 · claude-code: file-1.rs (unavailable)\n"));
+        assert!(all.contains("Record 1 · claude-code: other-1.rs (unavailable)\n"));
 
-        let scoped = history.review_prompt(None, Some(&first)).unwrap();
+        let scoped = history.review_prompt(None, Some(&first.panel)).unwrap();
         assert!(scoped.contains(older) && !scoped.contains("file-2.rs"));
         assert_eq!(
             history
-                .review_prompt(None, Some(&source("closed")))
+                .review_prompt(None, Some(&source("closed").panel))
                 .unwrap_err()
                 .message,
             "There are no recorded edits to review."
@@ -136,16 +120,8 @@ mod tests {
     /// partial review".
     #[test]
     fn an_oversized_review_is_refused_whole() {
-        let review = |text: String| {
-            let mut large = edit(1, source("one"), &[(0, 1, 0, 1)]);
-            large.files[0].fragment.as_mut().unwrap().new = DiffSide::Text { text };
-            let history = History {
-                last_id: 1,
-                records: [large].into(),
-                ..History::default()
-            };
-            history.review_prompt(None, None)
-        };
+        let review =
+            |text: String| store([edit(1, &source("one"), "a", &text)]).review_prompt(None, None);
         // The hunk header, the removed line and the added line's own marks.
         let marks = "@@ -1,1 +1,1 @@\n-a\n+\n".len();
         let fits = review("x".repeat(MAX_REVIEW_CHARACTERS - marks) + "\n").unwrap();

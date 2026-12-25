@@ -11,11 +11,14 @@ pub use agents::{
 
 mod document;
 pub use document::{
-    Axis, Batch, Canvas, CanvasId, CanvasNode, CanvasRectChange, Change, ClientId, Discard, Dock,
-    DockId, Document, DocumentError, EpochId, NodeId, Operation, PRIMARY_WORKTREE_COLOR, Panel,
-    PanelClosure, PanelId, PanelKind, Placement, PlacementRootChange, PlacementTarget, Point, Rect,
-    Relation, RelationId, ResizeAnchors, Side, SplitLayout, TerminalCloseReceipt, WORKTREE_COLORS,
-    Window, WindowId, Worktree, WorktreeId, WorktreeStatus, discards,
+    AreaId, AreaPatch, AreaPort, Axis, Batch, Canvas, CanvasArea, CanvasId, CanvasItem,
+    CanvasItemId, CanvasItemPatch, CanvasNode, CanvasNote, CanvasRectChange, CanvasSkill,
+    CanvasSkillId, Change, ClientId, Discard, Dock, DockId, Document, DocumentError, EpochId,
+    MAX_ITEM_NAME, MAX_NOTE_TEXT, NodeId, NoteId, NotePatch, Operation, PRIMARY_WORKTREE_COLOR,
+    Panel, PanelClosure, PanelId, PanelKind, Placement, PlacementRootChange, PlacementTarget,
+    Point, Rect, Relation, RelationEnd, RelationId, ResizeAnchors, Side, SkillPatch, SplitLayout,
+    TerminalCloseReceipt, WORKTREE_COLORS, Window, WindowId, WindowPlace, Worktree, WorktreeId,
+    WorktreeStatus, discards,
 };
 
 /// Dock geometry and drag-and-drop rules.
@@ -43,6 +46,7 @@ pub use panels::{
 pub mod relations;
 
 /// Declared settings with scope, defaults and per-key validation.
+pub mod review;
 pub mod settings;
 
 mod text;

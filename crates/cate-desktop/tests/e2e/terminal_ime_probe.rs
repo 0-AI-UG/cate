@@ -5,7 +5,7 @@ use crate::native_ui::terminal_keys::TerminalInput;
 use cate_client::encode_terminal_input;
 use cate_desktop::DesktopWorkspace;
 use cate_model::{
-    Batch, DockId, Document, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
+    Batch, Document, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
 };
 use cate_protocol::terminal_screen::Cursor;
 use gpui_kit::{
@@ -58,6 +58,7 @@ pub(crate) fn run() -> io::Result<()> {
         .map_err(io::Error::other)?;
     let document = CanvasDocument {
         document: Arc::new(opened),
+        windows: Default::default(),
         layout: None,
         file_attachment: None,
         open_file: None,
@@ -467,10 +468,7 @@ fn panel_batch(panel: PanelId) -> Batch {
                 worktree: None,
                 fields: Default::default(),
             },
-            target: PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("main-dock").unwrap(),
-            },
+            target: PlacementTarget::window(WindowId::main()),
         }],
     }
 }

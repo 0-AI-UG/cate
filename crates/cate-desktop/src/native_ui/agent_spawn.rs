@@ -144,7 +144,7 @@ impl AgentSpawnScreen {
     ) -> Option<&SourceLines> {
         self.changed_lines
             .iter()
-            .find(|lines| &lines.source == session)
+            .find(|lines| lines.source == session.panel)
     }
 }
 

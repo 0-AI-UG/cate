@@ -47,6 +47,7 @@ fn a_failed_primary_watch_reports_the_error_and_keeps_confirmed_changed_rows() {
             repository_present: true,
             head: head.clone(),
             changes: vec![change.clone()],
+            truncated: false,
         },
     }));
     session.finish_combined_inventory(Ok(CombinedRepositoryStatus {
@@ -58,6 +59,7 @@ fn a_failed_primary_watch_reports_the_error_and_keeps_confirmed_changed_rows() {
             working: Some(change),
             net: None,
         }],
+        ..Default::default()
     }));
     assert!(snapshot(&session).inventory_ready);
     assert_eq!(snapshot(&session).files[0].path, path);
@@ -76,7 +78,7 @@ fn a_failed_primary_watch_reports_the_error_and_keeps_confirmed_changed_rows() {
         snapshot.refresh_error.as_deref(),
         Some("Checking repository changes failed. document transport: untrusted")
     );
-    assert_eq!(snapshot.inventory_notice(), None);
+    assert_eq!(snapshot.inventory_notice().as_deref(), None);
 }
 
 #[test]
@@ -84,7 +86,7 @@ fn an_answered_non_repository_inventory_ends_the_initial_pending_state() {
     let (mut session, revision) = open_session();
     assert!(!snapshot(&session).inventory_ready);
     assert_eq!(
-        snapshot(&session).inventory_notice(),
+        snapshot(&session).inventory_notice().as_deref(),
         Some("Loading changed files…")
     );
 
@@ -94,26 +96,31 @@ fn an_answered_non_repository_inventory_ends_the_initial_pending_state() {
             repository_present: false,
             head: None,
             changes: vec![],
+            truncated: false,
         },
     }));
     session.finish_combined_inventory(Ok(CombinedRepositoryStatus {
         repository_present: false,
         head: None,
         rows: vec![],
+        ..Default::default()
     }));
 
     let snapshot = snapshot(&session);
     assert!(snapshot.inventory_ready);
     assert!(snapshot.files.is_empty());
     assert!(snapshot.refresh_error.is_none());
-    assert_eq!(snapshot.inventory_notice(), Some("No changed files"));
+    assert_eq!(
+        snapshot.inventory_notice().as_deref(),
+        Some("No changed files")
+    );
 }
 
 #[test]
 fn a_rejected_initial_inventory_read_ends_loading_and_exposes_the_error() {
     let (mut session, _) = open_session();
     assert_eq!(
-        snapshot(&session).inventory_notice(),
+        snapshot(&session).inventory_notice().as_deref(),
         Some("Loading changed files…")
     );
 
@@ -129,7 +136,7 @@ fn a_rejected_initial_inventory_read_ends_loading_and_exposes_the_error() {
     assert!(!session.pending);
     assert!(!snapshot.inventory_ready);
     assert_eq!(
-        snapshot.inventory_notice(),
+        snapshot.inventory_notice().as_deref(),
         Some("Changed files unavailable")
     );
 }

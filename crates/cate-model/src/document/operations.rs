@@ -1,4 +1,8 @@
-use super::{validation::valid_split_weights, *};
+use super::{
+    dock::{normalized, validate_split_ratio, without_panels_tracking_split},
+    validation::valid_split_weights,
+    *,
+};
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -9,13 +13,14 @@ use std::collections::BTreeSet;
     deny_unknown_fields
 )]
 pub enum PlacementTarget {
-    Tab {
-        stack: DockId,
-        index: usize,
-    },
+    /// A tab in a stack of a canvas node.
+    Tab { stack: DockId, index: usize },
+    /// A window's list of panels; a window that is not there opens. How the
+    /// window is split is each client's own and never part of an operation.
     Window {
         window: WindowId,
-        stack: DockId,
+        #[serde(default)]
+        place: WindowPlace,
     },
     CanvasNode {
         canvas: CanvasId,
@@ -33,6 +38,35 @@ pub enum PlacementTarget {
         ratio: f64,
         before: bool,
     },
+}
+
+impl PlacementTarget {
+    /// The end of `window`'s list.
+    pub fn window(window: WindowId) -> Self {
+        Self::Window {
+            window,
+            place: WindowPlace::Last,
+        }
+    }
+
+    /// Right after `panel` in `window`'s list.
+    pub fn after(window: WindowId, panel: PanelId) -> Self {
+        Self::Window {
+            window,
+            place: WindowPlace::After(panel),
+        }
+    }
+}
+
+/// Where a panel joins a window's list.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WindowPlace {
+    #[default]
+    Last,
+    First,
+    /// Right after this panel, or last when the window does not have it.
+    After(PanelId),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -126,6 +160,13 @@ pub enum Operation {
         id: PanelId,
         mode: crate::relations::RelationContextMode,
     },
+    /// Pick the terminal whose edits a Review panel shows in `worktree`, or
+    /// all of them.
+    SetReviewSource {
+        id: PanelId,
+        worktree: Option<WorktreeId>,
+        source: Option<PanelId>,
+    },
     SetNodeRect {
         canvas: CanvasId,
         node: NodeId,
@@ -168,6 +209,34 @@ pub enum Operation {
         id: RelationId,
         expected: Option<Box<Relation>>,
         replacement: Option<Box<Relation>>,
+    },
+    /// Areas, notes and skills of a canvas. Removing one removes its
+    /// relations.
+    AddItem {
+        canvas: CanvasId,
+        item: CanvasItem,
+    },
+    UpdateItem {
+        canvas: CanvasId,
+        patch: CanvasItemPatch,
+    },
+    RemoveItem {
+        canvas: CanvasId,
+        item: CanvasItemId,
+    },
+    /// Removes an item that still equals `expected`, or puts back
+    /// `replacement` with the relations that went with it.
+    CompareItem {
+        canvas: CanvasId,
+        expected: Option<Box<CanvasItem>>,
+        replacement: Option<Box<CanvasItem>>,
+        relations: BTreeMap<RelationId, Relation>,
+    },
+    /// Writes each field that still is as `expected` says.
+    CompareItemFields {
+        canvas: CanvasId,
+        expected: Box<CanvasItemPatch>,
+        replacement: Box<CanvasItemPatch>,
     },
     SetWorktree {
         id: WorktreeId,
@@ -393,7 +462,6 @@ impl Document {
                         .canvases
                         .get(canvas)
                         .ok_or(invalid("missing canvas"))?
-                        .nodes
                         .is_empty()
                     {
                         return Err(invalid("cannot replace a nonempty canvas"));
@@ -408,9 +476,13 @@ impl Document {
                     }
                     self.canvases.insert(canvas.clone(), Canvas::default());
                 }
-                // The panel ID remains in exactly the same dock/node and every
-                // relation continues to name it. Validation checks new shape.
+                // The panel ID remains in exactly the same dock/node, and its
+                // relations continue to name it. Validation checks new shape.
+                let turns = previous.kind != panel.kind;
                 self.panels.insert(id.clone(), panel.clone());
+                if turns {
+                    self.turn_relations_of(id);
+                }
             }
             Operation::EditBrowser { id, operation } => {
                 let panel = self
@@ -424,6 +496,16 @@ impl Document {
                     return Err(gone("panel does not exist"));
                 }
                 match target {
+                    PlacementTarget::Window { window, place }
+                        if self.window_panels(window).contains(id)
+                            && match place {
+                                WindowPlace::Last => true,
+                                WindowPlace::After(after) => after == id,
+                                WindowPlace::First => false,
+                            } =>
+                    {
+                        return Ok(());
+                    }
                     PlacementTarget::Tab { stack, index } if self.single_panel_stack(stack, id) => {
                         return if *index == 0 {
                             Ok(())
@@ -485,7 +567,7 @@ impl Document {
                 }) = self.dock_mut(split)
                     && *axis == expected.axis
                     && *ratios == expected.ratios
-                    && children.iter().map(node_id).eq(&expected.children)
+                    && children.iter().map(Dock::id).eq(&expected.children)
                 {
                     ratios.clone_from(replacement);
                 }
@@ -589,6 +671,30 @@ impl Document {
                         panel.fields.insert(field.into(), mode.as_str().into());
                     }
                 }
+            }
+            Operation::SetReviewSource {
+                id,
+                worktree,
+                source,
+            } => {
+                let worktrees = &self.worktrees;
+                if worktree
+                    .as_ref()
+                    .is_some_and(|worktree| !worktrees.contains_key(worktree))
+                {
+                    return Err(gone("worktree does not exist"));
+                }
+                let panel = self
+                    .panels
+                    .get_mut(id)
+                    .ok_or(gone("panel does not exist"))?;
+                if panel.kind != crate::PanelKind::Review {
+                    return Err(invalid("only a Review panel has a source"));
+                }
+                crate::review::retain_sources(&mut panel.fields, |known| {
+                    worktrees.keys().any(|worktree| worktree.as_str() == known)
+                });
+                crate::review::set_source(&mut panel.fields, worktree.as_ref(), source.as_ref());
             }
             Operation::SetNodeRect { canvas, node, rect } => {
                 self.canvases
@@ -700,10 +806,10 @@ impl Document {
                 if self.relations.get(id) == expected.as_deref() {
                     match replacement.as_deref().cloned() {
                         Some(relation)
-                            if self.panels.contains_key(&relation.from)
-                                && self.panels.contains_key(&relation.to) =>
+                            if self.may_relate(&relation.from, &relation.to)
+                                || expected.is_some() && self.has_ends(&relation) =>
                         {
-                            // Connecting an already connected pair again
+                            // Connecting what is already connected that way
                             // updates that relation in place.
                             let id = match expected {
                                 None => self
@@ -720,6 +826,25 @@ impl Document {
                     }
                 }
             }
+            Operation::AddItem { canvas, item } => self.add_item(canvas, item)?,
+            Operation::UpdateItem { canvas, patch } => self.update_item(canvas, patch)?,
+            Operation::RemoveItem { canvas, item } => self.remove_item(canvas, item)?,
+            Operation::CompareItem {
+                canvas,
+                expected,
+                replacement,
+                relations,
+            } => self.compare_item(
+                canvas,
+                expected.as_deref(),
+                replacement.as_deref(),
+                relations,
+            )?,
+            Operation::CompareItemFields {
+                canvas,
+                expected,
+                replacement,
+            } => self.compare_item_fields(canvas, expected, replacement),
             Operation::SetWorktree { id, worktree } => {
                 self.worktrees.insert(id.clone(), worktree.clone());
             }
@@ -766,56 +891,31 @@ impl Document {
     }
 
     pub fn split_layout(&self, id: &DockId) -> Option<SplitLayout> {
-        fn find<'a>(dock: &'a Dock, id: &DockId) -> Option<&'a Dock> {
-            if node_id(dock) == id {
-                return Some(dock);
-            }
-            match dock {
-                Dock::Split { children, .. } => children.iter().find_map(|child| find(child, id)),
-                Dock::Stack { .. } => None,
-            }
-        }
         let Dock::Split {
             axis,
             ratios,
             children,
             ..
         } = self
-            .windows
+            .canvases
             .values()
-            .filter_map(|window| window.dock.as_ref())
-            .chain(
-                self.canvases
-                    .values()
-                    .flat_map(|canvas| canvas.nodes.values().map(|node| &node.dock)),
-            )
-            .find_map(|dock| find(dock, id))?
+            .flat_map(|canvas| canvas.nodes.values())
+            .find_map(|node| node.dock.find(id))?
         else {
             return None;
         };
         Some(SplitLayout {
             axis: *axis,
-            children: children.iter().map(node_id).cloned().collect(),
+            children: children.iter().map(Dock::id).cloned().collect(),
             ratios: ratios.clone(),
         })
     }
 
     fn dock_mut(&mut self, id: &DockId) -> Option<&mut Dock> {
-        for window in self.windows.values_mut() {
-            if let Some(dock) = &mut window.dock
-                && let Some(found) = find_mut(dock, id)
-            {
-                return Some(found);
-            }
-        }
-        for canvas in self.canvases.values_mut() {
-            for node in canvas.nodes.values_mut() {
-                if let Some(found) = find_mut(&mut node.dock, id) {
-                    return Some(found);
-                }
-            }
-        }
-        None
+        self.canvases
+            .values_mut()
+            .flat_map(|canvas| canvas.nodes.values_mut())
+            .find_map(|node| node.dock.find_mut(id))
     }
 
     fn close_window(&mut self, window: &WindowId) -> Result<(), DocumentError> {
@@ -826,11 +926,7 @@ impl Document {
             .windows
             .get(window)
             .ok_or(gone("window does not exist"))?;
-        let mut panels = Vec::new();
-        if let Some(dock) = &window.dock {
-            collect(dock, &mut panels);
-        }
-        for panel in panels {
+        for panel in window.panels.clone() {
             self.remove(&panel)?;
         }
         Ok(())
@@ -845,7 +941,7 @@ impl Document {
         let mut removed = vec![id.clone()];
         if let Some(canvas) = panel.canvas.as_ref().and_then(|id| self.canvases.get(id)) {
             for node in canvas.nodes.values() {
-                collect(&node.dock, &mut removed);
+                removed.extend(node.dock.panels().cloned());
             }
         }
         removed
@@ -859,14 +955,13 @@ impl Document {
         {
             let mut children = Vec::new();
             for node in canvas.nodes.values() {
-                collect(&node.dock, &mut children);
+                children.extend(node.dock.panels().cloned());
             }
             for child in children {
                 self.remove(&child)?;
             }
         }
-        self.relations
-            .retain(|_, relation| &relation.from != id && &relation.to != id);
+        self.keep_live_relations();
         Ok(())
     }
 
@@ -874,10 +969,10 @@ impl Document {
         let mut without =
             |dock| without_panels_tracking_split(dock, &|panel| panel == id, &mut split_anchor);
         for window in self.windows.values_mut() {
-            window.dock = window.dock.take().and_then(&mut without);
+            window.panels.retain(|panel| panel != id);
         }
         self.windows
-            .retain(|window, value| window == &WindowId::main() || value.dock.is_some());
+            .retain(|window, value| window == &WindowId::main() || !value.panels.is_empty());
         for canvas in self.canvases.values_mut() {
             canvas
                 .nodes
@@ -892,41 +987,33 @@ impl Document {
     }
 
     fn single_panel_stack(&self, stack: &DockId, panel: &PanelId) -> bool {
-        fn matches(dock: &Dock, stack: &DockId, panel: &PanelId) -> bool {
-            match dock {
-                Dock::Stack { id, panels } => {
-                    id == stack && panels.as_slice() == std::slice::from_ref(panel)
-                }
-                Dock::Split { children, .. } => {
-                    children.iter().any(|dock| matches(dock, stack, panel))
-                }
-            }
-        }
-        self.windows
+        self.canvases
             .values()
-            .filter_map(|window| window.dock.as_ref())
-            .any(|dock| matches(dock, stack, panel))
-            || self
-                .canvases
-                .values()
-                .flat_map(|canvas| canvas.nodes.values())
-                .any(|node| matches(&node.dock, stack, panel))
+            .flat_map(|canvas| canvas.nodes.values())
+            .any(|node| node.dock.holds_only(stack, panel))
+    }
+
+    /// A window's panels in the order they joined; empty for a window that is
+    /// not there.
+    pub fn window_panels(&self, window: &WindowId) -> &[PanelId] {
+        self.windows
+            .get(window)
+            .map_or(&[], |window| window.panels.as_slice())
     }
 
     fn place(&mut self, id: &PanelId, target: &PlacementTarget) -> Result<(), DocumentError> {
         match target {
-            PlacementTarget::Window { window, stack } => {
-                let window = self
-                    .windows
-                    .entry(window.clone())
-                    .or_insert(Window { dock: None });
-                if window.dock.is_some() {
-                    return Err(invalid("window already has a dock"));
-                }
-                window.dock = Some(Dock::Stack {
-                    id: stack.clone(),
-                    panels: vec![id.clone()],
-                });
+            PlacementTarget::Window { window, place } => {
+                let panels = &mut self.windows.entry(window.clone()).or_default().panels;
+                let index = match place {
+                    WindowPlace::First => 0,
+                    WindowPlace::Last => panels.len(),
+                    WindowPlace::After(after) => panels
+                        .iter()
+                        .position(|panel| panel == after)
+                        .map_or(panels.len(), |index| index + 1),
+                };
+                panels.insert(index, id.clone());
             }
             PlacementTarget::CanvasNode {
                 canvas,
@@ -955,16 +1042,9 @@ impl Document {
                 );
             }
             PlacementTarget::Tab { .. } | PlacementTarget::Split { .. } => {
-                for window in self.windows.values_mut() {
-                    if let Some(dock) = &mut window.dock
-                        && insert(dock, target, id)?
-                    {
-                        return Ok(());
-                    }
-                }
                 for canvas in self.canvases.values_mut() {
                     for node in canvas.nodes.values_mut() {
-                        if insert(&mut node.dock, target, id)? {
+                        if node.dock.insert(target, id)? {
                             return Ok(());
                         }
                     }
@@ -973,262 +1053,5 @@ impl Document {
             }
         }
         Ok(())
-    }
-}
-
-fn node_id(dock: &Dock) -> &DockId {
-    match dock {
-        Dock::Stack { id, .. } | Dock::Split { id, .. } => id,
-    }
-}
-fn find_mut<'a>(dock: &'a mut Dock, id: &DockId) -> Option<&'a mut Dock> {
-    if node_id(dock) == id {
-        return Some(dock);
-    }
-    if let Dock::Split { children, .. } = dock {
-        for child in children {
-            if let Some(found) = find_mut(child, id) {
-                return Some(found);
-            }
-        }
-    }
-    None
-}
-fn normalized(weights: &[f64]) -> Result<Vec<f64>, DocumentError> {
-    if weights.len() < 2
-        || weights
-            .iter()
-            .any(|weight| !weight.is_finite() || *weight <= 0.0)
-    {
-        return Err(invalid("split weights must be positive and finite"));
-    }
-    // Scale before summing, so valid large weights cannot overflow the sum.
-    let maximum = weights.iter().copied().fold(0.0, f64::max);
-    let total: f64 = weights.iter().map(|weight| weight / maximum).sum();
-    let result: Vec<_> = weights
-        .iter()
-        .map(|weight| weight / maximum / total)
-        .collect();
-    if result
-        .iter()
-        .any(|weight| *weight <= 0.0 || !weight.is_finite())
-    {
-        return Err(invalid("normalized split weights are not representable"));
-    }
-    Ok(result)
-}
-fn validate_split_ratio(ratio: f64) -> Result<(), DocumentError> {
-    if 0.0 < ratio && ratio < 1.0 {
-        Ok(())
-    } else {
-        Err(invalid("split ratio must be between zero and one"))
-    }
-}
-fn equal_weights(count: usize) -> Vec<f64> {
-    vec![1.0 / count as f64; count]
-}
-
-fn insert(
-    dock: &mut Dock,
-    target: &PlacementTarget,
-    panel: &PanelId,
-) -> Result<bool, DocumentError> {
-    if let PlacementTarget::Split {
-        stack,
-        new_stack,
-        split,
-        axis,
-        ratio,
-        before,
-    } = target
-    {
-        validate_split_ratio(*ratio)?;
-        if node_id(dock) == stack {
-            let new = Dock::Stack {
-                id: new_stack.clone(),
-                panels: vec![panel.clone()],
-            };
-            if let Dock::Split {
-                axis: current,
-                ratios,
-                children,
-                ..
-            } = dock
-                && current == axis
-            {
-                // Same-direction splits stay flat and all siblings become
-                // equal, like legacy (three panes become a third each).
-                let at = if *before { 0 } else { children.len() };
-                children.insert(at, new);
-                *ratios = equal_weights(children.len());
-            } else {
-                let old = dock.clone();
-                let children = if *before {
-                    vec![new, old]
-                } else {
-                    vec![old, new]
-                };
-                *dock = Dock::Split {
-                    id: split.clone(),
-                    axis: *axis,
-                    ratios: vec![*ratio, 1.0 - ratio],
-                    children,
-                };
-            }
-            return Ok(true);
-        }
-    }
-    match dock {
-        Dock::Stack { id, panels } => {
-            if let PlacementTarget::Tab { stack, index } = target
-                && stack == id
-            {
-                if *index > panels.len() {
-                    return Err(invalid("tab index is out of range"));
-                }
-                panels.insert(*index, panel.clone());
-                return Ok(true);
-            }
-        }
-        Dock::Split {
-            axis,
-            ratios,
-            children,
-            ..
-        } => {
-            if let PlacementTarget::Split {
-                stack,
-                new_stack,
-                axis: requested,
-                before,
-                ..
-            } = target
-                && axis == requested
-                && let Some(index) = children.iter().position(|child| {
-                    node_id(child) == stack
-                        && !matches!(child,Dock::Split{axis,..} if axis==requested)
-                })
-            {
-                let at = if *before { index } else { index + 1 };
-                children.insert(
-                    at,
-                    Dock::Stack {
-                        id: new_stack.clone(),
-                        panels: vec![panel.clone()],
-                    },
-                );
-                *ratios = equal_weights(children.len());
-                return Ok(true);
-            }
-            for child in children {
-                if insert(child, target, panel)? {
-                    return Ok(true);
-                }
-            }
-        }
-    }
-    Ok(false)
-}
-
-pub(super) fn without_panels(dock: Dock, selected: &impl Fn(&PanelId) -> bool) -> Option<Dock> {
-    without_panels_tracking_split(dock, selected, &mut None)
-}
-
-fn without_panels_tracking_split(
-    dock: Dock,
-    selected: &impl Fn(&PanelId) -> bool,
-    split_anchor: &mut Option<&mut DockId>,
-) -> Option<Dock> {
-    match dock {
-        Dock::Stack { id, mut panels } => {
-            panels.retain(|id| !selected(id));
-            (!panels.is_empty()).then_some(Dock::Stack { id, panels })
-        }
-        Dock::Split {
-            id,
-            axis,
-            ratios,
-            children,
-        } => {
-            let count = children.len();
-            let mut kept: Vec<_> = children
-                .into_iter()
-                .zip(ratios)
-                .filter_map(|(child, ratio)| {
-                    let same_axis =
-                        matches!(&child, Dock::Split { axis: inner, .. } if *inner == axis);
-                    without_panels_tracking_split(child, selected, split_anchor)
-                        .map(|child| (child, ratio, same_axis))
-                })
-                .collect();
-            if kept.len() <= 1 {
-                let (child, _, _) = kept.pop()?;
-                if let Some(anchor) = split_anchor.as_deref_mut()
-                    && *anchor == id
-                {
-                    anchor.clone_from(node_id(&child));
-                }
-                return Some(child);
-            }
-            let total = if kept.len() == count {
-                1.0
-            } else {
-                kept.iter().map(|(_, weight, _)| weight).sum()
-            };
-            let mut children = Vec::with_capacity(kept.len());
-            let mut ratios = Vec::with_capacity(kept.len());
-            let mut merged = false;
-            for (child, weight, was_same_axis) in kept {
-                let weight = weight / total;
-                match child {
-                    Dock::Split {
-                        id: inner_id,
-                        axis: inner_axis,
-                        ratios: inner_ratios,
-                        children: inner_children,
-                    } if !was_same_axis
-                        && inner_axis == axis
-                        // Preserve nesting when multiplying two positive weights
-                        // would create an unrepresentable zero share.
-                        && inner_ratios.iter().all(|ratio| ratio * weight > 0.0) =>
-                    {
-                        if let Some(anchor) = split_anchor.as_deref_mut()
-                            && *anchor == inner_id
-                        {
-                            anchor.clone_from(&id);
-                        }
-                        merged = true;
-                        children.extend(inner_children);
-                        ratios.extend(inner_ratios.into_iter().map(|ratio| ratio * weight));
-                    }
-                    child => {
-                        children.push(child);
-                        ratios.push(weight);
-                    }
-                }
-            }
-            if merged {
-                let sum: f64 = ratios.iter().sum();
-                for ratio in &mut ratios {
-                    *ratio /= sum;
-                }
-            }
-            Some(Dock::Split {
-                id,
-                axis,
-                ratios,
-                children,
-            })
-        }
-    }
-}
-fn collect(dock: &Dock, result: &mut Vec<PanelId>) {
-    match dock {
-        Dock::Stack { panels, .. } => result.extend(panels.iter().cloned()),
-        Dock::Split { children, .. } => {
-            for child in children {
-                collect(child, result);
-            }
-        }
     }
 }

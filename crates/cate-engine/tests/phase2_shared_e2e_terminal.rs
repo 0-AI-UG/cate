@@ -245,10 +245,7 @@ fn seed_terminal() -> Batch {
             Operation::CreatePanel {
                 id: PanelId::new("canvas-panel").unwrap(),
                 panel: panel(PanelKind::Canvas, "Shared Canvas", Some(canvas())),
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("main-dock").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             },
             Operation::CreatePanel {
                 id: terminal_panel(),

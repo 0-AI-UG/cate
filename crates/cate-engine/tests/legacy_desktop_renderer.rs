@@ -66,10 +66,7 @@ async fn seed_native_desktop_canvas_fixture() {
                 worktree: None,
                 fields: BTreeMap::new(),
             },
-            target: PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("render-main-stack").unwrap(),
-            },
+            target: PlacementTarget::window(WindowId::main()),
         }];
         for (index, (id, kind, title)) in [
             ("terminal", PanelKind::Terminal, "Rendered Terminal"),
@@ -155,13 +152,11 @@ async fn featureless_desktop_receives_each_panel_kind_in_the_initial_document() 
             ("surface", PanelKind::Surface),
             ("canvas", PanelKind::Canvas),
         ];
-        let stack = DockId::new("main").unwrap();
         let mut seed = featureless_desktop(&config, "seed", 1).await;
         seed.submit(Batch {
             operations: panels
                 .into_iter()
-                .enumerate()
-                .map(|(index, (name, kind))| Operation::CreatePanel {
+                .map(|(name, kind)| Operation::CreatePanel {
                     id: PanelId::new(name).unwrap(),
                     panel: Panel {
                         kind,
@@ -170,17 +165,7 @@ async fn featureless_desktop_receives_each_panel_kind_in_the_initial_document() 
                         worktree: None,
                         fields: BTreeMap::new(),
                     },
-                    target: if index == 0 {
-                        PlacementTarget::Window {
-                            window: WindowId::main(),
-                            stack: stack.clone(),
-                        }
-                    } else {
-                        PlacementTarget::Tab {
-                            stack: stack.clone(),
-                            index,
-                        }
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 })
                 .collect(),
             discard: Default::default(),

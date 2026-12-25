@@ -87,16 +87,12 @@ impl Pair {
     }
 
     async fn create_editors(&mut self, second: bool) -> Vec<PanelId> {
-        let stack = DockId::new("editor-tabs").unwrap();
         let first = PanelId::new("first-editor").unwrap();
         let mut ids = vec![first.clone()];
         let mut operations = vec![Operation::CreatePanel {
             id: first,
             panel: record("notes.md"),
-            target: PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: stack.clone(),
-            },
+            target: PlacementTarget::window(WindowId::main()),
         }];
         if second {
             let second = PanelId::new("second-editor").unwrap();
@@ -104,7 +100,7 @@ impl Pair {
             operations.push(Operation::CreatePanel {
                 id: second,
                 panel: record("notes.md"),
-                target: PlacementTarget::Tab { stack, index: 1 },
+                target: PlacementTarget::window(WindowId::main()),
             });
         }
         submit_editor_layout(&mut self.a, operations);

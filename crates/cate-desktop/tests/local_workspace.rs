@@ -894,10 +894,7 @@ fn idle_workspace_update_replaces_the_verified_engine_and_recovers_the_document(
                         worktree: None,
                         fields: Default::default(),
                     },
-                    target: cate_model::PlacementTarget::Window {
-                        window: cate_model::WindowId::main(),
-                        stack: cate_model::DockId::new("main").unwrap(),
-                    },
+                    target: cate_model::PlacementTarget::window(cate_model::WindowId::main()),
                 }],
                 discard: Default::default(),
             })
@@ -1033,10 +1030,7 @@ fn failed_engine_activation_can_restore_the_reviewed_previous_selection() {
                         worktree: None,
                         fields: Default::default(),
                     },
-                    target: cate_model::PlacementTarget::Window {
-                        window: cate_model::WindowId::main(),
-                        stack: cate_model::DockId::new("main").unwrap(),
-                    },
+                    target: cate_model::PlacementTarget::window(cate_model::WindowId::main()),
                 }],
                 discard: Default::default(),
             })
@@ -2691,7 +2685,7 @@ fn deliberate_runtime_stop_requires_a_current_window_and_respects_shared_decline
 
 #[test]
 fn approved_busy_update_restarts_the_selected_build_and_decline_keeps_running() {
-    use cate_model::{DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId};
+    use cate_model::{Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId};
     use cate_protocol::runtime_rpc::{Readiness, UpdateOutcome};
 
     run(Box::pin(async {
@@ -2762,10 +2756,7 @@ fn approved_busy_update_restarts_the_selected_build_and_decline_keeps_running() 
                         worktree: None,
                         fields: Default::default(),
                     },
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("main").unwrap(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 }],
                 discard: Default::default(),
             })

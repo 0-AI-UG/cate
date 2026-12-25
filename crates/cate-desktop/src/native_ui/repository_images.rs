@@ -1,10 +1,10 @@
-use super::super::editor_preview_resources::decode_repository_image;
+use super::super::{editor_preview_resources::decode_repository_image, repository_diff};
 use cate_client::{FileAttachment, FileConnectionIssue, FileReadId};
 use cate_desktop::LocalReconnectSession;
 use cate_protocol::{
     file_rpc::FilePath,
     repository_rpc::{
-        DiffRequest, RepositoryImagePair, RepositoryImageSide, RepositoryRevision,
+        DiffRequest, DiffSide, RepositoryRevision, RepositorySide, RepositorySides,
         WorktreeRepositorySelection, WorktreeWatchCursor,
     },
 };
@@ -14,7 +14,7 @@ use tokio::{sync::oneshot, time::Instant};
 
 const BUSY_RETRY: Duration = Duration::from_millis(150);
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::native_ui) enum ImagePatch {
     Comparison,
     Staged,
@@ -24,7 +24,9 @@ pub(in crate::native_ui) enum ImagePatch {
 #[derive(Clone, PartialEq, Eq)]
 pub(in crate::native_ui) enum ImageSide {
     Missing,
+    /// Beyond the size of a preview.
     Unavailable,
+    Unreadable,
     Ready(Arc<RenderImage>),
 }
 
@@ -32,6 +34,10 @@ pub(in crate::native_ui) enum ImageSide {
 pub(in crate::native_ui) enum ImagePreview {
     Loading,
     Ready([ImageSide; 2]),
+    /// Text the ordinary comparison leaves out.
+    Text(Arc<LargeText>),
+    LoadingText,
+    TextUnavailable,
     Unavailable,
 }
 
@@ -48,7 +54,26 @@ pub(in crate::native_ui) enum ImageRevision {
 pub(in crate::native_ui) struct ImageRequest {
     pub checkout: Option<WorktreeRepositorySelection>,
     pub diff: DiffRequest,
+    /// How to compare text; absent for an image.
+    pub text: Option<TextComparison>,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::native_ui) struct TextComparison {
+    pub ignore_whitespace: bool,
+}
+
+pub(in crate::native_ui) struct LargeText {
+    pub diff: repository_diff::LargeDiff,
+}
+
+impl PartialEq for LargeText {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
+impl Eq for LargeText {}
 
 struct Entry {
     request: Arc<ImageRequest>,
@@ -131,8 +156,9 @@ impl RepositoryImages {
                 && let Ok(file) = result.result
             {
                 let (send, result) = oneshot::channel();
+                let text = read.request.text;
                 drop(tokio::task::spawn_blocking(move || {
-                    let _ = send.send(decode_pair(&file.bytes));
+                    let _ = send.send(decode_pair(&file.bytes, text));
                 }));
                 self.decode = Some(Decode {
                     key: read.key,
@@ -153,7 +179,7 @@ impl RepositoryImages {
                 .iter_mut()
                 .find(|(_, entry)| entry.preview == ImagePreview::Loading)
             {
-                match client.read_repository_images_owned(
+                match client.read_repository_sides_owned(
                     entry.request.checkout.clone(),
                     entry.request.diff.clone(),
                 ) {
@@ -173,7 +199,14 @@ impl RepositoryImages {
         }
         self.entries
             .iter()
-            .map(|(key, entry)| (key.clone(), entry.preview.clone()))
+            .map(|(key, entry)| {
+                let preview = match (&entry.preview, entry.request.text) {
+                    (ImagePreview::Loading, Some(_)) => ImagePreview::LoadingText,
+                    (ImagePreview::Unavailable, Some(_)) => ImagePreview::TextUnavailable,
+                    (preview, _) => preview.clone(),
+                };
+                (key.clone(), preview)
+            })
             .collect()
     }
 
@@ -211,15 +244,32 @@ impl RepositoryImages {
     }
 }
 
-fn decode_pair(bytes: &[u8]) -> ImagePreview {
-    let Some(pair) = RepositoryImagePair::decode(bytes) else {
+fn decode_pair(bytes: &[u8], text: Option<TextComparison>) -> ImagePreview {
+    let Some(pair) = RepositorySides::decode(bytes) else {
         return ImagePreview::Unavailable;
     };
+    if let Some(text) = text {
+        let [old, new] = [pair.old, pair.new].map(text_side);
+        return ImagePreview::Text(Arc::new(LargeText {
+            diff: repository_diff::prepare_large(old, new, text.ignore_whitespace),
+        }));
+    }
     ImagePreview::Ready([pair.old, pair.new].map(|side| match side {
-        RepositoryImageSide::Missing => ImageSide::Missing,
-        RepositoryImageSide::Unavailable => ImageSide::Unavailable,
-        RepositoryImageSide::Bytes(bytes) => {
-            decode_repository_image(bytes).map_or(ImageSide::Unavailable, ImageSide::Ready)
+        RepositorySide::Missing => ImageSide::Missing,
+        RepositorySide::Unavailable => ImageSide::Unavailable,
+        RepositorySide::Bytes(bytes) => {
+            decode_repository_image(bytes).map_or(ImageSide::Unreadable, ImageSide::Ready)
         }
     }))
+}
+
+fn text_side(side: RepositorySide) -> DiffSide {
+    match side {
+        RepositorySide::Missing => DiffSide::Missing,
+        RepositorySide::Unavailable => DiffSide::TooLarge,
+        RepositorySide::Bytes(bytes) if bytes.contains(&0) => DiffSide::Binary,
+        RepositorySide::Bytes(bytes) => {
+            String::from_utf8(bytes).map_or(DiffSide::Binary, |text| DiffSide::Text { text })
+        }
+    }
 }

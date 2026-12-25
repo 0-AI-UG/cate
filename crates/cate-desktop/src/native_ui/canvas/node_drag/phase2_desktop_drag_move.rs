@@ -94,10 +94,7 @@ fn a_native_group_drag_commits_both_selected_nodes_in_one_arrangement() {
     document.windows.insert(
         WindowId::main(),
         Window {
-            dock: Some(Dock::Stack {
-                id: DockId::new("main-stack").unwrap(),
-                panels: vec![owner, other_owner],
-            }),
+            panels: vec![owner, other_owner],
         },
     );
     let mut canvas = Canvas::default();

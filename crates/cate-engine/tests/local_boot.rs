@@ -132,10 +132,7 @@ fn create() -> Batch {
                 worktree: None,
                 fields: BTreeMap::new(),
             },
-            target: PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("main").unwrap(),
-            },
+            target: PlacementTarget::window(WindowId::main()),
         }],
         discard: Default::default(),
     }
@@ -863,19 +860,13 @@ fn executable_commits_stateless_picker_canvas_edits_and_rejects_invalid_panel_fi
             "filePath".into(),
             serde_json::to_value(cate_model::FilePath::Utf8("../outside.md".into())).unwrap(),
         );
-        let tab = || PlacementTarget::Tab {
-            stack: DockId::new("main").unwrap(),
-            index: 1,
-        };
+        let tab = || PlacementTarget::window(WindowId::main());
         let operations = vec![
             (
                 Operation::CreatePanel {
                     id: id.clone(),
                     panel: record(PanelKind::Surface, None),
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("main").unwrap(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 },
                 None,
             ),
@@ -1012,7 +1003,6 @@ fn executable_commits_stateless_picker_canvas_edits_and_rejects_invalid_panel_fi
             snapshot.document.placements().unwrap()[&id],
             cate_model::Placement::Window {
                 window: WindowId::main(),
-                stack: DockId::new("main").unwrap(),
                 index: 0
             }
         );
@@ -1061,10 +1051,7 @@ fn executable_persists_resized_mini_docks_and_closes_a_detached_window_with_all_
                 Operation::CreatePanel {
                     id: id("owner"),
                     panel: record(PanelKind::Canvas, Some(canvas.clone())),
-                    target: PlacementTarget::Window {
-                        window: detached.clone(),
-                        stack: dock("window"),
-                    },
+                    target: PlacementTarget::window(detached.clone()),
                 },
                 true,
             ),
@@ -1147,8 +1134,8 @@ fn executable_persists_resized_mini_docks_and_closes_a_detached_window_with_all_
                 Operation::AddRelation {
                     id: cate_model::RelationId::new("linked").unwrap(),
                     relation: cate_model::Relation {
-                        from: id("a"),
-                        to: id("b"),
+                        from: id("a").into(),
+                        to: id("b").into(),
                         from_side: None,
                         to_side: None,
                         waypoint: None,
@@ -1293,7 +1280,7 @@ fn executable_persists_resized_mini_docks_and_closes_a_detached_window_with_all_
             panic!("expected snapshot")
         };
         assert_eq!(closed.document.windows.len(), 1);
-        assert!(closed.document.windows[&WindowId::main()].dock.is_none());
+        assert!(closed.document.window_panels(&WindowId::main()).is_empty());
         assert!(closed.document.panels.is_empty());
         assert!(closed.document.canvases.is_empty());
         assert!(closed.document.relations.is_empty());
@@ -1464,10 +1451,7 @@ fn executable_restores_browser_tabs_and_rejects_stale_navigation_intents() {
                                         serde_json::json!("https://example.test/first"),
                                     )]),
                                 },
-                                target: PlacementTarget::Window {
-                                    window: WindowId::main(),
-                                    stack: DockId::new("main").unwrap(),
-                                },
+                                target: PlacementTarget::window(WindowId::main()),
                             },
                             edit(BrowserTabOperation::Open { url: None }),
                             edit(BrowserTabOperation::SetPinned {

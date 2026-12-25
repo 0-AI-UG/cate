@@ -1,16 +1,29 @@
 use super::WorkspaceCanvas;
 use crate::native_ui::{
     review,
-    review_session::{ReviewAction, ReviewOption, ReviewScreen},
+    review_session::{
+        DiffState, ReviewAction, ReviewDisplay, ReviewOption, ReviewScreen, ReviewSource,
+    },
+    review_tree::{Folds, Row, RowKey, Tree, TreeKey, TreeStep},
     worker::Request,
 };
 use cate_model::{Operation, PanelId, PanelKind, REVIEW_DEFINITION};
+use cate_protocol::agent_rpc::RecordedEdit;
 use gpui_kit::{
-    AnyElement, Context, Entity, IntoElement, Subscription, Window,
-    component::input::{InputEvent, InputState},
+    AnyElement, Context, Entity, FocusHandle, IntoElement, ListAlignment, ListOffset, ListState,
+    Pixels, Subscription, Window,
+    component::{
+        ActiveTheme,
+        input::{InputEvent, InputState},
+    },
     div,
     prelude::*,
+    px,
 };
+use std::{collections::BTreeMap, sync::Arc};
+
+/// How far beyond the panel rows are drawn.
+const OVERDRAW: f32 = 200.0;
 
 /// A Review panel's open search field.
 pub(super) struct ReviewSearch {
@@ -18,10 +31,158 @@ pub(super) struct ReviewSearch {
     _changes: Subscription,
 }
 
+/// What the rows of a Review panel are made of.
+#[derive(PartialEq, Eq)]
+struct TreeInput {
+    records: Arc<Vec<Arc<RecordedEdit>>>,
+    sources: Arc<Vec<ReviewSource>>,
+    folds: Arc<Folds>,
+    source: Option<PanelId>,
+    query: Option<String>,
+    terminals: BTreeMap<PanelId, String>,
+}
+
+impl TreeInput {
+    fn tree(&self, screen: &ReviewScreen) -> Tree {
+        let query = self.query.as_deref();
+        Tree::new(
+            screen.shown(),
+            |record, file| {
+                let title = review::title(&self.terminals, screen, record);
+                review::file_matches(query, file, title)
+            },
+            self.source.is_some(),
+            &self.folds,
+        )
+    }
+}
+
+/// What makes a row as high as it is.
+type RowShape = (RowKey, Option<(ReviewDisplay, u32, DiffState)>);
+
+/// The rows of a Review panel and where they are scrolled.
+pub(super) struct ReviewTree {
+    input: Option<TreeInput>,
+    tree: Arc<Tree>,
+    shapes: Vec<RowShape>,
+    text_size: Pixels,
+    list: ListState,
+    focus: Option<FocusHandle>,
+    /// The row that takes the keys while the tree has them.
+    cursor: Option<RowKey>,
+}
+
+impl Default for ReviewTree {
+    fn default() -> Self {
+        Self {
+            input: None,
+            tree: Arc::default(),
+            shapes: Vec::new(),
+            text_size: Pixels::ZERO,
+            list: ListState::new(0, ListAlignment::Top, px(OVERDRAW)),
+            focus: None,
+            cursor: None,
+        }
+    }
+}
+
+impl ReviewTree {
+    /// Follows `screen`. Rows that stay keep their place in the list.
+    fn update(
+        &mut self,
+        screen: &ReviewScreen,
+        query: Option<String>,
+        terminals: &BTreeMap<PanelId, String>,
+        display: ReviewDisplay,
+        text_size: Pixels,
+    ) {
+        let input = TreeInput {
+            records: Arc::clone(&screen.records),
+            sources: Arc::clone(&screen.sources),
+            folds: Arc::clone(&screen.folds),
+            source: screen.source.clone(),
+            query,
+            terminals: terminals.clone(),
+        };
+        if self.input.as_ref() != Some(&input) {
+            self.tree = Arc::new(input.tree(screen));
+            self.input = Some(input);
+        }
+        let shape = |row: &Row| {
+            let edit = row.open_edit()?;
+            let diff = screen.diffs.get(&edit.key()).cloned().unwrap_or_default();
+            Some((display, diff.page, diff.state))
+        };
+        let shapes: Vec<RowShape> = self
+            .tree
+            .rows
+            .iter()
+            .map(|row| (row.key.clone(), shape(row)))
+            .collect();
+        // The rows between the first and the last that came or went.
+        let same = |(old, new): &(&RowShape, &RowShape)| old.0 == new.0;
+        let head = self.shapes.iter().zip(&shapes).take_while(same).count();
+        let tails = self.shapes[head..].iter().rev();
+        let tail = tails
+            .zip(shapes[head..].iter().rev())
+            .take_while(same)
+            .count();
+        let (old, new) = (self.shapes.len() - tail, shapes.len() - tail);
+        if (old, new) != (head, head) {
+            self.list.splice(head..old, new - head);
+        }
+        let kept = (0..head)
+            .map(|index| (index, index))
+            .chain((old..self.shapes.len()).zip(new..));
+        for (old, new) in kept {
+            if self.shapes[old].1 != shapes[new].1 {
+                self.list.remeasure_items(new..new + 1);
+            }
+        }
+        self.shapes = shapes;
+        if self.text_size != text_size {
+            self.text_size = text_size;
+            self.list.remeasure();
+        }
+    }
+}
+
+impl ReviewTree {
+    /// Brings the row at `index` into view: the top of an open one, whose diff
+    /// may be higher than the panel.
+    fn reveal(&self, index: usize) {
+        let shown = self.list.bounds_for_item(index).is_some_and(|row| {
+            let view = self.list.viewport_bounds();
+            row.top() >= view.top() && row.top() < view.bottom()
+        });
+        if self.tree.rows[index].open_edit().is_none() {
+            self.list.scroll_to_reveal_item(index);
+        } else if !shown {
+            self.list.scroll_to(ListOffset {
+                item_ix: index,
+                offset_in_item: Pixels::ZERO,
+            });
+        }
+    }
+}
+
 impl WorkspaceCanvas {
     pub(super) fn render_review(&self, panel: &PanelId, cx: &Context<Self>) -> AnyElement {
         let fallback = ReviewScreen::idle(self.review.available);
         let screen = self.review.panel(panel).unwrap_or(&fallback);
+        let display = self.review_displays.get(panel);
+        let search = self.review_search.get(panel).map(|search| &search.input);
+        let mut trees = self.review_trees.borrow_mut();
+        trees.retain(|id, _| self.document.panels.contains_key(id));
+        let shown = trees.entry(panel.clone()).or_default();
+        let focus = shown
+            .focus
+            .get_or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone();
+        let text_size = cx.theme().font_size;
+        let terminals = self.review_terminals();
+        let query = review::query(search, cx);
+        shown.update(screen, query, &terminals, display, text_size);
         div()
             .flex_1()
             .min_h_0()
@@ -31,7 +192,7 @@ impl WorkspaceCanvas {
                 panel,
                 screen,
                 &review::ReviewView {
-                    display: self.review_displays.get(panel),
+                    display,
                     agents: self
                         .agents
                         .integrated()
@@ -39,21 +200,121 @@ impl WorkspaceCanvas {
                             self.editable_epoch().is_some() && self.agents.starting.is_none()
                         })
                         .as_deref(),
-                    search: self.review_search.get(panel).map(|search| &search.input),
-                    terminals: &self
-                        .document
-                        .panels
-                        .iter()
-                        .filter(|(_, record)| record.kind == PanelKind::Terminal)
-                        .map(|(id, _)| id.clone())
-                        .collect(),
+                    search,
+                    terminals: &terminals,
+                    tree: &shown.tree,
+                    list: &shown.list,
+                    focus: &focus,
                 },
                 cx,
             ))
             .into_any_element()
     }
 
-    pub(in crate::native_ui) fn review_action(&mut self, panel: PanelId, action: ReviewAction) {
+    /// The terminal panels that are open, with the names on their tabs.
+    fn review_terminals(&self) -> BTreeMap<PanelId, String> {
+        let panels = self.document.panels.iter();
+        let terminals = panels.filter(|(_, record)| record.kind == PanelKind::Terminal);
+        let named = terminals.map(|(id, record)| {
+            let title = self.terminal_tab_title(id, &record.title);
+            (id.clone(), title.into_owned())
+        });
+        named.collect()
+    }
+
+    /// The row at `index` of the panel's tree, which was updated last.
+    pub(in crate::native_ui) fn render_review_row(
+        &self,
+        panel: &PanelId,
+        index: usize,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let trees = self.review_trees.borrow();
+        let row = trees
+            .get(panel)
+            .and_then(|shown| Some((shown, shown.tree.rows.get(index)?)));
+        let (Some((shown, row)), Some(screen)) = (row, self.review.panel(panel)) else {
+            return gpui_kit::Empty.into_any_element();
+        };
+        let focused = |focus: &FocusHandle| focus.is_focused(window);
+        let place = |cursor: &RowKey| shown.tree.rows.iter().any(|row| row.key == *cursor);
+        let active = match shown.cursor.as_ref().filter(|cursor| place(cursor)) {
+            Some(cursor) => row.key == *cursor,
+            None => index == 0,
+        };
+        let view = review::RowView {
+            active: active && shown.focus.as_ref().is_some_and(focused),
+            display: self.review_displays.get(panel),
+            terminals: &self.review_terminals(),
+        };
+        review::render_row(panel, screen, &view, row, cx)
+    }
+
+    /// A key of the tree (Electron `ReviewTree` `navigate`).
+    pub(in crate::native_ui) fn review_key(
+        &mut self,
+        panel: &PanelId,
+        key: TreeKey,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(shown) = self.review_trees.get_mut().get_mut(panel) else {
+            return;
+        };
+        let Some(step) = shown.tree.step(key, shown.cursor.as_ref()) else {
+            return;
+        };
+        let (TreeStep::Move(index) | TreeStep::Toggle(index)) = step;
+        let row = shown.tree.rows[index].key.clone();
+        shown.cursor = Some(row.clone());
+        shown.reveal(index);
+        if step == TreeStep::Toggle(index) {
+            self.review_action(panel.clone(), ReviewAction::Toggle(row));
+        }
+        cx.notify();
+    }
+
+    /// Opens or closes a row, which takes the keys from then on.
+    pub(in crate::native_ui) fn press_review_row(
+        &mut self,
+        panel: &PanelId,
+        row: &RowKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(shown) = self.review_trees.get_mut().get_mut(panel) {
+            shown.cursor = Some(row.clone());
+        }
+        self.focus_review(panel, window, cx);
+        self.review_action(panel.clone(), ReviewAction::Toggle(row.clone()));
+        cx.notify();
+    }
+
+    /// "Refresh Review" while a Review panel is the focused one.
+    pub(super) fn refresh_focused_review(
+        &mut self,
+        _: &review::RefreshReview,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let focused = self.focused_panel().filter(|panel| {
+            let record = self.document.panels.get(panel);
+            record.is_some_and(|record| record.kind == PanelKind::Review)
+        });
+        match focused {
+            Some(panel) => self.review_action(panel, ReviewAction::Refresh),
+            None => cx.propagate(),
+        }
+    }
+
+    fn focus_review(&mut self, panel: &PanelId, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self.review_trees.get_mut().get(panel);
+        if let Some(focus) = shown.and_then(|shown| shown.focus.clone()) {
+            focus.focus(window, cx);
+        }
+    }
+
+    pub(in crate::native_ui) fn review_action(&self, panel: PanelId, action: ReviewAction) {
         let _ = self.requests.try_send(Request::Review {
             folder: self.folder.clone(),
             panel,
@@ -89,9 +350,11 @@ impl WorkspaceCanvas {
     pub(in crate::native_ui) fn close_review_search(
         &mut self,
         panel: &PanelId,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.review_search.remove(panel).is_some() {
+            self.focus_review(panel, window, cx);
             cx.notify();
         }
     }
@@ -119,13 +382,13 @@ impl WorkspaceCanvas {
         cx.notify();
     }
 
-    fn review_layout(&self, operation: Operation) -> bool {
+    pub(super) fn review_layout(&self, operations: Vec<Operation>) -> bool {
         self.review.layout_editable
             && self
                 .requests
                 .try_send(Request::ReviewLayout {
                     folder: self.folder.clone(),
-                    operation: Box::new(operation),
+                    operations,
                 })
                 .is_ok()
     }
@@ -136,7 +399,7 @@ impl WorkspaceCanvas {
             && self.create_panel(
                 &REVIEW_DEFINITION,
                 Default::default(),
-                Self::review_layout,
+                |view, operation| view.review_layout(vec![operation]),
                 window,
                 cx,
             )

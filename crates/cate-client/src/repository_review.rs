@@ -1,11 +1,11 @@
 use cate_protocol::{
     file_rpc::FilePath,
     repository_rpc::{
-        ChangedFile, Comparison, DiffRequest, DiffSide, FileDiff, MAX_DIFF_HUNKS,
-        MAX_DIFF_SIDE_BYTES, MAX_STATUS_CHANGES, RepositoryRevision,
+        ChangedFile, ChangedFileList, Comparison, DiffLineCounts, DiffRequest, DiffSide, FileDiff,
+        MAX_DIFF_HUNKS, MAX_DIFF_SIDE_BYTES, MAX_STATUS_CHANGES, RepositoryRevision,
     },
 };
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const MAX_REVIEW_DIFFS: usize = 16;
 
@@ -54,6 +54,8 @@ pub struct RepositoryReview {
     next: u64,
     inventory: Inventory,
     files: Vec<ChangedFile>,
+    truncated: bool,
+    counts: BTreeMap<FilePath, DiffLineCounts>,
     diffs: VecDeque<ReviewFile>,
 }
 
@@ -76,6 +78,8 @@ impl RepositoryReview {
         self.comparison = Some(comparison);
         self.inventory = Inventory::Queued;
         self.files.clear();
+        self.truncated = false;
+        self.counts.clear();
         self.diffs.clear();
         true
     }
@@ -91,6 +95,7 @@ impl RepositoryReview {
         }
         let refresh_files =
             !same_epoch || previous.is_some_and(|old| old.status != revision.status);
+        let had_revision = previous.is_some();
         self.revision = Some(revision);
 
         if self.comparison.is_none()
@@ -102,8 +107,10 @@ impl RepositoryReview {
         {
             return false;
         }
-        if !same_epoch {
+        // The first revision says nothing about files that were just listed.
+        if !same_epoch && had_revision {
             self.files.clear();
+            self.truncated = false;
         }
         self.invalidate_working_comparison(refresh_files)
     }
@@ -122,6 +129,16 @@ impl RepositoryReview {
 
     pub fn files(&self) -> &[ChangedFile] {
         &self.files
+    }
+
+    /// The comparison has more files than `files` holds.
+    pub fn truncated(&self) -> bool {
+        self.truncated
+    }
+
+    /// The changed lines of the files that were counted.
+    pub fn counts(&self) -> &BTreeMap<FilePath, DiffLineCounts> {
+        &self.counts
     }
 
     pub fn inventory_ready(&self) -> bool {
@@ -257,12 +274,22 @@ impl RepositoryReview {
         Some(request)
     }
 
-    pub fn complete_changed_files(&mut self, id: ReviewRequestId, files: Vec<ChangedFile>) -> bool {
+    pub fn complete_changed_files(
+        &mut self,
+        id: ReviewRequestId,
+        list: impl Into<ChangedFileList>,
+    ) -> bool {
+        let ChangedFileList {
+            files,
+            truncated,
+            counts,
+        } = list.into();
         if !matches!(self.inventory, Inventory::Pending(pending) if pending == id) {
             return false;
         }
         let mut paths = BTreeSet::new();
         if files.len() > MAX_STATUS_CHANGES
+            || !(counts.is_empty() || counts.len() == files.len())
             || files.iter().any(|file| {
                 !file.path.within_limit()
                     || file
@@ -276,7 +303,13 @@ impl RepositoryReview {
             return false;
         }
         self.diffs.retain(|entry| paths.contains(&entry.path));
+        self.counts = files
+            .iter()
+            .zip(counts)
+            .filter_map(|(file, counts)| Some((file.path.clone(), counts?)))
+            .collect();
         self.files = files;
+        self.truncated = truncated;
         self.inventory = Inventory::Ready;
         true
     }

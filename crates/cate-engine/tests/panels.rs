@@ -50,10 +50,7 @@ fn shared_global_and_panel_owner_checks_one_whole_batch_including_replacements()
             &batch(vec![Operation::CreatePanel {
                 id: id.clone(),
                 panel: record(PanelKind::Surface),
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("main").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             }]),
             |change| guard.check(change),
         )
@@ -81,10 +78,7 @@ fn stateless_guard_rejects_unregistered_resources_unknown_fields_and_worktree_co
     let guard = PanelDocumentGuard::stateless().unwrap();
     let mut document = Document::default();
     let id = PanelId::new("panel").unwrap();
-    let target = PlacementTarget::Window {
-        window: WindowId::main(),
-        stack: DockId::new("main").unwrap(),
-    };
+    let target = PlacementTarget::window(WindowId::main());
     for mut panel in [record(PanelKind::Editor), record(PanelKind::Surface)] {
         if panel.kind == PanelKind::Surface {
             panel.fields.insert("unknown".into(), serde_json::json!(1));
@@ -204,10 +198,7 @@ fn later_owner_rejection_aborts_earlier_preparations_without_committing_any_owne
         &batch(vec![Operation::CreatePanel {
             id: PanelId::new("rejected").unwrap(),
             panel: record(PanelKind::Surface),
-            target: PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("main").unwrap(),
-            },
+            target: PlacementTarget::window(WindowId::main()),
         }]),
         |change| {
             guard.prepare(change)?.commit();

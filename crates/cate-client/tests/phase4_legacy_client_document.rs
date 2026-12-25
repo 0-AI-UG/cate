@@ -1,7 +1,7 @@
 use cate_client::{DocumentProjection, LayoutHistoryDirection, ProjectionError};
 use cate_model::{
-    Batch, ClientId, DockId, Document, EpochId, Operation, Panel, PanelId, PanelKind,
-    PlacementTarget, WindowId,
+    Batch, ClientId, Document, EpochId, Operation, Panel, PanelId, PanelKind, PlacementTarget,
+    WindowId,
 };
 use cate_protocol::{DocumentEvent, DocumentSnapshot, OperationKey};
 
@@ -98,10 +98,7 @@ fn a_peers_confirmed_panel_creation_leaves_local_undo_empty() {
         1,
         vec![create(
             "peer-panel",
-            PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("main").unwrap(),
-            },
+            PlacementTarget::window(WindowId::main()),
         )],
     );
     assert!(client.visible().panels.contains_key(&id("peer-panel")));
@@ -117,19 +114,12 @@ fn a_peers_confirmed_panel_creation_leaves_local_undo_empty() {
 #[test]
 fn grouped_title_undo_restores_the_untouched_title_and_keeps_a_peers_replacement() {
     let mut client = client();
-    let stack = DockId::new("main").unwrap();
     peer(
         &mut client,
         1,
         vec![
-            create(
-                "first",
-                PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: stack.clone(),
-                },
-            ),
-            create("second", PlacementTarget::Tab { stack, index: 1 }),
+            create("first", PlacementTarget::window(WindowId::main())),
+            create("second", PlacementTarget::window(WindowId::main())),
         ],
     );
     client

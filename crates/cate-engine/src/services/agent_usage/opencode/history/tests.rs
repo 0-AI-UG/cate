@@ -376,3 +376,28 @@ fn opencode_history_rejects_checkpoint_and_replaced_database_images() {
         io::ErrorKind::Interrupted
     );
 }
+
+#[test]
+fn usage_history_reads_the_default_folder_below_home() {
+    let fixture = Fixture::new();
+    fixture.session("local", &fixture.primary, None);
+    fixture.message("local", "msg_local", &fixture.primary, 10);
+    let mut profile = fixture.profile();
+    drop(fixture.writer);
+    let store = fixture.database.parent().unwrap();
+    let person = store.with_file_name("person");
+    for (folder, variable, value) in [
+        (".local/share", "HOME", person.clone()),
+        ("data", "XDG_DATA_HOME", person.join("data")),
+    ] {
+        fs::create_dir_all(person.join(folder)).unwrap();
+        let named = person.join(folder).join("opencode");
+        fs::rename(store, &named).unwrap();
+        profile.environment = BTreeMap::from([(variable.into(), value.to_str().unwrap().into())]);
+        let history =
+            HistoricalOpenCodeUsage::discover_scoped(&profile, &fixture.primary, []).unwrap();
+        assert_eq!(history.sessions().collect::<Vec<_>>(), ["local"]);
+        drop(history);
+        fs::rename(&named, store).unwrap();
+    }
+}

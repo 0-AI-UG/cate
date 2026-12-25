@@ -291,10 +291,7 @@ async fn expanded_folders_refresh_without_replacing_the_active_listing() {
                     worktree: None,
                     fields: Default::default(),
                 },
-                target: cate_model::PlacementTarget::Window {
-                    window: cate_model::WindowId::main(),
-                    stack: cate_model::DockId::new("cached-tree-refresh").unwrap(),
-                },
+                target: cate_model::PlacementTarget::window(cate_model::WindowId::main()),
             }],
             discard: Default::default(),
         })

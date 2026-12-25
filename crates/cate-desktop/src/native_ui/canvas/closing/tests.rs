@@ -1,5 +1,5 @@
 use super::*;
-use cate_model::{Axis, CanvasId, DockId, NodeId, Panel, Rect};
+use cate_model::{CanvasId, DockId, NodeId, Panel, Rect};
 
 fn id(name: &str) -> PanelId {
     PanelId::new(name).unwrap()
@@ -57,23 +57,10 @@ fn on_canvas(canvas: &str, name: &str) -> PlacementTarget {
 /// Terminal `watch`, beside a Terminal `logs`.
 fn document() -> Document {
     let mut document = Document::default();
-    let stack = |name: &str| DockId::new(name).unwrap();
-    let tab = |name: &str| PlacementTarget::Tab {
-        stack: stack(name),
-        index: 0,
-    };
-    let open = |window, name| PlacementTarget::Window {
-        window,
-        stack: stack(name),
-    };
-    create(
-        &mut document,
-        "file",
-        PanelKind::Editor,
-        open(WindowId::main(), "main"),
-    );
-    create(&mut document, "shell", PanelKind::Terminal, tab("main"));
-    create(&mut document, "plan", PanelKind::Canvas, tab("main"));
+    let main = || PlacementTarget::window(WindowId::main());
+    create(&mut document, "file", PanelKind::Editor, main());
+    create(&mut document, "shell", PanelKind::Terminal, main());
+    create(&mut document, "plan", PanelKind::Canvas, main());
     create(
         &mut document,
         "build",
@@ -84,7 +71,7 @@ fn document() -> Document {
         &mut document,
         "side",
         PanelKind::Canvas,
-        open(window(), "detached"),
+        PlacementTarget::window(window()),
     );
     create(
         &mut document,
@@ -96,14 +83,7 @@ fn document() -> Document {
         &mut document,
         "logs",
         PanelKind::Terminal,
-        PlacementTarget::Split {
-            stack: stack("detached"),
-            axis: Axis::Horizontal,
-            ratio: 0.5,
-            before: false,
-            split: stack("split"),
-            new_stack: stack("logs"),
-        },
+        PlacementTarget::window(window()),
     );
     document
 }

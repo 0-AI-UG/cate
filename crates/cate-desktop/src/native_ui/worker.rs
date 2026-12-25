@@ -301,7 +301,7 @@ pub(super) enum Request {
     RenameWorkspace(DesktopWorkspace, String),
     ReviewLayout {
         folder: DesktopWorkspace,
-        operation: Box<cate_model::Operation>,
+        operations: Vec<cate_model::Operation>,
     },
     BrowserPanel {
         folder: DesktopWorkspace,
@@ -2554,6 +2554,11 @@ impl Owner {
                 })
                 .unwrap_or((CONNECTING_STATUS, None, WorkspaceWarnings::default()));
             let changed = document.as_deref() != projection;
+            let window_docks = connection
+                .client()
+                .and_then(|client| client.session().core().projection())
+                .map(|projection| Arc::clone(projection.window_docks()))
+                .unwrap_or_default();
             if changed {
                 document = projection.cloned().map(Arc::new);
             }
@@ -2681,6 +2686,7 @@ impl Owner {
                 .await;
                 files.show_clipboard(&folder, file_clipboard);
                 files.show_root(&folder);
+                files.show_changes(client, &git_ended);
                 if let Some(export) = files
                     .sessions_mut()
                     .find_map(|session| session.take_export(client))
@@ -2756,6 +2762,10 @@ impl Owner {
             }
             let canvas_changed = changed
                 || (document.is_some()
+                    && published_document
+                        .as_ref()
+                        .is_some_and(|published| published.windows != window_docks))
+                || (document.is_some()
                     && published_document.as_ref().is_some_and(|published| {
                         !Arc::ptr_eq(&published.browser_traversal, browser_traversal.controls())
                     }))
@@ -2807,6 +2817,7 @@ impl Owner {
                     published_document = document.as_ref().map(|document| {
                         Arc::new(CanvasDocument {
                             document: Arc::clone(document),
+                            windows: Arc::clone(&window_docks),
                             layout,
                             file_attachment,
                             open_file: canvas_file_open.clone(),
@@ -3520,31 +3531,31 @@ impl Owner {
                 }
                 Some(Request::ReviewLayout {
                     folder: requested,
-                    operation,
+                    operations,
                 }) if requested == folder => {
                     if review.screen().layout_editable
                         && let Some(client) = connection.client_mut()
                     {
-                        let operation = *operation;
-                        let valid = match &operation {
+                        let known = client.session().core().projection();
+                        let is_review = |id: &PanelId| {
+                            known
+                                .and_then(|known| known.confirmed().document.panels.get(id))
+                                .is_some_and(|panel| panel.kind == PanelKind::Review)
+                        };
+                        let valid = operations.iter().all(|operation| match operation {
                             cate_model::Operation::CreatePanel { panel, .. } => {
                                 panel.kind == PanelKind::Review
                             }
-                            cate_model::Operation::RemovePanel { id } => client
-                                .session()
-                                .core()
-                                .projection()
-                                .and_then(|projection| {
-                                    projection.confirmed().document.panels.get(id)
-                                })
-                                .is_some_and(|panel| panel.kind == PanelKind::Review),
+                            cate_model::Operation::RemovePanel { id }
+                            | cate_model::Operation::SetPanelWorktree { id, .. }
+                            | cate_model::Operation::SetReviewSource { id, .. } => is_review(id),
                             _ => false,
-                        };
+                        });
                         if valid {
                             notice = layout_edits.track(
                                 client
                                     .submit(cate_model::Batch {
-                                        operations: vec![operation],
+                                        operations,
                                         discard: Default::default(),
                                     })
                                     .map_err(|_| "The Review panel change could not be queued."),

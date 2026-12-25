@@ -132,7 +132,7 @@ async fn verify_native_patch(multi_file: bool) {
 
         let request = EditHistoryRequest {
             checkout: None,
-            source: Some(terminal.session.clone()),
+            source: Some(terminal.session.panel.clone()),
             before: None,
             limit: MAX_EDIT_HISTORY_PAGE,
         };
@@ -240,6 +240,7 @@ async fn verify_captured_files(
             &EditDiffRequest {
                 record: record.id,
                 path,
+                page: 0,
             },
         )
         .await;
@@ -248,7 +249,12 @@ async fn verify_captured_files(
             assert_eq!(file.coverage, EditCoverage::Unavailable);
             assert!(detail.fragment.is_none());
         } else {
-            assert_eq!(file.coverage, EditCoverage::Fragment);
+            let coverage = if kind == ChangeKind::Added {
+                EditCoverage::Patch
+            } else {
+                EditCoverage::Fragment
+            };
+            assert_eq!(file.coverage, coverage);
             let fragment = detail.fragment.as_ref().unwrap();
             let expected_side = |text: &str| DiffSide::Text {
                 text: if text.is_empty() {

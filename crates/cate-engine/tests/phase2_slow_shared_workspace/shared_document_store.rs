@@ -139,13 +139,7 @@ async fn a_native_mirror_undoes_redoes_and_removes_its_own_confirmed_work_in_ord
         id,
         panel: mut record,
         target,
-    } = terminal_at(
-        &panel,
-        PlacementTarget::Window {
-            window: WindowId::main(),
-            stack: DockId::new("undo-order").unwrap(),
-        },
-    )
+    } = terminal_at(&panel, PlacementTarget::window(WindowId::main()))
     else {
         unreachable!();
     };

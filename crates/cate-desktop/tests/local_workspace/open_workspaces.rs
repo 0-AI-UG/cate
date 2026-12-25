@@ -3,7 +3,7 @@
 
 use super::*;
 use cate_desktop::{OpenConnection, OpenWorkspace, OpenWorkspaces, RunningAt};
-use cate_model::{DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId};
+use cate_model::{Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId};
 use cate_protocol::runtime_rpc::{LifetimeActivity, LifetimeActivityChange, WorkKind};
 
 const GRACE: Duration = Duration::from_secs(1);
@@ -43,10 +43,7 @@ pub(super) async fn add_terminal(client: &mut LocalReconnectSession, panel: &Pan
                     worktree: None,
                     fields: Default::default(),
                 },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("main").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             }],
             discard: Default::default(),
         })

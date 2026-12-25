@@ -105,10 +105,7 @@ fn create(id: &str) -> Operation {
             worktree: None,
             fields: BTreeMap::new(),
         },
-        target: PlacementTarget::Window {
-            window: WindowId::main(),
-            stack: DockId::new("stack").unwrap(),
-        },
+        target: PlacementTarget::window(WindowId::main()),
     }
 }
 fn title(text: &str) -> Operation {
@@ -173,10 +170,7 @@ fn canvas_editor_file_reference_is_confined_and_panel_removal_keeps_the_draft() 
                     worktree: None,
                     fields: BTreeMap::new(),
                 },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("main").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             },
         );
         let create_editor = |path| {
@@ -455,10 +449,7 @@ fn worktree_binding_reservation_is_durable_and_excludes_new_bindings() {
             unreachable!()
         };
         panel.worktree = Some(worktree.clone());
-        *target = PlacementTarget::Window {
-            window: WindowId::new("secondary").unwrap(),
-            stack: DockId::new("secondary").unwrap(),
-        };
+        *target = PlacementTarget::window(WindowId::new("secondary").unwrap());
         blocked(
             handle
                 .apply(mutation("reserved", "client", 3, 2, create_bound))
@@ -596,10 +587,7 @@ fn seed_native_desktop_canvas_fixture() {
                         worktree: None,
                         fields: BTreeMap::new(),
                     },
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("main-stack").unwrap(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 },
             );
             let editor_fixture =
@@ -680,14 +668,7 @@ fn seed_native_desktop_canvas_fixture() {
                     request.batch.operations.push(surface(
                         "aperture-neighbor",
                         "Aperture Neighbor",
-                        PlacementTarget::Split {
-                            stack: DockId::new("main-stack").unwrap(),
-                            new_stack: DockId::new("aperture-neighbor-stack").unwrap(),
-                            split: DockId::new("browser-aperture").unwrap(),
-                            axis: Axis::Horizontal,
-                            ratio: 0.75,
-                            before: false,
-                        },
+                        PlacementTarget::window(WindowId::main()),
                     ));
                 } else {
                     request.batch.operations.extend([
@@ -762,10 +743,7 @@ fn seed_native_desktop_canvas_fixture() {
                         worktree: None,
                         fields: BTreeMap::new(),
                     },
-                    target: PlacementTarget::Window {
-                        window: WindowId::new("browser-detached").unwrap(),
-                        stack: DockId::new("browser-detached-stack").unwrap(),
-                    },
+                    target: PlacementTarget::window(WindowId::new("browser-detached").unwrap()),
                 });
             }
             for (id, x, (kind, title, width, height)) in [
@@ -866,8 +844,8 @@ fn seed_native_desktop_canvas_fixture() {
                         id: RelationId::new("fixture-context-attachment").unwrap(),
                         expected: None,
                         replacement: Some(Box::new(Relation {
-                            from: terminal,
-                            to: docs,
+                            from: docs.into(),
+                            to: terminal.into(),
                             from_side: None,
                             to_side: None,
                             waypoint: None,
@@ -884,7 +862,7 @@ fn seed_native_desktop_canvas_fixture() {
                             worktree: None,
                             fields: BTreeMap::new(),
                         },
-                        target: PlacementTarget::Tab { stack, index: 1 },
+                        target: PlacementTarget::window(WindowId::main()),
                     });
                 }
             }
@@ -1438,10 +1416,7 @@ fn concurrent_clients_are_serialized_and_the_loser_can_rebase() {
         };
         let mut operation = create(panel);
         if let Operation::CreatePanel { target, .. } = &mut operation {
-            *target = PlacementTarget::Tab {
-                stack: DockId::new("stack").unwrap(),
-                index: 1,
-            };
+            *target = PlacementTarget::window(WindowId::main());
         }
         running
             .handle
@@ -1918,7 +1893,7 @@ fn quarantined_document_warning_is_retained_for_late_subscribers() {
 }
 
 #[test]
-fn cyclic_stored_relations_are_quarantined_intact_and_warn_after_restart() {
+fn repeated_stored_relations_are_quarantined_intact_and_warn_after_restart() {
     use cate_model::{Relation, RelationId};
 
     run(async {
@@ -1927,8 +1902,8 @@ fn cyclic_stored_relations_are_quarantined_intact_and_warn_after_restart() {
         let first = PanelId::new("a").unwrap();
         let second = PanelId::new("b").unwrap();
         let relation = |from: &PanelId, to: &PanelId| Relation {
-            from: from.clone(),
-            to: to.clone(),
+            from: from.clone().into(),
+            to: to.clone().into(),
             from_side: None,
             to_side: None,
             waypoint: None,
@@ -1938,7 +1913,8 @@ fn cyclic_stored_relations_are_quarantined_intact_and_warn_after_restart() {
             .apply(mutation("initial", "client", 1, 0, create("a")))
             .await
             .unwrap();
-        let panel = running.handle.snapshot().await.unwrap().document.panels[&first].clone();
+        let mut panel = running.handle.snapshot().await.unwrap().document.panels[&first].clone();
+        panel.kind = PanelKind::Terminal;
         running
             .handle
             .apply(mutation(
@@ -1949,10 +1925,7 @@ fn cyclic_stored_relations_are_quarantined_intact_and_warn_after_restart() {
                 Operation::CreatePanel {
                     id: second.clone(),
                     panel,
-                    target: PlacementTarget::Tab {
-                        stack: DockId::new("stack").unwrap(),
-                        index: 1,
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 },
             ))
             .await
@@ -1983,8 +1956,8 @@ fn cyclic_stored_relations_are_quarantined_intact_and_warn_after_restart() {
             stored["document"]["relations"]["forward"],
             serde_json::to_value(relation(&first, &second)).unwrap()
         );
-        stored["document"]["relations"]["back"] =
-            serde_json::to_value(relation(&second, &first)).unwrap();
+        stored["document"]["relations"]["again"] =
+            serde_json::to_value(relation(&first, &second)).unwrap();
         let original_bytes = serde_json::to_vec_pretty(&stored).unwrap();
         fs::write(&file, &original_bytes).unwrap();
 
@@ -2330,10 +2303,7 @@ fn resume_history_evicts_by_serialized_bytes_without_subscribers() {
                 unreachable!()
             };
             if sequence > 1 {
-                *target = PlacementTarget::Tab {
-                    stack: DockId::new("stack").unwrap(),
-                    index: (sequence - 1) as usize,
-                };
+                *target = PlacementTarget::window(WindowId::main());
             }
             panel.fields.insert(
                 "data".into(),

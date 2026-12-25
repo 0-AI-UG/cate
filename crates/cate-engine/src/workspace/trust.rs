@@ -120,6 +120,9 @@ struct Inner {
     agent_activity: watch::Sender<Option<cate_protocol::agent_rpc::ActivitySnapshot>>,
     agent_changes: watch::Sender<()>,
     agent_edit_changes: watch::Sender<()>,
+    /// Taken only while `state` is held.
+    agent_edits: Mutex<agent_edits::EditStore>,
+    patch_history: crate::repository::patch_history::PatchHistory,
     cleanup_requested: Arc<AtomicBool>,
     /// A prompt longer than a terminal takes at once is being typed.
     typing_long_prompt: AtomicBool,
@@ -1239,6 +1242,8 @@ impl RuntimeEndpoint {
                 process_exits: watch::channel((0, 0)).0,
                 agent_changes: watch::channel(()).0,
                 agent_edit_changes: watch::channel(()).0,
+                agent_edits: Mutex::default(),
+                patch_history: Default::default(),
                 cleanup_requested: Arc::new(AtomicBool::new(false)),
                 typing_long_prompt: AtomicBool::new(false),
                 root_identity,

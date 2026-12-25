@@ -3,7 +3,7 @@ use cate_model::{
     Canvas, Dock, DockId, Document, NodeId, PanelId, PanelSize, Point, Rect, Relation, RelationId,
     Side,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub struct CanvasRelation<'a> {
     pub id: &'a RelationId,
@@ -62,6 +62,15 @@ impl ConnectionCurve {
         *self = Self::new(self.controls, self.arrow);
         self.midpoint = to;
         self.segments[1][2] = to;
+    }
+
+    /// Bends the curve this far to one side of its way.
+    fn pass_beside(&mut self, by: f64) {
+        let end = self.segments[3][2];
+        let (x, y) = (end.x - self.start.x, end.y - self.start.y);
+        let aside = Point { x: -y, y: x };
+        let length = distance(self.start, end).max(1.0);
+        self.move_midpoint(offset(self.midpoint, aside, by / length));
     }
 
     /// How far `at` is from the curve.
@@ -136,9 +145,9 @@ impl CanvasViewport {
     }
 
     /// The relations in view between shown tabs of distinct nodes, one for
-    /// each pair of nodes. `shown` is this client's tab choice for a stack;
-    /// without one its first tab shows. A relation addressed to a covered tab
-    /// has no visible end.
+    /// each pair of nodes and direction. `shown` is this client's tab choice
+    /// for a stack; without one its first tab shows. A relation addressed to a
+    /// covered tab has no visible end.
     pub fn projected_relations<'a>(
         self,
         canvas: &'a Canvas,
@@ -153,24 +162,34 @@ impl CanvasViewport {
                 index_panels(&node.dock, id, rect, &shown, &mut panels);
             }
         }
+        let shown = document.relations.iter().filter_map(|(id, relation)| {
+            let &from = panels.get(relation.from.panel()?)?;
+            let &to = panels.get(relation.to.panel()?)?;
+            Some((id, relation, from, to))
+        });
+        let ways: BTreeSet<_> = shown
+            .clone()
+            .map(|(_, _, (from, _), (to, _))| (from, to))
+            .collect();
         let mut pairs = BTreeMap::new();
-        for (id, relation) in &document.relations {
-            let Some((&(from_node, from), &(to_node, to))) =
-                panels.get(&relation.from).zip(panels.get(&relation.to))
-            else {
+        for (id, relation, (from_node, from), (to_node, to)) in shown {
+            if from_node == to_node {
+                continue;
+            }
+            let Some(mut curve) = self.connection(from, to, relation) else {
                 continue;
             };
-            if from_node != to_node
-                && let Some(curve) = self.connection(from, to, relation)
-                && curve.meets(self.width, self.height)
-            {
+            if relation.waypoint.is_none() && ways.contains(&(to_node, from_node)) {
+                curve.pass_beside(PAIR_BEND * self.zoom);
+            }
+            if curve.meets(self.width, self.height) {
                 let relation = CanvasRelation {
                     id,
                     relation,
                     nodes: [from_node, to_node],
                     curve,
                 };
-                pairs.insert((from_node.min(to_node), from_node.max(to_node)), relation);
+                pairs.insert((from_node, to_node), relation);
             }
         }
         pairs.into_values()
@@ -223,6 +242,10 @@ impl CanvasViewport {
 
 /// How many views away a curve may reach.
 const FARTHEST: f64 = 8.0;
+
+/// How far each of two curves between the same nodes, one each way, passes
+/// beside the straight one, in canvas units.
+const PAIR_BEND: f64 = 24.0;
 
 const ARROW_LENGTH: f64 = 8.0;
 const ARROW_HALF_WIDTH: f64 = 4.0;
@@ -472,8 +495,8 @@ mod tests {
 
     fn relation(to: &str) -> Relation {
         Relation {
-            from: PanelId::new("a").unwrap(),
-            to: PanelId::new(to).unwrap(),
+            from: PanelId::new("a").unwrap().into(),
+            to: PanelId::new(to).unwrap().into(),
             from_side: None,
             to_side: None,
             waypoint: None,
@@ -579,7 +602,7 @@ mod tests {
     }
 
     #[test]
-    fn projects_one_line_in_view_for_each_pair_of_nodes() {
+    fn projects_one_line_in_view_for_each_pair_of_nodes_and_direction() {
         let canvas = Canvas {
             nodes: [
                 node("first", 0.0, &["a", "sibling"]),
@@ -588,6 +611,7 @@ mod tests {
             ]
             .into_iter()
             .collect(),
+            ..Default::default()
         };
         let mut document = Document::default();
         for id in ["b", "sibling", "offscreen", "other-canvas"] {
@@ -596,21 +620,41 @@ mod tests {
                 .insert(RelationId::new(id).unwrap(), relation(id));
         }
         let again = Relation {
-            from: PanelId::new("sibling").unwrap(),
+            from: PanelId::new("sibling").unwrap().into(),
             ..relation("b")
         };
         let id = RelationId::new("again").unwrap();
         document.relations.insert(id, again);
+        let back = Relation {
+            from: PanelId::new("b").unwrap().into(),
+            ..relation("a")
+        };
+        document
+            .relations
+            .insert(RelationId::new("c-back").unwrap(), back);
+        // A line from an area is not drawn yet, and hides no other.
+        let area = Relation {
+            from: cate_model::RelationEnd::Area {
+                id: cate_model::AreaId::new("area").unwrap(),
+                port: cate_model::AreaPort::Out,
+            },
+            ..relation("b")
+        };
+        document
+            .relations
+            .insert(RelationId::new("z").unwrap(), area);
         let viewport = CanvasViewport::new(Point { x: 0.0, y: 0.0 }, 1.0, 200.0, 150.0).unwrap();
         let visible: Vec<_> = viewport.visible_relations(&canvas, &document).collect();
         // The line to a node out of view leaves the view.
         let ids: Vec<_> = visible.iter().map(|line| line.id.as_str()).collect();
-        assert_eq!(ids, ["b", "offscreen"]);
+        assert_eq!(ids, ["b", "offscreen", "c-back"]);
         let nodes = visible[0].nodes.map(NodeId::as_str);
         assert_eq!(nodes, ["first", "second"]);
         assert_eq!(visible[0].curve.start, Point { x: 40.0, y: 20.0 });
         assert_eq!(visible[0].curve.segments[3][2], Point { x: 100.0, y: 20.0 });
-        assert_eq!(visible[0].curve.midpoint, Point { x: 70.0, y: 20.0 });
+        // Lines both ways pass beside each other.
+        assert_eq!(visible[0].curve.midpoint, Point { x: 70.0, y: 44.0 });
+        assert_eq!(visible[2].curve.midpoint, Point { x: 70.0, y: -4.0 });
     }
 
     #[test]
@@ -672,6 +716,7 @@ mod tests {
             nodes: [(source.clone(), first), node("second", 100.0, &["b"])]
                 .into_iter()
                 .collect(),
+            ..Default::default()
         };
         let mut document = Document::default();
         document
@@ -707,6 +752,7 @@ mod tests {
             ]
             .into_iter()
             .collect(),
+            ..Default::default()
         };
         let mut document = Document::default();
         document

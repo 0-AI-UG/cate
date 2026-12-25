@@ -14,8 +14,22 @@ fn canvas_dock_destination_follows_an_owner_tab_into_a_detached_window() {
     let mut document = Document::default();
     let canvas = CanvasId::new("canvas").unwrap();
     let owner = PanelId::new("owner").unwrap();
-    let main = DockId::new("main-tabs").unwrap();
-    let detached = DockId::new("detached-tabs").unwrap();
+    // Every window as one stack named after it.
+    let windows = |document: &Document| -> cate_client::WindowDocks {
+        let windows = document
+            .windows
+            .iter()
+            .filter(|(_, window)| !window.panels.is_empty());
+        let stack = |(id, window): (&WindowId, &cate_model::Window)| {
+            let stack = Dock::Stack {
+                id: DockId::new(id.as_str()).unwrap(),
+                panels: window.panels.clone(),
+            };
+            (id.clone(), stack)
+        };
+        windows.map(stack).collect()
+    };
+    let shown_at = |stack: &str, index| Some((DockId::new(stack).unwrap(), index));
     let panel = |kind, canvas| Panel {
         title: String::new(),
         kind,
@@ -30,26 +44,17 @@ fn canvas_dock_destination_follows_an_owner_tab_into_a_detached_window() {
                     Operation::CreatePanel {
                         id: PanelId::new("main-tab").unwrap(),
                         panel: panel(PanelKind::Surface, None),
-                        target: PlacementTarget::Window {
-                            window: WindowId::main(),
-                            stack: main.clone(),
-                        },
+                        target: PlacementTarget::window(WindowId::main()),
                     },
                     Operation::CreatePanel {
                         id: owner.clone(),
                         panel: panel(PanelKind::Canvas, Some(canvas.clone())),
-                        target: PlacementTarget::Tab {
-                            stack: main.clone(),
-                            index: 1,
-                        },
+                        target: PlacementTarget::window(WindowId::main()),
                     },
                     Operation::CreatePanel {
                         id: PanelId::new("detached-tab").unwrap(),
                         panel: panel(PanelKind::Surface, None),
-                        target: PlacementTarget::Window {
-                            window: WindowId::new("detached").unwrap(),
-                            stack: detached.clone(),
-                        },
+                        target: PlacementTarget::window(WindowId::new("detached").unwrap()),
                     },
                     Operation::CreatePanel {
                         id: PanelId::new("canvas-child").unwrap(),
@@ -72,17 +77,17 @@ fn canvas_dock_destination_follows_an_owner_tab_into_a_detached_window() {
             |_| Ok(()),
         )
         .unwrap();
-    assert_eq!(canvas_host_stack(&document, Some(&canvas)), Some((main, 1)));
+    assert_eq!(
+        canvas_host_stack(&document, &windows(&document), Some(&canvas)),
+        shown_at("main", 1)
+    );
 
     document
         .apply_batch(
             &Batch {
                 operations: vec![Operation::MovePanel {
                     id: owner,
-                    target: PlacementTarget::Tab {
-                        stack: detached.clone(),
-                        index: 1,
-                    },
+                    target: PlacementTarget::window(WindowId::new("detached").unwrap()),
                 }],
                 discard: Default::default(),
             },
@@ -90,8 +95,8 @@ fn canvas_dock_destination_follows_an_owner_tab_into_a_detached_window() {
         )
         .unwrap();
     assert_eq!(
-        canvas_host_stack(&document, Some(&canvas)),
-        Some((detached, 1))
+        canvas_host_stack(&document, &windows(&document), Some(&canvas)),
+        shown_at("detached", 1)
     );
 }
 
@@ -269,60 +274,22 @@ fn one_hundred_editors_and_a_terminal_keep_exact_visible_docks_through_120_zoom_
 
 #[test]
 fn a_removed_maximized_stack_projects_the_surviving_dock_instead_of_an_empty_window() {
-    use cate_model::{Batch, Document, Operation, Panel, PanelKind, Window, WindowId};
-
     let left = DockId::new("left").unwrap();
     let right = DockId::new("right").unwrap();
     let removed = PanelId::new("terminal-a").unwrap();
     let retained = PanelId::new("terminal-b").unwrap();
-    let main = WindowId::main();
-    let panel = |title: &str| Panel {
-        title: title.into(),
-        kind: PanelKind::Surface,
-        fields: Default::default(),
-        canvas: None,
-        worktree: None,
-    };
-    let mut document = Document {
-        panels: [
-            (removed.clone(), panel("Left")),
-            (retained.clone(), panel("Right")),
-        ]
-        .into(),
-        windows: [(
-            main.clone(),
-            Window {
-                dock: Some(split_dock()),
-            },
-        )]
-        .into(),
-        ..Document::default()
-    };
     let full = Rect {
         x: 0.0,
         y: 0.0,
         width: 1040.0,
         height: 700.0,
     };
-    let frames = window_stack_frames(
-        document.windows[&main].dock.as_ref().unwrap(),
-        full,
-        None,
-        Some(&left),
-    );
+    let dock = split_dock();
+    let frames = window_stack_frames(&dock, full, None, Some(&left));
     assert_eq!(frames.stacks.len(), 1);
     assert_eq!(frames.stacks[0].panels, std::slice::from_ref(&removed));
 
-    document
-        .apply_batch(
-            &Batch {
-                operations: vec![Operation::RemovePanel { id: removed }],
-                discard: Default::default(),
-            },
-            |_| Ok(()),
-        )
-        .unwrap();
-    let surviving = document.windows[&main].dock.as_ref().unwrap();
+    let surviving = &dock.without(&removed).unwrap();
     let stale_maximize = window_stack_frames(surviving, full, None, Some(&left));
     let regular = window_stack_frames(surviving, full, None, None);
     assert_eq!(stale_maximize.stacks, regular.stacks);
@@ -369,6 +336,7 @@ fn the_canvas_projection_keeps_common_nodes_through_a_same_size_visibility_swap(
             )
         })
         .collect(),
+        ..Default::default()
     };
     let frame_ids = |viewport: CanvasViewport, width| {
         viewport

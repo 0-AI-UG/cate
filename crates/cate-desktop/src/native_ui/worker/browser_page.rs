@@ -2427,9 +2427,7 @@ async fn observe_web_page(
 mod tests {
     use super::*;
     use cate_client::{DocumentConnection, DocumentProjection};
-    use cate_model::{
-        Batch, BrowserTab, ClientId, DockId, Panel, PanelKind, PlacementTarget, WindowId,
-    };
+    use cate_model::{Batch, BrowserTab, ClientId, Panel, PanelKind, PlacementTarget, WindowId};
     use cate_protocol::DocumentSnapshot;
 
     #[test]
@@ -2663,10 +2661,7 @@ mod tests {
                 operations: vec![Operation::CreatePanel {
                     id: original.panel.clone(),
                     panel: panel.clone(),
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("stack").unwrap(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 }],
                 discard: Default::default(),
             })

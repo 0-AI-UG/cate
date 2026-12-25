@@ -69,30 +69,13 @@ impl Workspace {
     }
 
     async fn create(&mut self, names: &[&str]) -> Vec<PanelId> {
-        let stack = DockId::new("shared-document").unwrap();
         let ids = names
             .iter()
             .map(|name| PanelId::new(*name).unwrap())
             .collect::<Vec<_>>();
         let operations = ids
             .iter()
-            .enumerate()
-            .map(|(index, id)| {
-                terminal_at(
-                    id,
-                    if index == 0 {
-                        PlacementTarget::Window {
-                            window: WindowId::main(),
-                            stack: stack.clone(),
-                        }
-                    } else {
-                        PlacementTarget::Tab {
-                            stack: stack.clone(),
-                            index,
-                        }
-                    },
-                )
-            })
+            .map(|id| terminal_at(id, PlacementTarget::window(WindowId::main())))
             .collect();
         self.a
             .submit(Batch {
@@ -206,10 +189,9 @@ async fn an_offline_client_replays_its_valid_title_and_catches_up_to_a_peer_add_
     workspace.b.stop();
     assert!(matches!(workspace.b.state(), ReconnectState::Stopped));
     let added = PanelId::new("added-while-peer-offline").unwrap();
-    let stack = DockId::new("shared-document").unwrap();
     submit(
         &mut workspace.a,
-        terminal_at(&added, PlacementTarget::Tab { stack, index: 2 }),
+        terminal_at(&added, PlacementTarget::window(WindowId::main())),
     );
     submit(
         &mut workspace.a,

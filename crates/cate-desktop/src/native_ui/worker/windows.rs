@@ -422,9 +422,8 @@ mod tests {
         other: &mut WindowPorts,
         folder: &DesktopWorkspace,
         id: &str,
-        tab: usize,
     ) {
-        use cate_model::{DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId};
+        use cate_model::{Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId};
         let epoch = {
             let shown = window
                 .snapshots
@@ -457,17 +456,7 @@ mod tests {
                     },
                     // The first panel founds the main window's dock; later
                     // panels join it as tabs.
-                    target: if tab == 0 {
-                        PlacementTarget::Window {
-                            window: WindowId::main(),
-                            stack: DockId::new("shared-stack").unwrap(),
-                        }
-                    } else {
-                        PlacementTarget::Tab {
-                            stack: DockId::new("shared-stack").unwrap(),
-                            index: tab,
-                        }
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 }),
             })
             .await
@@ -680,8 +669,8 @@ mod tests {
                     "the second window did not take its own recovery slot"
                 );
                 // Both windows edit the one workspace as separate clients.
-                edit_reaches(&mut second, &mut first, &folder, "second-window-editor", 0).await;
-                edit_reaches(&mut first, &mut second, &folder, "first-window-editor", 1).await;
+                edit_reaches(&mut second, &mut first, &folder, "second-window-editor").await;
+                edit_reaches(&mut first, &mut second, &folder, "first-window-editor").await;
 
                 // Back on Welcome, another workspace opens in it as its own
                 // client; the first window keeps the shared workspace.

@@ -340,7 +340,8 @@ impl WorkspaceCanvas {
         position: Point,
         drag: &PanelDrag,
     ) -> Option<PanelDrop> {
-        let dock = self.document.windows.get(id)?.dock.as_ref();
+        self.document.windows.get(id)?;
+        let dock = self.windows.get(id);
         let size = self.dock_state.detached_content.get(id)?.bounds.size;
         let full = Rect {
             x: 0.0,
@@ -478,11 +479,7 @@ impl WorkspaceCanvas {
             }
         });
         let lone_detached = self.document.windows.iter().any(|(id, record)| {
-            *id != WindowId::main()
-                && matches!(
-                    &record.dock,
-                    Some(cate_model::Dock::Stack { panels, .. }) if panels == std::slice::from_ref(panel)
-                )
+            *id != WindowId::main() && record.panels == std::slice::from_ref(panel)
         });
         self.panel_drag = Some(PanelDrag {
             epoch,
@@ -706,10 +703,7 @@ impl WorkspaceCanvas {
                 }
                 Some(PanelTarget::EmptyMain) => {
                     if let Some((stack, _)) = fresh_ids() {
-                        let target = PlacementTarget::Window {
-                            window: WindowId::main(),
-                            stack: stack.clone(),
-                        };
+                        let target = PlacementTarget::window(WindowId::main());
                         if self.send_move(drag.epoch, &drag.panel, target) {
                             self.active_tabs.insert(stack, drag.panel.clone());
                         }

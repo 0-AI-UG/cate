@@ -2,9 +2,7 @@
 
 use cate_client::DocumentConnectionState;
 use cate_desktop::LocalDocumentSession;
-use cate_model::{
-    Batch, ClientId, DockId, Operation, PanelId, Placement, PlacementTarget, WindowId,
-};
+use cate_model::{Batch, ClientId, Operation, PanelId, Placement, PlacementTarget, WindowId};
 use cate_protocol::ClientDeclaration;
 use std::{env, fs, os::unix::fs::FileTypeExt, path::PathBuf, time::Duration};
 
@@ -57,14 +55,10 @@ fn edit_the_signed_detached_panel_from_the_fixture_peer() {
                     if (*window == WindowId::main()) == expected_main)
                 );
                 let detached = WindowId::new("detached-peer-window").unwrap();
-                let stack = DockId::new("detached-peer-stack").unwrap();
                 let operation = match action.as_str() {
                     "detach" => Operation::MovePanel {
                         id: panel.clone(),
-                        target: PlacementTarget::Window {
-                            window: detached.clone(),
-                            stack: stack.clone(),
-                        },
+                        target: PlacementTarget::window(detached.clone()),
                     },
                     "rename" => Operation::SetTitle {
                         id: panel.clone(),
@@ -87,7 +81,6 @@ fn edit_the_signed_detached_panel_from_the_fixture_peer() {
                         && document.placements().unwrap()[&panel]
                             == (Placement::Window {
                                 window: detached.clone(),
-                                stack: stack.clone(),
                                 index: 0,
                             })
                     {

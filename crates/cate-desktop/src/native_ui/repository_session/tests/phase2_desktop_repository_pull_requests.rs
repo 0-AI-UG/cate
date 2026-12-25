@@ -299,8 +299,10 @@ impl Live {
     /// Runs the session's requests until the overlay is `done`.
     async fn drive(&mut self, done: impl Fn(&RepositorySnapshot) -> bool) {
         let mut tick = tokio::time::interval(Duration::from_millis(25));
+        let ended = std::sync::Arc::default();
         let reached = tokio::time::timeout(Duration::from_secs(60), async {
             while !done(snapshot(&self.session)) {
+                self.session.drive(&mut self.client, false, &ended);
                 self.session.step(&mut self.client).await;
                 tokio::select! {
                     result = self.client.step() => { result.unwrap(); }
@@ -340,7 +342,6 @@ impl Live {
 }
 
 #[tokio::test(flavor = "current_thread")]
-#[ignore = "requires CATE_TEST_ENGINE"]
 async fn a_signed_out_list_signs_in_and_then_shows_the_accounts_pull_requests() {
     let mut live = Live::start().await;
     live.session
@@ -382,7 +383,6 @@ async fn a_signed_out_list_signs_in_and_then_shows_the_accounts_pull_requests() 
 
 /// Settings › GitHub on its own: the account, then the same sign-in.
 #[tokio::test(flavor = "current_thread")]
-#[ignore = "requires CATE_TEST_ENGINE"]
 async fn the_settings_page_shows_the_account_after_signing_in() {
     use crate::native_ui::github_account::{GitHubAccount, GitHubAccountIntent};
     use cate_protocol::github_rpc::GitHubConnectionStatus;
@@ -448,7 +448,6 @@ async fn the_settings_page_shows_the_account_after_signing_in() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-#[ignore = "requires CATE_TEST_ENGINE"]
 async fn open_in_cate_lists_only_what_the_pull_request_changed() {
     let mut live = Live::start().await;
     let (workspace, home) = (live.run.root().join("p"), live.run.root().join("h"));

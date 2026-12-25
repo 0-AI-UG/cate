@@ -28,6 +28,7 @@ mod errors;
 mod file_drop;
 mod file_export;
 mod files;
+mod files_changes;
 mod files_panels;
 mod files_session;
 mod files_views;
@@ -52,6 +53,7 @@ mod repository_diff;
 mod repository_session;
 mod review;
 mod review_session;
+mod review_tree;
 mod saved_passwords;
 mod settings;
 mod settings_pages;
@@ -294,6 +296,7 @@ pub(super) fn run(started: impl FnOnce(&mut gpui_kit::App) + 'static) -> io::Res
         .detach();
         editor::bind_keys(cx);
         files::bind_keys(cx);
+        review::bind_keys(cx);
         palette::bind_keys(cx);
         message_dialog::install(cx);
         design::install_menus(cx);
@@ -1202,6 +1205,7 @@ impl WorkspacesView {
                     intent: RepositoryIntent::Action(action),
                 });
             })
+            .with_folder(workspace_name(folder), workspace_label(folder))
         });
         self.repository = Some((folder.clone(), pane));
     }

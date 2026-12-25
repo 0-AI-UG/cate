@@ -1,8 +1,8 @@
-//! Canvas connections. A relation goes from one panel to another (no kind,
-//! no label): the canvas draws a neutral curve with an arrowhead at the
-//! target and a control in the middle that removes or bends it. Selecting a
-//! node lights up the relation graph of each panel it shows, the pointer the
-//! line it is on. A click on the port (`relation_port`) or "Connect
+//! Canvas connections. Context flows along a relation from one panel to
+//! another: the canvas draws a neutral curve with an arrowhead at the one that
+//! gets it and a control in the middle that removes or bends it. Selecting a
+//! node lights up what flows into and out of each panel it shows, the pointer
+//! the line it is on. A click on the port (`relation_port`) or "Connect
 //! to" lists the panels a panel can connect to.
 
 use super::WorkspaceCanvas;
@@ -13,7 +13,8 @@ use crate::native_ui::{
 };
 use cate_desktop::{CanvasRelation, CanvasViewport, ConnectionCurve};
 use cate_model::{
-    Canvas, CanvasId, Dock, DockId, EpochId, NodeId, PanelId, Point, Rect, Relation, RelationId,
+    Canvas, CanvasId, Dock, DockId, EpochId, NodeId, PanelId, Point, Rect, Relation, RelationEnd,
+    RelationId,
 };
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, Bounds, BoxShadow, ClickEvent, Context,
@@ -67,8 +68,8 @@ impl RelationBend {
     }
 }
 
-/// What a canvas lights up for its selected nodes: the relation graph of
-/// each panel they show, walked from any panel (legacy `relationHighlight`).
+/// What a canvas lights up for its selected nodes: what flows into and out of
+/// each panel they show.
 pub(super) fn highlighted<'a>(
     document: &cate_model::Document,
     canvas: &'a cate_model::Canvas,
@@ -556,16 +557,29 @@ impl WorkspaceCanvas {
             && record.is_some_and(|record| record.kind.takes_part_in_relations())
     }
 
+    /// The way context would flow between two panels, when either can get it.
+    fn relation_way(&self, a: &PanelId, b: &PanelId) -> Option<(RelationEnd, RelationEnd)> {
+        let (a, b) = (a.clone().into(), b.clone().into());
+        let (from, to) = self.document.relation_way(&a, &b)?;
+        Some((from.clone(), to.clone()))
+    }
+
+    /// Whether these panels can be connected.
+    pub(super) fn may_connect_to(&self, source: &PanelId, target: &PanelId) -> bool {
+        self.may_connect(target) && self.relation_way(source, target).is_some()
+    }
+
     /// Every panel of the workspace that `source` can connect to and is not
-    /// connected to yet, with its title.
+    /// connected to that way yet, with its title.
     pub(super) fn connection_targets(&self, source: &PanelId) -> Vec<(&PanelId, &str)> {
         if !self.may_connect(source) {
             return Vec::new();
         }
         let others = self.document.panels.iter().filter(|(panel, _)| {
-            *panel != source
-                && self.may_connect(panel)
-                && self.document.relation_between(source, panel).is_none()
+            self.may_connect_to(source, panel)
+                && self
+                    .relation_way(source, panel)
+                    .is_some_and(|(from, to)| self.document.relation_between(&from, &to).is_none())
         });
         others
             .map(|(panel, record)| {
@@ -582,17 +596,21 @@ impl WorkspaceCanvas {
             .collect()
     }
 
-    /// Connects `from` to `to`, through `sides` when a drop chose them. A
-    /// pair shares one connection, so a pair already connected either way
-    /// is updated instead.
+    /// Connects `a` to `b`, through `sides` when a drop chose them, the way
+    /// context can flow. Panels already connected that way get those sides.
     pub(super) fn connect_panels(
         &mut self,
-        from: PanelId,
-        to: PanelId,
+        a: PanelId,
+        b: PanelId,
         sides: Option<(cate_model::Side, cate_model::Side)>,
     ) {
-        let Some(id) = new_relation_id() else {
+        let (Some(id), Some((from, to))) = (new_relation_id(), self.relation_way(&a, &b)) else {
             return;
+        };
+        let sides = if from.panel() == Some(&a) {
+            sides
+        } else {
+            sides.map(|(a, b)| (b, a))
         };
         let relation = Relation {
             from,
@@ -694,8 +712,8 @@ mod tests {
             canvas: CanvasId::new("canvas").unwrap(),
             id: RelationId::new("edge").unwrap(),
             expected: Relation {
-                from: PanelId::new("source").unwrap(),
-                to: PanelId::new("target").unwrap(),
+                from: PanelId::new("source").unwrap().into(),
+                to: PanelId::new("target").unwrap().into(),
                 from_side: Some(Side::Right),
                 to_side: Some(Side::Left),
                 waypoint: None,

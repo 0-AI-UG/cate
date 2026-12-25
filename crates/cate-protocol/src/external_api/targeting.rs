@@ -339,10 +339,13 @@ pub fn resolve_panel(
             ),
         ));
     }
-    let stack = |p: &Placement| match p {
-        Placement::Window { stack, .. } | Placement::Canvas { stack, .. } => stack.clone(),
+    // The panels a person sees together: a window's, or the tabs of one stack
+    // on a canvas. How a window is split is each client's own.
+    let together = |a: &Placement, b: &Placement| match (a, b) {
+        (Placement::Window { window: a, .. }, Placement::Window { window: b, .. }) => a == b,
+        (Placement::Canvas { stack: a, .. }, Placement::Canvas { stack: b, .. }) => a == b,
+        _ => false,
     };
-    let group = stack(&placements[caller]);
     let all: BTreeSet<_> = document
         .panels
         .keys()
@@ -351,7 +354,7 @@ pub fn resolve_panel(
         .collect();
     let local: BTreeSet<_> = all
         .iter()
-        .filter(|id| stack(&placements[*id]) == group)
+        .filter(|id| together(&placements[*id], &placements[caller]))
         .cloned()
         .collect();
     if local.len() == 1 {

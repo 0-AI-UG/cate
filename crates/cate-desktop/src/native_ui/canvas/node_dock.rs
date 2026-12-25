@@ -1082,12 +1082,10 @@ impl WorkspaceCanvas {
                     .nodes
                     .values()
                     .any(|node| split_ratios(&node.dock, &drag.split) == Some(&drag.stored))
-            }) || self.document.windows.values().any(|window| {
-                window
-                    .dock
-                    .as_ref()
-                    .is_some_and(|dock| split_ratios(dock, &drag.split) == Some(&drag.stored))
-            }));
+            }) || self
+                .windows
+                .values()
+                .any(|dock| split_ratios(dock, &drag.split) == Some(&drag.stored)));
         if !current {
             self.split_drag = None;
         }

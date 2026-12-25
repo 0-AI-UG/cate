@@ -3440,10 +3440,7 @@ fn terminal_panel_batch(id: &cate_model::PanelId) -> cate_model::Batch {
                 worktree: None,
                 fields: BTreeMap::new(),
             },
-            target: PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("main").unwrap(),
-            },
+            target: PlacementTarget::window(WindowId::main()),
         }],
         discard: Default::default(),
     }
@@ -3762,7 +3759,6 @@ fn recoverable_window_close_restores_finished_terminals_and_stateless_panels_ato
         );
         observe(&mut client, 0).await;
         let window = WindowId::new("detached").unwrap();
-        let stack = DockId::new("detached").unwrap();
         let panels = [
             PanelId::new("first").unwrap(),
             PanelId::new("second").unwrap(),
@@ -3780,17 +3776,7 @@ fn recoverable_window_close_restores_finished_terminals_and_stateless_panels_ato
                 if index == 2 {
                     panel.kind = PanelKind::Surface;
                 }
-                let target = if index == 0 {
-                    PlacementTarget::Window {
-                        window: window.clone(),
-                        stack: stack.clone(),
-                    }
-                } else {
-                    PlacementTarget::Tab {
-                        stack: stack.clone(),
-                        index,
-                    }
-                };
+                let target = PlacementTarget::window(window.clone());
                 Operation::CreatePanel {
                     id: id.clone(),
                     panel,
@@ -3808,10 +3794,7 @@ fn recoverable_window_close_restores_finished_terminals_and_stateless_panels_ato
                 worktree: None,
                 fields: BTreeMap::new(),
             },
-            target: PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("main").unwrap(),
-            },
+            target: PlacementTarget::window(WindowId::main()),
         });
         client
             .submit(Batch {
@@ -3976,7 +3959,6 @@ fn evicted_terminal_window_undo_leaves_earlier_history_reachable() {
             .map(|name| PanelId::new(name).unwrap())
             .collect();
         let window = WindowId::new("detached").unwrap();
-        let detached = DockId::new("detached").unwrap();
         let mut create = terminal_panel_batch(&surface);
         if let Operation::CreatePanel { panel, .. } = &mut create.operations[0] {
             panel.kind = PanelKind::Surface;
@@ -3986,18 +3968,9 @@ fn evicted_terminal_window_undo_leaves_earlier_history_reachable() {
             let mut batch = terminal_panel_batch(id);
             if let Operation::CreatePanel { target, .. } = &mut batch.operations[0] {
                 *target = match index {
-                    0 => PlacementTarget::Window {
-                        window: window.clone(),
-                        stack: detached.clone(),
-                    },
-                    1 => PlacementTarget::Tab {
-                        stack: detached.clone(),
-                        index: 1,
-                    },
-                    _ => PlacementTarget::Tab {
-                        stack: DockId::new("main").unwrap(),
-                        index: index - 1,
-                    },
+                    0 => PlacementTarget::window(window.clone()),
+                    1 => PlacementTarget::window(window.clone()),
+                    _ => PlacementTarget::window(WindowId::main()),
                 };
             }
             create.operations.extend(batch.operations);
@@ -7571,10 +7544,7 @@ fn verified_provider_titles_reach_panels_without_a_conversation_client() {
         let mut create = terminal_panel_batch(&second);
         if let Operation::CreatePanel { panel, target, .. } = &mut create.operations[0] {
             panel.title = cate_model::TERMINAL_DEFINITION.default_title.into();
-            *target = cate_model::PlacementTarget::Tab {
-                stack: cate_model::DockId::new("main").unwrap(),
-                index: 1,
-            };
+            *target = cate_model::PlacementTarget::window(cate_model::WindowId::main());
         }
         assert!(matches!(
             panel_change(&mut peer, &epoch, 2, initial.sequence, create).await,
@@ -7991,7 +7961,7 @@ fn opencode_conversation_reads_both_layouts_and_live_wal_updates() {
             &mut peer,
             &agent::EditHistoryRequest {
                 checkout: None,
-                source: Some(target.session.clone()),
+                source: Some(target.session.panel.clone()),
                 before: None,
                 limit: 8,
             },
@@ -8015,6 +7985,7 @@ fn opencode_conversation_reads_both_layouts_and_live_wal_updates() {
             &agent::EditDiffRequest {
                 record: edit.id,
                 path,
+                page: 0,
             },
         )
         .await
@@ -8049,6 +8020,7 @@ fn opencode_conversation_reads_both_layouts_and_live_wal_updates() {
             &agent::EditDiffRequest {
                 record: creation.id,
                 path,
+                page: 0,
             },
         )
         .await
@@ -9040,10 +9012,7 @@ fn shell_links_resolve_in_its_directory_and_only_a_running_program_guards_close(
                     worktree: None,
                     fields: BTreeMap::new(),
                 },
-                target: PlacementTarget::Tab {
-                    stack: DockId::new("main").unwrap(),
-                    index: 2,
-                },
+                target: PlacementTarget::window(cate_model::WindowId::main()),
             },
         );
         let created = panel_change(&mut peer, &epoch, 2, 1, batch).await;
@@ -9845,16 +9814,8 @@ async fn create_caller_panels(peer: &mut ScreenPeer, epoch: &cate_model::EpochId
         operations: vec![],
         discard: Default::default(),
     };
-    for (index, name) in names.iter().enumerate() {
-        let mut create = terminal_panel_batch(&cate_model::PanelId::new(*name).unwrap());
-        if index > 0
-            && let cate_model::Operation::CreatePanel { target, .. } = &mut create.operations[0]
-        {
-            *target = cate_model::PlacementTarget::Tab {
-                stack: cate_model::DockId::new("main").unwrap(),
-                index,
-            };
-        }
+    for name in names {
+        let create = terminal_panel_batch(&cate_model::PanelId::new(*name).unwrap());
         batch.operations.extend(create.operations);
     }
     let result = panel_change(peer, epoch, 1, 0, batch).await;
@@ -10355,10 +10316,7 @@ fn caller_targeting_uses_actual_placement_presence_and_session_owned_retry_recei
                 Batch {
                     operations: vec![Operation::MovePanel {
                         id: PanelId::new("outside").unwrap(),
-                        target: PlacementTarget::Window {
-                            window: WindowId::new("other").unwrap(),
-                            stack: DockId::new("other").unwrap()
-                        }
+                        target: PlacementTarget::window(WindowId::new("other").unwrap())
                     }],
                     discard: Default::default()
                 }

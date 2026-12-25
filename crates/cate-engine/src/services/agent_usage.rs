@@ -2,6 +2,8 @@
 
 use cate_model::AgentProvider;
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(unix)]
+use std::path::{Component, Path, PathBuf};
 
 #[cfg(unix)]
 #[path = "agent_usage/claude.rs"]
@@ -40,6 +42,46 @@ pub(crate) use model_rates::{ModelRates, RateTable};
 #[cfg(unix)]
 #[path = "agent_usage/price_file.rs"]
 pub(crate) mod price_file;
+
+/// Where the agent keeps its sessions: the folder, or for OpenCode the
+/// database, that its environment names, else its default below the home.
+#[cfg(unix)]
+pub(crate) fn agent_store(
+    provider: AgentProvider,
+    environment: impl Fn(&str) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    let named = |variable: &str| environment(variable).filter(|path| !path.as_os_str().is_empty());
+    let (variable, default) = match provider {
+        AgentProvider::ClaudeCode => ("CLAUDE_CONFIG_DIR", ".claude"),
+        AgentProvider::Codex => ("CODEX_HOME", ".codex"),
+        AgentProvider::Pi => ("PI_CODING_AGENT_DIR", ".pi/agent"),
+        AgentProvider::OpenCode => ("OPENCODE_DB", ".local/share/opencode/opencode.db"),
+    };
+    named(variable)
+        .or_else(|| {
+            (provider == AgentProvider::OpenCode)
+                .then(|| named("XDG_DATA_HOME"))
+                .flatten()
+                .map(|data| data.join("opencode/opencode.db"))
+        })
+        .or_else(|| named("HOME").map(|home| home.join(default)))
+}
+
+/// The session store of a launch profile, when it is a plain absolute path.
+#[cfg(unix)]
+pub(crate) fn profile_store(
+    provider: AgentProvider,
+    profile: &crate::AgentLaunchProfile,
+) -> Option<PathBuf> {
+    agent_store(provider, |variable| {
+        profile.environment.get(variable).map(PathBuf::from)
+    })
+    .filter(|path: &PathBuf| {
+        path.is_absolute()
+            && Path::components(path)
+                .all(|part| matches!(part, Component::RootDir | Component::Normal(_)))
+    })
+}
 
 #[cfg(unix)]
 #[derive(Clone, Default)]

@@ -579,9 +579,7 @@ fn native_presence_uses_admission_metadata_exact_reports_and_disconnect_cleanup_
 #[test]
 #[ignore = "gap: workspace-document-edit-does-not-refresh-presence"]
 fn an_accepted_document_edit_advances_the_editing_peers_last_activity() {
-    use cate_model::{
-        Batch, ClientId, DockId, Operation, Panel, PanelKind, PlacementTarget, WindowId,
-    };
+    use cate_model::{Batch, ClientId, Operation, Panel, PanelKind, PlacementTarget, WindowId};
     use cate_protocol::{DocumentMutation, DocumentRpcResult, OperationKey};
 
     fn focused<'a>(snapshot: &'a PresenceSnapshot, name: &str) -> &'a rpc::PresenceEntry {
@@ -670,10 +668,7 @@ fn an_accepted_document_edit_advances_the_editing_peers_last_activity() {
                             worktree: None,
                             fields: Default::default(),
                         },
-                        target: PlacementTarget::Window {
-                            window: WindowId::main(),
-                            stack: DockId::new("presence-stack").unwrap(),
-                        },
+                        target: PlacementTarget::window(WindowId::main()),
                     }],
                     discard: Default::default(),
                 },

@@ -184,7 +184,7 @@ async fn verify_provider_review_scope(providers: [AgentProvider; 2]) {
     {
         let scoped = peer
             .call::<EditHistory>(&EditHistoryRequest {
-                source: Some(source.clone()),
+                source: Some(source.panel.clone()),
                 ..read.clone()
             })
             .await;
@@ -206,6 +206,7 @@ async fn verify_provider_review_scope(providers: [AgentProvider; 2]) {
             .call::<ReadEditDiff>(&EditDiffRequest {
                 record: edit.id,
                 path: changed.path.clone(),
+                page: 0,
             })
             .await
             .fragment
@@ -367,7 +368,7 @@ async fn generated_claude_stdin_edit_bridge_retains_review_and_names_the_convers
         let mut peer = connect_owner(&config).await;
         let target = launch_agent(&mut peer, &panel, AgentProvider::ClaudeCode).await;
         wait_for_file(&workspace.join("generated-edit-reported")).await;
-        let request = EditHistoryRequest { checkout: None, source: Some(target.session.clone()), before: None, limit: 8 };
+        let request = EditHistoryRequest { checkout: None, source: Some(target.session.panel.clone()), before: None, limit: 8 };
         let history = peer.call::<EditHistory>(&request).await;
         let [record] = history.records.as_slice() else {
             panic!("generated bridge must retain exactly one authenticated edit");
@@ -377,11 +378,11 @@ async fn generated_claude_stdin_edit_bridge_retains_review_and_names_the_convers
         assert_eq!(record.conversation, SESSION);
         assert_eq!(record.files.len(), 1);
         assert_eq!(record.files[0].changed.path, FilePath::Utf8("bridge.ts".into()));
-        let selected = EditDiffRequest { record: record.id, path: record.files[0].changed.path.clone() };
+        let selected = EditDiffRequest { record: record.id, path: record.files[0].changed.path.clone(), page: 0 };
         let diff = peer.call::<ReadEditDiff>(&selected).await;
         let fragment = diff.fragment.as_ref().unwrap();
-        assert_eq!(fragment.old, DiffSide::Text { text: "before".into() });
-        assert_eq!(fragment.new, DiffSide::Text { text: "after".into() });
+        assert_eq!(fragment.old, DiffSide::Text { text: "before\n".into() });
+        assert_eq!(fragment.new, DiffSide::Text { text: "after\n".into() });
 
         let mut conversation = cate_client::AgentConversationFeed::new(target);
         conversation.apply(peer.call::<agent::PollConversation>(&conversation.request()).await).unwrap();

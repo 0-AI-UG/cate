@@ -1,5 +1,7 @@
-use crate::{DocumentProjection, LayoutHistoryDirection, LocalEditId, ProjectionError};
-use cate_model::{Batch, ClientId};
+use crate::{
+    DocumentProjection, LayoutHistoryDirection, LocalEditId, ProjectionError, WindowDocks,
+};
+use cate_model::{Batch, ClientId, Operation};
 use cate_protocol::{
     BulkHandle, DocumentCommandError, DocumentFeedFailure, DocumentFeedItem, DocumentPollReply,
     DocumentPollRequest, DocumentResumeRequest, DocumentResumeState, DocumentResumed,
@@ -111,6 +113,8 @@ struct Feed {
 pub struct DocumentConnection {
     client: ClientId,
     projection: Option<DocumentProjection>,
+    /// The saved window layouts, until there is a document to arrange.
+    arranging: Option<WindowDocks>,
     generation: u64,
     attached: bool,
     state: DocumentConnectionState,
@@ -153,6 +157,7 @@ impl DocumentConnection {
         Self {
             client,
             projection: None,
+            arranging: None,
             generation: 0,
             attached: false,
             state: DocumentConnectionState::Disconnected,
@@ -186,6 +191,19 @@ impl DocumentConnection {
     /// The operation-client identity this connection's edits carry.
     pub fn client(&self) -> &ClientId {
         &self.client
+    }
+    /// See `DocumentProjection::arrange_windows`; waits for the first document.
+    pub fn arrange_windows(&mut self, saved: WindowDocks) {
+        match &mut self.projection {
+            Some(projection) => projection.arrange_windows(saved),
+            None => self.arranging = Some(saved),
+        }
+    }
+    /// See `DocumentProjection::edit_window`.
+    pub fn edit_window(&mut self, operation: &Operation) -> bool {
+        self.projection
+            .as_mut()
+            .is_some_and(|projection| projection.edit_window(operation))
     }
     pub fn submit(&mut self, batch: Batch) -> Result<LocalEditId, DocumentConnectionIssue> {
         self.projection
@@ -936,9 +954,14 @@ impl DocumentConnection {
         let installed = if let Some(projection) = &mut self.projection {
             projection.install_snapshot(subscribed.snapshot)
         } else {
-            DocumentProjection::new(self.client.clone(), subscribed.snapshot).map(|projection| {
-                self.projection = Some(projection);
-            })
+            DocumentProjection::new(self.client.clone(), subscribed.snapshot).map(
+                |mut projection| {
+                    if let Some(saved) = self.arranging.take() {
+                        projection.arrange_windows(saved);
+                    }
+                    self.projection = Some(projection);
+                },
+            )
         };
         if let Err(error) = installed {
             self.closing = Some(subscription);

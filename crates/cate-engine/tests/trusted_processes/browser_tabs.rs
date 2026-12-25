@@ -40,10 +40,7 @@ fn browser_tab_listing_needs_browser_read_and_resolves_only_browser_panels() {
                             worktree: None,
                             fields: BTreeMap::new(),
                         },
-                        target: PlacementTarget::Tab {
-                            stack: DockId::new("main").unwrap(),
-                            index: 1,
-                        },
+                        target: PlacementTarget::window(cate_model::WindowId::main()),
                     },
                     Operation::EditBrowser {
                         id: browser.clone(),
@@ -161,10 +158,7 @@ fn browser_edits_need_browser_control_and_record_navigation_intent() {
                         worktree: None,
                         fields: BTreeMap::new(),
                     },
-                    target: PlacementTarget::Tab {
-                        stack: DockId::new("main").unwrap(),
-                        index: 1,
-                    },
+                    target: PlacementTarget::window(cate_model::WindowId::main()),
                 }],
                 discard: Default::default(),
             },

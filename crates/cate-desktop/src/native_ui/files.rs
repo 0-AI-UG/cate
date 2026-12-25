@@ -1,8 +1,11 @@
 use super::{
-    design::{self, At, Glyph, Menu, MenuRow, Picked, Tipped, metrics::ROW_HEIGHT},
+    design::{
+        self, ActiveCateTheme, At, Glyph, Menu, MenuRow, Picked, Tipped, metrics::ROW_HEIGHT,
+    },
     file_drop::MAX_DROP_FILES,
+    files_changes::TreeChanges,
     files_session::FilesDragTransfer,
-    repository::file_path_label,
+    repository::{change_label, file_path_label},
 };
 use cate_client::{ListedDirectory, WorkspaceSearchId};
 use cate_desktop::is_pdf_path;
@@ -14,10 +17,12 @@ use cate_protocol::file_rpc::{
         SearchMatch, SearchMode,
     },
 };
+use cate_protocol::repository_rpc::ChangeKind;
 use gpui_kit::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, EntityId, ExternalPaths,
-    FocusHandle, Focusable, IntoElement, KeyBinding, MouseButton, MouseDownEvent, Pixels, Point,
-    Render, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, actions,
+    FocusHandle, Focusable, Hsla, IntoElement, KeyBinding, MouseButton, MouseDownEvent, Pixels,
+    Point, Render, Role, ScrollStrategy, SharedString, Stateful, Subscription,
+    UniformListScrollHandle, Window, actions,
     base::{Disableable, Selectable},
     component::{
         ActiveTheme, Sizable,
@@ -246,6 +251,8 @@ pub(super) struct FilesSnapshot {
     pub cached: BTreeMap<FilePath, Arc<ListedDirectory>>,
     /// The workspace folder as text, for Copy Path and terminal drops.
     pub root_path: Option<String>,
+    /// What Git says about the files of `root`.
+    pub changes: Arc<TreeChanges>,
 }
 
 impl Default for FilesSnapshot {
@@ -267,6 +274,7 @@ impl Default for FilesSnapshot {
             expanded: BTreeMap::new(),
             cached: BTreeMap::new(),
             root_path: None,
+            changes: Arc::default(),
         }
     }
 }
@@ -1745,6 +1753,51 @@ impl FilesPane {
             .child(div().w_full().min_w_0().child(contents))
     }
 
+    /// The color of an entry's name and a changed file's letter, as in
+    /// Electron. A folder takes the color of what changed in it.
+    fn git_state(
+        &self,
+        path: Option<&FilePath>,
+        kind: FileEntryKind,
+        cx: &Context<Self>,
+    ) -> (Option<Hsla>, Option<Stateful<Div>>) {
+        let theme = &cx.cate().app;
+        let Some(path) = path.and_then(|path| below(path, &self.snapshot.root)) else {
+            return (None, None);
+        };
+        if kind == FileEntryKind::Directory {
+            let changed = self.snapshot.changes.folder(&path);
+            let color = changed.map(|tracked| match tracked {
+                true => theme.git_modified,
+                false => theme.git_untracked,
+            });
+            return (color, None);
+        }
+        let Some(change) = self.snapshot.changes.file(&path) else {
+            return (None, None);
+        };
+        let (letter, color) = match change {
+            ChangeKind::Modified => ("M", theme.git_modified),
+            ChangeKind::Added => ("A", theme.git_added),
+            ChangeKind::Deleted => ("D", theme.git_deleted),
+            ChangeKind::Renamed => ("R", theme.git_renamed),
+            ChangeKind::TypeChanged => ("T", theme.git_modified),
+            ChangeKind::Untracked => ("U", theme.git_untracked),
+            ChangeKind::Conflicted => ("!", theme.git_deleted),
+        };
+        let badge = div()
+            .id("workspace-entry-git")
+            .role(Role::Label)
+            .aria_label(change_label(change))
+            .flex_none()
+            .w(design::ui_px(16.0))
+            .text_center()
+            .text_xs()
+            .text_color(color)
+            .child(letter);
+        (Some(color), Some(badge))
+    }
+
     fn entry(
         &self,
         parent: &FilePath,
@@ -1773,6 +1826,7 @@ impl FilesPane {
             FileEntryKind::Other => "Special file",
             FileEntryKind::File | FileEntryKind::Directory => "",
         };
+        let (color, badge) = self.git_state(path.as_ref(), entry.kind, cx);
         let row = div()
             .w_full()
             .min_w_0()
@@ -1781,10 +1835,18 @@ impl FilesPane {
             .items_center()
             .gap_1p5()
             .child(lead.small().flex_none().text_color(muted))
-            .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .when_some(color, |name, color| name.text_color(color))
+                    .child(label.clone()),
+            )
             .when(!suffix.is_empty(), |row| {
                 row.child(div().flex_none().text_sm().text_color(muted).child(suffix))
-            });
+            })
+            .children(badge);
         if let (Some(path), FileEntryKind::Symlink) = (&path, entry.kind) {
             return self.symlink_entry(parent, entry, path, label, row, cx);
         }

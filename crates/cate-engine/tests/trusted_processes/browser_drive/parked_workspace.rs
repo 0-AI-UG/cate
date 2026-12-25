@@ -1,6 +1,6 @@
 use super::*;
 use cate_model::{
-    Batch, BrowserTabOperation, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget,
+    Batch, BrowserTabOperation, Operation, Panel, PanelId, PanelKind, PlacementTarget,
 };
 use cate_protocol::{
     Reply, RpcErrorCode, RpcMethod,
@@ -176,10 +176,7 @@ impl Workspace {
                         worktree: None,
                         fields: BTreeMap::new(),
                     },
-                    target: PlacementTarget::Tab {
-                        stack: DockId::new("main").unwrap(),
-                        index: 1,
-                    },
+                    target: PlacementTarget::window(cate_model::WindowId::main()),
                 },
                 Operation::EditBrowser {
                     id: panel.clone(),

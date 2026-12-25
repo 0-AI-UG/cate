@@ -1,6 +1,6 @@
 use super::*;
 use cate_model::{
-    Batch, BrowserTabOperation, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget,
+    Batch, BrowserTabOperation, Operation, Panel, PanelId, PanelKind, PlacementTarget,
 };
 use cate_protocol::{
     DocumentRpcResult, Message, Reply, RpcErrorCode, RpcMethod, browser_data_rpc::PageAction,
@@ -54,10 +54,7 @@ fn an_authenticated_browser_caller_cannot_invoke_retired_standalone_methods() {
                         worktree: None,
                         fields: Default::default(),
                     },
-                    target: PlacementTarget::Tab {
-                        stack: DockId::new("main").unwrap(),
-                        index: 1,
-                    },
+                    target: PlacementTarget::window(cate_model::WindowId::main()),
                 }],
                 discard: Default::default(),
             },
@@ -170,10 +167,7 @@ fn a_caller_can_reselect_the_web_tab_after_the_owner_opens_passwords() {
                             worktree: None,
                             fields: Default::default(),
                         },
-                        target: PlacementTarget::Tab {
-                            stack: DockId::new("main").unwrap(),
-                            index: 1,
-                        },
+                        target: PlacementTarget::window(cate_model::WindowId::main()),
                     },
                     Operation::EditBrowser {
                         id: browser.clone(),
@@ -308,10 +302,7 @@ fn an_authenticated_browser_controller_cannot_read_the_saved_login_secret() {
                             worktree: None,
                             fields: Default::default(),
                         },
-                        target: PlacementTarget::Tab {
-                            stack: DockId::new("main").unwrap(),
-                            index: 1,
-                        },
+                        target: PlacementTarget::window(cate_model::WindowId::main()),
                     },
                     Operation::EditBrowser {
                         id: browser.clone(),

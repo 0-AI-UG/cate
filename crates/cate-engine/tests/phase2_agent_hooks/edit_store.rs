@@ -70,19 +70,16 @@ async fn authenticated_edit_store_preserves_its_source_title_after_panel_removal
 }
 
 #[tokio::test]
-#[ignore = "gap: native-edit-history-stores-expanded-hunks"]
 async fn authenticated_edit_store_reconstructs_hunks_from_one_durable_raw_patch() {
     exercise(EditStoreCase::RawPatch).await;
 }
 
 #[tokio::test]
-#[ignore = "gap: native-edit-history-keeps-reverted-evidence"]
 async fn authenticated_edit_store_prunes_one_reverted_file_and_preserves_commit_attribution() {
     exercise(EditStoreCase::PartialRevert).await;
 }
 
 #[tokio::test]
-#[ignore = "gap: native-edit-history-keeps-reverted-evidence"]
 async fn authenticated_edit_store_prunes_fully_reverted_records_from_disk() {
     exercise(EditStoreCase::FullRevert).await;
 }
@@ -154,13 +151,13 @@ while [ ! -f "$CATE_FIXTURE_ROOT/retire-editor" ]; do /bin/sleep 0.01; done
         let (mut read, mut write) = owner_peer(&config).await;
         let target = launch_terminal(&mut read, &mut write, 1, &panel_id, AgentProvider::Codex).await;
         let mut peer = ActivityPeer { read, write, next_request: 3 };
-        let request = agent::EditHistoryRequest { checkout: None, source: Some(target.session), before: None, limit: 8 };
+        let request = agent::EditHistoryRequest { checkout: None, source: Some(target.session.panel), before: None, limit: 8 };
         let before = peer.request::<agent::EditHistory>(&request).await;
         assert!(before.records.is_empty());
         fs::write(root.join("start-edit"), b"").unwrap();
         let captured = peer.request::<agent::PollEditHistory>(&agent::EditHistoryPoll { page: request.clone(), after: before.cursor }).await;
         let [record] = captured.records.as_slice() else { panic!("expected one owned tool call: {:?}", captured.records); };
-        let read_diff = |name: &str| agent::EditDiffRequest { record: record.id, path: FilePath::Utf8(name.into()) };
+        let read_diff = |name: &str| agent::EditDiffRequest { record: record.id, path: FilePath::Utf8(name.into()), page: 0 };
         let mut diffs = Vec::new();
         for (name, text) in FILES.into_iter().zip(["first addition\n", "second addition\n"]) {
             let diff = peer.request::<agent::ReadEditDiff>(&read_diff(name)).await;
@@ -180,7 +177,7 @@ while [ ! -f "$CATE_FIXTURE_ROOT/retire-editor" ]; do /bin/sleep 0.01; done
         let attributed = peer.request::<agent::PollEditHistory>(&agent::EditHistoryPoll {
             page: request.clone(), after: captured.cursor.clone(),
         }).await;
-        assert_eq!(attributed.records[0].matching_commit.as_deref(), Some(head.as_str()));
+        assert_eq!(attributed.records[0].commit().map(|commit| commit.id.as_str()), Some(head.as_str()));
         assert!(attributed.cursor.revision > captured.cursor.revision);
 
         let removed = match case {
@@ -216,23 +213,23 @@ while [ ! -f "$CATE_FIXTURE_ROOT/retire-editor" ]; do /bin/sleep 0.01; done
         if removed.is_empty() {
             assert_eq!(restored.records, attributed.records);
             for (file, original) in FILES.into_iter().zip(diffs) {
-                assert_eq!(reopened.request::<agent::ReadEditDiff>(&read_diff(file)).await, original);
+                let reread = reopened.request::<agent::ReadEditDiff>(&read_diff(file)).await;
+                assert_eq!((reread.fragment, reread.sections), (original.fragment, original.sections));
+                assert_eq!(reread.file.commit.map(|commit| commit.id), Some(head.clone()));
             }
         }
-        let stored = canonical.runtime.directory().join("agent-edits.json");
-        let raw: Value = match fs::read(&stored) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Value::Null,
-            Err(error) => panic!("could not read private edit store: {error}"),
-        };
+        let stored = canonical.runtime.directory().join("agent-edits");
+        let raw: Vec<Value> = fs::read_dir(&stored).unwrap()
+            .map(|entry| serde_json::from_slice(&fs::read(entry.unwrap().path()).unwrap()).unwrap())
+            .collect();
         drop(reopened);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
         match case {
-            EditStoreCase::Persist => assert_eq!(raw["records"].as_array().unwrap().len(), 1),
-            EditStoreCase::Title => assert_eq!(raw["records"][0]["source_title"], TITLE),
+            EditStoreCase::Persist => assert_eq!(raw.len(), 1),
+            EditStoreCase::Title => assert_eq!(raw[0]["source_title"], TITLE),
             EditStoreCase::RawPatch => {
-                let file = &raw["records"][0]["files"][0];
+                let file = &raw[0]["files"][0];
                 assert!(file["patch"].as_str().is_some_and(|patch| patch.contains("+first addition"))
                     && file["fragment"].get("hunks").is_none(),
                     "expected one raw patch without persisted hunks; stored raw patch = {}, stored hunks = {}",
@@ -242,11 +239,10 @@ while [ ! -f "$CATE_FIXTURE_ROOT/retire-editor" ]; do /bin/sleep 0.01; done
                 let [record] = restored.records.as_slice() else { panic!("reverting one file lost the entire edit"); };
                 let paths: Vec<_> = record.files.iter().map(|file| file.changed.path.clone()).collect();
                 assert_eq!(paths, [FilePath::Utf8(FILES[1].into())], "history kept the first addition after its committed revert");
-                assert_eq!(record.matching_commit.as_deref(), Some(head.as_str()));
+                assert_eq!(record.commit().map(|commit| commit.id.as_str()), Some(head.as_str()));
                 assert!(after.cursor.revision > attributed.cursor.revision);
             }
-            EditStoreCase::FullRevert => assert!(restored.records.is_empty()
-                && raw["records"].as_array().is_none_or(Vec::is_empty),
+            EditStoreCase::FullRevert => assert!(restored.records.is_empty() && raw.is_empty(),
                 "the history store still contains {} reverted records after restart", restored.records.len()),
         }
     }).await.expect("isolated native edit-store probe did not finish");

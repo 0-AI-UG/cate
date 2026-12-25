@@ -207,10 +207,7 @@ async fn a_third_desktop_joins_by_code_and_watches_the_pty() {
                             worktree: None,
                             fields: Default::default(),
                         },
-                        target: PlacementTarget::Window {
-                            window: WindowId::main(),
-                            stack: DockId::new("shared-stack").unwrap(),
-                        },
+                        target: PlacementTarget::window(WindowId::main()),
                     },
                     Operation::CreatePanel {
                         id: panel.clone(),

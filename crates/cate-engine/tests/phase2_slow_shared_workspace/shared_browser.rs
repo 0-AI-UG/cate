@@ -18,10 +18,7 @@ fn browser(id: &PanelId, url: &str) -> Operation {
             worktree: None,
             fields: [("url".into(), serde_json::Value::String(url.into()))].into(),
         },
-        target: PlacementTarget::Window {
-            window: WindowId::main(),
-            stack: DockId::new("shared-browser").unwrap(),
-        },
+        target: PlacementTarget::window(WindowId::main()),
     }
 }
 

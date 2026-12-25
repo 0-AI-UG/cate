@@ -14,18 +14,7 @@ fn document(items: &[(&str, PanelKind, &str)]) -> Document {
     let mut counts = BTreeMap::new();
     for (name, kind, group) in items {
         let count = counts.entry(*group).or_insert(0usize);
-        let target = if *count == 0 {
-            let window = WindowId::new(*group).unwrap();
-            PlacementTarget::Window {
-                window,
-                stack: DockId::new(*group).unwrap(),
-            }
-        } else {
-            PlacementTarget::Tab {
-                stack: DockId::new(*group).unwrap(),
-                index: *count,
-            }
-        };
+        let target = PlacementTarget::window(WindowId::new(*group).unwrap());
         document
             .apply_batch(
                 &Batch {

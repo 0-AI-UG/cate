@@ -7,7 +7,7 @@ use cate_desktop::{
     LocalReconnectSession,
 };
 use cate_model::{
-    Batch, ClientId, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
+    Batch, ClientId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
 };
 use cate_protocol::{
     ClientDeclaration, DocumentRpcResult, DocumentSnapshot, Message, Reply, VersionInfo,
@@ -61,10 +61,7 @@ fn create() -> Batch {
                 worktree: None,
                 fields: BTreeMap::new(),
             },
-            target: PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("main").unwrap(),
-            },
+            target: PlacementTarget::window(WindowId::main()),
         }],
         discard: Default::default(),
     }

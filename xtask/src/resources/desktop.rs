@@ -387,10 +387,7 @@ fn seed(workspace: &WorkspacePaths, scenario: &Scenario, page: &str) -> Result {
             worktree: None,
             fields: BTreeMap::new(),
         },
-        target: PlacementTarget::Window {
-            window: WindowId::main(),
-            stack: DockId::new("perf-main-stack")?,
-        },
+        target: PlacementTarget::window(WindowId::main()),
     }];
     let kinds = std::iter::repeat_n(PanelKind::Terminal, scenario.terminals)
         .chain(std::iter::repeat_n(PanelKind::Editor, scenario.editors))

@@ -60,6 +60,8 @@ impl PendingPlacement {
 pub(super) struct ExistingPanels {
     pub panels: Vec<(NodeId, PanelId)>,
     pub choose: Choose,
+    /// Show the picked panel afterwards.
+    pub reveal: bool,
 }
 
 /// What a number key or Enter picks: the spots count first.
@@ -226,7 +228,7 @@ impl WorkspaceCanvas {
     }
 
     /// Ends the picker with an open panel, restoring the camera.
-    fn pick_existing(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn pick_existing(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(panel) = self
             .dock_state
             .placement
@@ -246,6 +248,9 @@ impl WorkspaceCanvas {
         }
         if let Some(existing) = pending.existing {
             self.layout_send_failed = !(existing.choose)(self, &panel);
+            if existing.reveal {
+                self.show_panel(&panel, window, cx);
+            }
         }
     }
 
@@ -302,6 +307,8 @@ impl WorkspaceCanvas {
         match event.keystroke.key.as_str() {
             "escape" => self.cancel_placement(cx),
             "enter" => self.pick_placement(0, window, cx),
+            // Only a new panel can go anywhere.
+            "f" if pending.candidates.is_empty() => {}
             "f" => {
                 pending.free = match pending.free {
                     Some(_) => None,
@@ -320,7 +327,7 @@ impl WorkspaceCanvas {
                     .and_then(|number| numbered(number, pending.candidates.len(), existing))
                 {
                     Some(Choice::New(index)) => self.pick_placement(index, window, cx),
-                    Some(Choice::Existing(index)) => self.pick_existing(index, cx),
+                    Some(Choice::Existing(index)) => self.pick_existing(index, window, cx),
                     None => return false,
                 }
             }
@@ -469,9 +476,13 @@ impl WorkspaceCanvas {
                     "1".to_owned()
                 };
                 let kind = pending.definition.label.to_lowercase();
-                format!(
-                    "Choose a new or existing {kind} panel · {keys} · F anywhere · Esc to cancel"
-                )
+                if pending.candidates.is_empty() {
+                    format!("Choose an existing {kind} panel · {keys} · Esc to cancel")
+                } else {
+                    format!(
+                        "Choose a new or existing {kind} panel · {keys} · F anywhere · Esc to cancel"
+                    )
+                }
             }
             Some(_) => "Click anywhere to place · F to go back · Esc to cancel".to_owned(),
             None if count > 1 => {
@@ -543,9 +554,9 @@ impl WorkspaceCanvas {
                 .text_size(px(11.0))
                 .cursor_pointer()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |view, _, _, cx| {
+                .on_click(cx.listener(move |view, _, window, cx| {
                     cx.stop_propagation();
-                    view.pick_existing(index, cx);
+                    view.pick_existing(index, window, cx);
                 }))
                 .child(
                     div()

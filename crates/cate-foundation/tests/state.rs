@@ -473,3 +473,49 @@ fn quarantine_artifacts_expire_by_count_and_age_without_touching_other_files() {
     assert_eq!(fs::read(&unsafe_evidence).unwrap(), b"shared");
     assert_eq!(fs::read(&sibling).unwrap(), b"other owner");
 }
+
+#[test]
+fn a_file_of_another_format_is_kept_whole_and_never_replaces_an_earlier_one() {
+    let run = TestRun::new().unwrap();
+    let path = run.root().join("state.json");
+    let mut writer = store(&path, 4096);
+    assert_eq!(writer.set_aside_other_format("format", 2).unwrap(), None);
+    // What names no format, or the current one, stays where it is.
+    for bytes in [
+        &b"{broken"[..],
+        b"[1]",
+        br#"{"format":"1"}"#,
+        br#"{"format":2}"#,
+        br#"{"nested":{"format":1}}"#,
+    ] {
+        private_write(&path, bytes);
+        assert_eq!(writer.set_aside_other_format("format", 2).unwrap(), None);
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+    let old = [&b"{ \"format\": 1, \"text\": 7 }"[..], b"{\"format\":1}\n"];
+    let mut kept = Vec::new();
+    for bytes in old {
+        private_write(&path, bytes);
+        let (format, aside) = writer.set_aside_other_format("format", 2).unwrap().unwrap();
+        assert_eq!(format, 1);
+        assert!(!path.exists());
+        kept.push(aside);
+    }
+    assert_eq!(kept[0], run.root().join("state.json.format-1"));
+    for (path, bytes) in kept.iter().zip(old) {
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+    // It is not evidence of damage, and does not expire.
+    assert_eq!(writer.load().unwrap(), Load::Missing);
+    assert!(!writer.has_quarantined_artifact().unwrap());
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(1 << 30);
+    let none = std::time::Duration::ZERO;
+    assert_eq!(
+        writer.expire_quarantined_artifacts(0, none, later).unwrap(),
+        0
+    );
+    assert!(kept.iter().all(|path| path.exists()));
+    // What is there from now on is this format's.
+    writer.save(&value(1)).unwrap();
+    assert_eq!(store(&path, 4096).read_only().unwrap(), Some(value(1)));
+}

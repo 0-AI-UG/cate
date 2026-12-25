@@ -12,10 +12,8 @@ use std::{fs, path::Path, process::Command, time::Duration};
 use tokio::sync::oneshot;
 
 #[test]
-fn relation_roles_exclude_canvas_and_surface_panel_types() {
-    for kind in [PanelKind::Canvas, PanelKind::Surface] {
-        assert!(!kind.takes_part_in_relations(), "{kind:?}");
-    }
+fn relation_roles_exclude_canvas_panels() {
+    assert!(!PanelKind::Canvas.takes_part_in_relations());
     for kind in [
         PanelKind::Terminal,
         PanelKind::Browser,
@@ -27,7 +25,7 @@ fn relation_roles_exclude_canvas_and_surface_panel_types() {
 }
 
 #[tokio::test]
-async fn desktop_relation_edits_refuse_canvas_and_surface_in_both_directions() {
+async fn desktop_relation_edits_refuse_a_canvas_and_an_end_that_receives_nothing() {
     tokio::time::timeout(Duration::from_secs(30), async {
         let run = TestRun::new_in(Path::new("/tmp")).unwrap();
         let workspace = run.root().join("work");
@@ -91,10 +89,7 @@ async fn desktop_relation_edits_refuse_canvas_and_surface_in_both_directions() {
             &owner,
             PanelKind::Canvas,
             Some(canvas.clone()),
-            PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("main").unwrap(),
-            },
+            PlacementTarget::window(WindowId::main()),
         )];
         for (panel, kind, x) in [
             (&terminal, PanelKind::Terminal, 0.0),
@@ -147,8 +142,8 @@ async fn desktop_relation_edits_refuse_canvas_and_surface_in_both_directions() {
 
         let id = RelationId::new("candidate").unwrap();
         let relation = |from: &PanelId, to: &PanelId| Relation {
-            from: from.clone(),
-            to: to.clone(),
+            from: from.clone().into(),
+            to: to.clone().into(),
             from_side: None,
             to_side: None,
             waypoint: None,
@@ -160,25 +155,27 @@ async fn desktop_relation_edits_refuse_canvas_and_surface_in_both_directions() {
             replacement: Some(replacement),
         };
         let mut writes = RelationWrites::default();
-        for ineligible in [&owner, &surface] {
-            for (from, to) in [(&terminal, ineligible), (ineligible, &terminal)] {
-                let (reply, mut receipt) = oneshot::channel();
-                writes.submit(Some(&mut client), change(relation(from, to)), reply);
-                assert_eq!(
-                    receipt.try_recv().unwrap(),
-                    Err("Only Terminal, Files, Browser and Review panels can be related."),
-                    "{} -> {}",
-                    from.as_str(),
-                    to.as_str(),
-                );
-                let projection = client.session().core().projection().unwrap();
-                assert_eq!(projection.confirmed(), &before);
-                assert_eq!(projection.visible(), &before.document);
-                assert!(projection.pending().next().is_none());
-            }
+        for (from, to) in [
+            (&terminal, &owner),
+            (&owner, &terminal),
+            (&terminal, &browser),
+        ] {
+            let (reply, mut receipt) = oneshot::channel();
+            writes.submit(Some(&mut client), change(relation(from, to)), reply);
+            assert_eq!(
+                receipt.try_recv().unwrap(),
+                Err("Context can only flow into a terminal."),
+                "{} -> {}",
+                from.as_str(),
+                to.as_str(),
+            );
+            let projection = client.session().core().projection().unwrap();
+            assert_eq!(projection.confirmed(), &before);
+            assert_eq!(projection.visible(), &before.document);
+            assert!(projection.pending().next().is_none());
         }
 
-        let relation = relation(&terminal, &browser);
+        let relation = relation(&browser, &terminal);
         let (reply, mut receipt) = oneshot::channel();
         writes.submit(Some(&mut client), change(relation.clone()), reply);
         loop {

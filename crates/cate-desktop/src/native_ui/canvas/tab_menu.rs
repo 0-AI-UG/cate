@@ -147,16 +147,11 @@ impl WorkspaceCanvas {
 
     fn tab_place(&self, panel: &PanelId) -> Option<TabPlace> {
         let (dock, stack, index, node) = match self.document.placements().ok()?.remove(panel)? {
-            Placement::Window {
-                window,
-                stack,
-                index,
-            } => (
-                self.document.windows.get(&window)?.dock.as_ref()?,
-                stack,
-                index,
-                None,
-            ),
+            Placement::Window { window, .. } => {
+                let dock = self.windows.get(&window)?;
+                let (stack, index) = dock.stack_of(panel)?;
+                (dock, stack.clone(), index, None)
+            }
             Placement::Canvas {
                 canvas,
                 node,

@@ -42,6 +42,20 @@ fn plain_text(remote: Option<&RepositoryRemote>) -> String {
     )
 }
 
+pub(super) fn github_settings_button(
+    id: &'static str,
+    cx: &Context<RepositoryPane>,
+) -> impl IntoElement {
+    bind_button_action(
+        design::icon_button(id, Glyph::Settings2, "GitHub settings"),
+        cx,
+        |_, window, cx| {
+            window.dispatch_action(Box::new(OpenSettingsPage(SettingsPage::GitHub)), cx);
+            cx.stop_propagation();
+        },
+    )
+}
+
 impl RepositoryPane {
     pub(super) fn remote_row(&self, cx: &Context<Self>) -> AnyElement {
         let theme = &cx.cate().app;
@@ -98,18 +112,7 @@ impl RepositoryPane {
                     )
                 })
             }))
-            .child(bind_button_action(
-                design::icon_button(
-                    "repository-github-settings",
-                    Glyph::Settings2,
-                    "GitHub settings",
-                ),
-                cx,
-                |_, window, cx| {
-                    window.dispatch_action(Box::new(OpenSettingsPage(SettingsPage::GitHub)), cx);
-                    cx.stop_propagation();
-                },
-            ))
+            .child(github_settings_button("repository-github-settings", cx))
             .into_any_element()
     }
 

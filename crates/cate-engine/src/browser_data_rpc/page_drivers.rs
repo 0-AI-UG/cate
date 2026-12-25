@@ -251,7 +251,7 @@ mod tests {
     use crate::{DocumentGuard, DocumentTask, EngineConfig, browser_data_rpc::BrowserData};
     use cate_client::DocumentProjection;
     use cate_model::{
-        Batch, Change, ClientId, DockId, DocumentError, Panel, PanelKind, PlacementTarget, WindowId,
+        Batch, Change, ClientId, DocumentError, Panel, PanelKind, PlacementTarget, WindowId,
     };
     use cate_protocol::{DocumentEvent, OperationKey};
     use cate_test_support::TestRun;
@@ -303,10 +303,7 @@ mod tests {
                         worktree: None,
                         fields: BTreeMap::new(),
                     },
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("main").unwrap(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 }],
                 discard: Default::default(),
             },

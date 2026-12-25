@@ -404,8 +404,8 @@ pub(super) fn panel_definition(kind: PanelKind) -> &'static PanelDefinition {
 
 /// A new panel an agent asked for: on a canvas (a canvas panel ID or unique
 /// prefix) at the free spot nearest to the given point or beside its newest
-/// node, else next to the caller: beside it on its canvas, or as the next tab
-/// of its dock. A panel that cannot sit on a canvas becomes the tab after the
+/// node, else next to the caller: beside it on its canvas, or right after it in
+/// its window. A panel that cannot sit on a canvas becomes the tab after the
 /// canvas the caller is on. An agent runs in `worktree`, else the caller's
 /// checkout; other panels belong to a worktree only when one is given.
 pub(super) fn plan_agent_panel(
@@ -467,25 +467,26 @@ pub(super) fn plan_agent_panel(
             },
         }
     };
-    let mut near = placements.get(caller);
+    let mut near = placements.get_key_value(caller);
     let target = if let Some((selector, position)) = canvas {
         on_canvas(&resolve_canvas(document, selector)?, None, position)
     } else {
-        if let Some(Placement::Canvas { canvas, .. }) = near
+        if let Some((_, Placement::Canvas { canvas, .. })) = near
             && !definition.can_live_on_canvas
         {
             near = document
                 .panels
                 .iter()
                 .find(|(_, panel)| panel.canvas.as_ref() == Some(canvas))
-                .and_then(|(host, _)| placements.get(host));
+                .and_then(|(host, _)| placements.get_key_value(host));
         }
         match near {
-            Some(Placement::Canvas { canvas, node, .. }) => on_canvas(canvas, Some(node), None),
-            Some(Placement::Window { stack, index, .. }) => PlacementTarget::Tab {
-                stack: stack.clone(),
-                index: index + 1,
-            },
+            Some((_, Placement::Canvas { canvas, node, .. })) => {
+                on_canvas(canvas, Some(node), None)
+            }
+            Some((panel, Placement::Window { window, .. })) => {
+                PlacementTarget::after(window.clone(), panel.clone())
+            }
             None => return Err(invalid("the calling panel is not placed")),
         }
     };
@@ -584,10 +585,7 @@ mod tests {
                         worktree: None,
                         fields: BTreeMap::new(),
                     },
-                    target: PlacementTarget::Window {
-                        window: cate_model::WindowId::main(),
-                        stack: DockId::new("main").unwrap(),
-                    },
+                    target: PlacementTarget::window(cate_model::WindowId::main()),
                 },
             );
         }
@@ -646,19 +644,14 @@ mod tests {
             Operation::CreatePanel {
                 id: PanelId::new("caller").unwrap(),
                 panel: terminal("caller"),
-                target: PlacementTarget::Window {
-                    window: cate_model::WindowId::main(),
-                    stack: DockId::new("main").unwrap(),
-                },
+                target: PlacementTarget::window(cate_model::WindowId::main()),
             },
         );
         let (next, id) = placed(&document, "caller", None);
-        let Some(Dock::Stack { panels, .. }) =
-            next.windows[&cate_model::WindowId::main()].dock.as_ref()
-        else {
-            panic!("main dock is no stack");
-        };
-        assert_eq!(panels, &vec![PanelId::new("caller").unwrap(), id]);
+        assert_eq!(
+            next.window_panels(&cate_model::WindowId::main()),
+            [PanelId::new("caller").unwrap(), id]
+        );
     }
 
     #[test]
