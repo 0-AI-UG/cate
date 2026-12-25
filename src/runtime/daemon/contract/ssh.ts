@@ -276,6 +276,7 @@ export interface MachineSetup {
   wslDistros(): Promise<string[]>
   /** The hosts this device's SSH config names; empty without one. */
   sshHosts(): Promise<SshConfigHost[]>
-  /** Stops what still runs on the machine for this client (an install): the person closed what asked for it. */
+  /** Stops what still runs on the machine for this client (an install): the
+   *  person closed what asked for it. */
   cancel(machine: Machine): Promise<void>
 }
