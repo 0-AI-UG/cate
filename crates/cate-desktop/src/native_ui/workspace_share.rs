@@ -1018,13 +1018,17 @@ fn pairing_code(
             Copied::Link => shown.link(),
         };
         bind_button_action(
-            design::icon_button(
-                id,
-                if done { Glyph::Check } else { glyph },
-                if done { "Copied" } else { label },
-            )
-            .xsmall()
-            .disabled(expired),
+            design::Tone::Muted
+                .of(
+                    design::icon_button(
+                        id,
+                        if done { Glyph::Check } else { glyph },
+                        if done { "Copied" } else { label },
+                    ),
+                    cx,
+                )
+                .xsmall()
+                .disabled(expired),
             cx,
             move |view, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.as_str().to_owned()));
@@ -1040,7 +1044,9 @@ fn pairing_code(
         let scope = screen.scope.clone();
         let off = screen.current() == Some(Access::HostOnly);
         bind_button_action(
-            design::button("share-new-code", "New code")
+            Button::new("share-new-code")
+                .link()
+                .label("New code")
                 .small()
                 .disabled(screen.busy),
             cx,
@@ -1296,13 +1302,17 @@ fn devices(
                         remove.opacity(1.0)
                     })
                     .child(bind_button_action(
-                        design::icon_button(
-                            ("share-remove-device", index),
-                            Glyph::Close,
-                            format!("Remove {name}"),
-                        )
-                        .xsmall()
-                        .disabled(screen.busy || screen.removing.is_some()),
+                        design::Tone::Danger
+                            .of(
+                                design::icon_button(
+                                    ("share-remove-device", index),
+                                    Glyph::Close,
+                                    format!("Remove {name}"),
+                                ),
+                                cx,
+                            )
+                            .xsmall()
+                            .disabled(screen.busy || screen.removing.is_some()),
                         cx,
                         move |view, _, cx| {
                             let (scope, key) = (scope.clone(), key.clone());

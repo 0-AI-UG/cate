@@ -3,8 +3,8 @@ use crate::native_ui::{
     app_menu::OpenDetachedBrowserSettings,
     bind_button_action, browser_tabs,
     design::{
-        ActiveCateTheme, Glyph, MenuButton, MenuRow, RowIcon, Tipped, button, dialog_has_keyboard,
-        icon, menu_open, metrics,
+        self, ActiveCateTheme, Glyph, MenuButton, MenuRow, RowIcon, Tipped, button,
+        dialog_has_keyboard, icon, menu_open, metrics,
     },
     editor::MarkdownWebLink,
     layout_session::PageZoom,
@@ -1911,7 +1911,7 @@ impl WorkspaceCanvas {
                 for input in [&size.width, &size.height] {
                     let size = size.clone();
                     cx.subscribe(input, move |_, event: &InputEvent, cx| {
-                        if matches!(event, InputEvent::PressEnter { .. }) {
+                        if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                             size.apply(cx);
                         }
                     })
@@ -2528,8 +2528,8 @@ impl BrowserSizeForm {
 
 fn custom_viewport(width: &str, height: &str) -> Option<BrowserViewport> {
     let viewport = BrowserViewport::Custom {
-        width: width.trim().parse().ok()?,
-        height: height.trim().parse().ok()?,
+        width: design::whole_number(width)?.try_into().ok()?,
+        height: design::whole_number(height)?.try_into().ok()?,
     };
     viewport.valid().then_some(viewport)
 }
@@ -2906,7 +2906,11 @@ mod browser_tests {
                 height: 600
             })
         );
-        for (width, height) in [("", "600"), ("0", "600"), ("800", "4097"), ("2.5", "600")] {
+        assert_eq!(
+            custom_viewport("799.5", "600"),
+            custom_viewport("800", "600")
+        );
+        for (width, height) in [("", "600"), ("0", "600"), ("800", "4097"), ("two", "600")] {
             assert_eq!(custom_viewport(width, height), None);
         }
     }

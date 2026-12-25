@@ -243,7 +243,7 @@ pub const CANVAS_ACTIONS: &[CanvasActionSpec] = {
             ..spec(
                 DeleteSelection,
                 "deleteSelection",
-                "Delete Selected Panels",
+                "Delete Selection",
                 key("backspace"),
             )
         }
