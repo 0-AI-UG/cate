@@ -693,10 +693,12 @@ dependencies = [
 name = "cate-cli"
 version = "2.1.0"
 dependencies = [
+ "cate-foundation",
  "cate-model",
  "cate-protocol",
  "cate-transport",
  "clap",
+ "qrcodegen",
  "serde_json",
  "tokio",
 ]

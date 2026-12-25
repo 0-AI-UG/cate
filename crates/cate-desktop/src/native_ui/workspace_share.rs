@@ -40,7 +40,7 @@ use gpui_kit::{
 };
 use qrcodegen::{QrCode, QrCodeEcc};
 use std::{
-    net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, UdpSocket},
+    net::SocketAddr,
     num::NonZeroU64,
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -231,10 +231,16 @@ impl WorkspaceShare {
 
     pub(super) fn act(&mut self, client: Option<&mut LocalReconnectSession>, intent: ShareIntent) {
         if matches!(&intent, ShareIntent::Toggle) {
-            if let Some(client) = client {
+            // Who can join still changes when Share closes right after.
+            let changing = self
+                .pending
+                .take_if(|pending| matches!(pending, Operation::ChangeNetwork));
+            if let Some(client) = client.filter(|_| changing.is_none()) {
                 client.cancel_direct_access();
             }
             self.reset(!self.screen.open);
+            self.screen.busy = changing.is_some();
+            self.pending = changing;
             return;
         }
 
@@ -604,16 +610,7 @@ fn same_network_bind() -> Option<SocketAddr> {
     if let Some(bind) = super::settings::same_network_bind() {
         return Some(bind);
     }
-    // Connecting a UDP socket sends nothing; it picks the outgoing interface.
-    let probe = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
-    probe.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
-    let ip = probe.local_addr().ok()?.ip();
-    let local = matches!(ip, IpAddr::V4(v4) if v4.is_private() || v4.is_link_local());
-    if !local {
-        return None;
-    }
-    let port = TcpListener::bind((ip, 0)).ok()?.local_addr().ok()?.port();
-    Some(SocketAddr::new(ip, port))
+    cate_transport::same_network_bind()
 }
 
 /// What the dialog keeps for itself: the code's countdown and picture, and

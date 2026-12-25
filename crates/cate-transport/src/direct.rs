@@ -2,11 +2,13 @@
 
 mod identity;
 mod pairing;
+mod same_network;
 #[cfg(test)]
 mod tests;
 
 pub use identity::DirectIdentity;
 pub use pairing::{DirectPairingAttempt, DirectPairingListener};
+pub use same_network::same_network_bind;
 
 use crate::{NegotiatedConnection, negotiation::handshake_deadline};
 use cate_protocol::{BulkHandle, ClientDeclaration, VersionInfo, tunnel_rpc::TunnelTicket};

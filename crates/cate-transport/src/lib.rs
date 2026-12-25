@@ -14,7 +14,7 @@ mod direct;
 pub mod local_discovery;
 pub use direct::{
     DirectBulkStream, DirectConnection, DirectDialer, DirectIdentity, DirectListener,
-    DirectPairingAttempt, DirectPairingListener, DirectStream,
+    DirectPairingAttempt, DirectPairingListener, DirectStream, same_network_bind,
 };
 mod relay;
 pub mod rendezvous;
