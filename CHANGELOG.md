@@ -426,6 +426,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- Letters typed while a terminal of the Rust desktop returns from its history are no longer lost, also right after its search closes.
 - A page with an alert or an invalid form field no longer ends the page host of the Rust desktop's Browser, and page text cannot reach the host's private stream. A page that loads slowly no longer holds up the other pages.
 - Pages in the Rust desktop's Browser are laid out in the size Electron gives them and drawn at the display's full resolution. Before, text was tiny on a Retina display, and the Mobile and Desktop sizes were blurred. They keep their layout while the canvas zooms, and their picture while a panel is resized.
 - Animations in the Rust desktop's Browser are drawn as fast as the page draws them, instead of 15 times a second.

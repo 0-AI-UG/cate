@@ -206,6 +206,43 @@ fn history_keys_and_find_move_through_a_terminal_and_escape_returns_the_keys() {
 }
 
 #[test]
+fn everything_typed_in_the_history_of_a_terminal_arrives() {
+    let script = [
+        SHOW,
+        RAW,
+        "i=0; while [ $i -lt 300 ]; do printf '\\r\\nline'; i=$((i+1)); done; show 2 end; ",
+        "exec /bin/cat > \"$HOME/typed\"",
+    ]
+    .concat();
+    const POSITION: &str = "Terminal scrollback position";
+    let mut app = App::start("terminal-typed-back", &[], Some(&script));
+    app.click("AXButton", "Terminal");
+    app.wait_drawn(2);
+    app.click("AXButton", "Focus terminal");
+    let mut typed = String::new();
+    // The first letter brings the live screen back. The others follow at
+    // several paces, so that some come while it is on its way.
+    for (word, pause) in [
+        ("git status ", 1),
+        ("cargo test ", 3),
+        ("echo done ", 6),
+        ("git commit ", 10),
+        ("cargo build ", 15),
+        ("echo again ", 25),
+    ] {
+        app.key("shift-pageup");
+        app.wait_element("AXScrollBar", POSITION);
+        for letter in word.chars() {
+            app.text(letter.encode_utf8(&mut [0; 4]));
+            std::thread::sleep(Duration::from_millis(pause));
+        }
+        typed.push_str(word);
+        app.wait_received("typed", &typed);
+        app.wait_gone("AXScrollBar", POSITION);
+    }
+}
+
+#[test]
 fn a_new_terminal_beside_another_takes_the_keys_until_search_does() {
     let script = [
         RAW,
