@@ -5,8 +5,8 @@ import {
   decodeFrame,
   encodeFrame,
   encodeLengthPrefixed,
+  type ChannelFrame,
 } from './framing'
-import { framePortOver, type ByteDuplex } from './port'
 import type { Frame } from './messages'
 
 const frames: Frame[] = [
@@ -18,62 +18,44 @@ const frames: Frame[] = [
   { kind: 'bytes', streamId: 3, bytes: new Uint8Array(0) },
 ]
 
+const onChannels: ChannelFrame[] = frames.map((frame, i) => ({ channel: i === 1 ? 0xffffffff : i, frame }))
+const wireOf = (list: ChannelFrame[]) => concatAll(list.map(({ channel, frame }) => encodeLengthPrefixed(channel, frame)))
+
 describe('frame codec', () => {
   it('round-trips messages and chunks one frame per message', () => {
-    for (const frame of frames) expect(decodeFrame(encodeFrame(frame))).toEqual(frame)
+    for (const { channel, frame } of onChannels) expect(decodeFrame(encodeFrame(channel, frame))).toEqual({ channel, frame })
   })
 
   it('round-trips length-prefixed frames split at every byte', () => {
-    const wire = concatAll(frames.map(encodeLengthPrefixed))
+    const wire = wireOf(onChannels)
     const reader = new LengthPrefixedReader()
-    const out: Frame[] = []
+    const out: ChannelFrame[] = []
     for (let i = 0; i < wire.length; i++) out.push(...reader.push(wire.subarray(i, i + 1)))
-    expect(out).toEqual(frames)
+    expect(out).toEqual(onChannels)
     expect(reader.pending).toBe(0)
   })
 
   it('assembles a large frame split across many chunks', () => {
-    const big: Frame = { kind: 'bytes', streamId: 3, bytes: new Uint8Array(300_000).map((_, i) => i % 251) }
-    const wire = concatAll([...[big, ...frames].map(encodeLengthPrefixed)])
+    const big: ChannelFrame = { channel: 2, frame: { kind: 'bytes', streamId: 3, bytes: new Uint8Array(300_000).map((_, i) => i % 251) } }
+    const wire = wireOf([big, ...onChannels])
     const reader = new LengthPrefixedReader()
-    const out: Frame[] = []
+    const out: ChannelFrame[] = []
     for (let i = 0; i < wire.length; i += 65_536) out.push(...reader.push(wire.subarray(i, i + 65_536)))
-    expect(out).toEqual([big, ...frames])
+    expect(out).toEqual([big, ...onChannels])
     expect(reader.pending).toBe(0)
   })
 
   it('decodes several frames from one chunk', () => {
     const reader = new LengthPrefixedReader()
-    expect(reader.push(concatAll(frames.map(encodeLengthPrefixed)))).toEqual(frames)
+    expect(reader.push(wireOf(onChannels))).toEqual(onChannels)
   })
 
   it('rejects malformed and oversized frames', () => {
     expect(() => decodeFrame(new Uint8Array([]))).toThrow(FramingError)
-    expect(() => decodeFrame(new Uint8Array([9]))).toThrow(FramingError)
-    expect(() => decodeFrame(new Uint8Array([0, 123]))).toThrow(FramingError)
-    expect(() => decodeFrame(new Uint8Array([0, ...new TextEncoder().encode('{"t":"nope"}')]))).toThrow(FramingError)
+    expect(() => decodeFrame(new Uint8Array([0, 0, 0, 0, 9]))).toThrow(FramingError)
+    expect(() => decodeFrame(new Uint8Array([0, 0, 0, 0, 0, 123]))).toThrow(FramingError)
+    expect(() => decodeFrame(new Uint8Array([0, 0, 0, 0, 0, ...new TextEncoder().encode('{"t":"nope"}')]))).toThrow(FramingError)
     expect(() => new LengthPrefixedReader(10).push(new Uint8Array([0, 0, 0, 11]))).toThrow(FramingError)
-  })
-
-  it('closes a stream port on a malformed frame', () => {
-    let onData: (b: Uint8Array) => void = () => {}
-    let closedWith: string | undefined
-    const duplex: ByteDuplex = {
-      write: () => {},
-      onData: (l) => { onData = l },
-      onClose: () => {},
-      close: (reason) => { closedWith = reason },
-    }
-    const port = framePortOver(duplex, 'stream')
-    const received: Frame[] = []
-    let portClosed = false
-    port.onFrame((f) => received.push(f))
-    port.onClose(() => { portClosed = true })
-    onData(encodeLengthPrefixed(frames[1]))
-    onData(new Uint8Array([0, 0, 0, 1, 7]))
-    expect(received).toEqual([frames[1]])
-    expect(portClosed).toBe(true)
-    expect(closedWith).toMatch(/Unknown frame type/)
   })
 })
 

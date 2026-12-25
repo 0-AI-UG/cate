@@ -13,7 +13,7 @@ export interface DeviceInfo {
   publicKey: string
 }
 
-/** Hello payload of a client. Fixed for the connection. */
+/** Hello payload of a client. Fixed for the channel. */
 export interface ClientHello {
   clientId: string
   device: DeviceInfo
@@ -74,14 +74,29 @@ export interface AckMessage {
   bytes: number
 }
 
-export type Message = HelloMessage | ReqMessage | ResMessage | EvtMessage | CancelMessage | AckMessage
+/** The client opens a workspace's channel: the first frame of a new channel
+ *  number. */
+export interface OpenMessage {
+  t: 'open'
+  workspaceId: string
+}
+
+/** Either side ends a channel on purpose. Ending channel 0 ends the link. */
+export interface CloseMessage {
+  t: 'close'
+  reason?: string
+  /** Runtime only: why the workspace is not served (any longer). */
+  error?: WireError
+}
+
+export type Message = OpenMessage | CloseMessage | HelloMessage | ReqMessage | ResMessage | EvtMessage | CancelMessage | AckMessage
 
 /** What every transport carries: a JSON message or a binary chunk of a stream. */
 export type Frame =
   | { kind: 'msg'; msg: Message }
   | { kind: 'bytes'; streamId: number; bytes: Uint8Array }
 
-const MESSAGE_TYPES: ReadonlySet<string> = new Set(['hello', 'req', 'res', 'evt', 'cancel', 'ack'])
+const MESSAGE_TYPES: ReadonlySet<string> = new Set(['open', 'close', 'hello', 'req', 'res', 'evt', 'cancel', 'ack'])
 
 export function isMessage(value: unknown): value is Message {
   return typeof value === 'object' && value !== null && MESSAGE_TYPES.has((value as { t?: unknown }).t as string)

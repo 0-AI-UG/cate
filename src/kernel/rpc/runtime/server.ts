@@ -132,9 +132,9 @@ export class RpcServer {
   serve(port: FramePort): void {
     const conn = new Connection(this, port, this.nextConnId++)
     this.conns.add(conn)
-    port.onClose(() => {
-      conn.teardown()
+    port.onClose((_reason, end) => {
       this.conns.delete(conn)
+      conn.teardown(end !== undefined)
     })
   }
 
@@ -147,8 +147,8 @@ export class RpcServer {
     for (const conn of [...this.conns]) if (conn.info && match(conn.info)) conn.port.close(reason)
   }
 
-  close(reason = 'Runtime shutting down'): void {
-    for (const conn of [...this.conns]) conn.port.close(reason)
+  close(reason = 'Runtime shutting down', error?: Error): void {
+    for (const conn of [...this.conns]) conn.port.close(reason, error)
   }
 
   /** @internal */
@@ -437,7 +437,7 @@ class Connection {
     if (state.outstanding <= low) for (const resolve of state.drainWaiters.splice(0)) resolve()
   }
 
-  teardown(): void {
+  teardown(onPurpose: boolean): void {
     if (!this.open) return
     this.open = false
     for (const controller of this.inflight.values()) controller.abort()
@@ -448,7 +448,7 @@ class Connection {
     }
     this.streams.clear()
     const client = this.info?.client
-    if (client && this.info?.compatible) this.server.lifecycle.emitClientGone(client)
+    if (client && this.info?.compatible) this.server.lifecycle.emitClientGone(client, onPurpose)
   }
 }
 

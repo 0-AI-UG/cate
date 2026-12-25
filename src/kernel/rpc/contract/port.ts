@@ -1,21 +1,23 @@
-// The frame port: the one thing the rpc server and client need from a
-// transport. Transports adapt their socket, WebSocket or data channel to it.
+// The frame port: the one thing the rpc server and client need. A channel of
+// a link is one (link.ts); transports provide the byte pipe under the link.
 
-import {
-  decodeFrame,
-  encodeFrame,
-  encodeLengthPrefixed,
-  LengthPrefixedReader,
-} from './framing'
+import { decodeFrame, encodeFrame } from './framing'
 import type { Frame } from './messages'
+
+/** The other side ended this port on purpose. */
+export interface PortEnd {
+  /** Why the runtime does not serve it (any longer). */
+  error?: Error
+}
 
 export interface FramePort {
   send(frame: Frame): void
   /** One listener; setting it again replaces it. */
   onFrame(listener: (frame: Frame) => void): void
-  /** One listener; called once when either side closes. */
-  onClose(listener: (reason?: string) => void): void
-  close(reason?: string): void
+  /** One listener; called once when either side closes. `end` is there only
+   *  when the other side closed on purpose, not when the connection dropped. */
+  onClose(listener: (reason?: string, end?: PortEnd) => void): void
+  close(reason?: string, error?: Error): void
 }
 
 /** A raw byte pipe: a socket (a stream of chunks) or a message channel (one
@@ -28,60 +30,13 @@ export interface ByteDuplex {
 }
 
 /**
- * Wraps a byte pipe as a frame port. `stream` pipes (sockets) get length
- * prefixes; `message` pipes (WebSocket, WebRTC) carry one frame per message.
- * A malformed frame closes the port.
- */
-export function framePortOver(duplex: ByteDuplex, mode: 'stream' | 'message'): FramePort {
-  let frameListener: (frame: Frame) => void = () => {}
-  let closeListener: (reason?: string) => void = () => {}
-  let closed = false
-  const reader = mode === 'stream' ? new LengthPrefixedReader() : null
-
-  const finish = (reason?: string) => {
-    if (closed) return
-    closed = true
-    closeListener(reason)
-  }
-
-  duplex.onData((bytes) => {
-    if (closed) return
-    let frames: Frame[]
-    try {
-      frames = reader ? reader.push(bytes) : [decodeFrame(bytes)]
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err)
-      duplex.close(reason)
-      finish(reason)
-      return
-    }
-    for (const frame of frames) frameListener(frame)
-  })
-  duplex.onClose(finish)
-
-  return {
-    send(frame) {
-      if (closed) return
-      duplex.write(mode === 'stream' ? encodeLengthPrefixed(frame) : encodeFrame(frame))
-    },
-    onFrame(listener) { frameListener = listener },
-    onClose(listener) { closeListener = listener },
-    close(reason) {
-      if (closed) return
-      duplex.close(reason)
-      finish(reason)
-    },
-  }
-}
-
-/**
  * Two connected in-memory ports. Delivery is asynchronous and every frame goes
  * through the message codec, so tests see what a real transport would carry.
  */
 export function createMemoryPortPair(): [FramePort, FramePort] {
   interface End {
     frame: (frame: Frame) => void
-    close: (reason?: string) => void
+    close: (reason?: string, end?: PortEnd) => void
   }
   const ends: [End, End] = [
     { frame: () => {}, close: () => {} },
@@ -95,18 +50,18 @@ export function createMemoryPortPair(): [FramePort, FramePort] {
     return {
       send(frame) {
         if (closed) return
-        const body = encodeFrame(frame)
-        queueMicrotask(() => { if (!finished) peer.frame(decodeFrame(body)) })
+        const body = encodeFrame(0, frame)
+        queueMicrotask(() => { if (!finished) peer.frame(decodeFrame(body).frame) })
       },
       onFrame(listener) { ends[self].frame = listener },
       onClose(listener) { ends[self].close = listener },
-      close(reason) {
+      close(reason, error) {
         if (closed) return
         closed = true
         queueMicrotask(() => {
           finished = true
-          ends[0].close(reason)
-          ends[1].close(reason)
+          ends[self].close(reason)
+          peer.close(reason, error ? { error } : {})
         })
       },
     }

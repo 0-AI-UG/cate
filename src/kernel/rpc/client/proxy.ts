@@ -5,6 +5,7 @@ import type {
   AnyCapability,
   CallOptions,
   CapabilityProxy,
+  MachineProxy,
   MethodSpecs,
   RuntimeProxy,
   SubscribeOptions,
@@ -23,13 +24,22 @@ export function createCapabilityProxy<C extends AnyCapability>(client: RpcClient
   return Object.freeze(proxy) as CapabilityProxy<C>
 }
 
-/** The proxy of one runtime over every capability the client knows. Pass the
+/** The proxy of one workspace over every capability the client knows. Pass the
  *  declarations that `CapabilityRegistry` names; a missing one is undefined. */
 export function createRuntimeProxy(client: RpcClient, caps: readonly AnyCapability[]): RuntimeProxy {
+  return createProxies(client, caps) as RuntimeProxy
+}
+
+/** The same for one machine and `MachineCapabilityRegistry`. */
+export function createMachineProxy(client: RpcClient, caps: readonly AnyCapability[]): MachineProxy {
+  return createProxies(client, caps) as MachineProxy
+}
+
+function createProxies(client: RpcClient, caps: readonly AnyCapability[]): unknown {
   const proxy: Record<string, unknown> = {}
   for (const cap of caps) {
     if (cap.name in proxy) throw new Error(`Capability "${cap.name}" given twice`)
     proxy[cap.name] = createCapabilityProxy(client, cap)
   }
-  return Object.freeze(proxy) as RuntimeProxy
+  return Object.freeze(proxy)
 }
