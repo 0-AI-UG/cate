@@ -4,8 +4,10 @@
 mod agent_setup;
 mod areas;
 mod availability;
+mod branches;
 mod browser_focus;
 mod canvas;
+mod connect;
 mod connections;
 mod detached;
 mod editor;
@@ -28,6 +30,9 @@ mod markdown;
 mod menus;
 mod outside;
 mod overlays;
+mod pages;
+mod pdfs;
+mod public;
 mod questions;
 mod relations;
 mod repository;
@@ -50,6 +55,7 @@ mod usage;
 mod wallpaper;
 mod windows;
 mod workspaces;
+mod worktrees;
 mod zoom;
 
 use super::artifact;
@@ -80,6 +86,8 @@ struct App {
     engine: FixtureProcess,
     serve: Command,
     trusted: bool,
+    /// The desktop to run: with a page host only from its app bundle.
+    program: PathBuf,
     /// Requests to the rest of the Mac that no test step expected yet.
     outside: Vec<String>,
     fixture: TestRun,
@@ -144,6 +152,19 @@ impl App {
         trusted: bool,
         prepare: impl FnOnce(&Path, &mut Command),
     ) -> Self {
+        let program = PathBuf::from(env!("CARGO_BIN_EXE_cate-desktop-e2e"));
+        Self::launch_program(program, name, files, script, device, trusted, prepare)
+    }
+
+    fn launch_program(
+        program: PathBuf,
+        name: &'static str,
+        files: &[(&str, &str)],
+        script: Option<&str>,
+        device: &[(&str, &str)],
+        trusted: bool,
+        prepare: impl FnOnce(&Path, &mut Command),
+    ) -> Self {
         // Unix socket names need a short root, and the app compares real paths.
         let base = Path::new("/tmp").canonicalize().unwrap();
         let fixture = TestRun::new_in(&base).unwrap();
@@ -199,7 +220,7 @@ impl App {
         prepare(root, &mut serve);
         let engine = start_engine(&mut serve);
 
-        let (driver, desktop) = start_desktop(root, trusted);
+        let (driver, desktop) = start_desktop(&program, root, trusted);
         Self {
             name,
             driver,
@@ -207,6 +228,7 @@ impl App {
             engine,
             serve,
             trusted,
+            program,
             outside: Vec::new(),
             fixture,
         }
@@ -260,7 +282,8 @@ impl App {
         self.wait_for("the desktop to quit", |app| {
             app.desktop.try_wait().unwrap().map(drop)
         });
-        (self.driver, self.desktop) = start_desktop(self.fixture.root(), self.trusted);
+        (self.driver, self.desktop) =
+            start_desktop(&self.program, self.fixture.root(), self.trusted);
         self.wait_element("AXButton", "Settings");
     }
 
@@ -529,8 +552,8 @@ impl Drop for App {
 }
 
 /// Launches the app on the device and workspace below `root`.
-fn start_desktop(root: &Path, trusted: bool) -> (DriverClient, Child) {
-    let mut launch = Command::new(env!("CARGO_BIN_EXE_cate-desktop-e2e"));
+fn start_desktop(program: &Path, root: &Path, trusted: bool) -> (DriverClient, Child) {
+    let mut launch = Command::new(program);
     launch.env_clear();
     let listener = DriverListener::bind(root, &mut launch).unwrap();
     // Development control ends the app when its input closes, also when
@@ -555,6 +578,9 @@ fn start_desktop(root: &Path, trusted: bool) -> (DriverClient, Child) {
         .stdout(Stdio::null())
         .stderr(fs::File::create(root.join("desktop.log")).unwrap())
         .process_group(0);
+    if let Ok(service) = fs::read_to_string(root.join("connect-service")) {
+        launch.env("CATE_CONNECT_SERVICE", service);
+    }
     if trusted {
         launch.env("CATE_DESKTOP_DEV_TRUST", "1");
     }

@@ -220,7 +220,7 @@ impl WorkspaceCanvas {
         bound: Option<&WorktreeId>,
         cx: &Context<Self>,
     ) -> Option<Stateful<gpui_kit::Div>> {
-        let rows = menu_rows(&self.document, self.workspace_root());
+        let rows = menu_rows(&self.document, self.workspace_root(), self.git_checkouts());
         let ready = rows.iter().filter(|row| !row.removing).count();
         if self.editable_epoch().is_none() || (ready < 2 && bound.is_none()) {
             return None;
@@ -249,7 +249,7 @@ impl WorkspaceCanvas {
         bound: Option<&WorktreeId>,
         cx: &Context<Self>,
     ) -> Vec<Vec<MenuRow>> {
-        let rows = menu_rows(&self.document, self.workspace_root());
+        let rows = menu_rows(&self.document, self.workspace_root(), self.git_checkouts());
         let bind = |id: String, name: String, worktree: Option<WorktreeId>| {
             let (current, area) = (bound == worktree.as_ref(), area.clone());
             let row = MenuRow::new(
@@ -299,7 +299,7 @@ impl WorkspaceCanvas {
         cx: &Context<Self>,
     ) -> Option<WorktreeId> {
         let active = active_row(&switch_menu(area), cx)??;
-        let rows = menu_rows(&self.document, self.workspace_root());
+        let rows = menu_rows(&self.document, self.workspace_root(), self.git_checkouts());
         let row = rows.into_iter().find(|row| choice_id(&row.key) == active)?;
         row.key
     }

@@ -12,6 +12,7 @@ use tokio::{
 
 pub(super) mod admission;
 pub mod mux;
+pub(super) mod pairing;
 
 #[cfg(test)]
 mod tests;

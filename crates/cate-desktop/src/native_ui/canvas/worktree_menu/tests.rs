@@ -55,7 +55,7 @@ fn rows_list_the_primary_first_with_open_terminal_counts() {
             .panels
             .insert(PanelId::new(format!("p{index}")).unwrap(), panel);
     }
-    let rows = menu_rows(&document, Some("/work/repo"));
+    let rows = menu_rows(&document, Some("/work/repo"), &Checkouts::default());
     assert_eq!(
         rows.iter()
             .map(|row| (
@@ -97,7 +97,7 @@ fn a_worktree_being_removed_keeps_its_row_and_is_offered_nowhere() {
     let (mut document, feature, hotfix) = fixture();
     document.worktrees.get_mut(&feature).unwrap().status = WorktreeStatus::Removing;
     let root = Some("/work/repo");
-    let rows: Vec<_> = menu_rows(&document, root)
+    let rows: Vec<_> = menu_rows(&document, root, &Checkouts::default())
         .into_iter()
         .map(|row| (row.key, row.removing))
         .collect();
@@ -109,10 +109,11 @@ fn a_worktree_being_removed_keeps_its_row_and_is_offered_nowhere() {
             (Some(feature), true)
         ]
     );
-    let offered: Vec<_> = super::super::worktree_tint::worktree_choices(&document, root)
-        .into_iter()
-        .map(|(key, _)| key)
-        .collect();
+    let offered: Vec<_> =
+        super::super::worktree_tint::worktree_choices(&document, root, &Checkouts::default())
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect();
     assert_eq!(offered, [None, Some(hotfix)]);
 }
 
@@ -126,7 +127,7 @@ fn a_primary_with_a_record_is_editable_and_counts_its_bound_terminals() {
     document
         .panels
         .insert(PanelId::new("bound").unwrap(), terminal(Some(&main)));
-    let rows = menu_rows(&document, Some("/work/repo"));
+    let rows = menu_rows(&document, Some("/work/repo"), &Checkouts::default());
     assert_eq!(rows[0].record, Some(main));
     assert_eq!(rows[0].name, "trunk (primary)");
     assert_eq!(rows[0].label, "trunk");
@@ -244,7 +245,7 @@ fn the_palette_drops_keys_that_resolve_to_a_color_already_shown() {
 #[test]
 fn discard_takes_the_selected_linked_rows_or_the_row_itself() {
     let (document, feature, hotfix) = fixture();
-    let rows = menu_rows(&document, Some("/work/repo"));
+    let rows = menu_rows(&document, Some("/work/repo"), &Checkouts::default());
     let keys: Vec<RowKey> = rows.iter().map(|row| row.key.clone()).collect();
     let mut menu = WorktreeMenu::default();
     assert_eq!(
@@ -269,7 +270,7 @@ fn discard_takes_the_selected_linked_rows_or_the_row_itself() {
 #[test]
 fn a_single_checkout_still_has_its_row_and_starts_every_kind_of_work() {
     let document = Document::default();
-    let rows = menu_rows(&document, Some("/work/repo"));
+    let rows = menu_rows(&document, Some("/work/repo"), &Checkouts::default());
     assert_eq!(rows.len(), 1);
     assert!(rows[0].primary);
     let labels: Vec<_> = launch::launch_kinds()

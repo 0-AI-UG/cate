@@ -55,7 +55,6 @@ use cate_foundation::WorkspaceStopped;
 use cate_model::{EpochId, PanelId, PanelKind};
 use cate_protocol::{
     DocumentWarning, PersistenceProblem,
-    browser_host::PageHistoryDirection,
     file_rpc::{FileHandoff, FilePath},
     presence_rpc::{Attention, PresenceEntry},
     repository_rpc::ExternalFileRequest,
@@ -87,8 +86,8 @@ mod browser_tabs;
 #[cfg(test)]
 mod canvas_editor_test;
 pub(super) use browser_page::{
-    BrowserCanvasDemand, BrowserFrameImport, BrowserKeyboardFocus, BrowserUpdate, PagePressed,
-    PageStroke,
+    BrowserCanvasDemand, BrowserFrameImport, BrowserKeyboardFocus, BrowserUpdate, PagePicked,
+    PagePressed, PageStep, PageStroke,
 };
 #[cfg(test)]
 mod canvas_drop_test;
@@ -254,6 +253,8 @@ pub(super) enum Request {
     SaveShortcuts(cate_desktop::ShortcutPreferences),
     /// Persist this device's terminal settings.
     SaveTerminalPreferences(cate_desktop::TerminalPreferences),
+    /// Persist this device's Browser settings.
+    SaveBrowserPreferences(cate_desktop::BrowserPreferences),
     /// Persist this device's editor settings (the view already shows them).
     SaveEditorPreferences(cate_desktop::EditorPreferences),
     /// Persist this device's shell state (sidebar width, What's New seen).
@@ -323,11 +324,17 @@ pub(super) enum Request {
         delta_x: i32,
         delta_y: i32,
     },
-    BrowserPageClick {
+    BrowserPageMouse {
         folder: DesktopWorkspace,
         demand: BrowserCanvasDemand,
-        x: u16,
-        y: u16,
+        event: cate_protocol::browser_host::PageMouse,
+    },
+    /// What the person chose for the request `id` of a page.
+    BrowserPageAnswer {
+        folder: DesktopWorkspace,
+        demand: BrowserCanvasDemand,
+        id: u64,
+        picked: PagePicked,
     },
     BrowserAutofill {
         folder: DesktopWorkspace,
@@ -344,9 +351,7 @@ pub(super) enum Request {
     BrowserPageReload {
         folder: DesktopWorkspace,
         demand: BrowserCanvasDemand,
-        traversal: Option<PageHistoryDirection>,
-        /// Reload after the host drops its HTTP cache.
-        force: bool,
+        step: PageStep,
     },
     PdfInteraction {
         folder: DesktopWorkspace,
@@ -660,8 +665,13 @@ pub(super) enum BrowserIntent {
 }
 
 pub(super) enum BrowserPageSource {
-    Markdown { editor: u64, link: MarkdownWebLink },
+    Markdown {
+        editor: u64,
+        link: MarkdownWebLink,
+    },
     Traversal(super::browser_traversal::Direction),
+    /// The page of this number, which another one opened.
+    Opened(u64),
 }
 
 pub(super) struct EditorDraft {
@@ -717,6 +727,8 @@ pub(super) struct Snapshot {
     pub shortcuts: Option<cate_desktop::ShortcutPreferences>,
     /// This device's terminal settings, once read.
     pub terminal_preferences: Option<cate_desktop::TerminalPreferences>,
+    /// This device's Browser settings, once read.
+    pub browser_preferences: Option<cate_desktop::BrowserPreferences>,
     /// This device's editor settings, once read.
     pub editor_preferences: Option<cate_desktop::EditorPreferences>,
     /// This device's shell state, once read.
@@ -756,6 +768,7 @@ impl Snapshot {
             appearance: None,
             shortcuts: None,
             terminal_preferences: None,
+            browser_preferences: None,
             editor_preferences: None,
             ui_state: None,
             notification_feed: None,
@@ -1051,6 +1064,16 @@ fn open_failure_of(error: io::Error) -> OpenFailure {
             notice: held.then(|| "This workspace is open in too many Cate windows.".into()),
         },
     }
+}
+
+/// Why pairing failed, for the inline field. The words for people come without
+/// the name of the layer that carried them.
+fn join_failure(error: &impl std::fmt::Display) -> Arc<str> {
+    let message = error.to_string();
+    message
+        .strip_prefix("document transport: ")
+        .unwrap_or(&message)
+        .into()
 }
 
 fn open_failure(problem: cate_desktop::ConnectionProblem, notice: Option<String>) -> io::Error {
@@ -1415,6 +1438,15 @@ impl Owner {
             Err(error) => {
                 preference_error
                     .get_or_insert_with(|| format!("Could not read editor settings. {error}"));
+            }
+        }
+        match workspaces.browser_preferences().await {
+            Ok(browser) => self
+                .updates
+                .send_modify(|snapshot| snapshot.browser_preferences = Some(browser)),
+            Err(error) => {
+                preference_error
+                    .get_or_insert_with(|| format!("Could not read Browser settings. {error}"));
             }
         }
         match workspaces.terminal_preferences().await {
@@ -1790,7 +1822,7 @@ impl Owner {
             // not at all. Once paired, a workspace fails as any other.
             let joining = joining && self.updates.borrow().joining;
             let failure = match &result {
-                Err(error) if joining => Some(error.to_string().into()),
+                Err(error) if joining => Some(join_failure(error)),
                 _ => None,
             };
             self.updates.send_modify(|snapshot| {
@@ -2656,6 +2688,9 @@ impl Owner {
                 if worktree_lifecycle.drive(client, &git_ended) {
                     repository.refresh_after_git();
                 }
+                if worktree_lifecycle.watch(client, &git_ended) {
+                    repository.refresh_checkouts();
+                }
                 repository.drive(client, worktree_lifecycle.working(), &git_ended);
                 if admitted_epoch(client).is_some()
                     && client.session().files().attachment().is_some()
@@ -3082,7 +3117,7 @@ impl Owner {
             files.stage_editor_drafts(&folder, &self.drafts.borrow_and_update());
             if let Some(result) = paired {
                 pairing = None;
-                let failure = result.as_ref().err().map(|error| error.to_string().into());
+                let failure = result.as_ref().err().map(join_failure);
                 self.updates.send_modify(|snapshot| {
                     snapshot.joining = false;
                     snapshot.join_error = failure;
@@ -3746,6 +3781,21 @@ impl Owner {
                             }
                             _ => Err("The Browser navigation changed.".into()),
                         },
+                        Some(BrowserPageSource::Opened(id)) => {
+                            if let cate_model::Operation::EditBrowser {
+                                id: panel,
+                                operation: cate_model::BrowserTabOperation::Open { url: Some(url) },
+                            } = operation.as_ref()
+                            {
+                                browser_pages.expect(connection, panel, url, id);
+                            }
+                            super::layout_session::edit_browser_panel(
+                                connection.client_mut(),
+                                &epoch,
+                                *operation,
+                            )
+                            .map(Some)
+                        }
                         None => {
                             super::layout_session::edit_browser_panel(client, &epoch, *operation)
                                 .map(Some)
@@ -3809,11 +3859,10 @@ impl Owner {
                     );
                     browser_pages.scroll(connection, current, demand, x, y, delta_x, delta_y);
                 }
-                Some(Request::BrowserPageClick {
+                Some(Request::BrowserPageMouse {
                     folder: requested,
                     demand,
-                    x,
-                    y,
+                    event,
                 }) if requested == folder => {
                     let latest = self.demanded_canvas.borrow();
                     let current = latest.active_browser_input(
@@ -3822,7 +3871,15 @@ impl Owner {
                         files.pdf(),
                         &demand,
                     );
-                    browser_pages.click(connection, current, demand, x, y);
+                    browser_pages.mouse(connection, current, demand, event);
+                }
+                Some(Request::BrowserPageAnswer {
+                    folder: requested,
+                    demand,
+                    id,
+                    picked,
+                }) if requested == folder => {
+                    browser_pages.answer(demand, id, picked);
                 }
                 Some(Request::BrowserAutofill {
                     folder: requested,
@@ -3862,8 +3919,7 @@ impl Owner {
                 Some(Request::BrowserPageReload {
                     folder: requested,
                     demand,
-                    traversal,
-                    force,
+                    step,
                 }) if requested == folder => {
                     let latest = self.demanded_canvas.borrow();
                     let current = latest.active_browser_input(
@@ -3873,7 +3929,7 @@ impl Owner {
                         &demand,
                     );
                     if files.pdf().is_none() {
-                        browser_pages.reload(connection, current, demand, traversal, force);
+                        browser_pages.reload(connection, current, demand, step);
                     }
                 }
                 Some(Request::PdfInteraction {
@@ -4496,6 +4552,9 @@ impl Owner {
             Request::SaveTerminalPreferences(terminal) => {
                 self.save_terminal_preferences(workspaces, terminal).await
             }
+            Request::SaveBrowserPreferences(browser) => {
+                self.save_browser_preferences(workspaces, browser).await
+            }
             Request::SaveEditorPreferences(editor) => {
                 self.save_editor_preferences(workspaces, editor).await
             }
@@ -4721,6 +4780,21 @@ impl Owner {
                 None
             }
             Err(error) => Some(format!("Could not save editor settings. {error}")),
+        }
+    }
+
+    async fn save_browser_preferences(
+        &self,
+        workspaces: &DesktopWorkspaces,
+        browser: cate_desktop::BrowserPreferences,
+    ) -> Option<String> {
+        match workspaces.save_browser_preferences(browser.clone()).await {
+            Ok(()) => {
+                self.updates
+                    .send_modify(|snapshot| snapshot.browser_preferences = Some(browser));
+                None
+            }
+            Err(error) => Some(format!("Could not save Browser settings. {error}")),
         }
     }
 

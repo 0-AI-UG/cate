@@ -39,7 +39,9 @@ const MAX_RESOURCES: usize = 128;
 const MAX_PER_SESSION: usize = 2;
 const MAX_SESSIONS: usize = 64;
 const MAX_WORKSPACE_TUNNELS: usize = 32;
-const MAX_SESSION_TUNNELS: usize = 2;
+/// As many connections as one page host holds open. Pages load their parts side
+/// by side, and a denied connection is a failed load.
+const MAX_SESSION_TUNNELS: usize = 16;
 const LIFETIME: Duration = Duration::from_secs(60);
 
 pub trait BulkTicketSource: Send + Sync + 'static {

@@ -10,7 +10,8 @@ use crate::{
     PreparedMachine, SelectedWorkspaceProgress,
     browser::BrowserHosts,
     direct_pairing::{
-        DirectPairingPin, direct_bind, join_direct_workspace_for, restore_direct_workspace_for,
+        DirectPairingPin, Ways, direct_bind, join_direct_workspace_for,
+        restore_direct_workspace_for,
     },
     local_workspace::LocalWorkspaceStart,
     machine_setup::{MachineSetup, MachineSetups},
@@ -25,7 +26,7 @@ use cate_foundation::{
 use cate_model::EpochId;
 use cate_protocol::browser_host::RendererStatus;
 use cate_protocol::pairing::DirectInvitation;
-use cate_protocol::{ClientDeclaration, VersionInfo};
+use cate_protocol::{ClientDeclaration, VersionInfo, rendezvous::ConnectService};
 use std::{
     collections::BTreeMap,
     future::Future,
@@ -94,11 +95,8 @@ pub struct DesktopDeviceConfig {
 pub struct DesktopBrowserHostConfig {
     pub executable: PathBuf,
     pub pdf_assets: Option<PathBuf>,
-    /// The staged host and PDF assets both support bounded large previews.
-    pub bounded_pdf: bool,
     pub diagram_assets: Option<PathBuf>,
     pub routed_pages: bool,
-    pub automatic_history: bool,
 }
 
 /// Provision the macOS DNS-SD helper and its native browse scope.
@@ -254,8 +252,11 @@ impl DesktopDevice {
             host,
             browsers: Arc::new(BrowserHosts::default()),
             browser_host,
-            #[cfg(target_os = "macos")]
-            discovery,
+            ways: Ways {
+                service: None,
+                #[cfg(target_os = "macos")]
+                bonjour: discovery,
+            },
             bundled_engine: config.bundled_engine,
             feed_updates: feed.as_ref().map(EngineFeedPoller::subscribe),
         };
@@ -295,6 +296,12 @@ impl DesktopDevice {
     /// terminals (see `RuntimeShell::discover`).
     pub fn set_runtime_shell(&mut self, shell: Option<crate::RuntimeShell>) {
         self.workspaces.host.set_runtime_shell(shell);
+    }
+
+    /// The Cate Connect service this device reaches paired workspaces through
+    /// from other networks.
+    pub fn use_connect_service(&mut self, service: Option<ConnectService>) {
+        self.workspaces.ways.service = service;
     }
 
     /// Local runtimes started from now on keep saved Browser passwords in the
@@ -367,8 +374,7 @@ pub struct DesktopWorkspaces {
     host: LocalWorkspaceHost,
     browsers: Arc<BrowserHosts>,
     browser_host: Option<DesktopBrowserHostConfig>,
-    #[cfg(target_os = "macos")]
-    discovery: Option<(cate_transport::local_discovery::Bonjour, u32)>,
+    ways: Ways,
     feed_updates: Option<watch::Receiver<Option<VersionInfo>>>,
     bundled_engine: Option<DesktopBundledEngineConfig>,
 }
@@ -450,6 +456,32 @@ impl DesktopWorkspaces {
         tokio::task::spawn_blocking(move || super::ui_state::save(&directory, &state))
             .await
             .map_err(io::Error::other)?
+    }
+
+    /// Reads the Browser's settings, and lets its pages follow them.
+    pub async fn browser_preferences(&self) -> io::Result<super::BrowserPreferences> {
+        let directory = self.data.device.clone();
+        let preferences =
+            tokio::task::spawn_blocking(move || super::browser_preferences::load(&directory))
+                .await
+                .map_err(io::Error::other)??;
+        self.browsers.set_proxy(&preferences.proxy).await;
+        Ok(preferences)
+    }
+
+    pub async fn save_browser_preferences(
+        &self,
+        preferences: super::BrowserPreferences,
+    ) -> io::Result<()> {
+        let directory = self.data.device.clone();
+        let proxy = zeroize::Zeroizing::new(preferences.proxy.clone());
+        tokio::task::spawn_blocking(move || {
+            super::browser_preferences::save(&directory, &preferences)
+        })
+        .await
+        .map_err(io::Error::other)??;
+        self.browsers.set_proxy(&proxy).await;
+        Ok(())
     }
 
     pub async fn terminal_preferences(&self) -> io::Result<super::TerminalPreferences> {
@@ -844,8 +876,7 @@ impl DesktopWorkspaces {
             invitation,
             &self.identity,
             deadline,
-            #[cfg(target_os = "macos")]
-            self.discovery.as_ref(),
+            self.ways.clone(),
         )
         .await?;
         self.history
@@ -977,8 +1008,7 @@ impl DesktopWorkspaces {
                         None,
                         *scope,
                         &self.identity,
-                        #[cfg(target_os = "macos")]
-                        self.discovery.as_ref(),
+                        self.ways.clone(),
                     )
                     .await?
                     .ok_or_else(|| {

@@ -31,7 +31,7 @@ loopback. Omitting `--browser` verifies the digests and byte-for-byte staging.
 The MathJax distribution contains its Apache-2.0 license. The generated
 STIX2 glyph package declares Apache-2.0 in its npm metadata and lacks its
 own notice file. Release packaging still requires review of the exact
-upstream fonts used to generate the glyph tables and verification in Servo.
+upstream fonts used to generate the glyph tables and verification in the browser host.
 
 ## STIX2 source lineage
 

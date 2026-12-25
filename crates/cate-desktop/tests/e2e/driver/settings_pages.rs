@@ -45,7 +45,11 @@ impl App {
     }
 
     pub(super) fn wait_text_shown(&mut self, text: &str) {
-        self.wait_for(&format!("the text {text:?}"), |app| {
+        self.wait_text_within(super::PATIENCE, text);
+    }
+
+    pub(super) fn wait_text_within(&mut self, patience: super::Duration, text: &str) {
+        self.wait_within(patience, &format!("the text {text:?}"), |app| {
             (!app.texts(text).is_empty()).then_some(())
         });
     }

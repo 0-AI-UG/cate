@@ -400,6 +400,7 @@ impl LocalRuntime {
         let watched_skills = bundled_skills.clone();
         let skill_trust = trust.handle();
         let mut text_activity = text_buffers.activity();
+        let checkout_clients = resources.session_activity().map_err(io::Error::other)?;
         let mut activity = resources.session_activity().map_err(io::Error::other)?;
         let idle_trust = trust.handle();
         let process_activity = idle_trust.process_activity();
@@ -497,6 +498,8 @@ impl LocalRuntime {
             crate::repository::RepositoryMonitor::new(endpoint.epoch().clone())
                 .with_sessions(terminals.as_ref().map(|owner| owner.0.clone())),
         );
+        let watched_repository = repository.clone();
+        let (checkout_trust, checkout_document) = (trust.handle(), handle.clone());
         let service_document = handle.clone();
         let service_direct = crate::direct_access_rpc::DirectAccessService {
             epoch: endpoint.epoch().clone(),
@@ -592,6 +595,15 @@ impl LocalRuntime {
                         () = text_buffers.drive_disk() => {},
                         () = watched_files.drive_disk_watches() => {},
                         () = watched_skills.drive_catalog_worktrees(skill_trust) => {},
+                        () = async {
+                            // Without terminals nothing here could use a checkout.
+                            match &continued_sessions {
+                                Some(_) => watched_repository
+                                    .drive_checkouts(checkout_trust, checkout_document, checkout_clients)
+                                    .await,
+                                None => std::future::pending().await,
+                            }
+                        } => {},
                         () = follow_settings(settings_view, policy_trust, policy_skills) => {},
                         result = watched_lifetime.drive_disk() => { idle_failure = result.err(); },
                         result = watched_settings.drive_disk() => { idle_failure = result.err(); },

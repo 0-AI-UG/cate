@@ -19,7 +19,7 @@ use crate::native_ui::{
     worktree_lifecycle::{KeptEditor, WorktreeIntent},
 };
 use cate_model::{Document, Operation, PanelId, PanelKind, WorktreeId, WorktreeStatus};
-use cate_protocol::repository_rpc::MoveEditorRequest;
+use cate_protocol::repository_rpc::{Checkouts, MoveEditorRequest};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, Div, Hsla, MouseButton, PromptLevel, Role,
     Stateful, Window, canvas,
@@ -50,7 +50,7 @@ pub(super) fn current_checkout(
     if !matches!(
         record.kind,
         PanelKind::Terminal | PanelKind::Review | PanelKind::Editor
-    ) || worktree_choices(document, root).is_empty()
+    ) || worktree_choices(document, root, &Checkouts::default()).is_empty()
     {
         return None;
     }
@@ -136,7 +136,7 @@ impl WorkspaceCanvas {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let current = current_checkout(&self.document, self.workspace_root(), panel)?;
-        let rows = menu_rows(&self.document, self.workspace_root());
+        let rows = menu_rows(&self.document, self.workspace_root(), self.git_checkouts());
         let row = rows.iter().find(|row| row.key == current)?;
         let muted = cx.cate().app.text_muted;
         let color = cx.cate().worktree_color(&row.color).unwrap_or(muted);
@@ -248,7 +248,7 @@ impl WorkspaceCanvas {
         current: &Option<WorktreeId>,
         cx: &Context<Self>,
     ) -> Vec<Vec<MenuRow>> {
-        let rows = menu_rows(&self.document, self.workspace_root());
+        let rows = menu_rows(&self.document, self.workspace_root(), self.git_checkouts());
         let focus = self.focus_row(&rows, current, cx);
         let checkouts = rows.into_iter().filter(|row| !row.removing).map(|row| {
             let (panel, target) = (panel.clone(), row.key.clone());
@@ -272,7 +272,7 @@ impl WorkspaceCanvas {
     /// The color of the checkout `panel`'s open switch points at.
     pub(super) fn previewed_tint(&self, panel: &PanelId, cx: &App) -> Option<Hsla> {
         let active = active_row(&switch_id(panel), cx)??;
-        let rows = menu_rows(&self.document, self.workspace_root());
+        let rows = menu_rows(&self.document, self.workspace_root(), self.git_checkouts());
         let row = rows.iter().find(|row| choice_id(&row.key) == active)?;
         self.checkout_color(&row.key, cx)
     }

@@ -678,22 +678,18 @@ exit 7
             "Fixture primary change",
         ])?;
         if mode.starts_with("repository-") {
-            self.seed_round6_repository(&mode)?;
+            self.seed_round6_repository()?;
         }
         Ok(())
     }
 
-    fn seed_round6_repository(&self, mode: &str) -> Result {
+    fn seed_round6_repository(&self) -> Result {
         let git = |args: &[&str]| fixture_git(&self.folder, args);
         let remote = self.root.join("fixture-origin.git");
         let remote = remote.to_str().ok_or("non-UTF-8 fixture remote")?;
         git(&["init", "--quiet", "--bare", remote])?;
         git(&["remote", "add", "origin", remote])?;
-        let source = if mode == "repository-conflict" {
-            "fixture-conflicting:refs/heads/fixture-main"
-        } else {
-            "fixture-main:refs/heads/fixture-main"
-        };
+        let source = "fixture-main:refs/heads/fixture-main";
         git(&["push", "--quiet", "origin", source])?;
         git(&["config", "branch.fixture-main.remote", "origin"])?;
         git(&[
@@ -702,18 +698,6 @@ exit 7
             "refs/heads/fixture-main",
         ])?;
         git(&["config", "pull.rebase", "false"])?;
-        if mode == "repository-discard" {
-            fs::write(
-                self.folder.join("shared.txt"),
-                "DISCARD TRACKED
-",
-            )?;
-            fs::write(
-                self.folder.join("untracked.txt"),
-                "DISCARD UNTRACKED
-",
-            )?;
-        }
         Ok(())
     }
 

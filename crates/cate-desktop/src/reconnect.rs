@@ -437,6 +437,11 @@ impl LocalReconnectSession {
         dial.complete(opening);
     }
 
+    #[cfg(all(target_os = "macos", feature = "native-ui"))]
+    pub(crate) fn runs_on_this_machine(&self) -> bool {
+        matches!(self.endpoint, WorkspaceEndpoint::Local(_))
+    }
+
     pub(crate) fn identity(&self) -> &Arc<()> {
         &self.identity
     }
@@ -1823,15 +1828,6 @@ impl LocalReconnectSession {
     ) -> Result<cate_protocol::repository_rpc::LinkedWorktree, DocumentTransportError> {
         self.session
             .runtime_request::<cate_protocol::repository_rpc::CreateWorktree>(request)
-            .await
-    }
-
-    pub async fn repository_inspect_pull_request(
-        &mut self,
-        request: &cate_protocol::repository_rpc::InspectPullRequestRequest,
-    ) -> Result<cate_protocol::repository_rpc::PullRequestHead, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::repository_rpc::InspectPullRequest>(request)
             .await
     }
 

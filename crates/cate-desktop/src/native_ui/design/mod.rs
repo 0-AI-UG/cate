@@ -25,7 +25,8 @@ pub(super) use keys::{kbd, keys_of};
 pub(super) use list_nav::digit_of;
 pub(super) use menu::{
     At, Bar, Menu, MenuButton, MenuRow, Picked, RowIcon, active_row, close_menu, install_menus,
-    menu_covers, menu_open, menu_shows, select, show_flyout, show_menu, top_layer, update_menu,
+    menu_covers, menu_open, menu_shows, select, show_choices, show_flyout, show_menu, top_layer,
+    update_menu,
 };
 #[cfg(test)]
 pub(super) use swatches::palette;

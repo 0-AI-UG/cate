@@ -1,10 +1,13 @@
 use super::{
-    DirectDialer, DirectListener, handshake_deadline, handshake_timeout, peer_key, require_time,
+    DirectDialer, DirectListener, handshake_deadline, handshake_timeout, peer_key,
+    reachability_timeout, require_time,
 };
 use crate::DirectIdentity;
 use aws_lc_rs::hmac;
 use cate_protocol::pairing::DirectInvitation;
-use quinn::{Connection, SendStream, VarInt};
+use quinn::{
+    Connection, ConnectionError, ReadError, ReadToEndError, SendStream, TransportErrorCode, VarInt,
+};
 use std::{io, net::SocketAddr};
 use tokio::time::{Instant, timeout_at};
 
@@ -21,6 +24,21 @@ impl DirectDialer {
         invitation: &DirectInvitation,
         deadline: Instant,
     ) -> io::Result<()> {
+        Self::redeem_invitation_with_probe_deadline(
+            address, identity, invitation, deadline, deadline,
+        )
+        .await
+    }
+
+    /// Bound the time spent reaching the runtime separately. Only then does
+    /// `is_reachability_timeout` say that the invitation was not presented.
+    pub async fn redeem_invitation_with_probe_deadline(
+        address: SocketAddr,
+        identity: &DirectIdentity,
+        invitation: &DirectInvitation,
+        probe_deadline: Instant,
+        deadline: Instant,
+    ) -> io::Result<()> {
         if !invitation.valid() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -30,7 +48,7 @@ impl DirectDialer {
         let dialer = Self::bind(address, identity, invitation.runtime_key)?;
         let key = hmac::Key::new(hmac::HMAC_SHA256, &invitation.secret);
         dialer
-            .pair(
+            .pair_with_probe(
                 invitation.endpoint,
                 |binding| {
                     hmac::sign(&key, &invitation.proof_message(binding))
@@ -38,6 +56,7 @@ impl DirectDialer {
                         .try_into()
                         .expect("HMAC-SHA256 output is 32 bytes")
                 },
+                probe_deadline,
                 deadline,
             )
             .await
@@ -51,10 +70,33 @@ impl DirectDialer {
         prove: impl FnOnce(&[u8; 32]) -> [u8; 32],
         deadline: Instant,
     ) -> io::Result<()> {
+        self.pair_with_probe(address, prove, deadline, deadline)
+            .await
+    }
+
+    async fn pair_with_probe(
+        &self,
+        address: SocketAddr,
+        prove: impl FnOnce(&[u8; 32]) -> [u8; 32],
+        probe_deadline: Instant,
+        deadline: Instant,
+    ) -> io::Result<()> {
         let deadline = handshake_deadline(deadline);
+        let probe_deadline = probe_deadline.min(deadline);
         timeout_at(deadline, async {
             require_time(deadline)?;
-            let connection = self.connect_tls(address).await?;
+            let connection = timeout_at(probe_deadline, self.connect_tls(address))
+                .await
+                .map_err(|_| reachability_timeout())?
+                .map_err(|error| match error.kind() {
+                    // Another runtime than the invitation's answered.
+                    io::ErrorKind::PermissionDenied => {
+                        io::Error::new(io::ErrorKind::InvalidData, error)
+                    }
+                    // The listener of an invitation that is over.
+                    _ if is_refusal(&error) => rejected(),
+                    _ => error,
+                })?;
             let proof = prove(&channel_binding(&connection)?);
             let (mut send, mut recv) = connection.open_bi().await?;
             send.write_all(&proof).await?;
@@ -62,7 +104,13 @@ impl DirectDialer {
             if recv
                 .read_to_end(ACCEPTED.len())
                 .await
-                .map_err(io::Error::other)?
+                .map_err(|error| match error {
+                    // The runtime hangs up on a proof it does not accept.
+                    ReadToEndError::Read(ReadError::ConnectionLost(
+                        ConnectionError::ApplicationClosed(_),
+                    )) => rejected(),
+                    error => io::Error::other(error),
+                })?
                 != ACCEPTED
             {
                 return Err(rejected());
@@ -192,6 +240,14 @@ fn channel_binding(connection: &Connection) -> io::Result<[u8; 32]> {
         .export_keying_material(&mut binding, EXPORTER_LABEL, &[])
         .map_err(|_| io::Error::other("could not bind proof to direct pairing connection"))?;
     Ok(binding)
+}
+
+fn is_refusal(error: &io::Error) -> bool {
+    matches!(
+        error.get_ref().and_then(|cause| cause.downcast_ref()),
+        Some(ConnectionError::ConnectionClosed(close))
+            if close.error_code == TransportErrorCode::CONNECTION_REFUSED
+    )
 }
 
 fn rejected() -> io::Error {

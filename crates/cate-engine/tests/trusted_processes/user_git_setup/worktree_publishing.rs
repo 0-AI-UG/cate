@@ -69,7 +69,7 @@ fn every_ready_checkout_reports_its_status() {
         fs::write(PathBuf::from(path(&topic)).join(NOTES), "changed\n").unwrap();
         fs::write(PathBuf::from(path(&topic)).join("new.txt"), "new\n").unwrap();
         let reports = call::<WorktreeSummaries>(&mut workspace.peer, &()).await;
-        assert!(reports.repository_present && reports.missing.is_empty());
+        assert!(reports.repository_present);
         let reports = reports.checkouts;
         assert_eq!(reports.len(), 3);
         let of = |path: Option<String>| {

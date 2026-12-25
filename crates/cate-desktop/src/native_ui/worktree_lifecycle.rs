@@ -11,31 +11,36 @@
 //! the confirmation and the last error.
 
 use super::{
-    background::Background, repository::attached_branch, terminal_file_link::worktree_selection,
+    background::Background, checkout_names::folder_name, repository::attached_branch,
+    terminal_file_link::worktree_selection, worker::admitted_epoch,
 };
 use cate_client::TrustState;
 use cate_desktop::{DocumentTransportError, LocalReconnectSession, RepositoryRequests};
-use cate_model::{Document, PanelId, WorktreeId};
+use cate_model::{Document, EpochId, PanelId, WorktreeId};
 use cate_protocol::{
     RpcError,
     file_rpc::FilePath,
     repository_rpc::{
-        self as rpc, Branch, BranchInventory, CheckoutSummary, DiscardWorktreeRequest,
-        ForgetMissingWorktreesRequest, LinkedCheckout, MergeWorktreeRequest, MoveEditorOutcome,
-        MoveEditorRequest, PushBranchRequest, StartWorktreeRequest, UpdateWorktreeOutcome,
-        UpdateWorktreeRequest, WorktreeBases, WorktreeInventory, WorktreePullRequest,
-        WorktreePullRequestsRequest, WorktreeReports, WorktreeRepositorySelection,
+        self as rpc, Branch, BranchInventory, CheckoutSummary, Checkouts, CheckoutsState,
+        CheckoutsWatch, DiscardWorktreeRequest, ForgetMissingWorktreesRequest, LinkedCheckout,
+        MergeWorktreeRequest, MoveEditorOutcome, MoveEditorRequest, PushBranchRequest,
+        StartWorktreeRequest, UpdateWorktreeOutcome, UpdateWorktreeRequest, WorktreeBases,
+        WorktreeInventory, WorktreePullRequest, WorktreePullRequestsRequest, WorktreeReports,
+        WorktreeRepositorySelection,
     },
     runtime_rpc::{WorkspaceSettings, WorkspaceSettingsFeed},
 };
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeMap, VecDeque},
     sync::Arc,
+    time::Duration,
 };
 use tokio::sync::Notify;
 
 #[cfg(test)]
 mod tests;
+
+const RETRY_INTERVAL: Duration = Duration::from_secs(5);
 
 /// What the person answered for the panels of one worktree before it goes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -97,6 +102,8 @@ pub(super) struct WorktreeLifecycleScreen {
     /// How many worktrees were created, so that the form knows it is done.
     pub created: u64,
     pub reports: Arc<Reports>,
+    /// The checkouts Git lists now, also those made outside Cate.
+    pub checkouts: Arc<Checkouts>,
     /// The page of the last pull request created, and how many there were.
     pub pull_request: Option<(u64, String)>,
     /// The last Editor that did not move, and how many there were.
@@ -115,15 +122,12 @@ pub(super) struct KeptEditor {
 pub(super) struct Reports {
     pub summaries: BTreeMap<Option<String>, CheckoutSummary>,
     pub pull_requests: BTreeMap<String, WorktreePullRequest>,
-    /// Worktrees whose checkout Git no longer lists.
-    pub missing: BTreeSet<WorktreeId>,
     /// The folder is known not to be a Git repository.
     pub plain_folder: bool,
 }
 
 impl Reports {
     fn summarize(&mut self, reports: WorktreeReports) {
-        self.missing = reports.missing;
         self.plain_folder = !reports.repository_present;
         self.summaries = reports
             .checkouts
@@ -225,6 +229,14 @@ pub(super) struct WorktreeLifecycle {
     editor_moves: VecDeque<MoveEditorRequest>,
     running: Background<Done>,
     running_job: bool,
+    watch: CheckoutWatch,
+}
+
+#[derive(Default)]
+struct CheckoutWatch {
+    epoch: Option<EpochId>,
+    cursor: Option<String>,
+    work: Background<Option<CheckoutsState>>,
 }
 
 /// The short name of a full branch ref (`refs/heads/main` is `main`).
@@ -240,25 +252,17 @@ fn short_name(name: &FilePath) -> String {
     name.strip_prefix("refs/heads/").unwrap_or(name).to_owned()
 }
 
-fn worktree_label(document: &Document, id: &WorktreeId) -> String {
-    document.worktrees.get(id).map_or_else(
-        || id.as_str().to_owned(),
-        |worktree| {
-            worktree
-                .label
-                .clone()
-                .filter(|label| !label.is_empty())
-                .unwrap_or_else(|| {
-                    worktree
-                        .path
-                        .trim_end_matches('/')
-                        .rsplit('/')
-                        .next()
-                        .unwrap_or(&worktree.path)
-                        .to_owned()
-                })
-        },
-    )
+/// Its label, else `branch`, else its folder (Electron `worktreeLabel`).
+fn worktree_label(document: &Document, id: &WorktreeId, branch: Option<String>) -> String {
+    let Some(worktree) = document.worktrees.get(id) else {
+        return id.as_str().to_owned();
+    };
+    worktree
+        .label
+        .clone()
+        .filter(|label| !label.is_empty())
+        .or(branch)
+        .unwrap_or_else(|| folder_name(&worktree.path))
 }
 
 fn plural(count: usize, one: &str, many: &str) -> String {
@@ -299,7 +303,7 @@ fn merge_confirmation(
         ),
         detail: format!(
             "Merges the work in “{}” into the primary checkout.",
-            worktree_label(document, id)
+            worktree_label(document, id, Some(short_branch(source)))
         ),
         confirm: "Merge",
         action: Confirmed::Merge {
@@ -404,12 +408,13 @@ fn discard_confirmation(
             Checkout::Known(summary) => Some(summary),
             Checkout::Missing | Checkout::Unknown => None,
         };
+        let branch = shown
+            .as_ref()
+            .and_then(|summary| summary.branch.as_ref())
+            .map(short_name);
         entries.push(Discard {
-            label: worktree_label(document, id),
-            branch: shown
-                .as_ref()
-                .and_then(|summary| summary.branch.as_ref())
-                .map(short_name),
+            label: worktree_label(document, id, branch.clone()),
+            branch,
             request: DiscardWorktreeRequest {
                 worktree: id.clone(),
                 shown,
@@ -699,6 +704,43 @@ impl WorktreeLifecycle {
         changed
     }
 
+    /// Follows the checkouts Git lists. Answers whether they changed.
+    pub fn watch(&mut self, client: &LocalReconnectSession, ended: &Arc<Notify>) -> bool {
+        let epoch = admitted_epoch(client);
+        if self.watch.epoch.as_ref() != epoch {
+            self.watch = CheckoutWatch {
+                epoch: epoch.cloned(),
+                ..CheckoutWatch::default()
+            };
+        }
+        if self.watch.epoch.is_none() {
+            return false;
+        }
+        let mut changed = false;
+        if let Some(Some(state)) = self.watch.work.take() {
+            self.watch.cursor = Some(state.cursor);
+            if *self.screen.checkouts != state.checkouts {
+                self.screen.checkouts = Arc::new(state.checkouts);
+                changed = true;
+            }
+        }
+        if !self.watch.work.running() {
+            let requests = client.repository_requests();
+            let after = self.watch.cursor.clone();
+            self.watch.work.start(ended, async move {
+                let request = CheckoutsWatch { after };
+                match requests.call::<rpc::WatchCheckouts>(&request).await {
+                    Ok(state) => Some(state),
+                    Err(_) => {
+                        tokio::time::sleep(RETRY_INTERVAL).await;
+                        None
+                    }
+                }
+            });
+        }
+        changed
+    }
+
     /// Whether a Git operation of this menu is under way.
     pub fn working(&self) -> bool {
         self.job.is_some() || self.running_job
@@ -800,8 +842,12 @@ async fn selection(
         .call::<rpc::Worktrees>(&())
         .await
         .map_err(|error| failed("Reading the worktrees", &error))?;
-    worktree_selection(document, &inventory, id)
-        .ok_or_else(|| format!("Cate could not verify “{}”.", worktree_label(document, id)))
+    worktree_selection(document, &inventory, id).ok_or_else(|| {
+        format!(
+            "Cate could not verify “{}”.",
+            worktree_label(document, id, None)
+        )
+    })
 }
 
 fn busy_checkout(id: &Option<WorktreeId>) -> WorktreeBusy {

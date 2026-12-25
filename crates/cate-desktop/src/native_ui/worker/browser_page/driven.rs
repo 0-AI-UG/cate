@@ -2,13 +2,15 @@
 //! operation runs as one input job against the page slot that shows the
 //! declared tab, and its host outcome goes back as the report.
 use super::driven_press::{AgentClipboard, press};
-use super::{BrowserCanvasDemand, BrowserPages, JobOutcome, PageWork, QueuedReload};
+use super::{BrowserCanvasDemand, BrowserPages, JobOutcome, PageStep, PageWork, QueuedReload};
 use cate_desktop::{
     DesktopBrowserPageSource, DesktopWorkspaceConnection, FrameDemand, PageLaunch,
     PageScrollOutcome,
 };
 use cate_protocol::{
-    browser_data_rpc::{DrivenPage, DrivenPages, PageAction, PageOperationOutcome},
+    browser_data_rpc::{
+        DrivenPage, DrivenPages, MAX_DRIVEN_PAGES, PageAction, PageOperationOutcome,
+    },
     browser_host::{MAX_PAGE_KEY_TEXT_BYTES, PageHistoryDirection, PageKey},
 };
 use std::{io, sync::Arc, time::Duration};
@@ -33,7 +35,7 @@ struct PreparedUpload {
 
 impl BrowserPages {
     /// Declare the shown web pages and take the operations routed to them.
-    /// A PDF preview owns the host's only page, so it declares none.
+    /// While a PDF preview is open there are none.
     pub(super) async fn route_operations(
         &mut self,
         connection: &mut DesktopWorkspaceConnection,
@@ -47,6 +49,7 @@ impl BrowserPages {
         client.declare_driven_browser_pages(DrivenPages {
             pages: shown
                 .iter()
+                .take(MAX_DRIVEN_PAGES)
                 .map(|(demand, _)| driven_page(demand))
                 .collect(),
         });
@@ -229,26 +232,25 @@ impl PageWork {
             };
             return Some((driven.demand, id, Box::pin(task)));
         }
-        let traversal = match driven.action {
-            PageAction::Back => Some(Some(PageHistoryDirection::Back)),
-            PageAction::Forward => Some(Some(PageHistoryDirection::Forward)),
-            PageAction::Reload => Some(None),
+        let step = match driven.action {
+            PageAction::Back => Some(PageStep::Traverse(PageHistoryDirection::Back)),
+            PageAction::Forward => Some(PageStep::Traverse(PageHistoryDirection::Forward)),
+            PageAction::Reload => Some(PageStep::Reload),
             _ => None,
         };
-        if let Some(traversal) = traversal {
+        if let Some(step) = step {
             self.reload = Some(QueuedReload {
                 demand: driven.demand.clone(),
                 url: driven.url,
                 sent: true,
-                traversal,
-                force: false,
+                step,
             });
             self.wheel = None;
-            self.click = None;
+            self.mouse.clear();
             self.keys.clear();
             self.title = None;
         }
-        let navigates = traversal.is_some();
+        let navigates = step.is_some();
         let (action, clipboard) = (driven.action, driven.clipboard);
         let task = async move {
             let outcome = run(&source, &launch, &frame, action, &clipboard).await?;
@@ -347,6 +349,7 @@ mod tests {
             generation: 4,
             width: 100,
             height: 50,
+            scale: 1000,
         }
     }
 

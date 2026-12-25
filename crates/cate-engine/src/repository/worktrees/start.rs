@@ -14,7 +14,6 @@ use cate_protocol::repository_rpc::{
     BranchInventory, StartWorktreeRequest, StartedWorktree, WorktreeBase,
 };
 use std::{
-    ffi::OsStr,
     io,
     sync::atomic::AtomicBool,
     time::{Duration, Instant},
@@ -23,9 +22,7 @@ use std::{
 const MANAGED_ROOT: &str = ".cate/worktrees";
 /// For `gh`, which fetches the pull request.
 const CHECKOUT_TIMEOUT: Duration = Duration::from_secs(120);
-const SORT_TIMEOUT: Duration = Duration::from_secs(5);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(10);
-const MAX_REFERENCES_BYTES: usize = 4 * 1024 * 1024;
 
 const CATE_IGNORE: &str = "\
 # Cate project-local state. Only skills.json is shared; everything else
@@ -65,44 +62,13 @@ fn folder_name(branch: &str) -> String {
 }
 
 /// The branches with the newest commit first, without a remote's HEAD.
-pub(crate) fn bases(
-    root: &Path,
-    git: &HostedGit,
-    cancelled: &AtomicBool,
-) -> Result<BranchInventory, RpcError> {
+pub(crate) fn bases(root: &Path, cancelled: &AtomicBool) -> Result<BranchInventory, RpcError> {
     let mut inventory = branches::read(root, cancelled)?;
     inventory.branches.retain(|branch| {
         !branch.remote
             || !crate::workspace::native_path(branch.name.clone())
                 .is_ok_and(|name| name.ends_with("HEAD"))
     });
-    let (Some(git), Some(read)) = (git.as_deref(), RepositoryRead::open(root)?) else {
-        return Ok(inventory);
-    };
-    let mut command = git.command(&read);
-    command.args([
-        "for-each-ref",
-        "--sort=-committerdate",
-        "--format=%(refname)",
-        "refs/heads",
-        "refs/remotes",
-    ]);
-    let newest = UserGit::output(
-        command,
-        MAX_REFERENCES_BYTES,
-        Instant::now() + SORT_TIMEOUT,
-        cancelled,
-        "Git could not list the branches.",
-    )?;
-    let order: BTreeMap<_, _> = newest
-        .split(|byte| *byte == b'\n')
-        .filter_map(|name| native(OsStr::from_bytes(name)))
-        .enumerate()
-        .map(|(place, name)| (name, place))
-        .collect();
-    inventory
-        .branches
-        .sort_by_key(|branch| order.get(&branch.name).copied().unwrap_or(usize::MAX));
     Ok(inventory)
 }
 

@@ -349,7 +349,7 @@ fn the_places_for_a_new_panel_scale_with_the_canvas() {
 
 impl App {
     /// Zooms and scrolls the canvas until this place of it is in the middle.
-    fn zoom_on(&mut self, percent: i32, (role, label): (&str, &str)) {
+    pub(super) fn zoom_on(&mut self, percent: i32, (role, label): (&str, &str)) {
         self.zoom_to(100);
         self.key("cmd-1");
         self.standing_still(role, label);

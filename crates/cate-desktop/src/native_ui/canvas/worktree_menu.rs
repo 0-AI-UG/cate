@@ -19,9 +19,10 @@ use super::{
     flyouts::Flyout,
     tools::SpawnKind,
     worktree_lens::LensSource,
-    worktree_tint::{checkout_name, checkout_rows, is_root},
+    worktree_tint::{checkout_rows, is_root},
 };
 use crate::native_ui::{
+    checkout_names::worktree_name,
     design::{self, ActiveCateTheme, Glyph, MenuButton, Picked, Tipped, ui_px},
     worker::Request,
     worktree_lifecycle::{WorktreeIntent, WorktreeLifecycleScreen},
@@ -29,6 +30,7 @@ use crate::native_ui::{
 use cate_model::{
     Document, Operation, PRIMARY_WORKTREE_COLOR, PanelId, Worktree, WorktreeId, WorktreeStatus,
 };
+use cate_protocol::repository_rpc::Checkouts;
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, ClickEvent, Context, Div, Entity, FocusHandle, Hsla,
     KeyDownEvent, MouseButton, Role, Stateful, Subscription, Window,
@@ -109,7 +111,7 @@ pub(super) struct MenuRow {
 
 /// The menu's rows: the checkouts a new terminal can start in, primary
 /// first, each with its record, color and open terminal count.
-pub(super) fn menu_rows(document: &Document, root: Option<&str>) -> Vec<MenuRow> {
+pub(super) fn menu_rows(document: &Document, root: Option<&str>, git: &Checkouts) -> Vec<MenuRow> {
     let root_record = root.and_then(|root| {
         document
             .worktrees
@@ -121,8 +123,8 @@ pub(super) fn menu_rows(document: &Document, root: Option<&str>) -> Vec<MenuRow>
         .worktrees
         .iter()
         .filter(|(_, worktree)| worktree.status == WorktreeStatus::Removing)
-        .map(|(id, worktree)| (Some(id.clone()), checkout_name(worktree)));
-    checkout_rows(document, root)
+        .map(|(id, worktree)| (Some(id.clone()), worktree_name(worktree, git)));
+    checkout_rows(document, root, git)
         .into_iter()
         .chain(removing)
         .map(|(key, name)| {
@@ -204,6 +206,11 @@ fn compare(id: &WorktreeId, current: &Worktree, replacement: Worktree) -> Operat
 }
 
 impl WorktreeMenu {
+    /// Where the checkouts are and what they are on.
+    pub(super) fn checkouts(&self) -> &Checkouts {
+        &self.lifecycle.checkouts
+    }
+
     /// A row click (legacy `selectWorktree`): Shift adds the rows from the
     /// anchor through `key`; otherwise `key` alone is selected, or nothing
     /// when it was the only selected row.
@@ -261,7 +268,7 @@ impl WorkspaceCanvas {
         cx: &Context<Self>,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
         let missing = self.missing_worktrees();
-        let mut rows = menu_rows(&self.document, self.workspace_root());
+        let mut rows = menu_rows(&self.document, self.workspace_root(), self.git_checkouts());
         rows.retain(|row| {
             row.key
                 .as_ref()

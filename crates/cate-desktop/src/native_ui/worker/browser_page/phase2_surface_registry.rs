@@ -7,7 +7,7 @@ use cate_test_support::TestRun;
 use std::{fs, path::Path};
 
 #[tokio::test]
-async fn eight_browser_surfaces_share_one_workspace_and_retire_only_the_replaced_demand() {
+async fn browser_surfaces_share_one_workspace_and_retire_only_the_replaced_demand() {
     timeout(Duration::from_secs(30), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let worktree = fixture.root().join("w");
@@ -65,6 +65,7 @@ async fn eight_browser_surfaces_share_one_workspace_and_retire_only_the_replaced
                 generation: (index + 1).try_into().unwrap(),
                 width: 390,
                 height: 844,
+                scale: 1000,
             });
         }
         let client = connection.client_mut().unwrap();
@@ -236,6 +237,7 @@ fn identical_browser_panel_ids_keep_their_own_workspace_and_attachment_scope() {
         generation: 1,
         width: 390,
         height: 844,
+        scale: 1000,
     };
     let paired_surface = BrowserCanvasDemand {
         width: 850,

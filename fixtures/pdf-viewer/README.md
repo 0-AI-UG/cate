@@ -138,7 +138,7 @@ their JavaScript fallbacks. The loopback server serves the staged directory
 under a restrictive content policy.
 
 App bundle embedding and document-origin authorization have separate fixtures.
-Passing `--browser-host target/servo-dev-stage/cate-browser-host` in addition
+Passing `--browser-host <cate-browser-host>` in addition
 to `--browser` and using Node with its built-in `WebSocket` adds a complete
 viewer check. The fixture uploads an image-only document over the host's
 private bootstrap pipe and serves the unchanged staged viewer entry, worker,
@@ -150,33 +150,6 @@ real `Worker` port. The probe also checks the exact header bytes
 through an explicit HTTP range, retires the origin, verifies a later read is
 unavailable, and confirms the host exits after the launcher closes its pipe.
 The report includes the host binary digest and the served routes and statuses.
-
-Native acceptance remains a separate gate. The pinned Servo 0.8.0 sources
-expose `ProtocolRegistry`, but derive `ImmutableOrigin` through
-`Url::origin()` and allocate a fresh opaque identity for a non-special scheme
-such as `cate-pdf`. The pinned PDF.js `isSameOrigin` also treats a serialized
-`null` origin as cross-origin. Its `getWorkerSrc` then creates a `blob:` wrapper,
-which the planned `worker-src 'self'` policy excludes for an opaque document.
-The native adapter must verify origin identity and initiator handling alongside
-the viewer's `self` policy and module worker.
-
-The following command replays worker URL selection from the exact pinned PDF.js
-ZIP and checks the corresponding Servo source paths against the reviewed stage.
-
-```sh
-python3 -B fixtures/pdf-viewer/verify-origin.py /path/to/pdfjs-6.5.438-dist.zip \
-  --stage target/servo-dev-stage
-```
-
-The replay uses the original `isSameOrigin` and `getWorkerSrc` functions in Node.
-It checks the decoded blob wrapper for `cate-pdf` and direct module selection
-for an HTTPS same-origin control. The source check verifies archive digests,
-the exact Servo revision, and the corresponding files in patched packages.
-It also records that Servo checks CSP before response interception, that the
-interceptor can replace the response slot, and that the default same-origin
-check has an exception for protocols marked fetchable. Native initiator and
-origin handling, CSP enforcement and on-screen rendering remain acceptance
-gates for the PDF route.
 
 ### Large PDF transport and worker storage fixtures
 
@@ -214,57 +187,10 @@ The complete viewer test checks exact pixels from both pages, verifies the
 server received only range GETs, and retires the capture on close. It
 reported 263,111 bytes of raw worker storage and a 65,536-byte in-flight
 peak. Its asset server uses loopback and a certificate scoped to the fixture.
-Native Servo asset admission, the signed Files capture path, and aggregate
+Native asset admission, the signed Files capture path, and aggregate
 renderer and decoder memory remain acceptance gates.
 
 [Complete viewer result](../../reports/rewrite-405-bounded-viewer-chrome.json)
 [Client and worker tests](../../reports/rewrite-405-bounded-preview-node.log)
-
-### Native origin probe
-
-In a private candidate workspace prepared through the frozen final Servo lock,
-run `attach-frame-probe` before building. A fresh `attach-routed-surface` or
-`attach-main-resource-outcome` composition also includes the fixture, so it can
-skip the `attach-frame-probe` command below. Use the candidate's toolchain and
-offline Cargo cache. On macOS the probes need IOSurface access.
-
-```sh
-repo="$(pwd)"
-candidate="/absolute/path/to/prepared-candidate-under-target"
-python3 -B fixtures/servo-svg-alignment/compose.py attach-frame-probe --out "$candidate"
-(
-  probe_profile="$(mktemp -d "$repo/target/servo-pdf-origin-test.XXXXXX")" || exit
-  trap 'rm -rf -- "$probe_profile"' EXIT
-  cd "$candidate/workspace" || exit
-  CATE_SERVO_PDF_PROBE_PROFILE="$probe_profile" cargo test --locked --offline --jobs 1 \
-    -p cate-browser --features servo-frame-probe --bin cate-browser-host \
-    pdf_origin_routes_a_real_module_worker_in_the_native_webview -- --ignored --nocapture
-)
-```
-
-The origin probe paints a known pixel only after a dedicated Servo WebView loads the
-intercepted HTTPS document, starts a same-origin module worker, and receives its
-origin from a worker import. It checks that the policy blocks inline JavaScript
-and that the interceptor denies cross-origin requests, unlisted paths, and a
-fetch to a worker-only route.
-
-For the pinned viewer probe, use a fresh profile again and provide the
-verified stage containing `assets/manifest.json` and the generated scanned
-fixture. Set `CATE_SERVO_PDF_ASSETS` and `CATE_SERVO_PDF_SCAN` to those absolute
-paths. Generate the scan in the private candidate directory with the same
-fixture as the viewer replay.
-
-```sh
-PYTHONPATH="$repo/fixtures/pdf-viewer" python3 -B -c \
-  'from pathlib import Path; import sys; from verify import scanned_pdf; Path(sys.argv[1]).write_bytes(scanned_pdf())' \
-  "$candidate/probe.pdf"
-```
-
-Use `pdf_viewer_renders_captured_scan_in_the_native_webview` as the test filter.
-The probe captures and retires the document through the browser host controls.
-It reads the pinned viewer and scan through the private resource reader and
-requires the toolbar, a dedicated worker, the four scan colors, and an exact
-206 range response. The Desktop PDF panel has a separate application acceptance
-gate.
 
 The WASM decoder checks exercise loading and compilation.

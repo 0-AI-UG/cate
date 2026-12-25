@@ -1,17 +1,16 @@
-use super::{RelayStream, dial_tls, forward_relay, listen_tls, relay_deadline, relay_timeout};
-use crate::DirectIdentity;
+use super::{RelayStream, dial_tls, forward_relay, relay_deadline, relay_timeout};
+use crate::{DirectIdentity, tls::listen_tls_any};
 use cate_protocol::relay_admission::{ALPN, READY, RouteId};
 use std::{
     collections::HashMap,
     future::pending,
     io,
-    net::SocketAddr,
     num::NonZeroUsize,
     sync::{Mutex, MutexGuard},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpStream,
+    net::{TcpStream, ToSocketAddrs},
     sync::oneshot,
     time::{Instant, timeout_at},
 };
@@ -20,12 +19,18 @@ use tokio::{
 mod tests;
 
 type Leg = RelayStream<TcpStream>;
-type WaitingLeg = ([u8; 44], oneshot::Sender<(Leg, Instant)>);
+type WaitingLeg = ([u8; 44], oneshot::Sender<(RelayLeg, Instant)>);
+
+/// One authenticated side of a joined route.
+pub struct RelayLeg {
+    pub key: [u8; 44],
+    pub stream: RelayStream<TcpStream>,
+}
 
 /// Dial the authenticated relay and wait for the other authorized leg. The
 /// returned connection carries the separate end-to-end workspace handshake.
 pub async fn open_relay_route(
-    address: SocketAddr,
+    address: impl ToSocketAddrs,
     relay_pin: [u8; 44],
     identity: &DirectIdentity,
     route: RouteId,
@@ -134,22 +139,40 @@ impl RelayRouteAdmission {
     /// caller owns forwarding. The second returns after handing off its stream.
     /// The listener owns a separate bound on concurrent calls.
     pub async fn serve(&self, stream: TcpStream, deadline: Instant) -> io::Result<()> {
-        let deadline = relay_deadline(deadline)?;
-        let pair = timeout_at(deadline, self.join(stream, deadline))
-            .await
-            .map_err(|_| relay_timeout())??;
-        if let Some((mut first, mut second, deadline)) = pair {
-            if deadline <= Instant::now() {
-                return Err(relay_timeout());
-            }
-            timeout_at(deadline, async {
-                tokio::try_join!(write_ready(&mut first), write_ready(&mut second))
-            })
-            .await
-            .map_err(|_| relay_timeout())??;
-            forward_relay(first, second, pending()).await?;
+        if let Some([first, second]) = self.admit(stream, deadline).await? {
+            forward_relay(first.stream, second.stream, pending()).await?;
         }
         Ok(())
+    }
+
+    /// Admit a TCP leg and tell both peers once the route is complete. The
+    /// first leg's caller gets the pair to forward under its own limits. The
+    /// second caller gets nothing.
+    pub async fn admit(
+        &self,
+        stream: TcpStream,
+        deadline: Instant,
+    ) -> io::Result<Option<[RelayLeg; 2]>> {
+        let deadline = relay_deadline(deadline)?;
+        let Some((mut first, mut second, deadline)) =
+            timeout_at(deadline, self.join(stream, deadline))
+                .await
+                .map_err(|_| relay_timeout())??
+        else {
+            return Ok(None);
+        };
+        if deadline <= Instant::now() {
+            return Err(relay_timeout());
+        }
+        timeout_at(deadline, async {
+            tokio::try_join!(
+                write_ready(&mut first.stream),
+                write_ready(&mut second.stream)
+            )
+        })
+        .await
+        .map_err(|_| relay_timeout())??;
+        Ok(Some([first, second]))
     }
 
     fn routes(&self) -> io::Result<MutexGuard<'_, HashMap<RouteId, Route>>> {
@@ -162,17 +185,9 @@ impl RelayRouteAdmission {
         &self,
         stream: TcpStream,
         deadline: Instant,
-    ) -> io::Result<Option<(Leg, Leg, Instant)>> {
-        let approved: Vec<_> = {
-            let routes = self.routes()?;
-            let now = Instant::now();
-            routes
-                .values()
-                .filter(|route| route.expires > now)
-                .flat_map(|route| route.peers)
-                .collect()
-        };
-        let (mut stream, peer) = listen_tls(stream, &self.identity, &approved, ALPN).await?;
+    ) -> io::Result<Option<(RelayLeg, RelayLeg, Instant)>> {
+        // The route decides whether this key may join it.
+        let (mut stream, peer) = listen_tls_any(stream, &self.identity, ALPN).await?;
         let mut id = RouteId::default();
         stream.read_exact(&mut id).await?;
         let (parked, receiver, expires) = {
@@ -191,7 +206,8 @@ impl RelayRouteAdmission {
             }
             if let Some((_, sender)) = route.waiting.take() {
                 routes.remove(&id);
-                sender.send((stream, expires)).map_err(|_| denied())?;
+                let leg = RelayLeg { key: peer, stream };
+                sender.send((leg, expires)).map_err(|_| denied())?;
                 return Ok(None);
             }
             let (sender, receiver) = oneshot::channel();
@@ -218,7 +234,8 @@ impl RelayRouteAdmission {
         .await
         .map_err(|_| relay_timeout())??;
         drop(parked);
-        Ok(Some((stream, second, expires.min(other_expires))))
+        let first = RelayLeg { key: peer, stream };
+        Ok(Some((first, second, expires.min(other_expires))))
     }
 }
 

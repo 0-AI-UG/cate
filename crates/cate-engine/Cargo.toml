@@ -45,6 +45,7 @@ hyper = { workspace = true, features = ["server", "http1"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 rustix = { workspace = true, features = ["termios"] }
 cate-client.workspace = true
+cate-connect = { path = "../cate-connect" }
 cate-mobile.workspace = true
 cate-test-support.workspace = true
 tokio = { workspace = true, features = ["rt", "time", "test-util", "fs"] }
