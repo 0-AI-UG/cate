@@ -27,6 +27,7 @@ fn area(name: &str) -> CanvasItem {
             title: "Review".into(),
             color: None,
             worktree: Some(WorktreeId::new("gone").unwrap()),
+            creation: 0,
         },
     }
 }

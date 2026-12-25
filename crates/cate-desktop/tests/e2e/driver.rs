@@ -2,6 +2,7 @@
 //! someone else uses the Mac; the driver module names what they cannot prove.
 
 mod agent_setup;
+mod areas;
 mod availability;
 mod browser_focus;
 mod canvas;
@@ -52,9 +53,14 @@ mod workspaces;
 mod zoom;
 
 use super::artifact;
+use cate_client::{DocumentConnectionState, TrustState};
 use cate_desktop::e2e_channel::driver::{
     DriverClient, DriverListener, DriverRequest, DriverWindow, Element, MouseButton, MousePhase,
 };
+use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
+use cate_foundation::paths::{DataPaths, WorkspacePaths};
+use cate_model::{Batch, ClientId, Document, Operation};
+use cate_protocol::ClientDeclaration;
 use cate_test_support::{FixtureProcess, TestRun};
 use std::{
     fs, io,
@@ -260,6 +266,58 @@ impl App {
 
     fn project(&self) -> PathBuf {
         self.fixture.root().join("project")
+    }
+
+    /// Lets another client of the workspace do this.
+    fn as_client<T>(&self, run: impl AsyncFnOnce(&mut LocalReconnectSession) -> T) -> T {
+        let root = self.fixture.root().to_path_buf();
+        let work = async {
+            let paths =
+                WorkspacePaths::new(&self.project(), &DataPaths::new(&root).unwrap()).unwrap();
+            let mut client = LocalReconnectSession::new(
+                LocalDocumentSession::new(ClientId::new("another").unwrap()),
+                paths.socket(),
+                ClientDeclaration {
+                    public_key: vec![8],
+                    name: "Another device".into(),
+                    features: vec![],
+                },
+            );
+            client.enable_trust().unwrap();
+            while client.session().core().state() != DocumentConnectionState::Live
+                || client.session().trust().unwrap().state() != TrustState::Trusted
+            {
+                client.step().await.unwrap();
+            }
+            run(&mut client).await
+        };
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async { tokio::time::timeout(PATIENCE, work).await })
+            .expect("another client to be served")
+    }
+
+    /// The document of the workspace as the runtime holds it.
+    fn document(&self) -> Document {
+        self.as_client(async |client| confirmed(client).clone())
+    }
+
+    /// Lets another client change the document.
+    fn edit_document(&self, operations: Vec<Operation>) {
+        self.as_client(async |client| {
+            let discard = Default::default();
+            client
+                .submit(Batch {
+                    operations,
+                    discard,
+                })
+                .unwrap();
+            while client.session().core().projection().unwrap().visible() != confirmed(client) {
+                client.step().await.unwrap();
+            }
+        });
     }
 
     fn window(&mut self) -> Option<DriverWindow> {
@@ -522,6 +580,16 @@ fn start_engine(serve: &mut Command) -> FixtureProcess {
         .block_on(engine.read_json(""))
         .expect("fixture engine readiness");
     engine
+}
+
+fn confirmed(client: &LocalReconnectSession) -> &Document {
+    &client
+        .session()
+        .core()
+        .projection()
+        .unwrap()
+        .confirmed()
+        .document
 }
 
 fn unique(elements: &[Element], role: &str, label: &str) -> Option<Element> {

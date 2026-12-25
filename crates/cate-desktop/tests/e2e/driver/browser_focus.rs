@@ -2,14 +2,8 @@
 //! so no page draws or takes a key.
 
 use super::{App, MouseButton};
-use cate_client::{DocumentConnectionState, TrustState};
-use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
-use cate_foundation::paths::{DataPaths, WorkspacePaths};
-use cate_model::{
-    Batch, BrowserPanelState, BrowserTabOperation, ClientId, Operation, PanelId, PanelKind,
-};
-use cate_protocol::ClientDeclaration;
-use std::time::Duration;
+use cate_desktop::LocalReconnectSession;
+use cate_model::{Batch, BrowserPanelState, BrowserTabOperation, Operation, PanelId, PanelKind};
 
 const PAGE: (&str, &str) = ("AXGroup", "Browser page");
 const ADDRESS: (&str, &str) = ("AXTextField", "Web address");
@@ -33,26 +27,8 @@ impl App {
     /// A page that moves by itself: another client sends its only Browser on,
     /// and this waits until the app shows the new address.
     fn page_goes_to(&mut self, url: &str) {
-        let root = self.fixture.root().to_path_buf();
-        let project = self.project();
-        let moved = async {
-            let paths = WorkspacePaths::new(&project, &DataPaths::new(&root).unwrap()).unwrap();
-            let mut client = LocalReconnectSession::new(
-                LocalDocumentSession::new(ClientId::new("page").unwrap()),
-                paths.socket(),
-                ClientDeclaration {
-                    public_key: vec![8],
-                    name: "Page fixture".into(),
-                    features: vec![],
-                },
-            );
-            client.enable_trust().unwrap();
-            while client.session().core().state() != DocumentConnectionState::Live
-                || client.session().trust().unwrap().state() != TrustState::Trusted
-            {
-                client.step().await.unwrap();
-            }
-            let (id, tab) = browser(&client).unwrap();
+        self.as_client(async |client| {
+            let (id, tab) = browser(client).unwrap();
             let operation = BrowserTabOperation::Navigate {
                 tab: tab.0,
                 expected_navigation: tab.1,
@@ -64,16 +40,10 @@ impl App {
                     discard: Default::default(),
                 })
                 .unwrap();
-            while browser(&client).is_none_or(|(_, tab)| tab.2 != url) {
+            while browser(client).is_none_or(|(_, tab)| tab.2 != url) {
                 client.step().await.unwrap();
             }
-        };
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(async { tokio::time::timeout(Duration::from_secs(10), moved).await })
-            .expect("the other client to change the page");
+        });
         self.wait_for(&format!("the app to show {url}"), |app| {
             app.find(ADDRESS.0, ADDRESS.1)
                 .filter(|field| field.value == url)
@@ -167,7 +137,7 @@ fn going_back_to_a_page_on_the_canvas_puts_the_keyboard_in_it() {
         app.key("cmd-1");
         let mut last = None;
         let files = app.wait_for("the canvas to stand still", |app| {
-            std::thread::sleep(Duration::from_millis(150));
+            std::thread::sleep(std::time::Duration::from_millis(150));
             let at = app.find("AXRadioButton", "Untitled")?.center();
             (last.replace(at) == Some(at)).then_some(at)
         });

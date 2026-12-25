@@ -406,6 +406,7 @@ async fn areas_notes_skills_and_their_lines_are_shared_kept_and_come_back_with_t
                     title: "Review".into(),
                     color: Some("1".into()),
                     worktree: None,
+                    creation: 0,
                 },
             }),
             add(CanvasItem::Note {

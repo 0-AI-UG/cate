@@ -743,7 +743,11 @@ impl WorkspaceCanvas {
             height: height / self.zoom,
         };
         let map = Minimap::new(
-            canvas_model.nodes.values().map(|node| node.rect),
+            canvas_model
+                .nodes
+                .values()
+                .map(|node| node.rect)
+                .chain(canvas_model.items().map(|item| item.rect())),
             visible,
             MAP_WIDTH,
             MAP_HEIGHT,
@@ -788,6 +792,20 @@ impl WorkspaceCanvas {
                     }),
                 )
         });
+        let items = canvas_model.items().map(|item| {
+            let rect = map.to_map(item.rect());
+            let color = super::items::item_color(&self.document, &item, cx);
+            div()
+                .absolute()
+                .left(ui_px(rect.x as f32))
+                .top(ui_px(rect.y as f32))
+                .w(ui_px(rect.width as f32))
+                .h(ui_px(rect.height as f32))
+                .rounded(ui_px(2.0))
+                .border_1()
+                .border_color(color.opacity(0.6))
+                .bg(color.opacity(0.08))
+        });
         let outline = map.to_map(visible);
         Some(
             div()
@@ -817,6 +835,7 @@ impl WorkspaceCanvas {
                         }
                     }),
                 )
+                .children(items)
                 .children(nodes)
                 .child(
                     div()

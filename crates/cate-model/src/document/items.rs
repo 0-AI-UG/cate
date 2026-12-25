@@ -26,6 +26,11 @@ pub struct CanvasArea {
     pub color: Option<String>,
     /// New panels created inside start in this worktree. It may be gone.
     pub worktree: Option<WorktreeId>,
+    /// Creation index among the areas of its canvas, from
+    /// `Canvas::next_area_creation`. Of two alike the newer one is on top;
+    /// ties order by area ID.
+    #[serde(default)]
+    pub creation: u64,
 }
 
 /// A short text on a canvas.
@@ -228,6 +233,12 @@ impl CanvasItemPatch {
 }
 
 impl Canvas {
+    /// The creation index for the next area on this canvas.
+    pub fn next_area_creation(&self) -> u64 {
+        let newest = self.areas.values().map(|area| area.creation).max();
+        newest.map_or(1, |newest| newest + 1)
+    }
+
     /// Whether nothing is on the canvas, neither a node nor an item.
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty() && self.items().next().is_none()
@@ -267,7 +278,7 @@ impl Canvas {
         })
     }
 
-    pub(super) fn has_item(&self, id: &CanvasItemId) -> bool {
+    pub fn has_item(&self, id: &CanvasItemId) -> bool {
         match id {
             CanvasItemId::Area { id } => self.areas.contains_key(id),
             CanvasItemId::Note { id } => self.notes.contains_key(id),

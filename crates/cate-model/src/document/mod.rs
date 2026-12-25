@@ -1,9 +1,11 @@
+mod areas;
 mod dock;
 mod items;
 mod operations;
 mod relation;
 mod shared_resize;
 mod validation;
+pub use areas::CanvasThings;
 pub use operations::{
     Batch, Change, Discard, Operation, PlacementTarget, SplitLayout, WindowPlace, discards,
 };

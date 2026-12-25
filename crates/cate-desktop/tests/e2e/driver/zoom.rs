@@ -7,13 +7,13 @@ use std::{fs, time::Duration};
 type At = (f64, f64);
 
 /// Position and size.
-type Frame = [f64; 4];
+pub(super) type Frame = [f64; 4];
 
 /// What one element, letter, picture or shape is, and where.
 type Thing = (String, Frame);
 
 /// Everything in the window at one zoom.
-struct Shown {
+pub(super) struct Shown {
     things: Vec<Thing>,
     letters: Vec<Thing>,
 }
@@ -55,7 +55,7 @@ fn frame_of(element: &Element) -> Frame {
 impl App {
     /// Steps the zoom to this percent with the zoom card, whatever has the
     /// keyboard. The pointer ends on the free canvas beside the card.
-    fn zoom_to(&mut self, percent: i32) {
+    pub(super) fn zoom_to(&mut self, percent: i32) {
         self.click("AXButton", "Reset Zoom");
         let step = if percent < 100 { "Zoom Out" } else { "Zoom In" };
         for _ in 0..(percent - 100).abs() / 10 {
@@ -65,7 +65,7 @@ impl App {
         self.wait_zoom(percent);
     }
 
-    fn wait_zoom(&mut self, percent: i32) {
+    pub(super) fn wait_zoom(&mut self, percent: i32) {
         self.wait_for(&format!("{percent}%"), |app| {
             let zoom = app.find("AXButton", "Reset Zoom")?;
             (zoom.value == format!("{percent}%")).then_some(())
@@ -79,7 +79,7 @@ impl App {
     }
 
     /// The canvas in the window.
-    fn scene(&mut self) -> Frame {
+    pub(super) fn scene(&mut self) -> Frame {
         let window = self.window().unwrap().id;
         let areas = self.driver.shapes(window).unwrap().into_iter();
         let beside_sidebar =
@@ -137,7 +137,7 @@ impl App {
     /// Checks that all that is on the canvas now has at 50 and 200% its frame
     /// at 100% times the zoom, cut where the canvas ends. `anchor` is on the
     /// canvas; `chrome` is what the window showed on an empty canvas.
-    fn scales_as_a_whole(&mut self, anchor: (&str, &str), chrome: &Shown) {
+    pub(super) fn scales_as_a_whole(&mut self, anchor: (&str, &str), chrome: &Shown) {
         self.zoom_to(100);
         let scene = self.scene();
         let corner = self.wait_element(anchor.0, anchor.1);
@@ -224,7 +224,7 @@ impl App {
 
     /// Keeps a picture where `CATE_E2E_PICTURES` says, to look at. While the
     /// display sleeps there is none.
-    fn picture(&mut self, name: &str) {
+    pub(super) fn picture(&mut self, name: &str) {
         let window = self.window().unwrap().id;
         if let Some(folder) = std::env::var_os("CATE_E2E_PICTURES")
             && let Ok(image) = self.driver.capture(window)
@@ -265,7 +265,7 @@ fn leave(app: &mut App) {
 }
 
 /// The window with an empty canvas at 100%.
-fn empty_canvas(app: &mut App) -> Shown {
+pub(super) fn empty_canvas(app: &mut App) -> Shown {
     app.key("c");
     leave(app);
     app.zoom_to(100);

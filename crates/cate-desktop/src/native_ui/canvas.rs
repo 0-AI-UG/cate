@@ -52,6 +52,7 @@ mod editor_close;
 mod editor_panel;
 mod flyouts;
 pub(super) mod grid;
+mod items;
 mod keep_awake;
 mod layout_history;
 mod menu_commands;
@@ -1554,7 +1555,8 @@ impl WorkspaceCanvas {
             let preview = |id: &NodeId| previews.get(id).copied();
             let relations = self.render_relations(canvas, &previews, window, cx);
             scene = scene.children(relations.pointer);
-            let mut world: Vec<AnyElement> = relations.lines.into_iter().collect();
+            let mut world = self.render_areas(cx);
+            world.extend(relations.lines);
             world.extend(relations.controls);
             let mut projected: Vec<_> = viewport
                 .projected_node_rects(canvas, preview)
@@ -1764,6 +1766,7 @@ impl WorkspaceCanvas {
                         )
                     }),
             );
+            world.extend(self.render_notes(cx));
             world.extend(self.render_relation_port(window, cx));
             scene = scene.child(self.in_world(world));
             // On-screen terminals come first when screens run out.
@@ -1823,31 +1826,10 @@ fn panel_of_kind<'a>(document: &Document, dock: &'a Dock, kind: PanelKind) -> Op
     }
 }
 
+/// The rectangle around everything on the canvas.
 fn canvas_bounds(canvas: &Canvas) -> Option<Rect> {
-    let first = canvas.nodes.values().next()?.rect;
-    let (left, top, right, bottom) = canvas.nodes.values().fold(
-        (
-            first.x,
-            first.y,
-            first.x + first.width,
-            first.y + first.height,
-        ),
-        |(left, top, right, bottom), node| {
-            let rect = node.rect;
-            (
-                left.min(rect.x),
-                top.min(rect.y),
-                right.max(rect.x + rect.width),
-                bottom.max(rect.y + rect.height),
-            )
-        },
-    );
-    Some(Rect {
-        x: left,
-        y: top,
-        width: right - left,
-        height: bottom - top,
-    })
+    let nodes = canvas.nodes.values().map(|node| node.rect);
+    Rect::around(nodes.chain(canvas.items().map(|item| item.rect())))
 }
 
 fn scene_rect(viewport: CanvasViewport, rect: Rect, width: f64, height: f64) -> Option<Rect> {
