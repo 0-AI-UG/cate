@@ -302,7 +302,10 @@ mod tests {
         assert_eq!(requests.take_worktree_pulls(), None);
         assert!(requests.reports(&ask));
         assert_eq!(requests.take_request(), Some(Message::Cancel { id: pulls }));
-        requests.receive(pulls, WorktreePullRequests::reply(&Vec::new()).unwrap());
+        requests.receive(
+            pulls,
+            WorktreePullRequests::reply(&WorktreePullRequestReport::default()).unwrap(),
+        );
         assert_eq!(requests.take_worktree_pulls(), None);
         requests.cancel();
         assert!(requests.summaries.is_none() && requests.worktree_pulls.is_none());
