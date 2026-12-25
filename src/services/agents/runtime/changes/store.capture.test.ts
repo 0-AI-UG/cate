@@ -172,6 +172,17 @@ it('keeps an edit its own call committed', async () => {
   expect((await store.list(cwd))[0].files).toMatchObject([{ path: 'file.txt', commit: { message: 'Mine' } }])
 })
 
+it('keeps an edit with its commit also when the call ended seconds after it', async () => {
+  const clock = Date.now
+  try {
+    await during(async () => {
+      await commitEdit()
+      vi.spyOn(Date, 'now').mockImplementation(() => clock() + 2_000)
+    })
+  } finally { vi.restoreAllMocks() }
+  expect((await store.list(cwd))[0].files).toMatchObject([{ path: 'file.txt', commit: { message: 'Mine' } }])
+})
+
 it.each<[string, () => Promise<unknown>]>([
   ['switch', () => git('switch', '-q', 'other')],
   ['fast-forward pull', () => git('pull', '-q', '--ff-only', '.', 'other')],

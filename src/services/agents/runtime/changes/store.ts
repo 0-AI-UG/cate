@@ -246,7 +246,9 @@ export function createAgentChangesStore(directory: string, panelTitle?: (panelId
         ...(span.panelId && span.title ? { panelTitles: { [span.panelId]: span.title } } : {}),
         ...(prNumber ? { prNumber } : {}),
         cwd,
-        createdAt: new Date(startedAt).toISOString(), files: files.map((file) => ({ ...file, ...(baseCommit ? { baseCommit } : {}) })) })
+        // The earliest it can have been written, so a commit the call made
+        // itself is never older than the edit.
+        createdAt: new Date(Math.max(span.start, since ?? 0)).toISOString(), files: files.map((file) => ({ ...file, ...(baseCommit ? { baseCommit } : {}) })) })
     }
     if (owned.size) notify(cwd)
   }
