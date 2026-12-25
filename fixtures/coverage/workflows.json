@@ -860,7 +860,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/e2e/driver/public.rs",
-          "test": "the_proxy_from_settings_carries_every_page"
+          "test": "the_proxy_from_settings_carries_every_page_of_a_workspace_elsewhere"
         }
       ],
       "targets": [],
@@ -36854,24 +36854,24 @@
             "line": 5,
             "column": 3
           },
-          "path": "crates/cate-desktop/src/browser/system_proxy.rs",
-          "test": "the_proxies_and_exceptions_of_the_system_are_read"
+          "path": "crates/cate-desktop/src/browser/web_proxy.rs",
+          "test": "chromium_gets_the_setting_as_in_the_electron_app"
         },
         {
           "source": {
             "line": 9,
             "column": 3
           },
-          "path": "crates/cate-desktop/src/browser/page_connector/proxies.rs",
-          "test": "bypassed_hosts_and_the_runtime_go_around_the_proxy"
+          "path": "crates/cate-desktop/src/browser/web_proxy.rs",
+          "test": "chromium_gets_the_setting_as_in_the_electron_app"
         },
         {
           "source": {
             "line": 18,
             "column": 3
           },
-          "path": "crates/cate-desktop/src/browser/page_connector/proxies.rs",
-          "test": "a_proxy_script_chooses_and_its_failure_opens_nothing"
+          "path": "crates/cate-desktop/src/browser/web_proxy.rs",
+          "test": "chromium_gets_the_setting_as_in_the_electron_app"
         },
         {
           "source": {
@@ -36879,7 +36879,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/browser/web_proxy.rs",
-          "test": "the_login_is_kept_apart_from_the_address"
+          "test": "chromium_gets_the_setting_as_in_the_electron_app"
         },
         {
           "source": {
@@ -37726,8 +37726,8 @@
             "line": 276,
             "column": 3
           },
-          "path": "crates/cate-desktop/src/browser/page_connector.rs",
-          "test": "page_connector_rejects_untyped_or_injected_authorities"
+          "path": "crates/cate-desktop/src/browser/http_proxy.rs",
+          "test": "requests_two_readers_could_read_differently_are_refused"
         },
         {
           "source": {
@@ -43292,7 +43292,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_surface_registry.rs",
-          "test": "eight_browser_surfaces_share_one_workspace_and_retire_only_the_replaced_demand"
+          "test": "browser_surfaces_share_one_workspace_and_retire_only_the_replaced_demand"
         },
         {
           "source": {
@@ -43300,7 +43300,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_surface_registry.rs",
-          "test": "eight_browser_surfaces_share_one_workspace_and_retire_only_the_replaced_demand"
+          "test": "browser_surfaces_share_one_workspace_and_retire_only_the_replaced_demand"
         },
         {
           "source": {
@@ -43308,7 +43308,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_surface_registry.rs",
-          "test": "eight_browser_surfaces_share_one_workspace_and_retire_only_the_replaced_demand"
+          "test": "browser_surfaces_share_one_workspace_and_retire_only_the_replaced_demand"
         },
         {
           "source": {
