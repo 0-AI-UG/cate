@@ -1,7 +1,7 @@
 use super::{BrowserCanvasDemand, PageWork, PullOutcome, selected_url};
 use cate_model::{
-    BROWSER_NEW_TAB_URL, Batch, BrowserPanelState, BrowserTabOperation, DockId, Document,
-    Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
+    BROWSER_NEW_TAB_URL, Batch, BrowserPanelState, BrowserTabOperation, Document, Operation, Panel,
+    PanelId, PanelKind, PlacementTarget, WindowId,
 };
 use cate_protocol::browser_data_rpc::{PageAction, PageOperationOutcome, PagePoint};
 use std::collections::BTreeSet;
@@ -21,10 +21,7 @@ fn browser() -> (Document, BrowserCanvasDemand) {
                 worktree: None,
                 fields: Default::default(),
             },
-            target: PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("browser-stack").unwrap(),
-            },
+            target: PlacementTarget::window(WindowId::main()),
         },
     );
     let state = BrowserPanelState::from_panel(&document.panels[&panel]).unwrap();
@@ -183,10 +180,7 @@ async fn following_a_peer_navigation_does_not_repeat_it_and_only_the_current_loc
                         .into_iter()
                         .collect(),
                 },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("page-host").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             }))
             .unwrap();
         while confirmed_url(&connection, &original).as_deref() != Some(initial) {
@@ -576,10 +570,7 @@ async fn confirmed_browser_views_admit_only_their_shown_web_tab() {
                     worktree: None,
                     fields: Default::default(),
                 },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("view-admission").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             }],
         );
         loop {

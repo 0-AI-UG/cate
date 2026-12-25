@@ -148,21 +148,14 @@ async fn delayed_desktop_undo_reverts_its_own_title_without_reverting_the_peer()
 
     let mine = PanelId::new("renamed-by-delayed").unwrap();
     let theirs = PanelId::new("renamed-by-fast").unwrap();
-    let stack = DockId::new("undo-fixture-dock").unwrap();
     submit(
         &mut owner,
-        terminal_at(
-            &mine,
-            PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: stack.clone(),
-            },
-        ),
+        terminal_at(&mine, PlacementTarget::window(WindowId::main())),
     );
     settled(&mut owner, 1).await;
     submit(
         &mut owner,
-        terminal_at(&theirs, PlacementTarget::Tab { stack, index: 1 }),
+        terminal_at(&theirs, PlacementTarget::window(WindowId::main())),
     );
     tokio::join!(settled(&mut owner, 2), settled(&mut delayed, 2));
     submit(
@@ -226,13 +219,7 @@ async fn concurrent_renames(delay_both: bool) {
     let id = PanelId::new("renamed-terminal").unwrap();
     submit(
         &mut a,
-        terminal_at(
-            &id,
-            PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("slow-fixture-dock").unwrap(),
-            },
-        ),
+        terminal_at(&id, PlacementTarget::window(WindowId::main())),
     );
     tokio::join!(settled(&mut a, 1), settled(&mut b, 1));
 
@@ -294,21 +281,14 @@ async fn a_delayed_client_replays_the_valid_offline_rename_and_drops_the_removed
 
     let kept = PanelId::new("kept-terminal").unwrap();
     let removed = PanelId::new("removed-terminal").unwrap();
-    let stack = DockId::new("offline-fixture-dock").unwrap();
     submit(
         &mut owner,
-        terminal_at(
-            &kept,
-            PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: stack.clone(),
-            },
-        ),
+        terminal_at(&kept, PlacementTarget::window(WindowId::main())),
     );
     settled(&mut owner, 1).await;
     submit(
         &mut owner,
-        terminal_at(&removed, PlacementTarget::Tab { stack, index: 1 }),
+        terminal_at(&removed, PlacementTarget::window(WindowId::main())),
     );
     let (before, _) = tokio::join!(settled(&mut delayed, 2), settled(&mut owner, 2));
     assert!(before.document.panels.contains_key(&removed));

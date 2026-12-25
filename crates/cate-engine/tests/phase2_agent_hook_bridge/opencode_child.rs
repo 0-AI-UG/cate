@@ -2,7 +2,6 @@ use super::*;
 use cate_protocol::file_rpc::FilePath;
 
 #[tokio::test]
-#[ignore = "gap: legacy-native-opencode-child-edit-linkage"]
 async fn generated_opencode_plugin_links_a_completed_child_edit_to_the_parent_panel() {
     timeout(Duration::from_secs(20), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
@@ -96,15 +95,15 @@ async fn generated_opencode_plugin_links_a_completed_child_edit_to_the_parent_pa
         let history = peer
             .call::<agent::EditHistory>(&agent::EditHistoryRequest {
                 checkout: None,
-                source: Some(target.session.clone()),
+                source: Some(target.session.panel.clone()),
                 before: None,
-                limit: 2,
+                limit: 8,
             })
             .await;
         let mut feed = cate_client::AgentConversationFeed::new(target.clone());
         feed.apply(peer.call::<agent::PollConversation>(&feed.request()).await).unwrap();
         let steps = &feed.snapshot().unwrap().steps;
-        let parent = history.records.iter().find(|record| record.conversation == "ses_parent123").expect("positive control: parent edit must reach Review");
+        let parent = history.records.iter().rfind(|record| record.conversation == "ses_parent123").expect("positive control: parent edit must reach Review");
         assert_eq!(parent.source, target.session);
         assert_eq!(parent.files[0].changed.path, FilePath::Utf8("parent.txt".into()));
         assert!(steps.iter().any(|step| step.subject.as_deref() == Some("parent.txt")));
@@ -119,6 +118,19 @@ async fn generated_opencode_plugin_links_a_completed_child_edit_to_the_parent_pa
         assert_eq!(child.source, target.session);
         assert_eq!(child.files[0].changed.path, FilePath::Utf8("child.txt".into()));
         assert!(steps.iter().any(|step| step.subject.as_deref() == Some("child.txt")));
+
+        // Every native way to change a file reaches Review, newest first.
+        let changes: Vec<_> = history.records.iter()
+            .flat_map(|record| &record.files)
+            .map(|file| (file.changed.path.clone(), file.coverage, file.additions, file.deletions))
+            .collect();
+        let row = |path: &str, coverage, additions, deletions| (FilePath::Utf8(path.into()), coverage, additions, deletions);
+        use agent::EditCoverage::{Fragment, Unavailable};
+        assert_eq!(changes[..3], [
+            row("long.txt", Unavailable, Some(1), Some(1)),
+            row("patched.txt", Fragment, Some(1), Some(1)),
+            row("written.txt", Unavailable, None, None),
+        ]);
     })
     .await
     .expect("disposable OpenCode child-edit fixture did not finish");

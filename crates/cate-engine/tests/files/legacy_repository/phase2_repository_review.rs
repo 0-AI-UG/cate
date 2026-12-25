@@ -162,7 +162,7 @@ fn staged_native_rename_review_preserves_executable_mode_and_rename_metadata() {
             "Git fixture must actually have all five metadata lines: {patch}"
         );
         let changed = ok::<repo::ChangedFiles>(&mut fixture.peer, &repo::Comparison::Staged).await;
-        let [row] = changed.as_slice() else {
+        let [row] = changed.files.as_slice() else {
             panic!("native status must retain the exact staged rename: {changed:?}");
         };
         assert_eq!(row.kind, repo::ChangeKind::Renamed);

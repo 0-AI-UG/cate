@@ -18,6 +18,7 @@ fn canvas(nodes: &[(&str, Rect)]) -> Canvas {
                 (NodeId::new(id).unwrap(), node)
             })
             .collect(),
+        ..Default::default()
     }
 }
 
@@ -65,6 +66,7 @@ fn native_auto_layout_produces_a_uniform_grid_in_node_id_order() {
     );
     let empty = Canvas {
         nodes: Default::default(),
+        ..Default::default()
     };
     assert_eq!(
         viewport.arrange_nodes(&document, &empty, CanvasArrangement::AutoLayout, None),

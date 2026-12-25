@@ -4,7 +4,7 @@ use crate::native_ui::agent_settings::{
 };
 use cate_desktop::LocalDocumentSession;
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
-use cate_model::{ClientId, DockId, Panel, PlacementTarget, WindowId};
+use cate_model::{ClientId, Panel, PlacementTarget, WindowId};
 use cate_protocol::ClientDeclaration;
 use cate_protocol::terminal_rpc::{AgentInstallation, AgentSignIn, StopOutcome};
 use cate_test_support::{FixtureProcess, TestRun};
@@ -268,14 +268,13 @@ impl SetupWorkspace {
             .unwrap()
             .clone();
         let panel_id = PanelId::new(format!("provider-setup-{}", provider.as_str())).unwrap();
-        let stack = DockId::new("setup-main").unwrap();
         let target = if self.wanted.is_empty() {
+            PlacementTarget::window(WindowId::main())
+        } else {
             PlacementTarget::Window {
                 window: WindowId::main(),
-                stack,
+                place: cate_model::WindowPlace::First,
             }
-        } else {
-            PlacementTarget::Tab { stack, index: 0 }
         };
         self.owner
             .pick(
@@ -1130,10 +1129,7 @@ async fn a_review_starts_the_agent_with_its_prompt_in_a_named_terminal() {
                         worktree: None,
                         fields: Default::default(),
                     },
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("setup-main").unwrap(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 },
             )
             .unwrap();
@@ -1204,10 +1200,7 @@ async fn native_agent_launch_reports_progress_and_refuses_a_second_start_until_r
                     worktree: None,
                     fields: Default::default(),
                 },
-                target: PlacementTarget::Tab {
-                    stack: DockId::new("setup-main").unwrap(),
-                    index: 1,
-                },
+                target: PlacementTarget::window(WindowId::main()),
             },
         );
         assert_eq!(refused.unwrap_err(), "Another agent is still starting.");

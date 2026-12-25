@@ -1,8 +1,8 @@
 use cate_client::{TerminalInputEvent, TerminalKey, TerminalKeyEvent, TerminalKeyPhase};
 use cate_mobile::{MobileNavigation, MobileTerminalState, MobileWorkspace, MobileWorkspaceControl};
 use cate_model::{
-    Batch, ClientId, DockId, Document, EpochId, Operation, Panel, PanelId, PanelKind,
-    PlacementTarget, WindowId,
+    Batch, ClientId, Document, EpochId, Operation, Panel, PanelId, PanelKind, PlacementTarget,
+    WindowId,
 };
 use cate_protocol::{
     BulkDescriptor, BulkHandle, BulkTicket, DocumentRpcResult, DocumentSnapshot,
@@ -62,10 +62,7 @@ fn synchronize(control: &mut MobileWorkspaceControl, epoch: &EpochId, panel: &Pa
                         worktree: None,
                         fields: Default::default(),
                     },
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("root").unwrap(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 }],
                 discard: Default::default(),
             },

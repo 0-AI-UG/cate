@@ -5,7 +5,7 @@ use cate_desktop::{FilesView, LocalReconnectSession};
 use cate_protocol::{
     RpcErrorCode,
     file_rpc::{FileHandoff, FilePath, MAX_FILE_PATH_UNITS, watch},
-    repository_rpc::WorktreeRepositorySelection,
+    repository_rpc::{MAX_REPOSITORY_IMAGE_BYTES, WorktreeRepositorySelection},
 };
 use gpui_kit::{
     RenderImage,
@@ -17,8 +17,28 @@ use tokio::{sync::oneshot, time::Instant};
 
 const MAX_IMAGES: usize = watch::MAX_PATHS;
 const MAX_IMAGE_BYTES: u32 = 512 * 1024;
-const MAX_IMAGE_SIDE: u32 = 1536;
-const MAX_IMAGE_PIXELS: u32 = 1024 * 1024;
+
+/// How large an image may be before it is decoded.
+#[derive(Clone, Copy)]
+struct ImageLimits {
+    bytes: usize,
+    side: u32,
+    pixels: u32,
+}
+
+const EDITOR_LIMITS: ImageLimits = ImageLimits {
+    bytes: MAX_IMAGE_BYTES as usize,
+    side: 1536,
+    pixels: 1024 * 1024,
+};
+/// A comparison decodes one image at a time and keeps a small picture of it.
+const REPOSITORY_LIMITS: ImageLimits = ImageLimits {
+    bytes: MAX_REPOSITORY_IMAGE_BYTES,
+    side: 16384,
+    pixels: 24 * 1024 * 1024,
+};
+/// The longest side of an image in a comparison.
+const REPOSITORY_SIDE: u32 = 768;
 const MAX_MARKDOWN_BYTES: usize = 2 * 1024 * 1024;
 const MIN_REFRESH: Duration = Duration::from_secs(1);
 const MAX_REFRESH: Duration = Duration::from_secs(4);
@@ -703,8 +723,16 @@ fn is_svg(bytes: &[u8]) -> bool {
 /// Renders an SVG at its own size. Like an `<img>`, it loads no external
 /// resources: only inline `data:` images.
 fn decode_svg(bytes: &[u8]) -> Option<Arc<RenderImage>> {
+    render_svg(bytes, EDITOR_LIMITS, None)
+}
+
+fn render_svg(
+    bytes: &[u8],
+    limits: ImageLimits,
+    largest_side: Option<u32>,
+) -> Option<Arc<RenderImage>> {
     use resvg::{tiny_skia, usvg};
-    if bytes.len() > MAX_IMAGE_BYTES as usize {
+    if bytes.len() > limits.bytes {
         return None;
     }
     let options = usvg::Options {
@@ -716,10 +744,15 @@ fn decode_svg(bytes: &[u8]) -> Option<Arc<RenderImage>> {
     };
     let tree = usvg::Tree::from_data(bytes, &options).ok()?;
     let size = tree.size().to_int_size();
+    let scale = largest_side.map_or(1.0, |side| {
+        (side as f32 / size.width().max(size.height()) as f32).min(1.0)
+    });
+    let size = size.scale_by(scale)?;
     let (width, height) = (size.width(), size.height());
-    image_dimensions(width, height)?;
+    image_dimensions(width, height, EDITOR_LIMITS)?;
     let mut pixmap = tiny_skia::Pixmap::new(width, height)?;
-    resvg::render(&tree, tiny_skia::Transform::default(), &mut pixmap.as_mut());
+    let transform = tiny_skia::Transform::from_scale(scale, scale);
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
     let mut pixels = image::RgbaImage::new(width, height);
     for (pixel, rendered) in pixels.pixels_mut().zip(pixmap.pixels()) {
         let color = rendered.demultiply();
@@ -730,38 +763,107 @@ fn decode_svg(bytes: &[u8]) -> Option<Arc<RenderImage>> {
 }
 
 fn decode_image(format: ImageFormat, bytes: Vec<u8>) -> Option<Arc<RenderImage>> {
-    decode_raster(format, bytes, None)
+    decode_raster(format, bytes, EDITOR_LIMITS, None)
 }
 
 pub(super) fn decode_repository_image(bytes: Vec<u8>) -> Option<Arc<RenderImage>> {
-    let format = sniffed_format(&bytes)?;
-    // One comparison can display many pairs at once. Keep the retained pixels
-    // bounded separately from the format and decode limits.
-    decode_raster(format, bytes, Some(384))
+    // One comparison can display many pairs at once, so each keeps few pixels.
+    let format = sniffed_format(&bytes);
+    if let Some(format) = format
+        && let Some(image) = decode_raster(
+            format,
+            bytes.clone(),
+            REPOSITORY_LIMITS,
+            Some(REPOSITORY_SIDE),
+        )
+    {
+        return Some(image);
+    }
+    if format.is_none() && is_svg(&bytes) {
+        return render_svg(&bytes, REPOSITORY_LIMITS, Some(REPOSITORY_SIDE));
+    }
+    // The first picture of an animation stands for it.
+    let png = system_png(&bytes, REPOSITORY_LIMITS)?;
+    decode_pixels(
+        ImageFormat::Png,
+        png,
+        REPOSITORY_LIMITS,
+        Some(REPOSITORY_SIDE),
+    )
+}
+
+/// GIF, AVIF and what the decoders above refuse as PNG, by those of macOS.
+#[allow(unsafe_code)] // AppKit messaging.
+fn system_png(bytes: &[u8], limits: ImageLimits) -> Option<Vec<u8>> {
+    use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
+    use std::ffi::c_void;
+    const PNG: usize = 4;
+    let gif = bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a");
+    let avif = bytes
+        .get(4..12)
+        .is_some_and(|kind| matches!(kind, b"ftypavif" | b"ftypavis"));
+    if bytes.len() > limits.bytes || !(gif || avif || sniffed_format(bytes).is_some()) {
+        return None;
+    }
+    objc2::rc::autoreleasepool(|_| {
+        // SAFETY: These are the published signatures of NSData,
+        // NSBitmapImageRep and NSDictionary, which any thread may use. The
+        // slice is copied before its NSData is released.
+        unsafe {
+            let data: Retained<AnyObject> = msg_send![
+                class!(NSData),
+                dataWithBytes: bytes.as_ptr().cast::<c_void>(),
+                length: bytes.len()
+            ];
+            let bitmap: Option<Retained<AnyObject>> =
+                msg_send![class!(NSBitmapImageRep), imageRepWithData: &*data];
+            let bitmap = bitmap?;
+            let width: isize = msg_send![&*bitmap, pixelsWide];
+            let height: isize = msg_send![&*bitmap, pixelsHigh];
+            image_dimensions(width.try_into().ok()?, height.try_into().ok()?, limits)?;
+            let options: Retained<AnyObject> = msg_send![class!(NSDictionary), dictionary];
+            let png: Option<Retained<AnyObject>> =
+                msg_send![&*bitmap, representationUsingType: PNG, properties: &*options];
+            let png = png?;
+            let start: *const c_void = msg_send![&*png, bytes];
+            let length: usize = msg_send![&*png, length];
+            Some(std::slice::from_raw_parts(start.cast::<u8>(), length).to_vec())
+        }
+    })
 }
 
 fn decode_raster(
     format: ImageFormat,
     bytes: Vec<u8>,
+    limits: ImageLimits,
     thumbnail_side: Option<u32>,
 ) -> Option<Arc<RenderImage>> {
-    if bytes.len() > MAX_IMAGE_BYTES as usize {
+    if bytes.len() > limits.bytes {
         return None;
     }
     match format {
-        ImageFormat::Png => static_png(&bytes)?,
-        ImageFormat::WebP => static_webp(&bytes)?,
+        ImageFormat::Png => static_png(&bytes, limits)?,
+        ImageFormat::WebP => static_webp(&bytes, limits)?,
         _ => {}
     }
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_IMAGE_SIDE);
-    limits.max_image_height = Some(MAX_IMAGE_SIDE);
-    limits.max_alloc = Some(16 * 1024 * 1024);
+    decode_pixels(format, bytes, limits, thumbnail_side)
+}
+
+fn decode_pixels(
+    format: ImageFormat,
+    bytes: Vec<u8>,
+    limits: ImageLimits,
+    thumbnail_side: Option<u32>,
+) -> Option<Arc<RenderImage>> {
+    let mut decoder_limits = Limits::default();
+    decoder_limits.max_image_width = Some(limits.side);
+    decoder_limits.max_image_height = Some(limits.side);
+    decoder_limits.max_alloc = Some(u64::from(limits.pixels) * 16);
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
-    reader.limits(limits);
+    reader.limits(decoder_limits);
     let mut decoder = reader.into_decoder().ok()?;
     let (width, height) = decoder.dimensions();
-    image_dimensions(width, height)?;
+    image_dimensions(width, height, limits)?;
     let orientation = decoder.orientation().ok()?;
     let mut image = DynamicImage::from_decoder(decoder).ok()?;
     image.apply_orientation(orientation);
@@ -777,15 +879,15 @@ fn decode_raster(
     Some(Arc::new(RenderImage::new([Frame::new(pixels)])))
 }
 
-fn image_dimensions(width: u32, height: u32) -> Option<()> {
-    ((1..=MAX_IMAGE_SIDE).contains(&width)
-        && (1..=MAX_IMAGE_SIDE).contains(&height)
-        && width.checked_mul(height)? <= MAX_IMAGE_PIXELS)
+fn image_dimensions(width: u32, height: u32, limits: ImageLimits) -> Option<()> {
+    ((1..=limits.side).contains(&width)
+        && (1..=limits.side).contains(&height)
+        && width.checked_mul(height)? <= limits.pixels)
         .then_some(())
 }
 
-fn static_png(bytes: &[u8]) -> Option<()> {
-    if bytes.len() > MAX_IMAGE_BYTES as usize || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+fn static_png(bytes: &[u8], limits: ImageLimits) -> Option<()> {
+    if bytes.len() > limits.bytes || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return None;
     }
     let mut chunks = &bytes[8..];
@@ -794,7 +896,7 @@ fn static_png(bytes: &[u8]) -> Option<()> {
     }
     let width = u32::from_be_bytes(chunks.get(8..12)?.try_into().ok()?);
     let height = u32::from_be_bytes(chunks.get(12..16)?.try_into().ok()?);
-    image_dimensions(width, height)?;
+    image_dimensions(width, height, limits)?;
     chunks = chunks.get(25..)?;
     let mut image_data = false;
     while !chunks.is_empty() {
@@ -814,7 +916,7 @@ fn static_png(bytes: &[u8]) -> Option<()> {
     None
 }
 
-fn static_webp(bytes: &[u8]) -> Option<()> {
+fn static_webp(bytes: &[u8], limits: ImageLimits) -> Option<()> {
     let riff_size = u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?) as usize;
     if bytes.get(..4)? != b"RIFF"
         || bytes.get(8..12)? != b"WEBP"
@@ -838,7 +940,7 @@ fn static_webp(bytes: &[u8]) -> Option<()> {
             b"VP8X" if chunks.len() == payload.len() && length == 10 && body[0] & 0x02 == 0 => {
                 let width = u32::from_le_bytes([body[4], body[5], body[6], 0]) + 1;
                 let height = u32::from_le_bytes([body[7], body[8], body[9], 0]) + 1;
-                image_dimensions(width, height)?;
+                image_dimensions(width, height, limits)?;
                 canvas = Some((width, height));
             }
             b"VP8 " if image.is_none() && body.get(3..6)? == [0x9d, 0x01, 0x2a] => {
@@ -862,7 +964,7 @@ fn static_webp(bytes: &[u8]) -> Option<()> {
     if canvas.is_some_and(|dimensions| dimensions != (width, height)) {
         return None;
     }
-    image_dimensions(width, height)
+    image_dimensions(width, height, limits)
 }
 
 #[cfg(test)]
@@ -1014,18 +1116,18 @@ mod tests {
         }
 
         let safe = candidate(32, 48, None);
-        assert!(static_png(&safe).is_some());
+        assert!(static_png(&safe, EDITOR_LIMITS).is_some());
         assert!(decode_image(ImageFormat::Png, safe.clone()).is_none());
-        assert!(static_png(&safe[..safe.len() - 1]).is_none());
+        assert!(static_png(&safe[..safe.len() - 1], EDITOR_LIMITS).is_none());
         let mut oversized = safe;
         oversized.resize(MAX_IMAGE_BYTES as usize + 1, 0);
-        assert!(static_png(&oversized).is_none());
-        assert!(static_png(&candidate(1300, 1300, None)).is_none());
-        assert!(static_png(&candidate(MAX_IMAGE_SIDE + 1, 1, None)).is_none());
-        assert!(static_png(&candidate(0, 48, None)).is_none());
-        assert!(static_png(&candidate(32, 48, Some(b"acTL"))).is_none());
-        assert!(static_png(&candidate(32, 48, Some(b"iCCP"))).is_none());
-        assert!(static_png(&candidate(32, 48, Some(b"eXIf"))).is_some());
+        assert!(static_png(&oversized, EDITOR_LIMITS).is_none());
+        assert!(static_png(&candidate(1300, 1300, None), EDITOR_LIMITS).is_none());
+        assert!(static_png(&candidate(EDITOR_LIMITS.side + 1, 1, None), EDITOR_LIMITS).is_none());
+        assert!(static_png(&candidate(0, 48, None), EDITOR_LIMITS).is_none());
+        assert!(static_png(&candidate(32, 48, Some(b"acTL")), EDITOR_LIMITS).is_none());
+        assert!(static_png(&candidate(32, 48, Some(b"iCCP")), EDITOR_LIMITS).is_none());
+        assert!(static_png(&candidate(32, 48, Some(b"eXIf")), EDITOR_LIMITS).is_some());
     }
 
     #[test]
@@ -1171,13 +1273,13 @@ mod tests {
         extended[4..8].copy_from_slice(&riff_size.to_le_bytes());
         assert!(decode_image(ImageFormat::WebP, extended.clone()).is_some());
         extended[24] = 0; // Claims a one-pixel canvas for an eight-pixel payload.
-        assert!(static_webp(&extended).is_none());
+        assert!(static_webp(&extended, EDITOR_LIMITS).is_none());
 
         for (width, height) in [(1537u16, 6u16), (1200, 900), (0, 6)] {
             let mut oversized = LOSSY_WEBP.to_vec();
             oversized[26..28].copy_from_slice(&width.to_le_bytes());
             oversized[28..30].copy_from_slice(&height.to_le_bytes());
-            assert!(static_webp(&oversized).is_none());
+            assert!(static_webp(&oversized, EDITOR_LIMITS).is_none());
         }
 
         let mut malformed = LOSSY_WEBP.to_vec();
@@ -1401,5 +1503,63 @@ mod tests {
         preview.watch_retry = None;
         preview.observe(0, version, now);
         assert_eq!(preview.next_capture(), Some((0, now + MIN_REFRESH * 2)));
+    }
+
+    #[test]
+    fn a_comparison_shows_every_image_type_electron_shows() {
+        const GIF: &[u8] = &[
+            0x47, 0x49, 0x46, 0x38, 0x37, 0x61, 0x03, 0x00, 0x02, 0x00, 0x91, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0xc8, 0x1e, 0x28, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x21, 0xf9, 0x04,
+            0x04, 0x00, 0x00, 0x00, 0x00, 0x2c, 0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x02, 0x00,
+            0x00, 0x02, 0x02, 0x8c, 0x5f, 0x00, 0x3b,
+        ];
+        const AVIF: &[u8] = &[
+            0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x66, 0x00, 0x00,
+            0x00, 0x00, 0x61, 0x76, 0x69, 0x66, 0x6d, 0x69, 0x66, 0x31, 0x00, 0x00, 0x01, 0x4a,
+            0x6d, 0x65, 0x74, 0x61, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x21, 0x68, 0x64,
+            0x6c, 0x72, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x70, 0x69, 0x63, 0x74,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x24, 0x64, 0x69, 0x6e, 0x66, 0x00, 0x00, 0x00, 0x1c, 0x64, 0x72, 0x65,
+            0x66, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x0c, 0x75,
+            0x72, 0x6c, 0x20, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x0e, 0x70, 0x69, 0x74,
+            0x6d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x23, 0x69, 0x69, 0x6e,
+            0x66, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x15, 0x69, 0x6e, 0x66,
+            0x65, 0x02, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x61, 0x76, 0x30, 0x31, 0x00,
+            0x00, 0x00, 0x00, 0xaa, 0x69, 0x70, 0x72, 0x70, 0x00, 0x00, 0x00, 0x88, 0x69, 0x70,
+            0x63, 0x6f, 0x00, 0x00, 0x00, 0x13, 0x63, 0x6f, 0x6c, 0x72, 0x6e, 0x63, 0x6c, 0x78,
+            0x00, 0x02, 0x00, 0x02, 0x00, 0x06, 0x80, 0x00, 0x00, 0x00, 0x0c, 0x63, 0x6c, 0x6c,
+            0x69, 0x00, 0xcb, 0x00, 0x40, 0x00, 0x00, 0x00, 0x14, 0x69, 0x73, 0x70, 0x65, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00,
+            0x28, 0x63, 0x6c, 0x61, 0x70, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00,
+            0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0xff, 0xc0, 0x00, 0x00, 0x00, 0x80, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x09, 0x69,
+            0x72, 0x6f, 0x74, 0x00, 0x00, 0x00, 0x00, 0x10, 0x70, 0x69, 0x78, 0x69, 0x00, 0x00,
+            0x00, 0x00, 0x03, 0x08, 0x08, 0x08, 0x00, 0x00, 0x00, 0x0c, 0x61, 0x76, 0x31, 0x43,
+            0x81, 0x00, 0x0c, 0x00, 0x00, 0x00, 0x00, 0x1a, 0x69, 0x70, 0x6d, 0x61, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x07, 0x81, 0x02, 0x03, 0x06, 0x87,
+            0x84, 0x85, 0x00, 0x00, 0x00, 0x1e, 0x69, 0x6c, 0x6f, 0x63, 0x00, 0x00, 0x00, 0x00,
+            0x44, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x72,
+            0x00, 0x00, 0x00, 0x2d, 0x00, 0x00, 0x00, 0x01, 0x6d, 0x64, 0x61, 0x74, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x3d, 0x12, 0x00, 0x0a, 0x0c, 0x00, 0x00, 0x00, 0x00,
+            0x87, 0x3f, 0xfe, 0x04, 0x08, 0x08, 0x1a, 0x10, 0x32, 0x1b, 0x10, 0x01, 0x92, 0x00,
+            0x08, 0x20, 0x82, 0x28, 0x03, 0x55, 0x57, 0xf6, 0x3b, 0xf6, 0x2a, 0x16, 0x2e, 0x53,
+            0xbf, 0x9a, 0x14, 0xc9, 0x19, 0x7d, 0x50, 0xda, 0xc8,
+        ];
+        let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"3000\" height=\"2000\"/>";
+        for (bytes, size) in [(GIF, (3, 2)), (AVIF, (3, 2)), (&svg[..], (768, 512))] {
+            let image = decode_repository_image(bytes.to_vec()).unwrap();
+            let shown = image.size(0);
+            assert_eq!((shown.width.0, shown.height.0), size);
+        }
+        // Larger than the Editor previews.
+        let mut wide = Cursor::new(Vec::new());
+        DynamicImage::new_rgb8(3000, 1000)
+            .write_to(&mut wide, ImageFormat::Png)
+            .unwrap();
+        assert!(decode_image(ImageFormat::Png, wide.get_ref().clone()).is_none());
+        let image = decode_repository_image(wide.into_inner()).unwrap();
+        assert_eq!(image.size(0).width.0, 768);
+        assert!(decode_repository_image(b"GIF89a".to_vec()).is_none());
+        assert!(decode_repository_image(b"neither".to_vec()).is_none());
     }
 }

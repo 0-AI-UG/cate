@@ -1,6 +1,6 @@
 use super::*;
 use cate_desktop::{DeviceIdentity, LocalReconnectProgress, NetworkWorkspaceEndpoint};
-use cate_model::{Batch, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId};
+use cate_model::{Batch, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId};
 use cate_protocol::DocumentSnapshot;
 use cate_test_support::FixtureProcess;
 use cate_transport::DirectDialer;
@@ -260,10 +260,7 @@ async fn shared_runtime_crash(paired: bool) {
                 worktree: None,
                 fields: Default::default(),
             },
-            target: PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("main").unwrap(),
-            },
+            target: PlacementTarget::window(WindowId::main()),
         }],
         discard: Default::default(),
     })

@@ -5,7 +5,7 @@ use cate_foundation::{
     SigningKey,
     paths::{DataPaths, WorkspacePaths},
 };
-use cate_model::{Batch, DockId, Operation, Panel, PlacementTarget, WindowId};
+use cate_model::{Batch, Operation, Panel, PlacementTarget, WindowId};
 use cate_protocol::{VersionInfo, file_rpc::FilePath, terminal_rpc, terminal_screen::Size};
 use cate_test_support::TestRun;
 use std::{fs, path::Path, time::Duration};
@@ -434,10 +434,7 @@ async fn start_busy_runtime(
                     worktree: None,
                     fields: Default::default(),
                 },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("main").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             }],
             discard: Default::default(),
         })

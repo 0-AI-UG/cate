@@ -1,12 +1,16 @@
 use super::{ID_BYTES, database, read_page, table_exists, too_large};
-use crate::{AgentLaunchProfile, HistoricalUsageIncrement, agent_usage::scope::checkout_of};
+use crate::{
+    AgentLaunchProfile, HistoricalUsageIncrement,
+    agent_usage::{profile_store, scope::checkout_of},
+};
 use cate_foundation::{ConfinedAppendPin, ConfinedDirectory};
+use cate_model::AgentProvider;
 use cate_protocol::{RpcError, RpcErrorCode, repository_rpc::MAX_LINKED_WORKTREES};
 use rusqlite::{Connection, PrepFlags};
 use std::{
     collections::BTreeMap,
     io,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -51,17 +55,8 @@ impl HistoricalOpenCodeUsage {
         workspace: &'a Path,
         linked: impl IntoIterator<Item = &'a Path>,
     ) -> io::Result<Self> {
-        let path = profile
-            .environment
-            .get("OPENCODE_DB")
-            .map(Path::new)
-            .filter(|path| {
-                path.is_absolute()
-                    && path
-                        .components()
-                        .all(|part| matches!(part, Component::RootDir | Component::Normal(_)))
-            })
-            .ok_or_else(separate_store)?;
+        let path = profile_store(AgentProvider::OpenCode, profile).ok_or_else(separate_store)?;
+        let path = path.as_path();
         let parent = path.parent().ok_or_else(separate_store)?;
         let file = PathBuf::from(path.file_name().ok_or_else(separate_store)?);
         let mut workspaces = BTreeMap::new();
@@ -248,7 +243,10 @@ fn discover_sessions(
 }
 
 fn separate_store() -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidInput, "separate OPENCODE_DB required")
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "a session store outside the workspace is required",
+    )
 }
 
 fn io_error(failure: RpcError) -> io::Error {

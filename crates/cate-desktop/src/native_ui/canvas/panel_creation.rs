@@ -2,9 +2,11 @@ use super::{
     WorkspaceCanvas, camera::center_of, dropped_files::DroppedAt, placement_picker::Spot,
     surface_picker::surface_registry,
 };
+use cate_client::WindowDocks;
 use cate_model::{
-    Dock, DockId, Document, NodeId, Operation, Panel, PanelDefinition, PanelId, PanelKind,
-    PlacementTarget, Point, Rect, WindowId, WorktreeId, WorktreeStatus, canvas::PlacementPlan,
+    CanvasId, DockId, Document, NodeId, Operation, Panel, PanelDefinition, PanelId, PanelKind,
+    Placement, PlacementTarget, Point, Rect, WindowId, WindowPlace, WorktreeId, WorktreeStatus,
+    canvas::PlacementPlan,
 };
 use gpui_kit::{Context, Window};
 use std::collections::BTreeMap;
@@ -164,22 +166,16 @@ impl WorkspaceCanvas {
                 stack,
                 rect,
             }
-        } else if dock_editor && let Some((stack, index)) = self.canvas_host_stack() {
-            PlacementTarget::Tab {
-                stack,
-                index: index + 1,
-            }
         } else {
-            main_window_target(&self.document, stack)
+            let near = match dock_editor.then_some(self.canvas.as_ref()).flatten() {
+                Some(canvas) => canvas_panel(&self.document, canvas).cloned(),
+                None => self.focused_panel(),
+            };
+            window_target(&self.document, near.as_ref())
         };
-        let editor_stack = if dock_editor
-            && let PlacementTarget::Window { stack, .. } | PlacementTarget::Tab { stack, .. } =
-                &target
-        {
-            Some(stack.clone())
-        } else {
-            None
-        };
+        let editor_stack = dock_editor
+            .then(|| stack_joined(&self.document, &self.windows, &target))
+            .flatten();
         let sent = submit(
             self,
             Operation::CreatePanel {
@@ -238,32 +234,55 @@ impl WorkspaceCanvas {
     }
 }
 
-fn main_window_target(document: &Document, stack: DockId) -> PlacementTarget {
-    let window = WindowId::main();
-    match document
-        .windows
-        .get(&window)
-        .and_then(|state| state.dock.as_ref())
-    {
-        Some(dock) => {
-            let (stack, index) = first_stack(dock);
-            PlacementTarget::Tab { stack, index }
+/// Where a panel that goes into a window opens: right after `near`, or after
+/// the canvas panel showing the canvas `near` is on, else last in the main
+/// window.
+fn window_target(document: &Document, near: Option<&PanelId>) -> PlacementTarget {
+    let beside = near.and_then(|near| {
+        let placements = document.placements().ok()?;
+        let near = match placements.get(near)? {
+            Placement::Window { .. } => near,
+            Placement::Canvas { canvas, .. } => canvas_panel(document, canvas)?,
+        };
+        match placements.get(near)? {
+            Placement::Window { window, .. } => {
+                Some(PlacementTarget::after(window.clone(), near.clone()))
+            }
+            Placement::Canvas { .. } => None,
         }
-        None => PlacementTarget::Window { window, stack },
-    }
+    });
+    beside.unwrap_or_else(|| PlacementTarget::window(WindowId::main()))
 }
 
-fn first_stack(dock: &Dock) -> (DockId, usize) {
-    match dock {
-        Dock::Stack { id, panels } => (id.clone(), panels.len()),
-        Dock::Split { children, .. } => first_stack(&children[0]),
-    }
+/// The panel showing `canvas`.
+fn canvas_panel<'a>(document: &'a Document, canvas: &CanvasId) -> Option<&'a PanelId> {
+    let mut panels = document.panels.iter();
+    panels.find_map(|(id, record)| (record.canvas.as_ref() == Some(canvas)).then_some(id))
+}
+
+/// The stack of this client a new panel joins at a window `target`.
+fn stack_joined(
+    document: &Document,
+    windows: &WindowDocks,
+    target: &PlacementTarget,
+) -> Option<DockId> {
+    let PlacementTarget::Window { window, place } = target else {
+        return None;
+    };
+    let listed = document.window_panels(window);
+    let before = match place {
+        WindowPlace::After(panel) => panel,
+        WindowPlace::Last => listed.last()?,
+        WindowPlace::First => listed.first()?,
+    };
+    let (stack, _) = windows.get(window)?.stack_of(before)?;
+    Some(stack.clone())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cate_model::{Axis, BROWSER_DEFINITION, Batch, CanvasId, Placement};
+    use cate_model::{Axis, BROWSER_DEFINITION, Batch, Dock};
 
     fn add_panel(
         document: &mut Document,
@@ -296,100 +315,60 @@ mod tests {
     }
 
     #[test]
-    fn default_native_panel_placement_creates_then_reuses_the_main_stack() {
+    fn a_new_panel_opens_after_the_focused_one_else_last_in_the_main_window() {
         let mut document = Document::default();
-        let main = DockId::new("primary").unwrap();
-        let first = main_window_target(&document, main.clone());
+        let add = |document: &mut Document, id, near: Option<&PanelId>| {
+            let target = window_target(document, near);
+            add_panel(document, id, PanelKind::Terminal, None, target)
+        };
+        let first = add(&mut document, "first", None);
+        let second = add(&mut document, "second", None);
+        let beside = add(&mut document, "beside", Some(&first));
         assert_eq!(
-            first,
-            PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: main.clone(),
-            }
+            document.window_panels(&WindowId::main()),
+            [first.clone(), beside, second.clone()]
         );
-        let first = add_panel(&mut document, "first", PanelKind::Terminal, None, first);
-        let neighboring_stack = DockId::new("neighboring-stack").unwrap();
-        let neighbor = add_panel(
-            &mut document,
-            "neighbor",
-            PanelKind::Terminal,
-            None,
-            PlacementTarget::Split {
-                stack: main.clone(),
-                new_stack: neighboring_stack.clone(),
-                split: DockId::new("main-split").unwrap(),
-                axis: Axis::Horizontal,
-                ratio: 0.5,
-                before: false,
-            },
-        );
-        let target = main_window_target(&document, DockId::new("unused").unwrap());
-        assert_eq!(
-            target,
-            PlacementTarget::Tab {
-                stack: main.clone(),
-                index: 1,
-            }
-        );
-        let second = add_panel(&mut document, "second", PanelKind::Terminal, None, target);
-        let placements = document.placements().unwrap();
-        for (index, panel) in [first, second].iter().enumerate() {
-            assert_eq!(
-                placements[panel],
-                Placement::Window {
-                    window: WindowId::main(),
-                    stack: main.clone(),
-                    index,
-                }
-            );
+        // The stack this client shows it in is the one its neighbour is in.
+        let stack = |id: &str, panel: &PanelId| Dock::Stack {
+            id: DockId::new(id).unwrap(),
+            panels: vec![panel.clone()],
+        };
+        let split = Dock::Split {
+            id: DockId::new("split").unwrap(),
+            axis: Axis::Horizontal,
+            ratios: vec![0.5, 0.5],
+            children: vec![stack("left", &first), stack("right", &second)],
+        };
+        let windows = WindowDocks::from([(WindowId::main(), split)]);
+        for (near, joined) in [(Some(&first), "left"), (None, "right")] {
+            let target = window_target(&document, near);
+            let stack = stack_joined(&document, &windows, &target);
+            assert_eq!(stack.unwrap().as_str(), joined);
         }
-        assert_eq!(
-            placements[&neighbor],
-            Placement::Window {
-                window: WindowId::main(),
-                stack: neighboring_stack,
-                index: 0,
-            }
-        );
     }
 
     #[test]
-    #[ignore = "gap: host-browser-link-loses-source-stack"]
-    fn docked_terminal_web_link_places_browser_in_the_source_stack() {
+    fn docked_terminal_web_link_opens_the_browser_right_after_the_terminal() {
         let mut document = Document::default();
         let window = WindowId::main();
-        let first = DockId::new("unrelated-stack").unwrap();
-        let source = DockId::new("source-stack").unwrap();
-        add_panel(
-            &mut document,
-            "unrelated-terminal",
-            PanelKind::Terminal,
-            None,
-            PlacementTarget::Window {
-                window: window.clone(),
-                stack: first.clone(),
-            },
-        );
         let terminal = add_panel(
             &mut document,
             "link-terminal",
             PanelKind::Terminal,
             None,
-            PlacementTarget::Split {
-                stack: first,
-                new_stack: source.clone(),
-                split: DockId::new("main-split").unwrap(),
-                axis: Axis::Horizontal,
-                ratio: 0.5,
-                before: false,
-            },
+            PlacementTarget::window(window.clone()),
+        );
+        add_panel(
+            &mut document,
+            "unrelated-terminal",
+            PanelKind::Terminal,
+            None,
+            PlacementTarget::window(window.clone()),
         );
 
-        // The authorized terminal is used to validate the click, but its ID
-        // does not reach Browser creation. Exercise that native dock fallback.
         let address = "https://dock-link.example.test/target";
         let browser = PanelId::new("linked-browser").unwrap();
-        let target = main_window_target(&document, DockId::new("unused").unwrap());
+        let target = window_target(&document, Some(&terminal));
         document
             .apply_batch(
                 &Batch {
@@ -415,37 +394,30 @@ mod tests {
             placements[&terminal],
             Placement::Window {
                 window: window.clone(),
-                stack: source.clone(),
                 index: 0,
             }
         );
         assert_eq!(document.panels[&browser].fields["url"], address);
         assert_eq!(
             placements[&browser],
-            Placement::Window {
-                window,
-                stack: source,
-                index: 1,
-            },
-            "the new Browser must be a tab of the initiating terminal's stack"
+            Placement::Window { window, index: 1 },
+            "the new Browser must follow the terminal of the link"
         );
     }
 
     #[test]
-    #[ignore = "gap: host-noncanvas-panel-fallback-ignores-canvas-owner"]
     fn legacy_panel_that_cannot_live_on_canvas_opens_immediately_after_its_owner() {
         let mut document = Document::default();
-        let stack = DockId::new("primary").unwrap();
-        let first = main_window_target(&document, stack.clone());
+        let first = window_target(&document, None);
         let canvas = CanvasId::new("shown").unwrap();
-        add_panel(
+        let host = add_panel(
             &mut document,
             "shown-canvas",
             PanelKind::Canvas,
             Some(canvas.clone()),
             first,
         );
-        add_panel(
+        let selected = add_panel(
             &mut document,
             "canvas-terminal",
             PanelKind::Terminal,
@@ -462,7 +434,7 @@ mod tests {
                 },
             },
         );
-        let trailing = main_window_target(&document, DockId::new("unused").unwrap());
+        let trailing = window_target(&document, None);
         add_panel(
             &mut document,
             "trailing-tab",
@@ -471,10 +443,10 @@ mod tests {
             trailing,
         );
 
-        let new_canvas = main_window_target(&document, DockId::new("alternate").unwrap());
+        let new_canvas = window_target(&document, Some(&selected));
         assert_eq!(
             new_canvas,
-            PlacementTarget::Tab { stack, index: 1 },
+            PlacementTarget::after(WindowId::main(), host),
             "a non-Canvas-hostable panel should precede the unrelated trailing tab"
         );
     }

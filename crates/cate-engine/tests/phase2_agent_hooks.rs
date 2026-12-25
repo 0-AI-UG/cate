@@ -45,7 +45,7 @@ use cate_engine::{
     AgentLaunchProfile, DocumentHandle, EngineConfig, ShellCandidate, TerminalShellProfile,
 };
 use cate_model::{
-    AgentHookMode, AgentProvider, Batch, ClientId, DockId, Operation, Panel, PanelId, PanelKind,
+    AgentHookMode, AgentProvider, Batch, ClientId, Operation, Panel, PanelId, PanelKind,
     PlacementTarget, WindowId, WorktreeId,
 };
 use cate_protocol::{
@@ -172,15 +172,7 @@ async fn add_terminal(
     worktree: Option<WorktreeId>,
 ) {
     let initial = doc.snapshot().await.unwrap();
-    let stack = DockId::new("main").unwrap();
-    let target = if initial.document.panels.is_empty() {
-        PlacementTarget::Window {
-            window: WindowId::main(),
-            stack,
-        }
-    } else {
-        PlacementTarget::Tab { stack, index: 1 }
-    };
+    let target = PlacementTarget::window(WindowId::main());
     doc.apply(DocumentMutation {
         epoch: initial.epoch.clone(),
         base_sequence: initial.sequence,

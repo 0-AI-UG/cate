@@ -439,7 +439,7 @@ pub static REVIEW_DEFINITION: PanelDefinition = PanelDefinition {
     can_live_on_canvas: true,
     placeholder: false,
     creation_order: Some(4),
-    validate_fields: no_fields,
+    validate_fields: crate::review::validate_fields,
     icon: "git-compare",
     switches_worktree: true,
     navigable: true,

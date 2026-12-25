@@ -11,6 +11,7 @@ use super::{
         CreateKind, FilesAction, FilesSearchSnapshot, FilesSnapshot, SearchOptions, below,
         parent_folder, search_scope,
     },
+    files_changes::TreeChanges,
     worker::BrowserCanvasDemand,
 };
 use cate_client::{
@@ -999,6 +1000,24 @@ impl FilesSession {
             result,
             "Could not confirm the deletion. Check the refreshed listing.",
         );
+    }
+
+    /// The checkout whose files the panel's tree shows.
+    pub fn shown_checkout(&self) -> Option<Option<WorktreeRepositorySelection>> {
+        self.browser.as_ref()?;
+        match &self.root {
+            FilesRoot::Workspace => Some(None),
+            FilesRoot::Checkout { checkout, .. } => Some(Some(checkout.clone())),
+            FilesRoot::Unavailable => None,
+        }
+    }
+
+    pub fn show_changes(&mut self, changes: Arc<TreeChanges>) {
+        if let Some(browser) = &mut self.browser
+            && browser.changes != changes
+        {
+            Arc::make_mut(browser).changes = changes;
+        }
     }
 
     #[cfg(test)]

@@ -36,6 +36,7 @@ impl WorkspaceCanvas {
                 .filter(|(id, _)| self.selection.contains(*id))
                 .map(|(id, node)| (id.clone(), node.clone()))
                 .collect(),
+            ..Default::default()
         });
         let Some(selected) = selected.filter(|canvas| !canvas.nodes.is_empty()) else {
             return self.zoom_to_fit(window, cx);

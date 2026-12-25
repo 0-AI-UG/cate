@@ -237,10 +237,7 @@ done
                             worktree: None,
                             fields: BTreeMap::new(),
                         },
-                        target: PlacementTarget::Window {
-                            window: WindowId::main(),
-                            stack: DockId::new("main").unwrap(),
-                        },
+                        target: PlacementTarget::window(WindowId::main()),
                     },
                     Operation::CreatePanel {
                         id: caller.clone(),
@@ -524,7 +521,6 @@ done
             .expect("the fixture agent did not enter its input loop");
             if scenario == AgentStartScenario::Detached {
                 let window = WindowId::new("detached-agent").unwrap();
-                let stack = DockId::new("detached-agent").unwrap();
                 assert!(matches!(
                     panel_change(
                         &mut peer,
@@ -534,10 +530,7 @@ done
                         Batch {
                             operations: vec![Operation::MovePanel {
                                 id: source.id.panel.clone(),
-                                target: PlacementTarget::Window {
-                                    window: window.clone(),
-                                    stack: stack.clone(),
-                                },
+                                target: PlacementTarget::window(window.clone()),
                             }],
                             discard: Default::default(),
                         },
@@ -551,11 +544,7 @@ done
                         .document
                         .placements()
                         .unwrap()[&source.id.panel],
-                    Placement::Window {
-                        window,
-                        stack,
-                        index: 0
-                    }
+                    Placement::Window { window, index: 0 }
                 );
                 let moved = session_catalog(&mut peer)
                     .await

@@ -342,7 +342,11 @@ async fn picked_files_panel_browses_once_its_edit_is_confirmed() {
             )).await;
 
             let main = WindowId::main();
-            let left = DockId::new("fixture-main").unwrap();
+            let left = {
+                let shown = snapshots.borrow();
+                let Screen::Workspace { document: Some(doc), .. } = &shown.screen else { unreachable!() };
+                doc.windows[&main].id().clone()
+            };
             let right = DockId::new("dock-files-neighbor").unwrap();
             let split = DockId::new("dock-files-split").unwrap();
             let docked_files = PanelId::new("docked-files").unwrap();
@@ -392,13 +396,13 @@ async fn picked_files_panel_browses_once_its_edit_is_confirmed() {
                 )).await;
                 let Screen::Workspace { document: Some(doc), .. } = opened.screen else { unreachable!() };
                 right_panels.push(id);
-                assert_eq!(doc.document.windows[&main].dock, Some(Dock::Split {
+                assert_eq!(doc.windows[&main], Dock::Split {
                     id: split.clone(), axis: Axis::Horizontal, ratios: vec![0.2, 0.8],
                     children: vec![
                         Dock::Stack { id: left.clone(), panels: vec![owner.clone(), docked_files.clone()] },
                         Dock::Stack { id: right.clone(), panels: right_panels.clone() },
                     ],
-                }));
+                });
             }
             shutdown.send_replace(true);
         });
@@ -644,10 +648,7 @@ async fn seed_canvas(paths: &WorkspacePaths, epoch: EpochId, canvas: CanvasId) {
                     worktree: None,
                     fields: Default::default(),
                 },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("fixture-main").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             }],
             discard: Default::default(),
         },

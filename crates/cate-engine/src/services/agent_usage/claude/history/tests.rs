@@ -225,3 +225,18 @@ fn historical_claude_counts_folders_under_a_checkout_but_not_a_neighbor() {
     assert_eq!(reader.read(PRIMARY).unwrap().records.len(), 1);
     assert_eq!(reader.read(LINKED).unwrap().records.len(), 2);
 }
+
+#[test]
+fn usage_history_reads_the_default_folder_below_home() {
+    let fixture = Fixture::new();
+    fixture.transcript("primary", PRIMARY, PRIMARY, &fixture.workspace);
+    let person = fixture.home.with_file_name("person");
+    fs::create_dir(&person).unwrap();
+    fs::rename(&fixture.home, person.join(".claude")).unwrap();
+    let mut profile = fixture.profile();
+    profile.environment = BTreeMap::from([("HOME".into(), person.to_str().unwrap().into())]);
+    let history =
+        HistoricalClaudeUsage::discover_scoped(&profile, &fixture.workspace, std::iter::empty())
+            .unwrap();
+    assert_eq!(history.sessions().collect::<Vec<_>>(), [PRIMARY]);
+}

@@ -325,7 +325,7 @@ fn a_review_scales_as_a_whole() {
 fn a_connection_and_a_split_panel_scale_with_the_canvas() {
     let chrome = empty_canvas(&mut App::start("zoom-connection", &[], None));
     let mut app = App::start_connected("zoom-connection");
-    let tab = app.wait_element(TAB, "Untitled").center();
+    let tab = app.wait_element(TAB, "Terminal").center();
     app.press_at(MouseButton::Right, tab);
     app.click("AXMenuItem", "Split Right");
     app.wait_element("AXGroup", "Open a surface");
@@ -531,7 +531,7 @@ fn borders_bars_and_split_lines_follow_the_pointer() {
         });
         let before = bar(&mut app);
         // The free part of the first pane's bar.
-        let at = (line - 90.0 * zoom, before.center().1);
+        let at = (line - 50.0 * zoom, before.center().1);
         app.drag_by(at, (33.0, -21.0));
         app.wait_for(&format!("the moved panel at {percent}%"), |app| {
             let now = bar(app);
@@ -609,16 +609,16 @@ fn a_tab_drops_on_the_panel_under_the_pointer() {
         app.zoom_to(percent);
         let apart = [
             app.wait_element(TAB, "Browser"),
-            app.wait_element(TAB, "Untitled"),
+            app.wait_element(TAB, "Terminal"),
         ];
         assert_ne!(apart[0].y, apart[1].y);
         let to = app.wait_element(TAB, "Browser").center();
-        let from = app.wait_element(TAB, "Untitled").center();
+        let from = app.wait_element(TAB, "Terminal").center();
         app.drag_and_hold(from, to);
         std::thread::sleep(Duration::from_millis(300));
         app.mouse(MousePhase::Up, MouseButton::Left, to, 1);
         app.wait_for(&format!("one panel with both tabs at {percent}%"), |app| {
-            let (one, other) = (app.find(TAB, "Browser")?, app.find(TAB, "Untitled")?);
+            let (one, other) = (app.find(TAB, "Browser")?, app.find(TAB, "Terminal")?);
             (one.y == other.y).then_some(())
         });
     }

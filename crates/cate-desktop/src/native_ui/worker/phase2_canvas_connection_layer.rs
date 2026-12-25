@@ -38,11 +38,12 @@ fn a_declared_connection_follows_its_dragged_node_also_out_of_view() {
         ]
         .into_iter()
         .collect(),
+        ..Default::default()
     };
     let link = RelationId::new("directed-preview").unwrap();
     let relation = Relation {
-        from: source,
-        to: target,
+        from: source.into(),
+        to: target.into(),
         from_side: Some(Side::Right),
         to_side: Some(Side::Left),
         waypoint: None,
@@ -165,11 +166,11 @@ async fn a_relation_waypoint_edit_is_undoable_without_losing_its_direction() {
                 document.canvases.contains_key(&canvas)
             })
             .await;
-            let source = PanelId::new("terminal-source").unwrap();
-            let target = PanelId::new("browser-target").unwrap();
+            let source = PanelId::new("browser-source").unwrap();
+            let target = PanelId::new("terminal-target").unwrap();
             for (id, kind, x) in [
-                (&source, PanelKind::Terminal, 40.0),
-                (&target, PanelKind::Browser, 700.0),
+                (&source, PanelKind::Browser, 40.0),
+                (&target, PanelKind::Terminal, 700.0),
             ] {
                 requests
                     .send(Request::DockLayout {
@@ -199,10 +200,10 @@ async fn a_relation_waypoint_edit_is_undoable_without_losing_its_direction() {
                 document.panels.contains_key(&source) && document.panels.contains_key(&target)
             })
             .await;
-            let id = RelationId::new("terminal-browser").unwrap();
+            let id = RelationId::new("browser-terminal").unwrap();
             let relation = Relation {
-                from: source,
-                to: target,
+                from: source.into(),
+                to: target.into(),
                 from_side: Some(Side::Right),
                 to_side: Some(Side::Left),
                 waypoint: None,

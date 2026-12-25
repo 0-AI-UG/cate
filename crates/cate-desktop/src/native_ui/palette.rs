@@ -974,8 +974,13 @@ impl WorkspacesView {
             };
             let _ = confirm.update(cx, |view, cx| {
                 view.close_palette(window, cx);
-                // A command ran through its action (`command_action`).
-                if !matches!(entry, Entry::Command(_)) {
+                // A command ran through its action (`command_action`). One of a
+                // panel needs the focus that the panel only has again now.
+                let ran = match &entry {
+                    Entry::Command(command) => !matches!(command, ShellCommand::Panel { .. }),
+                    _ => false,
+                };
+                if !ran {
                     view.run_palette_entry(entry, window, cx);
                 }
             });

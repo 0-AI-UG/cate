@@ -6,6 +6,7 @@
 
 use super::{
     files::file_title,
+    files_changes::FilesChanges,
     files_session::{FileClipboard, FilesPanelScreen, FilesRoot, FilesSession, PdfFilesSnapshot},
     layout_session::editable_epoch,
     terminal_file_link::files_root,
@@ -26,7 +27,7 @@ use cate_protocol::{
 use std::time::Duration;
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::{
-    sync::watch,
+    sync::{Notify, watch},
     time::{Instant, sleep_until, timeout},
 };
 
@@ -99,6 +100,7 @@ pub(super) struct FilesPanels {
     wants_runtime_root: bool,
     runtime_root: Option<(FileAttachment, Option<String>)>,
     tree_refresh: TreeRefresh,
+    changes: FilesChanges,
 }
 
 impl FilesPanels {
@@ -112,6 +114,7 @@ impl FilesPanels {
             wants_runtime_root: false,
             runtime_root: None,
             tree_refresh: TreeRefresh::default(),
+            changes: FilesChanges::default(),
         }
     }
 
@@ -291,6 +294,24 @@ impl FilesPanels {
             files
                 .session
                 .show_root_with_runtime(workspace, runtime_root);
+        }
+    }
+
+    /// Shows in each tree what Git says about its files.
+    pub fn show_changes(&mut self, client: &LocalReconnectSession, ended: &Arc<Notify>) {
+        let mut shown = Vec::new();
+        for files in self.panels.values() {
+            if let Some(checkout) = files.session.shown_checkout()
+                && !shown.contains(&checkout)
+            {
+                shown.push(checkout);
+            }
+        }
+        self.changes.watch(client, &shown, ended);
+        for files in self.panels.values_mut() {
+            if let Some(checkout) = files.session.shown_checkout() {
+                files.session.show_changes(self.changes.of(&checkout));
+            }
         }
     }
 

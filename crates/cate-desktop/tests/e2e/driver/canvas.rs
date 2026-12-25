@@ -169,7 +169,7 @@ fn a_press_on_a_start_page_selected_with_an_arrow_key_focuses_its_address() {
 }
 
 /// Splits the pane of this tab; the new one offers the panel kinds.
-fn split_right(app: &mut App, tab: &str) {
+pub(super) fn split_right(app: &mut App, tab: &str) {
     // A panel that still opens does not take the press.
     let at = standing_still(app, tab);
     app.press_at(MouseButton::Right, at);

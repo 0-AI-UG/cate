@@ -4,7 +4,7 @@ use super::{
 };
 use cate_client::DocumentConnectionState;
 use cate_desktop::{DesktopUiState, LocalDocumentSession};
-use cate_model::{DockId, Operation, Panel, PanelKind, PlacementTarget, WindowId};
+use cate_model::{Operation, Panel, PanelKind, PlacementTarget, WindowId};
 use rustix::process::{Pid, Signal, kill_process};
 
 #[tokio::test]
@@ -99,10 +99,7 @@ async fn closing_the_window_worker_preserves_the_frame_and_replays_its_workspace
                             worktree: None,
                             fields: Default::default(),
                         },
-                        target: PlacementTarget::Window {
-                            window: WindowId::main(),
-                            stack: DockId::new("quit-test-stack").unwrap(),
-                        },
+                        target: PlacementTarget::window(WindowId::main()),
                     }),
                 })
                 .await

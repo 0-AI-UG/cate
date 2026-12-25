@@ -677,6 +677,7 @@ impl UserGit {
         command.args([
             "status",
             "--porcelain=v2",
+            "--branch",
             "-z",
             "--no-renames",
             "--untracked-files=all",
@@ -753,7 +754,26 @@ pub(super) enum WorkingChange {
     Conflicted,
 }
 
+/// The counts of a `# branch.ab +<ahead> -<behind>` row.
+pub(super) fn ahead_behind(row: &[u8]) -> Option<(u32, u32)> {
+    let counts = row.strip_prefix(b"# branch.ab ")?;
+    let (ahead, behind) = std::str::from_utf8(counts).ok()?.split_once(' ')?;
+    Some((
+        ahead.strip_prefix('+')?.parse().ok()?,
+        behind.strip_prefix('-')?.parse().ok()?,
+    ))
+}
+
 impl WorkingStatus {
+    /// Zero for a branch without an upstream.
+    pub(super) fn ahead_behind(&self) -> (u32, u32) {
+        self.rows
+            .split(|byte| *byte == 0)
+            .take_while(|row| row.starts_with(b"# "))
+            .find_map(ahead_behind)
+            .unwrap_or_default()
+    }
+
     /// The rows with a working change; staged-only rows are left out.
     pub(super) fn rows(&self) -> Result<Vec<WorkingRow<'_>>, RpcError> {
         // <added> TAB <deleted> TAB <path>
@@ -765,7 +785,7 @@ impl WorkingStatus {
         });
         let mut rows = Vec::new();
         for record in self.rows.split(|byte| *byte == 0) {
-            if record.is_empty() {
+            if record.is_empty() || record.starts_with(b"# ") {
                 continue;
             }
             rows.extend(row(record).ok_or_else(unverifiable)?.filter(|row| {
@@ -818,7 +838,8 @@ mod tests {
         let ids =
             "1111111111111111111111111111111111111111 2222222222222222222222222222222222222222";
         let output = format!(
-            "1 M. N... 100644 100644 100644 {ids} staged\0\
+            "# branch.head main\0# branch.ab +2 -1\0\
+             1 M. N... 100644 100644 100644 {ids} staged\0\
              1 .M N... 100644 100644 100644 {ids} a name  with spaces\0\
              1 MM N... 100644 100644 100755 {ids} mode\0\
              1 .D N... 100644 100644 000000 {ids} gone\0\

@@ -244,6 +244,8 @@ pub struct DiffState {
     hinted_width: Option<Pixels>,
     annotations: HashSet<(Option<DiffLinePosition>, SharedString, ElementId)>,
     window: Option<WindowId>,
+    /// An outer list scrolls the patch; see [`Self::with_outer_scroll`].
+    outer_scroll: bool,
     /// Bumped when files or presentation options change, so a preparation
     /// started for earlier ones never installs its results.
     presentation_generation: usize,
@@ -377,6 +379,7 @@ impl DiffState {
             hinted_width: None,
             annotations: HashSet::new(),
             window: None,
+            outer_scroll: false,
             presentation_generation: 0,
             preparing: None,
             _presentation: Task::ready(()),
@@ -604,9 +607,58 @@ impl DiffState {
         if wider {
             self.content_width = painted_width;
         }
-        let resized = self.viewport != viewport;
+        // An outer list changes the height with every step it scrolls.
+        let resized = if self.outer_scroll {
+            self.viewport.width != viewport.width
+        } else {
+            self.viewport != viewport
+        };
         self.viewport = viewport;
         wider || resized
+    }
+
+    /// Shows the patch as one item of an outer list. The host gives the item
+    /// [`Self::content_height`], draws the viewer over the part in view and
+    /// moves it with [`Self::set_scroll_top`]. The viewer then has no vertical
+    /// scrollbar and does not bounce.
+    pub fn with_outer_scroll(mut self) -> Self {
+        self.outer_scroll = true;
+        self
+    }
+
+    pub(crate) fn outer_scroll(&self) -> bool {
+        self.outer_scroll
+    }
+
+    /// The height of the whole patch. Rows that were not drawn yet count with
+    /// the height of one code line.
+    pub fn content_height(&self, window: &Window, cx: &App) -> Pixels {
+        if self.row_height.is_none() {
+            return super::code_row_height(window, cx) * self.rows.len() as f32;
+        }
+        // The list names its full height only as the offset of its end.
+        let top = self.list.logical_scroll_top();
+        self.list.scroll_to_end();
+        let height = self.scroll_top();
+        self.list.scroll_to(top);
+        height
+    }
+
+    /// The row at the top of the viewport. It changes without
+    /// [`Self::set_scroll_top`] when a key moves the viewer.
+    pub fn scroll_position(&self) -> ListOffset {
+        self.list.logical_scroll_top()
+    }
+
+    /// How far the viewport is below the start of the patch.
+    pub fn scroll_top(&self) -> Pixels {
+        -self.list.scroll_px_offset_for_scrollbar().y
+    }
+
+    /// Moves the viewport to `top`, also before the first layout.
+    pub fn set_scroll_top(&self, top: Pixels) {
+        self.list.scroll_to(ListOffset::default());
+        self.list.scroll_by(top);
     }
 
     /// Replaces the files and resets expansion, selection and viewport.

@@ -2315,10 +2315,7 @@ impl WorkspaceCanvas {
         if url.is_none()
             && self.canvas().is_none()
             && let Some(browser) = self
-                .document
-                .windows
-                .get(&WindowId::main())
-                .and_then(|window| window.dock.as_ref())
+                .main_dock()
                 .and_then(|dock| panel_of_kind(&self.document, dock, definition.kind))
                 .cloned()
         {
@@ -2549,7 +2546,7 @@ mod phase2_surface_registry;
 #[cfg(test)]
 mod browser_tests {
     use super::*;
-    use cate_model::{Batch, DockId, Panel, PlacementTarget};
+    use cate_model::{Batch, Panel, PlacementTarget};
     use gpui_kit::{KeyContext, Keymap, actions, point};
 
     actions!(browser_keyboard_tests, [ShellTab]);
@@ -2940,10 +2937,7 @@ mod browser_tests {
                     worktree: None,
                     fields: Default::default(),
                 },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("stack").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             },
         );
         let mut selection = BTreeMap::new();

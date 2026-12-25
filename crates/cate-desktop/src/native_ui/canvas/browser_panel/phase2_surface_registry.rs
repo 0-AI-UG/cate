@@ -458,10 +458,7 @@ fn browser_geometry_updates_for_a_dock_layout_change_and_reparent_without_a_new_
                     worktree: None,
                     fields: Default::default(),
                 },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("window-dock").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             },
             panel(
                 "first-panel",

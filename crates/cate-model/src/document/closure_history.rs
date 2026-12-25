@@ -1,8 +1,4 @@
-use super::{
-    operations::without_panels,
-    placement_history::{Root, same_dock},
-    *,
-};
+use super::{dock::without_panels, placement_history::Root, *};
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -28,7 +24,11 @@ impl PanelClosure {
             .filter(|(_, panel)| panel.kind == PanelKind::Terminal)
     }
     fn incident(&self, relation: &Relation) -> bool {
-        self.panels.contains_key(&relation.from) || self.panels.contains_key(&relation.to)
+        let held = |end: &RelationEnd| match end {
+            RelationEnd::Panel { id } => self.panels.contains_key(id),
+            end => self.canvases.values().any(|canvas| canvas.has_end(end)),
+        };
+        held(&relation.from) || held(&relation.to)
     }
 
     fn valid(&self, terminal: bool) -> bool {
@@ -72,13 +72,10 @@ impl PanelClosure {
                     .values()
                     .all(|node| without_panels(node.dock.clone(), &selected).is_none())
             })
-            && self.roots.iter().all(|root| {
-                let (closed, open) = root.docks();
-                let surviving = open
-                    .cloned()
-                    .and_then(|dock| without_panels(dock, &selected));
-                surviving.as_ref() != open && same_dock(closed, surviving.as_ref())
-            })
+            && self
+                .roots
+                .iter()
+                .all(|root| root.moves_only(&selected) && root.starts_without(&selected))
     }
 }
 
@@ -153,7 +150,8 @@ impl Document {
                 .map(PlacementRootChange::reversed)
                 .collect()
         };
-        if roots.iter().any(|root| !root.matches(self)) {
+        let selected = |id: &PanelId| closure.panels.contains_key(id);
+        if roots.iter().any(|root| !root.matches(self, &selected)) {
             return Ok(());
         }
         let mut candidate = self.clone();
@@ -178,16 +176,7 @@ impl Document {
                     (id.clone(), panel)
                 }));
             candidate.canvases.extend(closure.canvases.clone());
-            for (id, relation) in &closure.relations {
-                if candidate.panels.contains_key(&relation.from)
-                    && candidate.panels.contains_key(&relation.to)
-                {
-                    candidate
-                        .relations
-                        .entry(id.clone())
-                        .or_insert_with(|| relation.clone());
-                }
-            }
+            candidate.restore_relations(&closure.relations);
         } else {
             if closure
                 .panels
@@ -216,7 +205,7 @@ impl Document {
                 .retain(|_, relation| !closure.incident(relation));
         }
         for root in &roots {
-            root.restore(&mut candidate);
+            root.restore(&mut candidate, &selected);
         }
         // Validate dock structure before inspecting the restoration payload.
         if candidate.validate().is_err() {

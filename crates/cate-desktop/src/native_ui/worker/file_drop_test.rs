@@ -82,6 +82,7 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
             };
             let stale = Arc::new(CanvasDocument {
                 document: Arc::clone(&canvas.document),
+                windows: Arc::clone(&canvas.windows),
                 layout: canvas.layout.clone(),
                 file_attachment: canvas.file_attachment,
                 open_file: None,

@@ -50,7 +50,7 @@ async fn generated_native_prompt_renders_the_exact_connected_panel_reference() {
         first.as_deref(),
         Some(concat!(
             "<cate-connected-panels>\n",
-            "Panels connected from your panel. A nested panel is connected from the panel above it.\n",
+            "Panels connected to your panel.\n",
             "- \"Browser\" (browser, panel 8ba53edf-browser)\n",
             "</cate-connected-panels>"
         ))
@@ -58,13 +58,13 @@ async fn generated_native_prompt_renders_the_exact_connected_panel_reference() {
 }
 
 #[tokio::test]
-async fn generated_native_prompt_sends_the_graph_up_to_the_next_terminal() {
-    // backend -> App Browser -> Frontend Agent -> Frontend Source: the walk
-    // includes the next terminal and stops there.
+async fn generated_native_prompt_sends_what_flows_in_up_to_the_next_panel() {
+    // Frontend Source -> Frontend Agent -> backend <- App Browser: a panel's
+    // own context stays with it.
     let (first, _, _) = codex_relation_replies(CodexRoute::DirectOnly).await;
     let text = first.expect("generated hook omitted the connected Browser");
     assert!(text.contains("- \"App Browser\""));
-    assert!(text.contains("  - \"Frontend Agent\""));
+    assert!(text.contains("- \"Frontend Agent\""));
     assert!(!text.contains("App.tsx"));
 }
 
@@ -98,10 +98,10 @@ async fn generated_native_prompt_preserves_always_on_context_through_two_turns()
 }
 
 #[tokio::test]
-async fn generated_native_prompt_sends_nothing_for_a_connection_drawn_toward_the_terminal() {
-    // A relation goes from its source to its target: a terminal that is
-    // only a target has no graph.
-    let (first, second, mode) = codex_relation_replies(CodexRoute::Incoming).await;
+async fn generated_native_prompt_sends_nothing_for_a_connection_that_leaves_the_terminal() {
+    // Context flows from the start of a line to its end: a terminal that
+    // only gives context gets none.
+    let (first, second, mode) = codex_relation_replies(CodexRoute::Outgoing).await;
     assert_eq!(mode, None);
     assert_eq!((first, second), (None, None));
 }
@@ -129,7 +129,7 @@ enum CodexRoute {
     Once,
     ContextMode(&'static str),
     WorkspaceDisabled,
-    Incoming,
+    Outgoing,
     Reference,
     DirectOnly,
 }
@@ -174,7 +174,7 @@ async fn codex_relation_replies(
         drop(trust);
 
         let (source, browser, title) = match route {
-            CodexRoute::Once | CodexRoute::ContextMode(_) | CodexRoute::WorkspaceDisabled | CodexRoute::Incoming => ("relation-agent", "relation-browser", "Checkout investigation Browser"),
+            CodexRoute::Once | CodexRoute::ContextMode(_) | CodexRoute::WorkspaceDisabled | CodexRoute::Outgoing => ("relation-agent", "relation-browser", "Checkout investigation Browser"),
             CodexRoute::Reference => ("3d1f44ac-source", "8ba53edf-browser", "Browser"),
             CodexRoute::DirectOnly => ("backend", "browser", "App Browser"),
         };
@@ -184,13 +184,13 @@ async fn codex_relation_replies(
         add_terminal(&document, &terminal_id, 1).await;
         let current = document.snapshot().await.unwrap();
         let relation = |from: &PanelId, to: &PanelId| Relation {
-            from: from.clone(), to: to.clone(), from_side: None, to_side: None, waypoint: None,
+            from: from.clone().into(), to: to.clone().into(), from_side: None, to_side: None, waypoint: None,
         };
-        let place = |id: &PanelId, title: &str, kind, index, fields| Operation::CreatePanel {
+        let place = |id: &PanelId, title: &str, kind, _index, fields| Operation::CreatePanel {
             id: id.clone(), panel: Panel { kind, title: title.into(), fields, canvas: None, worktree: None },
-            target: PlacementTarget::Tab { stack: DockId::new("main").unwrap(), index },
+            target: PlacementTarget::window(cate_model::WindowId::main()),
         };
-        let mut operations = vec![place(&browser_id, title, PanelKind::Browser, 1, BTreeMap::new())];
+        let mut operations = vec![place(&browser_id, title, if matches!(route, CodexRoute::Outgoing) { PanelKind::Terminal } else { PanelKind::Browser }, 1, BTreeMap::new())];
         let mut discard = std::collections::BTreeMap::new();
         if let CodexRoute::ContextMode(mode) = route {
             let mut receiver = current.document.panels[&terminal_id].clone();
@@ -198,10 +198,11 @@ async fn codex_relation_replies(
             operations.push(Operation::ReplacePanel { id: terminal_id.clone(), panel: receiver });
             discard.insert(terminal_id.clone(), cate_model::Discard::Anything);
         }
-        let mut edges = if matches!(route, CodexRoute::Incoming) {
-            vec![(RelationId::new("browser-agent").unwrap(), relation(&browser_id, &terminal_id))]
+        let mut edges = if matches!(route, CodexRoute::Outgoing) {
+            // The panel at the other end is a terminal, which can get context.
+            vec![(RelationId::new("agent-peer").unwrap(), relation(&terminal_id, &browser_id))]
         } else {
-            vec![(RelationId::new("agent-browser").unwrap(), relation(&terminal_id, &browser_id))]
+            vec![(RelationId::new("browser-agent").unwrap(), relation(&browser_id, &terminal_id))]
         };
         if matches!(route, CodexRoute::DirectOnly) {
             let frontend = PanelId::new("frontend").unwrap();
@@ -213,8 +214,8 @@ async fn codex_relation_replies(
                 ])),
             ]);
             edges.extend([
-                (RelationId::new("browser-frontend").unwrap(), relation(&browser_id, &frontend)),
-                (RelationId::new("frontend-editor").unwrap(), relation(&frontend, &editor)),
+                (RelationId::new("frontend-backend").unwrap(), relation(&frontend, &terminal_id)),
+                (RelationId::new("editor-frontend").unwrap(), relation(&editor, &frontend)),
             ]);
         }
         operations.extend(edges.iter().map(|(id, relation)| Operation::AddRelation { id: id.clone(), relation: relation.clone() }));
@@ -370,8 +371,8 @@ async fn attach_browser_to_agent(
     let browser = PanelId::new("related-browser").unwrap();
     let relation_id = RelationId::new("claude-uses-browser").unwrap();
     let relation = Relation {
-        from: terminal.clone(),
-        to: browser.clone(),
+        from: browser.clone().into(),
+        to: terminal.clone().into(),
         from_side: None,
         to_side: None,
         waypoint: None,
@@ -395,10 +396,7 @@ async fn attach_browser_to_agent(
                         canvas: None,
                         worktree: None,
                     },
-                    target: PlacementTarget::Tab {
-                        stack: DockId::new("main").unwrap(),
-                        index: 1,
-                    },
+                    target: PlacementTarget::window(cate_model::WindowId::main()),
                 },
                 Operation::AddRelation {
                     id: relation_id.clone(),
@@ -648,12 +646,11 @@ async fn a_native_prompt_flushes_connected_editors_and_stops_on_a_conflict() {
             let editor = PanelId::new(format!("editor-{counter}")).unwrap();
             let id = RelationId::new(format!("agent-uses-editor-{counter}")).unwrap();
             let relation = Relation {
-                from: terminal.clone(),
-                to: editor.clone(),
+                from: editor.clone().into(),
+                to: terminal.clone().into(),
                 from_side: None,
                 to_side: None,
-                waypoint: None,
-            };
+                waypoint: None, };
             let current = doc.snapshot().await.unwrap();
             doc.apply(DocumentMutation {
                 epoch: current.epoch.clone(),
@@ -673,7 +670,7 @@ async fn a_native_prompt_flushes_connected_editors_and_stops_on_a_conflict() {
                                 canvas: None,
                                 worktree: None,
                             },
-                            target: PlacementTarget::Tab { stack: DockId::new("main").unwrap(), index: 1 },
+                            target: PlacementTarget::window(cate_model::WindowId::main()),
                         },
                         Operation::AddRelation { id: id.clone(), relation: relation.clone() },
                     ],
@@ -786,10 +783,11 @@ async fn a_connected_browser_is_not_an_agent_prompt_target() {
     let (_fixture, config, runtime, terminal_panel) = confirmed_relation_workspace().await;
     let browser_panel = PanelId::new("related-browser").unwrap();
     let editor = PanelId::new("editor").unwrap();
-    let edge_id = RelationId::new("browser-context-editor").unwrap();
+    let helper = terminal_panel.clone();
+    let edge_id = RelationId::new("editor-context-helper").unwrap();
     let edge = Relation {
-        from: browser_panel.clone(),
-        to: editor.clone(),
+        from: editor.clone().into(),
+        to: helper.clone().into(),
         from_side: None,
         to_side: None,
         waypoint: None,
@@ -818,10 +816,7 @@ async fn a_connected_browser_is_not_an_agent_prompt_target() {
                             canvas: None,
                             worktree: None,
                         },
-                        target: PlacementTarget::Tab {
-                            stack: DockId::new("main").unwrap(),
-                            index: 2,
-                        },
+                        target: PlacementTarget::window(cate_model::WindowId::main()),
                     },
                     Operation::AddRelation {
                         id: edge_id.clone(),

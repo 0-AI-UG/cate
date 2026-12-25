@@ -1,6 +1,6 @@
 use cate_model::{
-    Batch, CanvasId, Dock, DockId, Document, Operation, Panel, PanelId, PanelKind, Placement,
-    PlacementTarget, WindowId,
+    Batch, CanvasId, Document, Operation, Panel, PanelId, PanelKind, Placement, PlacementTarget,
+    WindowId,
 };
 
 fn apply(document: &mut Document, operations: Vec<Operation>) {
@@ -18,17 +18,13 @@ fn apply(document: &mut Document, operations: Vec<Operation>) {
 struct Fixture {
     document: Document,
     panel: PanelId,
-    main_stack: DockId,
     detached: WindowId,
-    detached_stack: DockId,
 }
 
 impl Fixture {
     fn new(kind: PanelKind) -> Self {
         let main = WindowId::main();
-        let main_stack = DockId::new("main-dock").unwrap();
         let detached = WindowId::new("detached-window").unwrap();
-        let detached_stack = DockId::new("detached-dock").unwrap();
         let main_panel = PanelId::new("main-canvas-panel").unwrap();
         let panel = PanelId::new("movable-panel").unwrap();
         let mut document = Document::default();
@@ -44,10 +40,7 @@ impl Fixture {
                         worktree: None,
                         fields: Default::default(),
                     },
-                    target: PlacementTarget::Window {
-                        window: main,
-                        stack: main_stack.clone(),
-                    },
+                    target: PlacementTarget::window(main.clone()),
                 },
                 Operation::CreatePanel {
                     id: panel.clone(),
@@ -59,19 +52,14 @@ impl Fixture {
                         worktree: None,
                         fields: Default::default(),
                     },
-                    target: PlacementTarget::Tab {
-                        stack: main_stack.clone(),
-                        index: 1,
-                    },
+                    target: PlacementTarget::window(main),
                 },
             ],
         );
         Self {
             document,
             panel,
-            main_stack,
             detached,
-            detached_stack,
         }
     }
 
@@ -80,10 +68,7 @@ impl Fixture {
             &mut self.document,
             vec![Operation::MovePanel {
                 id: self.panel.clone(),
-                target: PlacementTarget::Window {
-                    window: self.detached.clone(),
-                    stack: self.detached_stack.clone(),
-                },
+                target: PlacementTarget::window(self.detached.clone()),
             }],
         );
         assert_eq!(self.document.windows.len(), 2);
@@ -91,29 +76,22 @@ impl Fixture {
             self.document.placements().unwrap()[&self.panel],
             Placement::Window {
                 window: self.detached.clone(),
-                stack: self.detached_stack.clone(),
                 index: 0,
             }
         );
         assert_eq!(
-            self.document.windows[&self.detached].dock,
-            Some(Dock::Stack {
-                id: self.detached_stack.clone(),
-                panels: vec![self.panel.clone()],
-            })
+            self.document.window_panels(&self.detached),
+            std::slice::from_ref(&self.panel)
         );
         assert_eq!(
-            self.document.windows[&WindowId::main()].dock,
-            Some(Dock::Stack {
-                id: self.main_stack.clone(),
-                panels: vec![PanelId::new("main-canvas-panel").unwrap()],
-            })
+            self.document.window_panels(&WindowId::main()),
+            [PanelId::new("main-canvas-panel").unwrap()]
         );
     }
 }
 
 #[test]
-fn each_legacy_panel_kind_keeps_its_record_when_detached_and_restores_the_original_dock() {
+fn each_legacy_panel_kind_keeps_its_record_when_detached_and_comes_back_to_its_window() {
     for kind in [
         PanelKind::Terminal,
         PanelKind::Browser,
@@ -131,10 +109,7 @@ fn each_legacy_panel_kind_keeps_its_record_when_detached_and_restores_the_origin
             &mut fixture.document,
             vec![Operation::MovePanel {
                 id: fixture.panel,
-                target: PlacementTarget::Tab {
-                    stack: fixture.main_stack,
-                    index: 1,
-                },
+                target: PlacementTarget::window(WindowId::main()),
             }],
         );
         assert_eq!(fixture.document, original, "{kind:?}");
@@ -142,7 +117,7 @@ fn each_legacy_panel_kind_keeps_its_record_when_detached_and_restores_the_origin
 }
 
 #[test]
-fn a_shared_panel_rename_preserves_the_detached_dock_until_its_panel_is_removed() {
+fn a_shared_panel_rename_keeps_the_detached_window_until_its_panel_is_removed() {
     let mut fixture = Fixture::new(PanelKind::Surface);
     fixture.detach();
     let detached_windows = fixture.document.windows.clone();

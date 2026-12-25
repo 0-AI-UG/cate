@@ -1,6 +1,6 @@
 use super::*;
 use cate_model::{
-    BROWSER_NEW_TAB_URL, Batch, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget,
+    BROWSER_NEW_TAB_URL, Batch, Operation, Panel, PanelId, PanelKind, PlacementTarget,
 };
 use cate_protocol::{DocumentRpcResult, Reply, RpcMethod, external_api as api};
 
@@ -30,8 +30,7 @@ fn browser_callers_keep_exact_panel_and_tab_receipts_across_open_select_and_clos
         let browsers = ["browser-one", "browser-two"].map(|name| PanelId::new(name).unwrap());
         let operations = browsers
             .iter()
-            .enumerate()
-            .map(|(index, id)| Operation::CreatePanel {
+            .map(|id| Operation::CreatePanel {
                 id: id.clone(),
                 panel: Panel {
                     kind: PanelKind::Browser,
@@ -40,10 +39,7 @@ fn browser_callers_keep_exact_panel_and_tab_receipts_across_open_select_and_clos
                     worktree: None,
                     fields: BTreeMap::new(),
                 },
-                target: PlacementTarget::Tab {
-                    stack: DockId::new("main").unwrap(),
-                    index: index + names.len(),
-                },
+                target: PlacementTarget::window(cate_model::WindowId::main()),
             })
             .collect();
         assert!(matches!(
@@ -297,10 +293,7 @@ fn browser_file_paths_use_runtime_owned_urls_on_navigation_and_new_tabs() {
                             worktree: None,
                             fields: BTreeMap::new()
                         },
-                        target: PlacementTarget::Tab {
-                            stack: DockId::new("main").unwrap(),
-                            index: 1
-                        },
+                        target: PlacementTarget::window(cate_model::WindowId::main()),
                     }],
                     discard: Default::default(),
                 }

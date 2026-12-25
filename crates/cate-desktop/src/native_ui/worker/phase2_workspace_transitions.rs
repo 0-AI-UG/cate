@@ -89,10 +89,7 @@ async fn seed_mixed_workspace(
             worktree: None,
             fields: Default::default(),
         },
-        target: PlacementTarget::Window {
-            window: WindowId::main(),
-            stack: DockId::new("transition-main").unwrap(),
-        },
+        target: PlacementTarget::window(WindowId::main()),
     }];
     let mut terminals = Vec::new();
     for (prefix, kind, count) in [

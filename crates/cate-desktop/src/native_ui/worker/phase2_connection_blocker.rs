@@ -3,7 +3,7 @@ use super::phase2_desktop_app_opening::{
 };
 use super::*;
 use crate::native_ui::files_session::FilesScreen;
-use cate_model::{DockId, Operation};
+use cate_model::Operation;
 use rustix::process::{Pid, Signal, kill_process};
 
 fn terminal_panel(name: &str, target: cate_model::PlacementTarget) -> (PanelId, Operation) {
@@ -111,13 +111,9 @@ async fn recovered_workspace(starts_itself: bool) {
             assert!(connection_problem.is_none());
             document.layout.as_ref().unwrap().epoch.clone()
         };
-        let stack = DockId::new("reconnect-stack").unwrap();
         let (original, create) = terminal_panel(
             "before-drop",
-            cate_model::PlacementTarget::Window {
-                window: cate_model::WindowId::main(),
-                stack: stack.clone(),
-            },
+            cate_model::PlacementTarget::window(cate_model::WindowId::main()),
         );
         ask_layout(&requests, &folder, &epoch, create).await;
         snapshots
@@ -214,9 +210,9 @@ async fn recovered_workspace(starts_itself: bool) {
         )).await.unwrap();
         let (outage_panel, create) = terminal_panel(
             "during-drop",
-            cate_model::PlacementTarget::Tab {
-                stack: stack.clone(),
-                index: 0,
+            cate_model::PlacementTarget::Window {
+                window: cate_model::WindowId::main(),
+                place: cate_model::WindowPlace::First,
             },
         );
         ask_layout(&requests, &folder, &epoch, create).await;
@@ -281,7 +277,10 @@ async fn recovered_workspace(starts_itself: bool) {
         }
         let (after, create) = terminal_panel(
             "after-drop",
-            cate_model::PlacementTarget::Tab { stack, index: 0 },
+            cate_model::PlacementTarget::Window {
+                window: cate_model::WindowId::main(),
+                place: cate_model::WindowPlace::First,
+            },
         );
         ask_layout(&requests, &folder, &recovered, create).await;
         snapshots

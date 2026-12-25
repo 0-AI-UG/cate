@@ -76,6 +76,7 @@ fn forward_delete_targets_every_tab_of_the_selected_canvas_nodes() {
     let added = additional.0.clone();
     let canvas = Canvas {
         nodes: [shell, additional, node("c", &["unselected"])].into(),
+        ..Default::default()
     };
     assert_eq!(
         panels_in_selection(Some(&canvas), &selection),

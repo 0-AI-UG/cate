@@ -4,7 +4,10 @@ use super::{
         CodexUsageSource, HEADER_BYTES, LINE_BYTES, Position, scan_position_with, valid_model,
     },
 };
-use crate::{AgentLaunchProfile, agent_usage::scope::checkout_of};
+use crate::{
+    AgentLaunchProfile,
+    agent_usage::{profile_store, scope::checkout_of},
+};
 use cate_foundation::{ConfinedDirectory, DirectoryEntryKind, sha256_hex};
 use cate_model::AgentProvider;
 use jiff::Timestamp;
@@ -12,7 +15,7 @@ use serde_json::Value;
 use std::{
     collections::BTreeMap,
     io,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     time::SystemTime,
 };
 
@@ -41,17 +44,8 @@ impl HistoricalPiUsage {
         workspace: &'a Path,
         linked: impl IntoIterator<Item = &'a Path>,
     ) -> io::Result<Self> {
-        let home = profile
-            .environment
-            .get("PI_CODING_AGENT_DIR")
-            .map(Path::new)
-            .filter(|path| {
-                path.is_absolute()
-                    && path
-                        .components()
-                        .all(|part| matches!(part, Component::RootDir | Component::Normal(_)))
-            })
-            .ok_or_else(separate_home)?;
+        let home = profile_store(AgentProvider::Pi, profile).ok_or_else(separate_home)?;
+        let home = home.as_path();
         let mut workspaces = BTreeMap::new();
         for path in std::iter::once(workspace).chain(linked) {
             if home.starts_with(path) || path.starts_with(home) {
@@ -443,7 +437,7 @@ fn parse(
 fn separate_home() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
-        "separate PI_CODING_AGENT_DIR required",
+        "a session store outside the workspace is required",
     )
 }
 
@@ -521,6 +515,18 @@ mod tests {
             Some(workspace.as_path())
         );
         assert_eq!(history.read("below").unwrap().records.len(), 1);
+
+        // Without a folder of its own, Pi keeps its sessions below the home.
+        let person = root.join("person");
+        std::fs::create_dir_all(person.join(".pi")).unwrap();
+        std::fs::rename(&home, person.join(".pi/agent")).unwrap();
+        let profile = AgentLaunchProfile {
+            environment: BTreeMap::from([("HOME".to_owned(), person.to_str().unwrap().to_owned())]),
+            ..profile
+        };
+        let history =
+            HistoricalPiUsage::discover_scoped(&profile, &workspace, std::iter::empty()).unwrap();
+        assert_eq!(history.sessions().collect::<Vec<_>>(), ["below", "root"]);
     }
 
     #[test]

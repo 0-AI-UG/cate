@@ -17,10 +17,7 @@ fn create_review(client: &mut LocalReconnectSession, id: &PanelId) {
                     worktree: None,
                     fields: Default::default(),
                 },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("main-stack").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             }],
             discard: Default::default(),
         })
@@ -53,8 +50,7 @@ async fn both_native_review_sessions_settle_without_a_git_repository() {
     assert_eq!(left.panel.as_ref(), Some(&panel));
     assert!(left.error.is_none());
     assert!(!left.loading);
-    let page = left.page.as_ref().unwrap();
-    assert!(page.lines.is_empty() && page.records.is_empty() && page.next.is_none());
+    assert!(left.loaded && left.records.is_empty());
     assert!(!a.repository_status().await.unwrap().repository_present);
     assert!(!b.repository_status().await.unwrap().repository_present);
 

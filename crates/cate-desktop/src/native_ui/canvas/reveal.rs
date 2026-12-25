@@ -4,6 +4,7 @@
 //! keyboard.
 
 use super::WorkspaceCanvas;
+use cate_client::WindowDocks;
 use cate_model::{
     CanvasId, DockId, Document, NodeId, PanelId, PanelKind, Placement, Rect, WindowId,
 };
@@ -22,12 +23,20 @@ pub(super) struct RevealPlan {
     pub focus_terminal: bool,
 }
 
-pub(super) fn reveal_plan(document: &Document, panel: &PanelId) -> Option<RevealPlan> {
+pub(super) fn reveal_plan(
+    document: &Document,
+    windows: &WindowDocks,
+    panel: &PanelId,
+) -> Option<RevealPlan> {
+    let stack_of = |window: &WindowId, panel: &PanelId| {
+        let (stack, _) = windows.get(window)?.stack_of(panel)?;
+        Some(stack.clone())
+    };
     let placements = document.placements().ok()?;
     let mut tabs = Vec::new();
     let (node, window) = match placements.get(panel)? {
-        Placement::Window { window, stack, .. } => {
-            tabs.push((stack.clone(), panel.clone()));
+        Placement::Window { window, .. } => {
+            tabs.extend(stack_of(window, panel).map(|stack| (stack, panel.clone())));
             (None, Some(window.clone()))
         }
         Placement::Canvas {
@@ -44,8 +53,8 @@ pub(super) fn reveal_plan(document: &Document, panel: &PanelId) -> Option<Reveal
                 .find(|(_, record)| record.canvas.as_ref() == Some(canvas))
                 .map(|(id, _)| id);
             let window = match host.and_then(|host| Some((host, placements.get(host)?))) {
-                Some((host, Placement::Window { window, stack, .. })) => {
-                    tabs.push((stack.clone(), host.clone()));
+                Some((host, Placement::Window { window, .. })) => {
+                    tabs.extend(stack_of(window, host).map(|stack| (stack, host.clone())));
                     Some(window.clone())
                 }
                 _ => None,
@@ -107,7 +116,7 @@ impl WorkspaceCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(plan) = reveal_plan(&self.document, panel) else {
+        let Some(plan) = reveal_plan(&self.document, &self.windows, panel) else {
             if let Presentation::Peek = mode {
                 self.end_peek(cx);
             }
@@ -214,26 +223,17 @@ mod tests {
                         create(
                             "canvas",
                             PanelKind::Canvas,
-                            PlacementTarget::Window {
-                                window: WindowId::main(),
-                                stack: dock("main"),
-                            },
+                            PlacementTarget::window(WindowId::main()),
                         ),
                         create(
                             "docked",
                             PanelKind::Terminal,
-                            PlacementTarget::Tab {
-                                stack: dock("main"),
-                                index: 1,
-                            },
+                            PlacementTarget::window(WindowId::main()),
                         ),
                         create(
                             "away",
                             PanelKind::Editor,
-                            PlacementTarget::Window {
-                                window: WindowId::new("detached").unwrap(),
-                                stack: dock("away-stack"),
-                            },
+                            PlacementTarget::window(WindowId::new("detached").unwrap()),
                         ),
                         create(
                             "noded",
@@ -262,11 +262,23 @@ mod tests {
         document
     }
 
+    /// Every window as one stack named after it.
+    fn windows(document: &Document) -> WindowDocks {
+        let stack = |(window, record): (&WindowId, &cate_model::Window)| {
+            let stack = cate_model::Dock::Stack {
+                id: dock(window.as_str()),
+                panels: record.panels.clone(),
+            };
+            (window.clone(), stack)
+        };
+        document.windows.iter().map(stack).collect()
+    }
+
     #[test]
     fn a_docked_panel_shows_its_tab_in_its_window() {
         let document = document();
         assert_eq!(
-            reveal_plan(&document, &id("docked")),
+            reveal_plan(&document, &windows(&document), &id("docked")),
             Some(RevealPlan {
                 tabs: vec![(dock("main"), id("docked"))],
                 node: None,
@@ -275,15 +287,18 @@ mod tests {
             })
         );
         assert_eq!(
-            reveal_plan(&document, &id("away")),
+            reveal_plan(&document, &windows(&document), &id("away")),
             Some(RevealPlan {
-                tabs: vec![(dock("away-stack"), id("away"))],
+                tabs: vec![(dock("detached"), id("away"))],
                 node: None,
                 window: Some(WindowId::new("detached").unwrap()),
                 focus_terminal: false,
             })
         );
-        assert_eq!(reveal_plan(&document, &id("gone")), None);
+        assert_eq!(
+            reveal_plan(&document, &windows(&document), &id("gone")),
+            None
+        );
     }
 
     #[test]
@@ -294,22 +309,19 @@ mod tests {
                 &Batch {
                     operations: vec![Operation::MovePanel {
                         id: id("canvas"),
-                        target: PlacementTarget::Tab {
-                            stack: dock("away-stack"),
-                            index: 1,
-                        },
+                        target: PlacementTarget::window(WindowId::new("detached").unwrap()),
                     }],
                     discard: Default::default(),
                 },
                 |_| Ok(()),
             )
             .unwrap();
-        let plan = reveal_plan(&document, &id("noded")).unwrap();
+        let plan = reveal_plan(&document, &windows(&document), &id("noded")).unwrap();
         assert_eq!(
             plan.tabs,
             vec![
                 (dock("node-stack"), id("noded")),
-                (dock("away-stack"), id("canvas")),
+                (dock("detached"), id("canvas")),
             ]
         );
         assert_eq!(plan.window, Some(WindowId::new("detached").unwrap()));
@@ -320,7 +332,7 @@ mod tests {
     fn a_canvas_panel_shows_its_tab_the_canvas_tab_and_its_node() {
         let document = document();
         assert_eq!(
-            reveal_plan(&document, &id("hidden")),
+            reveal_plan(&document, &windows(&document), &id("hidden")),
             Some(RevealPlan {
                 tabs: vec![
                     (dock("node-stack"), id("hidden")),
@@ -335,6 +347,10 @@ mod tests {
                 focus_terminal: false,
             })
         );
-        assert!(reveal_plan(&document, &id("noded")).unwrap().focus_terminal);
+        assert!(
+            reveal_plan(&document, &windows(&document), &id("noded"))
+                .unwrap()
+                .focus_terminal
+        );
     }
 }

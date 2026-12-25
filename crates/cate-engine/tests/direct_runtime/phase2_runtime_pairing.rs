@@ -434,10 +434,7 @@ async fn a_portable_invitation_opens_the_exact_runtime_with_the_paired_device_id
                         worktree: None,
                         fields: Default::default(),
                     },
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("local-terminal-stack").unwrap(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 }],
                 discard: Default::default(),
             },

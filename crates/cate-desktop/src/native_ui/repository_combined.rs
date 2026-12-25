@@ -1,10 +1,10 @@
-use super::{ExpandedRepositoryFile, RepositoryIndexEdit, file_path_label};
+use super::{ExpandedRepositoryFile, file_path_label};
 use cate_protocol::{
     file_rpc::FilePath,
     repository_rpc::{
-        ChangedFile, CombinedDiffRequest, CombinedFileDiff, CombinedRepositoryStatus,
-        CombinedStatusRow, DiffLineCounts, FileDiff, FileStatus, IndexEdit,
-        WorktreeRepositorySelection,
+        BranchPosition, ChangeKind, ChangedFile, CombinedDiffRequest, CombinedFileDiff,
+        CombinedRepositoryStatus, CombinedStatusRow, DiffLineCounts, FileDiff, FileStatus,
+        IndexEdit, WorktreeRepositorySelection,
     },
 };
 use std::{
@@ -18,6 +18,15 @@ struct CombinedExpansion {
     key: FilePath,
     expanded: bool,
     diff: ExpandedRepositoryFile,
+    /// The checkout may have changed since `diff` was read. It stays shown
+    /// until the next one replaces it.
+    stale: bool,
+}
+
+impl CombinedExpansion {
+    fn wanted(&self) -> bool {
+        self.expanded && (self.stale || matches!(self.diff, ExpandedRepositoryFile::Loading))
+    }
 }
 
 /// Owns review reads independently from the focused mutation plans.
@@ -47,6 +56,7 @@ impl CombinedExpansions {
             key,
             expanded: true,
             diff: ExpandedRepositoryFile::Loading,
+            stale: false,
         });
         true
     }
@@ -60,7 +70,11 @@ impl CombinedExpansions {
 
     pub fn invalidate(&mut self) {
         self.0.retain_mut(|entry| {
-            entry.diff = ExpandedRepositoryFile::Loading;
+            if matches!(entry.diff, ExpandedRepositoryFile::Combined(_)) {
+                entry.stale = true;
+            } else {
+                entry.diff = ExpandedRepositoryFile::Loading;
+            }
             entry.expanded
         });
     }
@@ -72,7 +86,7 @@ impl CombinedExpansions {
     pub fn next(&self) -> Option<&FilePath> {
         self.0
             .iter()
-            .find(|entry| entry.expanded && matches!(entry.diff, ExpandedRepositoryFile::Loading))
+            .find(|entry| entry.wanted())
             .map(|entry| &entry.key)
     }
 
@@ -80,7 +94,7 @@ impl CombinedExpansions {
         match &self
             .0
             .iter()
-            .find(|entry| &entry.key == key && entry.expanded)?
+            .find(|entry| &entry.key == key && entry.expanded && !entry.stale)?
             .diff
         {
             ExpandedRepositoryFile::Combined(diff) => Some(diff),
@@ -97,12 +111,13 @@ impl CombinedExpansions {
     }
 
     pub fn complete(&mut self, key: &FilePath, diff: ExpandedRepositoryFile) {
-        if let Some(entry) = self.0.iter_mut().find(|entry| {
-            &entry.key == key
-                && entry.expanded
-                && matches!(entry.diff, ExpandedRepositoryFile::Loading)
-        }) {
+        if let Some(entry) = self
+            .0
+            .iter_mut()
+            .find(|entry| &entry.key == key && entry.wanted())
+        {
             entry.diff = diff;
+            entry.stale = false;
         }
     }
 }
@@ -125,8 +140,24 @@ impl CombinedRow {
     pub fn action(&self, edit: IndexEdit) -> Option<&FileStatus> {
         match edit {
             IndexEdit::Stage => self.working.as_ref(),
+            IndexEdit::Unstage => self.staged.as_ref().or(self.conflict()),
+        }
+    }
+
+    /// The change in the area `edit` takes from.
+    pub fn in_area(&self, edit: IndexEdit) -> Option<&FileStatus> {
+        match edit {
+            IndexEdit::Stage => self.working.as_ref(),
             IndexEdit::Unstage => self.staged.as_ref(),
         }
+    }
+
+    /// A merge conflict is one change of both areas. Stage records the file
+    /// as its resolution, Unstage goes back to the version of HEAD.
+    fn conflict(&self) -> Option<&FileStatus> {
+        self.working
+            .as_ref()
+            .filter(|row| row.kind == ChangeKind::Conflicted)
     }
 
     pub fn label(&self) -> String {
@@ -152,18 +183,21 @@ impl CombinedRow {
 pub(in crate::native_ui) struct CombinedRepository {
     pub rows: BTreeMap<FilePath, Arc<CombinedRow>>,
     pub inventory_net: BTreeMap<FilePath, DiffLineCounts>,
+    /// The checkout's commit and how its branch stands to its upstream.
+    pub head: Option<String>,
+    pub position: BranchPosition,
     pub staged: Option<Arc<FileDiff>>,
     pub working: Option<Arc<FileDiff>>,
     pub net: Option<DiffLineCounts>,
     pub diff_ready: bool,
-    stage: Option<RepositoryIndexEdit>,
-    unstage: Option<RepositoryIndexEdit>,
 }
 
 impl CombinedRepository {
     pub fn replace_inventory(&mut self, status: CombinedRepositoryStatus) -> Vec<ChangedFile> {
         let previous = std::mem::take(&mut self.rows);
         self.inventory_net.clear();
+        self.head = status.head;
+        self.position = status.position.unwrap_or_default();
         for CombinedStatusRow {
             index_path,
             staged,
@@ -209,40 +243,33 @@ impl CombinedRepository {
         self.working = None;
         self.net = None;
         self.diff_ready = false;
-        self.clear_plans();
-    }
-
-    pub fn clear_plans(&mut self) {
-        self.stage = None;
-        self.unstage = None;
-    }
-
-    pub fn diff(&self, edit: IndexEdit) -> Option<&FileDiff> {
-        match edit {
-            IndexEdit::Stage => self.working.as_deref(),
-            IndexEdit::Unstage => self.staged.as_deref(),
-        }
-    }
-
-    pub fn plan(&self, edit: IndexEdit) -> Option<&RepositoryIndexEdit> {
-        match edit {
-            IndexEdit::Stage => self.stage.as_ref(),
-            IndexEdit::Unstage => self.unstage.as_ref(),
-        }
-    }
-
-    pub fn set_plan(&mut self, edit: IndexEdit, state: Option<RepositoryIndexEdit>) {
-        match edit {
-            IndexEdit::Stage => self.stage = state,
-            IndexEdit::Unstage => self.unstage = state,
-        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cate_protocol::repository_rpc::{ChangeArea, ChangeKind};
+    use cate_protocol::repository_rpc::ChangeArea;
+
+    #[test]
+    fn a_conflicted_file_can_be_staged_and_unstaged() {
+        let working = FileStatus {
+            area: ChangeArea::Working,
+            kind: ChangeKind::Conflicted,
+            path: FilePath::Utf8("both.txt".into()),
+            previous_path: None,
+        };
+        let mut row = CombinedRow {
+            staged: None,
+            working: Some(working.clone()),
+        };
+        for edit in [IndexEdit::Stage, IndexEdit::Unstage] {
+            assert_eq!(row.action(edit), Some(&working));
+        }
+        assert_eq!(row.in_area(IndexEdit::Unstage), None);
+        row.working.as_mut().unwrap().kind = ChangeKind::Modified;
+        assert_eq!(row.action(IndexEdit::Unstage), None);
+    }
 
     #[test]
     fn combined_inventory_updates_counts_without_replacing_the_action_row() {
@@ -274,6 +301,7 @@ mod tests {
                 working: Some(working.clone()),
                 net,
             }],
+            ..Default::default()
         };
         let inventory = combined.replace_inventory(status(Some(zero)));
         assert_eq!(inventory.len(), 1);

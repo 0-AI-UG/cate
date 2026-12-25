@@ -270,7 +270,7 @@ fn two_native_editor_clients_share_save_clean_reload_and_conflict_resolution() {
 #[test]
 fn a_second_native_client_opens_a_different_file_in_the_same_editor_record() {
     use cate_model::{
-        Batch, DockId, Operation, Panel, PanelId, PanelKind, Placement, PlacementTarget, WindowId,
+        Batch, Operation, Panel, PanelId, PanelKind, Placement, PlacementTarget, WindowId,
     };
     use std::fs;
 
@@ -321,10 +321,7 @@ fn a_second_native_client_opens_a_different_file_in_the_same_editor_record() {
                 operations: vec![Operation::CreatePanel {
                     id: id.clone(),
                     panel: record(&original),
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("editor-tabs").unwrap(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 }],
                 discard: Default::default(),
             })

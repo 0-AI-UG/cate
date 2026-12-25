@@ -1,5 +1,5 @@
 use super::{
-    Operation, Placement, PlacementTarget, Rect, WindowId, apply, canvas, dock, node, panel,
+    Operation, Placement, PlacementTarget, Rect, WindowId, apply, canvas, node, panel,
     terminals_on_canvas,
 };
 
@@ -8,16 +8,12 @@ fn detaching_a_terminal_retires_its_canvas_node_and_creates_only_its_new_window(
     let mut document = terminals_on_canvas();
     let terminal = panel("a");
     let host = WindowId::new("detached-terminal").unwrap();
-    let stack = dock("detached-stack");
     let original = document.clone();
     apply(
         &mut document,
         Operation::MovePanel {
             id: terminal.clone(),
-            target: PlacementTarget::Window {
-                window: host.clone(),
-                stack: stack.clone(),
-            },
+            target: PlacementTarget::window(host.clone()),
         },
     );
 
@@ -25,7 +21,6 @@ fn detaching_a_terminal_retires_its_canvas_node_and_creates_only_its_new_window(
         document.placements().unwrap()[&terminal],
         Placement::Window {
             window: host.clone(),
-            stack,
             index: 0,
         }
     );
@@ -34,7 +29,7 @@ fn detaching_a_terminal_retires_its_canvas_node_and_creates_only_its_new_window(
         document.windows[&WindowId::main()],
         original.windows[&WindowId::main()]
     );
-    assert!(document.windows[&host].dock.is_some());
+    assert_eq!(document.window_panels(&host), [terminal]);
     assert_eq!(document.panels, original.panels);
     assert!(
         !document.canvases[&canvas()]

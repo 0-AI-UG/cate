@@ -191,10 +191,7 @@ fn an_orphan_with_a_bound_dirty_editor_is_refused_until_the_binding_closes() {
                     canvas: None,
                     worktree: Some(second.clone()),
                 },
-                target: PlacementTarget::Window {
-                    window: cate_model::WindowId::main(),
-                    stack: cate_model::DockId::new("main").unwrap(),
-                },
+                target: PlacementTarget::window(cate_model::WindowId::main()),
             },
             1,
         )

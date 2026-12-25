@@ -102,11 +102,9 @@ async fn a_selected_change_loads_its_full_diff_context() {
             };
             assert!(view.error.is_none(), "Repository error: {:?}", view.error);
             assert!(view.inventory_ready);
-            let row = view.combined.as_ref().unwrap().rows[&requested].clone();
             repository.act(RepositoryAction::SelectCombined {
                 checkout: None,
                 key: requested.clone(),
-                row,
             });
             let RepositoryScreen::Open(view) = repository.screen() else {
                 panic!("the Repository Changes list closed");
@@ -292,7 +290,6 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                     RepositoryAction::SelectCombined {
                         checkout: view.checkout.clone(),
                         key: path.clone(),
-                        row: Arc::clone(&view.combined.as_ref().unwrap().rows[&path]),
                     }
                 };
                 send(select).await;
@@ -553,9 +550,10 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                 git(&project, &["add", "--", "worktree.webp"]);
                 fs::write(project.join("worktree.webp"), &linked_image).unwrap();
                 let preview_key = (image_path.clone(), ImagePatch::Comparison);
+                send(RepositoryAction::Compare(Comparison::Working)).await;
                 {
                     let shown = snapshots.wait_for(|snapshot| review(snapshot).is_some_and(|view|
-                        view.inventory_ready && view.checkout.is_none()
+                        view.inventory_ready && view.checkout.is_none() && view.combined.is_none()
                             && view.files.iter().any(|row| row.path == image_path && row.kind == ChangeKind::Modified)
                     )).await.unwrap();
                     assert!(review(&shown).unwrap().images.is_empty());
@@ -589,7 +587,6 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                     RepositoryAction::SelectCombined {
                         checkout: view.checkout.clone(),
                         key: image_path.clone(),
-                        row: Arc::clone(&view.combined.as_ref().unwrap().rows[&image_path]),
                     }
                 };
                 send(select_image).await;
@@ -1171,7 +1168,6 @@ async fn verify_repository_expansions(
         [tracked, &unrelated].map(|path| RepositoryAction::SelectCombined {
             checkout: view.checkout.clone(),
             key: path.clone(),
-            row: Arc::clone(&view.combined.as_ref().unwrap().rows[path]),
         })
     };
     for action in combined_actions {
@@ -1213,7 +1209,6 @@ async fn verify_repository_expansions(
         RepositoryAction::SelectCombined {
             checkout: view.checkout.clone(),
             key: unrelated.clone(),
-            row: Arc::clone(&view.combined.as_ref().unwrap().rows[&unrelated]),
         }
     };
     send(reopen).await;

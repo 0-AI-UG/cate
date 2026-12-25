@@ -33,6 +33,7 @@ fn the_canvas_scene_keeps_both_nodes_and_projects_the_legacy_zoom_and_offset() {
                 )
             })
             .collect(),
+        ..Default::default()
     };
     let before = canvas.clone();
     let zero = Point { x: 0.0, y: 0.0 };
@@ -99,6 +100,7 @@ fn terminal_canvas(count: u32) -> Canvas {
                 )
             })
             .collect(),
+        ..Default::default()
     }
 }
 

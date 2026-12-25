@@ -117,10 +117,7 @@ fn create(id: &str) -> Batch {
             worktree: None,
             fields: BTreeMap::new(),
         },
-        target: PlacementTarget::Window {
-            window: WindowId::main(),
-            stack: DockId::new("stack").unwrap(),
-        },
+        target: PlacementTarget::window(WindowId::main()),
     })
 }
 fn title(value: &str) -> Batch {
@@ -171,10 +168,7 @@ fn exact_browser_open_reports_its_allocated_tab_after_a_peer_opens_the_same_addr
                     worktree: None,
                     fields: BTreeMap::new(),
                 },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("stack").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             }),
             |_| Ok(()),
         )
@@ -231,12 +225,12 @@ fn locally_invalid_operations_never_enter_the_pending_journal() {
 #[test]
 fn a_full_snapshot_keeps_conflicting_pending_edits_for_explicit_resolution() {
     let mut client = projection();
-    client.submit(create("b")).unwrap();
+    client.submit(create("a")).unwrap();
     assert!(
         client
             .visible()
             .panels
-            .contains_key(&PanelId::new("b").unwrap())
+            .contains_key(&PanelId::new("a").unwrap())
     );
     let server = seeded().confirmed().clone();
     client.install_snapshot(server.clone()).unwrap();
@@ -821,12 +815,28 @@ fn optimistic_replacement_replays_after_restart_without_duplicating_canvas_or_id
 #[test]
 fn resized_dock_replays_on_restart_and_window_close_converges_without_recreating_panels() {
     let mut base = snapshot("first");
+    let canvas = cate_model::CanvasId::new("canvas").unwrap();
+    let node = cate_model::NodeId::new("node").unwrap();
+    let mut host = create("host");
+    if let Operation::CreatePanel { panel, target, .. } = &mut host.operations[0] {
+        panel.kind = PanelKind::Canvas;
+        panel.canvas = Some(canvas.clone());
+        *target = PlacementTarget::window(WindowId::new("detached").unwrap());
+    }
+    base.document.apply_batch(&host, |_| Ok(())).unwrap();
     let mut first = create("a");
     if let Operation::CreatePanel { panel, target, .. } = &mut first.operations[0] {
         panel.kind = PanelKind::Surface;
-        *target = PlacementTarget::Window {
-            window: WindowId::new("detached").unwrap(),
+        *target = PlacementTarget::CanvasNode {
+            canvas: canvas.clone(),
+            node: node.clone(),
             stack: DockId::new("stack").unwrap(),
+            rect: cate_model::Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 1200.0,
+                height: 600.0,
+            },
         };
     }
     base.document.apply_batch(&first, |_| Ok(())).unwrap();
@@ -863,7 +873,7 @@ fn resized_dock_replays_on_restart_and_window_close_converges_without_recreating
     client.apply_event(applied(&replay, 3)).unwrap();
     client.acknowledge(&replay.key, ack(&replay, 3, 3)).unwrap();
     assert!(
-        matches!(client.visible().windows[&WindowId::new("detached").unwrap()].dock.as_ref(),Some(cate_model::Dock::Split{ratios,..})if ratios==&[0.75,0.25])
+        matches!(&client.visible().canvases[&canvas].nodes[&node].dock, cate_model::Dock::Split { ratios, .. } if ratios == &[0.75, 0.25])
     );
     client
         .submit(batch(Operation::CloseWindow {
@@ -1029,9 +1039,11 @@ fn checkpoints_reject_wrong_identity_corruption_unknown_schema_and_invalid_journ
     assert!(original.checkpoint("").is_err());
     let value: serde_json::Value = serde_json::from_slice(&saved).unwrap();
     let mut cases = Vec::new();
-    let mut bad = value.clone();
-    bad["version"] = 2.into();
-    cases.push(bad);
+    for other in [1, 3] {
+        let mut bad = value.clone();
+        bad["version"] = other.into();
+        cases.push(bad);
+    }
     let mut bad = value.clone();
     bad["extra"] = true.into();
     cases.push(bad);
@@ -1426,13 +1438,14 @@ fn undo_restores_a_relation_changed_by_choosing_its_pair_again() {
     let Operation::CreatePanel { target, .. } = &mut second.operations[0] else {
         unreachable!()
     };
-    *target = PlacementTarget::Tab {
-        stack: DockId::new("stack").unwrap(),
-        index: 1,
+    *target = PlacementTarget::window(WindowId::main());
+    let Operation::CreatePanel { panel, .. } = &mut second.operations[0] else {
+        unreachable!()
     };
+    panel.kind = PanelKind::Terminal;
     let original = Relation {
-        from: PanelId::new("a").unwrap(),
-        to: PanelId::new("b").unwrap(),
+        from: PanelId::new("a").unwrap().into(),
+        to: PanelId::new("b").unwrap().into(),
         from_side: None,
         to_side: None,
         waypoint: None,
@@ -1445,13 +1458,11 @@ fn undo_restores_a_relation_changed_by_choosing_its_pair_again() {
     base.document.apply_batch(&second, |_| Ok(())).unwrap();
     let mut client = DocumentProjection::new(ClientId::new("me").unwrap(), base).unwrap();
 
-    // The same pair from its other end, with sides: one connection, updated.
+    // The same pair with sides: one connection, updated.
     let reselected = Relation {
-        from: original.to.clone(),
-        to: original.from.clone(),
         from_side: Some(cate_model::Side::Left),
         to_side: Some(cate_model::Side::Right),
-        waypoint: None,
+        ..original.clone()
     };
     client
         .submit(batch(Operation::CompareRelation {
@@ -1487,7 +1498,7 @@ fn closing_a_canvas_after_moving_its_panels_undoes_and_redoes_as_one_step() {
         width: 300.0,
         height: 200.0,
     };
-    let canvas_panel = |id: &str, canvas: &str, index| Operation::CreatePanel {
+    let canvas_panel = |id: &str, canvas: &str| Operation::CreatePanel {
         id: PanelId::new(id).unwrap(),
         panel: Panel {
             kind: PanelKind::Canvas,
@@ -1496,17 +1507,7 @@ fn closing_a_canvas_after_moving_its_panels_undoes_and_redoes_as_one_step() {
             worktree: None,
             fields: BTreeMap::new(),
         },
-        target: if index == 0 {
-            PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("stack").unwrap(),
-            }
-        } else {
-            PlacementTarget::Tab {
-                stack: DockId::new("stack").unwrap(),
-                index,
-            }
-        },
+        target: PlacementTarget::window(WindowId::main()),
     };
     let on = |canvas: &str, id: &str, x| PlacementTarget::CanvasNode {
         canvas: CanvasId::new(canvas).unwrap(),
@@ -1515,10 +1516,7 @@ fn closing_a_canvas_after_moving_its_panels_undoes_and_redoes_as_one_step() {
         rect: rect(x),
     };
     let mut base = snapshot("first");
-    let mut operations = vec![
-        canvas_panel("first", "one", 0),
-        canvas_panel("second", "two", 1),
-    ];
+    let mut operations = vec![canvas_panel("first", "one"), canvas_panel("second", "two")];
     for (id, x) in [("editor", 20.0), ("review", 400.0)] {
         operations.push(Operation::CreatePanel {
             id: PanelId::new(id).unwrap(),

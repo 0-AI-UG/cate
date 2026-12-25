@@ -4,10 +4,12 @@ use rustix::fs::{
     renameat_with, statat, unlinkat,
 };
 use serde::{Serialize, de::DeserializeOwned};
+use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeMap,
     error::Error,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fmt,
     fs::File,
     io::{self, Read, Write},
@@ -203,6 +205,52 @@ impl<T: Serialize + DeserializeOwned> JsonStore<T> {
             path: self.path.with_file_name(quarantine),
             reason,
         })
+    }
+
+    /// Move a file that says it has another format than `current` aside, whole
+    /// and unchanged, as `<name>.format-<its format>`, and answer that format.
+    /// `field` names the key that holds it. The file is no quarantine
+    /// evidence: it was fine for the Cate that wrote it, and never expires.
+    /// A file that names no format is left for [`Self::load`] to judge.
+    pub fn set_aside_other_format(
+        &mut self,
+        field: &str,
+        current: u32,
+    ) -> Result<Option<(u32, PathBuf)>, StoreError> {
+        self.revision = None;
+        self.observed = None;
+        let directory = parent(&self.path)?;
+        let name = self.path.file_name().expect("validated file name");
+        let (revision, bytes) = read(&directory, name, self.limit)?;
+        let format = bytes
+            .and_then(|bytes| {
+                serde_json::from_slice::<BTreeMap<String, &RawValue>>(&bytes)
+                    .ok()?
+                    .get(field)?
+                    .get()
+                    .parse::<u32>()
+                    .ok()
+            })
+            .filter(|format| *format != current);
+        let Some(format) = format else {
+            return Ok(None);
+        };
+        if read(&directory, name, self.limit)?.0 != revision {
+            return Err(StoreError::Conflict);
+        }
+        let suffix = format!("format-{format}");
+        let mut aside = name.to_owned();
+        aside.push(format!(".{suffix}"));
+        let mut moved = move_aside(&directory, name, &aside);
+        if moved == Err(rustix::io::Errno::EXIST) {
+            aside = unique_name(name, &suffix);
+            moved = move_aside(&directory, name, &aside);
+        }
+        moved?;
+        directory
+            .sync_all()
+            .map_err(StoreError::DurabilityUnknown)?;
+        Ok(Some((format, self.path.with_file_name(aside))))
     }
 
     /// Check for retained quarantine evidence without opening or modifying it.
@@ -551,6 +599,11 @@ impl<'de> serde::Deserialize<'de> for Entries {
         }
         deserializer.deserialize_map(Visitor)
     }
+}
+
+/// Never replaces what is there already.
+fn move_aside(directory: &File, name: &OsStr, aside: &OsStr) -> Result<(), rustix::io::Errno> {
+    renameat_with(directory, name, directory, aside, RenameFlags::NOREPLACE)
 }
 
 fn parent(path: &Path) -> Result<File, StoreError> {

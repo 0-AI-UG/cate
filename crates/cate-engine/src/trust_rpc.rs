@@ -91,6 +91,9 @@ impl TrustService {
                     self.handle.poll_agent_edit_history(request).await,
                 )
             }
+            Ok(agent::Call::ReadEditChanges(request)) => prompt_reply::<agent::ReadEditChanges>(
+                self.handle.agent_edit_changes(request).await,
+            ),
             Ok(agent::Call::PreviewContext(request)) => {
                 let preview = self
                     .handle

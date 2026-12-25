@@ -4,11 +4,12 @@ use super::{
 };
 use crate::{
     AgentLaunchProfile,
-    agent_usage::{codex::HEADER_BYTES, scope::checkout_of},
+    agent_usage::{codex::HEADER_BYTES, profile_store, scope::checkout_of},
 };
 use cate_foundation::{
     ConfinedDirectory, DirectoryEntryKind, DirectoryListing, DirectoryObservation, sha256_hex,
 };
+use cate_model::AgentProvider;
 use std::{
     collections::BTreeMap,
     io,
@@ -51,11 +52,8 @@ impl HistoricalClaudeUsage {
         workspace: &'a Path,
         linked: impl IntoIterator<Item = &'a Path>,
     ) -> io::Result<Self> {
-        let home = profile
-            .environment
-            .get("CLAUDE_CONFIG_DIR")
-            .map(Path::new)
-            .ok_or_else(separate_home)?;
+        let home = profile_store(AgentProvider::ClaudeCode, profile).ok_or_else(separate_home)?;
+        let home = home.as_path();
         let mut workspaces = BTreeMap::new();
         for path in std::iter::once(workspace).chain(linked) {
             if home.starts_with(path) || path.starts_with(home) {
@@ -238,7 +236,7 @@ fn filename_session(name: &str) -> Option<&str> {
 fn separate_home() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
-        "separate CLAUDE_CONFIG_DIR required",
+        "a session store outside the workspace is required",
     )
 }
 

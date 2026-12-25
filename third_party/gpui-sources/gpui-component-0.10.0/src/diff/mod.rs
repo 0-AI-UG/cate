@@ -514,6 +514,11 @@ impl RenderOnce for Diff {
     }
 }
 
+/// The height of one code line.
+fn code_row_height(window: &Window, cx: &App) -> Pixels {
+    window.rem_size() * (f32::from(cx.theme().mono_font_size) / 16.) * 1.6
+}
+
 fn render_diff(
     props: Diff,
     state: &mut DiffState,
@@ -525,7 +530,7 @@ fn render_diff(
     let rem = window.rem_size();
     let font_size = rem * (f32::from(cx.theme().mono_font_size) / 16.);
     let font_family = cx.theme().mono_font_family.clone();
-    let row_height = font_size * 1.6;
+    let row_height = code_row_height(window, cx);
     let digits = state
         .files()
         .iter()
@@ -630,6 +635,21 @@ fn render_diff(
         [file] => t!("Diff.Viewer", name = file.path().as_str()).to_string(),
         files => t!("Diff.ViewerFiles", count = files.len()).to_string(),
     };
+    let row_list = list(scrollbar.clone(), move |ix, window, cx| {
+        let row = &rows[ix];
+        div()
+            .id(("diff-file", row.file()))
+            .w_full()
+            .child(render_row(row, code.clone(), window, cx))
+            .into_any_element()
+    })
+    .w(content_width)
+    .h_full();
+    let row_list = if state.outer_scroll() {
+        row_list.into_any_element()
+    } else {
+        gpui_base::ScrollBounce::new("diff-bounce", &scrollbar, row_list).into_any_element()
+    };
     let body = div()
         .id("diff-body")
         .relative()
@@ -644,20 +664,7 @@ fn render_diff(
                 // single-axis wheel remapping. The sibling mask owns X input.
                 .when(!soft_wrap, |this| this.overflow_x_hidden())
                 .track_scroll(&horizontal)
-                .child(gpui_base::ScrollBounce::new(
-                    "diff-bounce",
-                    &scrollbar,
-                    list(scrollbar.clone(), move |ix, window, cx| {
-                        let row = &rows[ix];
-                        div()
-                            .id(("diff-file", row.file()))
-                            .w_full()
-                            .child(render_row(row, code.clone(), window, cx))
-                            .into_any_element()
-                    })
-                    .w(content_width)
-                    .h_full(),
-                ))
+                .child(row_list)
                 .into_any_element(),
             scrollbar.clone(),
             horizontal.clone(),
@@ -670,12 +677,14 @@ fn render_diff(
             )
         })
         .when(has_rows, |this| {
-            this.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .child(Scrollbar::vertical(&scrollbar).viewport_from_layout()),
-            )
+            this.when(!state.outer_scroll(), |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .child(Scrollbar::vertical(&scrollbar).viewport_from_layout()),
+                )
+            })
             .when(!soft_wrap, |this| {
                 this.child(Scrollbar::horizontal(&horizontal))
             })

@@ -157,17 +157,25 @@ impl Alert {
 fn warning_key(warning: WorkspaceWarning) -> &'static str {
     match warning {
         WorkspaceWarning::DocumentQuarantined => "document-quarantined",
+        WorkspaceWarning::DocumentOfOtherFormat { .. } => "document-format",
         WorkspaceWarning::DocumentPersistenceBlocked { .. } => "document-persistence",
         WorkspaceWarning::SettingsQuarantined => "settings-quarantined",
     }
 }
 
 fn warning_alert(warning: WorkspaceWarning) -> Alert {
+    let kept;
     let (title, body) = match warning {
         WorkspaceWarning::DocumentQuarantined => (
             "Workspace document quarantined",
             "Cate preserved the unreadable workspace document for recovery.",
         ),
+        WorkspaceWarning::DocumentOfOtherFormat { format } => {
+            kept = format!(
+                "Another version of Cate wrote its panels. They were kept as document.json.format-{format}. Your project files are not touched."
+            );
+            ("The workspace starts empty", kept.as_str())
+        }
         WorkspaceWarning::DocumentPersistenceBlocked { problem } => (
             "Workspace saving was interrupted",
             match problem {
@@ -433,6 +441,7 @@ mod tests {
             },
             warnings: vec![
                 WorkspaceWarning::DocumentQuarantined,
+                WorkspaceWarning::DocumentOfOtherFormat { format: 1 },
                 WorkspaceWarning::DocumentPersistenceBlocked {
                     problem: PersistenceProblem::ExternalEdit,
                 },
@@ -443,7 +452,12 @@ mod tests {
         view.observe(Some(&attached), Duration::from_millis(250));
         let now = Duration::from_millis(300);
         let due = view.take_due(now, NotificationSettings::default(), false);
-        assert_eq!(due.len(), 2);
+        assert_eq!(due.len(), 3);
+        assert_eq!(due[1].title, "The workspace starts empty");
+        assert_eq!(
+            due[1].body,
+            "Another version of Cate wrote its panels. They were kept as document.json.format-1. Your project files are not touched."
+        );
         let tags: Vec<_> = due
             .iter()
             .map(|alert| view.record_system_alert(alert).unwrap())
@@ -452,6 +466,7 @@ mod tests {
             tags,
             [
                 "cate-warning-epoch:document-quarantined",
+                "cate-warning-epoch:document-format",
                 "cate-warning-epoch:document-persistence",
             ]
         );

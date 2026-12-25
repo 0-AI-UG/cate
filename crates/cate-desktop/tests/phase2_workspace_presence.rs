@@ -4,7 +4,7 @@ use cate_client::{DocumentConnectionState, PresenceView, TrustState};
 use cate_desktop::LocalDocumentSession;
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
 use cate_model::{
-    Batch, ClientId, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
+    Batch, ClientId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
 };
 use cate_protocol::{ClientDeclaration, presence_rpc::Attention};
 use cate_test_support::{FixtureProcess, TestRun};
@@ -91,10 +91,7 @@ async fn add_and_focus(client: &mut LocalDocumentSession, id: &PanelId) {
                     worktree: None,
                     fields: Default::default(),
                 },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("initial-stack").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             }],
             discard: Default::default(),
         })

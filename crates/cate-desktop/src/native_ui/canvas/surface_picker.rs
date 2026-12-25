@@ -157,12 +157,10 @@ impl WorkspaceCanvas {
                 (node.rect.width - 2.0, node.rect.height - strip - 2.0),
             ));
         }
-        self.document
-            .windows
+        self.windows
             .iter()
             .filter(|(id, _)| **id != WindowId::main())
-            .find_map(|(id, window)| {
-                let dock = window.dock.as_ref()?;
+            .find_map(|(id, dock)| {
                 find_stack(dock, stack)?;
                 let bounds = self.dock_state.detached_content.get(id)?.bounds;
                 Some((dock, None, size(bounds)))
@@ -412,10 +410,7 @@ impl WorkspaceCanvas {
         let Some((stack, _)) = super::panel_drag::fresh_ids() else {
             return;
         };
-        let target = PlacementTarget::Window {
-            window: WindowId::main(),
-            stack: stack.clone(),
-        };
+        let target = PlacementTarget::window(WindowId::main());
         self.in_checkout(Some(worktree), |view| {
             view.create_in_dock(definition, target, stack, None)
         });

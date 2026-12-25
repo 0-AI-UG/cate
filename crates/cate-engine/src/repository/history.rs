@@ -237,7 +237,7 @@ impl<'repo> Walk<'repo> {
     }
 }
 
-fn display_text(bytes: &[u8], limit: usize) -> String {
+pub(super) fn display_text(bytes: &[u8], limit: usize) -> String {
     let text = String::from_utf8_lossy(&bytes[..bytes.len().min(limit)]);
     text[..text.floor_char_boundary(text.len().min(limit))].to_owned()
 }

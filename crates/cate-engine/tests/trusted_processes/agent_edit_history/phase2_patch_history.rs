@@ -1,5 +1,5 @@
 use super::*;
-use cate_protocol::agent_rpc::{EditHistoryPage, RecordedEdit};
+use cate_protocol::agent_rpc::RecordedEdit;
 use cate_test_support::TestRun;
 use tokio::{sync::oneshot, task::JoinHandle};
 
@@ -67,7 +67,7 @@ impl History {
             peer,
             request: EditHistoryRequest {
                 checkout: None,
-                source: Some(source),
+                source: Some(source.panel),
                 before: None,
                 limit: 8,
             },
@@ -86,37 +86,14 @@ impl History {
             .records
     }
 
-    async fn poll_reconciliation(&self, deadline: Duration) -> Option<EditHistoryPage> {
-        let mut observer = ScreenPeer::open(&self.config, Some(187), false).await;
-        let current = read::<agent::EditHistory>(&mut observer, &self.request).await;
-        let id = observer
-            .send::<agent::PollEditHistory>(&EditHistoryPoll {
-                page: self.request.clone(),
-                after: current.cursor,
-            })
-            .await;
-        let reply = timeout(deadline, observer.receive(id)).await.ok()?;
-        let Reply::Ok(value) = reply else {
-            panic!("edit history poll rejected: {reply:?}");
-        };
-        Some(agent::PollEditHistory::decode_output(value).unwrap())
-    }
-
-    async fn reconciled_records(&mut self) -> Vec<RecordedEdit> {
-        if let Some(page) = self.poll_reconciliation(Duration::from_secs(2)).await {
-            return page.records;
-        }
-        self.records().await
-    }
-
     async fn await_commit_attribution(&mut self, id: u64, hash: &str) -> Vec<RecordedEdit> {
-        let page = self
-            .poll_reconciliation(Duration::from_secs(5))
-            .await
-            .expect("the positive commit control did not reconcile");
-        assert_eq!(page.records[0].id, id);
-        assert_eq!(page.records[0].matching_commit.as_deref(), Some(hash));
-        page.records
+        let records = self.records().await;
+        assert_eq!(records[0].id, id);
+        assert_eq!(
+            records[0].commit().map(|commit| commit.id.as_str()),
+            Some(hash)
+        );
+        records
     }
 
     async fn assert_pending(&mut self, file: &str, kind: ChangeKind) -> RecordedEdit {
@@ -124,7 +101,8 @@ impl History {
         let [record] = records.as_slice() else {
             panic!("expected one attributable edit: {records:?}");
         };
-        assert_eq!(record.matching_commit, None);
+        assert_eq!(record.commit(), None);
+        assert!(record.files[0].uncommitted || !self.root().join(".git").exists());
         let [edit] = record.files.as_slice() else {
             panic!("expected one edited file: {record:?}");
         };
@@ -155,7 +133,6 @@ fn init_git(root: &Path) {
 }
 
 #[test]
-#[ignore = "gap: patch-history-pending-reversal"]
 fn restored_tracked_bytes_prune_the_pending_edit_despite_other_changes() {
     run(async {
         let mut fixture = History::start("patch-history").await;
@@ -170,7 +147,7 @@ fn restored_tracked_bytes_prune_the_pending_edit_despite_other_changes() {
         fs::write(fixture.root().join("unrelated.txt"), b"keep me\n").unwrap();
         assert!(git(fixture.root(), &["diff", "HEAD", "--", "file.txt"]).is_empty());
         assert!(git(fixture.root(), &["status", "--porcelain"]).contains("?? unrelated.txt"));
-        let restored = fixture.reconciled_records().await;
+        let restored = fixture.records().await;
         fixture.close().await;
         assert!(
             !restored.iter().any(|edit| edit.id == original.id),
@@ -180,7 +157,6 @@ fn restored_tracked_bytes_prune_the_pending_edit_despite_other_changes() {
 }
 
 #[test]
-#[ignore = "gap: patch-history-explicit-revert"]
 fn explicit_git_revert_prunes_a_record_that_survived_a_later_unrelated_edit() {
     run(async {
         let mut fixture = History::start("patch-history").await;
@@ -222,7 +198,7 @@ fn explicit_git_revert_prunes_a_record_that_survived_a_later_unrelated_edit() {
             b"before\n"
         );
         assert!(git(fixture.root(), &["log", "-1", "--format=%B"]).contains(&message));
-        let reverted = fixture.reconciled_records().await;
+        let reverted = fixture.records().await;
         fixture.close().await;
         assert!(
             !reverted.iter().any(|edit| edit.id == original.id),
@@ -232,7 +208,6 @@ fn explicit_git_revert_prunes_a_record_that_survived_a_later_unrelated_edit() {
 }
 
 #[test]
-#[ignore = "gap: patch-history-deleted-addition"]
 fn an_added_file_keeps_its_pending_record_only_until_deletion() {
     run(async {
         let mut fixture = History::start("patch-add").await;
@@ -242,7 +217,7 @@ fn an_added_file_keeps_its_pending_record_only_until_deletion() {
         fs::remove_file(&file).unwrap();
         assert!(!file.exists());
         assert!(git(fixture.root(), &["status", "--porcelain", "--", "one.txt"]).is_empty());
-        let removed = fixture.reconciled_records().await;
+        let removed = fixture.records().await;
         fixture.close().await;
         assert!(
             !removed.iter().any(|edit| edit.id == original.id),
@@ -252,7 +227,6 @@ fn an_added_file_keeps_its_pending_record_only_until_deletion() {
 }
 
 #[test]
-#[ignore = "gap: patch-history-staged-reversal"]
 fn staged_patch_survives_working_reversal_and_disappears_only_after_unstaging() {
     run(async {
         let mut fixture = History::start("patch-history").await;
@@ -275,7 +249,7 @@ fn staged_patch_survives_working_reversal_and_disappears_only_after_unstaging() 
 
         git(fixture.root(), &["restore", "--staged", "--", "file.txt"]);
         assert!(git(fixture.root(), &["status", "--porcelain", "--", "file.txt"]).is_empty());
-        let unstaged = fixture.reconciled_records().await;
+        let unstaged = fixture.records().await;
         fixture.close().await;
         assert!(
             !unstaged.iter().any(|edit| edit.id == original.id),
@@ -285,7 +259,6 @@ fn staged_patch_survives_working_reversal_and_disappears_only_after_unstaging() 
 }
 
 #[test]
-#[ignore = "gap: patch-history-other-branch-discovery"]
 fn first_reconciliation_finds_the_matching_patch_on_another_local_branch() {
     run(async {
         let mut fixture = History::start("patch-add").await;
@@ -299,11 +272,11 @@ fn first_reconciliation_finds_the_matching_patch_on_another_local_branch() {
             hash
         );
         assert!(!fixture.root().join("one.txt").exists());
-        let records = fixture.reconciled_records().await;
+        let records = fixture.records().await;
         let returned = records.iter().find(|edit| edit.id == original.id).unwrap();
         fixture.close().await;
         assert_eq!(
-            returned.matching_commit.as_deref(),
+            returned.commit().map(|commit| commit.id.as_str()),
             Some(hash.as_str()),
             "the first reconciliation must discover the exact matching patch on a retained local branch"
         );
@@ -311,7 +284,6 @@ fn first_reconciliation_finds_the_matching_patch_on_another_local_branch() {
 }
 
 #[test]
-#[ignore = "gap: patch-history-unreachable-commit"]
 fn rolled_back_patch_is_retained_until_its_last_branch_reference_disappears() {
     run(async {
         let mut fixture = History::start("patch-add").await;
@@ -330,7 +302,7 @@ fn rolled_back_patch_is_retained_until_its_last_branch_reference_disappears() {
         git(fixture.root(), &["switch", "main"]);
         assert_eq!(git(fixture.root(), &["rev-parse", "HEAD"]), base);
         assert!(!fixture.root().join("one.txt").exists());
-        assert_eq!(fixture.reconciled_records().await, credited);
+        assert_eq!(fixture.records().await, credited);
 
         git(fixture.root(), &["branch", "-D", "keep-feature"]);
         assert!(
@@ -340,7 +312,7 @@ fn rolled_back_patch_is_retained_until_its_last_branch_reference_disappears() {
             )
             .is_empty()
         );
-        let unreachable = fixture.reconciled_records().await;
+        let unreachable = fixture.records().await;
         fixture.close().await;
         assert!(
             !unreachable.iter().any(|edit| edit.id == original.id),
@@ -365,14 +337,13 @@ fn a_clean_checkout_keeps_an_unattributed_edit_without_matching_commit_bytes() {
         );
         assert!(git(fixture.root(), &["status", "--porcelain"]).is_empty());
 
-        let records = fixture.reconciled_records().await;
+        let records = fixture.records().await;
         fixture.close().await;
         assert_eq!(records, [original]);
     });
 }
 
 #[test]
-#[ignore = "gap: patch-history-missing-git-baseline"]
 fn a_capture_without_a_git_baseline_can_find_its_later_matching_commit() {
     run(async {
         let mut fixture = History::start_with_git("patch-add", false).await;
@@ -381,11 +352,11 @@ fn a_capture_without_a_git_baseline_can_find_its_later_matching_commit() {
         init_git(fixture.root());
         let hash = fixture.commit_addition();
         assert!(git(fixture.root(), &["status", "--porcelain"]).is_empty());
-        let records = fixture.reconciled_records().await;
+        let records = fixture.records().await;
         fixture.close().await;
         let retained = records.iter().find(|edit| edit.id == original.id).unwrap();
         assert_eq!(
-            retained.matching_commit.as_deref(),
+            retained.commit().map(|commit| commit.id.as_str()),
             Some(hash.as_str()),
             "clean Git state did not recover the exact authored commit for a capture without a recorded baseline"
         );
@@ -393,7 +364,6 @@ fn a_capture_without_a_git_baseline_can_find_its_later_matching_commit() {
 }
 
 #[test]
-#[ignore = "gap: patch-history-committed-working-reversal"]
 fn a_matched_patch_remains_stable_until_the_working_preimage_is_restored() {
     run(async {
         let mut fixture = History::start("patch-add").await;
@@ -407,7 +377,7 @@ fn a_matched_patch_remains_stable_until_the_working_preimage_is_restored() {
             git(fixture.root(), &["status", "--porcelain", "--", "one.txt"]).trim(),
             "D one.txt"
         );
-        let reversed = fixture.reconciled_records().await;
+        let reversed = fixture.records().await;
         fixture.close().await;
         assert!(
             !reversed.iter().any(|edit| edit.id == original.id),

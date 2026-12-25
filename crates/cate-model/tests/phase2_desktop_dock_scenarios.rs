@@ -72,11 +72,24 @@ fn place_on_canvas(id: &str, x: f64, width: f64, height: f64) -> PlacementTarget
     }
 }
 
-fn just_main(id: &str) -> PlacementTarget {
-    PlacementTarget::Window {
-        window: WindowId::main(),
-        stack: dock(id),
+fn main_window() -> PlacementTarget {
+    PlacementTarget::window(WindowId::main())
+}
+
+fn stack(id: &str, panels: &[&str]) -> Dock {
+    Dock::Stack {
+        id: dock(id),
+        panels: panels.iter().map(|id| panel(id)).collect(),
     }
+}
+
+/// A window's panels, as this client arranges them.
+fn window_of(panels: &[&str]) -> Document {
+    let mut document = Document::default();
+    for id in panels {
+        create(&mut document, id, PanelKind::Surface, main_window());
+    }
+    document
 }
 
 fn split_right(at: &str, new: &str, split: &str) -> PlacementTarget {
@@ -90,12 +103,8 @@ fn split_right(at: &str, new: &str, split: &str) -> PlacementTarget {
     }
 }
 
-fn main_dock(document: &Document) -> &Dock {
-    document.windows[&WindowId::main()].dock.as_ref().unwrap()
-}
-
-fn assert_equal_thirds(document: &Document, viewport: Rect, expected: &[&str]) {
-    let frames = dock_frames(main_dock(document), viewport).stacks;
+fn assert_equal_thirds(layout: &Dock, viewport: Rect, expected: &[&str]) {
+    let frames = dock_frames(layout, viewport).stacks;
     assert_eq!(frames.len(), 3);
     for (frame, id) in frames.iter().zip(expected) {
         assert_eq!(frame.panels, [panel(id)]);
@@ -113,13 +122,20 @@ fn assert_equal_thirds(document: &Document, viewport: Rect, expected: &[&str]) {
 
 fn resolved_drop(
     document: &Document,
-    canvased: bool,
+    window: Option<&Dock>,
     source: DropSource<'_>,
     release: Point,
 ) -> Option<PlacementTarget> {
     let canvas = canvas();
     let mut frames = Vec::new();
-    if canvased {
+    if let Some(layout) = window {
+        frames.extend(
+            dock_frames(layout, rect(0.0, 0.0, 1040.0, 700.0))
+                .stacks
+                .into_iter()
+                .map(|frame| (None, frame)),
+        );
+    } else {
         for (id, model) in &document.canvases[&canvas].nodes {
             frames.extend(
                 dock_frames(&model.dock, model.rect)
@@ -128,13 +144,6 @@ fn resolved_drop(
                     .map(|frame| (Some(id), frame)),
             );
         }
-    } else {
-        frames.extend(
-            dock_frames(main_dock(document), rect(0.0, 0.0, 1040.0, 700.0))
-                .stacks
-                .into_iter()
-                .map(|frame| (None, frame)),
-        );
     }
     let stacks = frames
         .iter()
@@ -157,59 +166,39 @@ fn resolved_drop(
 
 #[test]
 fn split_right_rebalances_the_original_window_into_visible_thirds() {
-    let mut document = Document::default();
+    let document = window_of(&["a", "b", "c"]);
     let viewport = rect(0.0, 0.0, 1040.0, 700.0);
-    create(&mut document, "a", PanelKind::Surface, just_main("left"));
-    create(
-        &mut document,
-        "b",
-        PanelKind::Surface,
-        split_right("left", "right", "row"),
-    );
-    let before = dock_frames(main_dock(&document), viewport);
+    let layout = stack("left", &["a"])
+        .placed(&panel("b"), &split_right("left", "right", "row"))
+        .unwrap();
+    let before = dock_frames(&layout, viewport);
     assert_eq!(before.stacks.len(), 2);
     assert!(before.stacks[1].rect.width < 645.0);
     assert!(can_split_stack(
         &document.panels,
-        main_dock(&document),
+        &layout,
         &dock("right"),
         Axis::Horizontal,
         viewport.width,
         viewport.height
     ));
-    create(
-        &mut document,
-        "c",
-        PanelKind::Surface,
-        split_right("right", "third", "subsplit"),
-    );
-    assert_equal_thirds(&document, viewport, &["a", "b", "c"]);
+    let layout = layout
+        .placed(&panel("c"), &split_right("right", "third", "subsplit"))
+        .unwrap();
+    assert_equal_thirds(&layout, viewport, &["a", "b", "c"]);
 }
 
 #[test]
 fn a_left_edge_tab_drop_inserts_the_third_pane_without_growing_the_window() {
-    let mut document = Document::default();
+    let document = window_of(&["a", "b", "c"]);
     let viewport = rect(0.0, 0.0, 1040.0, 700.0);
-    create(&mut document, "a", PanelKind::Surface, just_main("left"));
-    create(
-        &mut document,
-        "b",
-        PanelKind::Surface,
-        split_right("left", "right", "row"),
-    );
-    create(
-        &mut document,
-        "c",
-        PanelKind::Surface,
-        PlacementTarget::Tab {
-            stack: dock("left"),
-            index: 1,
-        },
-    );
-    let target = dock_frames(main_dock(&document), viewport).stacks[1].rect;
+    let layout = stack("left", &["a", "c"])
+        .placed(&panel("b"), &split_right("left", "right", "row"))
+        .unwrap();
+    let target = dock_frames(&layout, viewport).stacks[1].rect;
     let placement = resolved_drop(
         &document,
-        false,
+        Some(&layout),
         DropSource {
             panel: &panel("c"),
             stack: &dock("left"),
@@ -223,24 +212,13 @@ fn a_left_edge_tab_drop_inserts_the_third_pane_without_growing_the_window() {
         },
     )
     .unwrap();
-    apply(
-        &mut document,
-        Operation::MovePanel {
-            id: panel("c"),
-            target: placement,
-        },
-    );
-    assert_equal_thirds(&document, viewport, &["a", "c", "b"]);
+    let layout = layout.placed(&panel("c"), &placement).unwrap();
+    assert_equal_thirds(&layout, viewport, &["a", "c", "b"]);
 }
 
 fn terminals_on_canvas() -> Document {
     let mut document = Document::default();
-    create(
-        &mut document,
-        "canvas",
-        PanelKind::Canvas,
-        just_main("canvas-tab"),
-    );
+    create(&mut document, "canvas", PanelKind::Canvas, main_window());
     create(
         &mut document,
         "a",
@@ -259,7 +237,7 @@ fn terminals_on_canvas() -> Document {
 fn terminal_drop(document: &Document, release: Point) -> Option<PlacementTarget> {
     resolved_drop(
         document,
-        true,
+        None,
         DropSource {
             panel: &panel("a"),
             stack: &dock("source"),
@@ -278,10 +256,7 @@ fn a_canvas_tab_is_rejected_by_a_terminal_mini_dock_without_changing_either_host
         &mut document,
         "second-canvas",
         PanelKind::Canvas,
-        PlacementTarget::Tab {
-            stack: dock("canvas-tab"),
-            index: 1,
-        },
+        main_window(),
     );
     let other_canvas = panel("second-canvas");
     let release = Point {
@@ -295,7 +270,7 @@ fn a_canvas_tab_is_rejected_by_a_terminal_mini_dock_without_changing_either_host
     assert_eq!(
         resolved_drop(
             &document,
-            true,
+            None,
             DropSource {
                 panel: &other_canvas,
                 stack: &dock("canvas-tab"),
@@ -427,21 +402,8 @@ fn a_drop_in_the_middle_of_a_terminal_body_preserves_both_dock_placements() {
 #[test]
 fn the_same_panel_moves_from_the_window_dock_to_canvas_and_back() {
     let mut document = Document::default();
-    create(
-        &mut document,
-        "canvas",
-        PanelKind::Canvas,
-        just_main("canvas-tab"),
-    );
-    create(
-        &mut document,
-        "surface",
-        PanelKind::Surface,
-        PlacementTarget::Tab {
-            stack: dock("canvas-tab"),
-            index: 1,
-        },
-    );
+    create(&mut document, "canvas", PanelKind::Canvas, main_window());
+    create(&mut document, "surface", PanelKind::Surface, main_window());
     let id = panel("surface");
     let record = document.panels[&id].clone();
     apply(
@@ -455,9 +417,10 @@ fn the_same_panel_moves_from_the_window_dock_to_canvas_and_back() {
         matches!(&document.placements().unwrap()[&id], Placement::Canvas { canvas: c, node: n, .. }
         if *c == canvas() && *n == node("new-node"))
     );
+    let layout = stack("canvas-tab", &["canvas"]);
     let target = resolved_drop(
         &document,
-        false,
+        Some(&layout),
         DropSource {
             panel: &id,
             stack: &dock("new-node"),
@@ -468,18 +431,21 @@ fn the_same_panel_moves_from_the_window_dock_to_canvas_and_back() {
         Point { x: 50.0, y: 12.0 },
     )
     .unwrap();
+    assert_eq!(
+        layout.placed(&id, &target).unwrap(),
+        stack("canvas-tab", &["canvas", "surface"])
+    );
     apply(
         &mut document,
         Operation::MovePanel {
             id: id.clone(),
-            target,
+            target: main_window(),
         },
     );
     assert_eq!(
         document.placements().unwrap()[&id],
         Placement::Window {
             window: WindowId::main(),
-            stack: dock("canvas-tab"),
             index: 1
         }
     );

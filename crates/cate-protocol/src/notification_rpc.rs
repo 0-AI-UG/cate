@@ -28,6 +28,11 @@ pub struct PollRequest {
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum WorkspaceWarning {
     DocumentQuarantined,
+    /// Another version of Cate wrote the document in another format. It was
+    /// kept as `document.json.format-<format>` and the workspace started empty.
+    DocumentOfOtherFormat {
+        format: u32,
+    },
     DocumentPersistenceBlocked {
         problem: PersistenceProblem,
     },

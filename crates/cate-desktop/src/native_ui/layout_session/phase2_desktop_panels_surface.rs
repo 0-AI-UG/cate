@@ -1,6 +1,6 @@
 use super::dock_edit_allowed;
 use cate_model::{
-    Batch, DockId, Document, Operation, Panel, PanelId, PanelKind, PanelRegistry, PlacementTarget,
+    Batch, Document, Operation, Panel, PanelId, PanelKind, PanelRegistry, PlacementTarget,
     REVIEW_DEFINITION, SURFACE_DEFINITION, WindowId,
 };
 
@@ -23,10 +23,7 @@ fn surface_document() -> (Document, PanelId) {
                 operations: vec![Operation::CreatePanel {
                     id: id.clone(),
                     panel: panel(PanelKind::Surface, SURFACE_DEFINITION.default_title),
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("window-stack").unwrap(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 }],
                 discard: Default::default(),
             },
@@ -97,8 +94,11 @@ fn the_unconfigured_surface_reserves_the_same_bounds_as_the_browser_chosen_for_i
     };
     let original_placement = document.placements().unwrap()[&id].clone();
     let occupied_bounds = |document: &Document| {
-        let dock = &document.windows[&WindowId::main()].dock;
-        let frames = dock_frames(dock.as_ref().unwrap(), bounds);
+        let dock = cate_model::Dock::Stack {
+            id: cate_model::DockId::new("stack").unwrap(),
+            panels: document.window_panels(&WindowId::main()).to_vec(),
+        };
+        let frames = dock_frames(&dock, bounds);
         let [stack] = frames.stacks.as_slice() else {
             panic!("expected exactly one native dock stack");
         };

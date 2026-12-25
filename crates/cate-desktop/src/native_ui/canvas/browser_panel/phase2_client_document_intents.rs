@@ -44,10 +44,7 @@ fn a_panels_open_intent_is_consumed_once_without_changing_the_other_panel_or_cam
                         &PanelId::new("owner").unwrap(),
                         PanelKind::Canvas,
                         Some(canvas.clone()),
-                        PlacementTarget::Window {
-                            window: WindowId::main(),
-                            stack: DockId::new("main").unwrap(),
-                        },
+                        PlacementTarget::window(WindowId::main()),
                     ),
                     create(
                         &first,

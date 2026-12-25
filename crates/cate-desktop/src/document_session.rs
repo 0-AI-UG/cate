@@ -474,7 +474,15 @@ impl LocalDocumentSession {
         scope: String,
         directory: PathBuf,
     ) -> Result<Self, DocumentTransportError> {
-        let (recovery, core) = DocumentRecovery::open(directory, scope, client).await?;
+        Self::open_slot(client, scope, directory, None).await
+    }
+    async fn open_slot(
+        client: ClientId,
+        scope: String,
+        directory: PathBuf,
+        shared: Option<PathBuf>,
+    ) -> Result<Self, DocumentTransportError> {
+        let (recovery, core) = DocumentRecovery::open(directory, shared, scope, client).await?;
         let mut session = Self::with_core(core);
         session.recovery = Some(recovery);
         Ok(session)
@@ -490,6 +498,7 @@ impl LocalDocumentSession {
         scope: String,
         directory: PathBuf,
     ) -> Result<Self, DocumentTransportError> {
+        let main = directory.clone();
         let mut free = None;
         for slot in 0..MAX_WINDOW_SLOTS {
             let (client, directory) = if slot == 0 {
@@ -505,11 +514,13 @@ impl LocalDocumentSession {
             // A slot never used holds nothing to replay; create it only to use it.
             if slot > 0 && !tokio::fs::try_exists(&directory).await? {
                 if free.is_none() {
-                    free = Some(Self::open_recoverable(client, scope.clone(), directory).await?);
+                    let shared = Some(main.clone());
+                    free = Some(Self::open_slot(client, scope.clone(), directory, shared).await?);
                 }
                 continue;
             }
-            match Self::open_recoverable(client, scope.clone(), directory).await {
+            let shared = (slot > 0).then(|| main.clone());
+            match Self::open_slot(client, scope.clone(), directory, shared).await {
                 Ok(session) if session.has_unconfirmed_edits() => return Ok(session),
                 Ok(session) => {
                     free.get_or_insert(session);
@@ -1520,12 +1531,12 @@ impl LocalDocumentSession {
     ) -> Result<FileReadId, FileConnectionIssue> {
         self.files.read_handoff_owned(proof, max_bytes)
     }
-    pub(crate) fn read_repository_images_owned(
+    pub(crate) fn read_repository_sides_owned(
         &mut self,
         checkout: Option<cate_protocol::repository_rpc::WorktreeRepositorySelection>,
         diff: cate_protocol::repository_rpc::DiffRequest,
     ) -> Result<FileReadId, FileConnectionIssue> {
-        self.files.read_repository_images_owned(checkout, diff)
+        self.files.read_repository_sides_owned(checkout, diff)
     }
     pub(crate) fn read_file_owned_with_source(
         &mut self,
@@ -1994,9 +2005,10 @@ impl LocalDocumentSession {
     ) -> Result<bool, DocumentTransportError> {
         use cate_client::{RepositoryReviewRequest, ReviewRequestId};
         use cate_protocol::repository_rpc::{
-            ChangeArea, ChangedFile, ChangedFiles, Comparison, Diff, FilteredChangedFiles,
-            WorktreeChangedFiles, WorktreeCommitChanges, WorktreeCommitRequest,
-            WorktreeComparisonRequest, WorktreeDiff, WorktreeDiffRequest, WorktreeStatus,
+            ChangeArea, ChangedFile, ChangedFileList, ChangedFiles, Comparison, Diff,
+            FilteredChangedFiles, WorktreeChangedFiles, WorktreeCommitChanges,
+            WorktreeCommitRequest, WorktreeComparisonRequest, WorktreeDiff, WorktreeDiffRequest,
+            WorktreeStatus,
         };
 
         struct Pending<'a> {
@@ -2048,8 +2060,9 @@ impl LocalDocumentSession {
                                     )
                                     .await?
                                 } else {
-                                    self.runtime_request::<WorktreeStatus>(checkout)
-                                        .await?
+                                    let status =
+                                        self.runtime_request::<WorktreeStatus>(checkout).await?;
+                                    let files = status
                                         .changes
                                         .into_iter()
                                         .filter(|row| row.area == area)
@@ -2058,7 +2071,12 @@ impl LocalDocumentSession {
                                             previous_path: row.previous_path,
                                             kind: row.kind,
                                         })
-                                        .collect()
+                                        .collect();
+                                    ChangedFileList {
+                                        files,
+                                        truncated: status.truncated,
+                                        counts: Vec::new(),
+                                    }
                                 }
                             }
                             Comparison::Commits { old, new } => {
@@ -2228,6 +2246,20 @@ impl LocalDocumentSession {
             )?;
         }
         Ok(())
+    }
+    /// Arranges the document's windows in this session; one with recovery
+    /// storage does so by itself, from what it saved.
+    pub fn arrange_windows(&mut self, saved: cate_client::WindowDocks) {
+        self.core.arrange_windows(saved);
+    }
+    /// Does an edit that only changes how this client arranges a window.
+    /// False when the edit is one for the document.
+    pub fn edit_window(&mut self, operation: &cate_model::Operation) -> bool {
+        let edited = self.core.edit_window(operation);
+        if edited {
+            self.changed();
+        }
+        edited
     }
     pub fn submit(&mut self, batch: Batch) -> Result<LocalEditId, DocumentConnectionIssue> {
         let id = self.core.submit(batch)?;

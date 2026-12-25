@@ -16,9 +16,7 @@ use crate::native_ui::{
     palette::ShellCommand,
     status_card,
 };
-use cate_model::{
-    DockId, PanelId, PanelKind, PlacementTarget, Rect, WindowId, canvas::dock_frames,
-};
+use cate_model::{PanelId, PanelKind, PlacementTarget, Rect, WindowId, canvas::dock_frames};
 use gpui_kit::{
     AnyElement, App, AsyncWindowContext, Bounds, Context, DispatchPhase, DisplayId, Entity,
     FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseMoveEvent, MouseUpEvent,
@@ -252,11 +250,8 @@ impl WorkspaceCanvas {
         }
         let muted = cx.theme().muted_foreground;
         let document = Arc::clone(&self.document);
-        let Some(dock) = document
-            .windows
-            .get(id)
-            .and_then(|window| window.dock.as_ref())
-        else {
+        let windows = Arc::clone(&self.windows);
+        let Some(dock) = windows.get(id) else {
             self.retire_browser_window(handle);
             return placeholder("No panel", muted);
         };
@@ -371,7 +366,7 @@ impl WorkspaceCanvas {
         {
             return false;
         }
-        let (Some(window), Some(stack)) = (fresh_window(), fresh_stack()) else {
+        let Some(window) = fresh_window() else {
             return false;
         };
         self.dock_state.detach_bounds.insert(
@@ -381,7 +376,7 @@ impl WorkspaceCanvas {
                 bounds: Bounds::new(screen, gpui_kit::size(px(size.0 as f32), px(size.1 as f32))),
             },
         );
-        self.send_move(epoch, panel, PlacementTarget::Window { window, stack })
+        self.send_move(epoch, panel, PlacementTarget::window(window))
     }
 }
 
@@ -502,10 +497,6 @@ fn nonce() -> Option<u128> {
 
 fn fresh_window() -> Option<WindowId> {
     WindowId::new(format!("window-{:032x}", nonce()?)).ok()
-}
-
-fn fresh_stack() -> Option<DockId> {
-    DockId::new(format!("stack-{:032x}", nonce()?)).ok()
 }
 
 #[cfg(test)]

@@ -170,8 +170,9 @@ impl WorkspaceCanvas {
         }
     }
 
-    /// Opens a surface where the connection was dropped, connected from the
-    /// dragged panel, and gives it the keys that pick its type.
+    /// Opens a surface where the connection was dropped, connected to the
+    /// dragged panel, and gives it the keys that pick its type. The line turns
+    /// round when the type gives context and receives none.
     fn open_connected_surface(
         &mut self,
         drag: RelationDrag,
@@ -217,8 +218,8 @@ impl WorkspaceCanvas {
             },
         };
         let connection = Relation {
-            from: drag.panel,
-            to: surface.clone(),
+            from: drag.panel.into(),
+            to: surface.clone().into(),
             from_side: Some(from_side),
             to_side: Some(to_side),
             waypoint: None,
@@ -264,7 +265,8 @@ impl WorkspaceCanvas {
             .filter(|(_, node)| takes_connection(node.rect, at))
             .find_map(|(id, _)| {
                 let panel = self.shown_panel_of(id)?;
-                (panel != drag.panel && self.may_connect(&panel)).then(|| (id.clone(), panel))
+                self.may_connect_to(&drag.panel, &panel)
+                    .then(|| (id.clone(), panel))
             })
     }
 
