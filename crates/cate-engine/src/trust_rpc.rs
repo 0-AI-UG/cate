@@ -1,4 +1,4 @@
-use crate::{DocumentHandle, TerminalSessions, TrustError, TrustHandle};
+use crate::{DocumentHandle, TerminalSessions, TextBuffers, TrustError, TrustHandle};
 use cate_protocol::{Reply, RpcError, RpcErrorCode, RpcMethod, trust_rpc as rpc};
 use cate_transport::{RpcRequest, RpcService};
 use tokio::sync::Mutex;
@@ -11,6 +11,7 @@ use live_usage::LiveUsage;
 pub(crate) struct TrustService {
     handle: TrustHandle,
     document: DocumentHandle,
+    texts: TextBuffers,
     poll: Mutex<()>,
     agent_poll: Mutex<()>,
     prompt_poll: Mutex<()>,
@@ -24,10 +25,12 @@ impl TrustService {
         handle: TrustHandle,
         document: DocumentHandle,
         terminals: Option<TerminalSessions>,
+        texts: TextBuffers,
     ) -> Self {
         Self {
             handle,
             document: document.clone(),
+            texts,
             poll: Mutex::new(()),
             agent_poll: Mutex::new(()),
             prompt_poll: Mutex::new(()),
@@ -97,9 +100,8 @@ impl TrustService {
             Ok(agent::Call::PreviewContext(request)) => {
                 let preview = self
                     .handle
-                    .preview_relation_context(&self.document, request.panel)
-                    .await
-                    .map(|text| agent::ContextPreview { text });
+                    .preview_relation_context(&self.document, &self.texts, request)
+                    .await;
                 prompt_reply::<agent::PreviewContext>(preview)
             }
             Ok(agent::Call::ReadEditDiff(request)) => {

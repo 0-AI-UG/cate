@@ -27248,8 +27248,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge.rs",
-          "test": "refreshing_native_agent_activity_reports_when_context_was_delivered",
-          "gap": "agent-panel-context-sent-time"
+          "test": "refreshing_native_agent_activity_reports_when_context_was_delivered"
         }
       ],
       "targets": [
@@ -27626,7 +27625,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
-          "test": "generated_native_prompt_sends_nothing_for_a_connection_that_leaves_the_terminal"
+          "test": "generated_native_prompt_only_says_where_the_context_of_a_giving_terminal_goes"
         }
       ],
       "targets": [
@@ -44038,8 +44037,8 @@
             "line": 92,
             "column": 3
           },
-          "path": "crates/cate-desktop/tests/e2e/driver/relations.rs",
-          "test": "the_control_in_the_middle_of_a_line_bends_and_removes_the_connection"
+          "path": "crates/cate-desktop/tests/e2e/driver/context_lines.rs",
+          "test": "a_line_is_removed_where_it_is_clicked_and_bends_where_it_is_dragged"
         },
         {
           "source": {
@@ -44054,8 +44053,8 @@
             "line": 221,
             "column": 3
           },
-          "path": "crates/cate-desktop/tests/e2e/driver/relations.rs",
-          "test": "the_control_in_the_middle_of_a_line_bends_and_removes_the_connection"
+          "path": "crates/cate-desktop/tests/e2e/driver/context_lines.rs",
+          "test": "a_line_is_removed_where_it_is_clicked_and_bends_where_it_is_dragged"
         },
         {
           "source": {
@@ -44078,8 +44077,8 @@
             "line": 311,
             "column": 3
           },
-          "path": "crates/cate-desktop/tests/e2e/driver/relations.rs",
-          "test": "the_control_in_the_middle_of_a_line_bends_and_removes_the_connection"
+          "path": "crates/cate-desktop/tests/e2e/driver/context_lines.rs",
+          "test": "a_line_is_removed_where_it_is_clicked_and_bends_where_it_is_dragged"
         }
       ],
       "targets": [
@@ -67964,8 +67963,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
-          "test": "a_native_prompt_flushes_connected_editors_and_stops_on_a_conflict",
-          "gap": "connected-editor-prompt-preflight"
+          "test": "a_sent_prompt_waits_for_connected_editors_and_a_conflict_does_not_stop_it"
         }
       ],
       "targets": [],

@@ -99,16 +99,24 @@ fn only_what_gives_and_what_receives_context_may_be_connected() {
     }
 
     let mut drawn = document.clone();
-    for (from, to, allowed) in [
-        ("editor", "agent", true),
-        ("agent", "editor", false),
-        ("canvas", "agent", false),
-        ("agent", "canvas", false),
+    for (from, to, refused) in [
+        ("editor", "agent", None),
+        (
+            "agent",
+            "editor",
+            Some("context flows into terminals and areas only"),
+        ),
+        ("canvas", "agent", Some("this panel has no context to give")),
+        (
+            "agent",
+            "canvas",
+            Some("context flows into terminals and areas only"),
+        ),
     ] {
         let id = RelationId::new("connection").unwrap();
         drawn.relations = [(id, relation(from, to))].into();
-        assert_eq!(document.may_become(&drawn), allowed, "{from} -> {to}");
-        assert!(drawn.may_become(&drawn), "what is stored stays editable");
+        assert_eq!(document.refuses(&drawn), refused, "{from} -> {to}");
+        assert_eq!(drawn.refuses(&drawn), None, "what is stored stays editable");
     }
 }
 

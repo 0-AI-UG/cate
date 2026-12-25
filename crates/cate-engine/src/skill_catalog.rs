@@ -653,6 +653,50 @@ fn skill_name(text: &str) -> Option<&str> {
     None
 }
 
+/// The description in a SKILL.md: one line, quoted or not, or lines indented
+/// below its key, which become one. Empty when it has none.
+pub(crate) fn skill_description(text: &str) -> String {
+    let mut lines = text.lines();
+    if lines.next() != Some("---") {
+        return String::new();
+    }
+    let mut lines = lines.take_while(|line| *line != "---").peekable();
+    let Some(first) = lines.find_map(|line| line.strip_prefix("description:")) else {
+        return String::new();
+    };
+    let first = first.trim();
+    for quote in ['"', '\''] {
+        let inner = first.strip_prefix(quote);
+        if let Some(inner) = inner.and_then(|inner| inner.strip_suffix(quote)) {
+            return inner.to_owned();
+        }
+    }
+    let first = (!matches!(first, "|" | "|-" | "|+" | ">" | ">-" | ">+")).then_some(first);
+    let more = std::iter::from_fn(|| {
+        lines.next_if(|line| line.trim().is_empty() || line.starts_with([' ', '\t']))
+    });
+    let words = first.into_iter().chain(more.map(str::trim));
+    words
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(test)]
+#[test]
+fn a_skill_describes_itself_on_one_line_or_several() {
+    let described = |lines: &str| skill_description(&format!("---\nname: a\n{lines}\n---\nx"));
+    assert_eq!(described("description: Fill in forms."), "Fill in forms.");
+    assert_eq!(described("description: \"Fill: forms\""), "Fill: forms");
+    assert_eq!(
+        described("description: >-\n  Fill\n  in\ntags: b"),
+        "Fill in"
+    );
+    assert_eq!(described("description:\n  Fill in"), "Fill in");
+    assert_eq!(described("tags: b"), "");
+    assert_eq!(skill_description("description: no front matter"), "");
+}
+
 fn error(code: RpcErrorCode, message: &str) -> Reply {
     Reply::Error(RpcError {
         code,

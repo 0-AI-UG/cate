@@ -266,6 +266,29 @@ impl WorkspaceCanvas {
         );
     }
 
+    /// A new panel beside `owner`: at the best place on its canvas, or in the
+    /// tab after it. Whether it could be placed.
+    pub(super) fn open_beside(
+        &mut self,
+        definition: &'static PanelDefinition,
+        owner: &PanelId,
+        worktree: Option<WorktreeId>,
+        create: impl FnOnce(&Self, Operation) -> bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let fields = Default::default();
+        if let Some(Placement::Window { .. }) = self.place_of(owner) {
+            self.create_beside(definition, fields, worktree, owner, create, window, cx);
+            return !self.layout_send_failed;
+        }
+        let spot = self.plan_beside(definition, &owner.clone().into(), window);
+        spot.is_some_and(|spot| {
+            let (starts, spot) = (StartsIn::Picked(worktree), Some(Spot::Placed(spot)));
+            self.place_panel(definition, fields, starts, create, spot, window, cx)
+        })
+    }
+
     /// "New Terminal" and the docked terminals, where the agent was picked.
     fn open_review_terminals(
         &mut self,

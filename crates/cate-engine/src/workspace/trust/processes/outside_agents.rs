@@ -141,6 +141,7 @@ impl Processes {
                 session,
                 activity: cate_model::AgentActivity::new(provider),
                 prompts: prompts::Queue::default(),
+                context: Default::default(),
                 boot: boot::Boot::outside(provider),
                 receivable: false,
                 confirm_interrupt: None,

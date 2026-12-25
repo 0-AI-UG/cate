@@ -1,12 +1,12 @@
-//! A connection dragged from the port of the focused canvas panel (legacy
-//! PanelRelationHandle): a curve follows the pointer, and the panel it would
-//! connect to is outlined. Dropped there it joins the sides that face each
+//! A connection dragged from the port of the focused canvas panel, a note or
+//! an area (legacy useConnectionDrag): a curve follows the pointer, and what
+//! it would connect to stands out. Dropped there it joins the sides that face each
 //! other; dropped on empty canvas it opens a surface there, whose type is
-//! picked in it. Released in place it lists the panels instead.
+//! picked in it. Released in place it lists what it can connect to instead.
 
 use super::{
     WorkspaceCanvas,
-    relations::new_relation_id,
+    relations::{directed, new_relation_id},
     surface_picker::{fresh_panel, nonce},
 };
 use crate::native_ui::{
@@ -15,8 +15,9 @@ use crate::native_ui::{
 };
 use cate_desktop::{facing_side, node_at_connection_end, opposite, takes_connection};
 use cate_model::{
-    CanvasId, DockId, EpochId, NodeId, Operation, PanelId, PlacementTarget, Point, Rect, Relation,
-    SURFACE_DEFINITION,
+    AreaPort, Batch, CanvasId, CanvasItemId, DockId, EpochId, NodeId, Operation, PanelId,
+    PlacementTarget, Point, Rect, RelationEnd, SURFACE_DEFINITION, canvas::area_port,
+    canvas::largest_first,
 };
 use gpui_kit::{
     AnyElement, Bounds, Context, CursorStyle, DispatchPhase, MouseButton, MouseDownEvent,
@@ -30,16 +31,35 @@ const THRESHOLD: f64 = 4.0;
 pub(super) struct RelationDrag {
     epoch: EpochId,
     canvas: CanvasId,
-    node: NodeId,
-    panel: PanelId,
+    source: RelationEnd,
     /// The pressed port in the window.
     port: Bounds<Pixels>,
     pressed: gpui_kit::Point<Pixels>,
     pointer: gpui_kit::Point<Pixels>,
     moved: bool,
-    target: Option<(NodeId, PanelId)>,
+    target: Option<Target>,
     _activation: Subscription,
     _escape: Subscription,
+}
+
+/// What a dragged connection would end on.
+struct Target {
+    end: RelationEnd,
+    /// The node that shows a panel.
+    node: Option<NodeId>,
+    rect: Rect,
+}
+
+/// An area's port takes a press and a drop on its whole button.
+pub(super) fn port_rect(area: Rect, port: AreaPort) -> Rect {
+    let size = f64::from(super::relation_port::BUTTON);
+    let at = area_port(area, port);
+    Rect {
+        x: at.x - size / 2.0,
+        y: at.y - size / 2.0,
+        width: size,
+        height: size,
+    }
 }
 
 impl RelationDrag {
@@ -53,6 +73,8 @@ impl RelationDrag {
 impl WorkspaceCanvas {
     pub(super) fn begin_relation_drag(
         &mut self,
+        source: RelationEnd,
+        port: Option<Bounds<Pixels>>,
         event: &MouseDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -60,14 +82,9 @@ impl WorkspaceCanvas {
         // The canvas keeps the keyboard.
         window.prevent_default();
         cx.stop_propagation();
-        let Some((node, panel)) = self.relation_source() else {
-            return;
-        };
-        let (Some(epoch), Some(canvas), Some(port)) = (
-            self.editable_epoch().cloned(),
-            self.canvas.clone(),
-            self.port_bounds(&node, window),
-        ) else {
+        let (Some(epoch), Some(canvas), Some(port)) =
+            (self.editable_epoch().cloned(), self.canvas.clone(), port)
+        else {
             return;
         };
         let activation = cx.observe_window_activation(window, |view, window, cx| {
@@ -88,8 +105,7 @@ impl WorkspaceCanvas {
         self.dock_state.relation_drag = Some(RelationDrag {
             epoch,
             canvas,
-            node,
-            panel,
+            source,
             port,
             pressed: in_window(event.position, window),
             pointer: in_window(event.position, window),
@@ -112,7 +128,43 @@ impl WorkspaceCanvas {
     /// The node a dragged connection would end on.
     pub(super) fn relation_drop_target(&self) -> Option<&NodeId> {
         let drag = self.dock_state.relation_drag.as_ref()?;
-        drag.target.as_ref().map(|(node, _)| node)
+        drag.target.as_ref()?.node.as_ref()
+    }
+
+    /// Whether a dragged connection starts or would end at `end`.
+    pub(super) fn relation_drag_marks(&self, end: &RelationEnd) -> bool {
+        let drag = self.dock_state.relation_drag.as_ref();
+        drag.is_some_and(|drag| {
+            &drag.source == end
+                || drag
+                    .target
+                    .as_ref()
+                    .is_some_and(|target| &target.end == end)
+        })
+    }
+
+    /// Whether a dragged connection would end on this note or skill.
+    pub(super) fn takes_drop(&self, item: &CanvasItemId) -> bool {
+        let drag = self.dock_state.relation_drag.as_ref();
+        let target = drag.and_then(|drag| drag.target.as_ref());
+        !matches!(item, CanvasItemId::Area { .. })
+            && target.is_some_and(|target| target.end.item().as_ref() == Some(item))
+    }
+
+    /// Where an end lies on this canvas, while something shows it.
+    fn end_rect(&self, end: &RelationEnd) -> Option<Rect> {
+        let canvas = self.canvas()?;
+        if let Some(panel) = end.panel() {
+            let mut nodes = canvas.nodes.iter();
+            let shown = nodes.find(|(id, _)| self.shown_panel_of(id).as_ref() == Some(panel));
+            return shown.map(|(_, node)| node.rect);
+        }
+        let item = end.item()?;
+        let rect = self.live_item_rect(&item, canvas.item(&item)?.rect());
+        Some(match end {
+            RelationEnd::Area { port, .. } => port_rect(rect, *port),
+            _ => rect,
+        })
     }
 
     fn move_relation_drag(
@@ -153,25 +205,22 @@ impl WorkspaceCanvas {
         }
         drag.follow(event.position);
         if !drag.moved {
-            self.list_connection_targets(&drag.panel, drag.port, window, cx);
+            self.list_connection_targets(&drag.source, drag.port, window, cx);
             return;
         }
-        let rect = |node: &NodeId| self.canvas()?.nodes.get(node).map(|node| node.rect);
-        let Some(source) = rect(&drag.node) else {
+        let Some(source) = self.end_rect(&drag.source) else {
             return;
         };
-        if let Some((node, panel)) = self.relation_target_at(&drag, window)
-            && let Some(target) = rect(&node)
-        {
-            let sides = (facing_side(source, target), facing_side(target, source));
-            self.connect_panels(drag.panel, panel, Some(sides));
+        if let Some(Target { end, rect, .. }) = self.relation_target_at(&drag, window) {
+            let sides = (facing_side(source, rect), facing_side(rect, source));
+            self.connect(drag.source, end, Some(sides));
         } else {
             self.open_connected_surface(drag, source, window, cx);
         }
     }
 
-    /// Opens a surface where the connection was dropped, connected to the
-    /// dragged panel, and gives it the keys that pick its type. The line turns
+    /// Opens a surface where the connection was dropped, connected to where it
+    /// was dragged from, and gives it the keys that pick its type. The line turns
     /// round when the type gives context and receives none.
     fn open_connected_surface(
         &mut self,
@@ -198,12 +247,14 @@ impl WorkspaceCanvas {
         let Some(suffix) = nonce() else {
             return;
         };
+        let worktree = drag.source.panel();
+        let worktree = worktree.and_then(|panel| self.ready_worktree(panel));
         let (Ok(surface), Ok(node), Ok(stack), Some(relation), Some(record)) = (
             PanelId::new(format!("surface-{suffix:032x}")),
             NodeId::new(format!("surface-node-{suffix:032x}")),
             DockId::new(format!("surface-stack-{suffix:032x}")),
             new_relation_id(),
-            fresh_panel(&SURFACE_DEFINITION, self.ready_worktree(&drag.panel)),
+            fresh_panel(&SURFACE_DEFINITION, worktree),
         ) else {
             return;
         };
@@ -217,12 +268,19 @@ impl WorkspaceCanvas {
                 rect: node_at_connection_end(end, SURFACE_DEFINITION.default_size, to_side),
             },
         };
-        let connection = Relation {
-            from: drag.panel.into(),
-            to: surface.clone().into(),
-            from_side: Some(from_side),
-            to_side: Some(to_side),
-            waypoint: None,
+        // Which way context flows past a port depends on where the surface is.
+        let mut with_surface = (*self.document).clone();
+        let batch = Batch {
+            operations: vec![create.clone()],
+            discard: Default::default(),
+        };
+        let sides = Some((from_side, to_side));
+        let connection = with_surface
+            .apply_batch(&batch, |_| Ok(()))
+            .ok()
+            .and_then(|_| directed(&with_surface, &drag.source, &surface.clone().into(), sides));
+        let Some(connection) = connection else {
+            return;
         };
         let request = Request::CreateConnectedSurface {
             folder: self.folder.clone(),
@@ -243,30 +301,49 @@ impl WorkspaceCanvas {
     fn still_dragged(&self, drag: &RelationDrag) -> bool {
         self.editable_epoch() == Some(&drag.epoch)
             && self.canvas.as_ref() == Some(&drag.canvas)
-            && self.shown_panel_of(&drag.node).as_ref() == Some(&drag.panel)
+            && self.end_rect(&drag.source).is_some()
     }
 
-    /// The frontmost panel at the pointer that the connection may end on,
-    /// also one it is connected to already: that moves the line to the sides
-    /// that face each other now.
-    fn relation_target_at(
-        &self,
-        drag: &RelationDrag,
-        window: &Window,
-    ) -> Option<(NodeId, PanelId)> {
+    /// What the connection may end on at the pointer: an area's port before
+    /// all else, then notes and the frontmost panel. Also one it is connected
+    /// to already: that moves the line to the sides that face each other now.
+    fn relation_target_at(&self, drag: &RelationDrag, window: &Window) -> Option<Target> {
         let at = self
             .viewport(window)?
             .screen_to_canvas(self.scene_point(drag.pointer))?;
-        let mut nodes = self.canvas()?.nodes_by_creation();
+        let takes = |target: &Target| {
+            takes_connection(target.rect, at) && self.may_connect_to(&drag.source, &target.end)
+        };
+        let item = |end: RelationEnd| {
+            Some(Target {
+                rect: self.end_rect(&end)?,
+                node: None,
+                end,
+            })
+        };
+        let canvas = self.canvas()?;
+        let areas = largest_first(&canvas.areas).into_iter().rev();
+        let mut ports = areas.flat_map(|(id, _)| {
+            [AreaPort::In, AreaPort::Out].map(|port| RelationEnd::Area {
+                id: id.clone(),
+                port,
+            })
+        });
+        let mut notes = canvas.notes.keys().rev().cloned();
+        let mut nodes = canvas.nodes_by_creation();
         self.dock_state.node_order.sort(&mut nodes);
-        nodes
-            .into_iter()
-            .rev()
-            .filter(|(_, node)| takes_connection(node.rect, at))
-            .find_map(|(id, _)| {
-                let panel = self.shown_panel_of(id)?;
-                self.may_connect_to(&drag.panel, &panel)
-                    .then(|| (id.clone(), panel))
+        ports
+            .find_map(|end| item(end).filter(takes))
+            .or_else(|| notes.find_map(|id| item(RelationEnd::Note { id }).filter(takes)))
+            .or_else(|| {
+                nodes.into_iter().rev().find_map(|(id, node)| {
+                    let target = Target {
+                        end: self.shown_panel_of(id)?.into(),
+                        node: Some(id.clone()),
+                        rect: node.rect,
+                    };
+                    Some(target).filter(takes)
+                })
             })
     }
 
@@ -303,13 +380,10 @@ impl WorkspaceCanvas {
         if !drag.moved {
             return None;
         }
-        let rect = |node: &NodeId| -> Option<Rect> {
-            self.canvas()?.nodes.get(node).map(|node| node.rect)
-        };
-        let target = drag.target.as_ref().and_then(|(node, _)| rect(node));
+        let target = drag.target.as_ref().map(|target| target.rect);
         let world = self.world(window)?;
         let pointer = world.screen_to_canvas(self.world_point(drag.pointer))?;
-        let curve = world.dragged_connection(rect(&drag.node)?, target, pointer)?;
+        let curve = world.dragged_connection(self.end_rect(&drag.source)?, target, pointer)?;
         let color = cx.cate().app.accent.opacity(0.8);
         let camera = self.origin;
         let line = canvas(

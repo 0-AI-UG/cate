@@ -408,6 +408,8 @@ impl LocalRuntime {
         let reaper_trust = trust.handle();
         let caption_trust = trust.handle();
         let caption_document = document.handle.clone();
+        let context_trust = trust.handle();
+        let context_document = document.handle.clone();
         let admission = crate::runtime_rpc::StopAdmission {
             resources: resources.clone(),
             processes: idle_trust,
@@ -563,6 +565,7 @@ impl LocalRuntime {
                         terminals: crate::terminal_rpc::TerminalService::with_sessions(service_trust.clone(),client.is_some(),service_sessions.clone(),scope.clone()),
                         trust: crate::trust_rpc::TrustService::new(
                             service_trust.clone(), service_document.clone(), service_sessions.clone(),
+                            files.text_buffers(),
                         ),
                         project_trust: service_trust.clone(),
                         github_credential: github_credential.clone(),
@@ -610,6 +613,8 @@ impl LocalRuntime {
                         result = idle => { idle_failure = result.err(); },
                         result = reaper_trust.drive_processes() => { idle_failure = result.err().map(io::Error::other); },
                         () = caption_trust.drive_agent_captions(caption_document) => {},
+                        () = context_trust.drive_pending_context(context_document.clone()) => {},
+                        () = context_trust.drive_connected_editors(context_document.clone(), text_buffers.clone()) => {},
                         () = async {
                             match &continued_sessions {
                                 Some(sessions) => sessions.drive_continuations().await,

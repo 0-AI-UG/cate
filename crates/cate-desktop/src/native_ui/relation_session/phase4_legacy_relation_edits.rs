@@ -164,7 +164,7 @@ async fn desktop_relation_edits_refuse_a_canvas_and_an_end_that_receives_nothing
             writes.submit(Some(&mut client), change(relation(from, to)), reply);
             assert_eq!(
                 receipt.try_recv().unwrap(),
-                Err("Context can only flow into a terminal."),
+                Err("context flows into terminals and areas only"),
                 "{} -> {}",
                 from.as_str(),
                 to.as_str(),

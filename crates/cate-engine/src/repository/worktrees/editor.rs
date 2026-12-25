@@ -111,7 +111,8 @@ async fn text(texts: &TextBuffers, source: &Path) -> Result<Option<String>, RpcE
     }
 }
 
-async fn write_draft(
+/// Writes a new draft in the checkout of `panel`; its `filePath`.
+pub(crate) async fn write_draft(
     workspace: &Path,
     document: &cate_model::Document,
     panel: &Panel,

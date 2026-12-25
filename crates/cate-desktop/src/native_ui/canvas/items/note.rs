@@ -5,10 +5,10 @@ use crate::native_ui::{
     design::{ActiveCateTheme, ui_px},
     settings::DEVICE_NAME,
 };
-use cate_model::{CanvasItem, CanvasNote, NoteId};
+use cate_model::{CanvasItem, CanvasNote, NoteId, Point, RelationEnd};
 use gpui_kit::{
-    AnyElement, BoxShadow, Context, CursorStyle, IntoElement, MouseButton, Role, div, hsla, point,
-    prelude::*, px, relative,
+    AnyElement, BoxShadow, Context, CursorStyle, IntoElement, MouseButton, Role, SharedString, div,
+    hsla, point, prelude::*, px, relative,
 };
 
 const RADIUS: f32 = 6.0;
@@ -59,8 +59,10 @@ impl WorkspaceCanvas {
         let mut shadows = vec![card_shadow()];
         shadows.extend(self.item_glow(&key, cx));
         let pressed = key.clone();
+        let group = SharedString::from(format!("canvas-note-{}", id.as_str()));
         div()
-            .id(format!("canvas-note-{}", id.as_str()))
+            .id(group.clone())
+            .group(group.clone())
             .role(Role::Group)
             .aria_label("Note")
             .aria_value(note.text.clone())
@@ -117,6 +119,20 @@ impl WorkspaceCanvas {
             }))
             .children(self.measure_note(&key))
             .children(self.item_resize_handles(&key, rect, cx))
+            .children(self.item_port(
+                RelationEnd::Note { id: id.clone() },
+                "Drag to a terminal or an area to give it this note",
+                Point {
+                    x: rect.width,
+                    y: rect.height / 2.0,
+                },
+                Point {
+                    x: rect.x + rect.width,
+                    y: rect.y + rect.height / 2.0,
+                },
+                Some(group.clone()),
+                cx,
+            ))
             .into_any_element()
     }
 

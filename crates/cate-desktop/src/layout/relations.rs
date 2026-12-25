@@ -1,17 +1,26 @@
 use super::{CanvasViewport, center};
 use cate_model::canvas::{ConnectionCurve, PAIR_BEND, beside, normal, opposite};
 use cate_model::{
-    Canvas, Dock, DockId, Document, NodeId, PanelId, PanelSize, Point, Rect, Relation, RelationId,
-    Side,
+    Canvas, CanvasItemId, Dock, DockId, Document, NodeId, PanelId, PanelSize, Point, Rect,
+    Relation, RelationEnd, RelationId, Side,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
 pub struct CanvasRelation<'a> {
     pub id: &'a RelationId,
     pub relation: &'a Relation,
-    /// The nodes it joins, from source to target.
-    pub nodes: [&'a NodeId; 2],
+    /// What it joins, from source to target.
+    pub ends: [LineEnd<'a>; 2],
     pub curve: ConnectionCurve,
+}
+
+/// What a line ends at on the canvas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LineEnd<'a> {
+    /// The node that shows the panel.
+    Node(&'a NodeId),
+    /// A note, a skill or an area's port.
+    Item(&'a RelationEnd),
 }
 
 impl CanvasViewport {
@@ -37,56 +46,72 @@ impl CanvasViewport {
                     .filter(|(moved, _)| *moved == id)
                     .map(|(_, rect)| rect)
             },
+            |_, rect| rect,
             |_| None,
         )
     }
 
-    /// The relations in view between shown tabs of distinct nodes, one for
-    /// each pair of nodes and direction. `shown` is this client's tab choice
-    /// for a stack; without one its first tab shows. A relation addressed to a
-    /// covered tab has no visible end.
+    /// The relations in view between shown tabs of distinct nodes and the
+    /// canvas's items, one for each pair of these and direction. `shown` is
+    /// this client's tab choice for a stack; without one its first tab shows.
+    /// A relation addressed to a covered tab has no visible end. `node` and
+    /// `item` place what is being moved.
     pub fn projected_relations<'a>(
         self,
         canvas: &'a Canvas,
         document: &'a Document,
-        preview: impl Fn(&NodeId) -> Option<Rect> + 'a,
+        node: impl Fn(&NodeId) -> Option<Rect> + 'a,
+        item: impl Fn(&CanvasItemId, Rect) -> Rect,
         shown: impl Fn(&DockId) -> Option<&'a PanelId>,
     ) -> impl Iterator<Item = CanvasRelation<'a>> {
         let mut panels = BTreeMap::new();
-        if !document.relations.is_empty() && canvas.nodes.len() > 1 {
-            for (id, node) in &canvas.nodes {
-                let rect = preview(id).unwrap_or(node.rect);
-                index_panels(&node.dock, id, rect, &shown, &mut panels);
+        if !document.relations.is_empty() {
+            for (id, record) in &canvas.nodes {
+                let rect = node(id).unwrap_or(record.rect);
+                index_panels(&record.dock, id, rect, &shown, &mut panels);
             }
         }
-        let shown = document.relations.iter().filter_map(|(id, relation)| {
-            let &from = panels.get(relation.from.panel()?)?;
-            let &to = panels.get(relation.to.panel()?)?;
-            Some((id, relation, from, to))
-        });
+        let end = |end: &'a RelationEnd| match (end.panel(), end.item()) {
+            (Some(panel), _) => {
+                let &(node, rect) = panels.get(panel)?;
+                Some((LineEnd::Node(node), rect))
+            }
+            (_, Some(id)) => {
+                let rect = item(&id, canvas.item(&id)?.rect());
+                Some((LineEnd::Item(end), rect))
+            }
+            _ => None,
+        };
+        let shown: Vec<_> = document
+            .relations
+            .iter()
+            .filter_map(|(id, relation)| {
+                Some((id, relation, end(&relation.from)?, end(&relation.to)?))
+            })
+            .collect();
         let ways: BTreeSet<_> = shown
-            .clone()
-            .map(|(_, _, (from, _), (to, _))| (from, to))
+            .iter()
+            .map(|(_, _, (from, _), (to, _))| (*from, *to))
             .collect();
         let mut pairs = BTreeMap::new();
-        for (id, relation, (from_node, from), (to_node, to)) in shown {
-            if from_node == to_node {
+        for (id, relation, (from_end, from), (to_end, to)) in shown {
+            if from_end == to_end {
                 continue;
             }
             let Some(mut curve) = self.connection(from, to, relation) else {
                 continue;
             };
-            if relation.waypoint.is_none() && ways.contains(&(to_node, from_node)) {
+            if relation.waypoint.is_none() && ways.contains(&(to_end, from_end)) {
                 curve.pass_beside(PAIR_BEND * self.zoom);
             }
             if curve.meets(self.width, self.height) {
                 let relation = CanvasRelation {
                     id,
                     relation,
-                    nodes: [from_node, to_node],
+                    ends: [from_end, to_end],
                     curve,
                 };
-                pairs.insert((from_node, to_node), relation);
+                pairs.insert((from_end, to_end), relation);
             }
         }
         pairs.into_values()
@@ -415,7 +440,7 @@ mod tests {
         document
             .relations
             .insert(RelationId::new("c-back").unwrap(), back);
-        // A line from an area is not drawn yet, and hides no other.
+        // A line from an area that is not on this canvas hides no other.
         let area = Relation {
             from: cate_model::RelationEnd::Area {
                 id: cate_model::AreaId::new("area").unwrap(),
@@ -431,13 +456,91 @@ mod tests {
         // The line to a node out of view leaves the view.
         let ids: Vec<_> = visible.iter().map(|line| line.id.as_str()).collect();
         assert_eq!(ids, ["b", "offscreen", "c-back"]);
-        let nodes = visible[0].nodes.map(NodeId::as_str);
-        assert_eq!(nodes, ["first", "second"]);
+        let [first, second] = ["first", "second"].map(|id| NodeId::new(id).unwrap());
+        assert_eq!(
+            visible[0].ends,
+            [LineEnd::Node(&first), LineEnd::Node(&second)]
+        );
         assert_eq!(visible[0].curve.start, Point { x: 40.0, y: 20.0 });
         assert_eq!(visible[0].curve.segments[3][2], Point { x: 100.0, y: 20.0 });
         // Lines both ways pass beside each other.
         assert_eq!(visible[0].curve.midpoint, Point { x: 70.0, y: 44.0 });
         assert_eq!(visible[2].curve.midpoint, Point { x: 70.0, y: -4.0 });
+    }
+
+    #[test]
+    fn lines_join_notes_and_ports_and_follow_an_item_that_moves() {
+        use cate_model::{AreaId, AreaPort, CanvasArea, CanvasNote, NoteId};
+        let rect = |x, y, width, height| Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        let note = CanvasNote {
+            rect: rect(0.0, 0.0, 40.0, 40.0),
+            text: "Use pnpm".into(),
+            color: None,
+            author: None,
+        };
+        let area = CanvasArea {
+            rect: rect(200.0, 0.0, 400.0, 200.0),
+            title: String::new(),
+            color: None,
+            worktree: None,
+            creation: 0,
+        };
+        let (note_id, area_id) = (NoteId::new("n").unwrap(), AreaId::new("z").unwrap());
+        let mut canvas = Canvas {
+            nodes: [node("inside", 300.0, &["b"])].into_iter().collect(),
+            ..Default::default()
+        };
+        canvas.notes.insert(note_id.clone(), note);
+        canvas.areas.insert(area_id.clone(), area);
+        let port = RelationEnd::Area {
+            id: area_id,
+            port: AreaPort::In,
+        };
+        let from_note = RelationEnd::Note {
+            id: note_id.clone(),
+        };
+        let mut document = Document::default();
+        for (id, from, to) in [
+            ("1", from_note.clone(), port.clone()),
+            ("2", port.clone(), PanelId::new("b").unwrap().into()),
+        ] {
+            let line = Relation {
+                from,
+                to,
+                ..relation("b")
+            };
+            document
+                .relations
+                .insert(RelationId::new(id).unwrap(), line);
+        }
+        let viewport = CanvasViewport::new(Point { x: 0.0, y: 0.0 }, 2.0, 1600.0, 600.0).unwrap();
+        let moved = CanvasItemId::Note { id: note_id };
+        let lines = |by: f64| {
+            let item = |id: &CanvasItemId, rect: Rect| match id == &moved {
+                true => rect.moved(Point { x: 0.0, y: by }),
+                false => rect,
+            };
+            let lines = viewport.projected_relations(&canvas, &document, |_| None, item, |_| None);
+            lines.collect::<Vec<_>>()
+        };
+        let still = lines(0.0);
+        let into = still.iter().find(|line| line.id.as_str() == "1").unwrap();
+        assert_eq!(into.ends, [LineEnd::Item(&from_note), LineEnd::Item(&port)]);
+        assert_eq!(into.curve.start, Point { x: 80.0, y: 40.0 });
+        assert_eq!(into.curve.arrow[0], Point { x: 400.0, y: 200.0 });
+        // It goes on from the port to the panel in the area.
+        let on = still.iter().find(|line| line.id.as_str() == "2").unwrap();
+        assert_eq!(on.curve.start, Point { x: 400.0, y: 200.0 });
+        let start = lines(10.0)
+            .iter()
+            .find(|line| line.id.as_str() == "1")
+            .map(|line| line.curve.start);
+        assert_eq!(start, Some(Point { x: 80.0, y: 60.0 }));
     }
 
     #[test]

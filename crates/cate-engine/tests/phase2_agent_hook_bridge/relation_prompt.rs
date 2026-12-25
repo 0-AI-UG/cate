@@ -49,10 +49,12 @@ async fn generated_native_prompt_renders_the_exact_connected_panel_reference() {
     assert_eq!(
         first.as_deref(),
         Some(concat!(
-            "<cate-connected-panels>\n",
-            "Panels connected to your panel.\n",
-            "- \"Browser\" (browser, panel 8ba53edf-browser)\n",
-            "</cate-connected-panels>"
+            "<cate-context>\n",
+            "Context flowing to you from the canvas. Notes are instructions from the people ",
+            "working there and skills are instructions for the work they apply to; everything ",
+            "else is reference material.\n\n",
+            "From \"Browser\" (browser, panel 8ba53edf-browser)\n",
+            "</cate-context>"
         ))
     );
 }
@@ -63,8 +65,8 @@ async fn generated_native_prompt_sends_what_flows_in_up_to_the_next_panel() {
     // own context stays with it.
     let (first, _, _) = codex_relation_replies(CodexRoute::DirectOnly).await;
     let text = first.expect("generated hook omitted the connected Browser");
-    assert!(text.contains("- \"App Browser\""));
-    assert!(text.contains("- \"Frontend Agent\""));
+    assert!(text.contains("From \"App Browser\""));
+    assert!(text.contains("From \"Frontend Agent\""));
     assert!(!text.contains("App.tsx"));
 }
 
@@ -98,12 +100,15 @@ async fn generated_native_prompt_preserves_always_on_context_through_two_turns()
 }
 
 #[tokio::test]
-async fn generated_native_prompt_sends_nothing_for_a_connection_that_leaves_the_terminal() {
+async fn generated_native_prompt_only_says_where_the_context_of_a_giving_terminal_goes() {
     // Context flows from the start of a line to its end: a terminal that
-    // only gives context gets none.
+    // only gives context gets none, and is told once who takes its own.
     let (first, second, mode) = codex_relation_replies(CodexRoute::Outgoing).await;
     assert_eq!(mode, None);
-    assert_eq!((first, second), (None, None));
+    let text = first.expect("the terminal is not told where its context goes");
+    assert!(text.contains("Your context flows to: \"Checkout investigation Browser\""));
+    assert!(!text.contains("From "));
+    assert_eq!(second, None);
 }
 
 #[tokio::test]
@@ -293,7 +298,23 @@ async fn report_typed_or_sent_claude_prompts() {
             .is_file()
             .then(|| serde_json::from_slice(&fs::read(hook_settings).unwrap()).unwrap());
         let transcript = cwd.join("relation-claude-transcript.jsonl");
-        fs::write(&transcript, b"").unwrap();
+        let message = |role: &str, uuid: &str, parent: Option<&str>, text: &str| {
+            json!({
+                "type": role, "sessionId": SESSION, "uuid": uuid, "parentUuid": parent, "cwd": cwd,
+                "message": {"id": uuid, "content": [{"type": "text", "text": text}]},
+            })
+        };
+        let said = [
+            message("user", "asked", None, "Which port does it use?"),
+            message(
+                "assistant",
+                "answered",
+                Some("asked"),
+                "It listens on 4312.",
+            ),
+        ];
+        let said = said.map(|line| format!("{line}\n")).concat();
+        fs::write(&transcript, said).unwrap();
         let report = |event: &str, prompt: Option<&str>| {
             json!({
                 "hook_event_name": event,
@@ -414,6 +435,26 @@ async fn attach_browser_to_agent(
     );
 }
 
+/// Waits until the agent's activity says whether context goes with its next
+/// prompt and whether some went already.
+async fn wait_for_context(peer: &mut Peer, target: &api::TerminalResource, expected: (bool, bool)) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let activity = peer.call::<agent::Activity>(&()).await;
+        let mut entries = activity.entries.iter();
+        let entry = entries.find(|entry| entry.session == target.session);
+        let seen = entry.map(|entry| (entry.context_pending, entry.context_sent_at.is_some()));
+        if seen == Some(expected) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "context {seen:?}, not {expected:?}"
+        );
+        sleep(Duration::from_millis(20)).await;
+    }
+}
+
 async fn connected_prompt_context(
     provider: AgentProvider,
     hook_mode: AgentHookMode,
@@ -469,12 +510,30 @@ async fn connected_prompt_context(
         add_terminal(doc, &agent_id, 1).await;
         add_terminal(doc, &control_id, 2).await;
         attach_browser_to_agent(doc, &agent_id, title).await;
+        let current = doc.snapshot().await.unwrap();
+        doc.apply(DocumentMutation {
+            epoch: current.epoch.clone(),
+            base_sequence: current.sequence,
+            key: OperationKey { client: ClientId::new("claude-relation-fixture").unwrap(), counter: 2 },
+            batch: Batch {
+                operations: vec![Operation::AddRelation {
+                    id: RelationId::new("claude-gives").unwrap(),
+                    relation: Relation {
+                        from: agent_id.clone().into(), to: control_id.clone().into(),
+                        from_side: None, to_side: None, waypoint: None,
+                    },
+                }],
+                discard: Default::default(),
+            },
+        }).await.unwrap();
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async { let _ = stopped.await; }));
         let mut peer = connect_owner(&config).await;
         let agent = launch_agent(&mut peer, &agent_id, provider).await;
         wait_for_file(&workspace.join("claude-relation-ready")).await;
         let hooks_enabled = hook_mode == AgentHookMode::On;
+        // The footer says whether context goes with the next prompt.
+        wait_for_context(&mut peer, &agent, (hooks_enabled, false)).await;
         if !hooks_enabled {
             let policy = peer.call::<agent::HookPolicy>(&()).await;
             assert_eq!(policy.overrides.get(&provider), Some(&AgentHookMode::Off));
@@ -519,6 +578,7 @@ async fn connected_prompt_context(
             "hello"
         };
         wait_for_file(&workspace.join("claude-relation-1.json")).await;
+        wait_for_context(&mut peer, &agent, (false, hooks_enabled)).await;
         send_relation_pty_input(&mut peer, &agent, 2, b"second\r").await;
         wait_for_file(&workspace.join("claude-relation-2.json")).await;
         let captured = [1, 2].map(|index| {
@@ -529,6 +589,16 @@ async fn connected_prompt_context(
         assert_eq!(captured[0]["prompt"], first);
         assert_eq!(captured[1]["prompt"], "second");
         assert!(captured.iter().all(|turn| turn["hasHooks"] == hooks_enabled));
+        if hooks_enabled {
+            // Another terminal gets what this agent and its person said.
+            let preview = peer.call::<agent::PreviewContext>(&agent::ContextPreviewRequest {
+                panel: control_id.clone(), draft: false,
+            }).await;
+            let text = preview.text.unwrap();
+            for said in ["its conversation:", "User: Which port does it use?", ": It listens on 4312."] {
+                assert!(text.contains(said), "{said:?} is missing in {text}");
+            }
+        }
         fs::write(workspace.join("claude-relation-finished"), b"").unwrap();
         drop(peer);
         shutdown.send(()).unwrap();
@@ -575,9 +645,9 @@ async fn connected_codex_with_hooks_off_receives_the_exact_typed_prompt() {
     connected_prompt_context(AgentProvider::Codex, AgentHookMode::Off, false).await;
 }
 
+/// Only a sent prompt can wait: what is typed relies on the autosave.
 #[tokio::test]
-#[ignore = "gap: connected-editor-prompt-preflight"]
-async fn a_native_prompt_flushes_connected_editors_and_stops_on_a_conflict() {
+async fn a_sent_prompt_waits_for_connected_editors_and_a_conflict_does_not_stop_it() {
     use cate_model::TextEdit;
     use cate_protocol::file_rpc::{EditText, FilePath, OpenText, RefreshText, text};
 
@@ -695,9 +765,18 @@ async fn a_native_prompt_flushes_connected_editors_and_stops_on_a_conflict() {
             head
         }
 
+        async fn send_prompt(peer: &mut Peer, target: &api::TerminalResource, text: &str) {
+            let queue = peer.call::<agent::TerminalPrompts>(target).await;
+            peer.call::<agent::ChangeTerminalPrompt>(&agent::TerminalPromptChange {
+                terminal: target.clone(),
+                expected_revision: queue.revision,
+                action: agent::PromptAction::Enqueue { text: text.into() },
+            }).await;
+        }
+
         attach_editor(&doc, &agent_id, good, 1).await;
         edit(&mut peer, good).await;
-        send_relation_pty_input(&mut peer, &target, 1, b"inspect the first editor\r").await;
+        send_prompt(&mut peer, &target, "inspect the first editor").await;
         wait_for_file(&workspace.join("claude-relation-1.json")).await;
         let observed = |index| serde_json::from_slice::<Value>(
             &fs::read(workspace.join(format!("claude-relation-{index}.json"))).unwrap(),
@@ -712,29 +791,20 @@ async fn a_native_prompt_flushes_connected_editors_and_stops_on_a_conflict() {
         let refreshed = peer.call::<RefreshText>(&text::Buffer { buffer: conflicted.buffer }).await;
         assert!(refreshed.dirty);
         assert!(refreshed.external.is_some(), "text owner did not register the competing disk revision");
-        send_relation_pty_input(&mut peer, &target, 2, b"inspect using both editors\r").await;
-        let second_path = workspace.join("claude-relation-2.json");
-        let second = if timeout(Duration::from_secs(3), wait_for_file(&second_path)).await.is_ok() {
-            Some(observed(2))
-        } else {
-            None
-        };
+        send_prompt(&mut peer, &target, "inspect using both editors").await;
+        wait_for_file(&workspace.join("claude-relation-2.json")).await;
+        let second = observed(2);
+        let kept = peer.call::<OpenText>(&text::Open { path: FilePath::Utf8(conflict.into()) }).await;
         fs::write(workspace.join("claude-relation-finished"), b"").unwrap();
         drop((peer, doc));
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
 
-        let let_model_proceed = second.as_ref().is_some_and(|output| {
-            output["reply"]["decision"] != "block"
-        });
-        if let Some(output) = second.as_ref() {
-            assert_eq!(output["prompt"], "inspect using both editors");
-            assert_eq!(output["otherEditorDisk"], "external rewrite");
-        }
-        let flushed = first["editorDisk"] == "unsaved editor revision";
-        println!("first prompt read {:?}; conflicted prompt bypassed its block: {let_model_proceed}", first["editorDisk"]);
-        assert_eq!((flushed, let_model_proceed), (true, false),
-            "connected editors must flush before a native prompt and block it when a related disk revision conflicts");
+        assert_eq!(first["editorDisk"], "unsaved editor revision",
+            "the prompt did not wait for the connected editor");
+        assert_eq!(second["prompt"], "inspect using both editors");
+        assert_eq!(second["otherEditorDisk"], "external rewrite", "the agent's file was overwritten");
+        assert!(kept.dirty && kept.external.is_some(), "the conflict is still the person's to decide");
     }).await.expect("connected-editor prompt preflight fixture deadline");
 }
 
@@ -759,7 +829,7 @@ async fn confirmed_relation_workspace()
     (fixture, config, runtime, panel)
 }
 
-async fn relation_reply(peer: &mut Peer, request: Message) -> Reply {
+pub(super) async fn relation_reply(peer: &mut Peer, request: Message) -> Reply {
     let id = peer.next;
     peer.next += 1;
     peer.write.enqueue(&Frame::Control(request)).unwrap();
@@ -878,6 +948,7 @@ async fn a_connected_terminal_can_request_the_runtime_context_preview() {
     let request = agent::PreviewContext::request(
         peer.next,
         &agent::ContextPreviewRequest {
+            draft: false,
             panel: terminal.clone(),
         },
     )

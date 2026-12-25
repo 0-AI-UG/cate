@@ -28,6 +28,8 @@ fn running_agent(panel: &PanelId) -> AgentNotificationSnapshot {
                 revision: 1,
             },
             entries: vec![ActivityEntry {
+                context_pending: false,
+                context_sent_at: None,
                 session: session.clone(),
                 terminal: 7,
                 provider: AgentProvider::ClaudeCode,

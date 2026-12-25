@@ -149,7 +149,8 @@ pub(super) struct WorkspaceCanvas {
     /// How many spots something new can be put at (Settings › Canvas).
     placement_spots: usize,
     /// The terminal whose connected context is previewed.
-    agent_context_preview: Option<PanelId>,
+    /// Agents that just took context along, until the footer stops saying so.
+    context_sent: BTreeMap<PanelId, gpui_kit::Task<()>>,
     /// The terminal whose agent changes Review never opened.
     agent_changes_failed: Option<PanelId>,
     agents: Arc<super::agent_spawn::AgentSpawnScreen>,
@@ -287,7 +288,7 @@ impl WorkspaceCanvas {
             relations_enabled: true,
             wallpaper: None,
             placement_spots: cate_model::canvas::MAX_PLACEMENTS,
-            agent_context_preview: None,
+            context_sent: BTreeMap::new(),
             agent_changes_failed: None,
             agents: Arc::default(),
             agent_activity: None,
@@ -1518,8 +1519,8 @@ impl WorkspaceCanvas {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|view, event: &MouseDownEvent, window, cx| {
-                    view.dock_state.suppress_click = view.on_a_line();
-                    if view.on_a_line() {
+                    view.dock_state.suppress_click = view.press_line(event, window, cx);
+                    if view.dock_state.suppress_click {
                         return;
                     }
                     view.focus.focus(window, cx);
@@ -1568,7 +1569,8 @@ impl WorkspaceCanvas {
             scene = scene.children(relations.pointer);
             let mut world = self.render_areas(cx);
             world.extend(relations.lines);
-            world.extend(relations.controls);
+            world.extend(relations.marks);
+            world.extend(self.render_area_ports(cx));
             let mut projected: Vec<_> = viewport
                 .projected_node_rects(canvas, preview)
                 .map(|(id, node, rect)| (id, (node, rect)))
@@ -1792,7 +1794,7 @@ impl WorkspaceCanvas {
         } else {
             self.prepare_browser_surfaces(demanded_browsers.iter(), &demanded_browsers, window, cx);
         }
-        // Register after the midpoint controls so their capture-phase release
+        // Register after the marks on lines so the capture-phase release
         // can clear the press state before the gesture claims the event.
         scene = scene.child(self.relation_bend_capture(cx));
         scene = scene.child(self.relation_port_pointer(cx));

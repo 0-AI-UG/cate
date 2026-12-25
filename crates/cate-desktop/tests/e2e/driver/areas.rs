@@ -21,7 +21,7 @@ pub(super) fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
     }
 }
 
-fn area(id: &str, title: &str, rect: Rect, color: Option<&str>) -> CanvasItem {
+pub(super) fn area(id: &str, title: &str, rect: Rect, color: Option<&str>) -> CanvasItem {
     CanvasItem::Area {
         id: AreaId::new(id).unwrap(),
         area: CanvasArea {
@@ -34,7 +34,7 @@ fn area(id: &str, title: &str, rect: Rect, color: Option<&str>) -> CanvasItem {
     }
 }
 
-fn note(id: &str, text: &str, rect: Rect, author: Option<&str>) -> CanvasItem {
+pub(super) fn note(id: &str, text: &str, rect: Rect, author: Option<&str>) -> CanvasItem {
     CanvasItem::Note {
         id: NoteId::new(id).unwrap(),
         note: CanvasNote {
@@ -48,14 +48,14 @@ fn note(id: &str, text: &str, rect: Rect, author: Option<&str>) -> CanvasItem {
 
 impl App {
     /// The only canvas of the workspace.
-    fn only_canvas(&self) -> CanvasId {
+    pub(super) fn only_canvas(&self) -> CanvasId {
         let document = self.document();
         let mut canvases = document.canvases.into_keys();
         canvases.next().expect("a canvas")
     }
 
     /// Another client puts these on the canvas.
-    fn put_on_canvas(&mut self, items: Vec<CanvasItem>) {
+    pub(super) fn put_on_canvas(&mut self, items: Vec<CanvasItem>) {
         let canvas = self.only_canvas();
         let add = |item| Operation::AddItem {
             canvas: canvas.clone(),

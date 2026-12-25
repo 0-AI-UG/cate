@@ -12,7 +12,7 @@ mod model;
 mod placement;
 
 pub use areas::{area_at, area_chain, area_of_rect, is_within_area, largest_first, parent_area};
-pub use curve::{ConnectionCurve, PAIR_BEND, beside, normal, opposite};
+pub use curve::{ConnectionCurve, PAIR_BEND, area_port, beside, normal, opposite};
 pub use dock_frames::{
     DockFrames, SPLIT_DIVIDER, SplitHandle, StackFrame, can_split_stack, dock_frames,
     dock_frames_with, resize_split,

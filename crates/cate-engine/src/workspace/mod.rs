@@ -1,7 +1,5 @@
 mod document;
-pub(crate) use document::{
-    AGENT_START_CLIENT, GUARD_BUSY, RelationContextRequest, ReservedWorktrees,
-};
+pub(crate) use document::{AGENT_START_CLIENT, GUARD_BUSY, ReservedWorktrees};
 pub use document::{
     DocumentCommit, DocumentGuard, DocumentHandle, DocumentInitial, DocumentResumeSubscription,
     DocumentSubscription, DocumentTask, WorktreeBindingReservation,

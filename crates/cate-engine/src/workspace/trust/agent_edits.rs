@@ -692,7 +692,7 @@ impl TrustHandle {
         .await
     }
 
-    async fn read_edit_page(
+    pub(super) async fn read_edit_page(
         &self,
         request: EditHistoryRequest,
     ) -> Result<EditHistoryPage, RpcError> {

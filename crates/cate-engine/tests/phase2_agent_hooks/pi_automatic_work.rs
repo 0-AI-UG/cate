@@ -129,7 +129,7 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact pi_automatic_
         for stage in ["first-end", "continued"] {
             advance(&workspace, stage).await;
             let activity = owner.request::<agent::Activity>(&()).await;
-            assert_eq!(activity.entries, [agent::ActivityEntry {
+            assert_eq!(activity.entries, [agent::ActivityEntry { context_pending: false, context_sent_at: None,
                 session: target.session.clone(), terminal: target.terminal, provider, status: AgentStatus::Running,
             }], "{message_type} at {stage}");
             assert!(activity.turn_completions.is_empty());
