@@ -410,6 +410,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Changed
 
+- Menus in the Rust desktop show the digit that picks a row, while the menu has the keyboard. A submenu has the keys as soon as the pointer opens it, a press on a heading or a button leaves them with the menu, and Tab in a field of a menu goes to its next control instead of closing it.
+- The canvas toolbar in the Rust desktop has one button for the select and the hand tool, which shows the tool in use. Its popups get at most 520 points high and scroll, close with their button and while something is dragged out of them, and keep a narrow toolbar open. A question in the worktrees popup stays until it is answered.
+- A new panel dragged out of the canvas toolbar of the Rust desktop shows its frame with its title in the place and size it gets, snapped to the grid unless Option is held. Escape, the toolbar and everything beside the canvas take it back.
+- The custom viewport of the Browser menu and the scrollback setting in the Rust desktop round what is typed to whole numbers, and the viewport is also applied when you leave its field.
+- With several panels selected in the Rust desktop, the menu of a tab offers "Delete Selection". Closing buttons are muted, and every icon button has a label with its name.
 - Everything on the canvas of the Rust desktop scales with its zoom, as in Electron: tabs, titles, icons, borders and shadows of a panel, its content, connections with their ports, and the places offered for a new panel. Text breaks its lines alike at every zoom, and menus and labels keep their size.
 - Everything in the Rust desktop that names a checkout uses its label, else its branch, else its folder, also in the Repository view and in paired workspaces.
 - A connection starts at a port in the Rust desktop: the focused canvas panel shows one round dot outside the middle of the edge nearest to the pointer, as Electron does. A click on it, or Return with the keyboard on it, lists the panels to connect to, also those in tabs and on other canvases. The icon in every tab bar is gone.

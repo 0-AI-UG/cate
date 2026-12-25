@@ -289,7 +289,7 @@ impl WorkspaceCanvas {
             |row| row.label.clone(),
         );
         let notices = self.worktree_lifecycle_notices(cx);
-        let height = ui_px(480.0).to_pixels(window.rem_size());
+        let height = self.popup_height(Flyout::Worktrees, horizontal, window);
         // The toolbar's card frames it.
         let frame = if horizontal {
             div().w_full()
@@ -300,7 +300,7 @@ impl WorkspaceCanvas {
             .id("canvas-worktree-menu")
             .role(Role::Menu)
             .aria_label("Worktrees")
-            .max_h(height.min(window.viewport_size().height * 0.6))
+            .max_h(height)
             .overflow_y_scroll()
             .px_1()
             .py_2()
@@ -702,6 +702,11 @@ impl WorkspaceCanvas {
     pub(super) fn typing_in_worktrees(&self, window: &Window, cx: &Context<Self>) -> bool {
         let menu = &self.dock_state.worktree_menu;
         (menu.create.is_some() || menu.rename.is_some()) && self.worktrees_have_keyboard(window, cx)
+    }
+
+    /// The form of a new worktree has the menu to itself.
+    pub(super) fn creates_worktree(&self) -> bool {
+        self.dock_state.worktree_menu.create.is_some()
     }
 
     /// A question waits for its answer in the menu.

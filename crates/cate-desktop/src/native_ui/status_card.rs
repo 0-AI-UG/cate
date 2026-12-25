@@ -283,6 +283,7 @@ impl WorkspacesView {
                     "Technical details",
                 )
             });
+            let more = more.map(|button| design::Tone::Muted.of(button, cx));
             let more = more.map(|button| {
                 super::bind_button_action(button, cx, |view, _, cx| view.toggle_details(cx))
                     .into_any_element()
