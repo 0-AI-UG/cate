@@ -256,7 +256,7 @@ fn help() {
   test                          Build engine fixture and run workspace tests; no graphical runners\n\
   test --package <name> (--test <target> | --bin <name>) [--features <list>] [-- <filter>]  Run one test target with the same fixture engines\n\
   coverage [--package <name>]   Run instrumented headless tests and report LLVM coverage\n\
-  test-e2e [--filter <id>]       Build isolated native fixtures and run the graphical gate\n\
+  test-e2e [--filter <id>]...    Build isolated native fixtures and run the graphical gate\n\
   test-update --scenario engine-feed-recovery  Verify an interrupted signed engine update and retry\n\
   test-update --scenario engine-activation-recovery  Verify explicit recovery after a failed runtime replacement\n\
   test-update --scenario packaged-app-recovery      Verify recovery after a signed app candidate cannot relaunch\n\
