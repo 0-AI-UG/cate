@@ -402,9 +402,9 @@ describe('rpc server and client', () => {
   it('reports client presence on the lifecycle bus', async () => {
     const { connect, lifecycle } = setup()
     const up: ClientConnection[] = []
-    const down: ClientConnection[] = []
+    const down: Array<[ClientConnection, boolean]> = []
     lifecycle.onClientConnected((c) => up.push(c))
-    lifecycle.onClientGone((c) => down.push(c))
+    lifecycle.onClientGone((c, onPurpose) => down.push([c, onPurpose]))
     const { port, ready } = connect()
     await ready
     await tick()
@@ -412,7 +412,7 @@ describe('rpc server and client', () => {
     expect(up[0]).toMatchObject({ clientId: 'c1', device: { name: 'mac' }, features: ['canvas'] })
     port.close()
     await tick()
-    expect(down).toEqual(up)
+    expect(down).toEqual([[up[0], true]])
   })
 
   it('lets a caller in with a token and refuses what acceptHello rejects', async () => {

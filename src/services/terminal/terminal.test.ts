@@ -73,7 +73,7 @@ function setup(overrides: Partial<TerminalServiceDeps> = {}) {
     logDir: path.join(dir, 'terminal-logs'),
     trust,
     settings: {
-      getAll: () => ({ defaultShellPath: '', terminalScrollback: 2000 }),
+      getAll: () => ({ defaultShellPath: '' }),
       subscribe: () => () => {},
     },
     log: createLogger('terminal-test'),
@@ -607,6 +607,28 @@ describe('terminal service: ending terminals', () => {
     service.onExit((id) => exits.push(id))
     await expect(service.spawn({ cols: 80, rows: 24 })).rejects.toThrow('posix_spawnp failed')
     expect(exits).toEqual(seen)
+  })
+
+  it('leaves no process of a spawn that was under way when the service shut down', async () => {
+    let loaded!: () => void
+    const loading = new Promise<void>((resolve) => { loaded = resolve })
+    const late: FakePty[] = []
+    const { service } = setup({
+      spawnPty: async (file, args, options) => {
+        const pty = new FakePty(file, args, options)
+        late.push(pty)
+        await loading
+        return pty
+      },
+    })
+    const spawning = service.spawn({ cols: 80, rows: 24 })
+    await until(() => late.length === 1)
+    await service.shutdown()
+    loaded()
+    await expect(spawning).rejects.toMatchObject({ code: 'gone' })
+    expect(late[0].killed).toBe(true)
+    await expect(service.spawn({ cols: 80, rows: 24 })).rejects.toMatchObject({ code: 'gone' })
+    expect(late).toHaveLength(1)
   })
 
   it('tells exit observers about a spawn refused by the trust re-check', async () => {

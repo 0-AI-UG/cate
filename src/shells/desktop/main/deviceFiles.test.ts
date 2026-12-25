@@ -2,10 +2,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { KnownRuntimes } from '@runtime/pairing/client'
 import { decodeKeyPair, encodePublicKey, generateKeyPair } from '@runtime/security/contract'
 import { createDeviceFiles, type DeviceFiles } from './deviceFiles'
-import { deviceStoreOf } from './deviceIpc'
 
 const opened: { dir: string; files: DeviceFiles }[] = []
 function open(dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cate-device-'))) {
@@ -23,24 +21,24 @@ afterEach(() => {
 describe('device files', () => {
   test('round-trips a shared document through a restart', () => {
     const { dir, files } = open()
-    expect(files.get('workspaces')).toBeUndefined()
-    files.set('workspaces', { recents: ['local:/a'] })
+    expect(files.get('machines')).toBeUndefined()
+    files.set('machines', { order: ['this/a'] })
     files.flushSync()
-    expect(JSON.parse(fs.readFileSync(path.join(dir, 'workspaces.json'), 'utf-8'))).toEqual({ recents: ['local:/a'] })
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'machines.json'), 'utf-8'))).toEqual({ order: ['this/a'] })
     files.dispose()
     const again = createDeviceFiles(dir)
-    expect(again.get('workspaces')).toEqual({ recents: ['local:/a'] })
+    expect(again.get('machines')).toEqual({ order: ['this/a'] })
     again.dispose()
   })
 
-  test('persists workspace cameras through the renderer device port and restart', async () => {
+  test('persists workspace cameras through a restart', () => {
     const { dir, files } = open()
     const value = { ws: { canvas: { x: -123, y: 456, zoom: 0.75 } } }
-    await deviceStoreOf(files).set('workspace-views', value)
+    files.set('workspace-views', value, { kind: 'renderer', id: 1 })
     files.flushSync()
     files.dispose()
     const again = createDeviceFiles(dir)
-    expect(await deviceStoreOf(again).get('workspace-views')).toEqual(value)
+    expect(again.get('workspace-views')).toEqual(value)
     again.dispose()
   })
 
@@ -55,8 +53,8 @@ describe('device files', () => {
   test('a renderer write to boot.json keeps the fields main owns', () => {
     const { files } = open()
     files.updateBoot({ geometry: { x: 1, y: 2, width: 800, height: 600 }, theme: 'dark-cold' })
-    files.set('boot', { lastWorkspace: 'local:/w', geometry: { x: 0, y: 0, width: 1, height: 1 } }, { kind: 'renderer', id: 1 })
-    expect(files.boot()).toEqual({ lastWorkspace: 'local:/w', geometry: { x: 1, y: 2, width: 800, height: 600 }, theme: 'dark-cold' })
+    files.set('boot', { lastWorkspace: 'this/a', geometry: { x: 0, y: 0, width: 1, height: 1 } }, { kind: 'renderer', id: 1 })
+    expect(files.boot()).toEqual({ lastWorkspace: 'this/a', geometry: { x: 1, y: 2, width: 800, height: 600 }, theme: 'dark-cold' })
   })
 
   test('creates the device key once, 0600, and keeps it', () => {
@@ -88,17 +86,5 @@ describe('device files', () => {
     expect(reopened.installId()).toBe(id)
     expect(reopened.installIdPreexisted()).toBe(true)
     reopened.dispose()
-  })
-
-  test('the renderer-facing DeviceStore backs KnownRuntimes', async () => {
-    const { dir, files } = open()
-    const store = deviceStoreOf(files)
-    const pins = new KnownRuntimes(store)
-    const key = generateKeyPair().publicKey
-    await pins.pin('abcdefghijklmnop', key)
-    expect(await pins.get('abcdefghijklmnop')).toEqual(key)
-    files.flushSync()
-    expect(fs.existsSync(path.join(dir, 'known-runtimes.json'))).toBe(true)
-    await expect(store.get('device-key.json')).rejects.toThrow()
   })
 })

@@ -1,21 +1,23 @@
-// The workspace half of the composition root: builds the workspace, service
-// and panel modules with their deps, wires them to each other and registers
-// their capabilities and `cate` API handlers. `entry.ts` owns the daemon
-// around it (socket, network, lifetime, power).
+// One open workspace: builds the workspace, service and panel modules with
+// their deps, wires them to each other and registers their capabilities and
+// `cate` API handlers on an rpc server of its own. `entry.ts` owns the machine
+// around it (socket, network, settings, power) and calls this each time a
+// workspace opens.
 
 import path from 'node:path'
-import type { HelloMessage } from '@kernel/rpc/contract'
 import { RpcError } from '@kernel/rpc/contract'
-import type { RpcServer } from '@kernel/rpc/runtime'
+import { RpcServer } from '@kernel/rpc/runtime'
 import type { Logger } from '@kernel/log/contract'
-import type { LifecycleBus } from '@kernel/lifecycle/contract'
+import { createLifecycleBus } from '@kernel/lifecycle/contract'
 import { apiCapability } from '@kernel/api/contract'
 import { ApiRouter, ApiTokenRegistry, acceptCallerHello, apiCapabilityImpl, registerKernelApi } from '@kernel/api/runtime'
-import type { WorkspaceSettingsStore } from '@kernel/settings/runtime'
-import type { WorkspaceSettings } from '@panels/settings'
-import type { DataPaths, openSecretsFile } from '@runtime/data/runtime'
+import type { MachineSettingsStore } from '@kernel/settings/runtime'
+import type { MachineSettings } from '@panels/settings'
+import { isInside, machineDir, workspaceDataDir, workspacesDir } from '@runtime/data/node'
+import { ensureDataDir, openSecretsFile, type DataPaths } from '@runtime/data/runtime'
+import { createBusyRegistry, type ListedWorkspace, type OpenWorkspace } from '@runtime/workspaces/runtime'
 import { workspaceCapability } from '@workspace/lifecycle/contract'
-import { createTrustGate, workspaceCapabilityImpl, workspaceInfo } from '@workspace/lifecycle/runtime'
+import { createTrustGate, workspaceCapabilityImpl } from '@workspace/lifecycle/runtime'
 import { PANEL_TITLE_CHOSEN_FIELD, documentCapability, findNote, findSkill, presenceCapability, type PanelRecord } from '@workspace/document/contract'
 import {
   createDocumentService,
@@ -34,7 +36,7 @@ import {
   searchCapabilityImpl,
 } from '@workspace/files/runtime'
 import { vcsCapability } from '@workspace/repository/contract'
-import { createRepositoryRuntime, vcsCapabilityImpl } from '@workspace/repository/runtime'
+import { createRepositoryRuntime, vcsCapabilityImpl, type GithubAccount } from '@workspace/repository/runtime'
 import { skillsCapability } from '@workspace/skills/contract'
 import { createSkillsRuntime, skillsCapabilityImpl } from '@workspace/skills/runtime'
 import { createConnectedEditors, type SharedEditor } from '@workspace/relations/runtime'
@@ -50,10 +52,11 @@ import { browserDataCapability } from '@services/browser/contract'
 import { browserDataCapabilityImpl, createBrowserDataRuntime } from '@services/browser/runtime'
 import { agentsCapability } from '@services/agents/contract'
 import { agentApi } from '@services/agents/contract/api'
-import { notificationsCapability } from '@workspace/notifications/contract'
+import { notificationsCapability, type NotificationEvent } from '@workspace/notifications/contract'
 import { createNotifications, notificationsCapabilityImpl } from '@workspace/notifications/runtime'
 import { CATE_API } from '@panels/api'
 import {
+  type MachineAgents,
   createAgentsRuntime,
   withoutInheritedHookIdentity,
   type AgentStartPorts,
@@ -69,23 +72,24 @@ import {
   type PanelSession,
 } from '@panels/framework/runtime'
 import { PANEL_RUNTIMES, type PanelPorts, type PanelRuntime, type PanelServices } from '@panels/runtime'
-import { installLayout } from '../contract'
-import type { BusyRegistry } from '../runtime'
-import { onQuarantine, quarantinedFiles, type Quarantined } from '@kernel/state/node'
+import { onQuarantine, removeStrayTemporaries } from '@kernel/state/node'
+import { installLayout, RUNTIME_BUILD } from '../contract'
 
 export interface WorkspaceDeps {
-  root: string
-  runtimeId: string
-  paths: DataPaths
-  /** The local socket: `CATE_SOCKET` for terminals. */
+  cateHome: string
+  /** The machine's socket: `CATE_SOCKET` for terminals. */
   endpoint: string
+  version: string
   installDir: string
-  rpc: RpcServer
-  lifecycle: LifecycleBus
-  settings: WorkspaceSettingsStore<WorkspaceSettings>
-  secrets: ReturnType<typeof openSecretsFile>
-  busy: BusyRegistry
+  /** The machine's settings, which every open workspace reads. */
+  settings: MachineSettingsStore<MachineSettings>
+  /** The machine's agent CLIs, which every workspace starts agents from. */
+  agents: MachineAgents
+  /** The machine's GitHub account, which skills are read with. */
+  github: Pick<GithubAccount, 'token'>
   log: Logger
+  /** An agent wants attention, for devices that are away. */
+  notifyAway: (event: NotificationEvent) => void
   /** Panel types; default `PANEL_RUNTIMES`. */
   panels?: readonly PanelRuntime[]
   /** Counts work toward `runtime.perf` counters. */
@@ -94,18 +98,52 @@ export interface WorkspaceDeps {
 
 export type Workspace = ReturnType<typeof composeWorkspace>
 
-export function composeWorkspace(deps: WorkspaceDeps) {
-  const { root, paths, settings, rpc, log } = deps
+/** Builds a workspace over its data directory; `start` restores it. */
+export async function openWorkspace(deps: WorkspaceDeps, listed: () => ListedWorkspace): Promise<Workspace> {
+  const paths = await ensureDataDir(workspaceDataDir(listed().id, deps.cateHome))
+  // Nobody else writes there: temporary files are what a forced exit left.
+  await removeStrayTemporaries([paths.dir, paths.sessions, paths.buffers])
+  return composeWorkspace(deps, listed, paths)
+}
+
+function composeWorkspace(deps: WorkspaceDeps, listed: () => ListedWorkspace, paths: DataPaths) {
+  const { id, root } = listed()
+  const log = deps.log.child(id)
   const layout = installLayout(deps.installDir, process.platform)
   const baseEnv = () => withoutInheritedHookIdentity(process.env)
   const offs: (() => void)[] = []
+  // The store outlives this workspace: whatever subscribes here ends with it.
+  const settings: MachineSettingsStore<MachineSettings> = {
+    ...deps.settings,
+    subscribe(listener) {
+      const off = deps.settings.subscribe(listener)
+      offs.push(off)
+      return off
+    },
+  }
+  const lifecycle = createLifecycleBus()
+  const rpc = new RpcServer({
+    version: deps.version,
+    build: RUNTIME_BUILD,
+    lifecycle,
+    // Refuses unknown caller tokens.
+    acceptHello: (hello) => acceptCallerHello(router, hello),
+  })
+  const busy = createBusyRegistry()
+  const secrets = openSecretsFile(paths.secrets)
 
   // ---- Workspace --------------------------------------------------------------
 
   const trust = createTrustGate({ file: paths.trust })
-  const files = createFilesRuntime({ root, dataPaths: paths, trust, log: log.child('files') })
+  const files = createFilesRuntime({
+    root,
+    dataPaths: paths,
+    cateDirs: [machineDir(deps.cateHome), workspacesDir(deps.cateHome)],
+    trust,
+    log: log.child('files'),
+  })
   const document = createDocumentService({ file: paths.document, log: log.child('document') })
-  const presence = createPresence({ lifecycle: deps.lifecycle })
+  const presence = createPresence({ lifecycle })
   const prepareCateDir = (cateDir: string) => ensureCateGitignore(path.dirname(cateDir))
 
   const checkoutKeys = async (): Promise<Map<string, string>> => {
@@ -137,7 +175,6 @@ export function composeWorkspace(deps: WorkspaceDeps) {
       apply: async (op) => { document.apply(op) },
       get: () => document.get(),
     },
-    settings: { get: (key) => settings.get(key) },
     checkRemoval: async (removing, discard) => { await host?.checkRemovalNow(removing, discard) },
     log: log.child('repository'),
     watch: (dir, onChange) => files.watch(dir, (changedPath) => onChange(changedPath)),
@@ -150,16 +187,17 @@ export function composeWorkspace(deps: WorkspaceDeps) {
     dataPaths: paths,
     trust,
     document,
-    cliSkillEnabled: () => settings.get('cliEnabled') && settings.get('cliSkillEnabled'),
+    cliEnabled: () => settings.get('cliEnabled'),
     bundledSkillsDir: layout.skills,
+    githubToken: () => deps.github.token(),
     listCheckouts: () => files.paths.checkouts(),
     ensureCateGitignore: prepareCateDir,
     log: log.child('skills'),
   })
   syncCheckout = (checkout) => skills.syncCheckout(checkout)
-  offs.push(settings.subscribe((_values, patch) => {
-    if ('cliEnabled' in patch || 'cliSkillEnabled' in patch) void skills.sync()
-  }))
+  settings.subscribe((_values, patch) => {
+    if ('cliEnabled' in patch) void skills.sync()
+  })
 
   // Sessions and panel types come later; both are looked up when needed.
   let sessionOf: (panelId: string) => PanelSession | undefined = () => undefined
@@ -168,10 +206,6 @@ export function composeWorkspace(deps: WorkspaceDeps) {
   let hostsAgent: (type: string) => boolean = () => false
   const connectedEditors = createConnectedEditors({
     document: { get: () => document.get(), subscribe: (listener) => document.subscribe(() => listener()) },
-    enabled: () => settings.get('panelRelationsEnabled'),
-    onEnabledChange: (listener) => settings.subscribe((_values, patch) => {
-      if ('panelRelationsEnabled' in patch) listener()
-    }),
     editor: (panelId) => sharedEditor(sessionOf(panelId)),
     relationRole: (type) => relationRole(type),
   })
@@ -180,7 +214,7 @@ export function composeWorkspace(deps: WorkspaceDeps) {
 
   // ---- The `cate` API ---------------------------------------------------------
 
-  const tokens = new ApiTokenRegistry()
+  const tokens = new ApiTokenRegistry(id)
   // Sessions come later; the router only calls them once serving.
   let host: ReturnType<typeof createSessionHost> | undefined
   const router = new ApiRouter({
@@ -236,7 +270,7 @@ export function composeWorkspace(deps: WorkspaceDeps) {
 
   const browserData = createBrowserDataRuntime({
     dataPaths: paths,
-    secrets: deps.secrets,
+    secrets,
     paths: { validate: (p) => files.paths.strict(p) },
   })
 
@@ -244,14 +278,19 @@ export function composeWorkspace(deps: WorkspaceDeps) {
   // push delivery follow.
   const notifications = createNotifications()
   // A state file that could not be read was reset; the person hears of it,
-  // with where the old one went, even when no client was there yet.
-  const quarantineWarning = ({ file, backup }: Quarantined): void => notifications.keep({
-    kind: 'runtime.warning',
-    title: 'A Cate file could not be read',
-    body: `${file} was reset to its defaults. The unreadable file was kept as ${backup}.`,
-  })
-  for (const entry of quarantinedFiles()) quarantineWarning(entry)
-  offs.push(onQuarantine(quarantineWarning))
+  // with where the old one went, even when no client was there yet. One of
+  // another workspace is that one's to tell; one of the machine is told of by
+  // the first open workspace only.
+  offs.push(onQuarantine(({ file, backup }) => {
+    if (isInside(workspacesDir(deps.cateHome), file) && !isInside(paths.dir, file)) return false
+    notifications.keep({
+      kind: 'runtime.warning',
+      title: 'A Cate file could not be read',
+      body: `${file} was reset to its defaults. The unreadable file was kept as ${backup}.`,
+    })
+    return true
+  }))
+  offs.push(notifications.subscribe(deps.notifyAway))
 
   // Terminal panels provide these once the session host exists.
   const ports: PanelPorts = {}
@@ -263,16 +302,18 @@ export function composeWorkspace(deps: WorkspaceDeps) {
     patchHistory: repository.patchHistory,
     pullRequestNumber: (cwd) => Object.values(document.get().worktrees).find((tree) => path.resolve(tree.path) === path.resolve(cwd))?.prNumber,
     trust,
+    machine: deps.agents,
     settings: {
       agentHookInjection: () => settings.get('agentHookInjection'),
-      panelRelationsEnabled: () => settings.get('panelRelationsEnabled'),
     },
     env: baseEnv,
     onAgentSettingsChange: (listener) => settings.subscribe((_values, patch) => {
       if ('agentHookInjection' in patch) listener()
     }),
     enableAgent: async (agentId) => {
-      settings.set('agentHookInjection', { ...settings.get('agentHookInjection'), [agentId]: 'on' })
+      const { [agentId]: chosen, ...others } = settings.get('agentHookInjection')
+      if (chosen !== 'off') return
+      settings.set('agentHookInjection', others)
       await settings.flushDurable()
     },
     document: agentsDocument(document),
@@ -301,14 +342,14 @@ export function composeWorkspace(deps: WorkspaceDeps) {
   })
 
   const panelTitle = (panelId: string | null | undefined) => (panelId ? document.get().panels[panelId]?.title : undefined) || undefined
-  offs.push(deps.busy.contribute(
+  offs.push(busy.contribute(
     'agents',
     () => agentsRuntime.busy().length > 0,
     () => agentsRuntime.busy().map((panelId) => ({ kind: 'agents' as const, panelId, label: panelTitle(panelId) ?? 'Agent' })),
   ))
   // A program in a terminal, unless it is an agent: the agent counts while
   // it runs a turn, not while it waits at its prompt.
-  offs.push(deps.busy.contribute(
+  offs.push(busy.contribute(
     'commands',
     () => terminal.busy(new Set(agentsRuntime.hosting())),
     () => {
@@ -368,7 +409,7 @@ export function composeWorkspace(deps: WorkspaceDeps) {
 
   // ---- Capabilities -----------------------------------------------------------
 
-  rpc.register(workspaceCapability, workspaceCapabilityImpl({ trust, info: workspaceInfo(deps.runtimeId, root) }))
+  rpc.register(workspaceCapability, workspaceCapabilityImpl({ trust, info: () => ({ workspaceId: id, root, name: listed().name }) }))
   rpc.register(documentCapability, documentCapabilityImpl(document, presence))
   rpc.register(presenceCapability, presenceCapabilityImpl(presence))
   rpc.register(fileCapability, fileCapabilityImpl(files))
@@ -409,6 +450,12 @@ export function composeWorkspace(deps: WorkspaceDeps) {
   }))
 
   return {
+    id,
+    root,
+    paths,
+    rpc,
+    busy,
+    clients: () => presence.clients(),
     trust,
     files,
     document,
@@ -421,10 +468,6 @@ export function composeWorkspace(deps: WorkspaceDeps) {
     host,
     /** Page operations on clients' surfaces. */
     surfaces: broker,
-    /** For `RpcServerOptions.acceptHello`: refuses unknown caller tokens. */
-    acceptHello(hello: HelloMessage): void {
-      acceptCallerHello(router, hello)
-    },
     /** Restores unsaved buffers, worktree checkouts (sessions in a checkout
      *  need it in the path scope) and panel sessions; skills missing here are
      *  fetched after. */
@@ -435,26 +478,40 @@ export function composeWorkspace(deps: WorkspaceDeps) {
       connectedEditors.reconcile()
       void restoreSkills()
     },
-    /** Disposes sessions, then modules, then flushes state files. The rpc
-     *  server has stopped accepting by now. */
-    async shutdown(): Promise<void> {
-      for (const off of offs.splice(0).reverse()) off()
-      sessions.dispose()
-      broker.dispose()
-      connectedEditors.dispose()
-      agentsRuntime.dispose()
-      await terminal.shutdown()
-      terminalCli.dispose()
-      repository.dispose()
-      presence.dispose()
-      await skills.dispose()
-      await files.dispose()
-      browserData.dispose()
-      document.dispose()
-      await trust.flush()
-      trust.dispose()
+    /** Writes the state files, then ends sessions and modules, which write
+     *  theirs. A step that fails does not keep the others from running, and
+     *  none that hangs keeps terminals and agents from ending. */
+    async close(): Promise<void> {
+      const attempt = async (step: () => unknown): Promise<void> => {
+        try { await step() } catch (err) { log.error('closing failed in part: %O', err) }
+      }
+      // Started in this order, without waiting for one another.
+      await Promise.all([
+        // First: a deadline must not cut off a change made just before.
+        () => secrets.flushSync(),
+        () => document.flush(),
+        () => rpc.close(),
+        ...offs.splice(0).reverse(),
+        () => sessions.dispose(),
+        () => broker.dispose(),
+        () => connectedEditors.dispose(),
+        () => agentsRuntime.dispose(),
+        () => terminal.shutdown(),
+      ].map(attempt))
+      for (const step of [
+        () => terminalCli.dispose(),
+        () => repository.dispose(),
+        () => presence.dispose(),
+        () => skills.dispose(),
+        () => files.dispose(),
+        () => browserData.dispose(),
+        () => document.dispose(),
+        () => trust.flush(),
+        () => trust.dispose(),
+        () => secrets.dispose(),
+      ]) await attempt(step)
     },
-  }
+  } satisfies OpenWorkspace & Record<string, unknown>
 }
 
 // ---- Adapters ----------------------------------------------------------------

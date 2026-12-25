@@ -48,7 +48,7 @@ export interface BrowserSessionDeps {
       subscribe(panelId: string, cb: (entries: BrowserDownloadEntry[]) => void): () => void
     }
   }
-  /** Workspace settings: `browserSearchEngine`. */
+  /** Machine settings: `browserSearchEngine`. */
   settings: { get(key: string): unknown }
   /** The workspace's files: a typed path or `file://` URL loads the
    *  workspace's file through `serveUrl`, never the client's disk. */

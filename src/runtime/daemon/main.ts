@@ -1,74 +1,58 @@
 // The daemon program, bundled as `runtime.cjs`:
-//   node runtime.cjs serve <root> [--detach]
-//   node runtime.cjs bridge <root>
-// Without `--detach` it serves the workspace in this process. With it, it
-// starts a detached copy of itself (stdio to `<data>/logs/`) and returns once
-// that copy's socket answers, or at once when a runtime already serves root.
-// `bridge` starts the runtime the same way when nothing answers, then carries
+//   node runtime.cjs serve [--detach]
+//   node runtime.cjs bridge
+// Without `--detach` it serves this user's Cate home in this process. With it,
+// it starts a detached copy of itself (stdio to `machine/logs/`) and returns
+// once that copy's socket answers, or at once when one already runs.
+// `bridge` starts the daemon the same way when nothing answers, then carries
 // its local socket over stdin and stdout: a client that can run a command on
 // this machine (ssh, wsl.exe, `cate serve`) reaches the runtime as a local
 // client does.
 
 import './loadPty'
-import os from 'node:os'
 import path from 'node:path'
 import { createConsoleSink, combineSinks, createLogger, installLogSink } from '@kernel/log/contract'
 import { createFileSink } from '@kernel/log/node'
-import { runtimeIdFromCanonicalRoot } from '@runtime/data/contract'
-import { canonicalRoot, cateHome, ensureLocalEndpoint, workspaceDataDir } from '@runtime/data/node'
-import { ensureDataDir } from '@runtime/data/runtime'
+import { cateHome, ensureLocalEndpoint } from '@runtime/data/node'
+import { ensureMachineDir } from '@runtime/data/runtime'
 import { dialLocal, dialLocalRetrying } from '@runtime/transports/node'
 import type { ByteDuplex } from '@kernel/rpc/contract'
-import { BRIDGE_READY, installDirFromExecPath, installLayout, parseDaemonArgv, RUNTIME_BUILD, RUNTIME_RELEASE, RUNTIME_VERSION, START_LOCAL_BUDGET_MS, type ServeArgs } from './contract'
-import { prepareDaemonProcess, serveWorkspace } from './entry'
+import { BRIDGE_READY, installDirFromExecPath, installLayout, parseDaemonArgv, RUNTIME_BUILD, RUNTIME_RELEASE, RUNTIME_VERSION, START_LOCAL_BUDGET_MS } from './contract'
+import { prepareDaemonProcess, serveMachine } from './entry'
 import { pruneRuntimeInstalls, releaseRuntimeInUse, spawnDetachedDaemon } from './node'
 
 const log = createLogger('daemon')
 
-/** Connects to the runtime of `root`, starting a detached one from this
- *  program when nothing answers. */
-async function connectOrStart(rootArg: string): Promise<{ root: string; endpoint: string; duplex: ByteDuplex }> {
-  const root = await canonicalRoot(rootArg)
-  const runtimeId = runtimeIdFromCanonicalRoot(root)
-  const paths = await ensureDataDir(workspaceDataDir(runtimeId, os.homedir()))
-  const endpoint = await ensureLocalEndpoint(paths.dir, runtimeId)
+/** Connects to the daemon, starting a detached one from this program when
+ *  nothing answers. */
+async function connectOrStart(): Promise<ByteDuplex> {
+  const paths = await ensureMachineDir(cateHome())
+  const endpoint = await ensureLocalEndpoint()
   try {
-    return { root, endpoint, duplex: await dialLocal(endpoint, { timeoutMs: 1000 }) }
+    return await dialLocal(endpoint, { timeoutMs: 1000 })
   } catch { /* not running */ }
   spawnDetachedDaemon({
     node: process.execPath,
     bundle: process.argv[1],
-    args: { root },
     logFile: path.join(paths.logs, 'daemon.out.log'),
   })
   try {
-    return { root, endpoint, duplex: await dialLocalRetrying(endpoint, { budgetMs: START_LOCAL_BUDGET_MS }) }
+    return await dialLocalRetrying(endpoint, { budgetMs: START_LOCAL_BUDGET_MS })
   } catch (err) {
     throw new Error(`${(err as Error).message}; see ${paths.logs}`)
   }
 }
 
-async function detach(args: ServeArgs): Promise<number> {
-  try {
-    const { duplex } = await connectOrStart(args.root)
-    duplex.close()
-    return 0
-  } catch (err) {
-    process.stderr.write(`cate runtime: ${(err as Error).message}\n`)
-    return 1
-  }
+async function detach(): Promise<number> {
+  const duplex = await connectOrStart()
+  duplex.close()
+  return 0
 }
 
-/** Carries the runtime's local socket over stdin and stdout until either
- *  side closes. */
-async function bridge(rootArg: string): Promise<number> {
-  let duplex: ByteDuplex
-  try {
-    duplex = (await connectOrStart(rootArg)).duplex
-  } catch (err) {
-    process.stderr.write(`cate runtime: ${(err as Error).message}\n`)
-    return 1
-  }
+/** Carries the daemon's local socket over stdin and stdout until either side
+ *  closes. */
+async function bridge(): Promise<number> {
+  const duplex = await connectOrStart()
   process.stdout.write(BRIDGE_READY)
   return new Promise((resolve) => {
     const done = () => resolve(0)
@@ -81,26 +65,20 @@ async function bridge(rootArg: string): Promise<number> {
   })
 }
 
-async function serve(args: ServeArgs): Promise<number> {
-  const root = await canonicalRoot(args.root)
-  const dataDir = workspaceDataDir(runtimeIdFromCanonicalRoot(root), os.homedir())
+async function serve(): Promise<number> {
+  const paths = await ensureMachineDir(cateHome())
   // Warnings go to the terminal of a daemon run in the foreground; a
   // detached daemon's stdout is daemon.out.log, which they would only grow
   // (they are in the rotated daemon.log).
-  const file = createFileSink({ file: path.join(dataDir, 'logs', 'daemon.log') })
+  const file = createFileSink({ file: path.join(paths.logs, 'daemon.log') })
   installLogSink(process.stdout.isTTY ? combineSinks(file, createConsoleSink('warn')) : file)
-  log.info('starting runtime %s for %s (pid %d)', RUNTIME_BUILD || RUNTIME_VERSION, root, process.pid)
+  log.info('starting runtime %s (pid %d)', RUNTIME_BUILD || RUNTIME_VERSION, process.pid)
 
   // The login shell environment is captured once the socket is bound, so a
   // slow shell profile does not hold up the client's start.
-  const result = await serveWorkspace({ root, log, prepareProcess: prepareDaemonProcess })
-  if (result.kind === 'nested') {
-    log.error(result.message)
-    await result.closed
-    return 1
-  }
+  const result = await serveMachine({ log, prepareProcess: prepareDaemonProcess })
   if (result.kind === 'running') {
-    log.info('%s is already served on %s', root, result.endpoint)
+    log.info('this machine is already served on %s', result.endpoint)
     return 0
   }
   const { daemon } = result
@@ -118,7 +96,7 @@ async function serve(args: ServeArgs): Promise<number> {
   process.once('SIGTERM', onSignal)
   process.once('SIGINT', onSignal)
   // A stray rejection must not end every terminal and agent of the
-  // workspace. A thrown error leaves the process in an unknown state: stop
+  // machine. A thrown error leaves the process in an unknown state: stop
   // as on a signal (state files first), then exit.
   process.on('unhandledRejection', (reason) => log.error('unhandledRejection in runtime pid %d: %O', process.pid, reason))
   let crashed = false
@@ -135,7 +113,6 @@ async function serve(args: ServeArgs): Promise<number> {
     spawnDetachedDaemon({
       node: next.node,
       bundle: next.bundle,
-      args: { root },
       logFile: path.join(daemon.paths.logs, 'daemon.out.log'),
     })
     log.info('restarting into %s', reason.version)
@@ -153,10 +130,13 @@ async function main(): Promise<void> {
     process.stderr.write(`${parsed.message}\n`)
     process.exit(2)
   }
-  const code = parsed.command === 'bridge'
-    ? await bridge(parsed.root)
-    : parsed.args.detach ? await detach(parsed.args) : await serve(parsed.args)
-  process.exit(code)
+  if (parsed.command === 'serve' && !parsed.detach) process.exit(await serve())
+  try {
+    process.exit(parsed.command === 'bridge' ? await bridge() : await detach())
+  } catch (err) {
+    process.stderr.write(`cate runtime: ${(err as Error).message}\n`)
+    process.exit(1)
+  }
 }
 
 main().catch((err) => {

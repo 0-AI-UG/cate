@@ -1,5 +1,6 @@
-// The app's home lists threads waiting on the person, followed by paired
-// workspaces. The core matches search for both lists.
+// The app's home lists threads waiting on the person, followed by the
+// computers with their workspaces, open or not. The core matches search for
+// both lists.
 
 import SwiftUI
 
@@ -7,14 +8,15 @@ struct HomeView: View {
     @Environment(CoreHost.self) private var core
     @Environment(\.palette) private var palette
     @Environment(\.navigate) private var navigate
-    let join: () -> Void
+    let connect: () -> Void
     @State private var query = ""
     @State private var closing: String?
+    @State private var managing: WorkspaceChange?
     @State private var choosingWorkspace = false
 
     var body: some View {
         Group {
-            if !core.ready, core.workspaces.isEmpty, core.closed.isEmpty {
+            if !core.ready, core.computers.isEmpty {
                 ProgressView()
             } else {
                 list
@@ -27,6 +29,7 @@ struct HomeView: View {
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search agents, terminals, workspaces")
         .onChange(of: query) { _, query in core.setSearch(query) }
         .closeDialog($closing)
+        .workspaceChange($managing)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 NavigationLink(value: DeviceSettingsRoute()) {
@@ -34,7 +37,7 @@ struct HomeView: View {
                 }
             }
             ToolbarItem(placement: .primaryAction) {
-                Button("Join a workspace", systemImage: "plus", action: join)
+                Button("Connect a computer", systemImage: "plus", action: connect)
                     .disabled(!core.ready)
             }
         }
@@ -43,13 +46,13 @@ struct HomeView: View {
         }
     }
 
-    private var noWorkspaces: some View {
+    private var noComputers: some View {
         ContentUnavailableView {
-            Label("No workspaces", systemImage: "desktopcomputer")
+            Label("No computers", systemImage: "desktopcomputer")
         } description: {
-            Text("Pair this phone with a workspace open on your computer, then follow and steer its agents from here.")
+            Text("Connect this phone to a computer and all its workspaces, then follow and steer its agents from here.")
         } actions: {
-            Button("Join a workspace", action: join).buttonStyle(.glassProminent)
+            Button("Connect a computer", action: connect).buttonStyle(.glassProminent)
         }
     }
 
@@ -76,7 +79,7 @@ struct HomeView: View {
         .padding(.bottom, 8)
         .confirmationDialog("New agent in", isPresented: $choosingWorkspace, titleVisibility: .visible) {
             ForEach(connected) { workspace in
-                Button(workspace.name) { navigate(NewAgentRoute(workspaceId: workspace.id)) }
+                Button(core.computers.count > 1 ? "\(workspace.name) on \(core.computer(workspace.machine)?.name ?? "")" : workspace.name) { navigate(NewAgentRoute(workspaceId: workspace.id)) }
             }
         }
     }
@@ -85,9 +88,9 @@ struct HomeView: View {
         let query = core.search.query
         let matchingIDs = Set(core.search.workspaceIds)
         let workspaces = core.workspaces.filter { query.isEmpty || matchingIDs.contains($0.id) }
-        let closed = core.closed.filter { query.isEmpty || matchingIDs.contains($0.id) }
+        let computers = core.computers.filter { computer in query.isEmpty || workspaces.contains { $0.machine == computer.id } }
         return List {
-            if !query.isEmpty, core.threads.isEmpty, workspaces.isEmpty, closed.isEmpty, core.unreportedAgents == nil {
+            if !query.isEmpty, core.threads.isEmpty, workspaces.isEmpty, core.unreportedAgents == nil {
                 ContentUnavailableView.search(text: query).listRowBackground(Color.clear)
             } else {
                 Section {
@@ -107,38 +110,49 @@ struct HomeView: View {
                 }
                 .listRowBackground(palette.surface)
             }
-            if query.isEmpty || !workspaces.isEmpty || !closed.isEmpty {
+            if core.computers.isEmpty, query.isEmpty {
+                Section { noComputers } header: { sectionTitle("Workspaces") }
+                    .listRowBackground(palette.surface)
+            }
+            ForEach(computers) { computer in
+                let own = workspaces.filter { $0.machine == computer.id }
                 Section {
-                    if workspaces.isEmpty, closed.isEmpty {
-                        noWorkspaces
-                    }
-                    ForEach(workspaces) { workspace in
+                    ForEach(own) { workspace in
                         NavigationLink(value: workspace.id) {
-                            workspaceLabel(workspace.name, summary: workspace.summary)
+                            WorkspaceRow(workspace: workspace, reachable: computer.connection.usable)
                         }
+                        // By name alone, whatever state the row shows.
+                        .accessibilityIdentifier(workspace.name)
                         .swipeActions {
-                            Button("Forget", role: .destructive) { Task { await core.forget(workspace.id) } }
-                            Button("Close") { closing = workspace.id }
-                                .tint(palette.textMuted)
+                            if workspace.connection.kind != .closed {
+                                Button("Close") { closing = workspace.id }
+                                    .tint(palette.textMuted)
+                            }
+                        }
+                        .contextMenu {
+                            Button("Rename", systemImage: "pencil") { managing = .rename(workspace) }
+                                .disabled(!computer.connection.usable)
+                            Button("Remove Workspace", systemImage: "trash", role: .destructive) { managing = .remove(workspace) }
+                                .disabled(!computer.connection.usable)
                         }
                     }
-                    ForEach(closed) { workspace in
-                        Button { Task { await core.open(workspace.id) } } label: {
-                            workspaceLabel(workspace.name, summary: "Closed on this phone", closed: true)
-                        }
-                        .swipeActions {
-                            Button("Forget", role: .destructive) { Task { await core.forget(workspace.id) } }
-                        }
+                    if own.isEmpty, computer.connection.usable {
+                        Text("No workspaces yet")
+                            .font(.subheadline)
+                            .foregroundStyle(.theme(\.textSecondary))
                     }
                 } header: {
-                    sectionTitle("Workspaces")
+                    VStack(alignment: .leading, spacing: 2) {
+                        if computer.id == computers.first?.id { sectionTitle("Workspaces") }
+                        ComputerHeading(computer: computer)
+                    }
                 }
                 .listRowBackground(palette.surface)
             }
         }
         .listSectionSpacing(14)
         .scrollContentBackground(.hidden)
-        .refreshable { await core.openAll() }
+        .refreshable { await core.retryAll() }
     }
 
     private func sectionTitle(_ title: LocalizedStringKey) -> some View {
@@ -149,16 +163,135 @@ struct HomeView: View {
             .padding(.vertical, 4)
             .accessibilityAddTraits(.isHeader)
     }
+}
 
-    private func workspaceLabel(_ name: String, summary: String, closed: Bool = false) -> some View {
+/// A change a person asked for in a workspace's row.
+private enum WorkspaceChange {
+    /// For everyone.
+    case rename(Workspace)
+    /// Off its computer's list, for everyone.
+    case remove(Workspace)
+}
+
+private extension View {
+    /// Asks what the change needs asking, then does it.
+    func workspaceChange(_ change: Binding<WorkspaceChange?>) -> some View {
+        modifier(WorkspaceChangeDialog(change: change))
+    }
+}
+
+private struct WorkspaceChangeDialog: ViewModifier {
+    @Environment(CoreHost.self) private var core
+    @Binding var change: WorkspaceChange?
+    @State private var renaming: Workspace?
+    @State private var name = ""
+    @State private var question: Question?
+    @State private var failure: OpFailure?
+
+    private struct Question {
+        let warning: WorkspaceWarning
+        let confirm: String
+        let run: () async -> ActionResult
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: change != nil) { _, asked in
+                guard asked, let next = change else { return }
+                change = nil
+                Task { await ask(next) }
+            }
+            .alert(
+                "Rename Workspace",
+                isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
+                presenting: renaming
+            ) { workspace in
+                TextField("Name", text: $name)
+                Button("Rename") {
+                    let next = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !next.isEmpty { run { await core.rename(workspace.id, to: next) } }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("The name changes for everyone.")
+            }
+            .alert(
+                question?.warning.message ?? "",
+                isPresented: Binding(get: { question != nil }, set: { if !$0 { question = nil } }),
+                presenting: question
+            ) { question in
+                Button(question.confirm, role: .destructive) { run(question.run) }
+                Button("Cancel", role: .cancel) {}
+            } message: { question in
+                Text(question.warning.detail)
+            }
+            .alert(item: $failure) { Alert(title: Text($0.message)) }
+    }
+
+    private func ask(_ change: WorkspaceChange) async {
+        switch change {
+        case .rename(let workspace):
+            name = workspace.name
+            renaming = workspace
+        case .remove(let workspace):
+            let id = workspace.id
+            guard let warning = await core.removeWarning(id) else { return }
+            question = Question(warning: warning, confirm: "Remove") { await core.remove(id) }
+        }
+    }
+
+    private func run(_ work: @escaping () async -> ActionResult) {
+        Task {
+            let result = await work()
+            if !result.ok { failure = OpFailure(message: result.message ?? "Could not change the workspace.") }
+        }
+    }
+}
+
+/// A computer over its workspaces: its name and, once for all of them, how it
+/// is while it is not connected. Tapping opens its settings.
+private struct ComputerHeading: View {
+    @Environment(\.navigate) private var navigate
+    let computer: Computer
+
+    var body: some View {
+        Button { navigate(ComputerRoute(id: computer.id)) } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "desktopcomputer")
+                Text(computer.name).fontWeight(.semibold).lineLimit(1)
+                if !computer.connection.title.isEmpty {
+                    Text(computer.connection.title).foregroundStyle(.theme(\.textMuted)).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.theme(\.textMuted))
+            }
+            .font(.subheadline)
+            .foregroundStyle(.theme(\.textSecondary))
+            .textCase(nil)
+            .padding(.vertical, 4)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens the computer's settings")
+    }
+}
+
+/// A workspace and how it is; faded while its computer, whose heading says
+/// why, is not connected.
+private struct WorkspaceRow: View {
+    let workspace: Workspace
+    let reachable: Bool
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(name).font(.headline).foregroundStyle(.theme(\.textPrimary))
-            Text(summary)
+            Text(workspace.name).font(.headline).foregroundStyle(.theme(\.textPrimary))
+            Text(reachable ? workspace.summary : workspace.root)
                 .font(.subheadline)
-                .foregroundStyle(closed ? palette.textMuted : palette.textSecondary)
+                .foregroundStyle(.theme(\.textSecondary))
                 .lineLimit(2)
         }
         .padding(.vertical, 2)
+        .opacity(reachable ? 1 : 0.55)
     }
 }
 
@@ -258,9 +391,9 @@ struct ThreadRow: View {
         .foregroundStyle(.theme(\.textPrimary))
     }
 
-    /// "workspace · worktree".
+    /// "workspace · worktree", with its computer when there are several.
     private var subtitle: String {
-        [thread.workspaceName, thread.worktree]
+        [thread.workspaceName, core.computers.count > 1 ? thread.machineName : nil, thread.worktree]
             .compactMap { $0 }
             .filter { !$0.isEmpty }
             .joined(separator: " · ")
@@ -320,16 +453,13 @@ private struct AttentionText: View {
 }
 
 private extension Workspace {
-    /// Where it runs and how it is: its agents while connected, else its
-    /// connection in the core's words.
+    /// Its agents while this phone is in it, else how it is.
     var summary: String {
-        let state: String
-        if connection.kind == .connected {
-            state = agents.isEmpty ? "No agents" : agents.count == 1 ? "1 agent" : "\(agents.count) agents"
-        } else {
-            state = connection.title.isEmpty ? connection.text : connection.title
+        switch connection.kind {
+        case .connected where connection.title.isEmpty:
+            agents.isEmpty ? "No agents" : agents.count == 1 ? "1 agent" : "\(agents.count) agents"
+        case .closed: open ? "Open on the computer" : "Not open"
+        default: connection.title
         }
-        // No machine yet for a remembered workspace before the core's first state.
-        return machineName.isEmpty ? state : "\(machineName) · \(state)"
     }
 }

@@ -2,8 +2,8 @@
 // hidden web view. The app reads its state (pushed on every change, decoded
 // off the main thread and taken part by part: `workspaces`, each observed on
 // its own) and asks it to act (`call`, the core API in
-// src/shells/mobile/contract.ts). The workspace list is remembered, so it
-// shows while the core starts.
+// src/shells/mobile/contract.ts). The computers and their workspaces are
+// remembered, so they show while the core starts.
 
 import CryptoKit
 import Foundation
@@ -15,11 +15,11 @@ import WebKit
 final class CoreHost {
     /// This client's id, as browser sessions name it.
     private(set) var clientId = ""
-    /// Every paired workspace; remembered ones, connecting, until the core's
-    /// first state.
+    /// The computers this phone is connected with; remembered ones,
+    /// connecting, until the core's first state.
+    private(set) var computers: [Computer]
+    /// The workspaces of every computer, open or not.
     private(set) var workspaces: [Workspace]
-    /// Paired workspaces closed on this phone, to open again.
-    private(set) var closed: [ClosedWorkspace] = []
     /// A workspace that must be trusted before it runs anything.
     private(set) var trustPrompt: TrustPrompt?
     /// Where a tapped web link opens (`ask`, `cate`, `external`).
@@ -72,7 +72,7 @@ final class CoreHost {
     @ObservationIgnored private var pushed = 0
     @ObservationIgnored private var taken = 0
 
-    private static let rememberedKey = "workspaces.remembered"
+    private static let rememberedKey = "computers.remembered"
     private static let themeKey = "theme.remembered"
 
     func confirm(_ request: Confirmation) async -> Bool {
@@ -92,8 +92,9 @@ final class CoreHost {
 
     init() {
         let remembered = (UserDefaults.standard.data(forKey: Self.rememberedKey))
-            .flatMap { try? JSONDecoder().decode([RememberedWorkspace].self, from: $0) } ?? []
-        workspaces = remembered.map { Workspace($0.state) }
+            .flatMap { try? JSONDecoder().decode(RememberedList.self, from: $0) } ?? RememberedList()
+        computers = remembered.computers
+        workspaces = remembered.workspaceStates.map { Workspace($0) }
         theme = UserDefaults.standard.data(forKey: Self.themeKey).flatMap { try? JSONDecoder().decode(CoreTheme.self, from: $0) }
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(AppSchemeHandler(), forURLScheme: AppSchemeHandler.scheme)
@@ -140,7 +141,7 @@ final class CoreHost {
         if trustPrompt != state.trustPrompt { trustPrompt = state.trustPrompt }
         if linkOpenTarget != state.linkOpenTarget { linkOpenTarget = state.linkOpenTarget }
         if linkPrompt != state.linkPrompt { linkPrompt = state.linkPrompt }
-        if closed != state.closed { closed = state.closed }
+        if computers != state.machines { computers = state.machines }
         if threads != state.threads { threads = state.threads }
         if unreportedAgents != state.unreportedAgents { unreportedAgents = state.unreportedAgents }
         if search != state.search { search = state.search }
@@ -157,12 +158,12 @@ final class CoreHost {
         }
         if next.map(\.id) != workspaces.map(\.id) { workspaces = next }
         loopback.keep(connected: Set(state.workspaces.filter { $0.connection.kind == .connected }.map(\.id)))
-        remember(state.workspaces.map { RememberedWorkspace(id: $0.id, name: $0.name, runtimeId: $0.runtimeId) })
+        remember(RememberedList(state))
     }
 
-    @ObservationIgnored private var remembered: [RememberedWorkspace]?
+    @ObservationIgnored private var remembered: RememberedList?
 
-    private func remember(_ list: [RememberedWorkspace]) {
+    private func remember(_ list: RememberedList) {
         guard list != remembered else { return }
         remembered = list
         if let data = try? JSONEncoder().encode(list) { UserDefaults.standard.set(data, forKey: Self.rememberedKey) }
@@ -217,36 +218,72 @@ final class CoreHost {
         }
     }
 
-    // MARK: Workspaces
+    // MARK: Computers
 
-    func join(_ input: String) async -> JoinResult {
+    /// Connects this phone to a computer and all its workspaces.
+    func pair(_ input: String) async -> ActionResult { await action("machines.pair", ["input": input]) }
+    /// What to ask before forgetting it, in the core's words.
+    func forgetWarning(computer: String) async -> WorkspaceWarning? {
+        try? await call("machines.forgetWarning", ["machine": computer], as: WorkspaceWarning.self)
+    }
+    /// Removes the computer and all its workspaces from this phone, with what
+    /// their web pages stored here.
+    func forget(computer: String) async {
+        struct Forgotten: Decodable { let workspaceIds: [String] }
+        guard let forgotten = try? await call("machines.forget", ["machine": computer], as: Forgotten.self) else { return }
+        for id in forgotten.workspaceIds {
+            await webDataStore(id).removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+            dataStores[id] = nil
+        }
+    }
+    func retry(computer: String) async { await call("machines.retry", ["machine": computer]) }
+    /// Tries every computer that is not connected again.
+    func retryAll() async { await call("machines.retryAll", [:]) }
+    /// Updates the computer to this app's version; resolves once it answers
+    /// again.
+    func update(computer: String) async -> ActionResult { await action("machines.update", ["machine": computer]) }
+
+    func folders(computer: String, path: String) async throws -> FolderListing {
+        try await call("machines.folders", ["machine": computer, "path": path], as: FolderListing.self)
+    }
+
+    /// Makes a folder of the computer a workspace there.
+    func addFolder(computer: String, root: String) async -> AddFolderResult {
         do {
-            return try await call("workspaces.join", ["input": input], as: JoinResult.self)
+            return try await call("machines.addFolder", ["machine": computer, "root": root], as: AddFolderResult.self)
         } catch {
-            return JoinResult(ok: false, workspaceId: nil, message: error.localizedDescription)
+            return AddFolderResult(ok: false, workspaceId: nil, message: error.localizedDescription)
         }
     }
 
+    func computer(_ id: String?) -> Computer? {
+        computers.first { $0.id == id }
+    }
+
+    // MARK: Workspaces
+
+    /// Opens it on this phone, and on its computer when it is not open there.
     func open(_ workspaceId: String) async { await call("workspaces.open", ["workspaceId": workspaceId]) }
     /// What to ask before closing it, or nil when closing stops no running work.
     func closeWarning(_ workspaceId: String) async -> WorkspaceWarning? {
         (try? await call("workspaces.closeWarning", ["workspaceId": workspaceId], as: WorkspaceWarning?.self)) ?? nil
     }
-    /// Closes it on this phone, as every client closes a workspace: by
-    /// default its runtime stops once nobody else uses it.
+    /// Leaves it on this phone; its computer closes it unless something holds
+    /// it.
     func close(_ workspaceId: String) async { await call("workspaces.close", ["workspaceId": workspaceId]) }
     /// What to ask before stopping it for everyone, in the core's words.
     func stopWarning(_ workspaceId: String) async -> WorkspaceWarning? {
         try? await call("workspaces.stopWarning", ["workspaceId": workspaceId], as: WorkspaceWarning.self)
     }
-    func stop(_ workspaceId: String) async { await call("workspaces.stop", ["workspaceId": workspaceId]) }
-    func retry(_ workspaceId: String) async { await call("workspaces.retry", ["workspaceId": workspaceId]) }
-    /// Updates the workspace's older runtime to this app's version; resolves
-    /// once it answers again.
-    func updateRuntime(_ workspaceId: String) async -> ActionResult {
-        await action("workspaces.updateRuntime", ["workspaceId": workspaceId])
+    func stop(_ workspaceId: String) async -> ActionResult { await action("workspaces.stop", ["workspaceId": workspaceId]) }
+    /// Renames it for everyone.
+    func rename(_ workspaceId: String, to name: String) async -> ActionResult { await action("workspaces.rename", ["workspaceId": workspaceId, "name": name]) }
+    func removeWarning(_ workspaceId: String) async -> WorkspaceWarning? {
+        try? await call("workspaces.removeWarning", ["workspaceId": workspaceId], as: WorkspaceWarning.self)
     }
-    func forget(_ workspaceId: String) async { await call("workspaces.forget", ["workspaceId": workspaceId]) }
+    /// Takes it off its computer's list, for everyone.
+    func remove(_ workspaceId: String) async -> ActionResult { await action("workspaces.remove", ["workspaceId": workspaceId]) }
+    func retry(_ workspaceId: String) async { await call("workspaces.retry", ["workspaceId": workspaceId]) }
 
     func workspace(_ id: String) -> Workspace? {
         workspaces.first { $0.id == id }
@@ -472,24 +509,17 @@ extension CoreHost {
         }
     }
 
-    /// The workspace that runtime serves, if this phone is paired with it.
-    func workspace(runtimeId: String) -> Workspace? {
-        workspaces.first { $0.runtimeId == runtimeId }
+    /// The workspace a push names, by its computer's network id and its id
+    /// there; nil when this phone does not know it.
+    func pushedWorkspace(machineId: String, workspace: String) async -> String? {
+        (try? await call("workspaces.pushed", ["machineId": machineId, "workspace": workspace], as: String?.self)) ?? nil
     }
 
-    /// Connects to every paired workspace that is not open, so the agents
-    /// home sees all of them.
-    func openAll() async {
-        for workspace in workspaces where workspace.connection.kind == .closed {
-            await open(workspace.id)
-        }
-    }
-
-    /// Waits up to `timeout` for the workspace to connect (a notification's
-    /// action can arrive before the app reconnected).
+    /// Opens the workspace and waits up to `timeout` for it to connect (a
+    /// notification's action can arrive before the app reconnected).
     func connected(_ workspaceId: String, timeout: Duration = .seconds(10)) async -> Bool {
         await whenReady()
-        if workspace(workspaceId)?.connection.kind == .closed { await open(workspaceId) }
+        await open(workspaceId)
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
             if workspace(workspaceId)?.connection.kind == .connected { return true }

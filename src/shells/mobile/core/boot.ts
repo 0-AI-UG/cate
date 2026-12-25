@@ -1,26 +1,25 @@
 // Starting the client core on a phone: the device, the
-// client identity, the connections and the workspace list, over the native
+// client identity, the connections and the list of computers, over the native
 // bridge. No UI here; the app renders the core's state natively.
 
-import type { RuntimeUpdates, ShellTransports, WorkspaceConnections } from '@client/connections'
+import type { Connections, RuntimeUpdates, ShellTransports } from '@client/connections'
 import { startClientCore } from '@client/core'
 import { installLinkSettings } from '@client/host'
 import { PANEL_DEFINITIONS } from '@panels/definitions'
-import type { WorkspaceList } from '@client/workspaces'
+import type { MachineList } from '@client/machines'
 import { knownFeatures } from '@kernel/rpc/contract'
 import { RUNTIME_BUILD, RUNTIME_VERSION } from '@runtime/daemon/contract'
-import { KnownRuntimes } from '@runtime/pairing/client'
 import { encodePublicKey } from '@runtime/security/contract'
 import type { MobileBridge } from '../contract'
 import { createDeviceStore, loadDeviceKeys } from './device'
 import { createMobileShellTransports } from './transports'
-import { RUNTIME_CAPABILITIES } from '@panels/capabilities'
+import { MACHINE_CAPABILITIES, WORKSPACE_CAPABILITIES } from '@panels/capabilities'
 import { sharedClientSettingsTable, type SharedClientSettings } from '@panels/settings'
 import { createClientSettingsStore, type ClientSettingsStore } from '@kernel/settings/client'
 
 export interface MobileClient {
-  connections: WorkspaceConnections
-  workspaces: WorkspaceList
+  connections: Connections
+  machines: MachineList
   /** Bringing runtimes of another version in line with this app. */
   runtimeUpdates: RuntimeUpdates
   /** Runtime release associated with this core; compatibility gates connecting. */
@@ -39,11 +38,10 @@ export async function bootMobileClient(bridge: MobileBridge): Promise<MobileClie
     bridge,
     deviceKeys,
     deviceName: info.device,
-    pins: new KnownRuntimes(device),
   })
   // The core is built from this checkout's sources, like the runtime it
   // talks to, so it carries the same version.
-  const { connections, workspaces, runtimeUpdates } = await startClientCore({
+  const { connections, machines, runtimeUpdates } = await startClientCore({
     device: { name: info.device, publicKey: encodePublicKey(deviceKeys.publicKey) },
     features: knownFeatures(info.features),
     deviceStore: device,
@@ -51,14 +49,14 @@ export async function bootMobileClient(bridge: MobileBridge): Promise<MobileClie
     version: RUNTIME_VERSION,
     build: RUNTIME_BUILD,
     panels: PANEL_DEFINITIONS,
-    capabilities: RUNTIME_CAPABILITIES,
+    capabilities: { machine: MACHINE_CAPABILITIES, workspace: WORKSPACE_CAPABILITIES },
   })
   const settings = createClientSettingsStore(device, sharedClientSettingsTable)
   await settings.load()
   installLinkSettings(settings)
   return {
     connections,
-    workspaces,
+    machines,
     runtimeUpdates,
     version: RUNTIME_VERSION,
     pair: transports.pair!,

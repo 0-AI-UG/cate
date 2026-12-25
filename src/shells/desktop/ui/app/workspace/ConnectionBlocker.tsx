@@ -1,4 +1,4 @@
-// A workspace whose runtime is not connected, for whatever reason, cannot be
+// A workspace that is not connected, for whatever reason, cannot be
 // used: its content is inert until the connection is back. Reconnection keeps
 // the canvas visible with a compact notice; decisions use a blocking card. The
 // cover says what is wrong and offers the action that fixes it. It covers
@@ -6,7 +6,7 @@
 // incompatible runtime is resolved right here (RuntimeMismatchCard), which
 // stays up through the restart of an update. Every other state shows the
 // core's status (`connectionStatus`) and its actions, and while the
-// connection waits for a runtime install (this device's, or the machine's),
+// connection waits for an install of Cate (here, or on the machine),
 // how far it is.
 //
 // A dip that recovers quickly (a reconnect) is not worth a flash, so
@@ -19,13 +19,12 @@
 // It covers a workspace that was shown already; until then WorkspaceGate
 // (opening/) shows the workspace's opening surface, with the same cards.
 
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { AlertCircle, ChevronRight } from 'lucide-react'
 import { clientUi } from '@kernel/interaction'
-import { BACKDROP, CARD_SURFACE, DIALOG_TOP, ListRow, ListSection, MUTED_TEXT, ModalCard, Spinner, COMPACT_DIALOG_WIDTH, useListNavigation, IconButton } from '../../kernel/interaction'
+import { CARD_SURFACE, DialogPlace, ListRow, ListSection, MUTED_TEXT, PlaceDialog, Spinner, useListNavigation, IconButton } from '../../kernel/interaction'
 import { connectionUsable, type ConnectionState, type WorkspaceConnection } from '@client/connections'
-import { isReconnecting, placementChangesAt } from '@client/workspaces'
-import { machineLabel } from '@runtime/daemon/contract'
+import { isReconnecting, machineOf, placementChangesAt, THIS_MACHINE } from '@client/machines'
 import { useConnectionState } from '../../client/connections'
 import { tryClientApp } from '../app'
 import { connectionActions, statusOf, type ConnectionAction } from '../sidebar/connectionStatus'
@@ -50,9 +49,9 @@ const blocks = (state: ConnectionState) => state.kind !== 'connected' && state.k
 export function useWorkspaceBlock(workspaceId: string | null) {
   const connection = useWorkspaceConnection(workspaceId)
   const state = useConnectionState(connection)
-  const updating = useRuntimeUpdate(connection) !== null
-  const mismatch = useRequiredRuntimeUpdate(connection)
-  const updateFailure = useRuntimeUpdateFailure(connection)
+  const updating = useRuntimeUpdate(connection?.machine) !== null
+  const mismatch = useRequiredRuntimeUpdate(connection?.machine)
+  const updateFailure = useRuntimeUpdateFailure(connection?.machine)
   const immediate = !!mismatch || updating || !!updateFailure || state.kind === 'incompatible' || state.kind === 'refused' || state.kind === 'stopped'
   const [graced, setGraced] = useState(false)
   useEffect(() => {
@@ -90,13 +89,17 @@ export function ConnectionBlocker({ workspaceId, children }: { workspaceId: stri
   return (
     <div className="relative h-full">
       <div ref={content} className="h-full">{children}</div>
-      {blocked && (
-        <div className={`absolute inset-0 z-[1000] flex justify-center ${quiet ? 'items-center bg-transparent p-3' : `items-start overflow-y-auto ${DIALOG_TOP} ${BACKDROP}`}`} data-connection-blocker>
-          {(mismatch || updating) && connection
-            ? <RuntimeMismatchCard connection={connection} />
-            : <ConnectionStatusCard workspaceId={workspaceId} connection={connection} state={state} compact={quiet} />}
+      {blocked && (quiet ? (
+        <div className="absolute inset-0 z-[1000] flex items-center justify-center bg-transparent p-3" data-connection-blocker>
+          <ConnectionStatusCard workspaceId={workspaceId} connection={connection} state={state} compact />
         </div>
-      )}
+      ) : (
+        <DialogPlace className="z-[1000]" data-connection-blocker>
+          {(mismatch || updating) && connection
+            ? <RuntimeMismatchCard connection={connection.machine} />
+            : <ConnectionStatusCard workspaceId={workspaceId} connection={connection} state={state} />}
+        </DialogPlace>
+      ))}
     </div>
   )
 }
@@ -106,9 +109,9 @@ export function ConnectionBlocker({ workspaceId, children }: { workspaceId: stri
 export function ConnectionStatusCard({ workspaceId, connection, state, compact = false }: { compact?: boolean; workspaceId: string | null; connection: WorkspaceConnection | undefined; state: ConnectionState }): JSX.Element {
   const status = statusOf(connection, state)
   const actions = connectionActions(connection, state)
-  const entry = workspaceId ? tryClientApp()?.workspaces.get(workspaceId) : undefined
-  const install = useInstallProgress(state.kind === 'connecting' ? installTargetOf(entry) : null)
-  const updateFailure = useRuntimeUpdateFailure(connection)
+  const machine = workspaceId ? machineOf(workspaceId) : THIS_MACHINE
+  const install = useInstallProgress(state.kind === 'connecting' ? installTargetOf(machine) : null)
+  const updateFailure = useRuntimeUpdateFailure(connection?.machine)
   return (
     <StatusCard
       title={install ? 'Preparing workspace' : compact ? 'Reconnecting' : state.kind === 'connecting' ? 'Opening workspace' : status?.title}
@@ -119,7 +122,7 @@ export function ConnectionStatusCard({ workspaceId, connection, state, compact =
       compact={compact}
     >
       {updateFailure && <p role="alert" className="break-words px-2.5 pb-2 text-[12px] text-danger">{updateFailure}</p>}
-      {install && <div className="px-2.5 pb-1.5"><InstallProgressView progress={install} where={entry?.kind === 'machine' ? machineLabel(entry.machine) : undefined} /></div>}
+      {install && <div className="px-2.5 pb-1.5"><InstallProgressView progress={install} where={machine === THIS_MACHINE ? undefined : tryClientApp()?.machines.machine(machine)?.name} /></div>}
     </StatusCard>
   )
 }
@@ -136,7 +139,6 @@ export function StatusCard({ title, message, details, busy = false, actions = []
   const [copied, setCopied] = useState(false)
   const [copyFailed, setCopyFailed] = useState(false)
   const [expanded, setExpanded] = useState(false)
-  const nav = useListNavigation({ count: actions.length, onPick: (index) => actions[index].run() })
   useEffect(() => { setCopied(false); setCopyFailed(false) }, [details])
   const copyDetails = async () => {
     try { await clientUi().writeClipboard?.(details ?? ''); setCopied(true); setCopyFailed(false) }
@@ -145,20 +147,22 @@ export function StatusCard({ title, message, details, busy = false, actions = []
   const icon = busy ? <Spinner size={14} /> : <AlertCircle size={16} />
   const status = <span role="status" aria-live="polite">{title}</span>
   const messageLine = message && <span data-status-message className="whitespace-normal break-words">{message}</span>
-  const actionRows = actions.length > 0 && (
+  // One list: the remedies, then what can be done with the details.
+  const diagnostics: ConnectionAction[] = !details || (compact && !expanded) ? [] : [
+    ...(clientUi().writeClipboard ? [{ label: copyFailed ? 'Try copying again' : copied ? 'Copied' : 'Copy diagnostic', run: () => void copyDetails() }] : []),
+    ...(compact ? [] : [{ label: expanded ? 'Hide full text' : 'Show full text', run: () => setExpanded((open) => !open) }]),
+  ]
+  const rows = [...actions, ...diagnostics]
+  const nav = useListNavigation({ count: rows.length, onPick: (index) => rows[index].run() })
+  const list = rows.length > 0 && (
     <div role="listbox" aria-label={title} tabIndex={0} className="flex flex-col gap-px outline-none" onKeyDown={nav.onKeyDown}>
-      {actions.map((action, i) => (
-        <ListRow key={action.label} {...nav.rowProps(i)} label={action.label} />
+      {rows.map((row, i) => (
+        <Fragment key={i < actions.length ? row.label : `details-${i - actions.length}`}>
+          {i === actions.length && <ListSection>Technical details</ListSection>}
+          <ListRow {...nav.rowProps(i)} label={row.label} />
+        </Fragment>
       ))}
     </div>
-  )
-
-  const copyRow = details && clientUi().writeClipboard && (
-    <ListRow
-      role="button"
-      label={copyFailed ? 'Try copying again' : copied ? 'Copied' : 'Copy diagnostic'}
-      onClick={() => void copyDetails()}
-    />
   )
   const fullText = expanded && details && <pre className="mx-2.5 mb-1 mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)] p-2.5 font-mono text-[11px] leading-relaxed text-secondary select-text">{details}</pre>
 
@@ -178,32 +182,17 @@ export function StatusCard({ title, message, details, busy = false, actions = []
           )}
         </div>
         {children}
-        {expanded && copyRow}
         {fullText}
-        {actionRows}
+        {list}
       </section>
     )
   }
 
   return (
-    <section aria-label={title} aria-busy={busy} className="max-w-[92%] min-w-0 text-left" style={{ width: COMPACT_DIALOG_WIDTH }}>
-      <ModalCard icon={busy ? icon : undefined} title={status} subtitle={messageLine} wrapTitle showClose={false} hints={nav.hints} bodyClassName="min-h-0 px-1.5 pb-1.5 pt-0.5">
-        {children}
-        {actionRows}
-        {details && (
-          <>
-            <ListSection>Technical details</ListSection>
-            {copyRow}
-            <ListRow
-              role="button"
-              aria-expanded={expanded}
-              label={expanded ? 'Hide full text' : 'Show full text'}
-              onClick={() => setExpanded((open) => !open)}
-            />
-            {fullText}
-          </>
-        )}
-      </ModalCard>
-    </section>
+    <PlaceDialog label={title} busy={busy} icon={busy ? icon : undefined} title={status} subtitle={messageLine} hints={nav.hints}>
+      {children}
+      {list}
+      {fullText}
+    </PlaceDialog>
   )
 }

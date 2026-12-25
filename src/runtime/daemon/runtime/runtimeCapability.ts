@@ -1,29 +1,28 @@
 import { RpcError } from '@kernel/rpc/contract'
-import type { CapabilityImpl, RpcServer } from '@kernel/rpc/runtime'
-import { buildVersion, compareSemver, isBuildId, type LeaveOutcome, type RuntimeStatus, type RuntimeStopReason, type RuntimeUpdateProgress, type runtimeCapability } from '../contract'
+import type { CapabilityImpl, ConnectionInfo, RpcServer } from '@kernel/rpc/runtime'
+import type { LifecycleBus } from '@kernel/lifecycle/contract'
+import { buildVersion, compareSemver, isBuildId, type RuntimeClientInfo, type RuntimeStatus, type RuntimeStopReason, type RuntimeUpdateProgress, type runtimeCapability } from '../contract'
 import type { NetworkEndpoint } from '@runtime/transports/contract'
 import type { PerfSampler } from './perf'
 
 export interface RuntimeCapabilityDeps {
-  runtimeId: string
-  root: string
+  machineId: string
   /** The machine's name, shown to paired devices. */
   machineName: string
-  /** The machine sleeps on its own. */
-  machineSleeps: boolean
   version: string
+  /** The machine's own channels. */
   rpc: RpcServer
+  /** Tells when a client of the machine's channels comes or goes. */
+  presence: Pick<LifecycleBus, 'onClientConnected' | 'onClientGone'>
+  /** Every client in a workspace. */
+  workspaceClients: () => ConnectionInfo[]
   perf: PerfSampler
   /** Where paired devices reach the runtime now. */
   endpoints: () => NetworkEndpoint[]
-  /** Work is running (busy terminals, agents). */
+  /** Work runs in any workspace (busy terminals, agents). */
   busy: () => boolean
   /** Stops the runtime after the reply is sent. */
   stop: () => void
-  /** What happens once every connection of `device` (its public key) is gone. */
-  whenLeft: (device: string) => LeaveOutcome
-  /** `device` is leaving on purpose. */
-  leave: (device: string) => void
   /** Runs `listener` when the runtime starts stopping, before connections close. */
   onStopping: (listener: (reason: RuntimeStopReason) => void) => () => void
   /** Prepares the install, then returns the action committing the restart.
@@ -41,21 +40,18 @@ export function runtimeCapabilityImpl(deps: RuntimeCapabilityDeps): CapabilityIm
   // Let the reply leave before the socket closes.
   const later = (fn: () => void) => { setTimeout(fn, 20) }
   let updating: Updating | null = null
+  const clients = (): RuntimeClientInfo[] => deps.rpc.connections().flatMap((c) =>
+    c.client ? [{ clientId: c.client.clientId, device: { ...c.client.device }, features: [...c.client.features] }] : [])
   return {
     info: (): RuntimeStatus => ({
-      runtimeId: deps.runtimeId,
-      root: deps.root,
+      machineId: deps.machineId,
       machineName: deps.machineName,
-      machineSleeps: deps.machineSleeps,
       version: deps.version,
       pid: process.pid,
-      clients: deps.rpc.connections().flatMap((c) =>
-        c.client ? [{ clientId: c.client.clientId, device: { ...c.client.device }, features: [...c.client.features] }] : []),
+      clients: clients(),
       endpoints: deps.endpoints(),
     }),
     stop: () => later(deps.stop),
-    whenLeft: (_params, ctx) => deps.whenLeft(ctx.connection.client?.device.publicKey ?? ''),
-    leave: (_params, ctx) => deps.leave(ctx.connection.client?.device.publicKey ?? ''),
     async update({ version, build, ifIdle }, ctx) {
       if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(-[\w.-]+)?$/.test(version)) {
         throw new RpcError('rejected', `invalid version ${String(version)}`)
@@ -69,7 +65,9 @@ export function runtimeCapabilityImpl(deps: RuntimeCapabilityDeps): CapabilityIm
       }
       const assertIdle = () => {
         // An incompatible client cannot use the runtime: it uses nothing.
+        const device = ctx.connection.client?.device.publicKey
         const others = deps.rpc.connections().some((c) => c.client !== null && c.compatible && c.id !== ctx.connection.id)
+          || deps.workspaceClients().some((c) => c.compatible && c.client?.device.publicKey !== device)
         if (others) throw new RpcError('dirty', 'the runtime has other clients', { reason: 'shared' })
         if (deps.busy()) throw new RpcError('dirty', 'the runtime has running work', { reason: 'busy' })
       }
@@ -93,6 +91,12 @@ export function runtimeCapabilityImpl(deps: RuntimeCapabilityDeps): CapabilityIm
     },
     updateProgress: () => updating?.progress ?? null,
     perf: () => deps.perf.sample(),
+    clients: (_params, sink) => {
+      const tell = () => sink.emit(clients())
+      const offs = [deps.presence.onClientConnected(tell), deps.presence.onClientGone(tell)]
+      tell()
+      return () => { for (const off of offs) off() }
+    },
     lifecycle: (_params, sink) => deps.onStopping((reason) => sink.emit({ kind: 'stopping', reason })),
   }
 }

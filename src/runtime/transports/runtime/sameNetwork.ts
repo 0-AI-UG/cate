@@ -18,11 +18,11 @@ import { advertiseRuntime, lanAddresses, type Advertisement } from '../node'
 import type { NetworkPeers } from './networkPeers'
 
 export interface SameNetworkOptions {
-  runtimeId: string
+  machineId: string
   peers: NetworkPeers
   /** Interface to listen on. Default: all. */
   host?: string
-  /** Default: the runtimeId's preferred port, or any free one if it is taken. */
+  /** Default: the machineId's preferred port, or any free one if it is taken. */
   port?: number
   /** Advertise `_cate._tcp` over mDNS. Default true. */
   advertise?: boolean
@@ -46,7 +46,7 @@ export interface SameNetworkListener {
 }
 
 export async function serveSameNetwork(options: SameNetworkOptions): Promise<SameNetworkListener> {
-  const server = await listen(options, options.port ?? preferredPort(options.runtimeId))
+  const server = await listen(options, options.port ?? preferredPort(options.machineId))
     .catch((error: NodeJS.ErrnoException) => {
       if (options.port !== undefined || error.code !== 'EADDRINUSE') throw error
       return listen(options, 0)
@@ -80,7 +80,7 @@ export async function serveSameNetwork(options: SameNetworkOptions): Promise<Sam
   // No private address (a cloud VM): nothing on the network could reach it.
   if (options.advertise !== false && addresses().length > 0) {
     try {
-      advertisement = advertiseRuntime({ runtimeId: options.runtimeId, port, onError: options.onError })
+      advertisement = advertiseRuntime({ machineId: options.machineId, port, onError: options.onError })
     } catch (error) {
       options.onError?.(error as Error)
     }
@@ -115,7 +115,7 @@ function listen(options: SameNetworkOptions, port: number): Promise<WebSocketSer
       perMessageDeflate: false,
       // A stale address that now belongs to another runtime refuses the
       // upgrade, so the client's dial fails instead of winning the race.
-      verifyClient: (info: { req: { url?: string } }) => info.req.url === sameNetworkPath(options.runtimeId),
+      verifyClient: (info: { req: { url?: string } }) => info.req.url === sameNetworkPath(options.machineId),
     })
     const onError = (error: Error) => {
       server.close()

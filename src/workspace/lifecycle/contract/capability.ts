@@ -8,10 +8,11 @@ export interface TrustState {
 }
 
 export interface WorkspaceInfo {
-  runtimeId: string
+  /** Its id on this machine. */
+  workspaceId: string
   /** Canonical workspace root on the runtime's machine. */
   root: string
-  /** The root's folder name. */
+  /** As its machine lists it: the folder's name until renamed. */
   name: string
 }
 

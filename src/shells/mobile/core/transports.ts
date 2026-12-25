@@ -1,9 +1,8 @@
-// `ShellTransports` on a phone: network runtimes only, dialed from the page
+// `ShellTransports` on a phone: paired computers only, dialed from the page
 // with the web view's WebSocket and RTCPeerConnection, mDNS through the
-// bridge. A phone runs no runtimes, so there is no local dial.
+// bridge.
 
 import type { ShellTransports } from '@client/connections'
-import type { KnownRuntimes } from '@runtime/pairing/client'
 import type { KeyPair } from '@runtime/security/contract'
 import { createNetworkDialer } from '@runtime/transports/client'
 import type { PeerConnectionFactory, WebSocketFactory } from '@runtime/transports/contract'
@@ -16,23 +15,19 @@ export interface MobileTransportDeps {
   bridge: MobileBridge
   deviceKeys: KeyPair
   deviceName: string
-  pins: KnownRuntimes
 }
 
 export function createMobileShellTransports(deps: MobileTransportDeps): ShellTransports {
   const network = createNetworkDialer({
     deviceKeys: () => deps.deviceKeys,
     deviceName: () => deps.deviceName,
-    pins: deps.pins,
     webSocket,
-    discover: (runtimeId, signal) => signal.aborted
+    discover: (machineId, signal) => signal.aborted
       ? Promise.resolve([])
-      : deps.bridge('mdns.discover', { runtimeId, timeoutMs: 3_000 }),
+      : deps.bridge('mdns.discover', { machineId, timeoutMs: 3_000 }),
     createPeer: () => createPeer,
   })
   return {
-    dialLocal: () => Promise.reject(new Error('A phone has no local runtimes')),
-    dialLoopbackTcp: () => Promise.reject(new Error('A phone has no local ports')),
     dialNetwork: (target) => network.dialNetwork(target),
     pair: (link) => network.pair({ link }),
   }

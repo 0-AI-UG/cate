@@ -27,7 +27,7 @@ import {
 
 export interface CateConnectOptions {
   url: string
-  runtimeId: string
+  machineId: string
   webSocket: WebSocketFactory
   createPeer: PeerConnectionFactory
   timeoutMs?: number
@@ -67,7 +67,7 @@ async function openService(options: CateConnectOptions): Promise<ServiceLink> {
           if (message.t === 'error') {
             finish()
             reject(message.code === 'offline'
-              ? new CateConnectError('offline', 'The workspace is not online')
+              ? new CateConnectError('offline', 'The machine is not online')
               : new CateConnectError('protocol', message.message ?? message.code))
           } else if (message.t === type) {
             finish()
@@ -99,7 +99,7 @@ export async function dialCateConnect(options: CateConnectOptions): Promise<Mess
   const link = await openService(options)
   try {
     const opened = link.next('opened')
-    link.send({ t: 'open', runtimeId: options.runtimeId })
+    link.send({ t: 'open', runtimeId: options.machineId })
     const { session, iceServers } = await opened
     const signalListeners = new Set<(signal: SignalMessage) => void>()
     const offMessages = link.onMessage((message) => {

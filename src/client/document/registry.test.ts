@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { RpcError, framePortOver, type ByteDuplex } from '@kernel/rpc/contract'
+import { RpcError } from '@kernel/rpc/contract'
 import { RpcServer, type CapabilityImpl } from '@kernel/rpc/runtime'
 import {
   MAIN_WINDOW,
@@ -9,25 +9,13 @@ import {
   presenceCapability,
   type PresenceReport,
 } from '@workspace/document/contract'
-import { WorkspaceConnections, createClientIdentity } from '@client/connections'
+import { Connections, createClientIdentity } from '@client/connections'
 import { attachDocuments, clientStateFor, documentStoreFor, windowLayoutsFor } from './registry'
-import { RUNTIME_CAPABILITIES } from '@panels/capabilities'
+import { MACHINE_CAPABILITIES, WORKSPACE_CAPABILITIES } from '@panels/capabilities'
+import { FakeMachine } from '../../test/fakeMachine'
 import { createMemoryDeviceStore } from '@kernel/state/contract'
 import { loadWorkspaceViews } from './workspaceViews'
 import { createLifecycleBus } from '@kernel/lifecycle/contract'
-
-function pipe(): [ByteDuplex, ByteDuplex] {
-  const data: ((b: Uint8Array) => void)[] = [() => {}, () => {}]
-  const closes: ((r?: string) => void)[] = []
-  let finished = false
-  const end = (self: 0 | 1): ByteDuplex => ({
-    write: (bytes) => { const copy = bytes.slice(); queueMicrotask(() => { if (!finished) data[1 - self](copy) }) },
-    onData: (listener) => { data[self] = listener },
-    onClose: (listener) => { closes.push(listener) },
-    close: (reason) => queueMicrotask(() => { if (finished) return; finished = true; for (const l of closes) l(reason) }),
-  })
-  return [end(0), end(1)]
-}
 
 const cleanup: (() => void)[] = []
 afterEach(() => { for (const fn of cleanup.splice(0)) fn() })
@@ -50,18 +38,13 @@ describe('attachDocuments', () => {
       report: (report) => { reports.push(report) },
       subscribe: () => {},
     })
-    const connections = new WorkspaceConnections({
-      capabilities: RUNTIME_CAPABILITIES,
+    const machine = new FakeMachine()
+    machine.workspaces.set('w1', server)
+    const connections = new Connections({
+      capabilities: { machine: MACHINE_CAPABILITIES, workspace: WORKSPACE_CAPABILITIES },
       identity: createClientIdentity({ device: { name: 'd', publicKey: 'FP' }, features: [] }),
       version: 'test',
-      transports: {
-        dialLocal: async () => {
-          const [client, runtime] = pipe()
-          server.serve(framePortOver(runtime, 'stream'))
-          return client
-        },
-        dialLoopbackTcp: () => new Promise(() => {}),
-      },
+      transports: { dialLocal: machine.dial },
     })
     const device = createMemoryDeviceStore({ 'workspace-views': { ws: { c1: { x: -50, y: 70, zoom: 0.8 } } } })
     const views = await loadWorkspaceViews(device)
@@ -69,7 +52,8 @@ describe('attachDocuments', () => {
     const detach = attachDocuments(connections, views, MAIN_WINDOW)
     cleanup.push(detach, () => connections.dispose())
 
-    connections.open('ws', { kind: 'local', root: '/w' })
+    const open = () => connections.open('ws', connections.connect('m', { kind: 'this' }), 'w1')
+    open()
     const store = documentStoreFor('ws')!
     const state = clientStateFor('ws')!
     expect(state.getSnapshot().viewports.c1).toEqual({ x: -50, y: 70, zoom: 0.8 })
@@ -99,7 +83,7 @@ describe('attachDocuments', () => {
     connections.close('ws')
     expect(documentStoreFor('ws')).toBeNull()
     expect(clientStateFor('ws')).toBeNull()
-    connections.open('ws', { kind: 'local', root: '/w' })
+    open()
     expect(clientStateFor('ws')!.getSnapshot().viewports.c1).toEqual({ x: 123, y: -456, zoom: 1.2 })
     expect(await device.get('workspace-views')).toEqual({ ws: { c1: { x: 123, y: -456, zoom: 1.2 } } })
     await documentStoreFor('ws')!.ready

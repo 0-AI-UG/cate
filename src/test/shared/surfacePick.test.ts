@@ -14,7 +14,7 @@ afterEach(async () => { await ws?.stop() })
 
 describe.skipIf(process.platform === 'win32')('shared workspace: picking a surface', () => {
   it('every creatable type starts its own session under the surface id', async () => {
-    const c = await ws.join('P', 'local', ['canvas', 'windows', 'webview', 'pageDriver'])
+    const c = await ws.join('P', 'this', ['canvas', 'windows', 'webview', 'pageDriver'])
     const types = creatableDefinitions().map((definition) => definition.type as PanelType)
     expect(types).toEqual(expect.arrayContaining(['terminal', 'editor', 'browser', 'review', 'canvas']))
     for (const type of types) {
@@ -47,7 +47,7 @@ describe.skipIf(process.platform === 'win32')('shared workspace: picking a surfa
           offDocument()
         }
         expect(handle.getSnapshot()?.subject).toBe(type)
-        expect(ws.daemon.workspace.document.get().panels[id]?.type).toBe(type)
+        expect(ws.workspace.document.get().panels[id]?.type).toBe(type)
         expect(shown.length).toBeGreaterThan(0)
         expect(shown.every((seen) => seen.type === type && seen.snapshot === type)).toBe(true)
       } finally {

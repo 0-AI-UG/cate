@@ -45,14 +45,14 @@ export interface SkillsRuntimeDeps {
   trust: SkillsTrust
   /** The workspace's canvases: a skill that is uninstalled leaves them. */
   document: { get(): WorkspaceDocument; apply(op: DocBatch): void }
-  /** Agents get the `cate-cli` skill: the CLI is on and the person kept its
-   *  instructions on. */
-  cliSkillEnabled: () => boolean
+  /** Agents get the `cate-cli` skill: they may control Cate. */
+  cliEnabled: () => boolean
   /** The runtime tarball's `skills/` dir (`cate-cli/`, `cate-theme/`). */
   bundledSkillsDir?: string
   fetch?: FetchLike
-  /** GitHub token for the crawl (lifts the rate limit, reaches private repos). */
-  githubToken?: () => Promise<string | undefined>
+  /** The computer's GitHub sign-in, for the crawl (lifts the rate limit,
+   *  reaches private repos). */
+  githubToken: () => Promise<string | undefined>
   /** Worktree checkouts that get copies of the root's skills. */
   listCheckouts?: () => string[]
   ensureCateGitignore?: (cateDir: string) => Promise<void>
@@ -70,8 +70,20 @@ export function createSkillsRuntime(deps: SkillsRuntimeDeps) {
   const { root, trust } = deps
   const files = deps.files ?? nodeSkillFiles
   const log = deps.log ?? createLogger('skills')
-  const fetchImpl: FetchLike = deps.fetch ?? ((url, init) => fetch(url, init))
-  const githubToken = deps.githubToken ?? (async () => undefined)
+  const stop = new AbortController()
+  const fetchImpl: FetchLike = (url, init) => (deps.fetch ?? fetch)(url, {
+    ...init,
+    signal: init?.signal ? AbortSignal.any([init.signal, stop.signal]) : stop.signal,
+  })
+  const running = new Set<Promise<unknown>>()
+  /** Work that writes: `dispose` waits for it, and none starts after. */
+  const work = <A extends unknown[], R>(run: (...args: A) => Promise<R>) => async (...args: A): Promise<R> => {
+    if (stop.signal.aborted) throw new RpcError('gone', 'This workspace is closing')
+    const job = run(...args)
+    running.add(job)
+    try { return await job } finally { running.delete(job) }
+  }
+  const { githubToken } = deps
   const withDirs = createDirLocks()
   const installer = createSkillInstaller({ files, withDirs, root })
   const mirror = createSkillMirror({ files, withDirs, log, ensureCateGitignore: deps.ensureCateGitignore })
@@ -157,13 +169,13 @@ export function createSkillsRuntime(deps: SkillsRuntimeDeps) {
 
   /** Cate's own skill as the root should hold it. */
   async function cateSkill(): Promise<DesiredSkills> {
-    if (!deps.bundledSkillsDir || !deps.cliSkillEnabled()) return new Map()
+    if (!deps.bundledSkillsDir || !deps.cliEnabled()) return new Map()
     const own = await readBundledSkill(files, deps.bundledSkillsDir, CATE_CLI_SKILL).catch(() => null)
     return new Map([[CATE_CLI_SKILL, own && prepareBundle(own, CATE_CLI_SKILL)]])
   }
 
   async function rootSkill(name: string): Promise<readonly BundleFile[] | null | undefined> {
-    if (name === CATE_CLI_SKILL && !deps.cliSkillEnabled()) return undefined
+    if (name === CATE_CLI_SKILL && !deps.cliEnabled()) return undefined
     const bundle = await readSkillBundle(files, root, name)
     if (bundle) return bundle.files
     return (await installer.readManifest()).some((row) => row.name === name) ? null : undefined
@@ -183,7 +195,10 @@ export function createSkillsRuntime(deps: SkillsRuntimeDeps) {
   async function syncCheckouts(targets: readonly string[] = checkouts()): Promise<void> {
     if (!targets.length) return
     const desired = await copies()
-    for (const checkout of targets) await mirror.sync(checkout, desired)
+    for (const checkout of targets) {
+      if (stop.signal.aborted) return
+      await mirror.sync(checkout, desired)
+    }
   }
 
   /** Brings Cate's copies up to date. Untrusted, it does nothing. */
@@ -214,6 +229,8 @@ export function createSkillsRuntime(deps: SkillsRuntimeDeps) {
     if (already?.running) throw new RpcError('rejected', `Another skill named ${name} is being installed`)
     const running = (async () => {
       const incoming = await skillFilesOf(skill)
+      // Files whose fetch was cut off are missing from it.
+      stop.signal.throwIfAborted()
       trust.requireTrusted()
       await deps.ensureCateGitignore?.(path.join(root, '.cate'))
       await installer.install(skill, incoming)
@@ -242,31 +259,32 @@ export function createSkillsRuntime(deps: SkillsRuntimeDeps) {
       return () => { listeners.delete(listener) }
     },
     rescan,
-    install,
-    sync,
+    install: work(install),
+    sync: work(sync),
     /** The skills every agent gets, whatever it is connected to. */
-    automatic: (): readonly string[] => (trust.isTrusted() && deps.cliSkillEnabled() ? [CATE_CLI_SKILL] : []),
+    automatic: (): readonly string[] => (trust.isTrusted() && deps.cliEnabled() ? [CATE_CLI_SKILL] : []),
     /** Changes when the skill is installed or removed. */
     mark: (name: string): string => (state.skills.find((skill) => skill.name === name)?.state === 'installed' ? 'installed' : ''),
-    syncCheckout: async (checkout: string): Promise<void> => {
+    syncCheckout: work(async (checkout: string): Promise<void> => {
       if (trust.isTrusted()) await syncCheckouts([checkout])
-    },
+    }),
 
     /** Trusted work, at open and once trust is granted: Cate's copies, and
      *  the files of listed skills this machine does not have. */
-    async restore(): Promise<void> {
+    restore: work(async (): Promise<void> => {
       await rescan()
       await sync()
       for (const { name, description, id, source } of state.skills.filter((skill) => skill.state === 'missing')) {
+        if (stop.signal.aborted) return
         if (!id || !source) continue
         await install({ id, name, description, source })
           .catch((error) => log.warn('could not restore the skill %s: %s', name, errorText(error)))
       }
-    },
+    }),
 
     /** Removes a skill from the workspace: its files, its row, its copies and
      *  everywhere the canvases hold it, whoever asked. */
-    async uninstall(name: string): Promise<void> {
+    uninstall: work(async (name: string): Promise<void> => {
       trust.requireTrusted()
       if (name === CATE_CLI_SKILL) throw new RpcError('rejected', `${name} comes with Cate and is always there`)
       if (installs.get(name)?.running) throw new RpcError('rejected', 'This skill is being installed')
@@ -281,11 +299,11 @@ export function createSkillsRuntime(deps: SkillsRuntimeDeps) {
       if (placed.length) deps.document.apply({ kind: 'batch', changes: placed.flatMap(({ id }) => takeSkillOut(doc, id, name)) })
       await rescan()
       await syncCheckouts()
-    },
+    }),
 
     /** What an agent started in `cwd` (default the root) is told of a skill.
      *  In a checkout it gets the copy there, brought up to date first. */
-    async reference(name: string, cwd = root): Promise<SkillReference> {
+    reference: work(async (name: string, cwd: string = root): Promise<SkillReference> => {
       const gone: SkillReference = { description: '', path: null }
       if (!trust.isTrusted()) return gone
       if (name === CATE_CLI_SKILL) await mirror.sync(root, await cateSkill(), name)
@@ -299,7 +317,7 @@ export function createSkillsRuntime(deps: SkillsRuntimeDeps) {
         description: skill?.description ?? '',
         path: here ? `.cate/skills/${name}/SKILL.md` : skill ? skillPath(name) : null,
       }
-    },
+    }),
 
     async index(refresh = false): Promise<SkillEntry[]> {
       if (refresh) registry.refresh()
@@ -325,14 +343,17 @@ export function createSkillsRuntime(deps: SkillsRuntimeDeps) {
       }
     },
 
-    async removeSource(repo: string): Promise<void> {
+    removeSource: work(async (repo: string): Promise<void> => {
       sources.remove(repo, await registry.isCates(repo))
-    },
+    }),
 
     restoreSources: (): void => sources.restore(),
 
+    /** Ends the work that runs; nothing is written after it. */
     async dispose(): Promise<void> {
+      stop.abort()
       listeners.clear()
+      await Promise.allSettled([...running])
       await sources.file.flush()
       sources.file.dispose()
     },

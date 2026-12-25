@@ -1,7 +1,7 @@
 import type { ByteDuplex } from '@kernel/rpc/contract'
 import type { SecureChannel } from './channel'
 
-/** A secure channel as a message-mode byte pipe for `framePortOver(duplex, 'message')`. */
+/** A secure channel as a message-mode byte pipe for `linkOver(duplex, 'message')`. */
 export function secureChannelDuplex(channel: SecureChannel): ByteDuplex {
   return {
     // Like any closed pipe, a closed channel drops writes: its close tears

@@ -51,14 +51,14 @@ export class IncompatibleVersionError extends Error {
     readonly local: string,
     readonly remoteVersion: string,
   ) {
-    super(`The runtime runs Cate ${remoteVersion}, this side ${local}`)
+    super(`The computer runs Cate ${remoteVersion}, this side ${local}`)
     this.name = 'IncompatibleVersionError'
   }
 }
 
 /** The connection closed or the client was closed while the call was in flight. */
 export class ConnectionClosedError extends Error {
-  constructor(message = 'Runtime connection closed') {
+  constructor(message = 'The connection to the computer closed') {
     super(message)
     this.name = 'ConnectionClosedError'
   }

@@ -1,4 +1,4 @@
-// mDNS advertisement and discovery by runtimeId. Needs working multicast,
+// mDNS advertisement and discovery by machineId. Needs working multicast,
 // which CI sandboxes often lack: probe for it first and skip when it is not
 // there, rather than faking the network.
 //
@@ -107,13 +107,13 @@ function machineNamed(name: string) {
 afterEach(() => { vi.restoreAllMocks() })
 
 describe.skipIf(!multicast)('mdns', () => {
-  it('finds the runtime advertising a runtimeId and ignores others', async () => {
+  it('finds the runtime advertising a machineId and ignores others', async () => {
     const mdns = privateMdns()
-    const runtimeId = 'mdnstestaaaaaaaa'
-    const ad = advertiseRuntime({ runtimeId, port: 45_123, mdns })
-    const other = advertiseRuntime({ runtimeId: 'mdnstestbbbbbbbb', port: 45_124, mdns })
+    const machineId = 'mdnstestaaaaaaaa'
+    const ad = advertiseRuntime({ machineId, port: 45_123, mdns })
+    const other = advertiseRuntime({ machineId: 'mdnstestbbbbbbbb', port: 45_124, mdns })
     try {
-      const found = await discoverRuntime(runtimeId, { timeoutMs: 8_000, mdns })
+      const found = await discoverRuntime(machineId, { timeoutMs: 8_000, mdns })
       expect(found.length).toBeGreaterThan(0)
       expect(found.every((address) => address.endsWith(':45123'))).toBe(true)
       expect(await discoverRuntime('mdnstestcccccccc', { timeoutMs: 1_500, mdns })).toEqual([])
@@ -138,14 +138,14 @@ describe.skipIf(!multicast)('mdns', () => {
       if (system.claims.length === 0) ctx.skip()
       system.claims.length = 0
 
-      const runtimeId = `mdns${randomId()}`
-      const ad = advertiseRuntime({ runtimeId, port: 45_201, mdns })
+      const machineId = `mdns${randomId()}`
+      const ad = advertiseRuntime({ machineId, port: 45_201, mdns })
       try {
         await sleep(1_500)
         await system.probe()
         expect(system.claims).toEqual([])
         // Its records are still found, under the runtime's own name.
-        const found = await discoverRuntime(runtimeId, { timeoutMs: 5_000, mdns })
+        const found = await discoverRuntime(machineId, { timeoutMs: 5_000, mdns })
         expect(found.every((address) => address.endsWith(':45201'))).toBe(true)
         expect(found.length).toBeGreaterThan(0)
       } finally {
@@ -158,8 +158,8 @@ describe.skipIf(!multicast)('mdns', () => {
 
   it('announces again when the machine\'s addresses change', async () => {
     const mdns = privateMdns()
-    const runtimeId = `mdns${randomId()}`
-    const host = advertisedHost(runtimeId)
+    const machineId = `mdns${randomId()}`
+    const host = advertisedHost(machineId)
     const real = os.networkInterfaces()
     let address = '192.0.2.10'
     // A made-up interface, last, so mDNS keeps sending on the real ones.
@@ -168,7 +168,7 @@ describe.skipIf(!multicast)('mdns', () => {
       catetest0: [{ address, netmask: '255.255.255.0', family: 'IPv4', mac: '02:00:00:00:00:01', internal: false, cidr: `${address}/24` }],
     }))
     const watcher = standInResponder(mdns, host)
-    const ad = advertiseRuntime({ runtimeId, port: 45_202, mdns })
+    const ad = advertiseRuntime({ machineId, port: 45_202, mdns })
     try {
       await vi.waitFor(() => expect(watcher.claims.map((r) => r.data)).toContain('192.0.2.10'), { timeout: 5_000 })
       address = '192.0.2.11'
@@ -221,7 +221,7 @@ describe.skipIf(!darwin)('mdns on macOS', () => {
 
     const machine = `cate-machine-${randomId()}.local`
     machineNamed(machine)
-    const ad = advertiseRuntime({ runtimeId: `mdns${randomId()}`, port: 45_211 })
+    const ad = advertiseRuntime({ machineId: `mdns${randomId()}`, port: 45_211 })
     try {
       await sleep(1_500)
       expect(await registerWithMdnsResponder(machine)).toBe('registered')

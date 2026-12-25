@@ -3,7 +3,7 @@
 // of the connection.
 
 import { randomBytes } from 'node:crypto'
-import type { ApiCaller } from '../contract'
+import { callerToken, type ApiCaller } from '../contract'
 
 export interface TokenCallerInit {
   kind: 'cli'
@@ -17,14 +17,21 @@ export interface IssuedToken {
   caller: ApiCaller
 }
 
-const defaultToken = (): string => randomBytes(32).toString('base64url')
+const randomSecret = (): string => randomBytes(32).toString('base64url')
 
 export class ApiTokenRegistry {
   private readonly byToken = new Map<string, ApiCaller>()
   private readonly revokeListeners = new Set<(caller: ApiCaller) => void>()
   private counter = 0
 
-  constructor(private readonly mint: () => string = defaultToken) {}
+  constructor(
+    private readonly workspaceId: string,
+    private readonly secret: () => string = randomSecret,
+  ) {}
+
+  private mint(): string {
+    return callerToken(this.workspaceId, this.secret())
+  }
 
   issue(init: TokenCallerInit): IssuedToken {
     let token = this.mint()

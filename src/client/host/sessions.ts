@@ -3,7 +3,7 @@
 
 import type { SessionHandle } from '@client/connections'
 
-/** The part of `WorkspaceConnections` the host uses. */
+/** The part of `Connections` the host uses. */
 export interface ConnectionLookup {
   get(workspaceId: string): { subscribeSession(panelId: string): SessionHandle } | undefined
   subscribe(listener: () => void): () => void

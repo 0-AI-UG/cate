@@ -3,7 +3,7 @@
 
 export const ICON_NAMES = [
   'terminal', 'globe', 'folders', 'grid', 'git-compare', 'plus',
-  'user-plus', 'pencil', 'settings', 'puzzle', 'copy', 'panels', 'log-out',
+  'share', 'pencil', 'settings', 'puzzle', 'copy', 'panels',
 ] as const
 
 export type IconName = (typeof ICON_NAMES)[number]

@@ -71,7 +71,7 @@ async function edit(id: string, buffer: TestBuffer): Promise<void> {
   await ws.a.session<EditorSnapshot>(id).until((s) => s.dirty)
 }
 
-const alive = (ptyId: string) => ws.daemon.workspace.terminal.list().some((t) => t.id === ptyId && t.alive)
+const alive = (ptyId: string) => ws.workspace.terminal.list().some((t) => t.id === ptyId && t.alive)
 
 describe.skipIf(process.platform === 'win32')('closing panels, against the real runtime', () => {
   it('a canvas asks once about all the work on it; cancel ends nothing, saving writes the file and ends the program', async () => {

@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { isRpcError } from '@kernel/rpc/contract'
-import { createTrustGate, workspaceCapabilityImpl, workspaceInfo } from './index'
+import { createTrustGate, workspaceCapabilityImpl } from './index'
 
 let dir: string
 beforeEach(async () => { dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cate-lifecycle-')) })
@@ -43,9 +43,9 @@ describe('trust gate', () => {
 
   it('serves the workspace capability', async () => {
     const gate = createTrustGate({ file: path.join(dir, 'trust.json') })
-    const impl = workspaceCapabilityImpl({ trust: gate, info: workspaceInfo('rt1', '/home/me/proj') })
+    const impl = workspaceCapabilityImpl({ trust: gate, info: () => ({ workspaceId: 'ws1', root: '/home/me/proj', name: 'proj' }) })
     const ctx = {} as never
-    expect(await impl.info(undefined as never, ctx)).toEqual({ runtimeId: 'rt1', root: '/home/me/proj', name: 'proj' })
+    expect(await impl.info(undefined as never, ctx)).toEqual({ workspaceId: 'ws1', root: '/home/me/proj', name: 'proj' })
     const events: boolean[] = []
     const sink = { emit: (s: { trusted: boolean }) => events.push(s.trusted) } as never
     const stop = impl.watchTrust(undefined as never, sink, ctx) as () => void

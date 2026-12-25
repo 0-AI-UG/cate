@@ -21,9 +21,6 @@ export interface ConnectedEditorsDeps {
     get(): WorkspaceDocument
     subscribe(listener: () => void): () => void
   }
-  /** The `panelRelationsEnabled` workspace setting. */
-  enabled(): boolean
-  onEnabledChange?(listener: () => void): () => void
   /** The editor session of a panel, when it has one. */
   editor(panelId: PanelId): SharedEditor | undefined
   /** Each panel type's relation role (its definition's `relation` hook). */
@@ -33,8 +30,8 @@ export interface ConnectedEditorsDeps {
 export interface ConnectedEditors {
   /** The text editors whose context flows into an execution panel. */
   connected(panelId: PanelId): PanelRecord[]
-  /** Tells every editor whether it is shared now. Runs on document and
-   *  setting changes; exposed for tests and for late editor sessions. */
+  /** Tells every editor whether it is shared now. Runs on document
+   *  changes; exposed for tests and for late editor sessions. */
   reconcile(): void
   /** Flushes the editors connected to `panelId` before its prompt is sent.
    *  Throws `RpcError('conflict')` naming the first editor that could not
@@ -58,11 +55,9 @@ export function createConnectedEditors(deps: ConnectedEditorsDeps): ConnectedEdi
     if (disposed) return
     const doc = deps.document.get()
     const next = new Set<PanelId>()
-    if (deps.enabled()) {
-      for (const panel of Object.values(doc.panels)) {
-        if (!deps.relationRole(panel.type)?.execution) continue
-        for (const editor of connectedIn(doc, panel.id)) next.add(editor.id)
-      }
+    for (const panel of Object.values(doc.panels)) {
+      if (!deps.relationRole(panel.type)?.execution) continue
+      for (const editor of connectedIn(doc, panel.id)) next.add(editor.id)
     }
     for (const id of shared) if (!next.has(id)) deps.editor(id)?.setShared(false)
     for (const id of next) deps.editor(id)?.setShared(true)
@@ -76,13 +71,11 @@ export function createConnectedEditors(deps: ConnectedEditorsDeps): ConnectedEdi
     queueMicrotask(reconcile)
   }
   const offDocument = deps.document.subscribe(schedule)
-  const offSetting = deps.onEnabledChange?.(schedule)
 
   return {
     connected: (panelId) => connectedIn(deps.document.get(), panelId),
     reconcile,
     async flush(panelId) {
-      if (!deps.enabled()) return
       for (const record of connectedIn(deps.document.get(), panelId)) {
         const editor = deps.editor(record.id)
         if (editor && !(await editor.flushShared())) {
@@ -93,7 +86,6 @@ export function createConnectedEditors(deps: ConnectedEditorsDeps): ConnectedEdi
     dispose() {
       disposed = true
       offDocument()
-      offSetting?.()
       for (const id of shared) deps.editor(id)?.setShared(false)
       shared.clear()
     },

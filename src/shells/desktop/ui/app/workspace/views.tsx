@@ -32,7 +32,7 @@ import {
 } from '../../client/layout/canvas'
 import { AgentSpawnFlyout, UsageOverview, agentContextPreview, useAgentContextTransport, useAgentPanelDecorations } from '../../services/agents'
 import { SkillsMenu } from '../../workspace/skills'
-import { useWorkspaceList } from '../../client/workspaces'
+import { useMachineList } from '../../client/machines'
 import { clientApp } from '../app'
 import {
   RepositoryOverview,
@@ -90,7 +90,7 @@ function RepositoryPane({ workspaceId, tab, onTabChange, onClose }: { workspaceI
 }
 
 function UsageOverlay({ workspaceId, onClose }: OverlayViewProps) {
-  const { entries } = useWorkspaceList(clientApp().workspaces)
+  const { entries } = useMachineList(clientApp().machines)
   const name = entries.find((e) => e.id === workspaceId)?.name
   const workspace = useMemo(() => workspaceId && name !== undefined ? { id: workspaceId, label: name } : null, [workspaceId, name])
   return (

@@ -26,15 +26,15 @@ describe('shell transports: loopback TCP', () => {
   })
 })
 
-describe('shell transports: local and machine dials', () => {
+describe('shell transports: local and command dials', () => {
   const duplex = { close: vi.fn() } as unknown as ByteDuplex
 
   it('dials the socket main started', async () => {
     const startLocal = vi.fn(async () => '/data/r/runtime.sock')
     const dialSocket = vi.fn(async () => duplex)
     const host = createShellTransportHost({ startLocal, dialSocket } as unknown as ShellTransportDeps)
-    await expect(host.dial({ kind: 'local', root: '/w', attachOnly: false })).resolves.toBe(duplex)
-    expect(startLocal).toHaveBeenCalledWith('/w')
+    await expect(host.dial({ kind: 'local' })).resolves.toBe(duplex)
+    expect(startLocal).toHaveBeenCalledOnce()
     expect(dialSocket).toHaveBeenCalledWith('/data/r/runtime.sock')
   })
 
@@ -45,27 +45,28 @@ describe('shell transports: local and machine dials', () => {
       .mockResolvedValueOnce(duplex)
     const ensureMachineRuntime = vi.fn(async () => {})
     const host = createShellTransportHost({ build: 'b1', dialBridge, ensureMachineRuntime } as unknown as ShellTransportDeps)
-    await expect(host.dial({ kind: 'machine', machine, root: '/w' })).resolves.toBe(duplex)
+    await expect(host.dial({ kind: 'command', machine })).resolves.toBe(duplex)
     expect(ensureMachineRuntime).toHaveBeenCalledWith(machine)
     expect(dialBridge).toHaveBeenCalledTimes(2)
   })
   it('dials a machine once at a time, so its password is asked once, while another machine is not held up', async () => {
     const box: Machine = { kind: 'ssh', target: { destination: 'u@box' } }
-    const dialed: string[] = []
+    const dialed: Machine[] = []
     let signIn!: () => void
     const signedIn = new Promise<void>((resolve) => { signIn = resolve })
-    const dialBridge = vi.fn(async (machine: Machine, root: string) => {
-      dialed.push(root)
+    const dialBridge = vi.fn(async (machine: Machine) => {
+      dialed.push(machine)
       if (machine.kind === 'ssh') await signedIn
       return duplex
     })
     const host = createShellTransportHost({ build: 'b1', dialBridge } as unknown as ShellTransportDeps)
-    const first = host.dial({ kind: 'machine', machine: box, root: '/a' })
-    const second = host.dial({ kind: 'machine', machine: box, root: '/b' })
-    await host.dial({ kind: 'machine', machine: { kind: 'wsl', distro: 'Ubuntu' }, root: '/c' })
-    expect([...dialed].sort()).toEqual(['/a', '/c'])
+    const wsl: Machine = { kind: 'wsl', distro: 'Ubuntu' }
+    const first = host.dial({ kind: 'command', machine: box })
+    const second = host.dial({ kind: 'command', machine: box })
+    await host.dial({ kind: 'command', machine: wsl })
+    expect(dialed).toEqual([box, wsl])
     signIn()
     await Promise.all([first, second])
-    expect(dialed).toContain('/b')
+    expect(dialed).toEqual([box, wsl, box])
   })
 })

@@ -1,5 +1,5 @@
 // Same network from Node: the `ws` WebSocket for the desktop shell and mDNS
-// (`_cate._tcp`, runtimeId in the TXT record) for advertising and discovery.
+// (`_cate._tcp`, machineId in the TXT record) for advertising and discovery.
 
 import os from 'node:os'
 import { Bonjour, type Service } from 'bonjour-service'
@@ -7,7 +7,7 @@ import WebSocket from 'ws'
 import {
   formatAddress,
   isPrivateAddress,
-  MDNS_RUNTIME_ID_KEY,
+  MDNS_MACHINE_ID_KEY,
   MDNS_SERVICE_TYPE,
   NETWORK_MAX_MESSAGE,
   type SameNetworkProblem,
@@ -64,8 +64,8 @@ export interface MdnsOptions {
  *  runtime's own: the machine's name (`os.hostname()`, bonjour-service's
  *  default) belongs to the system responder, and answering for it makes
  *  macOS think another computer took it, rename itself and say so. */
-export function advertisedHost(runtimeId: string): string {
-  return `cate-${runtimeId}.local`
+export function advertisedHost(machineId: string): string {
+  return `cate-${machineId}.local`
 }
 
 /** How often the advertisement checks for changed addresses. */
@@ -82,14 +82,14 @@ function advertisedAddresses(): string {
     .join(',')
 }
 
-export function advertiseRuntime(options: { runtimeId: string; port: number; mdns?: MdnsOptions; onError?: (error: Error) => void }): Advertisement {
+export function advertiseRuntime(options: { machineId: string; port: number; mdns?: MdnsOptions; onError?: (error: Error) => void }): Advertisement {
   const bonjour = new Bonjour({ ...options.mdns }, (error: Error) => options.onError?.(error))
   const service = bonjour.publish({
-    name: `cate-${options.runtimeId}`,
-    host: advertisedHost(options.runtimeId),
+    name: `cate-${options.machineId}`,
+    host: advertisedHost(options.machineId),
     type: MDNS_SERVICE_TYPE,
     port: options.port,
-    txt: { [MDNS_RUNTIME_ID_KEY]: options.runtimeId },
+    txt: { [MDNS_MACHINE_ID_KEY]: options.machineId },
   })
   service.on('error', (error: Error) => options.onError?.(error))
   // The records carry the addresses of the moment they were made: after a
@@ -117,9 +117,9 @@ export interface DiscoverOptions {
   mdns?: MdnsOptions
 }
 
-/** Addresses of the runtime advertising `runtimeId`, or [] when none answers
+/** Addresses of the runtime advertising `machineId`, or [] when none answers
  *  in time. Resolves on the first answer. */
-export function discoverRuntime(runtimeId: string, options: DiscoverOptions = {}): Promise<string[]> {
+export function discoverRuntime(machineId: string, options: DiscoverOptions = {}): Promise<string[]> {
   return new Promise((resolve) => {
     // An mDNS failure (no multicast, the port refused) finds nothing; left
     // unhandled, bonjour-service would throw it in the caller's process.
@@ -137,7 +137,7 @@ export function discoverRuntime(runtimeId: string, options: DiscoverOptions = {}
     const onAbort = () => finish([])
     const onUp = (service: Service) => {
       const txt = (service.txt ?? {}) as Record<string, unknown>
-      if (String(txt[MDNS_RUNTIME_ID_KEY] ?? '') !== runtimeId) return
+      if (String(txt[MDNS_MACHINE_ID_KEY] ?? '') !== machineId) return
       const addresses = (service.addresses ?? []).map((host) => formatAddress(host, service.port))
       if (addresses.length > 0) finish(addresses)
     }

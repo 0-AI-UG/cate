@@ -7,17 +7,15 @@
 import type { RelationEnd } from '@workspace/document/contract'
 import { relationBetween, takesPartInRelations } from '@workspace/relations/contract'
 import { relationTargets, type RelationTarget } from '@workspace/relations/client'
-import { relationRoleOf, relationUiHost, relationsEnabled, useRelationPanelType, useRelationsEnabled } from './host'
+import { relationRoleOf, relationUiHost, useRelationPanelType } from './host'
 
 const takesPart = (type: string | undefined): boolean => !!type && takesPartInRelations(type, relationRoleOf)
 
-/** Whether a connection can start at `panelId`: relations are on in its
- *  workspace and its type takes part in relations (the surface does not).
- *  Re-read as the setting and the document change. */
+/** Whether a connection can start at `panelId`: its type takes part in
+ *  relations (the surface does not). Re-read as the document changes. */
 export function useCanConnectFrom(workspaceId: string, panelId: string | null | undefined): boolean {
-  const enabled = useRelationsEnabled(workspaceId)
   const type = useRelationPanelType(workspaceId, panelId ?? '')
-  return enabled && !!panelId && takesPart(type)
+  return !!panelId && takesPart(type)
 }
 
 /** Whether a connection may be drawn between `a` and `b`, whichever way its
@@ -32,5 +30,5 @@ export function canConnect(workspaceId: string, a: RelationEnd, b: RelationEnd):
  *  that are not connected yet. */
 export function connectTargets(workspaceId: string, end: RelationEnd): RelationTarget[] {
   const doc = relationUiHost().document(workspaceId)?.getSnapshot()
-  return doc && relationsEnabled(workspaceId) ? relationTargets(doc, end, relationRoleOf) : []
+  return doc ? relationTargets(doc, end, relationRoleOf) : []
 }

@@ -27,7 +27,7 @@ import type {
   WorktreeReviewResult,
   WorktreeStatusResult,
 } from './types'
-import type { GitHubConnection, GitHubLoginState, PullRequestContext, PullRequestsResult } from './github'
+import type { PullRequestContext } from './github'
 
 export interface AtCwd {
   cwd?: string
@@ -97,7 +97,7 @@ export const vcsCapability = defineCapability('vcs', {
       timeoutMs: 180_000,
     }),
     /** Removes the checkout (and its branch unless `deleteBranch: false`),
-     *  then closes or moves its bound panels (`closeWorktreePanelsOnDelete`)
+     *  then closes its bound panels
      *  and drops the metadata. `discard` are the panels whose work the person
      *  agreed to lose: work of any other fails it `dirty` before anything is
      *  removed. Without it nothing is checked (a client of an earlier release
@@ -126,14 +126,6 @@ export const vcsCapability = defineCapability('vcs', {
     /** Head ref and fetched base of a PR in the root's github.com repository;
      *  null when the root's origin is another repository. */
     prContext: method<{ repository: string; number: number }, PullRequestContext | null>({ mutates: true, timeoutMs: 150_000 }),
-
-    // GitHub account (the host's `gh` login)
-    githubConnection: method<void, GitHubConnection>(),
-    /** `start` begins a device-code login for this connection, `cancel` stops
-     *  it, `state` reads it. */
-    githubLogin: method<{ operation: 'start' | 'cancel' | 'state' }, GitHubLoginState>({ mutates: true }),
-    /** The signed-in account's open PRs and review requests (cached 60 s). */
-    pullRequests: method<{ refresh?: boolean }, PullRequestsResult>({ timeoutMs: NETWORK_MS }),
   },
   streams: {
     /** One checkout's status: a snapshot, then the whole status after every

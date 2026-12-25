@@ -8,10 +8,9 @@ import path from 'node:path'
 import { installLogSink } from '@kernel/log/contract'
 import { createCapabilityProxy } from '@kernel/rpc/client'
 import { settingsCapability } from '@kernel/settings/contract'
-import { createMemoryDeviceStore } from '@kernel/state/contract'
 import { sessionCapability } from '@panels/framework/contract'
 import { BRIDGE_READY } from '@runtime/daemon/contract'
-import { KnownRuntimes, pairWithRuntime } from '@runtime/pairing/client'
+import { pairWithRuntime } from '@runtime/pairing/client'
 import { decodePairingUri, pairingCapability } from '@runtime/pairing/contract'
 import { generateKeyPair } from '@runtime/security/contract'
 import { dialSameNetwork } from '@runtime/transports/client'
@@ -48,7 +47,7 @@ const failed = (message: string): CliResult => ({ code: 1, out: '', err: expect.
 
 const file = (name: string) => path.join(root, name)
 const contents = (name: string) => fs.existsSync(file(name)) ? fs.readFileSync(file(name), 'utf8') : null
-const setSetting = (key: string, value: boolean) => createCapabilityProxy(workspace.client, settingsCapability).set({ key, value })
+const setSetting = (key: string, value: boolean) => workspace.machine.cap(settingsCapability).set({ key, value })
 /** The person types into an editor without saving. */
 const edit = (panelId: string, text: string) =>
   createCapabilityProxy(workspace.client, sessionCapability).op({ panelId, op: { kind: 'setText', text } })
@@ -345,28 +344,13 @@ describe.skipIf(process.platform === 'win32')('cate CLI', () => {
       ['editor', 'open', 'a.txt'], ['browser', 'goto', 'https://example.test'], ['agent', 'start', 'x'],
     ]
 
-    it('without Allow control the CLI looks but does not act', async () => {
-      fs.writeFileSync(file('a.txt'), '')
-      await workspace.shell('worker')
-      const before = { panels: await panels(), screen: await workspace.screen('worker') }
-      await setSetting('cliControlEnabled', false)
-      for (const args of ACTS) expect(await cate(...args), args.join(' ')).toEqual(failed('enable Allow control in Cate Settings → CLI'))
-      // Reading and selecting still work, and nothing changed.
-      await ok('panel', 'set', 'worker')
-      expect(await ok('terminal', 'read')).toBe(before.screen.trim())
-      expect(await panels()).toEqual(before.panels)
-
-      // The switch holds for the next command, without a new terminal.
-      await setSetting('cliControlEnabled', true)
-      await ok('panel', 'close', 'worker')
-    }, 60_000)
-
     it('with the CLI off nothing works but help', async () => {
       await setSetting('cliEnabled', false)
       for (const args of [['panel', 'list'], ['terminal', 'read'], ['version'], ...ACTS]) {
         expect(await cate(...args), args.join(' ')).toEqual(failed('cli-disabled'))
       }
       expect(await ok('panel', '--help')).toContain('cate panel <command>')
+      // The switch holds for the next command, without a new terminal.
       await setSetting('cliEnabled', true)
       expect(await panelIds()).toEqual(['caller'])
     }, 60_000)
@@ -392,8 +376,8 @@ describe.skipIf(process.platform === 'win32')('cate CLI', () => {
       expect(await cate('panel', 'clos', 'caller')).toMatchObject({ code: 2, err: expect.stringContaining("Did you mean 'cate panel close'?") })
       const bare = installedCate()
       expect(await runCate(bare, root, ['panel', 'list'])).toMatchObject({ code: 3, err: expect.stringContaining('not a Cate terminal') })
-      expect(await runCate({ ...bare, CATE_SOCKET: path.join(tmp, 'gone.sock'), CATE_TOKEN: 'x' }, root, ['panel', 'list'])).toMatchObject({ code: 3, out: '' })
-      expect(await runCate({ ...bare, CATE_SOCKET: workspace.daemon.endpoint, CATE_TOKEN: 'forged' }, root, ['panel', 'list'])).toMatchObject({ code: 3, out: '' })
+      expect(await runCate({ ...bare, CATE_SOCKET: path.join(tmp, 'gone.sock'), CATE_TOKEN: 'abcdefghijklmnop.x' }, root, ['panel', 'list'])).toMatchObject({ code: 3, out: '' })
+      expect(await runCate({ ...bare, CATE_SOCKET: workspace.daemon.endpoint, CATE_TOKEN: `${workspace.workspace.id}.forged` }, root, ['panel', 'list'])).toMatchObject({ code: 3, out: '' })
       expect(await panelIds()).toEqual(['caller'])
     }, 60_000)
 
@@ -414,15 +398,15 @@ describe.skipIf(process.platform === 'win32')('cate CLI', () => {
     const person = (): NodeJS.ProcessEnv => ({ ...installedCate(), TEST_ENDPOINT: workspace.daemon.endpoint })
     const pair = async (uri: string, deviceName: string) => {
       const target = decodePairingUri(uri)
-      const channel = await dialSameNetwork({ runtimeId: target.runtimeId, addresses: target.addresses, webSocket: nodeWebSocketFactory, timeoutMs: 3_000 })
-      await pairWithRuntime(channel, { deviceKeys: generateKeyPair(), deviceName, target, pins: new KnownRuntimes(createMemoryDeviceStore()) })
+      const channel = await dialSameNetwork({ machineId: target.machineId, addresses: target.addresses, webSocket: nodeWebSocketFactory, timeoutMs: 3_000 })
+      await pairWithRuntime(channel, { deviceKeys: generateKeyPair(), deviceName, target })
     }
-    const devices = async () => (await createCapabilityProxy(workspace.client, pairingCapability).list()).map((device) => device.name)
+    const devices = async () => (await workspace.machine.cap(pairingCapability).list()).map((device) => device.name)
 
     it('prints a code a device pairs with, once', async () => {
       // From a folder above, by a relative path.
-      const printed = JSON.parse(await okIn(person(), tmp, 'serve', 'w', '--json')) as { root: string; uri: string; code: string }
-      expect(printed.root).toBe(root)
+      const printed = JSON.parse(await okIn(person(), tmp, 'serve', 'w', '--json')) as { folders: string[]; uri: string; code: string }
+      expect(printed.folders).toEqual([root])
       await pair(printed.uri, 'phone')
       expect(await devices()).toEqual(['phone'])
       await expect(pair(printed.uri, 'stranger')).rejects.toThrow()
@@ -435,17 +419,17 @@ describe.skipIf(process.platform === 'win32')('cate CLI', () => {
       expect((await devices()).sort()).toEqual(['phone', 'tablet'])
 
       const shown = await okIn(person(), root, 'serve')
-      expect(shown).toContain(`Serving ${root}`)
+      expect(shown).toContain('Serving this machine')
       expect(shown).toMatch(/Or type the pairing code: \S+/)
     }, 60_000)
 
-    it('an agent cannot share the workspace from its terminal', async () => {
+    it('an agent cannot share the machine from its terminal', async () => {
       expect(await cate('serve')).toEqual(failed('can\'t run inside a Cate terminal'))
       expect(workspace.daemon.network.addresses()).toEqual([])
     }, 60_000)
 
     it('passes on why the runtime did not start', async () => {
-      expect(await runCate({ ...person(), TEST_ENDPOINT: '' }, root, ['serve'])).toEqual(failed('cate serve: no such workspace'))
+      expect(await runCate({ ...person(), TEST_ENDPOINT: '' }, root, ['serve'])).toEqual(failed('cate serve: cannot start'))
     }, 60_000)
   })
 
@@ -469,7 +453,7 @@ describe.skipIf(process.platform === 'win32')('cate CLI', () => {
     fs.copyFileSync('src/cli/bin/cate', path.join(install, 'cate', 'bin', 'cate'))
     fs.chmodSync(path.join(install, 'cate', 'bin', 'cate'), 0o755)
     fs.writeFileSync(path.join(install, 'runtime.cjs'), `
-      if (!process.env.TEST_ENDPOINT) { console.error('cate runtime: no such workspace'); process.exit(1) }
+      if (!process.env.TEST_ENDPOINT) { console.error('cate runtime: cannot start'); process.exit(1) }
       const socket = require('node:net').connect(process.env.TEST_ENDPOINT, () => {
         process.stdout.write(${JSON.stringify(BRIDGE_READY)})
         process.stdin.pipe(socket).pipe(process.stdout)

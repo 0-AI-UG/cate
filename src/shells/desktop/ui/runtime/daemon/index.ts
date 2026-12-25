@@ -1,4 +1,5 @@
-// runtime/daemon ui: the Availability settings page (and its network access
-// change, which Share uses too).
+// runtime/daemon ui: the network access choices and who is connected to a
+// machine.
 
-export { AvailabilitySettings, changeNetwork, type AvailabilitySettingsProps } from './AvailabilitySettings'
+export { useConnectedClients } from './useConnectedClients'
+export { changeNetwork, NETWORK_ACCESS } from './networkAccess'

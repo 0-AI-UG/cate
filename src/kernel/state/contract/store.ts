@@ -76,6 +76,7 @@ export function createJsonStateStore<T>(options: JsonStateStoreOptions<T>): Json
     return raw === lastWrittenContent || (at !== undefined && Date.now() - at <= ECHO_TTL_MS)
   }
   let revision = 0
+  let disposed = false
   let durableRevision = 0
   let lastWriteError: unknown
   let writeTimer: ReturnType<typeof setTimeout> | null = null
@@ -226,6 +227,7 @@ export function createJsonStateStore<T>(options: JsonStateStoreOptions<T>): Json
   }
 
   const set = (next: T): void => {
+    if (disposed) return
     const changed = serialize(next) !== serialize(current)
     current = next
     revision++
@@ -352,6 +354,7 @@ export function createJsonStateStore<T>(options: JsonStateStoreOptions<T>): Json
 
   const dispose = (): void => {
     flushSync()
+    disposed = true
     if (writeTimer) {
       clearTimeout(writeTimer)
       writeTimer = null

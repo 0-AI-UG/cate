@@ -6,7 +6,6 @@ import {
   pressRelation,
   RelationRemoveMark,
   useRelationUi,
-  useRelationsEnabled,
 } from '../../../workspace/relations'
 import { activeTabOf } from '@client/host'
 import { useClientState, useDocument } from '../../document'
@@ -23,7 +22,6 @@ interface RenderedConnection {
   curve: PanelConnectionCurve
 }
 
-const EMPTY_RELATIONS: Relation[] = []
 /** Screen px across a line that count as on it. */
 const HIT_WIDTH = 16
 
@@ -55,11 +53,9 @@ export function PanelConnectionLayer({ workspaceId, canvasId }: { workspaceId: s
   const enlarge = useCanvasView((state) => Math.max(1, Math.round(4 / state.zoomLevel) / 4),
     (a, b) => a === b || canvasStore.getState().gliding)
   const waypointPreview = useRelationUi((state) => state.waypointPreview)
-  const panelRelationsEnabled = useRelationsEnabled(workspaceId)
   const ghosted = useCanvasDrag(selectGhosted)
 
   const { connections, panelToNode } = useMemo(() => {
-    const enabledRelations = panelRelationsEnabled ? relations : EMPTY_RELATIONS
     const panelToNode = new Map<string, ViewNode>()
     for (const node of Object.values(nodes)) {
       if (node.animationState === 'exiting') continue
@@ -88,9 +84,9 @@ export function PanelConnectionLayer({ workspaceId, canvasId }: { workspaceId: s
     }
     // Panels sharing a node share its lines.
     const drawnEnd = (end: RelationEnd) => end.kind === 'panel' ? `node:${panelToNode.get(end.id)?.id}` : relationEndKey(end)
-    const paired = pairedRelations(enabledRelations)
+    const paired = pairedRelations(relations)
     const byEnds = new Map<string, RenderedConnection>()
-    for (const relation of enabledRelations) {
+    for (const relation of relations) {
       const from = drawnEnd(relation.from)
       const to = drawnEnd(relation.to)
       if (from === to) continue
@@ -99,20 +95,19 @@ export function PanelConnectionLayer({ workspaceId, canvasId }: { workspaceId: s
       if (curve) byEnds.set(`${from} ${to}`, { relation, curve })
     }
     return { connections: [...byEnds.values()], panelToNode }
-  }, [activeTabs, canvas, canvasId, ghosted, moving, nodes, panelRelationsEnabled, relations, resizing, waypointPreview])
+  }, [activeTabs, canvas, canvasId, ghosted, moving, nodes, relations, resizing, waypointPreview])
 
   // A selected node lights up what flows to and from each panel it shows, a
   // selected item what flows to and from it (relationHighlight, the walk every
   // consumer uses); a hovered curve lights up just itself.
   const highlight = useMemo(() => {
-    if (!panelRelationsEnabled) return null
     const panels = selection.flatMap((nodeId) => {
       const node = nodes[nodeId]
       return node ? visiblePanelIds(node.dock, activeTabs).map(panelEnd) : []
     })
     const items = selectedItems.flatMap(({ kind, id }): RelationEnd[] => kind === 'area' ? AREA_PORTS.map((port) => ({ kind, id, port })) : [{ kind, id }])
     return relationHighlight([...panels, ...items], relations)
-  }, [activeTabs, nodes, panelRelationsEnabled, relations, selectedItems, selection])
+  }, [activeTabs, nodes, relations, selectedItems, selection])
   const isEmphasized = (connection: RenderedConnection) =>
     hoveredId === connection.relation.id || !!highlight?.relationIds.has(connection.relation.id)
   // The lit ends and the hovered curve's are outlined by their nodes and items.

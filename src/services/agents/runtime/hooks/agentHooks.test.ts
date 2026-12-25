@@ -199,7 +199,7 @@ describe('agentHooks capability', () => {
     const cwd = path.join(tmpDir('windows-workspace'), 'workspace with spaces')
     mkdirSync(cwd)
     const env = await cap.envForPty('rpty-windows-bridge', { PATH: process.env.PATH ?? '' })
-    await cap.prepareWorkspace(cwd, { 'claude-code': 'on' })
+    await cap.prepareWorkspace(cwd, { 'claude-code': 'on' }, undefined, 'claude-code')
 
     const settings = JSON.parse(readFileSync(path.join(cwd, '.claude', 'settings.local.json'), 'utf-8')) as {
       hooks: { SessionStart: Array<{ hooks: Array<{ command: string }> }> }
@@ -558,7 +558,7 @@ describe('agentHooks capability', () => {
     const cap = makeCap()
     const cwd = tmpDir('ws')
     mkdirSync(path.join(cwd, '.git')) // enough of a repo for info/exclude
-    // 'auto' (the default) injects only where the agent's config folder already
+    // on (the default) injects where the agent's config folder already
     // exists — seed every folder so this covers every file writer.
     for (const id of ['claude-code', 'codex', 'opencode'] as const) {
       mkdirSync(path.join(cwd, agentHookFolder(id)))
@@ -635,8 +635,8 @@ describe('agentHooks capability', () => {
 
     test('Codex gets its hooks in the main checkout too, which it reads; other agents only in the worktree', async () => {
       const { main, worktree } = checkouts()
-      const cap = makeCap()
-      await cap.prepareWorkspace(worktree, { codex: 'on', 'claude-code': 'on', opencode: 'on', pi: 'on' }, main)
+      const cap = makeCap({ installed: () => true })
+      await cap.prepareWorkspace(worktree, {}, main)
       expect(readFileSync(codexHooks(worktree), 'utf-8')).toContain(CATE_HOOK_MARKER)
       expect(readFileSync(codexHooks(main), 'utf-8')).toContain(CATE_HOOK_MARKER)
       expect(existsSync(path.join(worktree, '.claude'))).toBe(true)
@@ -649,9 +649,9 @@ describe('agentHooks capability', () => {
 
     test('never writes to a main checkout outside the workspace', async () => {
       const { main, worktree } = checkouts()
-      const cap = makeCap()
-      await cap.prepareWorkspace(worktree, { codex: 'on' })
-      await cap.prepareWorkspace(worktree, { codex: 'on' }, tmpDir('other-root'))
+      const cap = makeCap({ installed: () => true })
+      await cap.prepareWorkspace(worktree, {})
+      await cap.prepareWorkspace(worktree, {}, tmpDir('other-root'))
       expect(existsSync(codexHooks(worktree))).toBe(true)
       expect(existsSync(codexHooks(main))).toBe(false)
     })
@@ -667,31 +667,31 @@ describe('agentHooks capability', () => {
     expect(isRepoLocalCwd('relative/path', home)).toBe(false)
     expect(isRepoLocalCwd(path.join(home, 'code', 'repo'), home)).toBe(true)
 
-    const cap = makeCap()
-    // The guard actually short-circuits prepareWorkspace: forcing every agent
-    // 'on' would otherwise write into home, so a clean home subtree proves it.
-    const forceOn = { 'claude-code': 'on', codex: 'on' } as const
-    await cap.prepareWorkspace(home, forceOn)
-    await cap.prepareWorkspace('', forceOn)
+    const cap = makeCap({ installed: () => true })
+    // The guard actually short-circuits prepareWorkspace: every agent is
+    // installed and would otherwise write into home, so a clean home subtree
+    // proves it.
+    await cap.prepareWorkspace(home)
+    await cap.prepareWorkspace('')
     expect(existsSync(path.join(home, '.codex', 'hooks.json'))).toBe(false)
 
     // Sanity: the same capability still prepares a real workspace.
     const cwd = tmpDir('ws-guard')
-    await cap.prepareWorkspace(cwd, forceOn)
+    await cap.prepareWorkspace(cwd)
     expect(existsSync(path.join(cwd, '.codex', 'hooks.json'))).toBe(true)
   })
 
   test('prepareWorkspace never clobbers unparseable user hook files and skips CLIs with no folder', async () => {
     const capAll = makeCap()
     const cwd = tmpDir('ws2')
-    // .claude exists (so 'auto' injects claude) but its settings are broken —
+    // .claude exists (so claude is in use) but its settings are broken —
     // the merge leaves an unparseable user file untouched.
     mkdirSync(path.join(cwd, '.claude'), { recursive: true })
     writeFileSync(path.join(cwd, '.claude', 'settings.local.json'), '{broken json')
     await capAll.prepareWorkspace(cwd)
     expect(readFileSync(path.join(cwd, '.claude', 'settings.local.json'), 'utf-8')).toBe('{broken json')
 
-    // No agent folders present → 'auto' writes nothing at all.
+    // No agent folders present and no CLI installed → nothing is written.
     const capNone = makeCap()
     const cwd2 = tmpDir('ws3')
     await capNone.prepareWorkspace(cwd2)
@@ -699,13 +699,13 @@ describe('agentHooks capability', () => {
     expect(existsSync(path.join(cwd2, '.codex'))).toBe(false)
   })
 
-  test('auto injects only agents whose config folder already exists', async () => {
+  test('of agents that are not installed, writes only for those whose config folder exists', async () => {
     const cap = makeCap()
     const cwd = tmpDir('ws-auto')
     mkdirSync(path.join(cwd, '.git'))
     mkdirSync(path.join(cwd, '.codex')) // only codex is "in use" here
 
-    await cap.prepareWorkspace(cwd) // no config → all 'auto'
+    await cap.prepareWorkspace(cwd) // no config → all on
 
     expect(existsSync(path.join(cwd, '.codex', 'hooks.json'))).toBe(true)
     // The rest have no folder → auto skips them (no litter).
@@ -727,7 +727,7 @@ describe('agentHooks capability', () => {
     expect(existsSync(path.join(worktreeCwd, '.codex'))).toBe(false)
   })
 
-  test("'on' injects with no pre-existing folder; 'off' strips our entries but keeps the user's", async () => {
+  test("'on' adds our entries to the user's settings; 'off' strips ours and keeps theirs", async () => {
     const cap = makeCap()
     const cwd = tmpDir('ws-onoff')
     mkdirSync(path.join(cwd, '.git'))
@@ -759,24 +759,25 @@ describe('agentHooks capability', () => {
     expect(JSON.stringify(settings.hooks.Stop)).toContain('user-thing') // user hook survives
   })
 
-  test('opencode: auto gates the plugin file on .opencode, off removes it', async () => {
+  test('opencode: writes the plugin file where it is in use, off removes it', async () => {
     const cap = makeCap()
+    const everywhere = makeCap({ installed: (id) => id === 'opencode' })
     const rel = path.join('.opencode', 'plugin', 'cate-hook.js')
     const gated = tmpDir('ws-opencode-auto')
 
-    // auto + no .opencode folder → no file (the ambient env var still covers it).
+    // Neither configured nor installed → no file (the ambient env var still covers it).
     await cap.prepareWorkspace(gated)
     expect(existsSync(path.join(gated, rel))).toBe(false)
 
-    // 'on' writes it even without the folder; it must land in opencode's scan
+    // Installed, it is written even without the folder; it must land in opencode's scan
     // glob (`{plugin,plugins}/*.{ts,js}`) and carry Cate's marker.
-    await cap.prepareWorkspace(gated, { opencode: 'on' })
+    await everywhere.prepareWorkspace(gated)
     expect(readFileSync(path.join(gated, rel), 'utf-8')).toContain(CATE_HOOK_MARKER)
 
     await cap.prepareWorkspace(gated, { opencode: 'off' })
     expect(existsSync(path.join(gated, rel))).toBe(false)
 
-    // auto + .opencode present → injected, and a user's own plugin is left alone.
+    // .opencode present → injected, and a user's own plugin is left alone.
     const used = tmpDir('ws-opencode-used')
     mkdirSync(path.join(used, '.opencode', 'plugin'), { recursive: true })
     writeFileSync(path.join(used, '.opencode', 'plugin', 'user.js'), '// mine\n')

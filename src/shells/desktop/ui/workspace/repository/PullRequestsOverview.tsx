@@ -3,13 +3,14 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDownUp, ListFilter, CheckCircle2, CircleX, GitPullRequest, Github, Settings2, ExternalLink, RefreshCw, Search } from 'lucide-react'
-import { useRuntime } from '../../kernel/rpc'
+import { useMachine } from '../../kernel/rpc'
 import { Button, DropdownSelect, IconButton, LoadingState, MenuButton, Spinner, PaletteTextInput, PopoverButton, buttonClassName } from '../../kernel/interaction'
 import { clientUi, errorMessage } from '@kernel/interaction'
+import { machineOf } from '@client/machines'
 import type { PullRequestItem, GitHubLoginState, PullRequestsResult } from '@workspace/repository/contract'
 
 export interface PullRequestsOverviewProps {
-  /** The workspace whose runtime's `gh` account lists the pull requests. */
+  /** The workspace they open in; its computer's `gh` account lists the pull requests. */
   workspaceId: string
   initialRepository?: string
   /** "Open in Cate": rejects with a message to show. */
@@ -29,8 +30,15 @@ const FILTER_OPTIONS = [
 ]
 const FIELD_SELECT = 'inline-flex h-8 w-full min-w-0 items-center gap-2 rounded-md border border-subtle bg-surface-2 px-2 text-left text-xs text-primary'
 
-export function PullRequestsOverview({ workspaceId, initialRepository = '', onOpenPullRequest }: PullRequestsOverviewProps) {
-  const runtime = useRuntime(workspaceId)
+/** Each computer's account on its own: what one listed, or still answers,
+ *  never shows as another's. */
+export function PullRequestsOverview(props: PullRequestsOverviewProps) {
+  const machine = machineOf(props.workspaceId)
+  return <AccountPullRequests key={machine} machine={machine} {...props} />
+}
+
+function AccountPullRequests({ machine, initialRepository = '', onOpenPullRequest }: PullRequestsOverviewProps & { machine: string }) {
+  const github = useMachine(machine)?.github ?? null
   const [result, setResult] = useState<PullRequestsResult | null>(null)
   const [loading, setLoading] = useState(false)
   const [opening, setOpening] = useState<string | null>(null)
@@ -53,29 +61,29 @@ export function PullRequestsOverview({ workspaceId, initialRepository = '', onOp
   const [sort, setSort] = useState('updated')
   const [login, setLogin] = useState<GitHubLoginState>({ status: 'idle' })
   const load = async (refresh = false) => {
-    if (!runtime) return
+    if (!github) return
     setLoading(true)
-    try { setResult(await runtime.vcs.pullRequests({ refresh })) }
+    try { setResult(await github.pullRequests({ refresh })) }
     catch { setResult({ status: 'error', message: 'Could not load pull requests. Restart Cate if it was just updated, then try again.' }) }
     finally { setLoading(false) }
   }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { void load() }, [runtime])
+  useEffect(() => { void load() }, [github])
   useEffect(() => {
-    if (login.status !== 'pending' || !runtime) return
+    if (login.status !== 'pending' || !github) return
     const timer = setInterval(() => {
-      void runtime.vcs.githubLogin({ operation: 'state' }).then((next) => {
+      void github.login({ operation: 'state' }).then((next) => {
         setLogin(next)
         if (next.status === 'complete') void load(true)
       }).catch(() => setLogin({ status: 'error', message: 'Could not check GitHub sign-in. Try again.' }))
     }, 1000)
     return () => clearInterval(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [login.status, runtime])
+  }, [login.status, github])
   const signIn = async () => {
-    if (!runtime) return
+    if (!github) return
     setLogin({ status: 'pending' })
-    try { setLogin(await runtime.vcs.githubLogin({ operation: 'start' })) }
+    try { setLogin(await github.login({ operation: 'start' })) }
     catch { setLogin({ status: 'error', message: 'Could not start GitHub sign-in. Try again.' }) }
   }
   const items = result?.status === 'ready' ? result.items : []
@@ -108,7 +116,7 @@ export function PullRequestsOverview({ workspaceId, initialRepository = '', onOp
           </>}>
             <ListFilter size={14} />Filters{filtersActive && <span aria-label="Filters active" className="h-1.5 w-1.5 rounded-full bg-focus-blue" />}
           </PopoverButton>
-          <IconButton label="GitHub settings" size={32} onClick={() => clientUi().openSettings('github')}><Settings2 size={14} /></IconButton>
+          <IconButton label="GitHub settings" size={32} onClick={() => clientUi().openSettings('source-control')}><Settings2 size={14} /></IconButton>
           <IconButton label="Refresh pull requests" size={32} loading={loading} onClick={() => void load(true)} className="border border-subtle"><RefreshCw size={14} /></IconButton>
         </div>
         {openError && <p role="alert" className="mb-3 text-sm text-danger">{openError}</p>}
@@ -116,7 +124,7 @@ export function PullRequestsOverview({ workspaceId, initialRepository = '', onOp
           <Spinner size={14} className="mr-2 align-middle" />{login.code ? <>Enter <strong className="select-all font-mono">{login.code}</strong> on GitHub to finish signing in.</> : 'Starting GitHub sign-in'}
           <div className="mt-3 flex gap-4">
             <Button variant="link" onClick={() => clientUi().openExternal('https://github.com/login/device')}>Open GitHub</Button>
-            <Button variant="link" onClick={() => void runtime?.vcs.githubLogin({ operation: 'cancel' }).then(setLogin)}>Cancel</Button>
+            <Button variant="link" onClick={() => void github?.login({ operation: 'cancel' }).then(setLogin)}>Cancel</Button>
           </div>
         </div>}
         {login.status === 'error' && <p role="alert" className="mb-3 text-sm text-muted">{login.message}</p>}

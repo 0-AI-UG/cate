@@ -28,7 +28,7 @@ it('keeps the latest source title after rename, close and restart, including con
   const deps: AgentsCoreDeps = {
     root: '/repo', agentsDir: directory,
     trust: { isTrusted: () => true, requireTrusted() {} },
-    settings: { agentHookInjection: () => ({}), panelRelationsEnabled: () => true },
+    settings: { agentHookInjection: () => ({}) },
     document: {
       panel: (id) => panels.find((panel) => panel.id === id), panels: () => panels, relations: () => [], note: () => null, skill: () => null,
       worktreePath: () => undefined, setRelationContextMode() {}, setTitleFromAgent() {},
@@ -74,7 +74,7 @@ it('reads a source\'s conversation on from the last prompt, afresh after a reset
   const core = createAgentsCore({
     root: '/repo', agentsDir: directory,
     trust: { isTrusted: () => true, requireTrusted() {} },
-    settings: { agentHookInjection: () => ({}), panelRelationsEnabled: () => true },
+    settings: { agentHookInjection: () => ({}) },
     document: {
       panel: (id) => panels.find((panel) => panel.id === id), panels: () => panels, note: () => null, skill: () => null,
       relations: () => [{ id: 'r', from: { kind: 'panel', id: 'source' }, to: { kind: 'panel', id: 'target' } }],

@@ -5,6 +5,7 @@ import { openPushMessage } from '../../test/push'
 import { createPushService, type PushFile, type PushSender } from './runtime'
 
 const key = new Uint8Array(32).fill(7)
+const workspace = { id: 'wwwwwwwwwwwwwwww', name: 'cate' }
 const target = `apns:sandbox:${'ab'.repeat(32)}`
 
 function setup(options: { sender?: PushSender | null; result?: ConnectPushResult } = {}) {
@@ -15,8 +16,7 @@ function setup(options: { sender?: PushSender | null; result?: ConnectPushResult
     push: async (push) => { sent.push(push); return options.result ?? 'sent' },
   }
   const service = createPushService({
-    runtimeId: 'aaaaaaaaaaaaaaaa',
-    workspace: 'cate',
+    machineId: 'aaaaaaaaaaaaaaaa',
     store: { get: () => file, update: (fn) => { file = fn(file) } },
     sender: () => (options.sender === undefined ? sender : options.sender),
     now: () => 5,
@@ -26,7 +26,7 @@ function setup(options: { sender?: PushSender | null; result?: ConnectPushResult
 
 describe('push', () => {
   it('seals a message only the device key opens', () => {
-    const message: PushMessage = { runtimeId: 'r', workspace: 'w', kind: 'k', panelId: null, title: 't', body: 'b' }
+    const message: PushMessage = { machineId: 'r', workspace, kind: 'k', panelId: null, title: 't', body: 'b' }
     const sealed = sealPushMessage(key, message)
     expect(openPushMessage(key, sealed)).toEqual(message)
     expect(openPushMessage(new Uint8Array(32), sealed)).toBeNull()
@@ -39,14 +39,17 @@ describe('push', () => {
     service.register('phone', { target: `apns:production:${'cd'.repeat(32)}`, key: encodeBase64(key) })
     expect(file().targets).toHaveLength(1)
 
-    await service.notify({ kind: 'agent.needsInput', panelId: 'claude', title: 'Claude Code needs input', body: 'Claude Code is waiting for your response.' })
-    await service.notify({ kind: 'runtime.warning', title: 'Build done', body: 'All green' })
+    await service.notify(workspace, { kind: 'agent.needsInput', panelId: 'claude', title: 'Claude Code needs input', body: 'Claude Code is waiting for your response.' })
+    await service.notify(workspace, { kind: 'runtime.warning', title: 'Build done', body: 'All green' })
     expect(sent.map((push) => [push.target, push.collapseId])).toEqual([
-      [`apns:production:${'cd'.repeat(32)}`, 'aaaaaaaaaaaaaaaa.claude'],
-      [`apns:production:${'cd'.repeat(32)}`, 'aaaaaaaaaaaaaaaa.notice.5'],
+      [`apns:production:${'cd'.repeat(32)}`, 'aaaaaaaaaaaaaaaa.wwwwwwwwwwwwwwww.claude'],
+      [`apns:production:${'cd'.repeat(32)}`, 'aaaaaaaaaaaaaaaa.wwwwwwwwwwwwwwww.notice.5'],
     ])
+    // A copied document has the same panel ids in another workspace.
+    await service.notify({ id: 'vvvvvvvvvvvvvvvv', name: 'copy' }, { kind: 'agent.needsInput', panelId: 'claude', title: 't', body: 'b' })
+    expect(sent[2].collapseId).toBe('aaaaaaaaaaaaaaaa.vvvvvvvvvvvvvvvv.claude')
     expect(openPushMessage(key, sent[0].sealed)).toEqual({
-      runtimeId: 'aaaaaaaaaaaaaaaa', workspace: 'cate', kind: 'agent.needsInput', panelId: 'claude',
+      machineId: 'aaaaaaaaaaaaaaaa', workspace, kind: 'agent.needsInput', panelId: 'claude',
       title: 'Claude Code needs input', body: 'Claude Code is waiting for your response.',
     })
   })
@@ -54,7 +57,7 @@ describe('push', () => {
   it('drops a target the service no longer delivers to, and a device that was unpaired', async () => {
     const gone = setup({ result: 'bad-target' })
     gone.service.register('phone', { target, key: encodeBase64(key) })
-    await gone.service.notify({ kind: 'runtime.warning', title: 't', body: 'b' })
+    await gone.service.notify(workspace, { kind: 'runtime.warning', title: 't', body: 'b' })
     expect(gone.file().targets).toEqual([])
 
     const { service, file } = setup()

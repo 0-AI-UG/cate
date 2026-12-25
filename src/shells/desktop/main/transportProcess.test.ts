@@ -32,7 +32,7 @@ function fakeMain() {
 const tick = () => new Promise((r) => setTimeout(r, 0))
 
 describe('transport process', () => {
-  it('asks main to start a local runtime, dials its socket and relays both ways', async () => {
+  it('asks main to start the local runtime, dials its socket and relays both ways', async () => {
     const { parent, sent, send } = fakeMain()
     let onData: ((b: Uint8Array) => void) | null = null
     const duplex = { write: vi.fn(), close: vi.fn(), onData: (l: (b: Uint8Array) => void) => { onData = l }, onClose: vi.fn() } as unknown as ByteDuplex
@@ -40,10 +40,10 @@ describe('transport process', () => {
     serveTransports(parent, { dialSocket })
     send.init()
     const port = fakePort()
-    send({ t: 'call', id: 7, method: 'dial', args: [{ kind: 'local', root: '/w', attachOnly: false }] }, [port as unknown as MainPort])
+    send({ t: 'call', id: 7, method: 'dial', args: [{ kind: 'local' }] }, [port as unknown as MainPort])
     await tick()
     const ask = sent.find((m) => m.t === 'call')
-    expect(ask).toMatchObject({ method: 'startLocal', args: ['/w'] })
+    expect(ask).toMatchObject({ method: 'startLocal', args: [] })
     send({ t: 'reply', id: (ask as { id: number }).id, result: '/s.sock' })
     await tick()
     expect(dialSocket).toHaveBeenCalledWith('/s.sock')

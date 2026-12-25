@@ -37,7 +37,7 @@ describe.skipIf(!live)('installed agent hook smoke', () => {
       try {
         await mkdir(cwd)
         await runLiveCli('git', ['init', '-q'], { cwd, env })
-        await hooks.prepareWorkspace(cwd, { [agentId]: 'on' })
+        await hooks.prepareWorkspace(cwd, {}, undefined, agentId)
         launch = await configureHookCli(agentId, directory, cwd, env, provider)
         const terminalIds = [0, 1].map((index) => `smoke-${agentId}-${index}-${randomUUID()}`)
         const completed = new Set<string>()

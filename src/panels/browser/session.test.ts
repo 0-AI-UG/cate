@@ -512,7 +512,7 @@ describe('browser tabs for agents', () => {
       presence: { activePanelId: () => active },
       sessions: w.host,
       settings: { get: () => true },
-      tokens: new ApiTokenRegistry(),
+      tokens: new ApiTokenRegistry('ws'),
     })
     const caller = router.clientCaller('client-a')
     const list = (panelId?: string) => router.call(caller, 'cate.browser.listTabs', panelId ? { panelId } : {})

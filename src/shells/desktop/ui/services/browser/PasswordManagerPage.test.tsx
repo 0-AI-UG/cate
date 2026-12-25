@@ -127,18 +127,18 @@ describe('BrowserPasswordManagerPage', () => {
     await click('Advanced')
     await click('Choose Chrome export')
     expect(importPasswords).toHaveBeenCalledTimes(1)
-    expect(host.textContent).not.toContain('not on this computer')
+    expect(host.textContent).not.toContain('not on this one')
   })
 
-  it('asks before importing into a runtime on another machine', async () => {
-    installClientApp({ connections: { get: () => ({ reachesClientNetwork: false }) } } as never)
+  it('asks before importing into a workspace on another computer', async () => {
+    installClientApp({ connections: { get: () => ({ machine: { reachesClientNetwork: false } }) } } as never)
     await render()
     await click('Advanced')
     await click('Choose Chrome export')
     expect(readChromePasswordCsv).not.toHaveBeenCalled()
-    expect(host.textContent).toContain('These passwords will be stored on the machine running this workspace, not on this computer.')
+    expect(host.textContent).toContain('These passwords will be stored on the computer this workspace is on, not on this one.')
     await click('Cancel')
-    expect(host.textContent).not.toContain('not on this computer')
+    expect(host.textContent).not.toContain('not on this one')
     await click('Choose Chrome export')
     await click('Import anyway')
     expect(importPasswords).toHaveBeenCalledWith({ credentials: [{ origin: 'https://a.example', username: 'a', password: 'p' }] })

@@ -119,17 +119,6 @@ export interface HookInjectionContext {
   bridgeCommand: string
 }
 
-/**
- * Per-agent injection preference for a workspace's PROJECT hook files.
- *  - 'auto' (default): inject only when the agent's own config folder already
- *    exists in the repo (e.g. .claude, .codex) — a "this agent is relevant
- *    here" signal that avoids littering unrelated repos.
- *  - 'on': always inject, even in a repo with no such folder yet.
- *  - 'off': never inject, and strip any hook entries Cate previously wrote.
- * The shared CATE_HOOK_* env (endpoint/token/terminal id) is planted on every
- * PTY regardless — it leaves no repo trace, and a hook file that never gets
- * written simply never reads it.
- */
 /** Result of a projectFile's `strip`: leave it (null), delete an owned file,
  *  or rewrite a shared file without our entries. */
 export type AgentHookStrip = null | { delete: true } | { content: string }
@@ -141,8 +130,7 @@ export type AgentHookTrust = 'trusted' | 'approval-required' | 'unknown'
 export interface AgentHookAgentState {
   agentId: AgentId
   displayName: string
-  /** The agent's own config folder (.claude, .codex, …) exists in the repo —
-   *  the signal 'auto' gates on. */
+  /** The agent's own config folder (.claude, .codex, …) exists in the repo. */
   folderPresent: boolean
   /** A repo hook file carrying Cate's marker is present (we've injected here). */
   injected: boolean

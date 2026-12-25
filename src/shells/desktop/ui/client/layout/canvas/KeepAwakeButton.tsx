@@ -1,5 +1,5 @@
-// Keeps the runtime's machine awake for a while or until turned off, over
-// the runtime `power` capability. The label counts down the request's time.
+// Keeps the workspace's machine awake for a while or until turned off, over
+// its `power` capability. The label counts down the request's time.
 // A click toggles it (unlimited or off); resting on it shows the durations and
 // switches that keep the screen on too and keep it running with its lid closed,
 // when it is this machine and it can.
@@ -7,12 +7,12 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Coffee } from 'lucide-react'
 import { clientUi, errorMessage } from '@kernel/interaction'
-import { mirrorChannel } from '@kernel/rpc/client'
-import { useRuntime } from '../../../kernel/rpc'
 import { ActionBarFlyout, MenuList, useActionBarFlyout, type MenuEntry } from '../../../kernel/interaction'
-import { setWorkspaceSetting, useWorkspaceSetting } from '../../../kernel/settings'
+import { setMachineSetting, useMachineSetting } from '../../../kernel/settings'
+import { usePower } from '../../../runtime/power'
 import { tryClientApp } from '../../../app/app'
-import type { KeepAwakeDuration, PowerState } from '@runtime/power/contract/capability'
+import { machineOf } from '@client/machines'
+import type { KeepAwakeDuration } from '@runtime/power/contract/capability'
 import { CanvasToolbarButton } from './CanvasToolbarButton'
 
 const durations = [
@@ -21,7 +21,6 @@ const durations = [
   { label: '5h', minutes: 300 },
 ] as const
 
-const OFF: PowerState = { requested: false, endsAt: null, busy: false, holding: false, canKeepScreenOn: false, lid: null }
 /** The rows of the switches. */
 const SCREEN = 'screen'
 const LID = 'lid'
@@ -33,30 +32,17 @@ function remainingLabel(endsAt: number | null, now: number): string {
 }
 
 export function KeepAwakeButton({ workspaceId, tooltipPlacement = 'top' }: { workspaceId: string; tooltipPlacement?: 'top' | 'right' }) {
-  const power = useRuntime(workspaceId)?.power ?? null
-  const screenOn = useWorkspaceSetting(workspaceId, 'keepScreenOn')
-  const [state, setState] = useState<PowerState>(OFF)
-  const [pending, setPending] = useState(true)
+  const machine = machineOf(workspaceId)
+  const { power, state, known } = usePower(machine)
+  const screenOn = useMachineSetting(machine, 'keepScreenOn')
+  const [changing, setChanging] = useState(false)
+  const pending = changing || !known
   const [error, setError] = useState(false)
   const flyout = useActionBarFlyout()
   const { open, close } = flyout
   const [now, setNow] = useState(Date.now())
   const iconRef = useRef<HTMLSpanElement>(null)
-  useEffect(() => {
-    if (!power) {
-      setPending(true)
-      return
-    }
-    // The channel starts with a snapshot, so no separate `get` is needed.
-    const mirror = mirrorChannel<PowerState>(() => power.subscribe())
-    const stop = mirror.subscribe((channel) => {
-      if (!channel) return
-      setState(channel.snapshot)
-      setNow(Date.now())
-      setPending(false)
-    })
-    return () => { stop(); mirror.dispose() }
-  }, [power])
+  useEffect(() => setNow(Date.now()), [state])
 
   useEffect(() => {
     if (!state.requested || state.endsAt === null) return
@@ -74,33 +60,32 @@ export function KeepAwakeButton({ workspaceId, tooltipPlacement = 'top' }: { wor
         { transform: 'translateY(0)' },
       ], { duration: 320, easing: 'ease-in-out' })
     }
-    setPending(true)
+    setChanging(true)
     setError(false)
     try {
-      setState(await power.set({ duration }))
-      setNow(Date.now())
+      await power.set({ duration })
       close()
     } catch {
       setError(true)
     } finally {
-      setPending(false)
+      setChanging(false)
     }
   }
 
   const flipScreen = () => {
     setError(false)
-    setWorkspaceSetting(workspaceId, 'keepScreenOn', !screenOn).catch(() => setError(true))
+    setMachineSetting(machine, 'keepScreenOn', !screenOn).catch(() => setError(true))
   }
 
   const flipLid = (next: boolean) => {
-    power?.setLid({ on: next }).then(setState, (err) => clientUi().showError(errorMessage(err, 'Could not change what closing the lid does.')))
+    power?.setLid({ on: next }).catch((err) => clientUi().showError(errorMessage(err, 'Could not change what closing the lid does.')))
   }
 
   const on = state.requested
   // Another machine's screen and lid are nobody's here.
-  const runtimeIsHere = tryClientApp()?.connections.get(workspaceId)?.reachesClientNetwork ?? true
-  const hasScreen = state.canKeepScreenOn && runtimeIsHere
-  const lid = runtimeIsHere ? state.lid ?? null : null
+  const isHere = tryClientApp()?.connections.machine(machine)?.reachesClientNetwork ?? true
+  const hasScreen = state.canKeepScreenOn && isHere
+  const lid = isHere ? state.lid ?? null : null
   const options = [
     ...durations.map(({ label, minutes }) => ({ id: label, duration: minutes as KeepAwakeDuration, tip: `Keep awake for ${label}`, text: label })),
     { id: 'unlimited', duration: null as KeepAwakeDuration, tip: 'Keep awake unlimited', text: 'Unlimited' },

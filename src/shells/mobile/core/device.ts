@@ -27,7 +27,7 @@ export async function loadDeviceKeys(bridge: MobileBridge): Promise<KeyPair> {
     let keys: KeyPair | null = null
     try { keys = decodeKeyPair(JSON.parse(stored)) } catch { keys = null }
     if (keys) return keys
-    console.error('The stored device key is not a valid key pair; creating a new one (paired workspaces must pair again)')
+    console.error('The stored device key is not a valid key pair; creating a new one (paired computers must pair again)')
   }
   const keys = generateKeyPair()
   await bridge('keychain.set', { name: DEVICE_KEY, value: JSON.stringify(encodeKeyPair(keys)) })

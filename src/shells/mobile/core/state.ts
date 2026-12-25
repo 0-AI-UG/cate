@@ -1,22 +1,22 @@
-// The core's state for the app: every paired workspace, its connection and,
-// once the document arrives, its panels; the home's threads and search; the
+// The core's state for the app: the computers, all their workspaces and, once
+// a workspace's document arrives, its panels; the home's threads and search; the
 // active theme. Recomputed and pushed whole on any
 // change, coalesced to at most one push per frame (`PUSH_MS`); the app takes
 // only the parts that changed.
 
-import { clientIdentity, connectionStatus, connectionUsable, type ConnectionRemedy, type ConnectionState, type RuntimeMismatch } from '@client/connections'
+import { clientIdentity, connectionStatus, connectionUsable, runtimeMismatch, type MachineConnection, type ConnectionRemedy, type ConnectionState, type RuntimeMismatch, type WorkspaceConnection } from '@client/connections'
 import { documentStoreFor, otherClientsOf, subscribeDocumentStores } from '@client/document'
-import { machineName, machineOf, trustStore, type PairedWorkspace } from '@client/workspaces'
+import { trustStore } from '@client/machines'
 import { panelCheckoutHooks, panelDefinition } from '@client/host'
 import { canvasOf, dockPanels, type WorkspaceDocument, type WorktreeMeta } from '@workspace/document/contract'
-import { panelCheckout, panelWorktreeTint, parallelWorktrees, primaryFirst, worktreeColor, worktreeLabel } from '@workspace/repository/contract'
+import { panelCheckout, parallelWorktrees, primaryFirst, worktreeColor, worktreeLabel } from '@workspace/repository/contract'
 import type { Theme } from '@kernel/interaction/contract'
 import type { MobileCanvas, MobileConnection, MobileConnectionAction, MobileCoreState, MobilePanel, MobileWorkspace, MobileWorktree } from '../contract'
 import type { MobileClient } from './boot'
 import type { MobileAgents } from './agents'
 import type { MobileLinks } from './links'
-import { CONTEXT_MODES, relationFieldsOf, relationsOf, type MobileRelations } from './relations'
-import type { MobileAvailability } from './availability'
+import { CONTEXT_MODES, relationFieldsOf, relationsOf } from './relations'
+import type { MobileComputers } from './computers'
 import type { MobileThreads } from './threads'
 import { colorHex, mobileThemeOf, type MobileAppearance } from './theme'
 import { canvasItemsOf } from './canvasItems'
@@ -27,14 +27,46 @@ const MOBILE_ACTIONS: Partial<Record<ConnectionRemedy, MobileConnectionAction>> 
   retry: 'retry',
   start: 'retry',
   pair: 'pair',
-  close: 'forget',
 }
 
-export function connectionOf(state: ConnectionState, version: string, startsRuntime = false, updating = false, requiredUpdate: RuntimeMismatch | null = null): MobileConnection {
-  const status = connectionStatus(state, { startsRuntime, version, requiredUpdate })
-  const text = updating ? 'The workspace will reconnect when the update finishes.' : status?.message ?? (state.kind === 'connected' ? 'Connected' : 'Not connected')
-  const actions = [...new Set((updating ? [] : status?.remedies ?? []).map((r) => MOBILE_ACTIONS[r]).filter((a): a is MobileConnectionAction => !!a))]
-  return { kind: state.kind, title: updating ? 'Updating workspace' : status?.title ?? '', text, actions, updating, usable: connectionUsable(state, requiredUpdate, updating) }
+interface Update {
+  running: boolean
+  required: RuntimeMismatch | null
+}
+const NO_UPDATE: Update = { running: false, required: null }
+
+const updateOf = ({ runtimeUpdates }: MobileClient, machine: MachineConnection | undefined): Update =>
+  machine ? { running: runtimeUpdates.run(machine) !== null, required: runtimeUpdates.required(machine) } : NO_UPDATE
+
+/** The states that are about the computer as a whole, in its words. */
+function computerWords(state: ConnectionState, version: string, required: RuntimeMismatch | null, opening: boolean): { title: string; text: string } | null {
+  const mismatch = required ?? runtimeMismatch(state, version)
+  if (mismatch?.update === 'app') {
+    return { title: 'Update Cate', text: `The computer runs Cate ${mismatch.runtimeVersion}, newer than this app (${version}). Update this app to use it.` }
+  }
+  if (mismatch) {
+    return { title: 'Computer needs an update', text: `The computer runs Cate ${mismatch.runtimeVersion}. Update it to ${version} to use it. That ends the terminals and running agents of all its workspaces.` }
+  }
+  if (state.kind === 'connecting') return { title: 'Connecting', text: opening ? 'Opening the workspace.' : 'Connecting to the computer.' }
+  if (state.kind === 'stopped' && !opening) return { title: 'Cate is not running', text: 'Start Cate on the computer, then try again.' }
+  return null
+}
+
+/** `opening`: the computer is connected, so a state that is not is the
+ *  workspace's own. */
+export function connectionOf(state: ConnectionState, version: string, update = NO_UPDATE, opening = false): MobileConnection {
+  const status = connectionStatus(state, { startsRuntime: opening, version, requiredUpdate: update.required })
+  const words = update.running
+    ? { title: 'Updating Cate', text: 'The computer reconnects when the update finishes.' }
+    : computerWords(state, version, update.required, opening) ?? { title: status?.title ?? '', text: status?.message ?? 'Connected' }
+  const actions = [...new Set((update.running ? [] : status?.remedies ?? []).map((r) => MOBILE_ACTIONS[r]).filter((a): a is MobileConnectionAction => !!a))]
+  return { kind: state.kind, ...words, actions, updating: update.running, usable: connectionUsable(state, update.required, update.running) }
+}
+
+function workspaceConnectionOf(client: MobileClient, connection: WorkspaceConnection | undefined): MobileConnection {
+  if (!connection) return { kind: 'closed', title: 'Not open', text: 'This workspace is not open on this phone.', actions: [], updating: false, usable: false }
+  const { machine } = connection
+  return connectionOf(connection.getState(), client.version, updateOf(client, machine), machine.getState().kind === 'connected')
 }
 
 function canvasOfDoc(doc: WorkspaceDocument, canvasId: string | undefined, theme: Theme): MobileCanvas | null {
@@ -54,11 +86,10 @@ function worktreesOf(worktrees: readonly WorktreeMeta[], root: string, theme: Th
   })
 }
 
-function panelsOf(doc: WorkspaceDocument, worktrees: readonly WorktreeMeta[], root: string, relationsEnabled: boolean, theme: Theme, tintEnabled: boolean): MobilePanel[] {
+function panelsOf(doc: WorkspaceDocument, worktrees: readonly WorktreeMeta[], root: string, theme: Theme): MobilePanel[] {
   return Object.values(doc.panels).map((panel) => {
     const definition = panelDefinition(panel.type)
     const typeLabel = definition?.label ?? panel.type
-    const tint = panelWorktreeTint({ record: panel, parallel: worktrees, root, hooks: panelCheckoutHooks, theme, enabled: tintEnabled })
     return {
       id: panel.id,
       type: panel.type,
@@ -67,11 +98,10 @@ function panelsOf(doc: WorkspaceDocument, worktrees: readonly WorktreeMeta[], ro
       title: panel.title || typeLabel,
       onCanvas: canvasOf(doc, panel.id),
       canvas: canvasOfDoc(doc, panel.canvasId, theme),
-      ...relationFieldsOf(doc, panel, relationsEnabled),
+      ...relationFieldsOf(doc, panel),
       detail: definition?.describe?.(panel) ?? null,
       worktreeId: panelCheckout(panel, worktrees, root, panelCheckoutHooks)?.id ?? null,
       switchesWorktree: !!definition?.switchesWorktree,
-      tint: tint ? colorHex(tint) : null,
     }
   })
 }
@@ -79,17 +109,16 @@ function panelsOf(doc: WorkspaceDocument, worktrees: readonly WorktreeMeta[], ro
 /** The parts of the core the state is read from. */
 export interface StateParts {
   agents: MobileAgents
-  relations: MobileRelations
-  availability: MobileAvailability
+  computers: MobileComputers
   links: MobileLinks
   threads: MobileThreads
   appearance: MobileAppearance
 }
 
 export function snapshotOf(client: MobileClient, parts: StateParts): MobileCoreState {
-  const { agents, relations, availability, links, threads, appearance } = parts
+  const { agents, computers, links, threads, appearance } = parts
   const theme = appearance.theme()
-  const entries = client.workspaces.getSnapshot().entries.filter((entry): entry is PairedWorkspace => entry.kind === 'paired')
+  const { machines, entries } = client.machines.getSnapshot()
   const workspaces: MobileWorkspace[] = entries
     .map((entry) => {
       const connection = client.connections.get(entry.id)
@@ -97,33 +126,28 @@ export function snapshotOf(client: MobileClient, parts: StateParts): MobileCoreS
       const doc = store?.isSynced() ? store.getSnapshot() : null
       const root = connection?.workspaceRoot ?? ''
       const worktrees = doc ? parallelWorktrees(doc.worktrees) : []
-      const relationsEnabled = relations.enabled(entry.id)
       return {
         id: entry.id,
         name: entry.name,
-        runtimeId: entry.runtimeId,
-        machineName: machineName(machineOf(entry)),
-        connection: connectionOf(connection?.getState() ?? { kind: 'closed' }, client.version, connection?.startsRuntime, !!connection && client.runtimeUpdates.run(connection) !== null, connection ? client.runtimeUpdates.required(connection) : null),
-        panels: doc ? panelsOf(doc, worktrees, root, relationsEnabled, theme, client.settings.get('worktreeTint')) : null,
+        machine: entry.machine,
+        root: entry.root,
+        open: entry.open,
+        connection: workspaceConnectionOf(client, connection),
+        panels: doc ? panelsOf(doc, worktrees, root, theme) : null,
         worktrees: worktreesOf(worktrees, root, theme),
-        relations: relationsEnabled && doc ? relationsOf(doc) : [],
-        relationsEnabled,
+        relations: doc ? relationsOf(doc) : [],
         agents: agents.agents(entry.id),
-        power: agents.power(entry.id),
-        whenClosed: availability.whenClosed(entry.id),
-        push: agents.push(entry.id),
         others: connection ? otherClientsOf(entry.id).map((client) => ({ clientId: client.clientId, name: client.device.name, attentive: client.attentive })) : [],
       }
     })
-  const listed = new Set(workspaces.map((w) => w.id))
-  const closed = client.workspaces.getRecentSnapshot()
-    .filter((entry) => entry.kind === 'paired' && !listed.has(entry.id))
-    .map((entry) => ({ id: entry.id, name: entry.name }))
   return {
     clientId: clientIdentity().clientId,
+    machines: machines.map(({ key, name, state }) => {
+      const machine = client.connections.machine(key)
+      return { id: key, name, connection: connectionOf(state ?? { kind: 'connecting' }, client.version, updateOf(client, machine)), ...computers.facts(key) }
+    }),
     workspaces,
-    ...threads.snapshot(entries, workspaces, closed),
-    closed,
+    ...threads.snapshot(entries, workspaces),
     trustPrompt: trustStore.current(),
     linkOpenTarget: client.settings.get('linkOpenTarget'),
     linkPrompt: links.prompt(),
@@ -168,14 +192,13 @@ export function watchState(client: MobileClient, parts: StateParts, onChange: ()
   }
 
   const stops = [
-    client.workspaces.subscribe(schedule),
+    client.machines.subscribe(schedule),
     trustStore.subscribe(schedule),
     client.connections.subscribe(schedule),
     client.runtimeUpdates.subscribe(schedule),
     subscribeDocumentStores(schedule),
     parts.agents.subscribe(schedule),
-    parts.relations.subscribe(schedule),
-    parts.availability.subscribe(schedule),
+    parts.computers.subscribe(schedule),
     parts.links.subscribe(schedule),
     parts.threads.subscribe(schedule),
     parts.appearance.subscribe(schedule),

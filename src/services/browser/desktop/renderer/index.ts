@@ -2,7 +2,7 @@
 // page operations on this client's guests, and the workspace partitions the
 // desktop shell fills for its webviews.
 
-import { workspacePartition, type BrowserPageBridge } from '../../contract'
+import type { BrowserPageBridge } from '../../contract'
 import { createLocalDownloads, type LocalDownloads } from './localDownloads'
 
 export type { DownloadOwner, LocalDownloads } from './localDownloads'
@@ -38,9 +38,9 @@ let source: BrowserPartitionSource | null = null
 const listeners = new Set<() => void>()
 let stopSource: (() => void) | null = null
 
-/** The shell names each workspace's partition (`persist:ws-<runtimeId>`), since
- *  it knows the runtime id behind a workspace and routes that partition
- *  through the workspace's loopback proxy. */
+/** The shell names each workspace's partition (`workspacePartition`), since
+ *  it knows the machine behind a workspace and routes that partition through
+ *  the workspace's loopback proxy. */
 export function installBrowserPartitions(next: BrowserPartitionSource | null): void {
   stopSource?.()
   source = next
@@ -49,11 +49,9 @@ export function installBrowserPartitions(next: BrowserPartitionSource | null): v
   notify()
 }
 
-/** The workspace's partition, or null while the shell prepares it. Without a
- *  shell source every workspace has its own named partition. */
+/** The workspace's partition, or null while the shell prepares it. */
 export function browserPartition(workspaceId: string): string | null {
-  if (source) return source.partition(workspaceId)
-  return workspacePartition(workspaceId.replace(/[^A-Za-z0-9_-]/g, '_'))
+  return source?.partition(workspaceId) ?? null
 }
 
 export function subscribeBrowserPartitions(listener: () => void): () => void {

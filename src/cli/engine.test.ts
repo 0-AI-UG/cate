@@ -296,7 +296,7 @@ describe('runCli', () => {
     const refused = deps({ call: async () => { throw new Error('browser-upload-path-denied: outside') } })
     expect(await runCli(['browser', 'upload', '1', 'a.txt'], CATE_API, refused.d)).toBe(1)
     expect(refused.err).toEqual(['cate: cate.browser.upload: browser-upload-path-denied: outside'])
-    for (const lost of [new EnvError('cannot reach the workspace runtime'), new ConnectionClosedError()]) {
+    for (const lost of [new EnvError('cannot reach Cate'), new ConnectionClosedError()]) {
       const { d, err } = deps({ call: async () => { throw lost } })
       expect(await runCli(['panel', 'list'], CATE_API, d)).toBe(3)
       expect(err).toEqual([`cate: ${lost.message}`])

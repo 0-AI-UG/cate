@@ -1,4 +1,4 @@
-import fs, { mkdtempSync, rmSync } from 'node:fs'
+import fs, { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -130,7 +130,7 @@ let notifications: NotificationEvent[]
 let snapshots: string[]
 let root: string
 let stampsFile: string
-let hookConfig: Partial<Record<AgentId, 'auto' | 'on' | 'off'>>
+let hookConfig: Partial<Record<AgentId, 'on' | 'off'>>
 let flushConnected: (panelId: string) => Promise<void>
 
 async function post(env: Record<string, string>, agentId: string, payload: Record<string, unknown>, pid?: number): Promise<string> {
@@ -159,7 +159,7 @@ beforeEach(() => {
     root,
     agentsDir: tmp('agents'),
     trust: { isTrusted: () => true, requireTrusted: () => {} },
-    settings: { agentHookInjection: () => hookConfig, panelRelationsEnabled: () => true },
+    settings: { agentHookInjection: () => hookConfig },
     relationRole: (type) => panelDefinition(type)?.relation,
     panelContent: async () => null,
     flushConnected: (panelId) => flushConnected(panelId),
@@ -947,7 +947,7 @@ describe('terminal agents', () => {
   })
 
   it('does not flag an agent whose hook files are installed where it runs', async () => {
-    hookConfig = { 'claude-code': 'on' }
+    mkdirSync(path.join(root, '.claude'), { recursive: true })
     await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
     expect(await agents.hooks.hooksInstalled(root, 'claude-code')).toBe(true)
     terminal.scan('pty-1', 'term', 'claude')
@@ -1189,7 +1189,7 @@ describe('terminal agentTerminals over the terminal service', () => {
     root,
     logDir: path.join(root, 'logs'),
     trust: { isTrusted: () => true, requireTrusted: () => {} },
-    settings: { getAll: () => ({ defaultShellPath: '', terminalScrollback: 100 }), subscribe: () => () => {} },
+    settings: { getAll: () => ({ defaultShellPath: '' }), subscribe: () => () => {} },
     log: createLogger('test'),
     env: () => ({ PATH: '/usr/bin' }),
     spawnPty,

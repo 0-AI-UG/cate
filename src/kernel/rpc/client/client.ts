@@ -77,6 +77,7 @@ export class RpcClient {
   private port: FramePort | null = null
   private _state: RpcClientState = 'disconnected'
   private _remote: HelloMessage | null = null
+  private _refusal: Error | null = null
   private everReady = false
   private nextId = 1
   private readonly nextOpCounter: () => number
@@ -95,6 +96,8 @@ export class RpcClient {
   get state(): RpcClientState { return this._state }
   /** The runtime's hello on the current or last connection. */
   get remote(): HelloMessage | null { return this._remote }
+  /** Why the runtime refused or ended the connection, in state `refused`. */
+  get refusal(): Error | null { return this._refusal }
   get clientId(): string | null {
     return 'client' in this.opts.identity ? this.opts.identity.client.clientId : null
   }
@@ -122,13 +125,18 @@ export class RpcClient {
       previous.close('replaced')
     }
     this.port = port
+    this._refusal = null
     this.setState('connecting')
     const done = new Promise<HelloMessage>((resolve, reject) => { this.attachWaiter = { resolve, reject } })
     done.catch(() => {})
     port.onFrame((frame) => { if (this.port === port) this.onFrame(frame) })
-    port.onClose((reason) => { if (this.port === port) this.onDisconnect(reason) })
+    port.onClose((reason, end) => {
+      if (this.port !== port) return
+      if (end?.error) this.onRefused(end.error)
+      this.onDisconnect(reason)
+    })
     this.helloTimer = setTimeout(() => {
-      if (this.port === port) port.close('Runtime handshake timed out')
+      if (this.port === port) port.close('The computer did not answer in time')
     }, this.opts.helloTimeoutMs ?? DEFAULT_HELLO_TIMEOUT_MS)
     port.send({ kind: 'msg', msg: { t: 'hello', version: this.opts.version, compatibilityVersion: this.opts.compatibilityVersion ?? COMPATIBILITY_VERSION, ...this.opts.identity } })
     return done
@@ -220,7 +228,7 @@ export class RpcClient {
     this.streams.set(stream.wireId, stream)
     if (this._state === 'ready') this.sendStream(stream)
     else if (this._state === 'incompatible') stream.finish(this.incompatibleError())
-    else if (this._state === 'refused') stream.finish(new ConnectionClosedError('Runtime refused the connection'))
+    else if (this._state === 'refused') stream.finish(this.refusal!)
   }
 
   private sendStream(stream: ClientStream): void {
@@ -239,7 +247,7 @@ export class RpcClient {
       return
     }
     if (this._state === 'refused') {
-      this.settleCall(call.req.id, new ConnectionClosedError('Runtime refused the connection'), false)
+      this.settleCall(call.req.id, this.refusal!, false)
       return
     }
     if ((this._state === 'ready' || this._state === 'incompatible') && this.port) {
@@ -288,13 +296,7 @@ export class RpcClient {
   private onHello(hello: HelloMessage): void {
     if (this._state !== 'connecting') return
     this._remote = hello
-    if (hello.error) {
-      const err = fromWireError(hello.error)
-      this.setState('refused')
-      this.clearHello(err)
-      this.failAll(() => err)
-      return
-    }
+    if (hello.error) return this.onRefused(fromWireError(hello.error))
     const compatible = isCompatible(hello.compatibilityVersion, this.opts.compatibilityVersion ?? COMPATIBILITY_VERSION)
     this.setState(compatible ? 'ready' : 'incompatible')
     const waiter = this.attachWaiter
@@ -302,7 +304,7 @@ export class RpcClient {
     waiter?.resolve(hello)
     for (const call of [...this.calls.values()]) {
       if (call.sentEpoch === undefined || call.sentEpoch === hello.epoch || !call.req.opId || call.idempotent) continue
-      this.settleCall(call.req.id, new RpcError('interrupted', 'The runtime restarted; this call may or may not have run'), false)
+      this.settleCall(call.req.id, new RpcError('interrupted', 'Cate restarted on the computer; this may or may not have happened'), false)
     }
     if (!compatible) {
       const err = this.incompatibleError()
@@ -326,9 +328,16 @@ export class RpcClient {
     }
   }
 
+  private onRefused(err: Error): void {
+    this._refusal = err
+    this.setState('refused')
+    this.clearHello(err)
+    this.failAll(() => err)
+  }
+
   private onDisconnect(reason?: string): void {
     this.port = null
-    this.clearHello(new ConnectionClosedError(reason ? `Runtime connection closed: ${reason}` : undefined))
+    this.clearHello(new ConnectionClosedError(reason ? `The connection to the computer closed: ${reason}` : undefined))
     if (this._state === 'closed') return
     // A refusal stays visible until the next attach.
     if (this._state !== 'refused') this.setState('disconnected')

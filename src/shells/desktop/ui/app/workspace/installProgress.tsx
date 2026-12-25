@@ -4,8 +4,8 @@
 
 import { useSyncExternalStore } from 'react'
 import { ProgressBar } from '../../kernel/interaction'
-import { machineKey, type RuntimeInstallProgress } from '@runtime/daemon/contract'
-import type { WorkspaceEntry } from '@client/workspaces'
+import type { RuntimeInstallProgress } from '@runtime/daemon/contract'
+import { THIS_MACHINE } from '@client/machines'
 import { desktopPort, type InstallProgressEvent } from '../desktop'
 
 const current = new Map<string, RuntimeInstallProgress>()
@@ -47,20 +47,16 @@ export function useInstallProgress(target: string | null): RuntimeInstallProgres
   return useSyncExternalStore(subscribe, () => (target ? current.get(target) ?? null : null))
 }
 
-/** Which install a workspace's connection waits for; null for a paired one. */
-export function installTargetOf(entry: WorkspaceEntry | undefined): string | null {
-  if (entry?.kind === 'local') return 'local'
-  if (entry?.kind === 'machine') return machineKey(entry.machine)
-  return null
-}
+/** Which install the connection to a machine waits for. */
+export const installTargetOf = (machine: string): string => (machine === THIS_MACHINE ? 'local' : machine)
 
 const mb = (bytes: number) => (bytes / 1_000_000).toFixed(1)
 
 /** What the install does now, in words, how far (null: not known) and the
  *  figures. `where` names another machine; omitted for this device. */
 export function describeInstall(progress: RuntimeInstallProgress, where?: string): { label: string; value: number | null; detail: string | null } {
-  if (progress.phase === 'install') return { label: where ? `Installing the Cate runtime on ${where}` : 'Installing the Cate runtime', value: null, detail: null }
-  const label = progress.phase === 'upload' ? `Sending the Cate runtime to ${where ?? 'the machine'}` : 'Downloading the Cate runtime'
+  if (progress.phase === 'install') return { label: where ? `Installing Cate on ${where}` : 'Installing Cate', value: null, detail: null }
+  const label = progress.phase === 'upload' ? `Sending Cate to ${where ?? 'the computer'}` : 'Downloading Cate'
   const { received, total } = progress
   return {
     label,

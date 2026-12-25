@@ -1,20 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react'
-import type { WorkspaceList, WorkspaceListSnapshot } from '@client/workspaces'
-import { installClientApp, type ClientApp } from '../app'
+import { installClientApp } from '../app'
+import { installFakeApp, workspaceEntry } from '../../../../../test/fakeClientApp'
 import { registerActions } from '@client/host'
 import { INITIAL_UI_STATE, useUIStore } from '../state/uiStore'
 import { CommandPalette } from './CommandPalette'
-import { noRuntimeUpdates } from '@client/connections/testing'
 
 let host: HTMLDivElement
 let root: Root
 const stops: (() => void)[] = []
-
-function fakeWorkspaces(snapshot: WorkspaceListSnapshot): WorkspaceList {
-  return { getSnapshot: () => snapshot, subscribe: () => () => {}, get: (id: string) => snapshot.entries.find((e) => e.id === id) } as unknown as WorkspaceList
-}
 
 function type(input: HTMLInputElement, value: string): void {
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
@@ -32,15 +27,7 @@ beforeEach(() => {
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
-  installClientApp({
-    runtimeUpdates: noRuntimeUpdates,
-    workspaces: fakeWorkspaces({
-      entries: [{ kind: 'local', id: 'local:/p/cate', root: '/p/cate', name: 'cate', lastOpenedAt: 1 }],
-      open: [],
-    }),
-    connections: {} as ClientApp['connections'],
-    version: '2.1.0',
-  })
+  installFakeApp({ entries: [workspaceEntry('this/cate')] })
   useUIStore.setState({ ...INITIAL_UI_STATE, commandPaletteOpen: true })
 })
 

@@ -21,7 +21,7 @@ describe('path scope', () => {
     dataDir = path.join(base, 'data')
     outsideDir = path.join(base, 'outside')
     await Promise.all([rootDir, dataDir, outsideDir].map((d) => fs.mkdir(d, { recursive: true })))
-    scope = createPathScope({ root: rootDir, dataDir })
+    scope = createPathScope({ root: rootDir, dataDir, cateDirs: [dataDir] })
   })
 
   afterEach(async () => {
@@ -40,6 +40,21 @@ describe('path scope', () => {
     for (const name of ['secrets.json', 'pairings.json', 'browser/history.json', '']) {
       await expect(scope.strict(path.join(dataDir, name))).rejects.toThrow(/outside the workspace/)
     }
+  })
+
+  test('no data of the machine or of any workspace is written, also with the home folder open', async () => {
+    const cateHome = path.join(rootDir, '.cate')
+    const [machine, workspaces] = [path.join(cateHome, 'machine'), path.join(cateHome, 'workspaces')]
+    const home = createPathScope({ root: rootDir, dataDir: path.join(workspaces, 'abcdefghijklmnop'), cateDirs: [machine, workspaces] })
+    for (const file of [path.join(machine, 'secrets.json'), path.join(workspaces, 'ponmlkjihgfedcba', 'trust.json')]) {
+      await fs.mkdir(path.dirname(file), { recursive: true })
+      await fs.writeFile(file, '{}')
+      await expect(home.entry(file)).rejects.toThrow(/read-only/)
+      await expect(home.forCreation(file)).rejects.toThrow(/read-only/)
+    }
+    // A project's own `.cate/` is beside them.
+    await expect(home.forCreation(path.join(cateHome, 'tmp', 'a.txt'))).resolves.toContain('a.txt')
+    home.dispose()
   })
 
   test('the workspace data is never written, created, removed or moved', async () => {
@@ -123,7 +138,7 @@ describe('path scope', () => {
       expect(JSON.parse(await fs.readFile(path.join(dataDir, 'grants.json'), 'utf8'))).toEqual([target])
 
       // A new daemon for the same workspace reads the grant back.
-      const again = createPathScope({ root: rootDir, dataDir })
+      const again = createPathScope({ root: rootDir, dataDir, cateDirs: [dataDir] })
       try {
         await expect(again.strict(target)).resolves.toBe(target)
         expect(again.grants()).toEqual([target])

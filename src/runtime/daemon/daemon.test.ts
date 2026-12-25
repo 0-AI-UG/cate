@@ -2,33 +2,35 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { framePortOver } from '@kernel/rpc/contract'
+import { apiCapability } from '@kernel/api/contract'
+import { linkOver } from '@kernel/rpc/contract'
 import { RpcClient, createCapabilityProxy } from '@kernel/rpc/client'
-import { createLifecycleBus } from '@kernel/lifecycle/contract'
 import { createLogger, installLogSink } from '@kernel/log/contract'
 import { RUNTIME_STOP_DEADLINE_MS } from '@runtime/data/contract'
 import { encodePublicKey, generateKeyPair } from '@runtime/security/contract'
 import { settingsCapability } from '@kernel/settings/contract'
 import { powerCapability } from '@runtime/power/contract'
+import { workspacesCapability, type WorkspaceEntry } from '@runtime/workspaces/contract'
+import { documentCapability, type DocOp } from '@workspace/document/contract'
+import { processCapability } from '@services/terminal/contract'
 import { workspaceCapability } from '@workspace/lifecycle/contract'
-import { runtimeIdFor } from '@runtime/data/node'
-import { socketAnswers } from '@runtime/data/node'
+import { pidAlive, socketAnswers } from '@runtime/data/node'
 import { dialLocal } from '@runtime/transports/node'
+import { connectMachine, type MachineClient } from '../../test/machineClient'
 import { RUNTIME_VERSION, runtimeCapability } from './contract'
-import { serveWorkspace, type Daemon } from './entry'
+import { serveMachine, type Daemon, type ServeOptions } from './entry'
 
 // Short paths: a Unix socket path must fit in ~104 bytes.
 let tmp: string
-let home: string
+let cateHome: string
 let root: string
 const daemons: Daemon[] = []
 
 beforeEach(() => {
   installLogSink(() => {})
-  tmp = fs.mkdtempSync('/tmp/cate-d-')
-  home = path.join(tmp, 'h')
+  tmp = fs.realpathSync(fs.mkdtempSync('/tmp/cate-d-'))
+  cateHome = path.join(tmp, 'h')
   root = path.join(tmp, 'w')
-  fs.mkdirSync(home)
   fs.mkdirSync(root)
 })
 
@@ -38,250 +40,130 @@ afterEach(async () => {
   fs.rmSync(tmp, { recursive: true, force: true })
 })
 
-async function start(graceMs?: number) {
-  const result = await serveWorkspace({
-    root, home, lifecycle: createLifecycleBus(), log: createLogger('test'),
-    ...(graceMs !== undefined ? { lifetime: { graceMs } } : {}),
-  })
-  if (result.kind === 'serving') daemons.push(result.daemon)
-  return result
+async function start(options: ServeOptions = {}): Promise<Daemon> {
+  const result = await serveMachine({ cateHome, log: createLogger('test'), sleeps: true, ...options })
+  if (result.kind !== 'serving') throw new Error('expected to serve')
+  daemons.push(result.daemon)
+  return result.daemon
 }
 
-const LAPTOP = { clientId: 'c1', device: { name: 'laptop', publicKey: 'fp' } }
-
-async function connect(endpoint: string, identity = LAPTOP) {
-  const client = new RpcClient({
-    version: RUNTIME_VERSION,
-    identity: { client: { ...identity, features: ['canvas', 'nope'] } },
-  })
-  await client.attach(framePortOver(await dialLocal(endpoint), 'stream'))
-  return { client, runtime: createCapabilityProxy(client, runtimeCapability) }
+/** Another folder beside `root`. */
+function folder(name: string): string {
+  const dir = path.join(tmp, name)
+  fs.mkdirSync(dir)
+  return dir
 }
 
-describe.skipIf(process.platform === 'win32')('daemon', () => {
+const PHONE = { clientId: 'c2', name: 'phone', publicKey: 'fp2' }
+// Far beyond a test: only leaving on purpose can end something in time.
+const NEVER = { lifetime: { graceMs: 60_000 } }
+
+const worktree = (id: string) => ({ kind: 'setWorktree', worktree: { id, path: path.join(root, 'x'), color: 'blue', status: 'ready' } }) as const
+
+/** A step of the workspace's close that never finishes. */
+const stuckClose: ServeOptions['beforeStart'] = (workspace) => {
+  workspace.terminal.shutdown = () => new Promise<void>(() => {})
+}
+
+/** A `cate` process with this token on a workspace's channel, or the machine's. */
+async function callerIn(daemon: Daemon, id: string | null, token: string): Promise<RpcClient> {
+  const link = linkOver(await dialLocal(daemon.endpoint), 'stream')
+  const caller = new RpcClient({ version: RUNTIME_VERSION, identity: { caller: { token } } })
+  await caller.attach(id === null ? link.machine : link.open(id))
+  return caller
+}
+
+const entryOf = async (client: MachineClient, id: string): Promise<WorkspaceEntry | undefined> => {
+  for await (const list of client.cap(workspacesCapability).watch()) return list.find((w) => w.id === id)
+  return undefined
+}
+
+describe.skipIf(process.platform === 'win32')('the machine', () => {
   it('serves runtime.info over the local socket and writes runtime.json', async () => {
-    const result = await start()
-    if (result.kind !== 'serving') throw new Error('expected to serve')
-    const { daemon } = result
-    expect(daemon.endpoint).toBe(path.join(home, '.cate', 'workspaces', daemon.runtimeId, 'runtime.sock'))
+    const daemon = await start()
+    expect(daemon.endpoint).toBe(path.join(cateHome, 'machine', 'runtime.sock'))
     expect(fs.statSync(daemon.endpoint).mode & 0o777).toBe(0o600)
 
-    const { client, runtime } = await connect(daemon.endpoint)
-    const info = await runtime.info()
-    expect(info).toMatchObject({
-      runtimeId: daemon.runtimeId,
-      root: fs.realpathSync(root),
+    const client = await connectMachine(daemon.endpoint)
+    expect(await client.cap(runtimeCapability).info()).toMatchObject({
+      machineId: daemon.machineId,
       pid: process.pid,
-      clients: [{ clientId: 'c1', device: { name: 'laptop', publicKey: 'fp' }, features: ['canvas'] }],
+      clients: [{ clientId: 'c1', device: { name: 'laptop', publicKey: 'fp' } }],
     })
     const written = JSON.parse(fs.readFileSync(daemon.paths.runtimeInfo, 'utf-8'))
-    expect(written).toMatchObject({ runtimeId: daemon.runtimeId, pid: process.pid, endpoints: { local: daemon.endpoint } })
-    client.close()
+    expect(written).toMatchObject({ machineId: daemon.machineId, pid: process.pid, endpoints: { local: daemon.endpoint } })
   })
 
-  it('says leaving stops it by default, and stops at once after a deliberate leave', async () => {
-    // A grace period far beyond the test: only leaving can stop it in time.
-    const result = await start(60_000)
-    if (result.kind !== 'serving') throw new Error('expected to serve')
-    const { client, runtime } = await connect(result.daemon.endpoint)
-    expect(await runtime.whenLeft()).toEqual({ stops: true, otherDevices: [], work: [] })
-    await runtime.leave()
-    client.close()
-    await expect(result.daemon.stopped).resolves.toEqual({ kind: 'idle' })
+  it('a second serve for the same home finds the socket held', async () => {
+    await start()
+    expect(await serveMachine({ cateHome, log: createLogger('test') })).toMatchObject({ kind: 'running' })
   })
 
-  it('leaving does not stop a workspace another device uses, one set to stay available or one kept awake', async () => {
-    const result = await start(60_000)
-    if (result.kind !== 'serving') throw new Error('expected to serve')
-    const { daemon } = result
-    daemon.busy.contribute('agents', () => true, () => [{ kind: 'agents', label: 'Claude' }])
-    const { client, runtime } = await connect(daemon.endpoint)
-    const settings = createCapabilityProxy(client, settingsCapability)
-    const power = createCapabilityProxy(client, powerCapability)
-    // By default running work does not keep it: the client warns with the list.
-    expect(await runtime.whenLeft()).toEqual({ stops: true, otherDevices: [], work: [{ kind: 'agents', label: 'Claude' }] })
+  it('runtime.stop stops the daemon and removes its socket', async () => {
+    const daemon = await start()
+    const client = await connectMachine(daemon.endpoint)
+    await client.cap(runtimeCapability).stop()
+    await expect(daemon.stopped).resolves.toEqual({ kind: 'stop' })
+    expect(fs.existsSync(daemon.endpoint)).toBe(false)
+    // The machine can be served again.
+    await start()
+  })
 
-    await settings.set({ key: 'keepRunningWhile', value: ['agents'] })
-    expect((await runtime.whenLeft()).stops).toBe(false)
-    await settings.set({ key: 'keepRunningWhile', value: ['commands'] })
-    expect((await runtime.whenLeft()).stops).toBe(true)
+  it('stops once nothing is open and the last client left', async () => {
+    const daemon = await start(NEVER)
+    const client = await connectMachine(daemon.endpoint)
+    await client.openFolder(root)
+    client.leave()
+    await expect(daemon.stopped).resolves.toEqual({ kind: 'idle' })
+  })
 
-    await power.set({ duration: 30 })
-    expect((await runtime.whenLeft()).stops).toBe(false)
-    await power.set({ duration: false })
-    expect((await runtime.whenLeft()).stops).toBe(true)
+  it('stops after the grace period when the last client dropped', async () => {
+    const daemon = await start({ lifetime: { graceMs: 100 } })
+    const client = await connectMachine(daemon.endpoint)
+    await client.openFolder(root)
+    await new Promise((r) => setTimeout(r, 200))
+    expect(daemon.workspaces.openCount()).toBe(1)
+    client.link.close('dropped')
+    await expect(daemon.stopped).resolves.toEqual({ kind: 'idle' })
+  })
 
-    const other = await connect(daemon.endpoint, { clientId: 'c2', device: { name: 'phone', publicKey: 'fp2' } })
-    expect(await runtime.whenLeft()).toMatchObject({ stops: false, otherDevices: ['phone'] })
-    other.client.close()
-    client.close()
+  it('stays with network access on, and stops once it is turned off', async () => {
+    const daemon = await start({ lifetime: { graceMs: 50 }, lan: { host: '127.0.0.1', port: 0, advertise: false, addresses: () => [] } })
+    let stopped = false
+    void daemon.stopped.then(() => { stopped = true })
+    const client = await connectMachine(daemon.endpoint)
+    await client.cap(settingsCapability).set({ key: 'runtimeNetwork', value: 'sameNetwork' })
+    await client.openFolder(root)
+    client.leave()
+    await vi.waitFor(() => expect(daemon.workspaces.openCount()).toBe(0), 5_000)
+    await new Promise((r) => setTimeout(r, 300))
+    expect(stopped).toBe(false)
+    daemon.settings.set('runtimeNetwork', 'off')
+    await expect(daemon.stopped).resolves.toEqual({ kind: 'idle' })
   })
 
   it.runIf(process.platform === 'darwin')('keeps the screen on with a request as soon as the setting says so', async () => {
     // Stands in for the system's `caffeinate` and notes how it was started.
-    const bin = path.join(home, 'bin')
-    const calls = path.join(home, 'caffeinate-calls')
-    fs.mkdirSync(bin, { recursive: true })
+    const bin = folder('bin')
+    const calls = path.join(tmp, 'caffeinate-calls')
     fs.writeFileSync(path.join(bin, 'caffeinate'), `#!/bin/sh\necho "$1" >> '${calls}'\nexec sleep 60\n`, { mode: 0o755 })
     vi.stubEnv('PATH', `${bin}:${process.env.PATH}`)
     try {
-      const result = await start()
-      if (result.kind !== 'serving') throw new Error('expected to serve')
-      const { client } = await connect(result.daemon.endpoint)
+      const client = await connectMachine((await start()).endpoint)
       const started = () => fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n') : []
-      await createCapabilityProxy(client, powerCapability).set({ duration: 30 })
+      await client.cap(powerCapability).set({ duration: 30 })
       await vi.waitFor(() => expect(started()).toEqual(['-i']))
-      await createCapabilityProxy(client, settingsCapability).set({ key: 'keepScreenOn', value: true })
+      await client.cap(settingsCapability).set({ key: 'keepScreenOn', value: true })
       await vi.waitFor(() => expect(started()).toEqual(['-i', '-d']), 3000)
-      client.close()
     } finally {
       vi.unstubAllEnvs()
     }
   })
 
-  it('a second serve for the same root finds the socket held', async () => {
-    const first = await start()
-    expect(first.kind).toBe('serving')
-    const second = await start()
-    expect(second).toMatchObject({ kind: 'running' })
-  })
-
-  it('runtime.stop stops the daemon and removes its socket', async () => {
-    const result = await start()
-    if (result.kind !== 'serving') throw new Error('expected to serve')
-    const { client, runtime } = await connect(result.daemon.endpoint)
-    await runtime.stop()
-    await expect(result.daemon.stopped).resolves.toEqual({ kind: 'stop' })
-    expect(fs.existsSync(result.daemon.endpoint)).toBe(false)
-    client.close()
-    // The workspace can be served again.
-    expect((await start()).kind).toBe('serving')
-  })
-
-  it('stops on its own once the last client leaves and the grace period passes', async () => {
-    const result = await start(100)
-    if (result.kind !== 'serving') throw new Error('expected to serve')
-    const { client, runtime } = await connect(result.daemon.endpoint)
-    await new Promise((r) => setTimeout(r, 200))
-    expect((await runtime.info()).clients).toHaveLength(1)
-    client.close()
-    await expect(result.daemon.stopped).resolves.toEqual({ kind: 'idle' })
-  })
-
-  it('refuses a workspace inside or around a live one, and tells the client why', async () => {
-    expect((await start()).kind).toBe('serving')
-    const inner = path.join(root, 'sub')
-    fs.mkdirSync(inner)
-    for (const at of [inner, tmp]) {
-      const result = await serveWorkspace({ root: at, home, lifecycle: createLifecycleBus(), log: createLogger('test') })
-      if (result.kind !== 'nested') throw new Error(`expected ${at} to be refused`)
-      expect(result.message).toContain(fs.realpathSync(root))
-      const endpoint = path.join(home, '.cate', 'workspaces', (await runtimeIdFor(at)), 'runtime.sock')
-      await expect(connect(endpoint)).rejects.toThrow('which is already running')
-    }
-  })
-
-  it('names the open workspace it is inside, in the message and as data', async () => {
-    expect((await start()).kind).toBe('serving')
-    const inner = path.join(root, 'sub')
-    fs.mkdirSync(inner)
-    const result = await serveWorkspace({ root: inner, home, lifecycle: createLifecycleBus(), log: createLogger('test') })
-    if (result.kind !== 'nested') throw new Error('expected a refusal')
-    expect(result.message).toBe(`${fs.realpathSync(inner)} is inside the workspace ${fs.realpathSync(root)}, which is already running. Open that workspace instead, or stop its runtime and try again.`)
-    const endpoint = path.join(home, '.cate', 'workspaces', await runtimeIdFor(inner), 'runtime.sock')
-    const refused = await connect(endpoint).then(() => null, (err: { data?: unknown }) => err)
-    expect(refused?.data).toEqual({ nested: { root: fs.realpathSync(root), inside: true } })
-  })
-
-  it('a refused nested workspace can be served as soon as the other one stopped', async () => {
-    const outer = await start()
-    if (outer.kind !== 'serving') throw new Error('expected to serve')
-    const inner = path.join(root, 'sub')
-    fs.mkdirSync(inner)
-    const serveInner = () => serveWorkspace({ root: inner, home, lifecycle: createLifecycleBus(), log: createLogger('test') })
-    const refused = await serveInner()
-    if (refused.kind !== 'nested') throw new Error('expected a refusal')
-    const stoppedAt = Date.now()
-    await outer.daemon.stop({ kind: 'stop' })
-    await refused.closed
-    // Well before the refusal ends on its own (10 s).
-    expect(Date.now() - stoppedAt).toBeLessThan(8_000)
-    const served = await serveInner()
-    if (served.kind === 'serving') daemons.push(served.daemon)
-    expect(served.kind).toBe('serving')
-  }, 20_000)
-
-  it('takes no trust, document or settings from files a repository ships', async () => {
-    const first = await start()
-    if (first.kind !== 'serving') throw new Error('expected to serve')
-    const { client: owner } = await connect(first.daemon.endpoint)
-    await createCapabilityProxy(owner, workspaceCapability).setTrust({ trusted: true })
-    await createCapabilityProxy(owner, settingsCapability).set({ key: 'keepRunningWhile', value: ['always'] })
-    first.daemon.workspace.document.apply({ kind: 'setWorktree', worktree: { id: 'wt', path: path.join(root, 'x'), color: 'blue', status: 'ready' } })
-    owner.close()
-    await first.daemon.stop({ kind: 'signal' })
-    daemons.splice(0)
-    // The same files, committed into the folder; the machine knows nothing of it.
-    const names = ['trust.json', 'document.json', 'settings.json']
-    const saved = names.map((name) => fs.readFileSync(path.join(first.daemon.paths.dir, name)))
-    fs.rmSync(first.daemon.paths.dir, { recursive: true, force: true })
-    const shipped = path.join(root, '.cate')
-    fs.mkdirSync(shipped, { recursive: true })
-    names.forEach((name, i) => fs.writeFileSync(path.join(shipped, name), saved[i]))
-
-    const cloned = await start()
-    if (cloned.kind !== 'serving') throw new Error('expected to serve')
-    const { client } = await connect(cloned.daemon.endpoint)
-    expect((await createCapabilityProxy(client, workspaceCapability).getTrust()).trusted).toBe(false)
-    expect((await createCapabilityProxy(client, settingsCapability).getAll()).keepRunningWhile).toEqual(['clients'])
-    expect(Object.keys(cloned.daemon.workspace.document.get().worktrees)).not.toContain('wt')
-    client.close()
-  })
-
-  it('a stale runtime.json of a runtime that no longer answers does not block', async () => {
-    // A killed runtime leaves runtime.json behind; its pid may be reused by
-    // any live process (here: this one).
-    const outerId = await runtimeIdFor(root)
-    const dir = path.join(home, '.cate', 'workspaces', outerId)
-    fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(path.join(dir, 'runtime.json'), JSON.stringify({
-      runtimeId: outerId, root: fs.realpathSync(root), pid: process.pid, version: '0',
-      endpoints: { local: path.join(dir, 'runtime.sock') },
-    }))
-    const inner = path.join(root, 'sub')
-    fs.mkdirSync(inner)
-    const result = await serveWorkspace({ root: inner, home, lifecycle: createLifecycleBus(), log: createLogger('test') })
-    if (result.kind === 'serving') daemons.push(result.daemon)
-    expect(result.kind).toBe('serving')
-  })
-
-  it('a sibling folder sharing a name prefix is a different workspace', async () => {
-    expect((await start()).kind).toBe('serving')
-    const sibling = `${root}-2`
-    fs.mkdirSync(sibling)
-    const result = await serveWorkspace({ root: sibling, home, lifecycle: createLifecycleBus(), log: createLogger('test') })
-    if (result.kind === 'serving') daemons.push(result.daemon)
-    expect(result.kind).toBe('serving')
-  })
-
-  it('refuses a nested workspace while the outer one is still starting', async () => {
-    let started = false
-    const outer = start().then((result) => { started = true; return result })
-    const info = path.join(home, '.cate', 'workspaces', await runtimeIdFor(root), 'runtime.json')
-    while (!fs.existsSync(info)) await new Promise((r) => setTimeout(r, 1))
-    expect(started).toBe(false)
-    const inner = path.join(root, 'sub')
-    fs.mkdirSync(inner)
-    const result = await serveWorkspace({ root: inner, home, lifecycle: createLifecycleBus(), log: createLogger('test') })
-    expect(result.kind).toBe('nested')
-    expect((await outer).kind).toBe('serving')
-  })
-
-  it('waits for the daemon that last owned the workspace to exit before serving it', async () => {
-    // A stopping daemon closes its socket first and lets go of the
-    // workspace's files last: its successor must not overlap it.
-    const runtimeId = await runtimeIdFor(root)
-    const dir = path.join(home, '.cate', 'workspaces', runtimeId)
+  it('waits for the daemon that last served this home to exit before serving it', async () => {
+    // A stopping daemon closes its socket first and lets go of its files
+    // last: its successor must not overlap it.
+    const dir = path.join(cateHome, 'machine')
     fs.mkdirSync(dir, { recursive: true })
     const program = path.join(tmp, 'runtime.cjs')
     fs.writeFileSync(program, "process.on('SIGTERM', () => {}); console.log('up'); setTimeout(() => {}, 400)")
@@ -290,81 +172,234 @@ describe.skipIf(process.platform === 'win32')('daemon', () => {
     let exitedAt = 0
     previous.once('exit', () => { exitedAt = Date.now() })
     fs.writeFileSync(path.join(dir, 'runtime.json'), JSON.stringify({
-      runtimeId, root: fs.realpathSync(root), pid: previous.pid, version: '0', endpoints: { local: path.join(dir, 'runtime.sock') },
+      machineId: 'm', pid: previous.pid, version: '0', endpoints: { local: path.join(dir, 'runtime.sock') },
     }))
-
-    const result = await start()
-    expect(result.kind).toBe('serving')
+    await start()
     expect(exitedAt).toBeGreaterThan(0)
+  })
+
+  it('a stale runtime.json whose pid is another process does not block', async () => {
+    const dir = path.join(cateHome, 'machine')
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'runtime.json'), JSON.stringify({
+      machineId: 'm', pid: process.pid, version: '0', endpoints: { local: path.join(dir, 'runtime.sock') },
+    }))
+    await start()
   })
 
   it('binds the socket before a slow process preparation finishes', async () => {
     let release!: () => void
     const started = Date.now()
-    const serving = serveWorkspace({
-      root,
-      home,
-      lifecycle: createLifecycleBus(),
-      log: createLogger('test'),
-      prepareProcess: () => new Promise<void>((resolve) => { release = resolve; setTimeout(resolve, 8_000) }),
-    })
-    const endpoint = path.join(home, '.cate', 'workspaces', await runtimeIdFor(root), 'runtime.sock')
+    const serving = start({ prepareProcess: () => new Promise<void>((resolve) => { release = resolve; setTimeout(resolve, 8_000) }) })
+    const endpoint = path.join(cateHome, 'machine', 'runtime.sock')
     await vi.waitFor(async () => expect(await socketAnswers(endpoint, 200)).toBe(true), { timeout: 1_000, interval: 50 })
     expect(Date.now() - started).toBeLessThan(1_000)
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'))
     release()
-    const result = await serving
-    if (result.kind === 'serving') await result.daemon.stop({ kind: 'signal' })
+    await serving
   }, 15_000)
 
-  it('a stuck shutdown step does not lose the last document change', async () => {
-    const lifecycle = createLifecycleBus()
-    lifecycle.onShutdown(() => new Promise<void>(() => {}))
-    const result = await serveWorkspace({ root, home, lifecycle, log: createLogger('test') })
-    if (result.kind !== 'serving') throw new Error('expected to serve')
-    result.daemon.workspace.document.apply({ kind: 'setWorktree', worktree: { id: 'wt-last', path: path.join(root, 'x'), color: 'blue', status: 'ready' } })
-    void result.daemon.stop({ kind: 'signal' })
-    await result.daemon.stopped
-    const saved = JSON.parse(fs.readFileSync(path.join(result.daemon.paths.dir, 'document.json'), 'utf8')) as { document: { worktrees: Record<string, unknown> } }
-    expect(Object.keys(saved.document.worktrees)).toContain('wt-last')
-  }, RUNTIME_STOP_DEADLINE_MS + 10_000)
-
-  it('writes devices and settings before the shutdown steps that can stall', async () => {
-    let release!: () => void
-    const lifecycle = createLifecycleBus()
-    lifecycle.onShutdown(() => new Promise<void>((resolve) => { release = resolve }))
-    const result = await serveWorkspace({ root, home, lifecycle, log: createLogger('test') })
-    if (result.kind !== 'serving') throw new Error('expected to serve')
+  it('a stuck close loses no document change, and the stop ends at its deadline', async () => {
+    const daemon = await start({ beforeStart: stuckClose })
+    const client = await connectMachine(daemon.endpoint)
+    const { id } = await client.openFolder(root)
+    const workspace = daemon.workspace(id)!
+    workspace.document.apply(worktree('wt-last'))
     const publicKey = encodePublicKey(generateKeyPair().publicKey)
-    result.daemon.pairing.connected({ name: 'phone', publicKey })
-    void result.daemon.stop({ kind: 'signal' })
-    await vi.waitFor(() => expect(release).toBeTypeOf('function'))
-    // Shutdown is held: the deadline could cut the stop off from here on.
-    const saved = JSON.parse(fs.readFileSync(path.join(result.daemon.paths.dir, 'devices.json'), 'utf8')) as { devices: { publicKey: string }[] }
-    expect(saved.devices.map((d) => d.publicKey)).toContain(publicKey)
-    release()
-    await result.daemon.stopped
-  })
-
-  it('removes temporary files a forced exit left in the data dir', async () => {
-    const first = await start()
-    if (first.kind !== 'serving') throw new Error('expected to serve')
-    await first.daemon.stop({ kind: 'signal' })
-    daemons.splice(0)
-    const stray = path.join(first.daemon.paths.dir, 'devices.json.0f8fad5b-d9cb-469f-a165-70867728950e.tmp')
-    fs.writeFileSync(stray, '{')
-    const second = await start()
-    expect(second.kind).toBe('serving')
-    expect(fs.existsSync(stray)).toBe(false)
-  })
-
-  it('a stuck shutdown still resolves stopped once the stop deadline passes', async () => {
-    const lifecycle = createLifecycleBus()
-    lifecycle.onShutdown(() => new Promise<void>(() => {}))
-    const result = await serveWorkspace({ root, home, lifecycle, log: createLogger('test') })
-    if (result.kind !== 'serving') throw new Error('expected to serve')
+    daemon.pairing.connected({ name: 'phone', publicKey })
     const started = Date.now()
-    void result.daemon.stop({ kind: 'signal' })
-    await expect(result.daemon.stopped).resolves.toEqual({ kind: 'signal' })
+    void daemon.stop({ kind: 'signal' })
+    // The deadline could cut the stop off from here on.
+    await vi.waitFor(() => {
+      const devices = JSON.parse(fs.readFileSync(daemon.paths.devices, 'utf8')) as { devices: { publicKey: string }[] }
+      expect(devices.devices.map((d) => d.publicKey)).toContain(publicKey)
+      const saved = JSON.parse(fs.readFileSync(workspace.paths.document, 'utf8')) as { document: { worktrees: Record<string, unknown> } }
+      expect(Object.keys(saved.document.worktrees)).toContain('wt-last')
+    })
+    await expect(daemon.stopped).resolves.toEqual({ kind: 'signal' })
     expect(Date.now() - started).toBeGreaterThanOrEqual(RUNTIME_STOP_DEADLINE_MS - 50)
   }, RUNTIME_STOP_DEADLINE_MS + 10_000)
+
+  it('removes temporary files a forced exit left', async () => {
+    const first = await start()
+    const { id } = await (await connectMachine(first.endpoint)).openFolder(root)
+    const dirs = [first.paths.dir, first.workspace(id)!.paths.dir]
+    await first.stop({ kind: 'signal' })
+    const strays = dirs.map((dir) => path.join(dir, 'state.json.0f8fad5b-d9cb-469f-a165-70867728950e.tmp'))
+    for (const stray of strays) fs.writeFileSync(stray, '{')
+    await (await connectMachine((await start()).endpoint)).open(id)
+    expect(strays.filter((stray) => fs.existsSync(stray))).toEqual([])
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('workspaces of a machine', () => {
+  it('serves two over one connection, each with its own document and terminals', async () => {
+    const daemon = await start()
+    const client = await connectMachine(daemon.endpoint)
+    const one = await client.openFolder(root)
+    const two = await client.openFolder(folder('w2'))
+    expect(daemon.rpc.connections()).toHaveLength(1)
+
+    for (const { rpc } of [one, two]) await createCapabilityProxy(rpc, workspaceCapability).setTrust({ trusted: true })
+    const op = { ...worktree('only-one'), opId: { clientId: 'c1', counter: 1 } } as DocOp
+    await createCapabilityProxy(one.rpc, documentCapability).apply({ op })
+    expect(Object.keys(daemon.workspace(one.id)!.document.get().worktrees)).toContain('only-one')
+    expect(Object.keys(daemon.workspace(two.id)!.document.get().worktrees)).not.toContain('only-one')
+
+    const shell = createCapabilityProxy(one.rpc, processCapability)
+    const { id } = await shell.spawn({ cols: 80, rows: 24, launch: { kind: 'command', params: { executable: '/bin/sleep', args: ['30'] } } })
+    expect((await shell.list()).map((p) => p.id)).toEqual([id])
+    expect(await createCapabilityProxy(two.rpc, processCapability).list()).toEqual([])
+  })
+
+  it('one whose opening throws is refused, and the other works on', async () => {
+    const bad = folder('bad')
+    const daemon = await start({ beforeStart: (workspace) => { if (workspace.root === bad) throw new Error('broken state') } })
+    const client = await connectMachine(daemon.endpoint)
+    const good = await client.openFolder(root)
+    await expect(client.openFolder(bad)).rejects.toThrow(/broken state/)
+    expect(await createCapabilityProxy(good.rpc, workspaceCapability).info()).toMatchObject({ root })
+    expect(daemon.workspaces.openCount()).toBe(1)
+  })
+
+  it('one whose closing throws or hangs holds up nobody, and the other works on', async () => {
+    const [throws, hangs] = [folder('throws'), folder('hangs')]
+    const daemon = await start({
+      closeDeadlineMs: 200,
+      beforeStart: (workspace) => {
+        if (workspace.root === throws) workspace.close = () => Promise.reject(new Error('cannot close'))
+        if (workspace.root === hangs) workspace.close = () => new Promise<void>(() => {})
+      },
+    })
+    const client = await connectMachine(daemon.endpoint)
+    const good = await client.openFolder(root)
+    for (const dir of [throws, hangs]) {
+      const { id } = await client.openFolder(dir)
+      await client.cap(workspacesCapability).close({ id })
+      // One that hangs is open until it did close.
+      expect((await entryOf(client, id))?.open).toBe(dir === hangs)
+    }
+    expect(daemon.workspaces.openCount()).toBe(2)
+    expect(await createCapabilityProxy(good.rpc, workspaceCapability).info()).toMatchObject({ root })
+  })
+
+  it('ends terminals also when another step of closing hangs', async () => {
+    const daemon = await start({
+      closeDeadlineMs: 200,
+      beforeStart: (workspace) => { workspace.document.flush = () => new Promise<void>(() => {}) },
+    })
+    const client = await connectMachine(daemon.endpoint)
+    const { id, rpc } = await client.openFolder(root)
+    await createCapabilityProxy(rpc, workspaceCapability).setTrust({ trusted: true })
+    const { pid } = await createCapabilityProxy(rpc, processCapability)
+      .spawn({ cols: 80, rows: 24, launch: { kind: 'command', params: { executable: '/bin/sleep', args: ['30'] } } })
+    expect(pidAlive(pid)).toBe(true)
+    await client.cap(workspacesCapability).close({ id })
+    await vi.waitFor(() => expect(pidAlive(pid)).toBe(false))
+  })
+
+  it('a caller\'s token reaches only its own workspace', async () => {
+    const daemon = await start()
+    const client = await connectMachine(daemon.endpoint)
+    const one = (await client.openFolder(root)).id
+    const two = (await client.openFolder(folder('w2'))).id
+    const { token } = daemon.workspace(one)!.tokens.issue({ kind: 'cli' })
+    const caller = await callerIn(daemon, one, token)
+    await expect(createCapabilityProxy(caller, apiCapability).call({ method: 'cate.version' })).resolves.toEqual(expect.any(Number))
+    await expect(callerIn(daemon, two, token)).rejects.toThrow(/unknown or revoked/)
+    // Nor the machine, nor a workspace that is not open.
+    await expect(callerIn(daemon, null, token)).rejects.toThrow(/only its own workspace/)
+    await client.cap(workspacesCapability).close({ id: one })
+    await expect(callerIn(daemon, one, token)).rejects.toThrow()
+    expect(daemon.workspace(one)).toBeUndefined()
+  })
+
+  it('a setting changed on the machine takes effect in every open one', async () => {
+    const daemon = await start()
+    const client = await connectMachine(daemon.endpoint)
+    const calls = []
+    for (const dir of [root, folder('w2')]) {
+      const { id } = await client.openFolder(dir)
+      const caller = await callerIn(daemon, id, daemon.workspace(id)!.tokens.issue({ kind: 'cli' }).token)
+      calls.push(() => createCapabilityProxy(caller, apiCapability).call({ method: 'cate.panel.list' }))
+    }
+    for (const list of calls) await expect(list()).resolves.toEqual([])
+    await client.cap(settingsCapability).set({ key: 'cliEnabled', value: false })
+    for (const list of calls) await expect(list()).rejects.toThrow(/cli-disabled/)
+  })
+
+  it('leaving names the commands that would end: not while agents finish, another device or a keep-awake request keeps it', async () => {
+    const daemon = await start(NEVER)
+    const client = await connectMachine(daemon.endpoint)
+    const { id } = await client.openFolder(root)
+    const { busy } = daemon.workspace(id)!
+    busy.contribute('agents', () => true, () => [{ kind: 'agents', label: 'Claude' }])
+    busy.contribute('commands', () => true, () => [{ kind: 'commands', label: 'npm run dev' }])
+    const { whenLeft } = client.cap(workspacesCapability)
+    // Agents finish on their own, so only the command is named.
+    expect(await whenLeft({ id })).toEqual({ stops: true, otherDevices: [], work: [{ kind: 'commands', label: 'npm run dev' }] })
+
+    await client.cap(powerCapability).set({ duration: 30 })
+    expect((await whenLeft({ id })).stops).toBe(false)
+    await client.cap(powerCapability).set({ duration: false })
+    expect((await whenLeft({})).stops).toBe(true)
+
+    await (await connectMachine(daemon.endpoint, PHONE)).open(id)
+    expect(await whenLeft({ id })).toMatchObject({ stops: false, otherDevices: ['phone'] })
+  })
+
+  it('a server keeps its workspaces when everyone leaves', async () => {
+    const daemon = await start({ ...NEVER, sleeps: false })
+    const client = await connectMachine(daemon.endpoint)
+    const { id } = await client.openFolder(root)
+    daemon.workspace(id)!.busy.contribute('commands', () => true, () => [{ kind: 'commands', label: 'npm run dev' }])
+    expect((await client.cap(workspacesCapability).whenLeft({ id })).stops).toBe(false)
+  })
+
+  it('refuses a folder inside or around an open one until that is closed', async () => {
+    const daemon = await start()
+    const client = await connectMachine(daemon.endpoint)
+    const { id } = await client.openFolder(root)
+    const inner = path.join(root, 'sub')
+    fs.mkdirSync(inner)
+    const { add, close } = client.cap(workspacesCapability)
+    const refused = await add({ root: inner }).then(() => null, (err: { message: string; data?: unknown }) => err)
+    expect(refused?.message).toBe(`${inner} is inside the workspace ${root}, which is already open. Use that workspace instead, or stop it and try again.`)
+    expect(refused?.data).toEqual({ nested: { id, root, inside: true } })
+    await expect(add({ root: tmp })).rejects.toThrow(`${tmp} contains the workspace ${root}`)
+    await close({ id })
+    await client.openFolder(inner)
+    // Opening the outer one again is refused in turn.
+    await expect(client.open(id)).rejects.toThrow('contains the workspace')
+  })
+
+  it('a sibling folder sharing a name prefix is a different workspace', async () => {
+    const client = await connectMachine((await start()).endpoint)
+    const { id } = await client.openFolder(root)
+    expect((await client.openFolder(folder('w-2'))).id).not.toBe(id)
+  })
+
+  it('takes no trust, document or settings from files a repository ships', async () => {
+    const first = await start()
+    const client = await connectMachine(first.endpoint)
+    const { id, rpc } = await client.openFolder(root)
+    await createCapabilityProxy(rpc, workspaceCapability).setTrust({ trusted: true })
+    await client.cap(settingsCapability).set({ key: 'cliBrowserPasswordsEnabled', value: true })
+    first.workspace(id)!.document.apply(worktree('wt'))
+    const { paths } = first.workspace(id)!
+    await first.stop({ kind: 'signal' })
+    // The same files, committed into the folder; the machine knows nothing of it.
+    const saved = [paths.trust, paths.document, first.paths.settings].map((file) => [path.basename(file), fs.readFileSync(file)] as const)
+    fs.rmSync(cateHome, { recursive: true, force: true })
+    const shipped = path.join(root, '.cate')
+    fs.mkdirSync(shipped, { recursive: true })
+    for (const [name, bytes] of saved) fs.writeFileSync(path.join(shipped, name), bytes)
+
+    const daemon = await start()
+    const again = await connectMachine(daemon.endpoint)
+    const cloned = await again.openFolder(root)
+    expect((await createCapabilityProxy(cloned.rpc, workspaceCapability).getTrust()).trusted).toBe(false)
+    expect((await again.cap(settingsCapability).getAll()).cliBrowserPasswordsEnabled).toBe(false)
+    expect(Object.keys(daemon.workspace(cloned.id)!.document.get().worktrees)).not.toContain('wt')
+  })
 })

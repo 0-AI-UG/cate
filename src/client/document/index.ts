@@ -22,7 +22,6 @@ export {
   attachDocument,
   attachDocuments,
   documentStoreFor,
-  documentWorkspaceIds,
   clientStateFor,
   windowLayoutsFor,
   otherClientsOf,

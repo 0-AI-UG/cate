@@ -9,22 +9,21 @@ import os from 'node:os'
 import path from 'node:path'
 import { app, BrowserWindow, nativeTheme, net, session, shell } from 'electron'
 import { autoUpdater as electronUpdater } from 'electron-updater'
-import { localRootOf } from '@client/workspaces'
 import { createLogger, installLogSink } from '@kernel/log/contract'
 import { createJsonStateFile } from '@kernel/state/node'
 import { createElectronMainSink } from '@kernel/log/desktop/main'
 import { clientSettingsTable, type ClientSettings } from '../settings'
 import { machineKey, RUNTIME_BUILD, RUNTIME_VERSION } from '@runtime/daemon/contract'
-import { createMachineProvisioner, listLocalRuntimes, listSshHosts, listWslDistros, startAskpass, startLocalRuntime, type AskpassServer } from '@runtime/daemon/desktop'
-import { isRuntimeInstalled } from '@runtime/daemon/node'
-import { KNOWN_RUNTIMES_DOCUMENT } from '@runtime/pairing/client'
+import { createMachineProvisioner, listSshHosts, listWslDistros, startAskpass, startLocalRuntime, type AskpassServer } from '@runtime/daemon/desktop'
+import { computerName, isRuntimeInstalled } from '@runtime/daemon/node'
+import { cateHome } from '@runtime/data/node'
 import { createBrowserDesktop, flushPersistentSessions, installPersistentSessionTracking } from '@services/browser/desktop'
 import { CANVAS_BACKGROUNDS_DIR, DESKTOP_CHANNELS as C, desktopClientFeatures, PRIVATE_DEVICE_FILES, type UpdateStatus } from '../contract'
 import { ANALYTICS_ENDPOINT, createAnalytics, type CommonContext } from './analytics/analytics'
 import { registerAppIpc } from './appIpc'
 import { registerCapture } from './capture'
 import { createDeviceFiles } from './deviceFiles'
-import { deviceStoreOf, registerDeviceIpc } from './deviceIpc'
+import { registerDeviceIpc } from './deviceIpc'
 import { configureUserData, featureFlags, IS_E2E, revealWindow } from './env'
 import { createQuitController } from './lifecycle'
 import { createAppMenu } from './menu'
@@ -214,7 +213,7 @@ const ensureRuntime = (): Promise<string> => {
   }).finally(() => installs.report('local', null)).catch((error) => {
     runtimeInstall = null
     log.error('runtime install failed: %O', error)
-    throw new Error(`The Cate runtime could not be installed: ${(error as Error).message}`)
+    throw new Error(`Cate could not be installed: ${(error as Error).message}`)
   })
   return runtimeInstall
 }
@@ -222,7 +221,7 @@ void ensureRuntime().catch(() => {})
 
 const e2ePath = IS_E2E ? process.env.CATE_E2E_PATH_PREPEND : undefined
 const runtimeEnv = e2ePath ? { ...process.env, PATH: `${e2ePath}${path.delimiter}${process.env.PATH ?? ''}` } : process.env
-const localRuntimes = createLocalRuntimeStarter(async (root) => {
+const localRuntimes = createLocalRuntimeStarter(async () => {
   let installDir = await ensureRuntime()
   // Another app's pruning may have removed it since (a checkout and the
   // packaged app on one machine): install again.
@@ -232,15 +231,13 @@ const localRuntimes = createLocalRuntimeStarter(async (root) => {
   }
   const bundle = process.env.CATE_RUNTIME_BUNDLE
   return startLocalRuntime({
-    root,
     env: runtimeEnv,
     ...(bundle ? { launch: { node: process.env.CATE_RUNTIME_NODE || 'node', bundle } } : { installDir }),
   })
 })
-// The last workspace's runtime starts now, before Electron is ready: its
-// window connects to it as soon as it has loaded.
-const lastRoot = localRootOf(device.boot().lastWorkspace ?? '')
-if (lastRoot) localRuntimes.prestart(lastRoot)
+// Started now, before Electron is ready: the window connects to it as soon
+// as it has loaded.
+localRuntimes.prestart()
 
 // "Open settings file" opens the device settings.json in the OS; it exists
 // only once something was set, so give it one to open. Created only when
@@ -348,7 +345,7 @@ app.whenReady().then(() => {
   if (process.platform !== 'win32') {
     try {
       prompting = startAskpass({
-        dir: path.join(os.homedir(), '.cate', 'ssh'),
+        dir: path.join(cateHome(), 'ssh'),
         node: process.execPath,
         ask: machinePrompts.ask,
         onError: (err) => log.warn('ssh prompts: %s', err.message),
@@ -367,32 +364,29 @@ app.whenReady().then(() => {
     sshHosts: () => listSshHosts(),
   })
   // Every connection's bytes run in the transport process; main starts and
-  // installs runtimes, asks ssh's questions and writes known-runtimes.json.
-  const pins = deviceStoreOf(device)
+  // installs runtimes and asks ssh's questions.
   const transports = createTransportHost({
     entry: path.join(__dirname, 'transportProcess.js'),
     init: () => ({
       deviceKeys: device.deviceKeys(),
-      deviceName: os.hostname().replace(/\.local$/, ''),
+      deviceName: computerName(),
       ...(RUNTIME_BUILD ? { build: RUNTIME_BUILD } : {}),
       ...(process.env.CATE_CONNECT_URL ? { connectUrl: process.env.CATE_CONNECT_URL } : {}),
       ...(prompting ? { askpass: prompting.paths } : {}),
     }),
     services: {
-      startLocal: (root) => localRuntimes.endpoint(root),
+      startLocal: () => localRuntimes.endpoint(),
       ensureMachineRuntime: async (machine) => { await machines.ensureRuntime(machine, { keep: true }) },
-      readKnownRuntimes: () => pins.get(KNOWN_RUNTIMES_DOCUMENT),
-      writeKnownRuntimes: (value) => pins.set(KNOWN_RUNTIMES_DOCUMENT, value as never),
       withdrawPrompts: async (owner) => prompting?.withdraw(owner),
     },
   })
-  // Something reopens: its connection finds the process running.
-  if (device.boot().lastWorkspace) transports.start()
+  // The window's first connection finds the process running.
+  transports.start()
 
   registerDeviceIpc(device, registry)
   registerNatives({ registry, settingsFile, backgrounds, focusWindow })
   registerCapture(registry)
-  registerTransportIpc({ transports, listLocal: () => listLocalRuntimes(), partitions })
+  registerTransportIpc({ transports, partitions })
   registerMachineIpc(machines, installs)
   const perf = startPerfMonitor(featureFlags.perf())
   appIpc = registerAppIpc({
@@ -411,7 +405,7 @@ app.whenReady().then(() => {
       isPackaged: app.isPackaged,
       e2e: IS_E2E,
       features,
-      device: { name: os.hostname().replace(/\.local$/, ''), publicKey: device.devicePublicKey() },
+      device: { name: computerName(), publicKey: device.devicePublicKey() },
     }),
   })
 

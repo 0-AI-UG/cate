@@ -1,98 +1,94 @@
-// Small pages: ui/app's own slice (Notifications) and the pages
-// of slices whose owners have no page of their own yet (Editor from
-// panels/editor, Terminal from services/terminal, Browser from
-// services/browser). Terminal and Browser have a device page and a
-// workspace page each, so no page mixes the two.
+// The person's own pages besides Appearance: the rows of slices without a page
+// of their own (workspace/notifications, services/terminal, services/browser,
+// ui/client/layout and the desktop shell).
 
 import { useEffect, useState } from 'react'
-import { NumberInput, SecondaryButton, Select, SettingRow, TextInput, Toggle } from '../../../kernel/interaction'
-import { errorMessage } from '@kernel/interaction'
-import type { WorkspaceSettingKey, WorkspaceSettings } from '@panels/settings'
+import { clientUi } from '@kernel/interaction'
+import { storedShortcut } from '@kernel/interaction/contract'
+import { Button, Select, SettingRow, TextInput, Toggle, keyLabel } from '../../../kernel/interaction'
 import type { ClientSettings } from '../../../../settings'
-import {
-  setClientSetting,
-  setWorkspaceSetting,
-  useClientSetting,
-  useWorkspaceSettings,
-} from '../../../kernel/settings'
-import { tryRuntimeFor } from '@kernel/rpc/client'
-import type { SettingsPageProps } from '../registry'
+import { setClientSetting, useClientSetting } from '../../../kernel/settings'
+import { ShortcutsSetting } from './ShortcutsSetting'
 
-function setWs<K extends WorkspaceSettingKey>(workspaceId: string, key: K, value: WorkspaceSettings[K]): void {
-  void setWorkspaceSetting(workspaceId, key, value).catch(() => { /* the mirror reverts */ })
-}
+/** The native Quit item's key (an Electron role, not an action). */
+const QUIT_KEY = storedShortcut('q', { command: true })
 
-export function NotificationsPage(): JSX.Element {
-  const enabled = useClientSetting('notificationsEnabled')
+export function GeneralPage(): JSX.Element {
+  const warnBeforeQuit = useClientSetting('warnBeforeQuit')
+  const notify = useClientSetting('notificationsEnabled')
   const unfocusedOnly = useClientSetting('notifyOnlyWhenUnfocused')
+  const beta = useClientSetting('betaUpdatesEnabled')
   return (
     <div className="flex flex-col gap-1">
-      <SettingRow label="Enable notifications" description="Show a notification when an agent finishes or needs input">
-        <Toggle checked={enabled} onChange={(v) => setClientSetting('notificationsEnabled', v)} />
+      <SettingRow label="Notifications" description="When an agent finishes or needs input.">
+        <Select
+          value={!notify ? 'off' : unfocusedOnly ? 'background' : 'always'}
+          onChange={(choice) => {
+            setClientSetting('notificationsEnabled', choice !== 'off')
+            if (choice !== 'off') setClientSetting('notifyOnlyWhenUnfocused', choice === 'background')
+          }}
+          options={[
+            { value: 'off', label: 'Off' },
+            { value: 'background', label: 'When Cate is in the background' },
+            { value: 'always', label: 'Always' },
+          ]}
+        />
       </SettingRow>
-      <SettingRow label="Only when window unfocused" description="Skip notifications while Cate is in focus">
-        <Toggle checked={unfocusedOnly} onChange={(v) => setClientSetting('notifyOnlyWhenUnfocused', v)} disabled={!enabled} />
+      <SettingRow label="Warn before quit" description={`Ask before quitting with ${keyLabel(QUIT_KEY)}`}>
+        <Toggle checked={warnBeforeQuit} onChange={(v) => setClientSetting('warnBeforeQuit', v)} />
+      </SettingRow>
+      <SettingRow
+        label="Receive beta builds"
+        keywords="updates pre-release"
+        description="Get early access to less stable pre-release builds. Turning this off keeps any beta you've installed until stable catches up."
+      >
+        <Toggle checked={beta} onChange={(v) => setClientSetting('betaUpdatesEnabled', v)} />
+      </SettingRow>
+      <SettingRow
+        label="Privacy"
+        description="Cate collects anonymous usage data and crash reports to improve the app. No file paths, workspace names, or personal data."
+      >
+        <Button variant="link" className="text-[12px] font-medium whitespace-nowrap" onClick={() => clientUi().openExternal('https://cate.cero-ai.com/privacy')}>Privacy Policy</Button>
       </SettingRow>
     </div>
   )
 }
 
-export function EditorPage(): JSX.Element {
-  const fontSize = useClientSetting('editorFontSize')
-  const fontFamily = useClientSetting('editorFontFamily')
-  return (
-    <div className="flex flex-col gap-1">
-      <SettingRow label="Editor font size">
-        <NumberInput value={fontSize} onChange={(v) => setClientSetting('editorFontSize', v)} min={8} max={32} step={1} />
-      </SettingRow>
-      <SettingRow label="Editor font family" description="Blank = default (Menlo, Monaco)">
-        <TextInput value={fontFamily} onChange={(v) => setClientSetting('editorFontFamily', v)} placeholder="e.g., JetBrains Mono" />
-      </SettingRow>
-    </div>
-  )
-}
-
-export function TerminalPage(): JSX.Element {
-  const fontFamily = useClientSetting('terminalFontFamily')
-  const fontSize = useClientSetting('terminalFontSize')
-  const cursorBlink = useClientSetting('terminalCursorBlink')
+export function InputPage(): JSX.Element {
+  const linkTarget = useClientSetting('linkOpenTarget')
+  const snapToGrid = useClientSetting('snapToGrid')
   const optionIsMeta = useClientSetting('terminalOptionIsMeta')
   return (
     <div className="flex flex-col gap-1">
-      <SettingRow label="Font family override">
-        <TextInput value={fontFamily} onChange={(v) => setClientSetting('terminalFontFamily', v)} placeholder="e.g., Menlo, Monaco" />
+      <SettingRow
+        label="Open links"
+        keywords="Ask each time In Cate In system browser terminal markdown"
+        description="Where a web link in a terminal or a markdown preview opens. Cmd/Ctrl+Shift+click in a terminal always uses the system browser."
+      >
+        <Select
+          value={linkTarget}
+          onChange={(v) => setClientSetting('linkOpenTarget', v as ClientSettings['linkOpenTarget'])}
+          options={[
+            { value: 'ask', label: 'Ask each time' },
+            { value: 'cate', label: 'In Cate' },
+            { value: 'external', label: 'In system browser' },
+          ]}
+        />
       </SettingRow>
-      <SettingRow label="Font size override" description="0 = use default">
-        <NumberInput value={fontSize} onChange={(v) => setClientSetting('terminalFontSize', v)} min={0} max={32} step={1} />
+      <SettingRow label="Snap to grid" description="Align panels to the grid while dragging and resizing. Hold Alt to bypass." keywords="canvas">
+        <Toggle checked={snapToGrid} onChange={(v) => setClientSetting('snapToGrid', v)} />
       </SettingRow>
-      <SettingRow label="Blink cursor" description="A steady cursor avoids a compositor redraw on every blink, saving power when idle.">
-        <Toggle checked={cursorBlink} onChange={(v) => setClientSetting('terminalCursorBlink', v)} />
-      </SettingRow>
-      <SettingRow label="Use ⌥ Option as Meta" description="On: ⌥+key sends Meta/ESC (e.g. ⌥F / ⌥B word motion). Off: ⌥ types special characters.">
+      <SettingRow label="Use ⌥ Option as Meta" description="In terminals. On: ⌥+key sends Meta/ESC (e.g. ⌥F / ⌥B word motion). Off: ⌥ types special characters.">
         <Toggle checked={optionIsMeta} onChange={(v) => setClientSetting('terminalOptionIsMeta', v)} />
       </SettingRow>
+      <ShortcutsSetting />
     </div>
   )
 }
 
-export function WorkspaceTerminalPage({ workspaceId }: SettingsPageProps): JSX.Element | null {
-  const ws = useWorkspaceSettings(workspaceId)
-  if (!workspaceId) return null
-  return (
-    <div className="flex flex-col gap-1">
-      <SettingRow label="Default shell path" description="Leave blank to auto-detect ($SHELL, then a platform default).">
-        <TextInput value={ws.defaultShellPath} onChange={(v) => setWs(workspaceId, 'defaultShellPath', v)} placeholder="Auto-detect" />
-      </SettingRow>
-      <SettingRow label="Scrollback" description="Lines each terminal keeps.">
-        <NumberInput value={ws.terminalScrollback} onChange={(v) => setWs(workspaceId, 'terminalScrollback', v)} min={100} max={10000} step={100} />
-      </SettingRow>
-    </div>
-  )
-}
-
-export function BrowserPage(): JSX.Element {
+export function AdvancedPage(): JSX.Element {
   const proxyUrl = useClientSetting('browserProxyUrl')
-  const linkTarget = useClientSetting('linkOpenTarget')
+  const gpu = useClientSetting('disableGpuRasterization')
   const [proxyDraft, setProxyDraft] = useState(proxyUrl)
 
   useEffect(() => { setProxyDraft(proxyUrl) }, [proxyUrl])
@@ -106,23 +102,8 @@ export function BrowserPage(): JSX.Element {
   return (
     <div className="flex flex-col gap-1">
       <SettingRow
-        label="Open links"
-        keywords="Ask each time In Cate In system browser terminal markdown"
-        description="Where a web link opens when you click it in a terminal (Cmd/Ctrl+click) or a markdown preview. Cmd/Ctrl+Shift+click in a terminal always uses the system browser."
-      >
-        <Select
-          value={linkTarget}
-          onChange={(v) => setClientSetting('linkOpenTarget', v as ClientSettings['linkOpenTarget'])}
-          options={[
-            { value: 'ask', label: 'Ask each time' },
-            { value: 'cate', label: 'In Cate' },
-            { value: 'external', label: 'In system browser' },
-          ]}
-        />
-      </SettingRow>
-      <SettingRow
-        label="Proxy"
-        description="Local workspaces use your system proxy when empty. Supports authenticated HTTP/HTTPS proxies, SOCKS proxies, PAC URLs (.pac or pac+https://…), and ;bypass= lists. Remote workspaces support HTTP proxy URLs only."
+        label="Browser proxy"
+        description="Workspaces on this computer use its system proxy when empty. Supports authenticated HTTP/HTTPS proxies, SOCKS proxies, PAC URLs (.pac or pac+https://…), and ;bypass= lists. Workspaces on other computers support HTTP proxy URLs only."
       >
         <TextInput
           value={proxyDraft}
@@ -134,54 +115,8 @@ export function BrowserPage(): JSX.Element {
           className="font-mono"
         />
       </SettingRow>
-    </div>
-  )
-}
-
-export function WorkspaceBrowserPage({ workspaceId }: SettingsPageProps): JSX.Element | null {
-  const ws = useWorkspaceSettings(workspaceId)
-  const [confirmingClear, setConfirmingClear] = useState(false)
-  const [message, setMessage] = useState('')
-
-  const clearHistory = async () => {
-    if (!workspaceId) return
-    if (!confirmingClear) {
-      setConfirmingClear(true)
-      setMessage('')
-      return
-    }
-    try {
-      await tryRuntimeFor(workspaceId)?.browserData.clearHistory()
-      setMessage('History cleared.')
-    } catch (err) {
-      setMessage(errorMessage(err, 'Could not clear history.'))
-    }
-    setConfirmingClear(false)
-  }
-
-  if (!workspaceId) return null
-  return (
-    <div className="flex flex-col gap-1">
-      <SettingRow label="Search engine" keywords="Google DuckDuckGo Bing Brave">
-        <Select
-          value={ws.browserSearchEngine}
-          onChange={(v) => setWs(workspaceId, 'browserSearchEngine', v as WorkspaceSettings['browserSearchEngine'])}
-          options={[
-            { value: 'google', label: 'Google' },
-            { value: 'duckDuckGo', label: 'DuckDuckGo' },
-            { value: 'bing', label: 'Bing' },
-            { value: 'brave', label: 'Brave' },
-          ]}
-        />
-      </SettingRow>
-      <SettingRow
-        label="Clear browsing history"
-        description="The history the browser panels share."
-        hint={message ? <span className="text-xs text-muted">{message}</span> : undefined}
-      >
-        <SecondaryButton onClick={() => void clearHistory()}>
-          {confirmingClear ? 'Confirm clear' : 'Clear…'}
-        </SecondaryButton>
+      <SettingRow label="Disable GPU rasterization" description="Works around garbled text on some GPUs. Applies after a restart.">
+        <Toggle checked={gpu} onChange={(v) => setClientSetting('disableGpuRasterization', v)} />
       </SettingRow>
     </div>
   )

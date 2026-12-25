@@ -1,5 +1,5 @@
 // A second desktop client on "another machine": client B has its own
-// HOME and userData, pairs through the link A's "Add device" created
+// HOME and userData, pairs through the link A's share dialog created
 // (`pairing.createSecret`), and connects over the LAN WebSocket with the
 // Noise layer. B then opens a dev
 // server on the runtime machine's localhost (with its hot-reload WebSocket)
@@ -10,7 +10,6 @@
 
 import { test, expect } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { readFileSync, readdirSync } from 'node:fs'
 import { networkInterfaces } from 'node:os'
 import path from 'node:path'
 import {
@@ -19,6 +18,7 @@ import {
   launchApp,
   makeHome,
   makeProject,
+  runtimePid,
   seedOnCanvas,
   type LaunchResult,
 } from './fixtures/electron-app'
@@ -38,12 +38,6 @@ let homeB: string
 let pairedId: string
 let devServer: DevServer | undefined
 
-function runtimePid(home: string): number {
-  const dir = path.join(home, '.cate', 'workspaces')
-  const [id] = readdirSync(dir)
-  return (JSON.parse(readFileSync(path.join(dir, id!, 'runtime.json'), 'utf8')) as { pid: number }).pid
-}
-
 test.beforeAll(async () => {
   test.setTimeout(120_000)
   homeA = makeHome()
@@ -51,15 +45,15 @@ test.beforeAll(async () => {
   a = await launchApp({ home: homeA, workspace: makeProject(homeA, { git: true }) })
   b = await launchApp({ home: homeB, workspace: false, domTerminals: true })
 
-  // "Add device" on A: network access on, then a one-time pairing link.
+  // Sharing A: network access on, then a one-time pairing link.
   const secret = await a.mainWindow.evaluate(async () => {
     await window.__cateE2E!.call('settings', 'set', { key: 'runtimeNetwork', value: 'sameNetwork' })
-    return window.__cateE2E!.call('pairing', 'createSecret', { mode: 'sameNetwork' })
+    return window.__cateE2E!.call('pairing', 'createSecret', { mode: 'sameNetwork', acknowledged: true })
   }) as { uri: string; code: string }
-  expect(secret.uri).toMatch(/^cate:\/\/pair\?/)
-  expect(secret.uri, 'the link carries LAN addresses').toMatch(/[?&]a=/)
+  expect(secret.uri).toMatch(/\/pair#/)
+  expect(secret.uri, 'the link carries LAN addresses').toMatch(/&a=/)
 
-  pairedId = await b.mainWindow.evaluate((uri) => window.__cateE2E!.joinWorkspace(uri), secret.uri)
+  pairedId = await b.mainWindow.evaluate(({ uri, workspaceId }) => window.__cateE2E!.connectComputer(uri, workspaceId), { uri: secret.uri, workspaceId: a.workspaceId! })
   await b.mainWindow.waitForFunction((ws) => !!window.__cateE2E!.document(ws), pairedId, { timeout: 30_000 })
 })
 

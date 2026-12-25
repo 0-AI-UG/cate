@@ -65,7 +65,7 @@ final class ShellBridge: NSObject, WKScriptMessageHandlerWithReply {
             return NSNull()
         case "mdns.discover":
             let timeout = (params["timeoutMs"] as? Double ?? 3_000) / 1_000
-            return await Discovery.addresses(runtimeId: try string("runtimeId"), timeout: timeout)
+            return await Discovery.addresses(machineId: try string("machineId"), timeout: timeout)
         case "core.ready":
             host?.coreReady()
             return NSNull()

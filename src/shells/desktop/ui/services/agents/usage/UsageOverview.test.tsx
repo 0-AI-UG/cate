@@ -1,8 +1,8 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { setRuntimeResolver } from '@kernel/rpc/client'
-import type { RuntimeProxy } from '@kernel/rpc/contract'
+import { setMachineResolver, setRuntimeResolver } from '@kernel/rpc/client'
+import type { MachineProxy, RuntimeProxy } from '@kernel/rpc/contract'
 import type { UsageLimitsReport, UsageSummary, UsageSummaryInput } from '@services/agents/contract'
 import { createUiStateStore, installUiState } from '../../../kernel/state'
 import { UsageOverview } from './UsageOverview'
@@ -46,8 +46,10 @@ beforeEach(async () => {
   const ui = createUiStateStore({ get: async () => undefined, set: async () => {}, subscribe: () => () => {} } as never)
   await ui.load()
   installUiState(ui)
-  const runtime = { agents: { usage: async (input: UsageSummaryInput) => summary(input), usageLimits: async () => limits } } as unknown as RuntimeProxy
-  uninstall = setRuntimeResolver(() => runtime)
+  const runtime = { agents: { usage: async (input: UsageSummaryInput) => summary(input) } } as unknown as RuntimeProxy
+  const machine = { agentClis: { usageLimits: async () => limits } } as unknown as MachineProxy
+  const stops = [setRuntimeResolver(() => runtime), setMachineResolver(() => machine)]
+  uninstall = () => { for (const stop of stops) stop() }
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)

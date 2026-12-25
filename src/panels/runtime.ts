@@ -5,7 +5,7 @@
 
 import type { ApiRouter } from '@kernel/api/runtime'
 import type { RpcServer } from '@kernel/rpc/runtime'
-import type { WorkspaceSettingsStore } from '@kernel/settings/runtime'
+import type { MachineSettingsStore } from '@kernel/settings/runtime'
 import type { DocumentService } from '@workspace/document/runtime'
 import type { FilesRuntime } from '@workspace/files/runtime'
 import type { RepositoryRuntime } from '@workspace/repository/runtime'
@@ -27,7 +27,7 @@ import { canvasPanel } from './canvas/runtime'
 export interface PanelServices {
   /** Canonical workspace root. */
   root: string
-  settings: Pick<WorkspaceSettingsStore, 'get'>
+  settings: Pick<MachineSettingsStore, 'get'>
   document: DocumentService
   files: FilesRuntime
   repository: RepositoryRuntime

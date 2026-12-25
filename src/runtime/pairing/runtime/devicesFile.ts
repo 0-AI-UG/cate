@@ -1,9 +1,8 @@
-// devices.json: every device that has opened this workspace, with how it
+// devices.json: every device that has connected to this machine, with how it
 // was admitted.
 
 import { createJsonStateFile, type JsonStateFile } from '@kernel/state/node'
 import { isDeviceKey, type DeviceAdmission } from '../contract'
-import { dataPaths } from '../../data/runtime'
 
 export interface DeviceRecord {
   /** hex X25519 public key */
@@ -42,9 +41,9 @@ function normalize(parsed: unknown): DevicesFile {
   }
 }
 
-export function openDevicesFile(dataDir: string): JsonStateFile<DevicesFile> {
+export function openDevicesFile(file: string): JsonStateFile<DevicesFile> {
   return createJsonStateFile<DevicesFile>({
-    file: dataPaths(dataDir).devices,
+    file,
     defaults: { devices: [] },
     normalize,
     mode: 0o600,

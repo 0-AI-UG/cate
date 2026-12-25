@@ -41,7 +41,7 @@ async function scenario(c: TestClient): Promise<unknown> {
   await panelIn(c, whileAway)
 
   // How the runtime sees the client: the same shape whatever the transport.
-  const status = await ws.a.connection.runtime.runtime.info()
+  const status = await ws.a.machine.api.runtime.info()
   const seen = status.clients.find((client) => client.clientId === c.connection.clientId)
   return { keys: Object.keys(seen ?? {}).sort(), features: seen?.features }
 }
@@ -49,21 +49,21 @@ async function scenario(c: TestClient): Promise<unknown> {
 describe.skipIf(process.platform === 'win32')('shared workspace: transports', () => {
   it('serves a client the same over the local socket, a machine bridge and the network', async () => {
     const seen: Record<string, unknown> = {}
-    for (const transport of ['local', 'machine', 'network'] as const) {
+    for (const transport of ['this', 'ssh', 'paired'] as const) {
       const c = await ws.join(`via-${transport}`, transport, ['canvas'])
-      expect(c.connection.target.kind).toBe(transport)
+      expect(c.machine.target.kind).toBe(transport)
       seen[transport] = await scenario(c)
-      c.close()
+      await c.close()
     }
-    expect(seen.machine).toEqual(seen.local)
-    expect(seen.network).toEqual(seen.local)
-    expect(seen.local).toEqual({ keys: ['clientId', 'device', 'features'], features: ['canvas'] })
+    expect(seen.ssh).toEqual(seen.this)
+    expect(seen.paired).toEqual(seen.this)
+    expect(seen.this).toEqual({ keys: ['clientId', 'device', 'features'], features: ['canvas'] })
   })
 
-  it('records every client as a device of the workspace, and removing one drops it on any transport', async () => {
-    const pairing = ws.a.connection.runtime.pairing
-    const admittedBy = { local: 'machineUser', machine: 'machineUser', network: 'pairing' } as const
-    for (const transport of ['local', 'machine', 'network'] as const) {
+  it('records every client as a device of the machine, and removing one drops it on any transport', async () => {
+    const pairing = ws.a.machine.api.pairing
+    const admittedBy = { this: 'machineUser', ssh: 'machineUser', paired: 'pairing' } as const
+    for (const transport of ['this', 'ssh', 'paired'] as const) {
       const c = await ws.join(`via-${transport}`, transport, ['canvas'])
       await untilState(c, 'connected')
       const key = c.connection.identity.device.publicKey
@@ -71,14 +71,14 @@ describe.skipIf(process.platform === 'win32')('shared workspace: transports', ()
       expect(device).toMatchObject({ name: `via-${transport}`, admittedBy: admittedBy[transport] })
 
       await pairing.revoke({ deviceKey: key })
-      if (transport === 'network') {
+      if (transport === 'paired') {
         // A paired device is locked out until it pairs again.
         await untilState(c, 'refused')
       } else {
         // A user of the machine is let in again, and is a device again.
         await until(async () => (await pairing.list()).find((d) => d.publicKey === key), 5_000, `${transport} device back`)
       }
-      c.close()
+      await c.close()
     }
   })
 })

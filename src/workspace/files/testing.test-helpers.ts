@@ -45,6 +45,7 @@ export async function makeWorkspace(overrides: Partial<FilesRuntimeDeps> = {}) {
   const deps: FilesRuntimeDeps = {
     root,
     dataPaths: dataPaths(data),
+    cateDirs: [data],
     watcher: watcher.deps,
     buffers: { persistDelayMs: 0, settleMs: 0 },
     trust: { isTrusted: () => true, requireTrusted: () => {} },

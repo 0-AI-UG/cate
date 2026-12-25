@@ -101,8 +101,7 @@ A terminal whose agent has not reported a session yet fails with
 
 ## Typing into terminals
 
-Needs Allow control (Settings → CLI). `type` and
-`press` never guess their target: they need `--panel` or a `cate panel set`
+`type` and `press` never guess their target: they need `--panel` or a `cate panel set`
 selection. Read the screen first, then send:
 
 ```bash

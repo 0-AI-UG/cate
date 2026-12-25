@@ -10,10 +10,11 @@ export * from './contract/capability'
 export * from './contract/channel'
 export * from './contract/framing'
 export * from './contract/port'
+export * from './contract/link'
 
 /**
- * Every capability a runtime can serve, keyed by name. Each module adds its
- * declaration next to it:
+ * Every capability of a workspace's channel, keyed by name. Each module adds
+ * its declaration next to it:
  *
  *   declare module '@kernel/rpc/contract' {
  *     interface CapabilityRegistry { file: typeof fileCapability }
@@ -22,9 +23,15 @@ export * from './contract/port'
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type
 export interface CapabilityRegistry {}
 
-/** The typed proxy of one workspace runtime: `runtime.file.read({ path })`. */
-export type RuntimeProxy = {
-  readonly [K in keyof CapabilityRegistry]: CapabilityRegistry[K] extends AnyCapability
-    ? CapabilityProxy<CapabilityRegistry[K]>
-    : never
+/** Every capability of the machine's channel, added the same way. */
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+export interface MachineCapabilityRegistry {}
+
+type ProxyOf<Registry> = {
+  readonly [K in keyof Registry]: Registry[K] extends AnyCapability ? CapabilityProxy<Registry[K]> : never
 }
+
+/** The typed proxy of one workspace: `runtime.file.read({ path })`. */
+export type RuntimeProxy = ProxyOf<CapabilityRegistry>
+/** The typed proxy of one machine: `machine.workspaces.add({ root })`. */
+export type MachineProxy = ProxyOf<MachineCapabilityRegistry>

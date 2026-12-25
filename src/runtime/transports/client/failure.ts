@@ -29,9 +29,9 @@ export function connectFailureOf(error: unknown): NonNullable<NetworkFailure['co
 export function networkFailureMessage(failure: NetworkFailure): string {
   switch (failure.connect) {
     case undefined:
-      return 'Not found on this network. To reach it from elsewhere, share it "Anywhere" on its machine.'
+      return 'Not found on this network. To reach it from elsewhere, set its network access to "Anywhere".'
     case 'offline':
-      return 'Its machine is asleep or off, or shares on its own network only.'
+      return 'The computer is asleep or off, or can be reached on its own network only.'
     case 'unreachable':
       return 'Cate Connect is unreachable. Check your internet connection.'
     case 'no-path':

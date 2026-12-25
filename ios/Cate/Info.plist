@@ -47,7 +47,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Cate scans the pairing code shown by the computer you connect to, and takes photos you send to agents.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Cate connects to workspaces running on computers on your network.</string>
+	<string>Cate connects to your computers on this network.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UILaunchScreen</key>

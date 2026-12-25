@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { panelEnd, type PanelRecord } from '@workspace/document/contract'
 import { contextFlow, flowDocument, flowPanels, flowSources, panelReference, relationContextMode, type FlowSource, type RelationContextMode } from '@workspace/relations/contract'
 import { disconnectSource, setRelationContextMode } from './actions'
-import { relationRoleOf, useRelationCanvases, useRelationMap, useRelationPanels, useRelationsEnabled } from './host'
+import { relationRoleOf, useRelationCanvases, useRelationMap, useRelationPanels } from './host'
 import { relationUiPort, type RelationContextTransport } from './port'
 
 /** A panel, note or skill whose context flows to the panel; `direct`: by a line of
@@ -40,17 +40,14 @@ export interface PanelConnectionsState {
 export function usePanelConnections(workspaceId: string, panel: PanelRecord): PanelConnectionsState {
   const records = useRelationPanels(workspaceId)
   const relationMap = useRelationMap(workspaceId)
-  const enabled = useRelationsEnabled(workspaceId)
   // A host may keep a stale record prop while the panel stays mounted.
   const current = records[panel.id] ?? panel
   const transport = relationUiPort().useContextTransport(workspaceId, current)
   const canvases = useRelationCanvases(workspaceId)
-  const connected = useMemo(() => (enabled
-    ? flowSources(contextFlow(panelEnd(panel.id), Object.values(relationMap), 'in'), flowDocument({ panels: records, canvases }))
-    : []), [canvases, enabled, panel.id, records, relationMap])
-  const receivers = useMemo(() => (enabled
-    ? flowPanels(contextFlow(panelEnd(panel.id), Object.values(relationMap), 'out'), records)
-    : []), [enabled, panel.id, records, relationMap])
+  const connected = useMemo(() => flowSources(contextFlow(panelEnd(panel.id), Object.values(relationMap), 'in'), flowDocument({ panels: records, canvases })),
+    [canvases, panel.id, records, relationMap])
+  const receivers = useMemo(() => flowPanels(contextFlow(panelEnd(panel.id), Object.values(relationMap), 'out'), records),
+    [panel.id, records, relationMap])
   const mode = relationContextMode(current.fields)
   const justSent = useJustSent(transport?.sentAt)
   const insert = useCallback((content: ConnectedEnd['content']) => {

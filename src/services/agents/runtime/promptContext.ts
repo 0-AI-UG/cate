@@ -35,8 +35,6 @@ export interface PromptSkills {
 
 export interface PromptContextDeps {
   document: AgentsDocument
-  /** `panelRelationsEnabled`. */
-  relationsEnabled(): boolean
   /** Each panel type's relation role (its definition's `relation` hook). */
   relationRole: RelationRoleOf
   skills: PromptSkills
@@ -233,7 +231,7 @@ export function createPromptContext(deps: PromptContextDeps): PromptContext {
   const itemsOf = (panelId: string): Map<string, FlowItem> => {
     const items = new Map<string, FlowItem>()
     const to = deps.document.panel(panelId)
-    if (!deps.relationsEnabled() || !to) return items
+    if (!to) return items
     const relations = [...deps.document.relations()]
     for (const source of flowSources(contextFlow(panelEnd(panelId), relations, 'in'), deps.document)) {
       const { key, item } = sourceItem(source, to)

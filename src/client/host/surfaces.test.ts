@@ -3,7 +3,7 @@ import { createLifecycleBus } from '@kernel/lifecycle/contract'
 import { RpcClient, createRuntimeProxy } from '@kernel/rpc/client'
 import { COMPATIBILITY_VERSION, createMemoryPortPair } from '@kernel/rpc/contract'
 import { RpcServer, type StreamSink } from '@kernel/rpc/runtime'
-import type { WorkspaceConnection, WorkspaceConnections } from '@client/connections'
+import type { WorkspaceConnection, Connections } from '@client/connections'
 import { surfaceCapability, type SurfaceRequest } from '@panels/framework/contract'
 import { registerSurface, serveSurfaces } from './surfaces'
 
@@ -19,7 +19,7 @@ describe('serveSurfaces', () => {
       runtime: createRuntimeProxy(rpc, [surfaceCapability]),
     } as unknown as WorkspaceConnection
     const started: string[] = []
-    const stopServing = serveSurfaces({ getSnapshot: () => [connection], subscribe: () => () => {} } as unknown as WorkspaceConnections, () => { started.push('window draws') })
+    const stopServing = serveSurfaces({ getSnapshot: () => [connection], subscribe: () => () => {} } as unknown as Connections, () => { started.push('window draws') })
     const stopSurface = registerSurface(connection.workspaceId, 'browser', () => { started.push('page operation'); return 'page result' })
     const servers: RpcServer[] = []
     let sink: StreamSink<SurfaceRequest> | undefined

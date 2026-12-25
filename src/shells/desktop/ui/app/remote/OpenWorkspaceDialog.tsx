@@ -1,13 +1,13 @@
 // The "Open…" picker: a modal; nothing while the page shows the picker itself
-// (the welcome page focuses its own). It steps aside for a machine’s folder dialog and
-// comes back when that dialog is dismissed; joining stays inline.
+// (the welcome page focuses its own). It steps aside for another computer's
+// folder dialog and comes back when that one is dismissed.
 
 import { ListDialog, COMPACT_DIALOG_WIDTH } from '../../kernel/interaction'
 import { useUIStore } from '../state/uiStore'
 import { WorkspacePicker } from './WorkspacePicker'
 
 export function OpenWorkspaceDialog(): JSX.Element | null {
-  const open = useUIStore((s) => s.openDialogOpen && !s.pickerOnPage && !s.machineFolder)
+  const open = useUIStore((s) => s.openDialogOpen && !s.pickerOnPage && !s.folderMachine)
   if (!open) return null
   const close = () => useUIStore.getState().closeWorkspacePicker()
   return (

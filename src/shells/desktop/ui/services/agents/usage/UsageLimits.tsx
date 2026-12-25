@@ -1,5 +1,5 @@
 // The overview's Limits view: the subscription quota of every account the
-// workspace's agent CLIs are signed in to, as its runtime reports it.
+// computer's agent CLIs are signed in to.
 // Countdowns anchor to the render time instead of ticking.
 
 import { useState, type ReactNode } from 'react'
@@ -159,7 +159,7 @@ export function UsageLimitsSection({ report }: { report: UsageReport<UsageLimits
   const { accounts, notices } = report.value
   return (
     <div className="flex flex-col gap-8">
-      {accounts.length === 0 && <p className="text-[13px] text-muted">No agent in this workspace reports subscription limits.</p>}
+      {accounts.length === 0 && <p className="text-[13px] text-muted">No agent on this computer reports subscription limits.</p>}
       {accounts.map((account) => <AccountSection key={account.agent} account={account} now={now} />)}
       {notices.length > 0 && (
         <ul className="flex flex-col gap-1 text-[12px] text-muted">

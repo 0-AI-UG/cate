@@ -4,7 +4,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createTrustStore } from '@client/workspaces'
+import { createTrustStore } from '@client/machines'
 import { AGENTS } from '@services/agents/contract'
 import { vcsCapability } from '@workspace/repository/contract'
 import { startSharedWorkspace, until, type SharedWorkspace } from '../sharedWorkspace'
@@ -61,10 +61,8 @@ describe.skipIf(process.platform === 'win32')('shared workspace: trust', () => {
       'process.spawn': () => runtime.process.spawn({ cols: 80, rows: 24 }),
       'agents.start': () => runtime.agents.start({ agentId: 'codex' }),
       'agents.types': () => runtime.agents.types(),
-      'agents.setupInspect': () => runtime.agents.setupInspect({}),
       'agents.setupBegin': () => runtime.agents.setupBegin({ agentId: 'codex', action: 'login' }),
       'agents.inspectHooks': () => runtime.agents.inspectHooks({}),
-      'agents.usageLimits': () => runtime.agents.usageLimits({ refresh: true }),
       'skills.install': () => runtime.skills.install({ skill } as never),
       'skills.uninstall': () => runtime.skills.uninstall({ name: 's' }),
     }
@@ -77,6 +75,20 @@ describe.skipIf(process.platform === 'win32')('shared workspace: trust', () => {
     await runtime.workspace.setTrust({ trusted: true })
     await codeOf(runtime.vcs.readStatus({}))
     await until(() => ran().includes('git') || undefined, 5_000, 'git to run')
+  }, 30_000)
+
+  it('the agent CLIs and the GitHub account are the computer\'s: they answer whatever a workspace is trusted with', async () => {
+    const ran = recordCommands()
+    ws = await startSharedWorkspace({ trusted: false, git: false })
+    const { api } = ws.b.machine
+    let agents: readonly { agentId: string }[] | null = null
+    const stream = api.agentClis.state()
+    stream.onEvent((event) => { agents = event.kind === 'snapshot' ? event.snapshot.agents : event.change.agents })
+    await until(() => agents ?? undefined, 15_000, 'the agent CLIs')
+    stream.cancel()
+    expect(agents!.map((agent) => agent.agentId).sort()).toEqual(AGENTS.map((agent) => agent.id).sort())
+    expect(await api.github.connection()).toMatchObject({ status: 'missing-cli' })
+    expect(ran()).toEqual(expect.arrayContaining(['gh', 'codex']))
   }, 30_000)
 
   it('taking trust back ends the running terminals', async () => {

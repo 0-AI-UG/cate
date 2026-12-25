@@ -181,7 +181,7 @@ export function createDocumentService(options: DocumentServiceOptions): Document
   }
 
   const submit = (op: DocOp): SubmitResult => {
-    if (disposed) return { status: 'failed', error: { code: 'rejected', message: 'the runtime is stopping' } }
+    if (disposed) return { status: 'failed', error: { code: 'rejected', message: 'The workspace is closing' } }
     const before = sequencer.doc
     if (op?.opId?.clientId) lastSeen.set(op.opId.clientId, Date.now())
     // A resend of an applied op is the sequencer's duplicate, never refused.

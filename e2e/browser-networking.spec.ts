@@ -60,10 +60,11 @@ test('preserves loopback HTTP and WebSockets and blocks private targets after pr
 
   // Exercise the real protected policy and renderer loopback bridge without
   // depending on pairing or the availability of a second machine.
-  await page.evaluate(async (workspaceId) => {
-    const info = await window.__cateE2E!.call('workspace', 'info', {}, workspaceId) as { runtimeId: string }
-    await window.cateDesktop.web.partitionFor({ runtimeId: info.runtimeId, reachesClientNetwork: false })
-  }, browser.workspaceId)
+  const partition = await page.locator('webview').first().getAttribute('partition')
+  const [, machineId, workspaceId] = /^persist:ws-(\w+)-(\w+)$/.exec(partition!)!
+  await page.evaluate(async (workspace) => {
+    await window.cateDesktop.web.partitionFor({ ...workspace, reachesClientNetwork: false })
+  }, { machineId, workspaceId })
   const route = await app.evaluate(({ webContents }, { id, url }) => webContents.fromId(id)!.session.resolveProxy(url), { id, url: origin })
   expect(route).toMatch(/^PROXY 127\.0\.0\.1:\d+$/)
   await app.evaluate(({ webContents }, { id, url }) => webContents.fromId(id)!.loadURL(url), { id, url: `${origin}/protected` })

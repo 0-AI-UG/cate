@@ -3,7 +3,7 @@
 
 import { Terminal, type ITheme } from '@xterm/xterm'
 import { SearchAddon } from '@xterm/addon-search'
-import { terminalSettings } from '@services/terminal/contract'
+import { TERMINAL_SCROLLBACK } from '@services/terminal/contract'
 import { createLinkProvider, createOsc8Handler, type LinkPorts } from './linkProvider'
 import { makeTerminalKeyEventHandler } from './input'
 import { registerOsc52ClipboardHandler, type ClipboardWriter } from './osc52'
@@ -40,7 +40,7 @@ export interface TerminalXterm {
   cell(): { width: number; height: number } | null
   /** The box (layout px) that holds the terminal's grid exactly. */
   gridBox(): { width: number; height: number } | null
-  setOptions(options: Partial<TerminalOptionsFromSettings> & { theme?: ITheme; scrollback?: number }): void
+  setOptions(options: Partial<TerminalOptionsFromSettings> & { theme?: ITheme }): void
   isAtBottom(): boolean
   /** Drops the WebGL renderer for good and repaints on the DOM renderer, for
    *  a garbled GPU atlas. */
@@ -53,7 +53,7 @@ export function createTerminalXterm(config: TerminalXtermOptions): TerminalXterm
     ...config.options,
     theme: config.theme,
     allowProposedApi: true,
-    scrollback: terminalSettings.keys.terminalScrollback.default,
+    scrollback: TERMINAL_SCROLLBACK,
     altClickMovesCursor: true,
     linkHandler: createOsc8Handler(config.links, config.isMac),
   })

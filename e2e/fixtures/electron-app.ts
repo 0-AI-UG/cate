@@ -2,17 +2,17 @@
 // isolated device and home.
 //
 // - HOME is a temp dir with a SHORT path (`/tmp/ce-XXXX`): the runtime's Unix
-//   socket lives at `$HOME/.cate/workspaces/<runtimeId>/runtime.sock` and
+//   socket lives at `$HOME/.cate/machine/runtime.sock` and
 //   socket paths are limited to ~104 bytes on macOS.
 // - `CATE_E2E_USER_DATA` is the device's userData (device key, settings,
-//   workspace list). Two clients on one machine share HOME (so the same
+//   machine list). Two clients on one machine share HOME (so the same
 //   runtime) and differ in userData.
 // - `CATE_RUNTIME_BUNDLE` makes the shell start `dist-runtime/runtime.cjs`
 //   with this Node instead of installing the runtime tarball.
 // - CATE_E2E=1 installs `window.__cateE2E` (src/client/ui/e2e/e2eHarness.ts).
 //
-// Runtimes are detached daemons that outlive the app; `closeApp` stops the
-// ones under the test's HOME.
+// The runtime is a detached daemon that outlives the app; `closeApp` stops the
+// one under the test's HOME.
 
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright'
 import { expect } from '@playwright/test'
@@ -21,7 +21,7 @@ import type {} from '../../src/shells/desktop/ui/app/e2e/e2eHarness'
 import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 
 export interface LaunchResult {
@@ -94,6 +94,7 @@ export async function launchApp(opts: LaunchOptions = {}): Promise<LaunchResult>
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     HOME: home,
+    CATE_HOME: path.join(home, '.cate'),
     ...(process.platform === 'win32' ? { USERPROFILE: home } : {}),
     CATE_E2E: '1',
     NODE_ENV: 'production',
@@ -177,21 +178,19 @@ export async function addCanvas(page: Page): Promise<string> {
   return (await page.evaluate(() => window.__cateE2E!.activeCanvasPanelId()))!
 }
 
-/** Stops every runtime whose data lives under `home`. */
-export function stopRuntimes(home: string): void {
-  const dir = path.join(home, '.cate', 'workspaces')
-  if (!existsSync(dir)) return
-  for (const id of readdirSync(dir)) {
-    try {
-      const info = JSON.parse(readFileSync(path.join(dir, id, 'runtime.json'), 'utf8')) as { pid?: number }
-      if (info.pid) process.kill(info.pid, 'SIGKILL')
-    } catch { /* not running */ }
-  }
+/** The process id of the runtime under `home`. */
+export function runtimePid(home: string): number {
+  return (JSON.parse(readFileSync(path.join(home, '.cate', 'machine', 'runtime.json'), 'utf8')) as { pid: number }).pid
+}
+
+/** Stops the runtime whose data lives under `home`. */
+export function stopRuntime(home: string): void {
+  try { process.kill(runtimePid(home), 'SIGKILL') } catch { /* not running */ }
 }
 
 /** Closes the app. The HOME launchApp made itself is cleaned up with it; pass
  *  `home` to clean up one the test made (after its last app closed). */
-export async function closeApp(electronApp: ElectronApplication | undefined, opts: { home?: string; keepRuntimes?: boolean } = {}): Promise<void> {
+export async function closeApp(electronApp: ElectronApplication | undefined, opts: { home?: string; keepRuntime?: boolean } = {}): Promise<void> {
   if (electronApp && !opts.home) {
     const own = homes.get(electronApp)
     if (own) opts = { ...opts, home: own }
@@ -210,8 +209,8 @@ export async function closeApp(electronApp: ElectronApplication | undefined, opt
       if (timer) clearTimeout(timer)
     }
   }
-  if (opts.home && !opts.keepRuntimes) {
-    stopRuntimes(opts.home)
+  if (opts.home && !opts.keepRuntime) {
+    stopRuntime(opts.home)
     // The killed runtime's shells get SIGHUP and still write into HOME
     // (.zsh_history) while it is removed. The async rm retries on ENOTEMPTY;
     // rmSync ignores maxRetries on Node 22.

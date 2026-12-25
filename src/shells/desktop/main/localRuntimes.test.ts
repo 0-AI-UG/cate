@@ -4,39 +4,36 @@ import type { LocalRuntime } from '@runtime/daemon/desktop'
 import { createLocalRuntimeStarter } from './localRuntimes'
 
 describe('local runtime starter', () => {
-  it('starts a root once at a time: a second dial waits, then connects', async () => {
-    const events: string[] = []
-    let finishFirst!: () => void
-    let starts = 0
-    const startLocal = (root: string): Promise<LocalRuntime> => {
-      const n = starts++
-      events.push(`start ${n}`)
-      const local = { runtimeId: 'r', root, endpoint: '/s', duplex: { close: () => events.push(`close ${n}`) } as unknown as ByteDuplex, started: n === 0 }
-      if (n > 0) return Promise.resolve(local)
-      return new Promise((resolve) => { finishFirst = () => { events.push('started 0'); resolve(local) } })
-    }
-    const starter = createLocalRuntimeStarter(startLocal)
+  it('starts the runtime once for every dial that waits for it', async () => {
+    let finish!: () => void
+    const close = vi.fn()
+    const local: LocalRuntime = { endpoint: '/s', duplex: { close } as unknown as ByteDuplex, started: true }
+    const start = vi.fn(() => new Promise<LocalRuntime>((resolve) => { finish = () => resolve(local) }))
+    const starter = createLocalRuntimeStarter(start)
 
-    starter.prestart('/w')
-    const dial = starter.endpoint('/w')
-    await new Promise((r) => setTimeout(r, 10))
-    expect(events).toEqual(['start 0'])
-    finishFirst()
-    await dial
-    expect(events).toEqual(['start 0', 'started 0', 'close 0', 'start 1', 'close 1'])
+    starter.prestart()
+    const dials = [starter.endpoint(), starter.endpoint()]
+    expect(start).toHaveBeenCalledOnce()
+    finish()
+    expect(await Promise.all(dials)).toEqual(['/s', '/s'])
+    expect(close).toHaveBeenCalledOnce()
+
+    // A later dial looks again: the runtime may have stopped since.
+    const later = starter.endpoint()
+    expect(start).toHaveBeenCalledTimes(2)
+    finish()
+    await later
   })
 
-  it('a failed start fails the dials waiting on it; none of them starts again', async () => {
+  it('a failed start fails the dials waiting on it, and the next dial tries again', async () => {
     let fail!: (error: Error) => void
-    const startLocal = vi.fn((): Promise<LocalRuntime> => (startLocal.mock.calls.length > 1
-      ? Promise.reject(new Error('started again'))
-      : new Promise((_resolve, reject) => { fail = reject })))
-    const starter = createLocalRuntimeStarter(startLocal)
-    const dials = [starter.endpoint('/w'), starter.endpoint('/w'), starter.endpoint('/w')]
-    await new Promise((r) => setTimeout(r, 10))
+    const start = vi.fn(() => new Promise<LocalRuntime>((_resolve, reject) => { fail = reject }))
+    const starter = createLocalRuntimeStarter(start)
+    const dials = Promise.allSettled([starter.endpoint(), starter.endpoint(), starter.endpoint()])
     fail(new Error('no node'))
-    const results = await Promise.allSettled(dials)
-    expect(results.map((result) => result.status)).toEqual(['rejected', 'rejected', 'rejected'])
-    expect(startLocal).toHaveBeenCalledTimes(1)
+    expect((await dials).map((result) => result.status)).toEqual(['rejected', 'rejected', 'rejected'])
+    expect(start).toHaveBeenCalledOnce()
+    starter.prestart()
+    expect(start).toHaveBeenCalledTimes(2)
   })
 })

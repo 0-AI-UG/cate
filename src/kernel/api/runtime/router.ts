@@ -37,7 +37,7 @@ export interface ApiSessionHost {
   handleApi(panelId: string, method: string, args: Record<string, unknown>, ctx: ApiSessionContext): Promise<unknown>
 }
 
-/** Reads workspace settings (the `cli*Enabled` keys). */
+/** Reads machine settings (the `cli*Enabled` keys). */
 export interface ApiSettingsReader {
   get(key: string): unknown
 }
@@ -106,7 +106,7 @@ export class ApiRouter {
     if (!method) throw new RpcError('unsupported', `unknown method: ${methodName}`)
 
     if (isGatedCaller(caller)) {
-      const denied = cliAccessDenied(method.access, (key) => this.options.settings.get(key), method.optIn)
+      const denied = cliAccessDenied((key) => this.options.settings.get(key), method.optIn)
       if (denied) throw new RpcError('rejected', denied, { reason: 'permission' })
     }
 

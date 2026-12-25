@@ -3,6 +3,7 @@
 // private to the module.
 
 export { createAgentsRuntime, type AgentsRuntime, type AgentsRuntimeDeps } from './agentsRuntime'
+export { createMachineAgents, type MachineAgents } from './machineAgents'
 export type { AgentsSettingsReader, TrustGate } from './core'
 export type { AgentsDocument } from './promptContext'
 export type { AgentPlacement, AgentStartArgs, AgentStartPorts, AgentTerminalLaunch } from './start'

@@ -2,10 +2,10 @@
 // current as connections come and go, change state, or run out of grace.
 
 import { useEffect, useState } from 'react'
-import { placementChangesAt, workspacePlacement, type WorkspaceEntry, type WorkspacePlacement } from '@client/workspaces'
+import { placementChangesAt, workspacePlacement, type ClientMachine, type WorkspaceEntry, type WorkspacePlacement } from '@client/machines'
 import { tryClientApp } from '../app'
 
-export function useWorkspacePlacements(entries: readonly WorkspaceEntry[]): ReadonlyMap<string, WorkspacePlacement> {
+export function useWorkspacePlacements(entries: readonly WorkspaceEntry[], machines: readonly ClientMachine[]): ReadonlyMap<string, WorkspacePlacement> {
   const connections = tryClientApp()?.connections
   const [, setTick] = useState(0)
 
@@ -28,8 +28,11 @@ export function useWorkspacePlacements(entries: readonly WorkspaceEntry[]): Read
 
   const now = Date.now()
   const stateOf = (id: string) => connections?.get(id)?.state ?? null
-  const placements = new Map(entries.map((entry) => [entry.id, workspacePlacement(stateOf(entry.id), now)]))
-  const next = Math.min(...entries.map((entry) => placementChangesAt(stateOf(entry.id), now) ?? Infinity))
+  const byKey = new Map(machines.map((machine) => [machine.key, machine]))
+  const machineOf = (entry: WorkspaceEntry) => byKey.get(entry.machine) ?? { live: false, state: null }
+  const placements = new Map(entries.map((entry) => [entry.id, workspacePlacement(entry.open, stateOf(entry.id), machineOf(entry), now)]))
+  const states = [...entries.map((entry) => stateOf(entry.id)), ...machines.map((machine) => machine.state)]
+  const next = Math.min(...states.map((state) => placementChangesAt(state, now) ?? Infinity))
 
   // A dropped connection moves once its grace runs out.
   useEffect(() => {

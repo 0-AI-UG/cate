@@ -65,8 +65,7 @@ export const DESKTOP_CHANNELS = {
   dragEnded: 'cate-desktop:drag:ended',
 
   dialLocal: 'cate-desktop:transport:dial-local',
-  listLocal: 'cate-desktop:transport:list-local',
-  dialMachine: 'cate-desktop:transport:dial-machine',
+  dialCommand: 'cate-desktop:transport:dial-command',
   dialNetwork: 'cate-desktop:transport:dial-network',
   dialLoopbackTcp: 'cate-desktop:transport:dial-loopback-tcp',
   pipePort: 'cate-desktop:transport:port',
@@ -74,8 +73,6 @@ export const DESKTOP_CHANNELS = {
   pair: 'cate-desktop:transport:pair',
 
   machineEnsureRuntime: 'cate-desktop:machine:ensure-runtime',
-  machineListDir: 'cate-desktop:machine:list-dir',
-  machineMkdir: 'cate-desktop:machine:mkdir',
   machineWslDistros: 'cate-desktop:machine:wsl-distros',
   machineSshHosts: 'cate-desktop:machine:ssh-hosts',
   machineCancel: 'cate-desktop:machine:cancel',

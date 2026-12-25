@@ -1,90 +1,22 @@
-// The settings pages ui/app registers at start: its own slices, the pages
-// of the modules below it (kernel/api, runtime/daemon, workspace/repository,
-// workspace/skills, services/agents) and the pages it hosts for slice owners
-// without a page of their own yet (kernel/interaction, ui/client/layout,
-// services/terminal, services/browser, panels/editor). The desktop shell
-// registers General and Updates itself.
+// The settings pages, registered at start.
 
-import { CliSettingsPage } from '../../kernel/api'
-import { workspaceSettingsFor } from '../../kernel/settings'
-import { AvailabilitySettings } from '../../runtime/daemon'
-import { GitHubSettings, WorktreeSettings } from '../../workspace/repository'
-import { AgentSetupSettings } from '../../services/agents'
-import { useUIStore } from '../state/uiStore'
-import { useOtherClients } from '../../client/document'
-import { clientIdentity } from '@client/connections'
-import { stopConnected } from '@client/workspaces'
-import { clientUi, errorMessage } from '@kernel/interaction'
-import { tryClientApp } from '../app'
-import { DevicesPage } from '../pairing/DevicesPage'
-import { ConnectionNotice } from '../sidebar/connectionStatus'
-import { confirmStop } from '../workspace/stopWorkspace'
+import { Bot, GitBranch, Keyboard, Palette, Settings2, Share, SlidersHorizontal, Wrench } from 'lucide-react'
 import { AppearancePage } from './pages/AppearancePage'
-import { CanvasPage, WorkspaceCanvasPage } from './pages/CanvasPage'
-import { ShortcutsPage } from './pages/ShortcutsPage'
-import { BrowserPage, EditorPage, NotificationsPage, TerminalPage, WorkspaceBrowserPage, WorkspaceTerminalPage } from './pages/clientPages'
-import { registerSettingsPage, type SettingsPage, type SettingsPageProps } from './registry'
-import { openAgentSetupTerminal } from './agentSetupNavigation'
-
-function RuntimePage({ workspaceId }: SettingsPageProps): JSX.Element | null {
-  return workspaceId ? <AvailabilityPage workspaceId={workspaceId} /> : null
-}
-
-function AvailabilityPage({ workspaceId }: { workspaceId: string }): JSX.Element {
-  const connection = tryClientApp()?.connections.get(workspaceId)
-  const others = useOtherClients(workspaceId)
-  const ownKey = clientIdentity().device.publicKey
-  const stop = () => {
-    if (!connection) return
-    const name = tryClientApp()?.workspaces.get(workspaceId)?.name ?? workspaceId
-    void stopConnected(connection, confirmStop(name, connection.startsRuntime))
-      .catch((err: unknown) => clientUi().showError(errorMessage(err, `Could not stop ${name}`)))
-  }
-  return (
-    <AvailabilitySettings
-      workspaceId={workspaceId}
-      onStop={stop}
-      connected={['this device', ...new Set(others.filter((c) => c.device.publicKey !== ownKey).map((c) => c.device.name))]}
-    >
-      <ConnectionNotice connection={connection} />
-    </AvailabilitySettings>
-  )
-}
-
-function WorktreesPage({ workspaceId }: SettingsPageProps): JSX.Element | null {
-  const settings = workspaceId ? workspaceSettingsFor(workspaceId) : null
-  return settings ? <WorktreeSettings settings={settings} /> : null
-}
-
-function GitHubPage({ workspaceId }: SettingsPageProps): JSX.Element | null {
-  if (!workspaceId) return null
-  return <GitHubSettings workspaceId={workspaceId} onShowPullRequests={() => useUIStore.getState().openOverlay({ view: 'pullRequests' })} />
-}
-
-function AgentsPage({ workspaceId }: SettingsPageProps): JSX.Element {
-  return <AgentSetupSettings workspaceId={workspaceId} onOpenSetupTerminal={workspaceId ? (panelId) => openAgentSetupTerminal(workspaceId, panelId) : undefined} />
-}
-
+import { AdvancedPage, GeneralPage, InputPage } from './pages/clientPages'
+import { AgentsPage, SharingPage, SourceControlPage, ToolsPage } from './pages/machinePages'
+import { registerSettingsPage, type SettingsPage } from './registry'
 
 export const DEFAULT_SETTINGS_PAGES: readonly SettingsPage[] = [
-  // The active workspace.
-  { id: 'agents', title: 'Agents', scope: 'workspace', group: 'agents', order: 0, component: AgentsPage },
-  { id: 'cli', title: 'CLI', scope: 'workspace', group: 'agents', order: 20, component: CliSettingsPage },
-  { id: 'worktrees', title: 'Worktrees', scope: 'workspace', group: 'sourceControl', order: 10, component: WorktreesPage },
-  { id: 'github', title: 'GitHub', scope: 'workspace', group: 'sourceControl', order: 20, component: GitHubPage },
-  { id: 'workspace-terminal', title: 'Terminal', scope: 'workspace', group: 'tools', order: 10, component: WorkspaceTerminalPage },
-  { id: 'workspace-browser', title: 'Browser', scope: 'workspace', group: 'tools', order: 20, component: WorkspaceBrowserPage },
-  { id: 'workspace-canvas', title: 'Canvas', scope: 'workspace', group: 'tools', order: 30, component: WorkspaceCanvasPage },
-  { id: 'runtime', title: 'Availability', scope: 'workspace', group: 'runtime', order: 10, component: RuntimePage },
-  { id: 'devices', title: 'Devices', scope: 'workspace', group: 'runtime', order: 20, component: DevicesPage },
-  // This device. General (0) and Updates (90) come from the desktop shell.
-  { id: 'appearance', title: 'Appearance', scope: 'client', group: 'general', order: 10, component: AppearancePage },
-  { id: 'notifications', title: 'Notifications', scope: 'client', group: 'general', order: 20, component: NotificationsPage },
-  { id: 'canvas', title: 'Canvas', scope: 'client', group: 'layout', order: 10, component: CanvasPage },
-  { id: 'terminal', title: 'Terminal', scope: 'client', group: 'tools', order: 10, component: TerminalPage },
-  { id: 'editor', title: 'Editor', scope: 'client', group: 'tools', order: 20, component: EditorPage },
-  { id: 'browser', title: 'Browser', scope: 'client', group: 'tools', order: 30, component: BrowserPage },
-  { id: 'shortcuts', title: 'Shortcuts', scope: 'client', group: 'tools', order: 90, component: ShortcutsPage },
+  // A computer's workspaces.
+  { id: 'agents', title: 'Agents', scope: 'machine', icon: Bot, order: 0, component: AgentsPage },
+  { id: 'source-control', title: 'Source control', scope: 'machine', icon: GitBranch, order: 10, component: SourceControlPage },
+  { id: 'tools', title: 'Tools', scope: 'machine', icon: Wrench, order: 20, component: ToolsPage },
+  { id: 'sharing', title: 'Sharing', scope: 'machine', icon: Share, order: 30, component: SharingPage },
+  // The person's own.
+  { id: 'general', title: 'General', scope: 'client', icon: Settings2, order: 0, component: GeneralPage },
+  { id: 'appearance', title: 'Appearance', scope: 'client', icon: Palette, order: 10, component: AppearancePage },
+  { id: 'input', title: 'Input', scope: 'client', icon: Keyboard, order: 20, component: InputPage },
+  { id: 'advanced', title: 'Advanced', scope: 'client', icon: SlidersHorizontal, order: 30, component: AdvancedPage },
 ]
 
 export function registerDefaultSettingsPages(): () => void {

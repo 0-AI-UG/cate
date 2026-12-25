@@ -72,7 +72,7 @@ import type { Emphasis, LayeredEmphasis } from './emphasis'
 import { cameraOf, cameraSettled, shotOf, stepCamera, STILL, type Camera, type CameraMotion, type Shot } from './parts/camera'
 import { createAreaAt, dockLeaf, removeFromCanvas } from '@client/host'
 import { suggestArea } from '@workspace/relations/contract'
-import { relationRoleOf, relationsEnabled } from '../../../workspace/relations'
+import { relationRoleOf } from '../../../workspace/relations'
 
 // --- State ---------------------------------------------------------------------
 
@@ -131,8 +131,6 @@ export interface PlacementRequest {
   onSelected?: (choice: PlacementChoice) => void
   onCancelled: () => void
   size?: Size
-  /** How many spots are recommended (`planPlacement`). */
-  spots?: number
 }
 
 /** A camera position to come back to: the target of a move under way, or,
@@ -158,7 +156,6 @@ export interface PendingPlacement {
   freeArmed: boolean
   freeGhost: { point: Point; size: Size } | null
   size: Size
-  spots?: number
   /** Where the camera was heading when the request began. */
   prev: CameraPlace
   onSelected?: (choice: PlacementChoice) => void
@@ -694,7 +691,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
     const areaAt = ({ subject, from, place }: Pick<PlacementRequest, 'subject' | 'from' | 'place'>, spot: PlacementCandidate | undefined): Rect | null => {
       const doc = document.getSnapshot()
       const canvas = doc.canvases[canvasId]
-      if (!spot || !place || !canvas || subject.kind === 'area' || !relationsEnabled(workspaceId)) return null
+      if (!spot || !place || !canvas || subject.kind === 'area') return null
       return suggestArea(doc, canvas, relationRoleOf, { origin: spot.point, size: spot.size }, originsOf({ from }))
     }
     /** Makes the room a spot needs in its area; returns how to take it back. */
@@ -711,14 +708,14 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       const desired = originCentredOn(point, size)
       return subject.kind !== 'panel' && isRegionKind(subject.kind) ? snapToGrid(desired) : nudgeToFree(space(), size, desired)
     }
-    const planFor = (target: PlacementTarget, size: Size, spots?: number): PlacementPlan => {
+    const planFor = (target: PlacementTarget, size: Size): PlacementPlan => {
       const { subject } = target
       const s = get()
       // Where the person will be looking: a move under way counts as done.
       const camera = cameraOf(heading(), s.containerSize)
       const viewport = { offset: camera.offset, zoom: camera.zoom, containerSize: s.containerSize }
       const { space, hints } = contextOf(target)
-      return planPlacement(space, size, viewport, { focusedNodeId: focusedNodeId(s), anchor: pointer, spots, fixedSize: subject.kind !== 'panel', ...hints })
+      return planPlacement(space, size, viewport, { focusedNodeId: focusedNodeId(s), anchor: pointer, fixedSize: subject.kind !== 'panel', ...hints })
     }
     const existingRects = (pending: PendingPlacement): Rect[] => {
       const { nodes } = get()
@@ -772,9 +769,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       })
     }
     const beginTarget = (request: PlacementRequest & { size: Size }, candidates: PlacementCandidate[], existing: PendingPlacement['existing']): boolean => {
-      // With nothing to pick, the person points at a spot of their own.
-      const freeArmed = candidates.length === 0 && existing.length === 0
-      if (freeArmed && request.availability === 'existing') return false
+      if (candidates.length === 0 && existing.length === 0) return false
       const pending: PendingPlacement = {
         panelId: request.panelId,
         place: request.place,
@@ -786,10 +781,9 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         areaTaken: false,
         existing,
         hoveredIndex: null,
-        freeArmed,
+        freeArmed: false,
         freeGhost: null,
         size: request.size,
-        spots: request.spots,
         // Back to where a move under way was heading, not where it was.
         prev: here(),
         onSelected: request.onSelected,
@@ -1232,7 +1226,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         const open = get().pendingPlacement
         if (!open || open.freeArmed) return
         const pending = retarget ? { ...open, from: undefined } : open
-        const plan = pending.availability === 'existing' ? null : planFor(pending, pending.size, pending.spots)
+        const plan = pending.availability === 'existing' ? null : planFor(pending, pending.size)
         const candidates = !plan ? [] : plan.kind === 'pick' ? plan.candidates : [plan]
         if (candidates.length === 0 && pending.existing.length === 0) return
         set({ pendingPlacement: { ...pending, candidates, suggestedArea: areaAt(pending, candidates[0]), hoveredIndex: null } })
@@ -1242,7 +1236,6 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       setFreeArmed(armed) {
         const pending = get().pendingPlacement
         if (!pending || pending.availability === 'existing' || pending.freeArmed === armed) return
-        if (!armed && pending.candidates.length === 0 && pending.existing.length === 0) return
         set({ pendingPlacement: { ...pending, freeArmed: armed, hoveredIndex: null, freeGhost: armed ? pending.freeGhost : null } })
       },
 
@@ -1281,9 +1274,9 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         }
         const { subject } = request
         const size = request.size ?? (subject.kind === 'panel' ? panelDefaultSize(subject.type) : ITEM_SIZE[subject.kind])
-        const plan = request.availability === 'existing' ? null : planFor(request, size, request.spots)
+        const plan = request.availability === 'existing' ? null : planFor(request, size)
         const existing = existingHere(request)
-        // Nothing to choose between (an empty canvas, or one spot asked for).
+        // Nothing to choose between (an empty canvas).
         if (plan?.kind === 'place' && existing.length === 0) {
           const shrink = growArea(plan.grows)
           if (request.place) {

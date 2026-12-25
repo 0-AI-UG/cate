@@ -5,11 +5,11 @@ export {
   type ClientSettingsListener,
 } from './clientSettings'
 export {
-  createWorkspaceSettingsMirror,
-  type WorkspaceSettingsMirror,
-  type WorkspaceSettingsRemote,
-} from './workspaceSettingsMirror'
+  createMachineSettingsMirror,
+  type MachineSettingsMirror,
+  type MachineSettingsRemote,
+} from './machineSettingsMirror'
 export {
-  createWorkspaceSettingsMirrors,
-  type WorkspaceSettingsMirrors,
-} from './workspaceSettingsMirrors'
+  createMachineSettingsMirrors,
+  type MachineSettingsMirrors,
+} from './machineSettingsMirrors'

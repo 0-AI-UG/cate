@@ -1,16 +1,16 @@
-// CLI permissions of the `cate` API: `cliEnabled`
-// turns the CLI on, `cliControlEnabled` allows `control` methods on top of
-// it. A method that needs more declares an opt-in, a switch of its own that
-// is off unless the person turns it on (`cate browser login`). They apply to
-// CLI callers only.
+// CLI permissions of the `cate` API: `cliEnabled` lets the agents in Cate's
+// terminals use it. A method that needs more declares an opt-in, a switch of
+// its own that is off unless the person turns it on (`cate browser login`).
+// They apply to CLI callers only.
 
-export const CLI_MASTER_KEY = 'cliEnabled'
-export const CLI_CONTROL_KEY = 'cliControlEnabled'
+export const CLI_KEY = 'cliEnabled'
 
+/** A `read` method changes nothing; a `control` method takes its panel
+ *  exclusively while it runs. */
 export type ApiAccess = 'read' | 'control'
 
 export interface CliOptIn {
-  /** The workspace setting that turns it on. */
+  /** The machine setting that turns it on. */
   key: string
   /** Stable error slug returned while it is off. */
   code: string
@@ -33,20 +33,14 @@ export function cliOptInsOf(namespaces: readonly { methods: Record<string, { opt
     Object.values(namespace.methods).map((method) => method.optIn).filter((optIn) => optIn !== undefined)))]
 }
 
-export const CLI_DISABLED_MESSAGE =
-  'cli-disabled: enable Command-line control (cate CLI) in Cate Settings → CLI'
-export const CLI_CONTROL_DISABLED_MESSAGE =
-  'cli-control-disabled: enable Allow control in Cate Settings → CLI'
+export const CLI_LABEL = 'Agents can control Cate'
 
-/**
- * Checks the master switch, the control switch for `control` methods and
- * the method's opt-in, if any. Returns the denial text, or null when
- * allowed. `setting` reads a workspace setting; anything but `true` counts
- * as off.
- */
-export function cliAccessDenied(access: ApiAccess, setting: (key: string) => unknown, optIn?: CliOptIn): string | null {
-  if (setting(CLI_MASTER_KEY) !== true) return CLI_DISABLED_MESSAGE
-  if (access === 'control' && setting(CLI_CONTROL_KEY) !== true) return CLI_CONTROL_DISABLED_MESSAGE
-  if (optIn && setting(optIn.key) !== true) return `${optIn.code}: enable ${optIn.label} in Cate Settings → CLI`
+const denied = (code: string, label: string): string => `${code}: turn on “${label}” in Cate Settings → Agents`
+
+/** The denial text while the CLI or the method's opt-in is off, else null.
+ *  `setting` reads a machine setting; anything but `true` counts as off. */
+export function cliAccessDenied(setting: (key: string) => unknown, optIn?: CliOptIn): string | null {
+  if (setting(CLI_KEY) !== true) return denied('cli-disabled', CLI_LABEL)
+  if (optIn && setting(optIn.key) !== true) return denied(optIn.code, optIn.label)
   return null
 }

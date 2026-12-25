@@ -1,32 +1,19 @@
-// The settings window's pages. Each slice owner's page registers here (the
-// window never imports a module's page by name): ui/app registers the pages
-// of the modules below it at start, the desktop shell registers its own
-// (General, Updates), and higher modules register theirs. Pages are split by
-// where their settings live: `client` pages edit this device's settings,
-// `workspace` pages the active workspace's (for everyone in it) and show only
-// while a workspace is active. A page never mixes the two.
+// The settings window's pages (`defaultPages.tsx` registers them). They are
+// split by whose settings they edit: `machine` pages a computer's, for all its
+// workspaces, `client` pages this person's own. A page never mixes the two.
 
 import { useSyncExternalStore, type ComponentType } from 'react'
+import type { LucideIcon } from 'lucide-react'
 
-export type SettingsScope = 'client' | 'workspace'
+export type SettingsScope = 'client' | 'machine'
 
-/** The window's sections, in order: the workspace's (agents live there) first. */
-export const SETTINGS_SCOPES: readonly SettingsScope[] = ['workspace', 'client']
-
-export type SettingsGroup = 'general' | 'runtime' | 'layout' | 'tools' | 'sourceControl' | 'agents'
-
-/** The nav's groups, most used first; a scope shows the ones its pages use. */
-export const SETTINGS_GROUPS: readonly { id: SettingsGroup; title: string }[] = [
-  { id: 'agents', title: 'Agents' },
-  { id: 'sourceControl', title: 'Source control' },
-  { id: 'general', title: 'General' },
-  { id: 'tools', title: 'Tools' },
-  { id: 'layout', title: 'Layout' },
-  { id: 'runtime', title: 'Runtime' },
-]
+/** The window's sections, in order: the workspaces' (agents live there) first. */
+export const SETTINGS_SCOPES: readonly SettingsScope[] = ['machine', 'client']
 
 export interface SettingsPageProps {
-  /** The active workspace; always set for a workspace page. */
+  /** The machine whose settings show (its key). */
+  machine: string
+  /** A workspace open on that machine, the shown one if it is there. */
   workspaceId: string | null
 }
 
@@ -34,11 +21,10 @@ export interface SettingsPage {
   /** Stable, lowercase; `openSettings(id)` scrolls to it. */
   id: string
   title: string
-  /** Whose settings the page edits; `workspace` pages need an active workspace. */
   scope: SettingsScope
-  group: SettingsGroup
-  /** Position within its group; lower first. */
-  order?: number
+  icon: LucideIcon
+  /** Position within its section; lower first. */
+  order: number
   component: ComponentType<SettingsPageProps>
 }
 
@@ -46,12 +32,9 @@ const pages = new Map<string, SettingsPage>()
 const listeners = new Set<() => void>()
 let snapshot: readonly SettingsPage[] = []
 
-const groupRank = (group: SettingsGroup): number => SETTINGS_GROUPS.findIndex((g) => g.id === group)
-
 const changed = (): void => {
   snapshot = [...pages.values()].sort((a, b) =>
-    (SETTINGS_SCOPES.indexOf(a.scope) - SETTINGS_SCOPES.indexOf(b.scope)) ||
-    (groupRank(a.group) - groupRank(b.group)) || ((a.order ?? 100) - (b.order ?? 100)) || a.title.localeCompare(b.title))
+    (SETTINGS_SCOPES.indexOf(a.scope) - SETTINGS_SCOPES.indexOf(b.scope)) || (a.order - b.order))
   for (const l of [...listeners]) l()
 }
 
@@ -77,11 +60,6 @@ function subscribe(listener: () => void): () => void {
 
 export function useSettingsPages(): readonly SettingsPage[] {
   return useSyncExternalStore(subscribe, settingsPages)
-}
-
-/** The pages to show: workspace pages only with a workspace. */
-export function visiblePages(all: readonly SettingsPage[], workspaceId: string | null): SettingsPage[] {
-  return all.filter((page) => page.scope === 'client' || workspaceId !== null)
 }
 
 /** The page a section id or title names, else the first page. */

@@ -30,7 +30,7 @@ export const tunnelCapability = defineCapability('tunnel', {
 })
 
 declare module '@kernel/rpc/contract' {
-  interface CapabilityRegistry {
+  interface MachineCapabilityRegistry {
     tunnel: typeof tunnelCapability
   }
 }

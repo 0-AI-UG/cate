@@ -70,16 +70,3 @@ it('keeps canvas focus and hover highlighting on the tab', async () => {
   await m.render(null)
   expect(host.setHoveredWorktree).toHaveBeenLastCalledWith(null)
 })
-
-it('previews the highlighted worktree while the menu is open', async () => {
-  const host = fakeHost({ worktrees })
-  menu.mockImplementation(async (_items, options) => {
-    options?.onHighlight?.('feature')
-    return null
-  })
-  await m.render(<WorktreeTabSwitch panel={terminal} />, host)
-  await act(async () => m.host.querySelector('button')!.click())
-  expect(host.previewPanelWorktree).toHaveBeenCalledWith('panel', 'feature')
-  expect(host.previewPanelWorktree).toHaveBeenLastCalledWith('panel', null)
-  expect(host.switchPanelWorktree).not.toHaveBeenCalled()
-})

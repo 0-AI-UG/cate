@@ -103,13 +103,6 @@ describe('usePanelConnections', () => {
     expect(documentStoreFor('ws')!.getSnapshot().relations.relation).toBeUndefined()
   })
 
-  it('has nothing while connections are disabled', async () => {
-    settings.setEnabled(false)
-    await render()
-    expect(state.connected).toEqual([])
-    expect(state.receivers).toEqual([])
-  })
-
   it('is armed while context goes with the next prompt, and not once it was delivered', async () => {
     await render()
     expect(state.armed).toBe(true)

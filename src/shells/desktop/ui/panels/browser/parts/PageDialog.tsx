@@ -4,7 +4,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import type { BrowserDialog } from '@services/browser/contract'
-import { BACKDROP, DIALOG_TOP, ListField, ListRow, MUTED_TEXT, ModalCard, useListNavigation } from '../../../kernel/interaction'
+import { DialogPlace, ListField, ListRow, MUTED_TEXT, PlaceDialog, useListNavigation } from '../../../kernel/interaction'
 
 interface PageDialogProps {
   dialog: BrowserDialog & { id: string }
@@ -36,40 +36,32 @@ export function PageDialog({ dialog, origin, onAnswer }: PageDialogProps): JSX.E
   const short = isShort(dialog.message)
 
   return (
-    <div className={`absolute inset-0 z-40 flex items-start justify-center ${DIALOG_TOP} ${BACKDROP}`} data-browser-dialog>
-      <div
+    <DialogPlace className="z-40" data-browser-dialog>
+      <PlaceDialog
         role="alertdialog"
-        aria-label={`${site} says`}
-        className="flex w-96 max-w-[calc(100%-2rem)] flex-col"
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') { event.preventDefault(); onAnswer(false); return }
-          nav.onKeyDown(event)
-        }}
+        label={`${site} says`}
+        title={short ? dialog.message : `${site} says`}
+        subtitle={short ? site : undefined}
+        hints={nav.hints}
+        onKeyDown={nav.onKeyDown}
+        onEscape={() => onAnswer(false)}
+        escapeLabel="Cancel"
       >
-        <ModalCard
-          title={short ? dialog.message : `${site} says`}
-          subtitle={short ? site : undefined}
-          wrapTitle
-          showClose={false}
-          bodyClassName="min-h-0 flex-1 overflow-auto px-1.5 pb-1.5 pt-0.5"
-          hints={[...nav.hints, { keys: ['Esc'], label: 'Cancel' }]}
-        >
-          {!short && dialog.message && <p className={`m-0 max-h-60 overflow-auto whitespace-pre-wrap break-words px-2.5 pb-2 text-[12px] leading-[1.45] ${MUTED_TEXT}`}>{dialog.message}</p>}
-          <div ref={list} role="listbox" aria-label="Answers" tabIndex={-1} className="flex flex-col gap-px outline-none">
-            {dialog.type === 'prompt' && (
-              <ListField
-                ref={input}
-                {...nav.fieldProps}
-                aria-label="Answer"
-                value={text}
-                onChange={(event) => setText(event.target.value)}
-              />
-            )}
-            <ListRow label="OK" {...nav.rowProps(0)} />
-            {answers > 1 && <ListRow label="Cancel" {...nav.rowProps(1)} />}
-          </div>
-        </ModalCard>
-      </div>
-    </div>
+        {!short && dialog.message && <p className={`m-0 max-h-60 overflow-auto whitespace-pre-wrap break-words px-2.5 pb-2 text-[12px] leading-[1.45] ${MUTED_TEXT}`}>{dialog.message}</p>}
+        <div ref={list} role="listbox" aria-label="Answers" tabIndex={-1} className="flex flex-col gap-px outline-none">
+          {dialog.type === 'prompt' && (
+            <ListField
+              ref={input}
+              {...nav.fieldProps}
+              aria-label="Answer"
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+            />
+          )}
+          <ListRow label="OK" {...nav.rowProps(0)} />
+          {answers > 1 && <ListRow label="Cancel" {...nav.rowProps(1)} />}
+        </div>
+      </PlaceDialog>
+    </DialogPlace>
   )
 }

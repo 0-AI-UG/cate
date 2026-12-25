@@ -10,7 +10,7 @@ import { useWorktrees } from './worktrees'
 import { WorktreeSwitch } from './WorktreeSwitch'
 
 export function WorktreeTabSwitch({ panel, compact = false }: { panel: PanelRecord; compact?: boolean }) {
-  const { root, switchPanelWorktree, previewPanelWorktree } = useRepositoryUi()
+  const { root, switchPanelWorktree } = useRepositoryUi()
   const live = useWorktrees().filter(isReadyWorktree)
   if (!panelCheckoutHooks.bound?.(panel.type) || live.length < 2) return null
   const current = panelCheckout(panel, live, root, panelCheckoutHooks)
@@ -21,7 +21,6 @@ export function WorktreeTabSwitch({ panel, compact = false }: { panel: PanelReco
       current={current}
       compact={compact}
       onPick={(id) => switchPanelWorktree(panel.id, id)}
-      onPreview={(id) => previewPanelWorktree(panel.id, id)}
     />
   )
 }

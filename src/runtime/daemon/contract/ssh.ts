@@ -17,14 +17,6 @@ export interface SshTarget {
   jump?: string
 }
 
-/** A machine saved in the client settings (`sshMachines`). */
-export interface SshMachine {
-  id: string
-  target: SshTarget
-  /** The folder served last, offered first next time. */
-  lastPath?: string
-}
-
 const HOST = /^[A-Za-z0-9_.%+@[\]:-]+$/
 
 function validHost(value: unknown): value is string {
@@ -40,13 +32,6 @@ export function isSshTarget(value: unknown): value is SshTarget {
     && !t.identityFile.startsWith('-') && !/[\r\n\0]/.test(t.identityFile))) return false
   if (t.jump !== undefined && !(typeof t.jump === 'string' && t.jump.split(',').every(validHost))) return false
   return true
-}
-
-export function isSshMachine(value: unknown): value is SshMachine {
-  if (!value || typeof value !== 'object') return false
-  const m = value as Record<string, unknown>
-  return typeof m.id === 'string' && m.id.length > 0 && isSshTarget(m.target)
-    && (m.lastPath === undefined || typeof m.lastPath === 'string')
 }
 
 /** Splits like a shell would for the simple cases: spaces, '…' and "…". */
@@ -178,28 +163,17 @@ export function shQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`
 }
 
-/** Sets `p` to `path` made absolute: empty or `~` is the home dir, relative
- *  paths are under it. */
-function resolvePath(path: string): string {
-  return [
-    `p=${shQuote(path)}`,
-    'case "$p" in',
-    '  ""|"~") p="$HOME" ;;',
-    '  "~/"*) p="$HOME/${p#\\~/}" ;;',
-    '  /*) ;;',
-    '  *) p="$HOME/$p" ;;',
-    'esac',
-  ].join('\n')
-}
+/** The Cate folder on the machine, as a shell word. */
+const REMOTE_HOME = '"${CATE_HOME:-$HOME/.cate}"'
 
-function installDir(build: string): string {
+export function remoteInstallDir(build: string): string {
   if (!isBuildId(build)) throw new Error(`invalid build ${build}`)
-  return `"$HOME/.cate/runtime/"${shQuote(build)}`
+  return `${REMOTE_HOME}/runtime/${shQuote(build)}`
 }
 
 /** What the machine is and whether `build` is installed there. */
 export function probeScript(build: string): string {
-  const dir = installDir(build)
+  const dir = remoteInstallDir(build)
   return [
     `printf '${MARK}os=%s\\n' "$(uname -s)"`,
     `printf '${MARK}arch=%s\\n' "$(uname -m)"`,
@@ -216,12 +190,13 @@ export function probeScript(build: string): string {
  *  desktop streaming the tarball in), as `scripts/install.sh` lays it out. A
  *  tarball of another build is refused. */
 export function pushInstallScript(build: string): string {
-  const dir = installDir(build)
+  const dir = remoteInstallDir(build)
   return [
     'set -e',
-    'root="$HOME/.cate/runtime"',
+    `home=${REMOTE_HOME}`,
+    'root="$home/runtime"',
     'mkdir -p "$root"',
-    'chmod 700 "$HOME/.cate"',
+    'chmod 700 "$home"',
     'tmp=$(mktemp -d "$root/.install-$$-XXXXXX")',
     `trap 'rm -rf "$tmp"' EXIT INT TERM`,
     'tar -xzf - -C "$tmp"',
@@ -231,29 +206,6 @@ export function pushInstallScript(build: string): string {
     // Another install of this build may have finished meanwhile.
     `if [ ! -f ${dir}/.ok ]; then printf '%s' "$got" >"$tmp/.ok"; rm -rf ${dir}; mv "$tmp" ${dir}; fi`,
     'printf \'%s\\n\' "$got" >"$root/current"',
-  ].join('\n')
-}
-
-/** The folders in `path`. */
-export function listDirScript(path: string): string {
-  return [
-    resolvePath(path),
-    `cd -- "$p" 2>/dev/null || { printf '${MARK}error=%s is not a folder\\n' "$p"; exit 0; }`,
-    `printf '${MARK}path=%s\\n' "$(pwd)"`,
-    'for e in .* *; do',
-    '  [ "$e" = . ] || [ "$e" = .. ] && continue',
-    `  [ -d "$e" ] && printf '${MARK}dir=%s\\n' "$e"`,
-    'done',
-    'exit 0',
-  ].join('\n')
-}
-
-/** Creates `path` (and its parents). */
-export function mkdirScript(path: string): string {
-  return [
-    resolvePath(path),
-    `mkdir -p -- "$p" 2>/dev/null || { printf '${MARK}error=could not create %s\\n' "$p"; exit 0; }`,
-    `printf '${MARK}path=%s\\n' "$(cd -- "$p" && pwd)"`,
   ].join('\n')
 }
 
@@ -301,45 +253,15 @@ export function parseProbe(stdout: string): SshProbe {
   }
 }
 
-export interface SshDirListing {
-  path: string
-  dirs: string[]
-}
-
-export function parseDirListing(stdout: string): SshDirListing {
-  const m = readMarked(stdout)
-  const error = m.get('error')?.[0]
-  if (error) throw new Error(error)
-  const path = m.get('path')?.[0]
-  if (!path) throw new Error('The machine did not list the folder.')
-  const dirs = (m.get('dir') ?? []).sort((a, b) => {
-    const hidden = Number(a.startsWith('.')) - Number(b.startsWith('.'))
-    return hidden || a.localeCompare(b)
-  })
-  return { path, dirs }
-}
-
-export function parseMkdir(stdout: string): string {
-  const m = readMarked(stdout)
-  const error = m.get('error')?.[0]
-  if (error) throw new Error(error)
-  const path = m.get('path')?.[0]
-  if (!path) throw new Error('The machine did not create the folder.')
-  return path
-}
-
-/** What a client shell offers to set up and browse a machine. */
+/** What a client shell offers to set up a machine. */
 export interface MachineSetup {
   /** Installs this app's runtime there unless it is installed already. */
   ensureRuntime(machine: Machine): Promise<SshProbe & { installedNow: boolean }>
-  listDir(machine: Machine, path: string): Promise<SshDirListing>
-  /** Creates the folder; its absolute path. */
-  mkdir(machine: Machine, path: string): Promise<string>
   /** The WSL distros of this machine; empty where there is no WSL. */
   wslDistros(): Promise<string[]>
   /** The hosts this device's SSH config names; empty without one. */
   sshHosts(): Promise<SshConfigHost[]>
-  /** Stops what still runs on the machine for this client (an install, a
-   *  listing): the person closed what asked for it. */
+  /** Stops what still runs on the machine for this client (an install): the
+   *  person closed what asked for it. */
   cancel(machine: Machine): Promise<void>
 }

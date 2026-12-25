@@ -1,12 +1,12 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { composeSettings, defineSettings, numberIn, oneOf, setting } from './define'
-import { workspaceSettingsTable, type WorkspaceSettings } from '@panels/settings'
+import { machineSettingsTable, type MachineSettings } from '@panels/settings'
 import { clientSettingsTable, type ClientSettings } from '../../../shells/desktop/settings'
 
 describe('defineSettings composition', () => {
   const a = defineSettings({ scope: 'client', keys: { size: setting(12, numberIn(8, 32, { integer: true })), name: setting('') } })
   const b = defineSettings({ scope: 'client', keys: { mode: setting<'x' | 'y'>('x', oneOf('x', 'y')) } })
-  const w = defineSettings({ scope: 'workspace', keys: { on: setting(true) } })
+  const w = defineSettings({ scope: 'machine', keys: { on: setting(true) } })
 
   it('composes one scope, with defaults and validation', () => {
     const table = composeSettings<{ size: number; name: string; mode: 'x' | 'y' }>('client', [a, b, w])
@@ -30,17 +30,15 @@ describe('defineSettings composition', () => {
 
 describe('composed slices', () => {
   it('keep the scopes disjoint', () => {
-    const workspace = new Set<string>(workspaceSettingsTable.keys)
-    for (const key of clientSettingsTable.keys) expect(workspace.has(key)).toBe(false)
+    const machine = new Set<string>(machineSettingsTable.keys)
+    for (const key of clientSettingsTable.keys) expect(machine.has(key)).toBe(false)
   })
 
   it('default the runtime keys and validate agentHookInjection as one value', () => {
-    expect(workspaceSettingsTable.defaults.keepRunningWhile).toEqual(['clients'])
-    expect(workspaceSettingsTable.validate('keepRunningWhile', ['agents', 'always'])).toBe(true)
-    expect(workspaceSettingsTable.validate('keepRunningWhile', ['sometimes'])).toBe(false)
-    expect(workspaceSettingsTable.defaults.runtimeNetwork).toBe('off')
-    expect(workspaceSettingsTable.validate('agentHookInjection', { claude: 'on', codex: 'off' })).toBe(true)
-    expect(workspaceSettingsTable.validate('agentHookInjection', { ws1: { claude: 'on' } })).toBe(false)
+    expect(machineSettingsTable.defaults.runtimeNetwork).toBe('off')
+    expect(machineSettingsTable.validate('agentHookInjection', { claude: 'on', codex: 'off' })).toBe(true)
+    expect(machineSettingsTable.validate('agentHookInjection', { claude: 'auto' })).toBe(false)
+    expect(machineSettingsTable.validate('agentHookInjection', { ws1: { claude: 'on' } })).toBe(false)
   })
 
   it('checks values', () => {
@@ -48,16 +46,16 @@ describe('composed slices', () => {
     expect(clientSettingsTable.validate('canvasGridStyle', 'dots')).toBe(true)
     expect(clientSettingsTable.validate('customShortcuts', { 'panel.new.terminal': { key: 'k', command: true, shift: false, option: false, control: false } })).toBe(true)
     expect(clientSettingsTable.validate('customShortcuts', { zoomIn: { key: 42 } })).toBe(false)
-    expect(workspaceSettingsTable.validate('terminalScrollback', 50)).toBe(false)
-    expect(workspaceSettingsTable.validate('browserSearchEngine', 'brave')).toBe(true)
-    expect(workspaceSettingsTable.validate('runtimeNetwork', 'lan')).toBe(false)
+    expect(machineSettingsTable.validate('defaultShellPath', 5)).toBe(false)
+    expect(machineSettingsTable.validate('browserSearchEngine', 'brave')).toBe(true)
+    expect(machineSettingsTable.validate('runtimeNetwork', 'lan')).toBe(false)
   })
 
 
   it('types the composed settings', () => {
     expectTypeOf<ClientSettings['uiScale']>().toEqualTypeOf<number>()
     expectTypeOf<ClientSettings['canvasGridStyle']>().toEqualTypeOf<'dots' | 'lines' | 'none'>()
-    expectTypeOf<WorkspaceSettings['runtimeNetwork']>().toEqualTypeOf<'off' | 'sameNetwork' | 'cateConnect'>()
-    expectTypeOf<WorkspaceSettings['cliEnabled']>().toEqualTypeOf<boolean>()
+    expectTypeOf<MachineSettings['runtimeNetwork']>().toEqualTypeOf<'off' | 'sameNetwork' | 'cateConnect'>()
+    expectTypeOf<MachineSettings['cliEnabled']>().toEqualTypeOf<boolean>()
   })
 })

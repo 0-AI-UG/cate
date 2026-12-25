@@ -1,46 +1,53 @@
-// Settings: the GitHub CLI account of the workspace's runtime host.
+// Settings: the GitHub CLI account of a computer.
 
 import { useEffect, useState } from 'react'
 import { Github, RefreshCw } from 'lucide-react'
-import { useRuntime } from '../../kernel/rpc'
+import { useMachine } from '../../kernel/rpc'
 import { clientUi } from '@kernel/interaction'
 import { LoadingState, Spinner, SearchableBlock, SecondaryButton } from '../../kernel/interaction'
 import type { GitHubConnection, GitHubLoginState } from '@workspace/repository/contract'
 
 export interface GitHubSettingsProps {
-  workspaceId: string
-  onShowPullRequests: () => void
+  machine: string
+  /** Absent without a workspace to open them in. */
+  onShowPullRequests?: () => void
 }
 
-export function GitHubSettings({ workspaceId, onShowPullRequests }: GitHubSettingsProps) {
-  const runtime = useRuntime(workspaceId)
+/** Each computer's account on its own: what one said, or still answers, never
+ *  shows as another's. */
+export function GitHubSettings(props: GitHubSettingsProps) {
+  return <GitHubAccountSettings key={props.machine} {...props} />
+}
+
+function GitHubAccountSettings({ machine, onShowPullRequests }: GitHubSettingsProps) {
+  const github = useMachine(machine)?.github ?? null
   const [connection, setConnection] = useState<GitHubConnection | null>(null)
   const [login, setLogin] = useState<GitHubLoginState>({ status: 'idle' })
   const [checking, setChecking] = useState(false)
   async function refresh() {
-    if (!runtime) return
+    if (!github) return
     setChecking(true)
-    try { setConnection(await runtime.vcs.githubConnection()) }
+    try { setConnection(await github.connection()) }
     catch { setConnection({ status: 'error', message: 'Could not check GitHub. Restart Cate if it was just updated, then retry.' }) }
     finally { setChecking(false) }
   }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { void refresh() }, [runtime])
+  useEffect(() => { void refresh() }, [github])
   useEffect(() => {
-    if (login.status !== 'pending' || !runtime) return
+    if (login.status !== 'pending' || !github) return
     const timer = setInterval(() => {
-      void runtime.vcs.githubLogin({ operation: 'state' }).then((state) => {
+      void github.login({ operation: 'state' }).then((state) => {
         setLogin(state)
         if (state.status === 'complete') void refresh()
       }).catch(() => setLogin({ status: 'error', message: 'Could not check sign-in. Try again.' }))
     }, 1000)
     return () => clearInterval(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [login.status, runtime])
+  }, [login.status, github])
   async function changeLogin(operation: 'start' | 'cancel') {
-    if (!runtime) return
+    if (!github) return
     if (operation === 'start') setLogin({ status: 'pending' })
-    try { setLogin(await runtime.vcs.githubLogin({ operation })) }
+    try { setLogin(await github.login({ operation })) }
     catch { setLogin({ status: 'error', message: 'Could not update GitHub sign-in. Try again.' }) }
   }
   const connected = connection?.status === 'connected'
@@ -56,13 +63,13 @@ export function GitHubSettings({ workspaceId, onShowPullRequests }: GitHubSettin
           {!connection ? <LoadingState label="Checking GitHub" size={13} className="mt-2 justify-start text-xs" /> : <p role="status" className="mt-2 text-xs text-muted">{connected ? `Authenticated as ${connection.account}` : connection.message}</p>}
         </div>
         <div className="flex items-center gap-2">
-          {!connection ? null : connected ? <SecondaryButton onClick={onShowPullRequests}>Pull requests</SecondaryButton> : connection?.status === 'missing-cli' ?
+          {!connection ? null : connected ? onShowPullRequests && <SecondaryButton onClick={onShowPullRequests}>Pull requests</SecondaryButton> : connection?.status === 'missing-cli' ?
             <SecondaryButton onClick={() => clientUi().openExternal('https://cli.github.com/')}>Install GitHub CLI</SecondaryButton> :
             <SecondaryButton disabled={!connection || login.status === 'pending'} onClick={() => void changeLogin('start')}>Sign in to GitHub</SecondaryButton>}
           <SecondaryButton disabled={checking} onClick={() => void refresh()} aria-label="Recheck GitHub connection">{checking ? <Spinner size={14} /> : <RefreshCw size={14} />}Recheck</SecondaryButton>
         </div>
       </div>
-      <div className="py-2 text-xs text-muted">Uses the GitHub CLI account on the computer this workspace runs on.</div>
+      <div className="py-2 text-xs text-muted">Uses the computer's GitHub CLI account.</div>
     </div>
     {login.status === 'pending' && <div role="status" className="mt-3 text-sm text-secondary">
       <Spinner size={14} className="mr-2 align-middle" />{login.code ? <>Enter <strong className="select-all font-mono">{login.code}</strong> on GitHub to finish signing in.</> : 'Starting GitHub sign-in'}

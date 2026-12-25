@@ -1,27 +1,24 @@
-// What ui/app needs from the running client: the device's workspace list,
-// the open connections, and how to pair with an unknown runtime. The shell
-// builds these at start and installs them once.
+// What ui/app needs from the running client: the machines this device knows,
+// the connections to them, and how to reach another one. The shell builds
+// these at start and installs them once.
 
 import type { MachineSetup } from '@runtime/daemon/contract'
-import type { RuntimeUpdates, ShellTransports, WorkspaceConnections } from '@client/connections'
-import type { BackgroundRuntimes, WorkspaceList } from '@client/workspaces'
+import type { Connections, RuntimeUpdates, ShellTransports } from '@client/connections'
+import type { MachineList } from '@client/machines'
 
 export interface ClientApp {
-  workspaces: WorkspaceList
-  connections: WorkspaceConnections
-  /** Workspaces running on this machine that the sidebar does not show;
-   *  absent where the client sees no runtimes of its own machine. */
-  background?: BackgroundRuntimes
+  machines: MachineList
+  connections: Connections
   /** Bringing runtimes of another version in line with this client. */
   runtimeUpdates: RuntimeUpdates
   /** This client's release version. */
   version: string
-  /** The shell's `ShellTransports.pair`; absent on a shell that cannot join
-   *  network workspaces. */
+  /** The shell's `ShellTransports.pair`; absent on a shell that cannot pair
+   *  with another machine. */
   pair?: NonNullable<ShellTransports['pair']>
-  /** Setting up and browsing machines this device runs commands on (SSH,
-   *  WSL); absent on a shell that cannot run commands. */
-  machines?: MachineSetup
+  /** Setting up machines this device runs commands on (SSH, WSL); absent on
+   *  a shell that cannot run commands. */
+  setup?: MachineSetup
 }
 
 let installed: ClientApp | null = null
@@ -43,5 +40,5 @@ export function tryClientApp(): ClientApp | null {
 
 /** The workspace is one this client has open. */
 export function isWorkspaceOpen(workspaceId: string): boolean {
-  return !!tryClientApp()?.workspaces.getSnapshot().open.includes(workspaceId)
+  return !!tryClientApp()?.machines.getSnapshot().open.includes(workspaceId)
 }

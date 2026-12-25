@@ -117,7 +117,7 @@ describe.each(adapters)('$id capture contract', (adapter) => {
 })
 
 it('executes the generated OpenCode plugin and gives a subagent\'s writes to its parent\'s turn', async () => {
-  await hooks.prepareWorkspace(directory, { opencode: 'on' })
+  await hooks.prepareWorkspace(directory, {}, undefined, 'opencode')
   const env = await hooks.envForPty('one', { PATH: process.env.PATH ?? '' })
   const plugin = await readFile(path.join(directory, '.opencode/plugin/cate-hook.js'), 'utf8')
   const status = (type: string) => `await bridge.event({ event: { type: 'session.status', properties: { sessionID: 'parent', status: { type: '${type}' } } } });`

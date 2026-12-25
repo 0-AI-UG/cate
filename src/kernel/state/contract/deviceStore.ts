@@ -1,8 +1,8 @@
-// Device state (client settings, recents, known runtimes, window bounds) lives
+// Device state (client settings, the machine list, window bounds) lives
 // on the client device. Portable client code reaches it only through this port;
 // each shell implements it (the desktop shell with kernel/state files).
 // Documents are named without an extension: `settings`, `ui-state`, `boot`,
-// `workspaces`, `known-runtimes`, `workspace-views`, `window-layouts`.
+// `machines`, `workspace-views`, `window-layouts`.
 
 export interface DeviceStore {
   /** The named document, or undefined when it does not exist yet. */

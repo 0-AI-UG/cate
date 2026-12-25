@@ -172,6 +172,17 @@ it('keeps an edit its own call committed', async () => {
   expect((await store.list(cwd))[0].files).toMatchObject([{ path: 'file.txt', commit: { message: 'Mine' } }])
 })
 
+it('keeps an edit with its commit also when the call ended seconds after it', async () => {
+  const clock = Date.now
+  try {
+    await during(async () => {
+      await commitEdit()
+      vi.spyOn(Date, 'now').mockImplementation(() => clock() + 2_000)
+    })
+  } finally { vi.restoreAllMocks() }
+  expect((await store.list(cwd))[0].files).toMatchObject([{ path: 'file.txt', commit: { message: 'Mine' } }])
+})
+
 it.each<[string, () => Promise<unknown>]>([
   ['switch', () => git('switch', '-q', 'other')],
   ['fast-forward pull', () => git('pull', '-q', '--ff-only', '.', 'other')],
@@ -301,4 +312,25 @@ it('reads many new files in a few Git calls', async () => {
   const hunks = [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 1, header: '@@ -0,0 +1 @@', lines: [{ kind: 'add' as const, text: 'x' }] }]
   expect(await history.capture(cwd, files.map((file) => ({ path: file, hunks: hunks as never })))).toBe((await git('rev-parse', 'HEAD')).stdout.trim())
   expect(reads.length).toBeLessThan(8)
+})
+
+it('disposed, waits for the snapshot that runs and takes no more', async () => {
+  let release!: () => void
+  let snapshots = 0
+  duringSnapshot = () => {
+    snapshots++
+    return new Promise<void>((resolve) => { release = resolve })
+  }
+  store.ingestHook('one', 'codex', null, call('first'), null)
+  await vi.waitFor(() => expect(snapshots).toBe(1))
+  let disposed = false
+  const disposing = store.dispose().then(() => { disposed = true })
+  await settle()
+  expect(disposed).toBe(false)
+  release()
+  await disposing
+  duringSnapshot = async () => { snapshots++ }
+  store.ingestHook('one', 'codex', null, call('last'), null)
+  await settle()
+  expect(snapshots).toBe(1)
 })

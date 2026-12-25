@@ -1,5 +1,5 @@
-// Finding a runtime on the same network by its runtimeId:
-// browse `_cate._tcp`, match the `runtimeId` TXT entry, and resolve the
+// Finding a computer on the same network by its machineId:
+// browse `_cate._tcp`, match the `machineId` TXT entry, and resolve the
 // service to an IPv4 `host:port` the core can open a WebSocket to.
 
 import Foundation
@@ -7,21 +7,21 @@ import Network
 
 @MainActor
 final class Discovery {
-    /// The runtime's addresses, or none when it does not answer in `timeout`.
-    static func addresses(runtimeId: String, timeout: TimeInterval) async -> [String] {
+    /// The computer's addresses, or none when it does not answer in `timeout`.
+    static func addresses(machineId: String, timeout: TimeInterval) async -> [String] {
         await withCheckedContinuation { continuation in
-            let discovery = Discovery(runtimeId: runtimeId) { continuation.resume(returning: $0) }
+            let discovery = Discovery(machineId: machineId) { continuation.resume(returning: $0) }
             discovery.start(timeout: timeout)
         }
     }
 
-    private let runtimeId: String
+    private let machineId: String
     private var finish: (([String]) -> Void)?
     private var browser: NWBrowser?
     private var resolving: [NWConnection] = []
 
-    private init(runtimeId: String, finish: @escaping ([String]) -> Void) {
-        self.runtimeId = runtimeId
+    private init(machineId: String, finish: @escaping ([String]) -> Void) {
+        self.machineId = machineId
         self.finish = finish
     }
 
@@ -44,7 +44,7 @@ final class Discovery {
 
     private func matches(_ result: NWBrowser.Result) -> Bool {
         guard case .bonjour(let txt) = result.metadata else { return false }
-        return txt["runtimeId"] == runtimeId
+        return txt["machineId"] == machineId
     }
 
     /// Connecting to the service is how Network resolves it to an address.

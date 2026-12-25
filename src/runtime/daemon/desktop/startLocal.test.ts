@@ -1,15 +1,17 @@
 // Builds the real daemon bundle and starts it the way the desktop shell does:
-// one detached `node runtime.cjs serve <root>`, then dial until it answers.
+// one detached `node runtime.cjs serve`, then dial until it answers.
 
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
-import { framePortOver } from '@kernel/rpc/contract'
-import { RpcClient, createCapabilityProxy } from '@kernel/rpc/client'
-import { RUNTIME_VERSION, runtimeCapability } from '../contract'
+import { linkOver } from '@kernel/rpc/contract'
+import { createCapabilityProxy } from '@kernel/rpc/client'
+import { runtimeCapability } from '../contract'
 import { processCapability } from '@services/terminal/contract'
 import { workspaceCapability } from '@workspace/lifecycle/contract'
-import { attachLocalRuntime, startLocalRuntime } from './startLocal'
+import { envOutsideCate } from '../../../test/outsideCate'
+import { clientOver } from '../../../test/machineClient'
+import { startLocalRuntime } from './startLocal'
 
 const repoRoot = path.resolve(__dirname, '../../../..')
 // Inside the repo so the bundle's external native modules still resolve.
@@ -22,8 +24,9 @@ beforeAll(async () => {
   tmp = fs.mkdtempSync('/tmp/cate-s-')
 }, 30_000)
 
-// The stopped daemon may still be flushing its compile cache next to the bundle.
 const removeTree = (dir: string) => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+
+const runs = (pid: number) => { try { process.kill(pid, 0); return true } catch { return false } }
 
 afterAll(() => {
   removeTree(path.dirname(bundle))
@@ -31,28 +34,22 @@ afterAll(() => {
 })
 
 it.skipIf(process.platform === 'win32')('starts the runtime when nothing answers, then reuses it', async () => {
-  const home = path.join(tmp, 'h')
+  const cateHome = path.join(tmp, 'h')
   const root = path.join(tmp, 'w')
-  fs.mkdirSync(home)
   fs.mkdirSync(root)
-  const options = { root, home, launch: { node: process.execPath, bundle }, env: { ...process.env, HOME: home } }
-
-  await expect(attachLocalRuntime(root, home)).rejects.toThrow()
-  expect(fs.existsSync(path.join(home, '.cate', 'workspaces'))).toBe(false)
+  const options = { launch: { node: process.execPath, bundle }, env: { ...envOutsideCate(), HOME: tmp, CATE_HOME: cateHome } }
 
   const first = await startLocalRuntime(options)
   expect(first.started).toBe(true)
-  // A cold daemon on a slow CI runner can take longer than the default to say hello.
-  const client = new RpcClient({ version: RUNTIME_VERSION, helloTimeoutMs: 20_000, identity: { client: { clientId: 'c', device: { name: 'd', publicKey: 'f' }, features: [] } } })
-  await client.attach(framePortOver(first.duplex, 'stream'))
-  const runtime = createCapabilityProxy(client, runtimeCapability)
+  const machine = await clientOver(linkOver(first.duplex, 'stream'))
+  const runtime = machine.cap(runtimeCapability)
+  const info = await runtime.info()
   try {
-    const info = await runtime.info()
-    expect(info.runtimeId).toBe(first.runtimeId)
     expect(info.pid).not.toBe(process.pid)
 
     // Exercise the real native addon through the split production build.
     // macOS' spawn helper reports a missing program as a child exit.
+    const { rpc: client } = await machine.openFolder(root)
     await createCapabilityProxy(client, workspaceCapability).setTrust({ trusted: true })
     const terminal = createCapabilityProxy(client, processCapability)
     const missing = await terminal.spawn({ cols: 80, rows: 24, launch: {
@@ -61,18 +58,18 @@ it.skipIf(process.platform === 'win32')('starts the runtime when nothing answers
     await waitFor(async () => !(await terminal.list()).find((entry) => entry.id === missing.id)?.alive)
     expect((await runtime.info()).pid).toBe(info.pid)
 
-    const observed = await attachLocalRuntime(root, home)
-    observed.close()
     const second = await startLocalRuntime(options)
     expect(second.started).toBe(false)
     second.duplex.close()
 
   } finally {
     await runtime.stop().catch(() => {})
-    client.close()
+    machine.leave()
   }
   await waitFor(() => !fs.existsSync(first.endpoint))
-  expect(fs.readFileSync(path.join(home, '.cate', 'workspaces', first.runtimeId, 'logs', 'daemon.log'), 'utf-8'))
+  // It writes its log and compile cache until it is gone.
+  await waitFor(() => !runs(info.pid), 10_000)
+  expect(fs.readFileSync(path.join(cateHome, 'machine', 'logs', 'daemon.log'), 'utf-8'))
     .toMatch(/stopping \(stop\)/)
 }, 30_000)
 

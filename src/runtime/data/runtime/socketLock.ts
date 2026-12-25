@@ -1,6 +1,6 @@
-// The socket is the lock: a daemon that binds the workspace's
-// local endpoint owns the workspace; one that cannot bind exits. A stopping
-// daemon closes its socket before it lets go of the workspace's files, so a
+// The socket is the lock: a daemon that binds the machine's local endpoint
+// owns this Cate home; one that cannot bind exits. A stopping daemon closes
+// its socket before it lets go of the files, so a
 // socket nobody answers is taken over only once the daemon that last owned it
 // (the pid in runtime.json) is gone.
 
@@ -10,7 +10,7 @@ import net from 'node:net'
 import path from 'node:path'
 import { createLogger } from '@kernel/log/contract'
 import { RUNTIME_STOP_DEADLINE_MS } from '../contract'
-import { ensureLocalEndpoint, pidAlive, readRuntimeInfo, socketAnswers } from '../node'
+import { ensureLocalEndpoint, machineDir, pidAlive, readRuntimeInfo, socketAnswers } from '../node'
 
 const log = createLogger('runtime-socket')
 
@@ -34,17 +34,16 @@ export interface AcquireOptions {
 }
 
 export async function acquireRuntimeSocket(
-  dataDir: string,
-  runtimeId: string,
+  cateHomeDir: string,
   options: AcquireOptions = {},
 ): Promise<SocketAcquire> {
   const platform = options.platform ?? process.platform
-  const endpoint = await ensureLocalEndpoint(dataDir, runtimeId, platform)
+  const endpoint = await ensureLocalEndpoint(cateHomeDir, platform)
   const running = { kind: 'running', endpoint } as const
 
   const probeMs = options.probeTimeoutMs ?? 1000
   if (await socketAnswers(endpoint, probeMs)) return running
-  if (platform !== 'win32') await awaitPreviousOwner(dataDir, options.ownerExitMs ?? RUNTIME_STOP_DEADLINE_MS + 1000)
+  if (platform !== 'win32') await awaitPreviousOwner(cateHomeDir, options.ownerExitMs ?? RUNTIME_STOP_DEADLINE_MS + 1000)
   // Of two starts binding a free endpoint, exactly one succeeds.
   let server = await tryListen(endpoint)
   if (!server && platform === 'win32') {
@@ -61,8 +60,8 @@ export async function acquireRuntimeSocket(
   if (!server) {
     // A socket file nobody answers on, left by a daemon that died. Starts
     // take it over one at a time: otherwise one could unlink the socket
-    // another just bound, and both would serve the workspace.
-    const taken = await withTakeoverLock(dataDir, async () => {
+    // another just bound, and both would serve the machine.
+    const taken = await withTakeoverLock(machineDir(cateHomeDir), async () => {
       if (await socketAnswers(endpoint, probeMs)) return null
       await removeStaleSocket(endpoint)
       return tryListen(endpoint)
@@ -77,10 +76,10 @@ export async function acquireRuntimeSocket(
   return { kind: 'acquired', server, endpoint }
 }
 
-/** Runs `fn` while holding `takeover.lock` in the data dir (created
+/** Runs `fn` while holding `takeover.lock` in the machine dir (created
  *  exclusively, holding the pid; a lock whose holder died is removed). */
-async function withTakeoverLock<T>(dataDir: string, fn: () => Promise<T>): Promise<T> {
-  const lock = path.join(dataDir, 'takeover.lock')
+async function withTakeoverLock<T>(dir: string, fn: () => Promise<T>): Promise<T> {
+  const lock = path.join(dir, 'takeover.lock')
   const deadline = Date.now() + 10_000
   for (;;) {
     try {
@@ -103,13 +102,12 @@ async function withTakeoverLock<T>(dataDir: string, fn: () => Promise<T>): Promi
   }
 }
 
-/** Whether something accepts a connection on `endpoint`. */
-/** Waits for the daemon that last owned the workspace to exit. One still
+/** Waits for the daemon that last owned this home to exit. One still
  *  alive after `timeoutMs` is stuck in its shutdown: it no longer serves
- *  anyone but still holds the workspace's files, so it is killed. A pid that
+ *  anyone but still holds its files, so it is killed. A pid that
  *  now belongs to another program (reused) is left alone. */
-async function awaitPreviousOwner(dataDir: string, timeoutMs: number): Promise<void> {
-  const pid = (await readRuntimeInfo(dataDir))?.pid
+async function awaitPreviousOwner(cateHomeDir: string, timeoutMs: number): Promise<void> {
+  const pid = (await readRuntimeInfo(cateHomeDir))?.pid
   if (!Number.isInteger(pid) || pid! <= 0 || pid === process.pid) return
   if (!pidAlive(pid!) || !(await isRuntimeProcess(pid!))) return
   const deadline = Date.now() + timeoutMs

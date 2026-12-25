@@ -6,10 +6,6 @@ import path from 'node:path'
 import {
   formatSshTarget,
   isSshTarget,
-  listDirScript,
-  mkdirScript,
-  parseDirListing,
-  parseMkdir,
   parseProbe,
   parseSshCommand,
   parseSshConfig,
@@ -104,13 +100,13 @@ it('builds machine commands only from validated fields', () => {
   expect(machineCommand({ kind: 'ssh', target: { destination: 'h' } }, "echo 'x'").args.slice(-4)).toEqual(['h', 'sh', '-c', `'echo '\\''x'\\'''`])
   expect(machineCommand({ kind: 'wsl', distro: 'Ubuntu' }, 'echo x')).toEqual({ command: 'wsl.exe', args: ['-d', 'Ubuntu', '--exec', 'sh', '-c', 'echo x'] })
   expect(machineKey({ kind: 'wsl', distro: 'Ubuntu' })).toBe('wsl:Ubuntu')
-  expect(() => bridgeScript('nope', '/w')).toThrow(/invalid build/)
+  expect(() => bridgeScript('nope')).toThrow(/invalid build/)
 })
 
 describe.skipIf(process.platform === 'win32')('scripts on a real sh', () => {
   let home: string
   const BUILD = '2.0.5+aaaaaaaaaaaa'
-  const sh = (script: string) => execFileSync('sh', ['-s'], { input: script, env: { ...process.env, HOME: home }, encoding: 'utf-8' })
+  const sh = (script: string, env: Record<string, string> = {}) => execFileSync('sh', ['-s'], { input: script, env: { ...process.env, HOME: home, CATE_HOME: '', ...env }, encoding: 'utf-8' })
 
   beforeEach(() => { home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cate-ssh-'))) })
   afterEach(() => fs.rmSync(home, { recursive: true, force: true }))
@@ -129,16 +125,13 @@ describe.skipIf(process.platform === 'win32')('scripts on a real sh', () => {
     expect(parseProbe(sh(probeScript('2.0.5+bbbbbbbbbbbb'))).installed).toBe(false)
   })
 
-  it('lists, creates and resolves folders under the home dir', () => {
-    fs.mkdirSync(path.join(home, 'b'))
-    fs.mkdirSync(path.join(home, 'a dir'))
-    fs.mkdirSync(path.join(home, '.hidden'))
-    fs.writeFileSync(path.join(home, 'file'), '')
-    expect(parseDirListing(sh(listDirScript('')))).toEqual({ path: home, dirs: ['a dir', 'b', '.hidden'] })
-    expect(parseDirListing(sh(listDirScript('~/b'))).path).toBe(path.join(home, 'b'))
-    expect(() => parseDirListing(sh(listDirScript('nope')))).toThrow(/is not a folder/)
-
-    expect(parseMkdir(sh(mkdirScript("projects/it's new")))).toBe(path.join(home, 'projects', "it's new"))
-    expect(fs.statSync(path.join(home, 'projects', "it's new")).isDirectory()).toBe(true)
+  it('looks in CATE_HOME when the machine sets it', () => {
+    const cateHome = path.join(home, 'cate home')
+    const dir = path.join(cateHome, 'runtime', BUILD)
+    fs.mkdirSync(path.join(dir, 'cate', 'bin'), { recursive: true })
+    fs.writeFileSync(path.join(dir, '.ok'), BUILD)
+    fs.writeFileSync(path.join(dir, 'cate', 'bin', 'cate'), '#!/bin/sh\n', { mode: 0o755 })
+    expect(parseProbe(sh(probeScript(BUILD))).installed).toBe(false)
+    expect(parseProbe(sh(probeScript(BUILD), { CATE_HOME: cateHome })).installed).toBe(true)
   })
 })

@@ -2,12 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react'
 import type { ConnectionState } from '@client/connections'
-import { RECONNECT_GRACE_MS, type WorkspaceList } from '@client/workspaces'
+import { RECONNECT_GRACE_MS } from '@client/machines'
 import { installClientApp, type ClientApp } from '../app'
+import { installFakeApp, pairedComputer, thisComputer, workspaceEntry } from '../../../../../test/fakeClientApp'
 import { INITIAL_UI_STATE, useUIStore } from '../state/uiStore'
 import { installDesktopPort, type DesktopPort, type InstallProgressEvent } from '../desktop'
+import { removeWorkspaces } from '../navigation'
 import { ConnectionBlocker } from './ConnectionBlocker'
-import { noRuntimeUpdates } from '@client/connections/testing'
+
+vi.mock('../navigation', async (original) => ({ ...await original<object>(), removeWorkspaces: vi.fn() }))
 
 let host: HTMLDivElement
 let root: Root
@@ -15,13 +18,15 @@ let root: Root
 function fakeConnection(state: ConnectionState) {
   const listeners = new Set<() => void>()
   const connection = {
-    workspaceId: 'ws',
+    workspaceId: 'this/ws',
     startsRuntime: true,
     state,
     getState: () => connection.state,
     subscribe: (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } },
     retryNow: vi.fn(),
-    runtime: { runtime: { update: vi.fn(async () => { throw new Error('in use') }), info: vi.fn() } },
+    key: 'this',
+    // The machine shares the state of its workspace here.
+    get machine() { return connection },
     set(next: ConnectionState) {
       connection.state = next
       for (const l of [...listeners]) l()
@@ -30,17 +35,14 @@ function fakeConnection(state: ConnectionState) {
   return connection
 }
 
-const close = vi.fn(async () => {})
-const getSnapshot = () => ({ entries: [], open: [] })
+let app: ReturnType<typeof installFakeApp>
 
-function mount(connection: ReturnType<typeof fakeConnection>, extra: { workspaces?: object; connections?: object } = {}) {
-  installClientApp({
-    runtimeUpdates: noRuntimeUpdates,
-    workspaces: { get: () => ({ kind: 'local', id: 'ws', name: 'ws' }), close, getSnapshot, ...extra.workspaces } as unknown as WorkspaceList,
-    connections: { get: () => connection, subscribe: () => () => {}, ...extra.connections } as unknown as ClientApp['connections'],
-    version: '2.0.5',
+function mount(connection: ReturnType<typeof fakeConnection>) {
+  app = installFakeApp({
+    entries: [workspaceEntry('this/ws'), workspaceEntry('this/running', { root: '/p' })],
+    app: { version: '2.0.5', connections: { get: () => connection, subscribe: () => () => {} } as unknown as ClientApp['connections'] },
   })
-  act(() => root.render(<ConnectionBlocker workspaceId="ws"><button>panel</button></ConnectionBlocker>))
+  act(() => root.render(<ConnectionBlocker workspaceId="this/ws"><button>panel</button></ConnectionBlocker>))
 }
 
 const cover = () => host.querySelector('[data-connection-blocker]')
@@ -93,7 +95,7 @@ describe('ConnectionBlocker', () => {
   it('covers an incompatible workspace at once with the way to resolve it, and makes it inert', async () => {
     mount(fakeConnection({ kind: 'incompatible', runtimeVersion: '1.9.0' }))
     await act(async () => { await Promise.resolve() })
-    expect(cover()?.textContent).toContain('Update workspace runtime')
+    expect(cover()?.textContent).toContain('Update Cate on This computer')
     expect(cover()?.textContent).toContain('Update and restart')
     expect(content().hasAttribute('inert')).toBe(true)
   })
@@ -107,12 +109,12 @@ describe('ConnectionBlocker', () => {
   })
 
   it('a folder inside a running workspace offers to stop that one, or to open it instead', () => {
-    const connection = fakeConnection({ kind: 'refused', message: '/p/app is inside the workspace /p, which is already running.', overlaps: { root: '/p', inside: true } })
+    const connection = fakeConnection({ kind: 'refused', message: '/p/app is inside the workspace /p, which is already running.', overlaps: { id: 'running', root: '/p', inside: true } })
     mount(connection)
     expect(cover()?.textContent).toContain('p is still running')
     expect(cover()?.textContent).toContain('It opens when p stops.')
     const labels = [...cover()!.querySelectorAll('[data-menu-item]')].map((b) => b.textContent)
-    expect(labels).toEqual(['Stop p', 'Open p', 'Close Workspace'])
+    expect(labels).toEqual(['Stop p', 'Open p', 'Remove Workspace…', 'Copy diagnostic', 'Show full text'])
     // The daemon's own sentence stays in the technical details (with Copy).
     expect(cover()?.textContent).toContain('Technical details')
     const buttons = [...cover()!.querySelectorAll('button')]
@@ -123,67 +125,50 @@ describe('ConnectionBlocker', () => {
   })
 
   it('Open shows the running workspace instead; Stop stops it and opens this one', async () => {
-    const connection = Object.assign(
-      fakeConnection({ kind: 'refused', message: 'inside', overlaps: { root: '/p', inside: true } }),
-      { target: { kind: 'local', root: '/p/app' } },
-    )
-    const addBeside = vi.fn(async () => ({ id: 'running' }))
-    const listeners = new Set<() => void>()
-    const other = {
-      state: { kind: 'connected' },
-      subscribe: (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } },
-      runtime: { runtime: {
-        whenLeft: async () => ({ stops: true, otherDevices: [], work: [] }),
-        stop: vi.fn(async () => { other.state = { kind: 'stopped' }; for (const l of [...listeners]) l() }),
-      } },
-    }
-    const reach = vi.fn(async (_target: unknown, use: (c: unknown) => Promise<unknown>) => use(other))
+    const connection = fakeConnection({ kind: 'refused', message: 'inside', overlaps: { id: 'running', root: '/p', inside: true } })
     connection.retryNow.mockImplementation(() => connection.set({ kind: 'connected' } as ConnectionState))
-    mount(connection, { workspaces: { addBeside }, connections: { reach } })
+    mount(connection)
     const row = (label: string) => [...cover()!.querySelectorAll<HTMLElement>('[data-menu-item]')].find((item) => item.textContent === label)!
     await act(async () => row('Open p').click())
-    expect(addBeside).toHaveBeenCalledExactlyOnceWith('ws', '/p')
-    expect(useUIStore.getState().selectedWorkspaceId).toBe('running')
+    expect(useUIStore.getState().selectedWorkspaceId).toBe('this/running')
     useUIStore.setState(INITIAL_UI_STATE)
-    expect(other.runtime.runtime.stop).not.toHaveBeenCalled()
+    expect(app.machines.stop).not.toHaveBeenCalled()
     await act(async () => row('Stop p').click())
-    expect(reach).toHaveBeenCalledWith({ kind: 'local', root: '/p' }, expect.any(Function))
-    expect(other.runtime.runtime.stop).toHaveBeenCalledOnce()
+    expect(app.machines.stop).toHaveBeenCalledExactlyOnceWith('this/running')
     await act(() => vi.advanceTimersByTimeAsync(1_000))
     expect(cover()).toBeNull()
   })
 
   it('moves through its remedies with the arrows and picks one by its digit', async () => {
-    const connection = fakeConnection({ kind: 'refused', message: '/p/app is inside the workspace /p, which is already running.', overlaps: { root: '/p', inside: true } })
+    const connection = fakeConnection({ kind: 'refused', message: '/p/app is inside the workspace /p, which is already running.', overlaps: { id: 'running', root: '/p', inside: true } })
     mount(connection)
     const list = cover()!.querySelector<HTMLElement>('[role="listbox"]')!
     const press = (key: string) => act(() => { list.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) })
     const active = () => cover()!.querySelector('[data-list-row][aria-selected="true"]')?.textContent
-    expect([...cover()!.querySelectorAll<HTMLElement>('[data-list-row]')].map((row) => row.dataset.key)).toEqual(['1', '2', '3'])
-    expect(cover()!.textContent).toContain('1–3Pick')
+    expect([...cover()!.querySelectorAll<HTMLElement>('[data-list-row]')].map((row) => row.dataset.key)).toEqual(['1', '2', '3', '4', '5'])
+    expect(cover()!.textContent).toContain('1–5Pick')
     expect(active()).toBe('Stop p')
     press('ArrowUp')
-    expect(active()).toBe('Close Workspace')
+    expect(active()).toBe('Show full text')
     press('Home')
     expect(active()).toBe('Stop p')
     press('3')
     await act(async () => {})
-    expect(close).toHaveBeenCalledWith('ws')
+    expect(removeWorkspaces).toHaveBeenCalledWith(['this/ws'])
   })
 
   it('a folder containing a running workspace offers only to stop it', () => {
-    mount(fakeConnection({ kind: 'refused', message: 'contains', overlaps: { root: '/p/app', inside: false } }))
+    mount(fakeConnection({ kind: 'refused', message: 'contains', overlaps: { id: 'running', root: '/p/app', inside: false } }))
     const labels = [...cover()!.querySelectorAll('[data-menu-item]')].map((b) => b.textContent)
-    expect(labels).toEqual(['Stop app', 'Close Workspace'])
+    expect(labels).toEqual(['Stop app', 'Remove Workspace…', 'Copy diagnostic', 'Show full text'])
   })
 
-  it('a folder that is gone offers to close it', async () => {
-    mount(fakeConnection({ kind: 'offline', lastSeen: null, retrying: true, error: "ENOENT: no such file or directory, realpath '/p/app'" }))
-    act(() => { vi.advanceTimersByTime(400) })
+  it('a folder that is gone offers to remove it', async () => {
+    mount(fakeConnection({ kind: 'refused', message: 'The folder /p/app does not exist.' }))
     expect(cover()?.textContent).toContain('Folder not found')
     act(() => (cover()!.querySelector('[data-menu-item]') as HTMLButtonElement).click())
     await act(async () => {})
-    expect(close).toHaveBeenCalledWith('ws')
+    expect(removeWorkspaces).toHaveBeenCalledWith(['this/ws'])
   })
 
   it('covers a lost connection only after a grace, and uncovers when it is back', () => {
@@ -193,7 +178,7 @@ describe('ConnectionBlocker', () => {
     expect(cover()).toBeNull()
     act(() => { vi.advanceTimersByTime(400) })
     // It never connected: not available, the full card says why.
-    expect(cover()?.textContent).toContain('The runtime did not start.')
+    expect(cover()?.textContent).toContain('Cate did not start.')
     expect(cover()?.textContent).not.toContain('ECONNREFUSED')
     act(() => (cover()?.querySelector('[data-menu-item]') as HTMLButtonElement).click())
     expect(connection.retryNow).toHaveBeenCalled()
@@ -209,16 +194,15 @@ describe('ConnectionBlocker', () => {
       onInstallProgress: (listener: (event: InstallProgressEvent) => void) => { send = listener; return () => {} },
     } as unknown as DesktopPort)
     const connection = fakeConnection({ kind: 'connecting' } as ConnectionState)
-    installClientApp({
-      runtimeUpdates: noRuntimeUpdates,
-      workspaces: { get: () => ({ kind: 'machine', name: 'site', machine: { kind: 'ssh', target: { destination: 'box' } }, root: '/srv/site' }), close, getSnapshot } as unknown as WorkspaceList,
-      connections: { get: () => connection, subscribe: () => () => {} } as unknown as ClientApp['connections'],
-      version: '2.0.5',
+    installFakeApp({
+      machines: [thisComputer, { ...pairedComputer('m', 'box'), key: 'ssh:ssh box', kind: 'ssh' }],
+      entries: [workspaceEntry('ssh:ssh box/site')],
+      app: { connections: { get: () => connection, subscribe: () => () => {} } as unknown as ClientApp['connections'] },
     })
-    act(() => root.render(<ConnectionBlocker workspaceId="ws"><button>panel</button></ConnectionBlocker>))
+    act(() => root.render(<ConnectionBlocker workspaceId="ssh:ssh box/site"><button>panel</button></ConnectionBlocker>))
     act(() => { vi.advanceTimersByTime(500) })
     act(() => send({ target: 'ssh:ssh box', progress: { phase: 'upload', received: 12_000_000, total: 48_000_000 } }))
-    expect(cover()?.textContent).toContain('Sending the Cate runtime to box')
+    expect(cover()?.textContent).toContain('Sending Cate to box')
     expect(cover()?.textContent).toContain('12.0 of 48.0 MB')
     expect(cover()?.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('25')
     act(() => send({ target: 'ssh:ssh box', progress: null }))

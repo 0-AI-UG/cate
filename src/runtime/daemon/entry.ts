@@ -1,32 +1,29 @@
-// The daemon's composition root: the one file that imports every module's
-// runtime side, builds the services with their deps and registers their
-// capabilities on the rpc server (conventions "Runtime
-// module pattern").
-//
-// The workspace, service and panel modules are built in
-// `compose/workspace.ts`; this file owns the daemon around them.
+// The daemon's composition root. This file builds the machine once: its
+// socket, key, settings, paired devices, network access, pushes and power, and
+// registers their capabilities on the machine's channel. A workspace is built
+// in `compose/workspace.ts` each time one opens (`@runtime/workspaces` decides
+// when).
 
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createLogger, type Logger } from '@kernel/log/contract'
-import { createLifecycleBus, type LifecycleBus } from '@kernel/lifecycle/runtime'
+import { createLifecycleBus } from '@kernel/lifecycle/contract'
 import { removeStrayTemporaries } from '@kernel/state/node'
 import { RpcError } from '@kernel/rpc/contract'
 import { RpcServer } from '@kernel/rpc/runtime'
 import { settingsCapability } from '@kernel/settings/contract'
-import { createSettingsHandlers, createWorkspaceSettingsStore, settingsCapabilityImpl } from '@kernel/settings/runtime'
-import { workspaceSettingsTable } from '@panels/settings'
-import { RUNTIME_STOP_DEADLINE_MS, runtimeIdFromCanonicalRoot, type RuntimeEndpoints } from '@runtime/data/contract'
-import { canonicalRoot, cateHome, ensureLocalEndpoint, socketAnswers, workspaceDataDir } from '@runtime/data/node'
+import { createMachineSettingsStore, createSettingsHandlers, settingsCapabilityImpl, type MachineSettingsStore } from '@kernel/settings/runtime'
+import { machineSettingsTable, type MachineSettings } from '@panels/settings'
+import { RUNTIME_STOP_DEADLINE_MS, type RuntimeEndpoints } from '@runtime/data/contract'
+import { cateHome, ensureLocalEndpoint } from '@runtime/data/node'
 import {
   acquireRuntimeSocket,
-  ensureDataDir,
-  ensureRuntimeKeyPair,
-  overlappingRuntime,
+  ensureMachineDir,
+  ensureMachineKeyPair,
   openSecretsFile,
   writeRuntimeInfo,
-  type DataPaths,
+  type MachinePaths,
 } from '@runtime/data/runtime'
 import { DEFAULT_CATE_CONNECT_URL } from '@runtime/connect/contract'
 import { connectWebSocketFactory } from '@runtime/connect/node'
@@ -39,39 +36,45 @@ import { createPushService, openPushFile, pushCapabilityImpl } from '@runtime/pu
 import { fingerprint, hexToBytes, networkIdOf } from '@runtime/security/contract'
 import { pairingEndpoints, type PeerConnectionFactory, type WebSocketFactory } from '@runtime/transports/contract'
 import { loadNodePeerConnection, sameNetworkProblem } from '@runtime/transports/node'
-import { createNetworkPeers, serveLocal, type SameNetworkOptions } from '@runtime/transports/runtime'
+import { createNetworkPeers, serveLocal, type ChannelServer, type SameNetworkOptions } from '@runtime/transports/runtime'
 import { tunnelCapability } from '@runtime/tunnel/contract'
 import { tunnelCapabilityImpl } from '@runtime/tunnel/runtime'
-import type { PanelRuntime } from '@panels/runtime'
-import { applyLoginEnv } from '@services/terminal/runtime'
-import { installDirFromExecPath, RUNTIME_BUILD, RUNTIME_VERSION, runtimeCapability, type NestedRefusal } from './contract'
-import { composeWorkspace, type Workspace } from './compose/workspace'
-import { ensureRuntimeInstalled } from './node'
+import { workspacesCapability } from '@runtime/workspaces/contract'
 import {
-  createBusyRegistry,
-  createKeepRunning,
   createLifetime,
-  createNetworkAccess,
-  createPerfSampler,
-  runtimeCapabilityImpl,
-  type BusyRegistry,
-  type NetworkAccess,
-} from './runtime'
+  createWorkspaces,
+  openWorkspacesFile,
+  workspacesCapabilityImpl,
+  type LifetimeOptions,
+  type Workspaces,
+} from '@runtime/workspaces/runtime'
+import type { PanelRuntime } from '@panels/runtime'
+import { agentClisCapability } from '@services/agents/contract'
+import { createMachineAgents, withoutInheritedHookIdentity } from '@services/agents/runtime'
+import { applyLoginEnv } from '@services/terminal/runtime'
+import { githubCapability } from '@workspace/repository/contract'
+import { createGithubAccount, githubCapabilityImpl } from '@workspace/repository/runtime'
+import { installDirFromExecPath, RUNTIME_BUILD, RUNTIME_VERSION, runtimeCapability } from './contract'
+import { openWorkspace, type Workspace } from './compose/workspace'
+import { computerName, ensureRuntimeInstalled } from './node'
+import { createNetworkAccess, createPerfSampler, runtimeCapabilityImpl, type NetworkAccess } from './runtime'
 
 type StopReason =
   | { kind: 'signal' | 'stop' | 'idle' }
   | { kind: 'update'; version: string; installDir: string }
 
 export interface ServeOptions {
-  root: string
-  /** The user's home; `.cate/` lives under it. Default `os.homedir()`. */
-  home?: string
+  /** This user's Cate folder. Default `CATE_HOME` or `~/.cate`. */
+  cateHome?: string
   version?: string
   /** The install this daemon runs from. Default: derived from its Node. */
   installDir?: string
-  lifecycle?: LifecycleBus
   log?: Logger
-  lifetime?: { graceMs?: number; pollMs?: number }
+  lifetime?: LifetimeOptions
+  /** Test seam: whether the machine sleeps on its own; default: `machineSleeps`. */
+  sleeps?: boolean
+  /** How long closing one workspace is waited for. */
+  closeDeadlineMs?: number
   /** For `runtime.update` downloads. */
   fetch?: typeof fetch
   /** Same-network listener overrides (tests bind to loopback, skip mDNS). */
@@ -84,22 +87,23 @@ export interface ServeOptions {
    *  daemon's login shell environment, `prepareDaemonProcess`). Clients
    *  connect meanwhile and are served after it. */
   prepareProcess?: () => Promise<void>
-  /** Test seam: runs before the workspace restores. */
-  beforeStart?: () => Promise<void>
+  /** Test seam: runs for each workspace before it restores. */
+  beforeStart?: (workspace: Workspace) => Promise<void> | void
 }
 
 export interface Daemon {
-  readonly runtimeId: string
-  /** The id on the network, from the runtime key (`networkIdOf`). */
-  readonly networkId: string
-  readonly root: string
-  readonly paths: DataPaths
+  /** The machine's id on the network, from its key (`networkIdOf`). */
+  readonly machineId: string
+  readonly cateHome: string
+  readonly paths: MachinePaths
   readonly endpoint: string
   readonly rpc: RpcServer
-  readonly busy: BusyRegistry
+  readonly settings: MachineSettingsStore<MachineSettings>
   readonly pairing: PairingService
   readonly network: NetworkAccess
-  readonly workspace: Workspace
+  readonly workspaces: Workspaces
+  /** The workspace `id` while it is open. */
+  workspace(id: string): Workspace | undefined
   stop(reason: StopReason): Promise<void>
   /** Resolves once the runtime has stopped and released its socket, or
    *  after RUNTIME_STOP_DEADLINE_MS when its shutdown is stuck. */
@@ -108,20 +112,8 @@ export interface Daemon {
 
 export type ServeResult =
   | { kind: 'serving'; daemon: Daemon }
-  /** Another daemon holds this workspace's socket. */
-  | { kind: 'running'; runtimeId: string; endpoint: string }
-  /** A live runtime's root contains this one or lies inside it. The socket
-   *  refuses every client with `message` until `closed` resolves. */
-  | { kind: 'nested'; message: string; closed: Promise<void> }
-
-/** How long a nested runtime stays up to tell clients why it refuses them;
- *  it goes sooner once the runtime it overlaps has stopped, so the next dial
- *  starts one that serves. */
-const NESTED_REFUSAL_MS = 10_000
-const NESTED_RECHECK_MS = 300
-
-/** This machine as people know it, for paired devices. */
-const machineName = (): string => os.hostname().replace(/\.local$/, '')
+  /** Another daemon serves this Cate home. */
+  | { kind: 'running'; endpoint: string }
 
 /** Once per daemon process, before serving: PTYs inherit the login shell's
  *  environment. */
@@ -129,167 +121,151 @@ export async function prepareDaemonProcess(): Promise<void> {
   await applyLoginEnv()
 }
 
-export async function serveWorkspace(options: ServeOptions): Promise<ServeResult> {
-  const home = options.home ?? os.homedir()
+export async function serveMachine(options: ServeOptions = {}): Promise<ServeResult> {
+  const home = options.cateHome ?? cateHome()
   const version = options.version ?? RUNTIME_VERSION
-  const lifecycle = options.lifecycle ?? createLifecycleBus()
   const log = options.log ?? createLogger('daemon')
   const installDir = options.installDir ?? installDirFromExecPath(process.execPath, process.platform)
+  const paths = await ensureMachineDir(home)
 
-  const root = await canonicalRoot(options.root)
-  const runtimeId = runtimeIdFromCanonicalRoot(root)
-  const paths = await ensureDataDir(workspaceDataDir(runtimeId, home))
-
-  const lock = await acquireRuntimeSocket(paths.dir, runtimeId)
-  if (lock.kind === 'running') return { kind: 'running', runtimeId, endpoint: lock.endpoint }
+  const lock = await acquireRuntimeSocket(home)
+  if (lock.kind === 'running') return { kind: 'running', endpoint: lock.endpoint }
   const endpoint = lock.endpoint
-  // The one place nesting is blocked: every client starts a workspace here.
-  const overlapping = await overlappingRuntime(root, home)
-  if (overlapping) {
-    const message = overlapping.root.length < root.length
-      ? `${root} is inside the workspace ${overlapping.root}, which is already running. Open that workspace instead, or stop its runtime and try again.`
-      : `${root} contains the workspace ${overlapping.root}, which is already running. Stop its runtime, then try again.`
-    const data: NestedRefusal = { nested: { root: overlapping.root, inside: overlapping.root.length < root.length } }
-    const refusing = serveLocal(lock.server, new RpcServer({
-      version,
-      build: RUNTIME_BUILD,
-      lifecycle,
-      acceptHello: () => { throw new RpcError('rejected', message, data) },
-    }), lock.server.takeEarly())
-    refusing.open()
-    const closed = new Promise<void>((resolve) => {
-      let done = false
-      const close = () => {
-        if (done) return
-        done = true
-        clearTimeout(timer)
-        clearInterval(recheck)
-        void refusing.close().then(resolve)
-      }
-      const timer = setTimeout(close, NESTED_REFUSAL_MS)
-      const recheck = setInterval(() => {
-        void socketAnswers(overlapping.endpoint, NESTED_RECHECK_MS).then((alive) => { if (!alive) close() })
-      }, NESTED_RECHECK_MS)
-    })
-    return { kind: 'nested', message, closed }
-  }
-  // This daemon is the data dir's only writer now: temporary files there are
-  // what a forced exit left behind.
-  await removeStrayTemporaries([paths.dir, paths.sessions, paths.buffers])
-  // A too-long data dir is reached through a /tmp symlink (data/node); keep it
+  // This daemon is the only writer now: temporary files there are what a
+  // forced exit left behind.
+  await removeStrayTemporaries([paths.dir])
+  // A too-long path is reached through a /tmp symlink (data/node); keep it
   // there for the CLI's CATE_SOCKET even if a tmp cleaner removes it.
   const relink = setInterval(() => {
-    ensureLocalEndpoint(paths.dir, runtimeId).catch((err: Error) => log.warn('socket link: %s', err.message))
+    ensureLocalEndpoint(home).catch((err: Error) => log.warn('socket link: %s', err.message))
   }, 60 * 60_000)
   relink.unref()
-  let workspace: Workspace | undefined
-  const rpc = new RpcServer({ version, build: RUNTIME_BUILD, lifecycle, acceptHello: (hello) => workspace?.acceptHello(hello) })
-  // `pairing` exists by the time `listener.open()` serves the first hello.
-  const listener = serveLocal(lock.server, rpc, lock.server.takeEarly())
-  const writeInfo = (remote: Omit<RuntimeEndpoints, 'local'> = {}) => writeRuntimeInfo(paths.dir, {
-    runtimeId,
-    root,
+
+  const lifecycle = createLifecycleBus((err) => log.error('client listener failed: %O', err))
+  const rpc = new RpcServer({
+    version,
+    build: RUNTIME_BUILD,
+    lifecycle,
+    acceptHello(hello) {
+      if (hello.caller) throw new RpcError('rejected', 'A cate token reaches only its own workspace')
+    },
+  })
+  const channels: ChannelServer = {
+    machine: (channel) => rpc.serve(channel),
+    workspace: (id, channel) => workspaces.serve(id, channel),
+  }
+  // Clients wait until `listener.open()`, when all of this is set up.
+  const listener = serveLocal(lock.server, channels, lock.server.takeEarly())
+
+  const secrets = openSecretsFile(paths.secrets)
+  const keys = await ensureMachineKeyPair(secrets)
+  const machineId = networkIdOf(keys.publicKey)
+  const writeInfo = (remote: Omit<RuntimeEndpoints, 'local'> = {}) => writeRuntimeInfo(home, {
+    machineId,
     pid: process.pid,
     version,
     ...(RUNTIME_BUILD ? { build: RUNTIME_BUILD } : {}),
     endpoints: { local: endpoint, ...remote },
   })
-  // Written now, not once the workspace has restored: nesting checks and
-  // install pruning read it to see this runtime while it starts.
+  // Written now, not once everything is up: install pruning and the next
+  // daemon read it to see this one while it starts.
   await writeInfo()
   await options.prepareProcess?.()
 
-  const secrets = openSecretsFile(paths.dir)
-  const keys = await ensureRuntimeKeyPair(secrets)
-  // Paired devices, Cate Connect and mDNS know the runtime by the id its key
-  // derives; the path's runtimeId names only its data dir and socket.
-  const networkId = networkIdOf(keys.publicKey)
-  const settings = createWorkspaceSettingsStore({ dataDir: paths.dir, table: workspaceSettingsTable })
-
-  const busy = createBusyRegistry()
+  const settings = createMachineSettingsStore({ file: paths.settings, table: machineSettingsTable })
   const perf = createPerfSampler()
 
-  const devicesFile = openDevicesFile(paths.dir)
+  const devicesFile = openDevicesFile(paths.devices)
   const pairing = new PairingService({
     runtimePublicKey: keys.publicKey,
     store: devicesFile,
     addresses: () => network.addresses(),
     sameNetworkProblem: () => sameNetworkProblem(),
   })
-  // Every client is a device of the workspace, whatever carried it in, and
-  // removing a device drops all its connections.
-  const offDeviceConnected = lifecycle.onClientConnected((client) => pairing.connected(client.device))
-  const offDeviceRevoked = pairing.onRevoked((publicKey) => {
+  // Every client is a device of the machine, whatever carried it in, and
+  // removing a device drops its connections with everything in them.
+  lifecycle.onClientConnected((client) => pairing.connected(client.device))
+  pairing.onRevoked((publicKey) => {
     rpc.disconnect((connection) => connection.client?.device.publicKey === publicKey, 'device removed')
   })
 
-  const ws = composeWorkspace({
-    root,
-    runtimeId,
-    paths,
-    endpoint,
-    installDir,
-    rpc,
-    lifecycle,
-    settings,
-    secrets,
-    busy,
-    log,
-    countPerf: (name) => perf.count(name),
-    ...(options.panels ? { panels: options.panels } : {}),
-  })
-  workspace = ws
-
-  const keepRunning = createKeepRunning({
-    triggers: () => settings.get('keepRunningWhile'),
-    work: busy,
-    clients: () => ws.presence.clients(),
-  })
-  const power = createPowerService({
-    busy: keepRunning,
-    screen: () => settings.get('keepScreenOn'),
-    lid: (changed) => createLid({ changed }),
-    onError: (err) => log.warn('keep-awake helper failed: %s', err.message),
-  })
-  const offPowerSettings = settings.subscribe(() => power.refresh())
-
   // Agent notifications reach paired devices through Cate Connect while
   // they are away; an unpaired device stops getting them.
-  const pushFile = openPushFile(paths.dir)
+  const pushFile = openPushFile(paths.push)
   const push = createPushService({
-    runtimeId: networkId,
-    workspace: path.basename(root),
+    machineId,
     store: pushFile,
     sender: () => network.registration(),
     log: log.child('push'),
   })
-  const offPushEvents = ws.notifications.subscribe((event) => {
-    push.notify(event).catch((err: Error) => log.warn('push failed: %s', err.message))
-  })
-  const offPushRevoked = pairing.onRevoked((publicKey) => push.forgetDevice(fingerprint(hexToBytes(publicKey))))
+  pairing.onRevoked((publicKey) => push.forgetDevice(fingerprint(hexToBytes(publicKey))))
 
-  // Devices that said they are leaving (`runtime.leave`), until they connect
-  // again; whether the last client to go was one of them (lifetime).
-  const leaving = new Set<string>()
-  let leftOnPurpose = false
-  const offLeavingGone = lifecycle.onClientGone((client) => { leftOnPurpose = leaving.has(client.device.publicKey) })
-  const offLeavingBack = lifecycle.onClientConnected((client) => {
-    leaving.delete(client.device.publicKey)
-    leftOnPurpose = false
+  // What the person has on this computer, one for all its workspaces: the
+  // agent CLIs and the GitHub account, with their sign-ins.
+  const toolEnv = () => withoutInheritedHookIdentity(process.env)
+  const agents = createMachineAgents({ homeDir: os.homedir(), usageDir: path.join(paths.agents, 'usage'), env: toolEnv, log: log.child('agents') })
+  const github = createGithubAccount({ env: toolEnv })
+
+  const workspacesFile = openWorkspacesFile(paths.workspaces)
+  const open = new Map<string, Workspace>()
+  const workspaces = createWorkspaces({
+    file: workspacesFile,
+    async openWorkspace(entry) {
+      const listed = () => workspacesFile.get().workspaces.find((w) => w.id === entry.id) ?? entry
+      const workspace = await openWorkspace({
+        cateHome: home,
+        endpoint,
+        version,
+        installDir,
+        settings,
+        agents,
+        github,
+        log,
+        notifyAway: (event) => {
+          push.notify({ id: entry.id, name: listed().name }, event)
+            .catch((err: Error) => log.warn('push failed: %s', err.message))
+        },
+        countPerf: (name) => perf.count(name),
+        ...(options.panels ? { panels: options.panels } : {}),
+      }, listed)
+      return {
+        ...workspace,
+        async start() {
+          await options.beforeStart?.(workspace)
+          await workspace.start()
+          open.set(entry.id, workspace)
+        },
+        async close() {
+          open.delete(entry.id)
+          await workspace.close()
+        },
+      }
+    },
+    server: !(options.sleeps ?? machineSleeps()),
+    held: () => power.state().requested,
+    onChange: () => lifetime.check(),
+    log: log.child('workspaces'),
+    lifetime: options.lifetime,
+    closeDeadlineMs: options.closeDeadlineMs,
+  })
+
+  const power = createPowerService({
+    busy: () => workspaces.keepsRunning(),
+    screen: () => settings.get('keepScreenOn'),
+    lid: (changed) => createLid({ changed }),
+    onError: (err) => log.warn('keep-awake helper failed: %s', err.message),
   })
 
   let resolveStopped!: (reason: StopReason) => void
   const stopped = new Promise<StopReason>((resolve) => { resolveStopped = resolve })
   let stopping: Promise<void> | null = null
-
-
   const stoppingListeners = new Set<(reason: StopReason['kind']) => void>()
   const stop = (reason: StopReason): Promise<void> => {
     stopping ??= (async () => {
       log.info('stopping (%s)', reason.kind)
       // The socket closes early: a stuck step below would leave a process
-      // that serves nobody but still holds the workspace's files. The
-      // process exits once `stopped` resolves (main.ts).
+      // that serves nobody but still holds the files. The process exits once
+      // `stopped` resolves (main.ts).
       const deadline = setTimeout(() => {
         log.warn('stop did not finish within %d ms; exiting anyway', RUNTIME_STOP_DEADLINE_MS)
         resolveStopped(reason)
@@ -297,35 +273,24 @@ export async function serveWorkspace(options: ServeOptions): Promise<ServeResult
       deadline.unref()
       // State files first: the deadline must not cut off a pairing or a
       // setting made just before the stop. They are written again below.
-      settings.flushSync()
-      devicesFile.flushSync()
-      pushFile.flushSync()
-      secrets.flushSync()
-      await ws.document.flush().catch((err: Error) => log.warn('could not write document.json: %s', err.message))
+      const files = [settings, devicesFile, pushFile, workspacesFile, secrets]
+      for (const file of files) file.flushSync()
       // Clients learn why before their connections close.
       for (const listener of [...stoppingListeners]) listener(reason.kind)
       if (stoppingListeners.size > 0) await new Promise((resolve) => setTimeout(resolve, 50))
       lifetime.dispose()
       clearInterval(relink)
-      // Stop accepting, then sessions and modules, then state files.
+      // Stop accepting, then the workspaces, then state files.
+      const closing = workspaces.closeAll()
       await network.dispose()
       rpc.close()
       await listener.close()
-      await lifecycle.emitShutdown(reason.kind)
-      await ws.shutdown()
-      offPowerSettings()
+      await closing
+      agents.dispose()
+      github.dispose()
       power.dispose()
-      offPushEvents()
-      offPushRevoked()
-      offDeviceConnected()
-      offDeviceRevoked()
-      offLeavingGone()
-      offLeavingBack()
       await removeSocket(endpoint)
-      settings.dispose()
-      devicesFile.dispose()
-      pushFile.dispose()
-      secrets.dispose()
+      for (const file of files) file.dispose()
       clearTimeout(deadline)
       resolveStopped(reason)
     })()
@@ -333,64 +298,61 @@ export async function serveWorkspace(options: ServeOptions): Promise<ServeResult
   }
 
   rpc.register(runtimeCapability, runtimeCapabilityImpl({
-    runtimeId,
-    root,
-    machineName: machineName(),
-    machineSleeps: machineSleeps(),
+    machineId,
+    machineName: computerName(),
     version,
     rpc,
+    presence: lifecycle,
+    workspaceClients: () => workspaces.clients(),
     perf,
     endpoints: () => {
       const mode = settings.get('runtimeNetwork')
       return mode === 'off' ? [] : pairingEndpoints(network.addresses(), mode)
     },
-    busy: busy.busy,
+    busy: () => workspaces.busy(),
     stop: () => void stop({ kind: 'stop' }),
-    whenLeft: (device) => {
-      const others = rpc.connections().filter((c) => c.client !== null && c.client.device.publicKey !== device)
-      return {
-        stops: others.length === 0 && !keepRunning(device) && !power.state().requested,
-        otherDevices: [...new Set(others.map((c) => c.client!.device.name).filter(Boolean))],
-        work: busy.list(),
-      }
-    },
-    leave: (device) => { leaving.add(device) },
     onStopping(listener) {
       stoppingListeners.add(listener)
       return () => { stoppingListeners.delete(listener) }
     },
     async prepareUpdate(next, onProgress) {
-      const dir = await ensureRuntimeInstalled({ ...next, cateHome: cateHome(home), fetch: options.fetch, onProgress })
+      const dir = await ensureRuntimeInstalled({ ...next, cateHome: home, fetch: options.fetch, onProgress })
       return () => { setTimeout(() => void stop({ kind: 'update', version: next.build ?? next.version, installDir: dir }), 20) }
     },
   }))
+  rpc.register(workspacesCapability, workspacesCapabilityImpl(workspaces))
   rpc.register(settingsCapability, settingsCapabilityImpl(createSettingsHandlers(settings)))
   rpc.register(pairingCapability, pairingCapabilityImpl(pairing))
   rpc.register(tunnelCapability, tunnelCapabilityImpl())
   rpc.register(powerCapability, powerCapabilityImpl(power))
   rpc.register(pushCapability, pushCapabilityImpl(push))
+  rpc.register(agentClisCapability, agents.capability())
+  rpc.register(githubCapability, githubCapabilityImpl(github))
 
-  const clients = () => rpc.connections().filter((c) => c.client !== null).length
+  // The daemon runs while a client is connected, a workspace is open or
+  // network access is on. Nobody is waited for once the last workspace closed.
+  let dropped = true
   const lifetime = createLifetime({
-    leftOnPurpose: () => leftOnPurpose,
-    held: () => keepRunning() || power.state().requested,
-    onSettingsChanged: (cb) => settings.subscribe(() => cb()),
-    clients,
-    // The rpc server announces a gone client before dropping its connection,
-    // so count once it is gone.
-    onClientsChanged: (cb) => {
-      const later = () => { setTimeout(cb, 0) }
-      const offConnected = lifecycle.onClientConnected(later)
-      const offGone = lifecycle.onClientGone(later)
-      return () => { offConnected(); offGone() }
-    },
-    stop: () => void stop({ kind: 'idle' }),
     ...options.lifetime,
+    users: () => rpc.connections().filter((c) => c.client !== null).length + workspaces.openCount(),
+    held: () => settings.get('runtimeNetwork') !== 'off' || power.state().requested,
+    leftOnPurpose: () => !dropped,
+    stop: () => void stop({ kind: 'idle' }),
+  })
+  lifecycle.onClientConnected(() => lifetime.check())
+  lifecycle.onClientGone((_client, onPurpose) => {
+    dropped = !onPurpose && workspaces.openCount() === 0
+    lifetime.check()
+  })
+  settings.subscribe(() => {
+    power.refresh()
+    workspaces.check()
+    lifetime.check()
   })
 
   const network = createNetworkAccess({
     runtimeKeys: keys,
-    peers: createNetworkPeers({ rpc, runtimeKeys: keys, pairing, log: log.child('network') }),
+    peers: createNetworkPeers({ channels, runtimeKeys: keys, pairing, log: log.child('network') }),
     mode: () => settings.get('runtimeNetwork'),
     subscribe: (cb) => settings.subscribe(() => cb()),
     sameNetwork: options.lan,
@@ -404,16 +366,14 @@ export async function serveWorkspace(options: ServeOptions): Promise<ServeResult
     },
     log: log.child('network'),
   })
-  await options.beforeStart?.()
-  await ws.start()
   await network.open()
   await writeInfo(network.endpoints())
   listener.open()
-  log.info('serving %s as %s on %s', root, runtimeId, endpoint)
+  log.info('serving %s on %s', machineId, endpoint)
 
   return {
     kind: 'serving',
-    daemon: { runtimeId, networkId, root, paths, endpoint, rpc, busy, pairing, network, workspace: ws, stop, stopped },
+    daemon: { machineId, cateHome: home, paths, endpoint, rpc, settings, pairing, network, workspaces, workspace: (id) => open.get(id), stop, stopped },
   }
 }
 

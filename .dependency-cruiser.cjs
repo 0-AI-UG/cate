@@ -1,4 +1,4 @@
-const RUNTIME_MODULES = ['daemon', 'data', 'transports', 'security', 'pairing', 'connect', 'tunnel', 'power', 'push']
+const RUNTIME_MODULES = ['daemon', 'data', 'transports', 'security', 'pairing', 'connect', 'tunnel', 'power', 'push', 'workspaces']
 
 const any = (parts) => `(?:${parts.join('|')})`
 

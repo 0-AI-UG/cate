@@ -1,16 +1,16 @@
 // Every network connection, whatever carried it, goes through here: the
 // Noise handshake (runtime/security), the opening that says what the device
-// wants (runtime/pairing admits it), then the rpc frames. The `hello` must
-// name the device key the handshake proved, and revoking a device drops its
+// wants (runtime/pairing admits it), then the link. The `hello` of every
+// channel must name the device key the handshake proved, and revoking a device drops its
 // connections, those still in their handshake included.
 
-import { RpcError, toWireError, type Frame, type FramePort, type HelloMessage } from '@kernel/rpc/contract'
-import type { RpcServer } from '@kernel/rpc/runtime'
+import { RpcError, toWireError, type FramePort } from '@kernel/rpc/contract'
 import type { Logger } from '@kernel/log/contract'
 import { bytesToHex, DEFAULT_MAX_FRAME, nextFrame, type KeyPair, type MessagePortLike, type SecureChannel } from '../../security/contract'
 import { acceptPeer } from '../../security/runtime'
 import { OPENING_TIMEOUT_MS, type Admission } from '../../pairing/contract'
-import { secureFramePort, type UnpairedRefusal } from '../contract'
+import { secureLink, type UnpairedRefusal } from '../contract'
+import type { ChannelServer } from './channels'
 
 export interface NetworkPairing {
   /** Reads the connection's opening and acts on it. */
@@ -20,7 +20,7 @@ export interface NetworkPairing {
 }
 
 export interface NetworkPeersOptions {
-  rpc: RpcServer
+  channels: ChannelServer
   runtimeKeys: KeyPair
   pairing: NetworkPairing
   log?: Logger
@@ -76,7 +76,11 @@ export function createNetworkPeers(options: NetworkPeersOptions): NetworkPeers {
     channel.setMaxFrameBytes(DEFAULT_MAX_FRAME)
     live.set(channel, { key, transport })
     channel.onClose(() => live.delete(channel))
-    options.rpc.serve(checkedHello(secureFramePort(channel), key, options.rpc))
+    const { channels } = options
+    channels.machine(checkedHello(
+      secureLink(channel, (workspaceId, port) => channels.workspace(workspaceId, checkedHello(port, key))).machine,
+      key,
+    ))
   }
 
   /** Ends a connection that is not served, saying why in the log. */
@@ -168,13 +172,13 @@ function peerHangsUp(channel: SecureChannel): Promise<void> {
  */
 async function refuse(channel: SecureChannel): Promise<void> {
   // The refusal answers the hello, so the client is listening when it lands.
-  if (await nextFrame(channel, OPENING_TIMEOUT_MS) instanceof Uint8Array) secureFramePort(channel).send({
+  if (await nextFrame(channel, OPENING_TIMEOUT_MS) instanceof Uint8Array) secureLink(channel).machine.send({
     kind: 'msg',
     msg: {
       t: 'hello',
       version: '',
       compatibilityVersion: 0,
-      error: toWireError(new RpcError('rejected', 'This device is not paired with this workspace.', { unpaired: true } satisfies UnpairedRefusal)),
+      error: toWireError(new RpcError('rejected', 'This device is not paired with this computer.', { unpaired: true } satisfies UnpairedRefusal)),
     },
   })
 }
@@ -183,27 +187,18 @@ async function refuse(channel: SecureChannel): Promise<void> {
  * Refuses a `hello` that is not a client naming the key this connection
  * proved. A caller token has no business on a network connection.
  */
-function checkedHello(port: FramePort, publicKey: string, rpc: RpcServer): FramePort {
+function checkedHello(port: FramePort, publicKey: string): FramePort {
   let checked = false
   return {
     send: (frame) => port.send(frame),
-    close: (reason) => port.close(reason),
+    close: (reason, error) => port.close(reason, error),
     onClose: (listener) => port.onClose(listener),
     onFrame(listener) {
-      port.onFrame((frame: Frame) => {
+      port.onFrame((frame) => {
         if (!checked && frame.kind === 'msg' && frame.msg.t === 'hello') {
-          const hello = frame.msg as HelloMessage
-          if (hello.caller || hello.client?.device?.publicKey !== publicKey) {
-            port.send({
-              kind: 'msg',
-              msg: {
-                t: 'hello',
-                version: rpc.opts.version,
-                compatibilityVersion: 0,
-                error: toWireError(new RpcError('rejected', 'hello does not match the device key of this connection')),
-              },
-            })
-            port.close('device key mismatch')
+          const { caller, client } = frame.msg
+          if (caller || client?.device?.publicKey !== publicKey) {
+            port.close('device key mismatch', new RpcError('rejected', 'hello does not match the device key of this connection'))
             return
           }
           checked = true

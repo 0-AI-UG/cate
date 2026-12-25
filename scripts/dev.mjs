@@ -1,20 +1,16 @@
-// `npm run dev`: runs `electron-vite dev`, and when it exits stops the
-// workspace runtimes of this checkout's build. Without this a dev runtime
-// outlives the session (one with network access on never stops on its own).
-// Runtimes of other builds (the installed app's) are left
-// alone. It also opens a local CDP port (default 9222, see below).
+// `npm run dev` and every `dev:*` script: runs `electron-vite dev` with a Cate
+// home of its own (~/.cate-dev, or CATE_HOME), so it never shares a daemon with
+// the installed app, and stops the daemon it started when it exits
+// (dev-daemon.mjs). It also opens a local CDP port (default 9222, see below).
 
-import { execFileSync, spawn } from 'node:child_process'
-import { readdirSync, readFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { computeBuildId } from './build-id.mjs'
+import { devDaemon } from './dev-daemon.mjs'
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-// The app and the daemon bake the build in at start; a later source edit
-// gives runtimes started after it a new one, so check both.
-const builds = new Set([computeBuildId(repoRoot)])
+const cateHome = path.resolve(process.env.CATE_HOME || path.join(os.homedir(), '.cate-dev'))
 
 // Chromium DevTools Protocol on localhost, for local CDP clients
 // (chrome://inspect, Playwright connectOverCDP). CATE_CDP_PORT overrides the
@@ -30,8 +26,11 @@ if (!/^\d+$/.test(cdpPort) || Number(cdpPort) > 65535) {
 const explicit = args.slice(0, sep).some((a) => /^--remote(DebuggingPort|-debugging-port)(=|$)/.test(a))
 if (cdpPort !== '0' && !explicit) args.splice(sep, 0, '--remoteDebuggingPort', cdpPort)
 
+const stopDaemon = devDaemon(cateHome, computeBuildId(fileURLToPath(new URL('..', import.meta.url))))
+
 const child = spawn('electron-vite', ['dev', ...args], {
   stdio: 'inherit',
+  env: { ...process.env, CATE_HOME: cateHome },
   shell: process.platform === 'win32',
 })
 
@@ -42,32 +41,7 @@ for (const signal of ['SIGTERM', 'SIGHUP']) {
 }
 
 child.on('exit', (code, signal) => {
-  builds.add(computeBuildId(repoRoot))
-  stopRuntimes()
+  const pid = stopDaemon()
+  if (pid) console.log(`[dev] stopped the daemon of ${cateHome} (pid ${pid})`)
   process.exit(code ?? (signal ? 1 : 0))
 })
-
-function stopRuntimes() {
-  const dir = path.join(os.homedir(), '.cate', 'workspaces')
-  let ids = []
-  try { ids = readdirSync(dir) } catch { return }
-  for (const id of ids) {
-    let info
-    try { info = JSON.parse(readFileSync(path.join(dir, id, 'runtime.json'), 'utf-8')) } catch { continue }
-    if (!builds.has(info.build) || !isRuntime(info.pid)) continue
-    // The daemon shuts down cleanly on SIGTERM (hangs up its shells first).
-    try {
-      process.kill(info.pid, 'SIGTERM')
-      console.log(`[dev] stopped runtime of ${info.root} (pid ${info.pid})`)
-    } catch {}
-  }
-}
-
-/** runtime.json outlives the daemon, so its pid may be another process now. */
-function isRuntime(pid) {
-  try {
-    return execFileSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf-8' }).includes('runtime.cjs')
-  } catch {
-    return false
-  }
-}

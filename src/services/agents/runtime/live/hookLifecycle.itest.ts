@@ -147,7 +147,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
           if (scenario === 'session-reset') {
             await runLiveCli('git', ['-c', 'user.name=Cate fixture', '-c', 'user.email=cate@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', 'commit', '--allow-empty', '-qm', 'Fixture'], { cwd, env })
           }
-          await hooks.prepareWorkspace(cwd, { [agentId]: 'on' })
+          await hooks.prepareWorkspace(cwd, {}, undefined, agentId)
           launch = await configureHookCli(agentId, directory, cwd, env, provider, 'CATE_LIFECYCLE: edit target.txt then finish.')
           if (agentId === 'pi') {
             const extension = path.join(cwd, '.pi/extensions/cate-fixture.ts')

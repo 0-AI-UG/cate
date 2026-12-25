@@ -61,7 +61,7 @@ export function BrowserMenu({
     if (id === 'newTab') onNewTab()
     else if (id === 'history') onOpenHistory()
     else if (id === 'passwords') onOpenPasswordManager()
-    else if (id === 'settings') clientUi().openSettings('workspace-browser')
+    else if (id === 'settings') clientUi().openSettings('tools')
     else if (id.startsWith(BOOKMARK)) onNavigate(id.slice(BOOKMARK.length))
     else if (id.startsWith(VIEWPORT)) setPreset(id.slice(VIEWPORT.length) as BrowserViewport['preset'])
   }

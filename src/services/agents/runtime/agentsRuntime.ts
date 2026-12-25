@@ -3,8 +3,9 @@
 // agents) and the starter, and answers the few calls other modules make;
 // hooks and terminal agents stay private to this module.
 
-import os from 'node:os'
 import { createAgentSetup } from './setup/service'
+import { commandOnPath } from './setup/onPath'
+import { AGENT_DEFS, agentHooksOn } from '../contract'
 import path from 'node:path'
 import type { CapabilityImpl } from '@kernel/rpc/runtime'
 import type { CateServiceHandlers } from '@kernel/api/contract'
@@ -17,25 +18,25 @@ import type { agentApi } from '../contract/api'
 import { createAgentApiHandlers, sendToAgent } from './api'
 import { agentsCapabilityImpl } from './capability'
 import { createAgentsCore, type AgentsCoreDeps } from './core'
-import { evaluateAgentCliHooks, inspectAgentCliHooks } from './hooks/readiness'
+import { agentReady, inspectAgentCliHooks } from './hooks/readiness'
 import type { LaunchIntent } from '@services/terminal/contract'
 import { createTerminalAgents, type AgentTerminalService, type MovableAgent, type TerminalAgents } from './terminal'
 import { createAgentStarter, type AgentStartArgs, type AgentStartPorts } from './start'
 import { AGENT_SESSION_STORES } from './sessions'
-import type { AgentUsageService, AgentUsageDeps } from './usage/usage'
+import type { MachineAgents } from './machineAgents'
 
 export interface AgentsRuntimeDeps extends AgentsCoreDeps {
   /** The terminal service: the terminal agents plug into its extension points. */
   terminal: AgentTerminalService
   /** What starting an agent needs from panels and worktrees. */
   start: AgentStartPorts
-  /** The environment the agent CLIs run with (limit probes). */
+  /** The machine's agent CLIs and their usage. */
+  machine: Pick<MachineAgents, 'clis' | 'usage'>
+  /** The environment the agent CLIs run with. */
   env(): NodeJS.ProcessEnv
-  /** Explicit setup opts this CLI into workspace hook injection. */
   onAgentSettingsChange?(listener: () => void): () => void
+  /** Setting an agent up turns it on again. */
   enableAgent?(agentId: AgentId): Promise<void>
-  /** Tests: the usage service's rate fetch and clock. */
-  usageOptions?: Partial<Pick<AgentUsageDeps, 'fetchRates' | 'now'>>
 }
 
 export interface AgentsRuntime {
@@ -63,46 +64,19 @@ export interface AgentsRuntime {
   /** The `agents` capability and the `cate.agent.*` handlers. */
   capability(): CapabilityImpl<typeof agentsCapability>
   apiHandlers(): CateServiceHandlers<typeof agentApi>
-  dispose(): void
+  dispose(): Promise<void>
 }
 
 export function createAgentsRuntime(deps: AgentsRuntimeDeps): AgentsRuntime {
   const stores = deps.hookOptions?.sessionStores ?? AGENT_SESSION_STORES
   let terminalAgents!: TerminalAgents
-  const core = createAgentsCore({ ...deps, hookOptions: { ...deps.hookOptions, sessionStores: stores } }, (base) =>
+  const core = createAgentsCore({ installed: (agentId) => commandOnPath(AGENT_DEFS[agentId].command, deps.env()), ...deps, hookOptions: { ...deps.hookOptions, sessionStores: stores } }, (base) =>
     terminalAgents = createTerminalAgents(base, deps.terminal, { stampsFile: path.join(deps.agentsDir, 'stamps.json'), env: deps.env }))
-  const setup = createAgentSetup({ root: deps.root, agentsDir: deps.agentsDir, homeDir: deps.homeDir, env: deps.env, trust: deps.trust, start: deps.start, terminal: deps.terminal, enable: deps.enableAgent, hooksReady: async (agentId) => {
-    const states = await inspectAgentCliHooks((dir) => core.hooks.inspectFolders(dir), deps.root)
-    const selected = states.find((state) => state.agent.id === agentId)
-    return !!selected && evaluateAgentCliHooks(selected, core.settings.agentHookInjection()).ready
-  } })
+  const setup = createAgentSetup({ root: deps.root, agentsDir: deps.agentsDir, clis: deps.machine.clis, trust: deps.trust, start: deps.start, terminal: deps.terminal, enable: deps.enableAgent, hooksReady: async (agentId) => agentHooksOn(core.settings.agentHookInjection(), agentId) })
   // Warm availability on the runtime, before any client opens a launch menu.
   void setup.inspect().catch(() => {})
   const offSettings = deps.onAgentSettingsChange?.(() => setup.invalidate())
   const starter = createAgentStarter(core, deps.start, setup)
-  let usageLoading: Promise<AgentUsageService> | undefined
-  const loadUsage = () => usageLoading ??= (async () => {
-    const { createAgentUsage } = await import('./usage/usage')
-    return createAgentUsage({
-      root: deps.root,
-      dataDir: path.join(deps.agentsDir, 'usage'),
-      homeDir: deps.homeDir ?? os.homedir(),
-      stores,
-      env: deps.env,
-      log: deps.log,
-      ...deps.usageOptions,
-    })
-  })().catch((error: unknown) => { usageLoading = undefined; throw error })
-  const usage: AgentUsageService = {
-    summary: async (input) => (await loadUsage()).summary(input),
-    refreshRates: async () => (await loadUsage()).refreshRates(),
-    // Runs the agent CLIs in the workspace folder, where they read its config.
-    limits: async (refresh) => {
-      deps.trust.requireTrusted()
-      return (await loadUsage()).limits(refresh)
-    },
-  }
-
   return {
     start: (callerPanelId, args) => starter.start(callerPanelId, args),
     send: (panelId, prompt) => sendToAgent(core, starter, panelId, prompt),
@@ -116,10 +90,10 @@ export function createAgentsRuntime(deps: AgentsRuntimeDeps): AgentsRuntime {
     async readiness(cwd) {
       const states = await inspectAgentCliHooks((dir) => core.hooks.inspectFolders(dir), cwd)
       const config = core.settings.agentHookInjection()
-      return states.map((state) => ({ agentId: state.agent.id, ready: evaluateAgentCliHooks(state, config).ready }))
+      return states.map((state) => ({ agentId: state.agent.id, ready: agentReady(state, config) }))
     },
-    capability: () => agentsCapabilityImpl(core, starter, usage, setup),
+    capability: () => agentsCapabilityImpl(core, starter, (input) => deps.machine.usage.summary(deps.root, input), setup),
     apiHandlers: () => createAgentApiHandlers(core, starter),
-    dispose: () => { offSettings?.(); setup.dispose(); core.dispose() },
+    dispose: () => { offSettings?.(); setup.dispose(); return core.dispose() },
   }
 }

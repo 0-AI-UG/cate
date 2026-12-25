@@ -12,6 +12,8 @@ const OPENING = '[data-workspace-opening]'
 
 /** Records every watched selector that was ever in the DOM, in order. */
 async function watch(page: Page): Promise<void> {
+  // The window starts on a blank page, whose context goes with it.
+  await page.waitForURL((url) => url.protocol !== 'about:', { waitUntil: 'commit' })
   await page.evaluate(({ selectors }) => {
     const w = window as unknown as { __seen: string[] }
     w.__seen = []
@@ -29,7 +31,7 @@ test('a restart shows the last workspace without an empty layout or the welcome 
   const home = makeHome()
   const userDataDir = path.join(home, 'ud')
   const first = await launchApp({ home, userDataDir })
-  await closeApp(first.electronApp, { home, keepRuntimes: true })
+  await closeApp(first.electronApp, { home, keepRuntime: true })
   const second = await launchApp({ home, userDataDir, workspace: false, onWindow: watch })
   try {
     await second.mainWindow.waitForSelector('[data-canvas-container]', { timeout: 30_000 })

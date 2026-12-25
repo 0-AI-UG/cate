@@ -4,8 +4,6 @@ import { act } from 'react'
 import type { ConnectionState, WorkspaceConnection } from '@client/connections'
 import { WorkspaceStatus } from './connectionStatus'
 
-vi.mock('../navigation', () => ({ selectWorkspace: vi.fn(async () => {}), openLocalFolder: vi.fn(async () => {}) }))
-
 let host: HTMLDivElement
 let root: Root
 

@@ -112,7 +112,10 @@ describe('CanvasView', () => {
     act(() => {
       state().setContainerSize({ width: 1000, height: 800 })
       state().setZoomAndOffset(1, { x: 0, y: 0 })
-      state().beginPlacement({ subject: { kind: 'panel', type: 'terminal' }, availability: 'new', existing: [], spots: 0, onCancelled: () => {} })
+      state().beginPlacement({ subject: { kind: 'panel', type: 'terminal' }, availability: 'new', existing: [], onCancelled: () => {} })
+      state().setFreeArmed(true)
+      // Over empty canvas again, not where the offered spots took the camera.
+      state().setZoomAndOffset(1, { x: 0, y: 0 })
     })
     const surface = document.querySelector('[data-placement-surface]')!
     const at = { bubbles: true, cancelable: true, clientX: 600, clientY: 600 }
@@ -127,8 +130,12 @@ describe('CanvasView', () => {
     }
     underPointer()
     act(() => { surface.dispatchEvent(new WheelEvent('wheel', { ...at, ctrlKey: true, deltaY: 40 })) })
-    await frames(40)
-    expect(state().zoomLevel).toBeLessThan(0.7)
+    await act(() => vi.waitFor(() => expect(state().zoomLevel).toBeLessThan(0.7)))
+    // The zoom glides: until it stands still.
+    for (let last = NaN; last !== state().zoomLevel;) {
+      last = state().zoomLevel
+      await frames()
+    }
     underPointer()
     const before = state().viewportOffset
     act(() => { surface.dispatchEvent(new WheelEvent('wheel', { ...at, deltaX: 0, deltaY: 150 })) })

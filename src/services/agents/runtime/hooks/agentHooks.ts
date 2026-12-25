@@ -50,10 +50,9 @@ import {
   CATE_HOOK_TOKEN_ENV,
   CATE_TERMINAL_ID_ENV,
   agentHookFolder,
-  agentHookInUse,
-  agentHooksEnabled,
+  agentHooksOn,
+  agentInUse,
   normalizeAgentHookPayload,
-  resolveAgentHookMode,
   type AgentApprovalDetection,
   type AgentHookAgentState,
   type AgentHookTrust,
@@ -99,25 +98,24 @@ export interface AgentHooks {
   ): Promise<Record<string, string>>
   /** Write (or, for 'off', remove) workspace-scoped hook files for the PTY's
    *  cwd and keep the ones we wrote out of git status via .git/info/exclude.
-   *  `config` carries per-agent tri-state overrides: 'auto' (default) injects
-   *  only when the agent's own config folder exists in the cwd or optional
-   *  base-workspace `baseCwd`, 'on' always injects, and 'off' strips any
-   *  entries Cate previously wrote.
+   *  An agent that is on gets them where it is in use (`agentInUse`; its
+   *  config folder may be in the optional base-workspace `baseCwd`), and
+   *  'off' strips any entries Cate previously wrote.
    *  Best-effort and idempotent; never touches the user's home dir (~/.codex,
    *  ~/.claude etc. are the CLIs' USER-GLOBAL config dirs — injection stays
    *  repo-local). */
   prepareWorkspace(cwd: string, config?: AgentHookConfig, baseCwd?: string, launchedAgentId?: AgentId): Promise<void>
   /** Inspect a workspace's per-agent hook-file injection state (for the
    *  Settings UI): which agents write repo files, whether each one's config
-   *  folder is already in the repo (the 'auto' signal), and whether Cate has
+   *  folder is already in the repo, and whether Cate has
    *  injected there. Read-only; runs on the host that owns the workspace.
    *  `approvals` also resolves config-based approval detection, which runs
    *  the CLI (Codex's app-server): only the Settings UI asks for it. */
   inspectWorkspace(cwd: string, options?: { approvals?: boolean }): Promise<AgentHookAgentState[]>
-  /** Whether each agent's repo-local config folder is in a checkout (the
-   *  'auto' in-use signal): all readiness needs. Filesystem only, unlike
+  /** Whether each agent's repo-local config folder is in a checkout, and its
+   *  CLI on the computer: all readiness needs. Filesystem only, unlike
    *  inspectWorkspace, whose approvals check can run an agent's CLI. */
-  inspectFolders(cwd: string): Promise<Array<Pick<AgentHookAgentState, 'agentId' | 'folderPresent'>>>
+  inspectFolders(cwd: string): Promise<AgentFolderState[]>
   /** Whether Cate's hooks for one agent are installed for a checkout (its
    *  `injected` in inspectWorkspace), without inspecting the others. */
   hooksInstalled(cwd: string, agentId: AgentId): Promise<boolean>
@@ -148,10 +146,15 @@ export interface AgentHooks {
   endpoint(): Promise<{ url: string; dir: string; tokenFor: (terminalId: string) => string }>
   /** Close the ingestion endpoint. The stable hooks dir is left in place —
    *  repo hook files embed its bridge paths, which must survive restarts. */
-  dispose(): void
+  /** Resolves once nothing writes the recorded edits any more. */
+  dispose(): Promise<void>
 }
 
+export type AgentFolderState = Pick<AgentHookAgentState, 'agentId' | 'folderPresent'> & { installed: boolean }
+
 export interface AgentHooksDeps {
+  /** Whether an agent's CLI is on the computer; without it, none is known to be. */
+  installed?: (agentId: AgentId) => boolean
   pullRequestNumber?: (cwd: string) => number | undefined
   patchHistory?: PatchHistory
   /** `<data>/agents/changes`: the change history. */
@@ -216,8 +219,8 @@ export function isRepoLocalCwd(cwd: string, home: string): boolean {
   return !!cwd && path.isAbsolute(cwd) && !!home && path.resolve(cwd) !== path.resolve(home)
 }
 
-/** True iff `dir` exists and is a directory — the 'auto' injection gate (an
- *  agent's repo-local config folder present means that agent is in use here). */
+/** True iff `dir` exists and is a directory (an agent's repo-local config
+ *  folder means that agent is in use here). */
 async function dirExists(dir: string): Promise<boolean> {
   try {
     return (await stat(dir)).isDirectory()
@@ -226,24 +229,22 @@ async function dirExists(dir: string): Promise<boolean> {
   }
 }
 
-/** agentHooksEnabled for one agent in a checkout, gathering its in-use
- *  signals: a launch as that agent, or its config folder in the checkout or
- *  the base workspace checkout. */
+/** Whether one agent's hooks go into a checkout: it is on and in use there. */
 async function hooksEnabled(
   agentId: AgentId,
+  installed: boolean,
   config: AgentHookConfig | undefined,
   cwd: string | undefined,
   baseCwd: string | undefined,
   launchedAgentId: AgentId | undefined,
 ): Promise<boolean> {
-  const mode = resolveAgentHookMode(config, agentId)
-  if (mode !== 'auto') return agentHooksEnabled(mode, false)
+  if (!agentHooksOn(config, agentId)) return false
+  if (agentInUse({ launched: launchedAgentId === agentId, installed })) return true
   const folder = agentHookFolder(agentId)
-  const folderPresent = launchedAgentId !== agentId && !!(
+  return !!(
     (cwd && await dirExists(path.join(cwd, folder))) ||
     (baseCwd && await dirExists(path.join(baseCwd, folder)))
   )
-  return agentHooksEnabled(mode, agentHookInUse(agentId, { folderPresent, launchedAgentId }))
 }
 
 // A daemon launched from inside a Cate terminal inherits that terminal's
@@ -309,6 +310,7 @@ setTimeout(() => process.exit(0), 10000)
 `
 
 export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
+  const installed = (agentId: AgentId): boolean => deps.installed?.(agentId) ?? false
   const changes = createAgentChangesStore(deps.changesDir, deps.panelTitle, deps.patchHistory, deps.pullRequestNumber, deps.onChangeError)
   const homeDir = deps.homeDir ?? os.homedir()
   const listeners = new Set<(event: AgentHookEvent) => void>()
@@ -757,7 +759,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       out[CATE_HOOK_TOKEN_ENV] = hookTokenForTerminal(state.secret, ptyId)
       out[CATE_TERMINAL_ID_ENV] = ptyId
       for (const agent of AGENTS) {
-        const extra = AGENT_HOOK_SPECS[agent.id].ptyEnv?.(await hooksEnabled(agent.id, config, cwd, baseCwd, launchedAgentId))
+        const extra = AGENT_HOOK_SPECS[agent.id].ptyEnv?.(await hooksEnabled(agent.id, installed(agent.id), config, cwd, baseCwd, launchedAgentId))
         for (const [key, value] of Object.entries(extra ?? {})) out[key] ??= value
       }
       return out
@@ -786,9 +788,8 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
         if (!spec.projectFiles) continue
         const targets = (mainCheckout && spec.readsMainCheckout ? [cwd, mainCheckout] : [cwd])
           .flatMap((dir) => spec.projectFiles!.map((pf) => ({ pf, filePath: path.join(dir, pf.relPath) })))
-        const mode = resolveAgentHookMode(config, agent.id)
         // 'off': reclaim anything we previously injected, then move on.
-        if (mode === 'off') {
+        if (!agentHooksOn(config, agent.id)) {
           for (const { pf, filePath } of targets) {
             let existing: string
             try {
@@ -803,7 +804,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
           }
           continue
         }
-        if (!await hooksEnabled(agent.id, config, cwd, autoBaseCwd, launchedAgentId)) continue
+        if (!await hooksEnabled(agent.id, installed(agent.id), config, cwd, autoBaseCwd, launchedAgentId)) continue
         const ctx = state.contexts.get(agent.id)!
         for (const { pf, filePath } of targets) {
           let existing: string | null = null
@@ -892,7 +893,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
     async inspectFolders(cwd) {
       const repoLocal = isRepoLocalCwd(cwd, homeDir)
       return await Promise.all(AGENTS.map(async (agent) => {
-        return { agentId: agent.id, folderPresent: repoLocal && await dirExists(path.join(cwd, agentHookFolder(agent.id))) }
+        return { agentId: agent.id, installed: installed(agent.id), folderPresent: repoLocal && await dirExists(path.join(cwd, agentHookFolder(agent.id))) }
       }))
     },
 
@@ -945,6 +946,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       if (pending) {
         void pending.then((state) => { state.server.close() }).catch(() => {})
       }
+      return changes.dispose()
     },
   }
 }

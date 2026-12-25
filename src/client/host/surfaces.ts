@@ -5,7 +5,7 @@
 // surface feature, and the runtime sends it only ops it has the feature for.
 
 import { RpcError, toWireError, type Subscription } from '@kernel/rpc/contract'
-import { eachConnection, type WorkspaceConnections } from '@client/connections'
+import { eachConnection, type Connections } from '@client/connections'
 import type { SurfaceRequest } from '@panels/framework/contract'
 import { demandSurface } from './surfaceDemand'
 
@@ -57,7 +57,7 @@ export async function runSurfaceRequest(workspaceId: string, request: SurfaceReq
 
 /** Answers the runtime's page operations on every open connection, when
  *  this client has a surface feature. `onRequest` runs before each one. */
-export function serveSurfaces(connections: WorkspaceConnections, onRequest?: () => void): () => void {
+export function serveSurfaces(connections: Connections, onRequest?: () => void): () => void {
   return eachConnection(connections, (connection) => {
     if (!connection.clientHas('webview') && !connection.clientHas('pageDriver')) return () => {}
     const { workspaceId } = connection

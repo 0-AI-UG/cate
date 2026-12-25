@@ -8,11 +8,11 @@ describe('connection status', () => {
   it('summarizes a runtime build mismatch and preserves the complete diagnostic separately', () => {
     const error = 'The Cate runtime could not be installed: runtime tarball /tmp/download.tgz is build 2.1.0+new, not 2.1.0+old. Rebuild it with npm run runtime:tarball.'
     const status = connectionStatus({ kind: 'offline', lastSeen: null, retrying: false, error }, starts)!
-    expect(status.title).toBe('Runtime builds don’t match')
+    expect(status.title).toBe('Couldn’t install Cate')
     expect(status.message).not.toContain('/tmp')
     expect(status.message).not.toContain('npm')
     expect(status.details).toBe(error)
-    expect(status.remedies).toEqual(['retry', 'close'])
+    expect(status.remedies).toEqual(['retry'])
   })
   it('says when an offline runtime was last seen', () => {
     const now = 10 * 60_000
@@ -20,15 +20,15 @@ describe('connection status', () => {
     expect(connectionStatus({ kind: 'offline', lastSeen: now - 2 * 3_600_000, retrying: true }, { ...paired, now })).toMatchObject({
       title: 'Offline',
       message: 'Last connected 2 hours ago.',
-      remedies: ['retry', 'close'],
+      remedies: ['retry'],
     })
   })
 
   it('keeps socket paths, errno codes and timings out of the message', () => {
     const status = connectionStatus({ kind: 'offline', lastSeen: null, retrying: true, error: 'runtime did not answer at /h/.cate/workspaces/x/runtime.sock within 10000 ms: connect ENOENT' }, starts)
-    expect(status).toEqual({ title: 'Could not start', message: 'The runtime did not start.', remedies: ['retry', 'close'] })
+    expect(status).toEqual({ title: 'Could not start', message: 'Cate did not start.', remedies: ['retry'] })
     expect(connectionStatus({ kind: 'offline', lastSeen: null, retrying: true, error: 'u@box refused the login.' }, starts)?.message)
-      .toBe('The runtime did not start: u@box refused the login.')
+      .toBe('Cate did not start: u@box refused the login.')
   })
 
   it('lets a network dial explain itself', () => {
@@ -36,29 +36,29 @@ describe('connection status', () => {
     expect(connectionStatus({ kind: 'offline', lastSeen: null, retrying: true, error }, paired)).toEqual({
       title: 'Not reachable',
       message: error,
-      remedies: ['retry', 'close'],
+      remedies: ['retry'],
     })
   })
 
   it('names a folder that is gone and offers to close it', () => {
-    expect(connectionStatus({ kind: 'offline', lastSeen: null, retrying: true, error: "ENOENT: no such file or directory, realpath '/p/app'" }, starts)).toMatchObject({
+    expect(connectionStatus({ kind: 'refused', message: 'The folder /p/app does not exist.' }, starts)).toMatchObject({
       title: 'Folder not found',
-      remedies: ['close', 'retry'],
+      remedies: ['remove', 'retry'],
     })
   })
 
   it('offers a start only where the transport can start the runtime', () => {
     expect(connectionStatus({ kind: 'stopped' }, starts)?.remedies).toEqual(['start'])
-    expect(connectionStatus({ kind: 'stopped' }, paired)?.remedies).toEqual(['retry', 'close'])
+    expect(connectionStatus({ kind: 'stopped' }, paired)?.remedies).toEqual(['retry'])
   })
 
   it('offers the way out of every refusal', () => {
-    expect(connectionStatus({ kind: 'refused', message: 'nested', overlaps: { root: '/p', inside: true } }, starts)).toMatchObject({ title: 'p is still running', remedies: ['stopOverlapping', 'openOverlapping', 'close'] })
+    expect(connectionStatus({ kind: 'refused', message: 'nested', overlaps: { id: 'o', root: '/p', inside: true } }, starts)).toMatchObject({ title: 'p is still running', remedies: ['stopOverlapping', 'openOverlapping', 'remove'] })
     // A folder containing the running one cannot open that one instead.
-    expect(connectionStatus({ kind: 'refused', message: 'nested', overlaps: { root: '/p/app', inside: false } }, starts)).toMatchObject({ title: 'app is still running', remedies: ['stopOverlapping', 'close'] })
+    expect(connectionStatus({ kind: 'refused', message: 'nested', overlaps: { id: 'o', root: '/p/app', inside: false } }, starts)).toMatchObject({ title: 'app is still running', remedies: ['stopOverlapping', 'remove'] })
     expect(connectionStatus({ kind: 'refused', message: 'no', unpaired: true }, paired)).toMatchObject({
       message: 'Pair again with a new code.',
-      remedies: ['pair', 'close'],
+      remedies: ['pair'],
     })
     expect(connectionStatus({ kind: 'refused', message: 'no' }, paired)?.remedies).toEqual(['retry'])
   })

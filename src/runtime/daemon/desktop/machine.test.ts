@@ -165,19 +165,19 @@ it.skipIf(process.platform === 'win32')('downloads the release for the machine w
 it.skipIf(process.platform === 'win32')('cancel stops what runs on the machine', async () => {
   fakeSsh(5)
   const ssh = createMachineProvisioner({ build: BUILD, version: '2.0.5' })
-  const listing = ssh.listDir(target, '').catch((err: Error) => err)
+  const check = ssh.ensureRuntime(target).catch((err: Error) => err)
   // The stand-in `ssh` waits before it runs the script: cancel lands first.
   await new Promise((resolve) => setTimeout(resolve, 100))
   await ssh.cancel(target)
-  expect(await listing).toMatchObject({ message: 'Cancelled.' })
+  expect(await check).toMatchObject({ message: 'Cancelled.' })
 })
 
 it('reports ssh failures readably', async () => {
   const run: MachineRunner = async () => ({ code: 255, stdout: '', stderr: 'u@box: Permission denied (publickey).\n' })
   const ssh = createMachineProvisioner({ build: BUILD, version: '2.0.5', run })
-  await expect(ssh.listDir(target, '')).rejects.toThrow(/refused the login. Check the password/)
-  await expect(ssh.listDir({ kind: 'ssh', target: { destination: '-oProxyCommand=x' } }, '')).rejects.toThrow('invalid machine')
-  await expect(ssh.listDir({ kind: 'wsl', distro: '-x' }, '')).rejects.toThrow('invalid machine')
+  await expect(ssh.ensureRuntime(target)).rejects.toThrow(/refused the login. Check the password/)
+  await expect(ssh.ensureRuntime({ kind: 'ssh', target: { destination: '-oProxyCommand=x' } })).rejects.toThrow('invalid machine')
+  await expect(ssh.ensureRuntime({ kind: 'wsl', distro: '-x' })).rejects.toThrow('invalid machine')
   await expect(createMachineProvisioner({ build: undefined, version: '2.0.5', run }).ensureRuntime(target)).rejects.toThrow(/no build id/)
 })
 
@@ -252,14 +252,14 @@ it.skipIf(process.platform === 'win32')('withdraws the prompts of an ssh once it
 
 it.skipIf(process.platform === 'win32')('bridges to the runtime past the login banner', async () => {
   fakeSsh()
-  await expect(dialMachine(target, '/w', { build: BUILD })).rejects.toBeInstanceOf(NotInstalledError)
+  await expect(dialMachine(target, { build: BUILD })).rejects.toBeInstanceOf(NotInstalledError)
 
   // A stand-in Node that answers like `runtime.cjs bridge`: ready, then echo.
   const dir = path.join(home, '.cate', 'runtime', BUILD)
   fs.mkdirSync(path.join(dir, 'runtime', 'bin'), { recursive: true })
   fs.writeFileSync(path.join(dir, '.ok'), BUILD)
-  fs.writeFileSync(path.join(dir, 'runtime', 'bin', 'node'), `#!/bin/sh\n[ "$2" = bridge ] && [ "$3" = "/my w'ork" ] || exit 3\nprintf '${BRIDGE_READY.trim()}\\nfirst'\nexec cat\n`, { mode: 0o755 })
-  const duplex = await dialMachine(target, "/my w'ork", { build: BUILD })
+  fs.writeFileSync(path.join(dir, 'runtime', 'bin', 'node'), `#!/bin/sh\n[ "$2" = bridge ] || exit 3\nprintf '${BRIDGE_READY.trim()}\\nfirst'\nexec cat\n`, { mode: 0o755 })
+  const duplex = await dialMachine(target, { build: BUILD })
   const received: string[] = []
   const echoed = new Promise<void>((resolve) => duplex.onData((bytes) => {
     received.push(Buffer.from(bytes).toString())

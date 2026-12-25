@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createTrustStore, type TrustApi } from '@client/workspaces'
+import { createTrustStore, type TrustApi } from '@client/machines'
 import { WorkspaceTrustCard, WorkspaceTrustDialog, useTrustInPlace } from './TrustQuestion'
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -44,7 +44,7 @@ describe('WorkspaceTrustDialog', () => {
     await act(async () => { gate = store.ensureTrusted('ws', '/Users/me/repo') })
     const dialog = document.querySelector('[aria-modal="true"]')!
     expect(dialog.textContent).toContain('/Users/me/repo')
-    expect(dialog.textContent).toContain('Trust lets this workspace run code on its host.')
+    expect(dialog.textContent).toContain('Trust lets this workspace run code on its computer.')
     expect(dialog.querySelector('svg')).toBeNull()
     // The safe answer is active: a stray Enter declines.
     expect(document.activeElement?.getAttribute('role')).toBe('listbox')
@@ -71,24 +71,22 @@ describe('WorkspaceTrustDialog', () => {
 
   it('shows why trusting failed and lets the person retry', async () => {
     const { store, setTrust } = setup()
-    setTrust.mockRejectedValueOnce(new Error('The runtime did not answer'))
+    setTrust.mockRejectedValueOnce(new Error('Cate did not answer'))
     let gate!: Promise<boolean>
     await act(async () => { gate = store.ensureTrusted('ws', '/repo') })
     await act(async () => { button('Trust and open').click() })
-    expect(document.querySelector('[role="alert"]')?.textContent).toBe('The runtime did not answer')
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe('Cate did not answer')
     expect(document.body.textContent).toContain('Do you trust this workspace?')
     await act(async () => { button('Trust and open').click() })
     await expect(gate).resolves.toBe(true)
     expect(setTrust).toHaveBeenCalledTimes(2)
   })
 
-  it('moves between the answers with the arrows and has no digits that could grant trust', async () => {
+  it('moves between the answers with the arrows and picks one by its digit, the safe one first', async () => {
     const { store, setTrust } = setup()
     await act(async () => { void store.ensureTrusted('ws', '/repo') })
-    expect(document.querySelector('[data-menu-item]')).toBeNull()
-    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true })) })
-    expect(setTrust).not.toHaveBeenCalled()
-    expect(document.body.textContent).not.toContain('Pick')
+    expect(button('Don\'t open').dataset.key).toBe('1')
+    expect(button('Trust and open').dataset.key).toBe('2')
     const key = (k: string) => act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })) })
     // ↑ on the safe row stays there: the list does not wrap round to trust.
     await key('ArrowUp')
@@ -99,6 +97,9 @@ describe('WorkspaceTrustDialog', () => {
     expect(button('Don\'t open').getAttribute('aria-selected')).toBe('true')
     await key('Enter')
     expect(setTrust).not.toHaveBeenCalled()
+    await act(async () => { void store.ensureTrusted('ws', '/repo') })
+    await key('2')
+    expect(setTrust).toHaveBeenCalledExactlyOnceWith({ trusted: true })
   })
 
   it('declines on Escape, in the dialog and in the card drawn in place', async () => {

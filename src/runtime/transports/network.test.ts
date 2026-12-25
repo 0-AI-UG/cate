@@ -7,19 +7,17 @@ import { defineCapability, method } from '@kernel/rpc/contract'
 import { RpcClient, createCapabilityProxy } from '@kernel/rpc/client'
 import { RpcServer } from '@kernel/rpc/runtime'
 import { createLifecycleBus } from '@kernel/lifecycle/contract'
-import { createMemoryDeviceStore } from '@kernel/state/contract'
 import { createMemoryPortPair, encodePublicKey, fingerprint, generateKeyPair, networkIdOf, type KeyPair, type MemoryPort } from '../security/contract'
 import { connectToRuntime } from '../security/client'
 import { decodePairingUri, parsePairingCode } from '../pairing/contract'
-import { KnownRuntimes, pairWithRuntime } from '../pairing/client'
+import { pairWithRuntime } from '../pairing/client'
 import { PairingService, type DevicesFile } from '../pairing/runtime'
-import { secureFramePort } from './contract'
 import { dialSameNetwork, openSecureConnection, SameNetworkUnreachableError } from './client'
 import { nodeWebSocketFactory } from './node'
 import { createNetworkPeers, serveSameNetwork, type NetworkPeers, type SameNetworkListener } from './runtime'
 
 const RUNTIME_KEYS = generateKeyPair()
-const RUNTIME_ID = networkIdOf(RUNTIME_KEYS.publicKey)
+const MACHINE_ID = networkIdOf(RUNTIME_KEYS.publicKey)
 const pingCap = defineCapability('ping', { methods: { ping: method<void, string>() } })
 
 let runtimeKeys: KeyPair
@@ -27,6 +25,7 @@ let pairing: PairingService
 let peers: NetworkPeers
 let lan: SameNetworkListener
 let rpc: RpcServer
+let workspaces: Record<string, RpcServer>
 const clients: RpcClient[] = []
 
 beforeEach(async () => {
@@ -40,9 +39,14 @@ beforeEach(async () => {
   })
   rpc = new RpcServer({ version: 'test', lifecycle: createLifecycleBus() })
   rpc.register(pingCap, { ping: () => 'pong' })
-  peers = createNetworkPeers({ rpc, runtimeKeys, pairing, handshakeTimeoutMs: 2_000 })
+  workspaces = Object.fromEntries(['one', 'two'].map((id) => {
+    const server = new RpcServer({ version: 'test', lifecycle: createLifecycleBus() })
+    server.register(pingCap, { ping: () => id })
+    return [id, server]
+  }))
+  peers = createNetworkPeers({ channels: { machine: (channel) => rpc.serve(channel), workspace: (id, channel) => workspaces[id].serve(channel) }, runtimeKeys, pairing, handshakeTimeoutMs: 2_000 })
   lan = await serveSameNetwork({
-    runtimeId: RUNTIME_ID,
+    machineId: MACHINE_ID,
     peers,
     host: '127.0.0.1',
     port: 0,
@@ -59,8 +63,7 @@ afterEach(async () => {
 
 function device(name = 'phone') {
   const keys = generateKeyPair()
-  const pins = new KnownRuntimes(createMemoryDeviceStore())
-  return { name, keys, pins }
+  return { name, keys }
 }
 type Device = ReturnType<typeof device>
 
@@ -75,7 +78,7 @@ function rpcClient(dev: Device, publicKey = encodePublicKey(dev.keys.publicKey))
 }
 
 const dial = (addresses: string[] = lan.addresses()) =>
-  dialSameNetwork({ runtimeId: RUNTIME_ID, addresses, webSocket: nodeWebSocketFactory, timeoutMs: 2_000 })
+  dialSameNetwork({ machineId: MACHINE_ID, addresses, webSocket: nodeWebSocketFactory, timeoutMs: 2_000 })
 
 /** Pairs from a new code's QR payload; resolves with the runtime's key. */
 async function pairByQr(dev: Device) {
@@ -84,13 +87,12 @@ async function pairByQr(dev: Device) {
   return pairWithRuntime(await dial(payload.addresses), {
     deviceKeys: dev.keys,
     deviceName: dev.name,
-    target: { runtimeId: payload.runtimeId, secretId: payload.secretId, secret: payload.secret, fingerprint: payload.fingerprint },
-    pins: dev.pins,
+    target: { machineId: payload.machineId, secretId: payload.secretId, secret: payload.secret, fingerprint: payload.fingerprint },
   })
 }
 
 async function connectByKey(dev: Device) {
-  return openSecureConnection(await dial(), { deviceKeys: dev.keys, runtimeId: RUNTIME_ID, pins: dev.pins })
+  return openSecureConnection(await dial(), { deviceKeys: dev.keys, publicKey: runtimeKeys.publicKey })
 }
 
 /** Pairs, then connects by key, as the app does. */
@@ -107,21 +109,20 @@ describe('same network', () => {
   it('pairs from the QR payload, then connects by key and calls the runtime', async () => {
     const phone = device()
     expect(await pairByQr(phone)).toEqual(runtimeKeys.publicKey)
-    expect(await phone.pins.get(RUNTIME_ID)).toEqual(runtimeKeys.publicKey)
     expect(pairing.list()).toMatchObject([{ name: 'phone', fingerprint: fingerprint(phone.keys.publicKey) }])
     // A pairing connection ends once answered.
     expect(peers.connected()).toHaveLength(0)
 
     const first = await connectByKey(phone)
     const client = rpcClient(phone)
-    await client.attach(first.frames)
+    await client.attach(first.link.machine)
     expect(await createCapabilityProxy(client, pingCap).ping()).toBe('pong')
     client.detach()
     first.channel.close()
 
     const again = await connectByKey(phone)
     const second = rpcClient(phone)
-    await second.attach(again.frames)
+    await second.attach(again.link.machine)
     expect(await createCapabilityProxy(second, pingCap).ping()).toBe('pong')
     expect(peers.connected()).toHaveLength(1)
   })
@@ -129,12 +130,11 @@ describe('same network', () => {
   it('pairs a device that is already paired again, as after it lost the runtime\'s pin', async () => {
     const phone = device()
     await pairByQr(phone)
-    const lost = { ...phone, pins: new KnownRuntimes(createMemoryDeviceStore()) }
-    expect(await pairByQr(lost)).toEqual(runtimeKeys.publicKey)
+    expect(await pairByQr(phone)).toEqual(runtimeKeys.publicKey)
     expect(pairing.list()).toHaveLength(1)
-    const { frames } = await connectByKey(lost)
-    const client = rpcClient(lost)
-    await client.attach(frames)
+    const { link } = await connectByKey(phone)
+    const client = rpcClient(phone)
+    await client.attach(link.machine)
     expect(await createCapabilityProxy(client, pingCap).ping()).toBe('pong')
   })
 
@@ -143,22 +143,22 @@ describe('same network', () => {
     const typed = parsePairingCode(code.toUpperCase().replace(/-/g, ' '))
     const phone = device()
     const port = await dialSameNetwork({
-      runtimeId: typed.runtimeId,
+      machineId: typed.machineId,
       // Stands in for mDNS, which the mdns test covers where multicast works.
-      discover: async (runtimeId) => (runtimeId === RUNTIME_ID ? lan.addresses() : []),
+      discover: async (machineId) => (machineId === MACHINE_ID ? lan.addresses() : []),
       webSocket: nodeWebSocketFactory,
       timeoutMs: 2_000,
     })
-    await pairWithRuntime(port, { deviceKeys: phone.keys, deviceName: phone.name, target: typed, pins: phone.pins })
-    const { frames } = await connectByKey(phone)
+    await pairWithRuntime(port, { deviceKeys: phone.keys, deviceName: phone.name, target: typed })
+    const { link } = await connectByKey(phone)
     const client = rpcClient(phone)
-    await client.attach(frames)
+    await client.attach(link.machine)
     expect(await createCapabilityProxy(client, pingCap).ping()).toBe('pong')
   })
 
   it('refuses a stale address that belongs to another runtime', async () => {
     await expect(dialSameNetwork({
-      runtimeId: 'zzzzzzzzzzzzzzzz',
+      machineId: 'zzzzzzzzzzzzzzzz',
       addresses: lan.addresses(),
       webSocket: nodeWebSocketFactory,
       timeoutMs: 2_000,
@@ -168,10 +168,9 @@ describe('same network', () => {
   it('refuses an unknown key that connects, telling it it is not paired', async () => {
     const stranger = device('stranger')
     // It knows the runtime's key, but the runtime does not know its key.
-    await stranger.pins.pin(RUNTIME_ID, runtimeKeys.publicKey)
-    const { frames } = await connectByKey(stranger)
+    const { link } = await connectByKey(stranger)
     const client = rpcClient(stranger)
-    const attached = client.attach(frames)
+    const attached = client.attach(link.machine)
     await expect(attached).rejects.toThrow()
     // The refusal tells an unpaired key nothing about the runtime.
     expect(client.remote?.error).toBeTruthy()
@@ -195,9 +194,9 @@ describe('same network', () => {
       // Another address, a paired device here, still connects.
       const phone = device()
       await pairByQr(phone)
-      const { frames } = await connectByKey(phone)
+      const { link } = await connectByKey(phone)
       const client = rpcClient(phone)
-      await client.attach(frames)
+      await client.attach(link.machine)
       expect(await createCapabilityProxy(client, pingCap).ping()).toBe('pong')
 
       for (let i = 0; i < 28; i++) expect(stall().closed).toBe(false)
@@ -211,12 +210,12 @@ describe('same network', () => {
     const { uri } = pairing.createSecret('sameNetwork')
     const payload = decodePairingUri(uri)
     const guesser = device('guesser')
-    const wrong = { runtimeId: RUNTIME_ID, secretId: payload.secretId, secret: new Uint8Array(10).fill(7), fingerprint: payload.fingerprint }
+    const wrong = { machineId: MACHINE_ID, secretId: payload.secretId, secret: new Uint8Array(10).fill(7), fingerprint: payload.fingerprint }
     const port = await dial()
     let portClosed = false
     port.onClose(() => { portClosed = true })
     await expect(pairWithRuntime(port, {
-      deviceKeys: guesser.keys, deviceName: 'guesser', target: wrong, pins: guesser.pins,
+      deviceKeys: guesser.keys, deviceName: 'guesser', target: wrong,
     })).rejects.toMatchObject({ reason: 'invalid-proof' })
     await new Promise((r) => setTimeout(r, 50))
     expect(portClosed).toBe(true)
@@ -225,16 +224,16 @@ describe('same network', () => {
     const phone = device()
     await pairWithRuntime(await dial(), {
       deviceKeys: phone.keys, deviceName: phone.name,
-      target: { runtimeId: RUNTIME_ID, secretId: payload.secretId, secret: payload.secret, fingerprint: payload.fingerprint }, pins: phone.pins,
+      target: { machineId: MACHINE_ID, secretId: payload.secretId, secret: payload.secret, fingerprint: payload.fingerprint },
     })
     expect(pairing.list().map((d) => d.name)).toEqual([phone.name])
   })
 
   it('drops a revoked device and refuses it on reconnect', async () => {
     const phone = device()
-    const { frames } = await joinByQr(phone)
+    const { link } = await joinByQr(phone)
     const client = rpcClient(phone)
-    await client.attach(frames)
+    await client.attach(link.machine)
     const gone = closed(client)
     expect(pairing.revoke(pairing.list()[0].publicKey)).toEqual({ removed: true })
     await gone
@@ -242,29 +241,52 @@ describe('same network', () => {
 
     const retry = await connectByKey(phone)
     const next = rpcClient(phone)
-    await expect(next.attach(retry.frames)).rejects.toThrow()
+    await expect(next.attach(retry.link.machine)).rejects.toThrow()
     expect(pairing.list()).toEqual([])
   })
 
   it('refuses a hello whose device key is not the connection key', async () => {
     const phone = device()
-    const { frames } = await joinByQr(phone)
+    const { link } = await joinByQr(phone)
     const liar = rpcClient(phone, encodePublicKey(generateKeyPair().publicKey))
-    await expect(liar.attach(frames)).rejects.toThrow(/device key/)
+    await expect(liar.attach(link.machine)).rejects.toThrow(/device key/)
+  })
+
+  it('carries two workspaces over one connection, which removing the device drops', async () => {
+    const phone = device()
+    const { link } = await joinByQr(phone)
+    const channels = [link.machine, link.open('one'), link.open('two')]
+    const joined = channels.map(() => rpcClient(phone))
+    await Promise.all(joined.map((client, i) => client.attach(channels[i])))
+    expect(await Promise.all(joined.map((client) => createCapabilityProxy(client, pingCap).ping()))).toEqual(['pong', 'one', 'two'])
+    expect(peers.connected()).toHaveLength(1)
+
+    const gone = Promise.all(joined.map(closed))
+    pairing.revoke(pairing.list()[0].publicKey)
+    await gone
+    expect(peers.connected()).toHaveLength(0)
+  })
+
+  it('checks the device key in the hello of every channel', async () => {
+    const phone = device()
+    const { link } = await joinByQr(phone)
+    await rpcClient(phone).attach(link.machine)
+    const liar = rpcClient(phone, encodePublicKey(generateKeyPair().publicKey))
+    await expect(liar.attach(link.open('one'))).rejects.toThrow(/device key/)
   })
 
   it('refuses a caller token on a network connection', async () => {
     const phone = device()
-    const { channel } = await joinByQr(phone)
+    const { link } = await joinByQr(phone)
     const caller = new RpcClient({ version: 'test', identity: { caller: { token: 'stolen' } }, helloTimeoutMs: 2_000 })
     clients.push(caller)
-    await expect(caller.attach(secureFramePort(channel))).rejects.toThrow(/device key/)
+    await expect(caller.attach(link.machine)).rejects.toThrow(/device key/)
   })
 
   it('ends a connection whose opening it does not understand', async () => {
     const phone = device()
     await pairByQr(phone)
-    const channel = await connectToRuntime(await dial(), { deviceKeys: phone.keys, runtimeId: RUNTIME_ID, pins: phone.pins })
+    const channel = await connectToRuntime(await dial(), { deviceKeys: phone.keys, publicKey: runtimeKeys.publicKey })
     const ended = new Promise<void>((resolve) => channel.onClose(() => resolve()))
     channel.send(new TextEncoder().encode('{"type":"hello"}'))
     await ended
@@ -273,8 +295,7 @@ describe('same network', () => {
 
   it('a device pinned to another key refuses the runtime', async () => {
     const phone = device()
-    await phone.pins.pin(RUNTIME_ID, generateKeyPair().publicKey)
-    await expect(connectToRuntime(await dial(), { deviceKeys: phone.keys, runtimeId: RUNTIME_ID, pins: phone.pins }))
+    await expect(connectToRuntime(await dial(), { deviceKeys: phone.keys, publicKey: generateKeyPair().publicKey }))
       .rejects.toThrow(/pinned/)
   })
 })

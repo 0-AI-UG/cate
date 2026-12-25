@@ -1,16 +1,12 @@
-// The settings the canvas reads: client settings (grid, snapping, ...) and, per workspace, the shared workspace settings. The
-// client shell installs its stores; until then defaults apply.
+// The client settings the canvas reads (grid, snapping, ...). The client shell
+// installs its store; until then defaults apply.
 
-import { workspaceSettingsTable, type WorkspaceSettingKey, type WorkspaceSettings } from '@panels/settings'
 import { clientSettingsTable, type ClientSettingKey, type ClientSettings } from '../../../../settings'
-import type { ClientSettingsStore, WorkspaceSettingsMirror } from '@kernel/settings/client'
+import type { ClientSettingsStore } from '@kernel/settings/client'
 
-type WorkspaceSource = Pick<WorkspaceSettingsMirror<WorkspaceSettings>, 'get' | 'subscribe'>
-
-/** The kernel settings stores, as the shell holds them. */
+/** The kernel settings store, as the shell holds it. */
 export interface CanvasSettingsSources {
-  client: Pick<ClientSettingsStore<ClientSettings>, 'get' | 'subscribe'> & Partial<Pick<ClientSettingsStore<ClientSettings>, 'set'>>
-  workspace?(workspaceId: string): WorkspaceSource | null
+  client: Pick<ClientSettingsStore<ClientSettings>, 'get' | 'subscribe'>
 }
 
 let sources: CanvasSettingsSources | null = null
@@ -32,23 +28,9 @@ export function canvasSetting<K extends ClientSettingKey>(key: K): ClientSetting
   return sources ? sources.client.get(key) : clientSettingsTable.defaults[key]
 }
 
-export function setCanvasSetting<K extends ClientSettingKey>(key: K, value: ClientSettings[K]): void {
-  sources?.client.set?.(key, value)
-}
-
-export function workspaceSetting<K extends WorkspaceSettingKey>(workspaceId: string, key: K): WorkspaceSettings[K] {
-  const source = sources?.workspace?.(workspaceId)
-  return source ? source.get(key) : workspaceSettingsTable.defaults[key]
-}
-
 /** Fires on any client settings change or a new install. */
 export function subscribeCanvasSettings(listener: () => void): () => void {
   return subscribeSources(listener)
-}
-
-/** The installed workspace settings of a workspace, null without one. */
-export function workspaceSettingsSource(workspaceId: string): WorkspaceSource | null {
-  return sources?.workspace?.(workspaceId) ?? null
 }
 
 function subscribeSources(listener: () => void): () => void {

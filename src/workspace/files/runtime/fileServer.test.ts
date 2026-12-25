@@ -66,6 +66,24 @@ describe('file server', () => {
     expect((await fetch(dotted)).status).toBe(404)
   })
 
+  it('serves none of Cate\'s own data to a page of a workspace that contains it', async () => {
+    const cateDirs = ['machine', 'workspaces'].map((name) => path.join(root, '.cate', name))
+    const home = await makeWorkspace({ root, cateDirs })
+    try {
+      const page = new URL(await home.files.serveUrl(path.join(root, 'site', '..')))
+      const token = page.pathname.split('/')[1]
+      for (const file of [path.join(cateDirs[0], 'secrets.json'), path.join(cateDirs[1], 'abcdefghijklmnop', 'secrets.json')]) {
+        await fs.mkdir(path.dirname(file), { recursive: true })
+        await fs.writeFile(file, '{}')
+        expect((await fetch(`${page.origin}/${token}/${encodeServedPath(file)}`)).status).toBe(403)
+        await expect(home.files.serveUrl(file)).rejects.toThrow(/Not a workspace file/)
+      }
+      expect((await fetch(`${page.origin}/${token}/${encodeServedPath(path.join(root, 'site', 'css', 'a b.css'))}`)).status).toBe(200)
+    } finally {
+      await home.dispose()
+    }
+  })
+
   it('binds a token to the served file\'s folder', async () => {
     const page = new URL(await files.serveUrl(path.join(root, 'site', 'index.html')))
     const token = page.pathname.split('/')[1]

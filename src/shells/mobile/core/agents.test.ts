@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { setRuntimeResolver } from '@kernel/rpc/client'
 import { RpcError, type ChannelEvent } from '@kernel/rpc/contract'
-import type { PowerState } from '@runtime/power/contract'
 import { fakeStream } from '@services/agents/client/testing'
 import type { AgentConversation, AgentConversationChange, AgentPanelStates, AgentPanelStatesChange, PanelAgentState, AgentTypeInfo } from '@services/agents/contract'
 import type { NotificationEvent } from '@workspace/notifications/contract'
@@ -32,35 +31,34 @@ function setup(options: { active?: boolean } = {}) {
   setClientAttentive(options.active ?? false)
   const panels = fakeStream<ChannelEvent<AgentPanelStates, AgentPanelStatesChange>>()
   const notifications = fakeStream<NotificationEvent>()
-  const power = fakeStream<ChannelEvent<PowerState, Partial<PowerState>>>()
   const runtime = {
     agents: {
       panels: () => panels.sub,
       start: vi.fn(async () => ({ panelId: 'new', agentId: 'codex' })),
     },
     notifications: { events: () => notifications.sub },
-    power: { subscribe: vi.fn(() => power.sub) },
-    push: { register: vi.fn(async () => ({ registered: true, blocked: null })) },
   }
   const stopResolver = setRuntimeResolver((id) => (id === 'ws' ? (runtime as never) : null))
-  let kind = 'connected'
-  const connectionListeners = new Set<() => void>()
+  let open = true
+  const openListeners = new Set<() => void>()
   const connection = {
     workspaceId: 'ws',
+    idOnMachine: 'w1',
+    machine: { target: { kind: 'paired', machineId: 'mmmmmmmmmmmmmmmm' } },
     runtime,
-    getState: () => ({ kind }),
-    subscribe: (listener: () => void) => {
-      connectionListeners.add(listener)
-      return () => { connectionListeners.delete(listener) }
-    },
+    getState: () => ({ kind: 'connected' }),
+    subscribe: () => () => {},
   }
-  const setConnection = (next: string) => {
-    kind = next
-    for (const listener of [...connectionListeners]) listener()
+  const setOpen = (next: boolean) => {
+    open = next
+    for (const listener of [...openListeners]) listener()
   }
   const client = {
-    connections: { getSnapshot: () => [connection], subscribe: () => () => {} },
-    workspaces: { getSnapshot: () => ({ entries: [{ id: 'ws', kind: 'paired', runtimeId: 'rrrrrrrrrrrrrrrr' }] }) },
+    connections: {
+      getSnapshot: () => (open ? [connection] : []),
+      get: () => connection,
+      subscribe: (listener: () => void) => { openListeners.add(listener); return () => { openListeners.delete(listener) } },
+    },
     settings: { get: (key: string) => ({ notificationsEnabled: true, notifyOnlyWhenUnfocused: true } as Record<string, boolean>)[key] },
   } as unknown as MobileClient
   const shown: MobileNotification[] = []
@@ -74,7 +72,7 @@ function setup(options: { active?: boolean } = {}) {
   // The document names each agent's panel.
   const ws = attachTestWorkspace('ws', buildDocument([add('p1', { to: 'window', windowId: MAIN_WINDOW })]))
   const stop = () => { ws.detach(); stopResolver() }
-  return { agents, panels, notifications, power, runtime, shown, withdrawn, stopResolver: stop, setConnection }
+  return { agents, panels, notifications, runtime, shown, withdrawn, stopResolver: stop, setOpen }
 }
 
 let cleanup = () => {}
@@ -93,14 +91,14 @@ describe('mobile agents', () => {
     expect(t.agents.agents('ws')[0]).toMatchObject({ phase: 'blocked', attention: 'Bash: npm test' })
     await vi.waitFor(() => expect(t.shown).toHaveLength(1))
     expect(t.shown).toEqual([{
-      id: 'rrrrrrrrrrrrrrrr.p1', workspaceId: 'ws', panelId: 'p1', kind: 'agent.needsPermission',
+      id: 'mmmmmmmmmmmmmmmm.w1.p1', workspaceId: 'ws', panelId: 'p1', kind: 'agent.needsPermission',
       title: 'Claude Code needs permission', body: 'Bash: npm test',
     }])
 
     // Back at work, the request is answered and its banner withdrawn.
     t.panels.emit({ kind: 'change', rev: 2, change: { p1: state({ status: 'running' }) } })
     expect(t.agents.agents('ws')[0].attention).toBeNull()
-    expect(t.withdrawn).toEqual(['rrrrrrrrrrrrrrrr.p1'])
+    expect(t.withdrawn).toEqual(['mmmmmmmmmmmmmmmm.w1.p1'])
   })
 
   it('carries what the agent status line shows: changed lines and a hooks issue', () => {
@@ -124,30 +122,18 @@ describe('mobile agents', () => {
     expect(t.agents.agents('ws')[0]).toMatchObject({ attention: 'Waiting.' })
   })
 
-  it('reads keep-awake and this device\'s push registration', async () => {
+  it('keeps what an agent asked for while the phone is not in its workspace', async () => {
     const t = setup()
     cleanup = t.stopResolver
-    await tick()
-    t.power.emit({ kind: 'snapshot', rev: 0, snapshot: { requested: true, endsAt: null, busy: false, holding: true, canKeepScreenOn: false, lid: null } })
-    expect(t.agents.power('ws')).toMatchObject({ requested: true, holding: true })
-
-    expect(t.agents.push('ws')).toBeNull()
-    t.agents.setPushDevice({ target: 'apns:sandbox:ab', key: 'k' })
-    await tick()
-    expect(t.runtime.push.register).toHaveBeenCalledWith({ target: 'apns:sandbox:ab', key: 'k' })
-    expect(t.agents.push('ws')).toEqual({ registered: true, blocked: null })
-  })
-
-  it('opens keep-awake again on every connect, so a stream that failed before its first event recovers', () => {
-    const t = setup()
-    cleanup = t.stopResolver
-    expect(t.runtime.power.subscribe).toHaveBeenCalledTimes(1)
-    t.setConnection('incompatible')
-    t.setConnection('connected')
-    expect(t.runtime.power.subscribe).toHaveBeenCalledTimes(2)
-    expect(t.power.sub.cancel).toHaveBeenCalled()
-    t.power.emit({ kind: 'snapshot', rev: 0, snapshot: { requested: false, endsAt: null, busy: true, holding: true, canKeepScreenOn: false, lid: null } })
-    expect(t.agents.power('ws')).toMatchObject({ busy: true })
+    t.panels.emit({ kind: 'snapshot', rev: 0, snapshot: { p1: state({ status: 'waitingForInput' }) } })
+    t.notifications.emit({ kind: 'agent.needsInput', panelId: 'p1', title: 'Claude Code needs input', body: 'Which branch?' })
+    const { since } = t.agents.agents('ws')[0]
+    t.setOpen(false)
+    expect(t.agents.agents('ws')).toEqual([])
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    t.setOpen(true)
+    t.panels.emit({ kind: 'snapshot', rev: 0, snapshot: { p1: state({ status: 'waitingForInput' }) } })
+    expect(t.agents.agents('ws')[0]).toMatchObject({ attention: 'Which branch?', since })
   })
 })
 
@@ -166,7 +152,7 @@ describe('mobile actions', () => {
       return null
     }) as MobileBridge
     try {
-      const actions = createActionHandlers({} as never, createMobileConversations(bridge))
+      const actions = createActionHandlers(createMobileConversations(bridge))
       await actions['agents.watch']({ viewId: 'v', workspaceId: 'ws', panelId: 'p1' })
       expect(runtime.agents.conversation).toHaveBeenCalledWith({ panelId: 'p1' }, { resume: true })
       conversation.emit({ kind: 'snapshot', rev: 0, snapshot: {
@@ -241,7 +227,7 @@ describe('mobile actions', () => {
     const t = setup()
     cleanup = t.stopResolver
     registerPanelDefinitions(PANEL_DEFINITIONS)
-    const actions = createActionHandlers(t.agents, createMobileConversations((async () => null) as MobileBridge))
+    const actions = createActionHandlers(createMobileConversations((async () => null) as MobileBridge))
     const { width, height } = PANEL_DEFINITIONS.find((definition) => definition.type === 'terminal')!.defaultSize
     await expect(actions['agents.start']({
       workspaceId: 'ws', prompt: 'Fix it', agentId: 'codex', worktree: false,
@@ -270,7 +256,7 @@ it('reads current agent types and repository availability for the new agent comp
   const isRepo = vi.fn<() => Promise<boolean>>().mockResolvedValueOnce(true).mockResolvedValueOnce(false)
   const stop = setRuntimeResolver((id) => id === 'ios-availability' ? ({ agents: { types }, vcs: { isRepo } }) as never : null)
   try {
-    const handlers = createActionHandlers({} as never, {} as never)
+    const handlers = createActionHandlers({} as never)
     expect(await handlers['agents.choices']({ workspaceId: 'ios-availability' })).toEqual({ choices, canCreateWorktree: true })
     choices = [{ ...choices[0], ready: false, setupReason: 'Sign in to this CLI in Agents settings.' }]
     expect(await handlers['agents.choices']({ workspaceId: 'ios-availability' })).toEqual({ choices, canCreateWorktree: false })

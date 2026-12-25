@@ -1,7 +1,7 @@
 // The core API for agents in a workspace: their conversations (followed live,
 // conversations.ts), prompts and interrupts, starting one in a terminal
-// (`cate.agent.start`) and its changes in a review panel; keep-awake and
-// pushes. Failures come back as words.
+// (`cate.agent.start`) and its changes in a review panel. Failures come back
+// as words.
 
 import { agentHostType } from '@client/host'
 import { runtimeFor } from '@kernel/rpc/client'
@@ -10,7 +10,7 @@ import { openAgentChanges } from '@panels/review/client'
 import { fsClient } from '@workspace/files/client'
 import { base64ToBytes } from '@workspace/files/contract'
 import type { MobileActionResult, MobileCoreMethods } from '../contract'
-import type { MobileAgents } from './agents'
+import { attempt } from './attempt'
 import type { MobileConversations } from './conversations'
 import { placementOptions } from './placement'
 
@@ -21,18 +21,6 @@ type Handlers<M extends keyof MobileCoreMethods> = {
 export type ActionMethod =
   | 'agents.watch' | 'agents.unwatch' | 'agents.more' | 'agents.send' | 'agents.withdraw' | 'agents.attach' | 'agents.interrupt'
   | 'agents.choices' | 'agents.start' | 'agents.review'
-  | 'power.set' | 'push.device' | 'push.useCateConnect'
-
-const ok: MobileActionResult = { ok: true }
-
-async function attempt(work: () => Promise<unknown>): Promise<MobileActionResult> {
-  try {
-    await work()
-    return ok
-  } catch (error) {
-    return { ok: false, message: errorMessage(error) }
-  }
-}
 
 /** A worktree name for a new agent: its prompt's first words, and a suffix
  *  so two agents with the same start do not collide. */
@@ -41,7 +29,7 @@ export function agentWorktreeName(prompt: string, suffix = Math.random().toStrin
   return `agent-${words || 'work'}-${suffix}`
 }
 
-export function createActionHandlers(agents: MobileAgents, conversations: MobileConversations): Handlers<ActionMethod> {
+export function createActionHandlers(conversations: MobileConversations): Handlers<ActionMethod> {
   return {
     async 'agents.watch'(params) {
       conversations.watch(params)
@@ -98,17 +86,6 @@ export function createActionHandlers(agents: MobileAgents, conversations: Mobile
     },
     async 'agents.review'({ workspaceId, panelId }) {
       return openAgentChanges({ workspaceId, panelId })
-    },
-
-    'power.set': ({ workspaceId, duration }) => attempt(() => runtimeFor(workspaceId).power.set({ duration })),
-    async 'push.device'(device) {
-      agents.setPushDevice(device)
-      return null
-    },
-    async 'push.useCateConnect'({ workspaceId }) {
-      const result = await attempt(() => runtimeFor(workspaceId).settings.set({ key: 'runtimeNetwork', value: 'cateConnect' }))
-      agents.refreshPush(workspaceId)
-      return result
     },
   }
 }

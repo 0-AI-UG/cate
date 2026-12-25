@@ -1,18 +1,13 @@
 import { expect, it } from 'vitest'
-import { buildVersion, checksumUrl, installDirFromExecPath, installLayout, isBuildId, parseDaemonArgv, releaseUrl, runtimeInstallDir, runtimeTarget, serveArgv } from './contract'
+import { buildVersion, checksumUrl, installDirFromExecPath, installLayout, isBuildId, parseDaemonArgv, releaseUrl, runtimeInstallDir, runtimeTarget } from './contract'
 
-it('round-trips the serve command line', () => {
-  const args = { root: '/w', detach: true }
-  expect(serveArgv(args)).toEqual(['serve', '/w', '--detach'])
-  expect(parseDaemonArgv(serveArgv(args))).toEqual({ command: 'serve', args })
-  expect(parseDaemonArgv(['serve', '/w'])).toEqual({ command: 'serve', args: { root: '/w', detach: false } })
-  expect(parseDaemonArgv(['serve']).command).toBe('error')
-  expect(parseDaemonArgv(['serve', '/w', '--network', 'sameNetwork']).command).toBe('error')
-  expect(parseDaemonArgv(['serve', '/w', '--bogus']).command).toBe('error')
-  expect(parseDaemonArgv(['--root', '/w']).command).toBe('error')
-  expect(parseDaemonArgv(['bridge', '/w'])).toEqual({ command: 'bridge', root: '/w' })
-  expect(parseDaemonArgv(['bridge']).command).toBe('error')
-  expect(parseDaemonArgv(['bridge', '/w', '/x']).command).toBe('error')
+it('reads the daemon command line', () => {
+  expect(parseDaemonArgv(['serve'])).toEqual({ command: 'serve', detach: false })
+  expect(parseDaemonArgv(['serve', '--detach'])).toEqual({ command: 'serve', detach: true })
+  expect(parseDaemonArgv(['serve', '/w']).command).toBe('error')
+  expect(parseDaemonArgv(['--detach']).command).toBe('error')
+  expect(parseDaemonArgv(['bridge'])).toEqual({ command: 'bridge' })
+  expect(parseDaemonArgv(['bridge', '/w']).command).toBe('error')
 })
 
 it('lays out an install the same way on every platform', () => {

@@ -52,18 +52,18 @@ brew install --cask cate
 - **Braucht Aufmerksamkeit.** Die Seitenleiste listet alle Agents, die auf dich warten, über alle Workspaces hinweg. Ein Klick bringt dich hin.
 - **Alles auf dem Canvas.** Terminals, Monaco-Editoren, Browser, Reviews der Agent-Änderungen sowie PDF-, Bild- und Markdown-Viewer. Frei schwebend, als Tabs und Splits angedockt oder in einem eigenen Fenster.
 - **Verbundene Panels.** Zieh eine Verbindung von einem Agent zu einem Browser oder Editor und der Agent bekommt dieses Panel als Kontext.
-- **Live geteilte Workspaces.** Kopple einen anderen Computer oder dein iPhone per QR-Code. Alle sehen dieselben Terminals, Agents und Layouts, live und Ende-zu-Ende verschlüsselt.
+- **Deine Computer, überall.** Kopple einen anderen Computer oder dein iPhone einmal per QR-Code und öffne alle Workspaces darauf. Alle sehen dieselben Terminals, Agents und Layouts, live und Ende-zu-Ende verschlüsselt.
 - **Lokal oder remote.** Öffne einen lokalen Ordner, einen SSH-Host oder eine WSL-Distribution. Terminals, Git und Agents laufen dort, wo die Dateien liegen.
 - **Sessions überstehen Neustarts.** Terminals kommen mit ihrem Verlauf zurück und jeder Agent setzt sein Gespräch fort.
 - **Eine CLI für Agents.** In einem Cate-Terminal kann ein Agent mit `cate` ein Browser-Panel steuern, ein anderes Terminal lesen, Dateien öffnen und andere Agents starten oder anweisen.
 
 Alles andere findest du unter `Cmd+K`. Tastenkürzel lassen sich in den Einstellungen ändern.
 
-## Teilen und Remote-Workspaces
+## Geräte verbinden
 
-Jeder Workspace hat eine kleine Hintergrund-Runtime auf dem Rechner, auf dem seine Dateien liegen. Klick auf **Teilen**, um ein anderes Gerät zu koppeln, im selben Netzwerk oder von überall über Cate Connect. Gekoppelte Geräte haben vollen Zugriff, und ein entferntes Gerät wird sofort getrennt.
+Cate läuft auf jedem Computer im Hintergrund und stellt alle Workspaces darauf bereit. Mit **Share** koppelst du ein weiteres Gerät, im selben Netzwerk oder von überall über Cate Connect. Ein verbundenes Gerät kann jeden Workspace auf diesem Computer öffnen und ihn in deinem Namen nutzen; entfernst du es, wird es sofort getrennt.
 
-Workspace-Einstellungen → Verfügbarkeit legt fest, was beim Beenden von Cate passiert: laufende Arbeit abschließen und stoppen, verfügbar bleiben oder sofort stoppen. Clients und Runtimes werden gemeinsam aktualisiert; ältere Runtimes aktualisiert Cate für dich.
+Wenn du Cate beendest, machen Agents ihre Arbeit fertig, danach stoppt der Workspace. Cate fragt vorher, wenn dabei ein Befehl enden würde. Mit Keep awake läuft alles weiter, und auf einem Server laufen Workspaces einfach weiter. Cate hält deine Computer für dich auf derselben Version.
 
 ## Mitmachen
 

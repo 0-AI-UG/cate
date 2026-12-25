@@ -12,13 +12,14 @@ final class NotificationService: UNNotificationServiceExtension {
         }
         if let sealed = content.userInfo["s"] as? String, let key = PushKey.load(), let message = PushKey.open(sealed, with: key) {
             content.title = message.title
-            content.subtitle = message.workspace
+            content.subtitle = message.workspace.name
             content.body = message.body
             content.categoryIdentifier = NotificationCategory.of(kind: message.kind, panelId: message.panelId)
-            content.threadIdentifier = message.runtimeId
+            content.threadIdentifier = "\(message.machineId)/\(message.workspace.id)"
             var info = content.userInfo
             info.removeValue(forKey: "s")
-            info["runtimeId"] = message.runtimeId
+            info["machineId"] = message.machineId
+            info["workspace"] = message.workspace.id
             info["kind"] = message.kind
             if let panelId = message.panelId { info["panelId"] = panelId }
             content.userInfo = info

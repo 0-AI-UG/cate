@@ -1,6 +1,6 @@
-// kernel/lifecycle: a bus for shutdown and client presence, so generic
-// lifecycle code never names a feature. Pure: the bus holds
-// listeners only. The daemon's instance is in ./runtime.
+// kernel/lifecycle: a bus for client presence, so generic code never names a
+// feature. Pure: the bus holds listeners only. The machine has one, and each
+// open workspace its own.
 
 import type { ClientFeature, DeviceInfo } from '@kernel/rpc/contract'
 
@@ -16,40 +16,31 @@ export interface ClientConnection {
 type Unsubscribe = () => void
 
 export interface LifecycleBus {
-  onShutdown(listener: (reason: string) => void | Promise<void>): Unsubscribe
   onClientConnected(listener: (client: ClientConnection) => void): Unsubscribe
-  onClientGone(listener: (client: ClientConnection) => void): Unsubscribe
-  /** Runs every shutdown listener and waits for all of them. A failing
-   *  listener does not stop the others. */
-  emitShutdown(reason: string): Promise<void>
+  /** `onPurpose`: the client left, its connection did not just drop. */
+  onClientGone(listener: (client: ClientConnection, onPurpose: boolean) => void): Unsubscribe
   emitClientConnected(client: ClientConnection): void
-  emitClientGone(client: ClientConnection): void
+  emitClientGone(client: ClientConnection, onPurpose: boolean): void
 }
 
 export function createLifecycleBus(onListenerError: (err: unknown) => void = () => {}): LifecycleBus {
-  const shutdown = new Set<(reason: string) => void | Promise<void>>()
   const connected = new Set<(client: ClientConnection) => void>()
-  const gone = new Set<(client: ClientConnection) => void>()
+  const gone = new Set<(client: ClientConnection, onPurpose: boolean) => void>()
 
   const add = <T>(set: Set<T>, listener: T): Unsubscribe => {
     set.add(listener)
     return () => { set.delete(listener) }
   }
-  const emit = (set: Set<(client: ClientConnection) => void>, client: ClientConnection) => {
+  const emit = <A extends unknown[]>(set: Set<(...args: A) => void>, ...args: A) => {
     for (const listener of [...set]) {
-      try { listener(client) } catch (err) { onListenerError(err) }
+      try { listener(...args) } catch (err) { onListenerError(err) }
     }
   }
 
   return {
-    onShutdown: (listener) => add(shutdown, listener),
     onClientConnected: (listener) => add(connected, listener),
     onClientGone: (listener) => add(gone, listener),
-    async emitShutdown(reason) {
-      const results = await Promise.allSettled([...shutdown].map(async (listener) => listener(reason)))
-      for (const r of results) if (r.status === 'rejected') onListenerError(r.reason)
-    },
     emitClientConnected: (client) => emit(connected, client),
-    emitClientGone: (client) => emit(gone, client),
+    emitClientGone: (client, onPurpose) => emit(gone, client, onPurpose),
   }
 }

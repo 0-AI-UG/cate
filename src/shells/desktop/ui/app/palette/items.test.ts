@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { storedShortcut } from '@kernel/interaction/contract'
 import { createDocument, applyOp, MAIN_WINDOW, type DocChange, type PanelRecord, type WorkspaceDocument } from '@workspace/document/contract'
 import type { AnyPanelDefinition } from '@panels/framework/contract'
-import type { WorkspaceEntry } from '@client/workspaces'
+import { pairedComputer, thisComputer, workspaceEntry } from '../../../../../test/fakeClientApp'
 import { commandItems, panelItems, workspaceItems, type CommandSources } from './items'
 
 const def = (type: string, extra: Partial<AnyPanelDefinition> = {}) =>
@@ -69,14 +69,16 @@ describe('commandItems', () => {
 })
 
 describe('workspaceItems', () => {
-  const entries: WorkspaceEntry[] = [
-    { kind: 'local', id: 'local:/a/cate', root: '/a/cate', name: 'cate', lastOpenedAt: 1 },
-    { kind: 'paired', id: 'paired:abc', runtimeId: 'abc', name: 'Shared', endpoints: [], pairedAt: 1, lastOpenedAt: null },
-  ]
+  const entries = [workspaceEntry('this/cate', { root: '/a/cate' }), workspaceEntry('paired:abc/site')]
+  const one = { machines: [thisComputer], entries: entries.slice(0, 1) }
+  const several = { machines: [thisComputer, pairedComputer('abc', 'Studio')], entries }
   it('marks the current workspace and matches name or root', () => {
-    const items = workspaceItems(entries, 'paired:abc', '')
-    expect(items.map((i) => i.current)).toEqual([false, true])
-    expect(workspaceItems(entries, null, '/a/').map((i) => i.id)).toEqual(['local:/a/cate'])
+    expect(workspaceItems(several, 'paired:abc/site', '').map((i) => i.current)).toEqual([false, true])
+    expect(workspaceItems(several, null, '/a/').map((i) => i.id)).toEqual(['this/cate'])
+  })
+  it('names the computer of a workspace on another one', () => {
+    expect(workspaceItems(one, null, '')[0].detail).toBe('/a/cate')
+    expect(workspaceItems(several, null, '')[1].detail).toContain('Studio')
   })
 })
 

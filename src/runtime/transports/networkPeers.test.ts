@@ -5,14 +5,17 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { RpcServer } from '@kernel/rpc/runtime'
 import { createLifecycleBus } from '@kernel/lifecycle/contract'
 import { bytesEqual, createMemoryPortPair, generateKeyPair, openSecureChannel, type MemoryPort } from '../security/contract'
-import { createNetworkPeers, type NetworkPeers } from './runtime'
+import { createNetworkPeers, type ChannelServer, type NetworkPeers } from './runtime'
+
+const rpc = new RpcServer({ version: 'test', lifecycle: createLifecycleBus() })
+const channels: ChannelServer = { machine: (channel) => rpc.serve(channel), workspace: (_id, channel) => channel.close() }
 
 let peers: NetworkPeers
 const pending: Promise<void>[] = []
 
 beforeEach(() => {
   peers = createNetworkPeers({
-    rpc: new RpcServer({ version: 'test', lifecycle: createLifecycleBus() }),
+    channels,
     runtimeKeys: generateKeyPair(),
     pairing: { admit: async () => ({ kind: 'no-opening' }), onRevoked: () => () => {} },
     handshakeTimeoutMs: 60_000,
@@ -54,7 +57,7 @@ it('frees a slot once a paired device is admitted, and holds it while another se
   const device = generateKeyPair()
   peers.dispose()
   peers = createNetworkPeers({
-    rpc: new RpcServer({ version: 'test', lifecycle: createLifecycleBus() }),
+    channels,
     runtimeKeys,
     pairing: {
       admit: (channel) => bytesEqual(channel.remoteStatic, device.publicKey)

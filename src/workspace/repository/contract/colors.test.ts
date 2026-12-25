@@ -1,7 +1,6 @@
 import { expect, it } from 'vitest'
 import { BUILT_IN_THEMES } from '@kernel/interaction/contract'
-import type { PanelRecord, WorktreeMeta } from '@workspace/document/contract'
-import { WORKTREE_HUES, panelWorktreeTint, worktreeColor, worktreePalette } from './colors'
+import { WORKTREE_HUES, worktreeColor, worktreePalette } from './colors'
 
 it('maps palette keys through the theme', () => {
   const theme = BUILT_IN_THEMES[0]
@@ -44,16 +43,4 @@ it.each(BUILT_IN_THEMES)('tells the hues apart in $name, the first two clearly',
     Math.min(...keys.flatMap((a, i) => keys.slice(i + 1).map((b) => difference(theme.terminal[a], theme.terminal[b]))))
   expect(closest(WORKTREE_HUES)).toBeGreaterThan(7)
   expect(closest(WORKTREE_HUES.slice(0, 2))).toBeGreaterThan(12)
-})
-
-it('tints a panel by its checkout, the primary included, only with parallel worktrees and the setting on', () => {
-  const theme = BUILT_IN_THEMES[0]
-  const main = { id: '/r', path: '/r', color: 'green', status: 'ready', isPrimary: true } as WorktreeMeta
-  const side = { id: 'w', path: '/r/.cate/worktrees/w', color: 'blue', status: 'ready' } as WorktreeMeta
-  const record = { id: 'p', type: 'terminal' } as PanelRecord
-  const base = { record, root: '/r', hooks: { bound: () => true }, theme, enabled: true }
-  expect(panelWorktreeTint({ ...base, parallel: [main, side] })).toBe(theme.terminal.green)
-  expect(panelWorktreeTint({ ...base, parallel: [main, side], preview: 'w' })).toBe(theme.terminal.blue)
-  expect(panelWorktreeTint({ ...base, parallel: [] })).toBeUndefined()
-  expect(panelWorktreeTint({ ...base, parallel: [main, side], enabled: false })).toBeUndefined()
 })

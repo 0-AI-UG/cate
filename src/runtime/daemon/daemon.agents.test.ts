@@ -66,7 +66,7 @@ const snapshot = (panelId: string) => new Promise<Record<string, unknown>>((reso
   })
 })
 const setHooks = (value: Partial<Record<AgentId, 'on' | 'off'>>) =>
-  createCapabilityProxy(workspace!.client, settingsCapability).set({ key: 'agentHookInjection', value })
+  workspace!.machine.cap(settingsCapability).set({ key: 'agentHookInjection', value })
 
 describe.skipIf(process.platform === 'win32')('cate agent', () => {
   beforeAll(async () => {

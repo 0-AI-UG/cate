@@ -121,22 +121,16 @@ describe('argument validation', () => {
 describe('cliAccessDenied', () => {
   const settings = (values: Record<string, unknown>) => (key: string) => values[key]
 
-  it('requires the master switch', () => {
-    expect(cliAccessDenied('read', settings({ cliControlEnabled: true }))).toMatch(/^cli-disabled/)
-    expect(cliAccessDenied('read', settings({ cliEnabled: true }))).toBeNull()
+  it('requires the switch, for every method', () => {
+    expect(cliAccessDenied(settings({}))).toBe('cli-disabled: turn on “Agents can control Cate” in Cate Settings → Agents')
+    expect(cliAccessDenied(settings({ cliEnabled: 'yes' }))).toMatch(/^cli-disabled/)
+    expect(cliAccessDenied(settings({ cliEnabled: true }))).toBeNull()
   })
 
-  it('requires the control switch for control methods', () => {
-    expect(cliAccessDenied('control', settings({ cliEnabled: true }))).toBe(
-      'cli-control-disabled: enable Allow control in Cate Settings → CLI',
-    )
-    expect(cliAccessDenied('control', settings({ cliEnabled: true, cliControlEnabled: true }))).toBeNull()
-  })
-
-  it('needs the opt-in on top of the access switches', () => {
-    const check = (values: Record<string, unknown>) => cliAccessDenied('control', settings({ cliEnabled: true, ...values }), NOTIFY)
-    expect(check({ cliControlEnabled: true, cliNotifyEnabled: true })).toBeNull()
-    expect(check({ cliNotifyEnabled: true })).toMatch(/^cli-control-disabled/)
-    expect(check({ cliControlEnabled: true })).toBe('notify-disabled: enable Notifications in Cate Settings → CLI')
+  it('needs the opt-in on top of the switch', () => {
+    const check = (values: Record<string, unknown>) => cliAccessDenied(settings(values), NOTIFY)
+    expect(check({ cliEnabled: true, cliNotifyEnabled: true })).toBeNull()
+    expect(check({ cliNotifyEnabled: true })).toMatch(/^cli-disabled/)
+    expect(check({ cliEnabled: true })).toBe('notify-disabled: turn on “Notifications” in Cate Settings → Agents')
   })
 })

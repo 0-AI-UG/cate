@@ -127,7 +127,8 @@ export const BROWSER_GUEST_CHANNELS = {
   dialog: 'cate-browser-dialog',
 } as const
 
-/** The partition of a workspace's webviews: `persist:ws-<runtimeId>`. */
-export function workspacePartition(runtimeId: string): string {
-  return `persist:ws-${runtimeId}`
+/** The partition of a workspace's webviews. Its machine is part of the name:
+ *  the same folder on two machines has the same workspace id. */
+export function workspacePartition(machineId: string, workspaceId: string): string {
+  return `persist:ws-${machineId}-${workspaceId}`
 }

@@ -9,7 +9,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cate-jsonstate-test-'))
 vi.mock('chokidar', () => ({ watch: () => ({ on: vi.fn(), close: vi.fn() }) }))
 
 const { createJsonStateFile } = await import('./jsonStateFile')
-const { onQuarantine, quarantinedFiles } = await import('./quarantine')
+const { onQuarantine } = await import('./quarantine')
 
 interface Shape { items: string[] }
 const defaults: Shape = { items: [] }
@@ -52,16 +52,31 @@ describe('jsonStateFile', () => {
   test('corrupt file is quarantined and falls back to defaults', () => {
     fs.writeFileSync(at('d.json'), '{ not valid json,,,')
     const heard: string[] = []
-    const off = onQuarantine(({ file }) => heard.push(file))
+    const offOther = onQuarantine(() => false)
     const store = createJsonStateFile({ file: at('d.json'), defaults, normalize })
     expect(store.get()).toEqual({ items: [] })
-    off()
+    offOther()
     const backups = fs.readdirSync(dir).filter((f) => f.startsWith('d.json.corrupt-'))
     expect(backups.length).toBe(1)
     expect(fs.readFileSync(path.join(dir, backups[0]), 'utf-8')).toContain('not valid json')
-    // The process's owner hears of it, to warn the person.
+    // Whoever the file belongs to hears of it, once, even when it comes later.
+    const mine = (entry: { file: string }) => entry.file === at('d.json') && heard.push(entry.file) > 0
+    onQuarantine(mine)()
+    onQuarantine(mine)()
     expect(heard).toEqual([at('d.json')])
-    expect(quarantinedFiles().at(-1)).toEqual({ file: at('d.json'), backup: path.join(dir, backups[0]) })
+  })
+
+  test('one corrupt file is told of once, however many could take it', () => {
+    fs.writeFileSync(at('m.json'), '{ not json')
+    const heard: string[] = []
+    const offs = ['first', 'second'].map((name) => onQuarantine(({ file }) => {
+      if (file !== at('m.json')) return false
+      heard.push(name)
+      return true
+    }))
+    createJsonStateFile({ file: at('m.json'), defaults, normalize }).load()
+    for (const off of offs) off()
+    expect(heard).toEqual(['first'])
   })
 
   test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a file that cannot be read is never written over', () => {

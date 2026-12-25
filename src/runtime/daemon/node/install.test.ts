@@ -99,9 +99,9 @@ it.skipIf(process.platform === 'win32')('prunes installs nothing uses', async ()
   fs.mkdirSync(path.join(runtime, '.staging-999999999-dead'))     // its process is gone
   fs.mkdirSync(path.join(runtime, `.staging-${process.pid}-live`)) // still installing
   // A live daemon runs B.
-  const ws = path.join(cateHome, 'workspaces', 'abc')
-  fs.mkdirSync(ws, { recursive: true })
-  fs.writeFileSync(path.join(ws, 'runtime.json'), JSON.stringify({ pid: process.pid, build: B }))
+  const machine = path.join(cateHome, 'machine')
+  fs.mkdirSync(machine, { recursive: true })
+  fs.writeFileSync(path.join(machine, 'runtime.json'), JSON.stringify({ pid: process.pid, build: B }))
 
   const removed = await pruneRuntimeInstalls({ cateHome, keep: [A] })
   expect(removed.sort()).toEqual(['.staging-999999999-dead', '2.0.4'])
@@ -123,7 +123,7 @@ it('starts a daemon on a fresh log once the old one passed 5 MB', () => {
   fs.writeFileSync(logFile, Buffer.alloc(6 * 1024 * 1024, 'x'))
   const script = path.join(cateHome, 'exit.cjs')
   fs.writeFileSync(script, '')
-  spawnDetachedDaemon({ node: process.execPath, bundle: script, args: { root: cateHome }, logFile })
+  spawnDetachedDaemon({ node: process.execPath, bundle: script, logFile })
   expect(fs.statSync(logFile).size).toBeLessThan(1024 * 1024)
 })
 
@@ -131,7 +131,7 @@ it.skipIf(process.platform === 'win32')('starts a daemon that is no part of the 
   fs.mkdirSync(cateHome, { recursive: true })
   const script = path.join(cateHome, 'stay.cjs')
   fs.writeFileSync(script, 'setTimeout(() => {}, 60_000)')
-  const pid = spawnDetachedDaemon({ node: process.execPath, bundle: script, args: { root: cateHome } })!
+  const pid = spawnDetachedDaemon({ node: process.execPath, bundle: script })!
   try {
     const group = Number(execFileSync('ps', ['-o', 'pgid=', '-p', String(pid)], { encoding: 'utf8' }))
     expect(group).toBe(pid)

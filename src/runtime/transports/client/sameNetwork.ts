@@ -5,11 +5,11 @@ import type { MessagePortLike } from '../../security/contract'
 import { openWebSocket, sameNetworkUrl, type WebSocketFactory } from '../contract'
 
 export interface SameNetworkDialOptions<T = MessagePortLike> {
-  runtimeId: string
+  machineId: string
   /** Addresses from the pairing payload or remembered from the last connection. */
   addresses?: readonly string[]
-  /** mDNS lookup by runtimeId, when the platform has it. */
-  discover?: (runtimeId: string, signal: AbortSignal) => Promise<string[]>
+  /** mDNS lookup by machineId, when the platform has it. */
+  discover?: (machineId: string, signal: AbortSignal) => Promise<string[]>
   webSocket: WebSocketFactory
   timeoutMs?: number
   /** Checks an opened port before it wins (the security handshake): one that
@@ -69,8 +69,8 @@ export function dialSameNetwork<T>(options: SameNetworkDialOptions<T>): Promise<
         settle(new SameNetworkUnreachableError(
           reason(),
           errors.length > 0
-            ? `could not reach the workspace on this network (${errors.join('; ')})`
-            : 'could not find the workspace on this network',
+            ? `could not reach the machine on this network (${errors.join('; ')})`
+            : 'could not find the machine on this network',
         ))
       }
     }
@@ -82,7 +82,7 @@ export function dialSameNetwork<T>(options: SameNetworkDialOptions<T>): Promise<
     const dial = (address: string) => {
       if (settled || tried.has(address)) return
       tried.add(address)
-      const url = sameNetworkUrl(address, options.runtimeId)
+      const url = sameNetworkUrl(address, options.machineId)
       if (!url) return
       dialed++
       inFlight++
@@ -102,12 +102,12 @@ export function dialSameNetwork<T>(options: SameNetworkDialOptions<T>): Promise<
         failed,
       )
     }
-    const timer = setTimeout(() => settle(new SameNetworkUnreachableError(reason(), 'timed out looking for the workspace on this network')), timeoutMs)
+    const timer = setTimeout(() => settle(new SameNetworkUnreachableError(reason(), 'timed out looking for the machine on this network')), timeoutMs)
 
     for (const address of options.addresses ?? []) dial(address)
     if (options.discover) {
       discovering = true
-      options.discover(options.runtimeId, abort.signal).then(
+      options.discover(options.machineId, abort.signal).then(
         (found) => {
           discovering = false
           for (const address of found) dial(address)

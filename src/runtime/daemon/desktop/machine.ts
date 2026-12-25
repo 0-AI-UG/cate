@@ -1,12 +1,12 @@
 // Machines the desktop shell runs commands on: over
 // the system `ssh` (so ~/.ssh/config, keys, the agent and known_hosts apply)
 // or `wsl.exe`. `createMachineProvisioner` pipes small scripts to the
-// machine's `sh -s` to browse folders, and installs this app's build by
-// streaming its runtime tarball to the machine (downloaded here first when
+// machine's `sh -s` to check it, and installs this app's build by streaming
+// its runtime tarball to the machine (downloaded here first when
 // this device has none for the machine's target), so the machine needs no
 // network of its own;
 // `dialMachine` runs that build's `runtime.cjs bridge`, which starts the
-// workspace's runtime when nothing answers and carries its local socket over
+// daemon there when nothing answers and carries its local socket over
 // the command's stdio.
 
 import { spawn, execFile, type ChildProcessWithoutNullStreams } from 'node:child_process'
@@ -21,12 +21,8 @@ import {
   machineKey,
   bridgeScript,
   isMachine,
-  listDirScript,
   machineCommand,
   machineLabel,
-  mkdirScript,
-  parseDirListing,
-  parseMkdir,
   parseProbe,
   parseSshConfig,
   readMarked,
@@ -64,6 +60,8 @@ const SHORT_MS = 45_000
 const INSTALL_MS = 10 * 60_000
 /** ssh, the bridge's Node and, when it has to, the runtime's start. */
 const BRIDGE_MS = 60_000
+/** A closed bridge ends by itself this fast, or is killed. */
+const CLOSE_MS = 2_000
 
 function spawnError(machine: Machine, err: NodeJS.ErrnoException): Error {
   if (err.code !== 'ENOENT') return err
@@ -284,12 +282,6 @@ export function createMachineProvisioner(deps: {
         else kept.delete(key)
       })
     },
-    async listDir(machine, path) {
-      return parseDirListing(await exec(machine, listDirScript(path)))
-    },
-    async mkdir(machine, path) {
-      return parseMkdir(await exec(machine, mkdirScript(path)))
-    },
     wslDistros: deps.wslDistros ?? (() => Promise.resolve([])),
     sshHosts: deps.sshHosts ?? (() => Promise.resolve([])),
     async cancel(machine) {
@@ -374,18 +366,21 @@ function childDuplex(child: ChildProcessWithoutNullStreams, first: Uint8Array): 
     onClose: (next) => { child.once('close', () => next(reason)) },
     close: (why) => {
       reason ??= why
+      // The bridge ends with its stdin, once what was written went through.
       child.stdin.end()
-      child.kill()
+      const timer = setTimeout(() => child.kill(), CLOSE_MS)
+      timer.unref()
+      child.once('close', () => clearTimeout(timer))
     },
   }
 }
 
-/** Runs this app's bridge to the runtime of `root` on `machine`: a byte pipe
- *  to the runtime's local socket. Rejects with `NotInstalledError` when the
+/** Runs this app's bridge to the runtime of `machine`: a byte pipe to its
+ *  local socket. Rejects with `NotInstalledError` when the
  *  build is missing there. */
-export function dialMachine(machine: Machine, root: string, opts: { build: string; timeoutMs?: number; prompting?: SshPrompting }): Promise<ByteDuplex> {
+export function dialMachine(machine: Machine, opts: { build: string; timeoutMs?: number; prompting?: SshPrompting }): Promise<ByteDuplex> {
   if (!isMachine(machine)) return Promise.reject(new Error('invalid machine'))
-  const script = bridgeScript(opts.build, root)
+  const script = bridgeScript(opts.build)
   return new Promise((resolve, reject) => {
     const child = spawnOn(machine, script, opts.prompting)
     const ready = Buffer.from(BRIDGE_READY)

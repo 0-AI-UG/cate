@@ -1,14 +1,14 @@
 // The messages between main and the transport process.
 // Calls go both ways: main asks the transport process to dial or pair; the
-// transport process asks main for what only main does (start a local runtime,
-// install on a machine, known-runtimes.json, withdrawing ssh prompts). A dial
+// transport process asks main for what only main does (start this machine's
+// runtime, install on another one, withdrawing ssh prompts). A dial
 // carries the MessagePort its bytes travel on. Electron-free, so both
 // processes and the tests share it.
 
 import type { Machine } from '@runtime/daemon/contract'
 import type { AskpassPaths } from '@runtime/daemon/desktop'
 import type { KeyPair } from '@runtime/security/contract'
-import type { DesktopNetworkTarget, PairResult } from '../contract'
+import type { NetworkTarget } from '@runtime/transports/contract'
 
 /** What the transport process starts with. */
 export interface TransportInit {
@@ -22,25 +22,23 @@ export interface TransportInit {
 }
 
 export type TransportTarget =
-  | { kind: 'local'; root: string; attachOnly: boolean }
-  | { kind: 'machine'; machine: Machine; root: string }
-  | { kind: 'network'; target: DesktopNetworkTarget }
+  | { kind: 'local' }
+  | { kind: 'command'; machine: Machine }
+  | { kind: 'network'; target: NetworkTarget }
   | { kind: 'loopbackTcp'; port: number }
 
 /** Main asks the transport process. */
 export interface TransportCalls {
   /** Connects `target` and relays it over the port sent with the call. */
   dial(target: TransportTarget): Promise<void>
-  pair(request: { link: string; deviceName?: string }): Promise<PairResult>
+  pair(request: { link: string; deviceName?: string }): Promise<NetworkTarget>
 }
 
 /** The transport process asks main. */
 export interface MainCalls {
-  /** Starts the workspace's runtime (or finds it running); its socket. */
-  startLocal(root: string): Promise<string>
+  /** Starts this machine's runtime (or finds it running); its socket. */
+  startLocal(): Promise<string>
   ensureMachineRuntime(machine: Machine): Promise<void>
-  readKnownRuntimes(): Promise<unknown>
-  writeKnownRuntimes(value: unknown): Promise<void>
   withdrawPrompts(owner: string): Promise<void>
 }
 

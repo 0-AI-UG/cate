@@ -8,9 +8,9 @@
 import { RpcError } from '@kernel/rpc/contract'
 import type { Point } from '@workspace/canvas/contract'
 import type { PlaceTarget } from '@workspace/document/contract'
-import { AGENT_DEFS, AGENT_LAUNCH, AGENTS, isAgentId, isPromptAttachments, type AgentId, type AgentTypeInfo } from '../contract'
+import { AGENT_DEFS, AGENT_LAUNCH, isAgentId, isPromptAttachments, type AgentId, type AgentTypeInfo } from '../contract'
 import type { AgentsCore } from './core'
-import { evaluateAgentCliHooks, inspectAgentCliHooks, resolveDriverAgent } from './hooks/readiness'
+import { agentReady, inspectAgentCliHooks, resolveDriverAgent } from './hooks/readiness'
 
 /** Where a new panel goes: an explicit target, or near a panel (on its
  *  canvas when it is a canvas panel or sits on one), at a canvas point. */
@@ -195,9 +195,7 @@ export function createAgentStarter(agents: AgentsCore, ports: AgentStartPorts, s
       if (setup?.types) return setup.types()
       const states = await inspectAgentCliHooks((dir) => agents.hooks.inspectFolders(dir), agents.root)
       const config = agents.settings.agentHookInjection()
-      const ready = new Set(states.filter((state) => evaluateAgentCliHooks(state, config).ready).map((state) => state.agent.id))
-      const types = AGENTS.map((agent) => ({ agentId: agent.id, displayName: agent.displayName, ready: ready.has(agent.id) }))
-      return types
+      return states.map((state) => ({ agentId: state.agent.id, displayName: state.agent.displayName, ready: agentReady(state, config) }))
     },
 
     starting() {

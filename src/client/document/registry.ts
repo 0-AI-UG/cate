@@ -3,7 +3,7 @@
 // with the open connections.
 
 import type { WorkspaceViewsStore } from './workspaceViews'
-import type { WorkspaceConnection, WorkspaceConnections } from '@client/connections'
+import { eachConnection, type Connections, type WorkspaceConnection } from '@client/connections'
 import { createClientStateStore, type ClientStateStore } from './clientState'
 import type { PresenceClient, WindowId } from '@workspace/document/contract'
 import { reportPresence, watchOtherClients } from './presence'
@@ -50,11 +50,6 @@ export function otherClientsOf(workspaceId: string): readonly PresenceClient[] {
 }
 
 const NO_CLIENTS: readonly PresenceClient[] = []
-
-/** The workspaces with a document store, in attach order. */
-export function documentWorkspaceIds(): string[] {
-  return [...open.keys()]
-}
 
 export function subscribeDocumentStores(listener: () => void): () => void {
   listeners.add(listener)
@@ -122,24 +117,6 @@ export function attachDocument(connection: WorkspaceConnection, views?: Workspac
 }
 
 /** Keeps one document mirror per open connection. */
-export function attachDocuments(connections: WorkspaceConnections, views?: WorkspaceViewsStore, windowId?: WindowId): () => void {
-  const attached = new Map<WorkspaceConnection, () => void>()
-  const sync = () => {
-    const current = new Set(connections.getSnapshot())
-    for (const [connection, detach] of attached) {
-      if (current.has(connection)) continue
-      attached.delete(connection)
-      detach()
-    }
-    for (const connection of current) {
-      if (!attached.has(connection)) attached.set(connection, attachDocument(connection, views, windowId))
-    }
-  }
-  const stop = connections.subscribe(sync)
-  sync()
-  return () => {
-    stop()
-    for (const detach of attached.values()) detach()
-    attached.clear()
-  }
+export function attachDocuments(connections: Connections, views?: WorkspaceViewsStore, windowId?: WindowId): () => void {
+  return eachConnection(connections, (connection) => attachDocument(connection, views, windowId))
 }

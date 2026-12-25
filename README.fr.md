@@ -52,18 +52,18 @@ Ouvrez un dossier et il devient un espace de travail. Rien à configurer.
 - **À traiter.** La barre latérale liste tous les agents qui vous attendent, dans tous les espaces de travail. Un clic vous y amène.
 - **Tout sur le canevas.** Terminaux, éditeurs Monaco, navigateurs, revues des modifications des agents, et visionneuses PDF, image et Markdown. Flottants, ancrés en onglets et en splits, ou dans leur propre fenêtre.
 - **Panneaux connectés.** Tracez une connexion d’un agent vers un navigateur ou un éditeur, et l’agent reçoit ce panneau comme contexte.
-- **Partage en direct.** Associez un autre ordinateur ou votre iPhone avec un QR code. Tout le monde voit les mêmes terminaux, agents et dispositions, en direct, avec un chiffrement de bout en bout.
+- **Vos ordinateurs, partout.** Associez une seule fois un autre ordinateur ou votre iPhone avec un QR code et ouvrez tous ses espaces de travail. Tout le monde voit les mêmes terminaux, agents et dispositions, en direct, avec un chiffrement de bout en bout.
 - **Local ou distant.** Ouvrez un dossier local, un hôte SSH ou une distribution WSL. Terminaux, git et agents tournent là où se trouvent les fichiers.
 - **Les sessions survivent aux redémarrages.** Les terminaux reviennent avec leur historique et chaque agent reprend sa conversation.
 - **Une CLI pour les agents.** Dans un terminal Cate, `cate` permet à un agent de piloter un navigateur, lire un autre terminal, ouvrir des fichiers et lancer ou relancer d’autres agents.
 
 `Cmd+K` pour tout le reste. Les raccourcis sont modifiables dans les réglages.
 
-## Partage et espaces distants
+## Associer des appareils
 
-Chaque espace de travail a un petit runtime en arrière-plan sur la machine qui contient ses fichiers. Cliquez sur **Partager** pour associer un autre appareil, sur le même réseau ou depuis n’importe où via Cate Connect. Les appareils associés ont un accès complet, et retirer un appareil le déconnecte immédiatement.
+Cate tourne en arrière-plan sur chaque ordinateur et en sert tous les espaces de travail. Choisissez **Share** pour associer un autre appareil, sur le même réseau ou depuis n’importe où via Cate Connect. Un appareil associé peut ouvrir tous les espaces de cet ordinateur et l’utiliser en votre nom, et le retirer le déconnecte immédiatement.
 
-Réglages de l’espace → Disponibilité définit ce qui se passe quand vous quittez Cate : terminer le travail en cours puis s’arrêter, rester disponible, ou s’arrêter tout de suite. Clients et runtimes se mettent à jour ensemble ; Cate met à jour les anciens runtimes pour vous.
+Quand vous quittez Cate, les agents terminent leur travail, puis l’espace de travail s’arrête. Cate demande d’abord si une commande devait être interrompue. Keep awake garde tout en marche, et sur un serveur les espaces de travail continuent simplement de tourner. Cate garde vos ordinateurs à la même version pour vous.
 
 ## Contribuer
 

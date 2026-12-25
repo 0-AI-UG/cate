@@ -4,8 +4,8 @@
 // There are exactly two answers, as rows. "Trust and open" trusts the
 // workspace (for every client). "Don't open" leaves it closed. Every exit
 // that isn't the trust row means "don't open": Escape and the backdrop decline
-// rather than dismiss, the decline row comes first and is active so a stray
-// Enter can't grant trust, and the rows have no digits to pick them by.
+// rather than dismiss, and the decline row comes first and is active, so a
+// stray Enter can't grant trust.
 //
 // Renders the head of the trust store's queue: as a modal, or as a card in
 // the place of the workspace it is about while that workspace's opening
@@ -17,10 +17,10 @@
 // still controls: its git config and hooks, `.cate/skills.json`, and files
 // that shells and agents run when started in it.
 
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react'
-import { COMPACT_DIALOG_WIDTH, ListRow, MUTED_TEXT, Modal, ModalCard, useDialogHints, useListNavigation } from '../../../kernel/interaction'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { COMPACT_DIALOG_WIDTH, ListRow, MUTED_TEXT, Modal, PlaceDialog, useDialogHints, useListNavigation } from '../../../kernel/interaction'
 import { errorMessage } from '@kernel/interaction'
-import { trustStore as defaultStore, type TrustPrompt, type TrustStore } from '@client/workspaces'
+import { trustStore as defaultStore, type TrustPrompt, type TrustStore } from '@client/machines'
 
 const TITLE = 'Do you trust this workspace?'
 const DECLINE = 'Don\'t open'
@@ -80,26 +80,21 @@ export function WorkspaceTrustDialog({ store = defaultStore }: { store?: TrustSt
 }
 
 /** The question about `workspaceId` as a card in the workspace's place,
- *  while it is the head of the queue. Not a dialog layer: Escape declines
- *  only while focus is in the card, never from elsewhere in the window. */
+ *  while it is the head of the queue. */
 export function WorkspaceTrustCard({ workspaceId, store = defaultStore }: { workspaceId: string; store?: TrustStore }): JSX.Element | null {
   const prompt = useSyncExternalStore(store.subscribe, store.current)
   const answering = useAnswer(store)
   if (prompt?.workspaceId !== workspaceId) return null
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape' || answering.busy) return
-    event.preventDefault()
-    event.stopPropagation()
-    answering.answer(false)
-  }
   return (
-    <div className="max-w-[92%]" style={{ width: COMPACT_DIALOG_WIDTH }}>
-      <ModalCard title={TITLE} subtitle={where(prompt)} showClose={false} escapeHint={DECLINE} bodyClassName="min-h-0 overflow-auto px-1.5 pb-1.5">
-        <div role="group" aria-label={TITLE} onKeyDown={onKeyDown}>
-          <TrustQuestion answering={answering} />
-        </div>
-      </ModalCard>
-    </div>
+    <PlaceDialog
+      label={TITLE}
+      title={TITLE}
+      subtitle={where(prompt)}
+      onEscape={() => { if (!answering.busy) answering.answer(false) }}
+      escapeLabel={DECLINE}
+    >
+      <TrustQuestion answering={answering} />
+    </PlaceDialog>
   )
 }
 
@@ -130,8 +125,8 @@ function useAnswer(store: TrustStore): Answering {
 function TrustQuestion({ answering }: { answering: Answering }): JSX.Element {
   const { busy, busyChoice, error, answer } = answering
   const list = useRef<HTMLDivElement>(null)
-  /** 0: Don't open; 1: Trust and open. No digits: only a deliberate pick trusts. */
-  const nav = useListNavigation({ count: 2, isEnabled: () => !busy, numbered: false, wrap: false, onPick: (index) => answer(index === 1) })
+  /** 0: Don't open; 1: Trust and open. */
+  const nav = useListNavigation({ count: 2, isEnabled: () => !busy, wrap: false, onPick: (index) => answer(index === 1) })
   useDialogHints(nav.hints)
   useEffect(() => { list.current?.focus({ preventScroll: true }) }, [])
   // A failed answer gives the rows back: so does focus.
@@ -141,7 +136,7 @@ function TrustQuestion({ answering }: { answering: Answering }): JSX.Element {
   return (
     <>
       <p className={`m-0 px-2.5 pb-2 text-[12px] leading-[1.45] ${MUTED_TEXT}`}>
-        Trust lets this workspace run code on its host.
+        Trust lets this workspace run code on its computer.
       </p>
       {error && <p role="alert" className="m-0 px-2.5 pb-2 text-[12px] text-danger">{error}</p>}
       <div

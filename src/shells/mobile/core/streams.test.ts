@@ -21,7 +21,7 @@ function setup() {
     close: () => { closed = true },
   }
   const client = {
-    connections: { get: (id: string) => (id === 'ws1' ? { dialLoopback: async (port: number) => { dialed.push(port); return duplex } } : undefined) },
+    connections: { get: (id: string) => (id === 'ws1' ? { machine: { dialLoopback: async (port: number) => { dialed.push(port); return duplex } } } : undefined) },
   } as unknown as MobileClient
   const events: MobileStreamEvent[] = []
   let release: () => void = () => {}
@@ -51,7 +51,7 @@ describe('mobile loopback streams', () => {
     expect(loopbackPort('not a url')).toBeNull()
   })
 
-  it('pipes a forwarded connection through the workspace connection', async () => {
+  it('pipes a forwarded connection through the connection to the computer', async () => {
     const t = setup()
     await t.streams.open({ streamId: 's', workspaceId: 'ws1', port: 3000 })
     expect(t.dialed).toEqual([3000])

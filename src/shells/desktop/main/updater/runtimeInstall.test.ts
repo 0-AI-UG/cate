@@ -35,11 +35,11 @@ it.each([
 ] as const)('installs the new packaged app runtime for %s-%s before local workspaces connect', async (platform, arch, file) => {
   const tarball = path.join(resources, file)
   await expect(installBundledRuntime({
-    isPackaged: true, resourcesPath: resources, appPath, home: '/test-home',
+    isPackaged: true, resourcesPath: resources, appPath, cateHome: '/test-home',
     platform, arch, version: '2.1.0', build: '2.1.0+aaaaaaaaaaaa', exists: exists(tarball),
   })).resolves.toBe('/installed-runtime')
   expect(markRuntimeInUse).toHaveBeenLastCalledWith('/installed-runtime', process.pid)
   expect(ensureRuntimeInstalled).toHaveBeenLastCalledWith(expect.objectContaining({
-    version: '2.1.0', build: '2.1.0+aaaaaaaaaaaa', platform, arch, tarball,
+    version: '2.1.0', build: '2.1.0+aaaaaaaaaaaa', platform, arch, tarball, cateHome: '/test-home',
   }))
 })

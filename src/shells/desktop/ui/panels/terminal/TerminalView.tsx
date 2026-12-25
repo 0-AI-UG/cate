@@ -14,7 +14,6 @@
 import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useRuntime } from '../../kernel/rpc'
-import { useWorkspaceSetting } from '../../kernel/settings'
 import { Button, ESCAPE_KEY, getActiveTheme, isMacKeyboard, panelMayTakeFocus, SearchField, Spinner, subscribeTheme, IconButton } from '../../kernel/interaction'
 import { clientUi } from '@kernel/interaction'
 import { storedShortcut } from '@kernel/interaction/contract'
@@ -55,7 +54,6 @@ export default function TerminalView({
   const processProxy = runtime?.process ?? null
   const options = useTerminalOptions()
   const theme = useSyncExternalStore(subscribeTheme, getActiveTheme)
-  const scrollback = useWorkspaceSetting(workspaceId, 'terminalScrollback')
   const fitAreaRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const renderBoxRef = useRef<HTMLDivElement>(null)
@@ -127,7 +125,7 @@ export default function TerminalView({
     }
   }, [workspaceId, panelId])
 
-  useEffect(() => { xtermRef.current?.setOptions({ ...options, scrollback }) }, [options, scrollback, ready])
+  useEffect(() => { xtermRef.current?.setOptions(options) }, [options, ready])
 
   // ---- The byte stream: one binding per PTY -------------------------------
 
@@ -136,7 +134,7 @@ export default function TerminalView({
     const live = liveRef.current
     if (!ready || !live) return
     const { onSize } = grid.bindingOptions(live.xterm)
-    const binding = live.bind(ptyId && processProxy ? { ptyId, process: processProxy, scrollback } : null, onSize)
+    const binding = live.bind(ptyId && processProxy ? { ptyId, process: processProxy } : null, onSize)
     if (!binding) return
     bindingRef.current = binding
     // A new PTY, or this view laid out again: it takes the panel's grid.
@@ -146,7 +144,7 @@ export default function TerminalView({
     }
     // `grid` is stable for the view's life.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, ptyId, processProxy, scrollback])
+  }, [ready, ptyId, processProxy])
 
   // ---- Focus ----------------------------------------------------------------
 

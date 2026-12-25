@@ -16,7 +16,7 @@ import { lanAddresses, nodeWebSocketFactory, sameNetworkProblem } from './node'
 import { createNetworkPeers, serveSameNetwork, type SameNetworkListener } from './runtime'
 
 const RUNTIME_KEYS = generateKeyPair()
-const RUNTIME_ID = networkIdOf(RUNTIME_KEYS.publicKey)
+const MACHINE_ID = networkIdOf(RUNTIME_KEYS.publicKey)
 
 describe('isPrivateAddress', () => {
   it.each([
@@ -110,11 +110,11 @@ describe('dialSameNetwork failures', () => {
   )
 
   it('found nothing: no address known and none discovered', async () => {
-    expect(await reasonOf(dialSameNetwork({ runtimeId: RUNTIME_ID, discover: async () => [], webSocket: nodeWebSocketFactory }))).toBe('notFound')
+    expect(await reasonOf(dialSameNetwork({ machineId: MACHINE_ID, discover: async () => [], webSocket: nodeWebSocketFactory }))).toBe('notFound')
   })
 
   it('no answer: the known addresses refuse', async () => {
-    expect(await reasonOf(dialSameNetwork({ runtimeId: RUNTIME_ID, addresses: ['127.0.0.1:1'], webSocket: nodeWebSocketFactory }))).toBe('noAnswer')
+    expect(await reasonOf(dialSameNetwork({ machineId: MACHINE_ID, addresses: ['127.0.0.1:1'], webSocket: nodeWebSocketFactory }))).toBe('noAnswer')
   })
 })
 
@@ -134,9 +134,9 @@ describe('same-network listener', () => {
       store: { get: () => file, update: (fn) => { file = fn(file) }, subscribe: () => () => {} },
     })
     const rpc = new RpcServer({ version: 'test', lifecycle: createLifecycleBus() })
-    const peers = createNetworkPeers({ rpc, runtimeKeys, pairing, handshakeTimeoutMs: 2_000 })
-    lan = await serveSameNetwork({ runtimeId: RUNTIME_ID, peers, host: '127.0.0.1', port: 0, advertise: false, isAllowed, heartbeatMs })
-    return sameNetworkUrl(`127.0.0.1:${lan.port}`, RUNTIME_ID)!
+    const peers = createNetworkPeers({ channels: { machine: (channel) => rpc.serve(channel), workspace: (_id, channel) => channel.close() }, runtimeKeys, pairing, handshakeTimeoutMs: 2_000 })
+    lan = await serveSameNetwork({ machineId: MACHINE_ID, peers, host: '127.0.0.1', port: 0, advertise: false, isAllowed, heartbeatMs })
+    return sameNetworkUrl(`127.0.0.1:${lan.port}`, MACHINE_ID)!
   }
 
   function dial(url: string): Promise<'open' | 'closed'> {

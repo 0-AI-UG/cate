@@ -45,7 +45,7 @@ export const ONBOARDING_STEPS: OnboardingStep[] = [
     target: '[data-app-sidebar="left"]',
     tight: true,
     title: 'Your workspaces',
-    body: 'Open, switch, or join workspaces from the sidebar.',
+    body: 'Open and switch workspaces from the sidebar.',
   },
   {
     id: 'palette',
@@ -56,10 +56,9 @@ export const ONBOARDING_STEPS: OnboardingStep[] = [
   },
   {
     id: 'phone',
-    // An open workspace row's Share button; with none, a centered card.
     target: '[data-onboarding="share"]',
     title: 'Take it with you',
-    body: 'Share a workspace to follow your agents from your phone or another computer.',
+    body: 'Connect your phone or another computer to follow your agents from there.',
   },
   {
     id: 'done',

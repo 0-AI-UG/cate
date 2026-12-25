@@ -8,14 +8,14 @@ import { PersistentPanelHost } from '../ui/client/host/PersistentPanelHost'
 import { FileDropOverlay, useFileDropTracker } from '../ui/client/layout/drag'
 import { MainWindowView, WindowView } from '../ui/client/layout/windows'
 import { ClientOverlays, FileViewsHost, LeftSidebarReopen, Sidebar, WelcomePage, WindowIdContext, WorkspaceScope, useLeftChromeInset, useShortcuts, useShownWorkspaceId, useWindowControlsInset, useWorkspaceBlock, WorkspaceGate } from '../ui/app'
-import { useWorkspaceList } from '../ui/client/workspaces'
+import { useMachineList } from '../ui/client/machines'
 import type { DesktopClient } from './boot'
 import { PerfHud } from './perf/PerfHud'
 import { MacTrafficLightStrip, TitleBar } from './WindowChrome'
 import { useWebviewReadyWorkspaces } from './webviews'
 
 function useWindowTitle(client: DesktopClient, workspaceId: string | null): void {
-  const { entries } = useWorkspaceList(client.workspaces)
+  const { entries } = useMachineList(client.machines)
   const name = entries.find((entry) => entry.id === workspaceId)?.name?.trim()
   useEffect(() => {
     void client.api.window.setTitle(name ? `${name} · Cate` : 'Cate').catch(() => {})
@@ -25,7 +25,7 @@ function useWindowTitle(client: DesktopClient, workspaceId: string | null): void
 /** Surfaces mount only for workspaces whose partition is prepared. */
 function Surfaces({ client, windowId, hidden }: { client: DesktopClient; windowId: string | null; hidden: boolean }) {
   const ready = useWebviewReadyWorkspaces(client.partitions)
-  const { open } = useWorkspaceList(client.workspaces)
+  const { open } = useMachineList(client.machines)
   const workspaceIds = useMemo(() => open.filter((id) => ready.includes(id)), [open, ready])
   return <PersistentPanelHost workspaceIds={workspaceIds} windowId={windowId} hidden={hidden} Scope={WorkspaceScope} />
 }

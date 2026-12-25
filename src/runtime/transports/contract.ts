@@ -4,7 +4,7 @@
 export type TransportKind = 'local' | 'network'
 
 /** Sockets carry a byte stream and need length prefixes; WebSocket and WebRTC
- *  carry one frame per message. The argument to `framePortOver`. */
+ *  carry one frame per message. The argument to `linkOver`. */
 export const FRAME_MODE = { local: 'stream', network: 'message' } as const satisfies Record<TransportKind, 'stream' | 'message'>
 
 export * from './contract/sameNetwork'

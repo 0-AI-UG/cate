@@ -67,7 +67,7 @@ beforeEach(() => {
     root: '/repo',
     agentsDir: dir,
     trust: { isTrusted: () => true, requireTrusted: () => {} },
-    settings: { agentHookInjection: () => ({}), panelRelationsEnabled: () => true },
+    settings: { agentHookInjection: () => ({}) },
     panelContent: async () => null, skills: { automatic: () => [], mark: () => '', reference: async () => ({ description: '', path: null }) }, relationRole: () => undefined,
     hostsAgent: () => false,
     document: {

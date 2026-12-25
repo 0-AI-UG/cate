@@ -1,11 +1,11 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isRpcError, RpcError } from '@kernel/rpc/contract'
 import { applyOp, createDocument, MAIN_WINDOW, opChanges, type DocChange, type WorkspaceDocument } from '@workspace/document/contract'
 import type { SkillEntry } from '../contract'
-import { createSkillsRuntime, type SkillsRuntime } from './service'
+import { createSkillsRuntime, type SkillsRuntime, type SkillsRuntimeDeps } from './service'
 
 const BUNDLED = path.join(process.cwd(), 'skills')
 
@@ -59,7 +59,7 @@ beforeEach(async () => {
   service = createService()
 })
 
-function createService(): SkillsRuntime {
+function createService(fetch: SkillsRuntimeDeps['fetch'] = fakeFetch): SkillsRuntime {
   return createSkillsRuntime({
     root,
     dataPaths: { skillSources: path.join(dataDir, 'skills/sources.json') },
@@ -68,9 +68,10 @@ function createService(): SkillsRuntime {
       requireTrusted: () => { if (!trusted) throw new RpcError('untrusted') },
     },
     document: { get: () => doc, apply: (op) => { for (const next of opChanges(op)) change(next) } },
-    cliSkillEnabled: () => cliSkill,
+    cliEnabled: () => cliSkill,
     bundledSkillsDir: BUNDLED,
-    fetch: fakeFetch,
+    fetch,
+    githubToken: async () => undefined,
     listCheckouts: () => checkouts,
   })
 }
@@ -190,6 +191,31 @@ describe('opening a workspace', () => {
   })
 })
 
+describe('closing a workspace', () => {
+  it('ends a restore that fetches, and writes nothing after', async () => {
+    await put('.cate/skills.json', JSON.stringify(MANIFEST))
+    // One file of the skill arrives, the other hangs until it is cut off.
+    let hanging = false
+    service = createService(async (url, init) => {
+      if (!url.endsWith('/refs/guide.md')) return fakeFetch(url)
+      hanging = true
+      return await new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')))
+      })
+    })
+    let restored = false
+    const restoring = service.restore().finally(() => { restored = true })
+    await vi.waitFor(() => expect(hanging).toBe(true))
+    await service.dispose()
+    expect(restored).toBe(true)
+    await restoring
+    expect(await exists('.cate/skills/demo')).toBe(false)
+    await expect(service.install(demoEntry)).rejects.toMatchObject({ code: 'gone' })
+    await expect(service.restore()).rejects.toMatchObject({ code: 'gone' })
+    expect(await exists('.cate/skills/demo')).toBe(false)
+  })
+})
+
 describe('what an agent is told', () => {
   it('the file in its own directory, in the root and in a worktree', async () => {
     const checkout = await worktree('feature')
@@ -266,6 +292,7 @@ describe('the rest', () => {
     await service.dispose()
     const file = JSON.parse(await fs.readFile(path.join(dataDir, 'skills/sources.json'), 'utf8'))
     expect(file.sources).toEqual([{ id: expect.any(String), repo: 'Foo/Bar', path: 'skills' }])
+    service = createService()
     await service.removeSource('foo/bar')
     expect(await service.listSources()).toEqual({ sources: [], removed: [] })
   })

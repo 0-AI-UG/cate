@@ -1,64 +1,63 @@
-// "Open a workspace" on a machine this device runs commands on (SSH, WSL):
-// check (and, the first time, install) the runtime there, shown on its own,
-// then pick or create the folder and open it as a workspace. Its connection runs the machine's
-// bridge, which starts the runtime whenever nothing answers.
+// "Open a folder" on another machine, however it is reached: connect to it,
+// then pick or create the folder and open it as a workspace.
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { FolderList } from '../../workspace/files'
-import { ListDialog, ListField, ListRow, MUTED_TEXT, Spinner, isMacKeyboard, isTextEntry, keyLabel, useListNavigation, type ListRowNavProps } from '../../kernel/interaction'
+import { ListDialog, ListField, ListRow, MUTED_TEXT, Spinner, isMacKeyboard, isTextEntry, keyLabel, useListNavigation } from '../../kernel/interaction'
 import { shortcutMatches, storedShortcut } from '@kernel/interaction/contract'
 import { errorMessage } from '@kernel/interaction'
-import { machineKey, machineLabel, type Machine, type MachineSetup, type RuntimeInstallProgress, type SshDirListing } from '@runtime/daemon/contract'
+import type { FolderListing } from '@runtime/workspaces/contract'
+import { useConnectionState } from '../../client/connections'
 import { clientApp } from '../app'
-import { selectWorkspace } from '../navigation'
+import { addFolder, selectWorkspace } from '../navigation'
+import { connectionActions, statusOf } from '../sidebar/connectionStatus'
+import { useMachineConnection } from '../sidebar/MachineHeading'
 import { useUIStore } from '../state/uiStore'
-import { InstallProgressView, useInstallProgress } from '../workspace/installProgress'
+import { installTargetOf, useInstallProgress } from '../workspace/installProgress'
 import { joinPath, parentDir } from '@workspace/files/contract'
+import { MachineSetupView } from './MachineSetupView'
 import { crumbsOf } from './paths'
 
 /** The dialog's own key for "Go to a path…". */
 const GOTO_KEY = storedShortcut('l', { command: true })
 
-type Step = 'checking' | 'browse' | 'opening'
+export function MachineFolderDialog(): JSX.Element | null {
+  const machine = useUIStore((s) => s.folderMachine)
+  return machine ? <FolderDialog key={machine} machine={machine} /> : null
+}
 
-export function MachineFolderDialog({ machine, setup, lastPath, onReady, onOpened, onClose }: {
-  machine: Machine
-  setup: MachineSetup
-  /** The folder opened last on this machine, listed first. */
-  lastPath?: string
-  /** The machine answered and has the runtime. */
-  onReady?: () => void
-  onOpened?: (path: string) => void
-  onClose: () => void
-}): JSX.Element {
-  const [step, setStep] = useState<Step>('checking')
-  const [listing, setListing] = useState<SshDirListing | null>(null)
+function FolderDialog({ machine }: { machine: string }): JSX.Element {
+  const { machines } = clientApp()
+  const connection = useMachineConnection(machine)
+  const state = useConnectionState(connection)
+  const connected = state.kind === 'connected'
+  const [opening, setOpening] = useState(false)
+  const [listing, setListing] = useState<FolderListing | null>(null)
+  const onClose = () => useUIStore.getState().openFolderDialog(null)
+  /** The workspace opened last on this machine: browsing starts there. */
+  const [lastPath] = useState(() => machines.getSnapshot().recent.find((entry) => entry.machine === machine)?.root)
   /** The list's `setActive`, for `open` (the list is set up below, from the listing). */
   const setActiveRow = useRef<(index: number) => void>(() => {})
-  const [home, setHome] = useState('')
   /** The path typed into "Go to a path…" while it is open. */
   const [pathInput, setPathInput] = useState<string | null>(null)
   const [newFolder, setNewFolder] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [attempt, setAttempt] = useState(0)
-  const install = useInstallProgress(step === 'checking' ? machineKey(machine) : null)
+  const install = useInstallProgress(listing ? null : installTargetOf(machine))
   // Set on every mount: StrictMode unmounts and remounts once in dev.
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
     return () => { mounted.current = false }
   }, [])
-  // Read when the check ends, so a new callback does not check again.
-  const ready = useRef({ onReady, lastPath })
-  ready.current = { onReady, lastPath }
+  useEffect(() => { machines.connect(machine) }, [machines, machine])
 
   /** Lists `path`; null when it cannot. */
-  const open = useCallback(async (path: string): Promise<SshDirListing | null> => {
+  const open = useCallback(async (path: string): Promise<FolderListing | null> => {
     setLoading(true)
     setError(null)
     try {
-      const next = await setup.listDir(machine, path)
+      const next = await machines.connect(machine).api.workspaces.listFolders({ path })
       if (!mounted.current) return null
       setListing(next)
       setActiveRow.current(0)
@@ -71,43 +70,23 @@ export function MachineFolderDialog({ machine, setup, lastPath, onReady, onOpene
     } finally {
       if (mounted.current) setLoading(false)
     }
-  }, [machine, setup])
+  }, [machine, machines])
 
-  // Each run owns its check: its cleanup drops what it reports and stops what
-  // still runs on the machine (an install can take minutes), so a run
-  // cancelled by StrictMode or a close never reaches the dialog.
+  // A folder that is gone since falls back to the home folder.
+  const browsing = listing !== null
   useEffect(() => {
-    let ignore = false
-    setStep('checking')
-    setError(null)
-    void (async () => {
-      try {
-        const status = await setup.ensureRuntime(machine)
-        if (ignore) return
-        setHome(status.home)
-        setStep('browse')
-        const { onReady, lastPath } = ready.current
-        onReady?.()
-        // A folder that is gone since falls back to the home folder.
-        if (!(lastPath && await open(lastPath)) && !ignore) await open(status.home)
-      } catch (err) {
-        if (!ignore) setError(errorMessage(err, 'Could not set up the machine.'))
-      }
-    })()
-    return () => {
-      ignore = true
-      void setup.cancel(machine).catch(() => {})
-    }
-  }, [machine, open, setup, attempt])
+    if (!connected || browsing) return
+    void (async () => { if (!(lastPath && await open(lastPath)) && mounted.current) await open('') })()
+  }, [connected, browsing, lastPath, open])
 
   const createFolder = async () => {
     if (!listing || !newFolder?.trim()) return
     setLoading(true)
     setError(null)
     try {
-      const created = await setup.mkdir(machine, joinPath(listing.path, newFolder.trim()))
+      const { path } = await machines.connect(machine).api.workspaces.createFolder({ path: joinPath(listing.path, newFolder.trim()) })
       setNewFolder(null)
-      await open(created)
+      await open(path)
     } catch (err) {
       setError(errorMessage(err, 'Could not create the folder.'))
       setLoading(false)
@@ -115,30 +94,32 @@ export function MachineFolderDialog({ machine, setup, lastPath, onReady, onOpene
   }
 
   const openWorkspace = async () => {
-    const target = listing
-    if (!target || step !== 'browse' || loading) return
-    setStep('opening')
+    if (!listing || opening || loading) return
+    setOpening(true)
     try {
-      const entry = await clientApp().workspaces.addMachine(machine, target.path)
-      onOpened?.(target.path)
+      const id = await addFolder(machine, listing.path)
+      if (!id) {
+        if (mounted.current) setOpening(false)
+        return
+      }
       onClose()
       useUIStore.getState().closeOverlay()
       useUIStore.getState().closeWorkspacePicker()
-      await selectWorkspace(entry.id)
+      await selectWorkspace(id)
     } catch (err) {
       if (!mounted.current) return
       setError(errorMessage(err, 'Could not open the folder.'))
-      setStep('browse')
+      setOpening(false)
     }
   }
 
-  const busy = step !== 'browse' || loading
+  const busy = opening || loading
   const listRef = useRef<HTMLDivElement>(null)
   // A clicked row or crumb is gone once the next folder lists: keys stay with the list.
   useEffect(() => {
     const list = listRef.current
     if (list && newFolder === null && pathInput === null && !list.contains(document.activeElement)) list.focus({ preventScroll: true })
-  }, [listing, newFolder, pathInput, step])
+  }, [listing, newFolder, pathInput, opening])
   const up = listing && parentDir(listing.path) !== listing.path ? parentDir(listing.path) : null
   const folders = listing && !loading
     ? listing.dirs.map((name) => {
@@ -148,38 +129,40 @@ export function MachineFolderDialog({ machine, setup, lastPath, onReady, onOpene
     : null
   const gotoRow = (folders?.length ?? 0) + 2
   const startGoto = () => { if (listing && !busy) { setError(null); setPathInput(listing.path) } }
-  const where = machineLabel(machine)
-  const kind = machine.kind === 'ssh' ? 'SSH' : 'WSL'
+  const where = machines.machine(machine)?.name ?? 'the computer'
+  const status = connected || state.kind === 'connecting' ? null : statusOf(connection, state)
+  const failure = listing ? null : status ? status.message : error
+  const actions = status ? connectionActions(connection, state) : failure ? [{ label: 'Try again', run: () => void open('') }] : []
 
   const folderCount = folders?.length ?? 0
   const newFolderRow = folderCount + 1
   /** 0: "Open this folder"; then the folders, the new-folder row and "Go to a path…".
-   *  While checking: "Try again" once it failed. */
+   *  Before the folders: what to do once connecting failed. */
   const nav = useListNavigation({
-    count: step === 'checking' ? (error ? 1 : 0) : gotoRow + 1,
-    isEnabled: (index) => step === 'checking' || (!busy && !!listing && (
+    count: browsing ? gotoRow + 1 : actions.length,
+    isEnabled: (index) => !browsing || (!busy && (
       index === newFolderRow ? folders !== null && newFolder === null
         : index === gotoRow ? pathInput === null
           : true)),
-    numbered: step !== 'checking',
+    numbered: browsing,
     onPick: (index) => {
-      if (step === 'checking') setAttempt((n) => n + 1)
+      if (!browsing) actions[index].run()
       else if (index === 0) void openWorkspace()
       else if (index <= folderCount) void open(folders![index - 1].path)
       else if (index === newFolderRow) { setError(null); setNewFolder('') }
       else startGoto()
     },
-    onRight: (index) => { if (step !== 'checking' && index > 0 && index <= folderCount) void open(folders![index - 1].path) },
-    pickLabel: step === 'checking' ? 'Try again' : 'Select',
-    extraHints: step === 'checking' ? [] : [{ keys: ['→'], label: 'Open' }],
+    onRight: (index) => { if (browsing && index > 0 && index <= folderCount) void open(folders![index - 1].path) },
+    pickLabel: 'Select',
+    extraHints: browsing ? [{ keys: ['→'], label: 'Open' }] : [],
   })
   setActiveRow.current = nav.setActive
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (step !== 'checking' && shortcutMatches(event, GOTO_KEY, isMacKeyboard())) { event.preventDefault(); startGoto(); return }
+    if (browsing && shortcutMatches(event, GOTO_KEY, isMacKeyboard())) { event.preventDefault(); startGoto(); return }
     // ⌫ goes up, outside the new folder's and the path's fields.
     const plain = !event.metaKey && !event.ctrlKey && !event.altKey
-    if (step !== 'checking' && event.key === 'Backspace' && plain && !isTextEntry(event.target)) {
+    if (browsing && event.key === 'Backspace' && plain && !isTextEntry(event.target)) {
       event.preventDefault()
       if (up && !busy) void open(up)
       return
@@ -190,42 +173,36 @@ export function MachineFolderDialog({ machine, setup, lastPath, onReady, onOpene
   const onEscape = () => {
     if (newFolder !== null) setNewFolder(null)
     else if (pathInput !== null) setPathInput(null)
-    else if (step !== 'opening') onClose()
+    else if (!opening) onClose()
   }
 
   return (
     <ListDialog
-      onClose={() => { if (step !== 'opening') onClose() }}
+      onClose={() => { if (!opening) onClose() }}
       onEscape={onEscape}
-      ariaLabel={`Open a workspace on ${where}`}
+      ariaLabel={`Open a folder on ${where}`}
       width={560}
-      title={`Open a workspace on ${where}`}
-      subtitle={`${kind} · ${step === 'checking' ? (error ? 'not ready' : 'connecting') : 'runtime ready'}`}
+      title={`Open a folder on ${where}`}
       hints={nav.hints}
-      escapeLabel={step === 'checking' ? 'Cancel' : newFolder !== null || pathInput !== null ? 'Back' : 'Close'}
+      escapeLabel={!browsing ? 'Cancel' : newFolder !== null || pathInput !== null ? 'Back' : 'Close'}
       onKeyDown={onKeyDown}
     >
-      {step === 'checking' ? (
-        <MachineSetupView
-          where={where}
-          install={install}
-          error={error}
-          retry={nav.rowProps(0)}
-        />
+      {!browsing ? (
+        <MachineSetupView where={where} install={install} error={failure} actions={actions.map((action) => action.label)} rowProps={nav.rowProps} />
       ) : (
         <div ref={listRef} role="listbox" aria-label="Folders" tabIndex={0} className="flex max-h-[54vh] min-h-0 flex-col gap-px overflow-y-auto outline-none">
           <ListRow
-            icon={step === 'opening' ? <Spinner size={14} /> : undefined}
-            label={step === 'opening' ? 'Opening' : 'Open this folder'}
-            detail={listing?.path}
+            icon={opening ? <Spinner size={14} /> : undefined}
+            label={opening ? 'Opening' : 'Open this folder'}
+            detail={listing.path}
             detailClassName={`font-mono ${MUTED_TEXT}`}
             {...nav.rowProps(0)}
             // Opening keeps the row lit, with its spinner.
-            disabled={(busy && step !== 'opening') || !listing}
+            disabled={loading}
           />
           {error && <div role="alert" className="px-2.5 py-1 text-[12px] text-danger">{error}</div>}
           <FolderList
-            crumbs={listing ? crumbsOf(listing.path) : []}
+            crumbs={crumbsOf(listing.path)}
             onCrumb={(path) => void open(path)}
             canGoUp={up !== null}
             entries={folders}
@@ -242,7 +219,7 @@ export function MachineFolderDialog({ machine, setup, lastPath, onReady, onOpene
                 autoFocus
                 mono
                 aria-label="Folder path"
-                placeholder={home}
+                placeholder="~"
                 value={pathInput}
                 disabled={busy}
                 onChange={(e) => setPathInput(e.target.value)}
@@ -258,38 +235,5 @@ export function MachineFolderDialog({ machine, setup, lastPath, onReady, onOpene
         </div>
       )}
     </ListDialog>
-  )
-}
-
-/** Before the folders: reaching the machine and, the first time, installing
- *  the runtime there, or why that failed (with a row to try again). */
-function MachineSetupView({ where, install, error, retry }: {
-  where: string
-  install: RuntimeInstallProgress | null
-  error: string | null
-  /** The "Try again" row's list props. */
-  retry: ListRowNavProps
-}): JSX.Element {
-  return (
-    <div className="flex flex-col gap-1.5 px-2.5 pb-1.5 pt-1">
-      {error ? (
-        <>
-          <span className="text-[13px] text-primary">Could not set up {where}</span>
-          <span role="alert" className={`break-words text-[12px] leading-relaxed ${MUTED_TEXT}`}>{error}</span>
-          <div role="listbox" aria-label="Setup" tabIndex={0} autoFocus className="-mx-2.5 mt-1 outline-none">
-            <ListRow label="Try again" {...retry} />
-          </div>
-        </>
-      ) : install ? (
-        <>
-          <span className="text-[13px] text-primary">Setting up {where}</span>
-          <div className="mt-2 w-full text-left"><InstallProgressView progress={install} where={where} /></div>
-        </>
-      ) : (
-        <>
-          <span role="status" className="flex items-center gap-2 text-[13px] text-primary"><Spinner size={14} />Connecting to {where}</span>
-        </>
-      )}
-    </div>
   )
 }

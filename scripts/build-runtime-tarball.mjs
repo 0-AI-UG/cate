@@ -16,7 +16,7 @@
 //     cate/bin/cate[.cmd]                  (launcher shims → bundled node)
 //     skills/<name>/                       (bundled agent skills: SKILL.md, references/)
 //     BUILD                                (the build id: the install dir's
-//                                          name, ~/.cate/runtime/<build>/)
+//                                          name, ~/.cate-dev/runtime/<build>/)
 //
 // Beside the tarball: <tarball>.sha256 (`<hex>  <name>`), which installs
 // check a release download against.
@@ -83,7 +83,7 @@ const fwd = (from, to) => path.relative(from, to).split(path.sep).join('/') || '
 const args = process.argv.slice(2)
 const useDocker = args.includes('--docker')
 // --install (dev): skip the tarball and install the stage straight into
-// ~/.cate/runtime/<build>/, where the app looks first. No-op when that build
+// ~/.cate-dev/runtime/<build>/, where the dev app looks first. No-op when that build
 // is already installed.
 const installOnly = args.includes('--install')
 const targetArg = valueOf('--target') ?? `${plat(process.platform)}-${process.arch}`
@@ -99,7 +99,9 @@ if (installOnly && targetArg !== `${plat(process.platform)}-${process.arch}`) {
 }
 
 const buildId = JSON.parse(runtimeBuildOptions.define.__CATE_BUILD__)
-const runtimeDir = path.join(os.homedir(), '.cate', 'runtime')
+// The home `npm run dev` uses (scripts/dev.mjs).
+const cateHome = path.resolve(process.env.CATE_HOME || path.join(os.homedir(), '.cate-dev'))
+const runtimeDir = path.join(cateHome, 'runtime')
 const installDir = path.join(runtimeDir, buildId)
 if (installOnly && existsSync(path.join(installDir, '.ok'))) {
   console.log(`[runtime] ${buildId} already installed at ${installDir}`)
@@ -671,21 +673,18 @@ function unzipInto(zipPath, destDir) {
   execFileSync('tar', ['-xf', path.basename(zipPath), '-C', fwd(path.dirname(zipPath), destDir)], { stdio: 'ignore', cwd: path.dirname(zipPath) })
 }
 /** Only release runtimes prune installs, so each source change would leave a
- *  dev install behind: remove the other installs of this version that no live
- *  daemon or desktop shell uses. */
+ *  dev install behind: remove the other installs of this version that neither
+ *  the live daemon nor a desktop shell uses. */
 function pruneDevInstalls() {
-  const live = new Set()
-  const workspaces = path.join(os.homedir(), '.cate', 'workspaces')
-  for (const id of existsSync(workspaces) ? readdirSync(workspaces) : []) {
-    try {
-      const info = JSON.parse(readFileSync(path.join(workspaces, id, 'runtime.json'), 'utf-8'))
-      process.kill(info.pid, 0)
-      live.add(info.build)
-    } catch { /* no runtime, or not running */ }
-  }
+  let live = null
+  try {
+    const info = JSON.parse(readFileSync(path.join(cateHome, 'machine', 'runtime.json'), 'utf-8'))
+    process.kill(info.pid, 0)
+    live = info.build
+  } catch { /* no daemon, or not running */ }
   const version = buildId.split('+')[0]
   for (const name of readdirSync(runtimeDir)) {
-    if (name === buildId || live.has(name) || !name.startsWith(`${version}+`)) continue
+    if (name === buildId || name === live || !name.startsWith(`${version}+`)) continue
     // Both daemons and desktop shells pin installs they may still need.
     const markers = path.join(runtimeDir, name, 'in-use')
     const pinned = (existsSync(markers) ? readdirSync(markers) : []).some((pid) => {

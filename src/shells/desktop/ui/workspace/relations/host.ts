@@ -29,8 +29,6 @@ export interface RelationUiHost {
   document(workspaceId: string): RelationDocument | null
   /** Fires when documents open or close. */
   subscribeDocuments(listener: () => void): () => void
-  /** Workspace setting `panelRelationsEnabled`; null while not open. */
-  relationsEnabled(workspaceId: string): { get(): boolean; subscribe(listener: () => void): () => void } | null
   definitions(): readonly RelationPanelKind[]
   /** The placeholder a connection dropped on empty canvas opens, which
    *  becomes the type the user picks (client/host's `placeholderDefinition`
@@ -45,7 +43,6 @@ const noSubscribe = () => () => {}
 const NO_HOST: RelationUiHost = {
   document: () => null,
   subscribeDocuments: noSubscribe,
-  relationsEnabled: () => null,
   definitions: () => [],
   placeholder: () => undefined,
   createPanel: () => null,
@@ -73,10 +70,6 @@ function subscribeHost(listener: () => void): () => void {
 /** A panel type's relation role, from its definition. */
 export function relationRoleOf(type: string): RelationRole | undefined {
   return host.definitions().find((definition) => definition.type === type)?.relation
-}
-
-export function relationsEnabled(workspaceId: string): boolean {
-  return host.relationsEnabled(workspaceId)?.get() ?? true
 }
 
 const EMPTY_PANELS: WorkspaceDocument['panels'] = {}
@@ -120,21 +113,6 @@ export function useRelationMap(workspaceId: string): WorkspaceDocument['relation
 
 export function useRelationCanvases(workspaceId: string): WorkspaceDocument['canvases'] {
   return useDocumentValue(workspaceId, (doc) => doc?.canvases ?? EMPTY_CANVASES)
-}
-
-export function useRelationsEnabled(workspaceId: string): boolean {
-  const subscribe = useCallback((listener: () => void) => {
-    let stop: () => void = () => {}
-    const bind = () => {
-      stop()
-      stop = host.relationsEnabled(workspaceId)?.subscribe(listener) ?? (() => {})
-    }
-    bind()
-    const stopDocs = host.subscribeDocuments(() => { bind(); listener() })
-    const stopHost = subscribeHost(() => { bind(); listener() })
-    return () => { stopHost(); stopDocs(); stop() }
-  }, [workspaceId])
-  return useSyncExternalStore(subscribe, () => relationsEnabled(workspaceId))
 }
 
 // --- The canvas the UI is drawn on --------------------------------------------

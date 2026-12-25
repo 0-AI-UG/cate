@@ -52,18 +52,18 @@ Open a folder and it becomes a workspace. There is nothing to configure.
 - **Needs attention.** The sidebar lists every agent waiting on you, across workspaces. Click one to jump to it.
 - **Everything on the canvas.** Terminals, Monaco editors, browsers, reviews of agent changes, and PDF, image and Markdown viewers. Float them, dock them into tabs and splits, or move them into their own window.
 - **Connected panels.** Draw a line from a browser, editor, note or another agent to an agent, and its context flows there with the next prompt.
-- **Share a live workspace.** Pair another computer or your iPhone with a QR code. Everyone sees the same terminals, agents and layout, live, end-to-end encrypted.
+- **Your computers, everywhere.** Connect another computer or your iPhone once with a QR code and open every workspace on it. Everyone sees the same terminals, agents and layout, live, end-to-end encrypted.
 - **Local or remote.** Open a folder on your machine, an SSH host or a WSL distro. Terminals, git and agents run where the files are.
 - **Sessions survive restarts.** Terminals come back with their scrollback and each agent resumes its conversation.
 - **A CLI for agents.** Inside a Cate terminal, `cate` lets an agent drive a browser panel, read another terminal, open files and start or prompt other agents.
 
 Press `Cmd+K` for everything else. Shortcuts are rebindable in Settings.
 
-## Sharing and remote workspaces
+## Connecting devices
 
-Every workspace has a small background runtime on the machine that holds its files. Click **Share** to pair another device: on the same network, or from anywhere through Cate Connect. Paired devices get full access to the workspace, and removing a device disconnects it at once.
+Cate runs in the background on each computer and serves all the workspaces there. Choose **Share** to pair another one: on the same network, or from anywhere through Cate Connect. A connected device can open every workspace on that computer and use it as you, and removing it disconnects it at once.
 
-Workspace Settings → Availability decides what happens when you quit Cate: finish running work and stop, stay available, or stop right away. Clients and runtimes update together; Cate updates older runtimes for you.
+When you quit Cate, agents finish what they are doing and then the workspace stops. Cate asks first if a command would end. Keep awake keeps everything running, and on a server workspaces just keep running. Cate keeps your computers on the same version for you.
 
 ## Contributing
 

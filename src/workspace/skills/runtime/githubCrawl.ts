@@ -41,19 +41,31 @@ export async function fetchWithTimeout(fetchImpl: FetchLike, url: string, header
   }
 }
 
+/** Asks GitHub with the sign-in, if there is one. A sign-in GitHub refuses
+ *  (expired, or not allowed in the organization) must not hide a public repo,
+ *  so it is asked again without. */
+async function ghFetch(gh: GithubAccess, url: string, headers: Record<string, string>): Promise<Response> {
+  if (gh.token) {
+    const res = await fetchWithTimeout(gh.fetch, url, { ...headers, 'Authorization': `Bearer ${gh.token}` })
+    if (res.status !== 401 && res.status !== 403) return res
+  }
+  return fetchWithTimeout(gh.fetch, url, headers)
+}
+
 /** Why GitHub refused, for the person who named the repo. */
-function refusal(repo: string, status: number): string {
-  if (status === 404) return `GitHub has no ${repo}, or no such branch in it, or it is private.`
+function refusal(repo: string, status: number, signedIn: boolean): string {
+  if (status === 404) {
+    const why = signedIn ? 'your GitHub account cannot see it.' : 'it is private. Sign in to GitHub in Settings to use private repositories.'
+    return `GitHub has no ${repo}, or no such branch in it, or ${why}`
+  }
   if (status === 403 || status === 429) return 'GitHub answers no more requests for now. Try again later.'
   return `GitHub answered ${status} for ${repo}.`
 }
 
 async function ghJson<T>(repo: string, route: string, gh: GithubAccess): Promise<T> {
   const { owner, name } = parseRepo(repo)
-  const headers: Record<string, string> = { 'Accept': 'application/vnd.github+json', 'User-Agent': 'Cate-skills' }
-  if (gh.token) headers['Authorization'] = `Bearer ${gh.token}`
-  const res = await fetchWithTimeout(gh.fetch, `https://api.github.com/repos/${owner}/${name}${route}`, headers)
-  if (!res.ok) throw new Error(refusal(repo, res.status))
+  const res = await ghFetch(gh, `https://api.github.com/repos/${owner}/${name}${route}`, { 'Accept': 'application/vnd.github+json', 'User-Agent': 'Cate-skills' })
+  if (!res.ok) throw new Error(refusal(repo, res.status, !!gh.token))
   return (await res.json()) as T
 }
 
@@ -73,9 +85,7 @@ async function getTree(repo: string, ref: string, gh: GithubAccess): Promise<Tre
 async function rawFetch(repo: string, ref: string, filePath: string, gh: GithubAccess): Promise<Response> {
   const { owner, name } = parseRepo(repo)
   const segs = filePath.split('/').map(encodeURIComponent).join('/')
-  const headers: Record<string, string> = { 'User-Agent': 'Cate-skills' }
-  if (gh.token) headers['Authorization'] = `Bearer ${gh.token}`
-  const res = await fetchWithTimeout(gh.fetch, `https://raw.githubusercontent.com/${owner}/${name}/${encodeURIComponent(ref)}/${segs}`, headers)
+  const res = await ghFetch(gh, `https://raw.githubusercontent.com/${owner}/${name}/${encodeURIComponent(ref)}/${segs}`, { 'User-Agent': 'Cate-skills' })
   if (!res.ok) throw new Error(`raw ${res.status} for ${filePath}`)
   return res
 }

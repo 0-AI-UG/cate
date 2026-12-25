@@ -150,16 +150,6 @@ describe('PanelConnectionLayer', () => {
     expect(strokes()).toEqual(['var(--focus-blue)', 'var(--focus-blue)'])
   })
 
-  it('hides relations when disabled', () => {
-    const view = open(standardDocument(), false)
-    connect(WS, panelEnd('agent'), panelEnd('worker'))
-    settings.setEnabled(false)
-    render(view)
-    expect(container.querySelector('[data-panel-connection="relation"]')).toBeNull()
-    expect(mark()).toBeNull()
-    expect(container.querySelector('[data-panel-connection]')).toBeNull()
-  })
-
   it('points each connection at its target with an arrowhead on the target\'s edge', () => {
     const doc = docWith(
       [panel('a', 'terminal'), panel('b', 'browser')],

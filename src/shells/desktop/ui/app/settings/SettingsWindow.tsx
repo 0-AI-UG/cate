@@ -1,8 +1,10 @@
-// The settings window: a nav (search, grouped pages, scroll-spy) beside a
-// scrollable column of pages. One list holds two sections: while a workspace
-// is active, Workspace (that workspace's settings, for everyone in it, agents
-// first), then Device (client settings), each under its own heading. With no
-// workspace only the device pages exist. A search spans both.
+// The settings window: a nav (search, pages, scroll-spy) beside a
+// scrollable column of pages. One list holds two sections, named by what they
+// change and not by where they are saved, since both are often on the same
+// computer: Workspaces (how agents, terminals and sharing work on a computer,
+// for everyone using it), then Personal (how Cate looks and responds to this
+// person, wherever they work). With several computers known, the Workspaces
+// heading picks which one; it starts with the shown workspace's.
 //
 // The search box filters rows across every page (SettingsSearchContext from
 // kernel/interaction); empty pages collapse and the nav lists only pages with matches.
@@ -10,53 +12,31 @@
 // pages beside it.
 
 import { DropdownSelect, SearchField, Tooltip } from '../../kernel/interaction'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Braces as BracketsCurly,
   FolderOpen,
-  GitBranch,
-  Laptop,
-  LayoutDashboard,
   RotateCcw,
-  Server,
-  Settings2,
-  Sparkles,
-  Wrench,
+  User,
   type LucideIcon,
 } from 'lucide-react'
-import { workspaceLocation, type WorkspaceListSnapshot } from '@client/workspaces'
+import { machineOf, THIS_MACHINE } from '@client/machines'
 import { SettingsSearchContext } from '../../kernel/interaction'
 import { clientSettingsTable } from '../../../settings'
 import { clientSettings } from '../../kernel/settings'
 import { createLogger } from '@kernel/log/contract'
 import { OverlayHeader, OverlayModal } from '../chrome/chrome'
 import { useDesktopPort } from '../desktop'
-import { tryClientApp } from '../app'
-import { SETTINGS_GROUPS, SETTINGS_SCOPES, resolveSectionId, useSettingsPages, visiblePages, type SettingsGroup, type SettingsPage, type SettingsScope } from './registry'
+import { clientApp } from '../app'
+import { useMachineList } from '../../client/machines'
+import { SETTINGS_SCOPES, resolveSectionId, useSettingsPages, type SettingsPage, type SettingsScope } from './registry'
+import { useMachineAnswers, WhileConnected } from './WhileConnected'
 
 const log = createLogger('settings')
 
 const SCOPE_ICONS: Record<SettingsScope, LucideIcon> = {
-  client: Laptop,
-  workspace: FolderOpen,
-}
-
-const GROUP_ICONS: Record<SettingsGroup, LucideIcon> = {
-  general: Settings2,
-  runtime: Server,
-  layout: LayoutDashboard,
-  tools: Wrench,
-  sourceControl: GitBranch,
-  agents: Sparkles,
-}
-
-const NO_WORKSPACES: WorkspaceListSnapshot = { entries: [], open: [] }
-const noSubscribe = (): (() => void) => () => {}
-
-/** The workspace list: its entries and which of them are open. */
-function useWorkspaceSnapshot(): WorkspaceListSnapshot {
-  const list = tryClientApp()?.workspaces
-  return useSyncExternalStore(list?.subscribe ?? noSubscribe, list?.getSnapshot ?? (() => NO_WORKSPACES))
+  machine: FolderOpen,
+  client: User,
 }
 
 const sectionDomId = (id: string): string => `settings-section-${id.replace(/[^a-z0-9-]+/gi, '-')}`
@@ -66,47 +46,61 @@ export interface SettingsWindowProps {
   workspaceId: string | null
   /** A page id (or title) to scroll to on open. */
   section?: string
+  /** The machine to show the settings of, instead of the active workspace's. */
+  machine?: string
   onClose: () => void
 }
 
-export function SettingsWindow({ workspaceId: activeId, section, onClose }: SettingsWindowProps): JSX.Element {
-  const snapshot = useWorkspaceSnapshot()
-  // The workspace whose settings show: the active one unless picked in the nav.
-  const [picked, setPicked] = useState<string | null>(null)
-  useEffect(() => setPicked(null), [activeId])
-  const openEntries = snapshot.entries.filter((entry) => snapshot.open.includes(entry.id))
-  const workspaceId = activeId && picked && openEntries.some((entry) => entry.id === picked) ? picked : activeId
+export function SettingsWindow({ workspaceId: selectedId, section, machine: asked, onClose }: SettingsWindowProps): JSX.Element {
+  const { machines, open } = useMachineList(clientApp().machines)
+  const [picked, setPicked] = useState(asked)
+  useEffect(() => setPicked(asked), [asked, selectedId])
+  const machine = picked && machines.some((known) => known.key === picked) ? picked : selectedId ? machineOf(selectedId) : THIS_MACHINE
+  const workspaceId = selectedId && machineOf(selectedId) === machine ? selectedId : open.find((id) => machineOf(id) === machine) ?? null
   const allPages = useSettingsPages()
-  const pages = useMemo(() => visiblePages(allPages, workspaceId), [allPages, workspaceId])
+  const { connected, known } = useMachineAnswers(machine)
+  // A computer's pages show once it answered; its section says why not.
+  const answers = connected && known
+  const pages = useMemo(() => allPages.filter((page) => answers || page.scope === 'client'), [allPages, answers])
   const desktop = useDesktopPort()
-  const workspace = snapshot.entries.find((entry) => entry.id === workspaceId) ?? null
-  const scopeTitle = (scope: SettingsScope): string =>
-    scope === 'client' ? 'This device' : `Workspace: ${workspace?.name ?? 'this workspace'}`
-  const scopeDescription = (scope: SettingsScope): string => {
-    if (scope === 'client') return 'Saved on this computer. Applies to every workspace you open here.'
-    const where = workspace ? workspaceLocation(workspace) : null
-    return `${where ? `${where}. ` : ''}Saved with the workspace. Applies for everyone connected to it.`
-  }
+  const placeOf = (key: string): string => key === THIS_MACHINE ? 'this computer' : machines.find((known) => known.key === key)?.name ?? 'the computer'
+  const several = machines.length > 1
+  const machineTitle = (key: string): string => several ? `Workspaces on ${placeOf(key)}` : 'Workspaces'
+  const scopeTitle = (scope: SettingsScope): string => scope === 'client' ? 'Personal' : machineTitle(machine)
+  const scopeDescription = (scope: SettingsScope): string => scope === 'client'
+    ? 'How Cate looks and responds to you.'
+    : `How agents, tools and sharing work in every workspace on ${placeOf(machine)}.`
   const scrollRef = useRef<HTMLDivElement>(null)
   const [rawQuery, setRawQuery] = useState('')
   const [confirmingReset, setConfirmingReset] = useState(false)
-  const [activeIds, setActiveIds] = useState<Set<string>>(() => new Set())
+  const [activeId, setActiveId] = useState<string>()
+  /** The page asked for last: it stays the active one until the person scrolls,
+   *  since a page near the end cannot reach the top. */
+  const requested = useRef<string | null>(null)
   const [visible, setVisible] = useState<Set<string>>(() => new Set(pages.map((p) => p.id)))
   const query = rawQuery.trim().toLowerCase()
   const searching = query !== ''
-  // Both scopes share one list, each under its own heading.
-  const shownScopes = SETTINGS_SCOPES
-  const shownPages = pages
+
+  /** A section's first page shows under the section's heading, and so does any
+   *  page of a computer that has not answered. */
+  const scrollToPage = (id: string): void => {
+    const root = scrollRef.current
+    const scope = allPages.find((page) => page.id === id)?.scope
+    const first = allPages.find((page) => page.scope === scope)?.id === id
+    const page = first ? null : root?.querySelector(`#${sectionDomId(id)}`)
+    ;(page ?? root?.querySelector(`[data-scope="${scope}"]`))?.scrollIntoView?.({ block: 'start', behavior: 'auto' })
+  }
 
   // Scroll to the requested page on open.
   useEffect(() => {
     setRawQuery('')
     setConfirmingReset(false)
-    const target = resolveSectionId(section, pages)
+    const target = resolveSectionId(section, allPages)
     if (!target) return
-    setActiveIds(new Set([target]))
+    requested.current = target
+    setActiveId(target)
     const root = scrollRef.current
-    const show = () => root?.querySelector(`#${sectionDomId(target)}`)?.scrollIntoView?.({ block: 'start', behavior: 'auto' })
+    const show = () => scrollToPage(target)
     const frame = requestAnimationFrame(show)
     // The pages above it grow as they load: it stays in place until the person
     // does something here.
@@ -129,36 +123,36 @@ export function SettingsWindow({ workspaceId: activeId, section, onClose }: Sett
     const root = scrollRef.current
     if (!root) return
     const next = new Set<string>()
-    for (const page of shownPages) {
+    for (const page of pages) {
       if (query === '' || page.title.toLowerCase().includes(query)) next.add(page.id)
       else if (root.querySelector(`#${sectionDomId(page.id)} [data-srow]`)) next.add(page.id)
     }
     setVisible(next)
-  }, [query, shownPages])
+  }, [query, pages])
 
-  // Scroll-spy: every page overlapping the viewport is active.
+  // Scroll-spy: the page that reached the upper third is the active one.
   useEffect(() => {
     const root = scrollRef.current
     if (!root) return
     const onScroll = () => {
-      const sections = Array.from(root.querySelectorAll<HTMLElement>('[data-section-id]'))
-      const rootRect = root.getBoundingClientRect()
-      const inView = sections
-        .filter((s) => {
-          if (s.hidden) return false
-          const rect = s.getBoundingClientRect()
-          return rect.bottom > rootRect.top && rect.top < rootRect.bottom
-        })
-        .map((s) => s.dataset.sectionId)
-        .filter((id): id is string => Boolean(id))
-      const fallback = sections.find((s) => !s.hidden)?.dataset.sectionId
-      setActiveIds(new Set(inView.length > 0 ? inView : fallback ? [fallback] : []))
+      const shown = Array.from(root.querySelectorAll<HTMLElement>('[data-section-id]')).filter((section) => !section.hidden)
+      if (requested.current && shown.some((section) => section.dataset.sectionId === requested.current)) {
+        setActiveId(requested.current)
+        return
+      }
+      const { top, height } = root.getBoundingClientRect()
+      const reached = shown.filter((section) => section.getBoundingClientRect().top <= top + height / 3)
+      setActiveId((reached.at(-1) ?? shown[0])?.dataset.sectionId)
     }
+    const release = () => { requested.current = null }
     onScroll()
     root.addEventListener('scroll', onScroll, { passive: true })
-    return () => root.removeEventListener('scroll', onScroll)
-  }, [visible, shownPages])
-
+    for (const act of ['wheel', 'pointerdown', 'keydown'] as const) root.addEventListener(act, release, { passive: true })
+    return () => {
+      root.removeEventListener('scroll', onScroll)
+      for (const act of ['wheel', 'pointerdown', 'keydown'] as const) root.removeEventListener(act, release)
+    }
+  }, [visible, pages])
 
   const openSettingsFile = async (): Promise<void> => {
     try {
@@ -179,22 +173,23 @@ export function SettingsWindow({ workspaceId: activeId, section, onClose }: Sett
   }
 
   const jumpTo = (id: string): void => {
-    scrollRef.current?.querySelector(`#${sectionDomId(id)}`)?.scrollIntoView?.({ block: 'start', behavior: 'auto' })
-    setActiveIds(new Set([id]))
+    requested.current = id
+    setActiveId(id)
+    scrollToPage(id)
   }
 
-  const navPages = shownPages.filter((p) => !searching || visible.has(p.id))
+  const navPages = pages.filter((p) => !searching || visible.has(p.id))
 
   const renderPage = (page: SettingsPage): JSX.Element => {
     const sectionMatched = query !== '' && page.title.toLowerCase().includes(query)
     const hidden = query !== '' && !visible.has(page.id)
     const Page = page.component
     return (
-      <section key={page.id} id={sectionDomId(page.id)} data-section-id={page.id} hidden={hidden} className="scroll-mt-8">
-        <h2 className="text-sm font-medium text-secondary mb-2 px-1">{page.title}</h2>
+      <section key={page.id} id={sectionDomId(page.id)} data-section-id={page.id} hidden={hidden} className="scroll-mt-5">
+        <h3 className="text-sm font-medium text-secondary mb-2 px-1">{page.title}</h3>
         <div className="rounded-xl border border-subtle bg-surface-1 px-3 py-2 overflow-hidden">
           <SettingsSearchContext.Provider value={{ query, sectionMatched }}>
-            <Page workspaceId={workspaceId} />
+            <Page machine={machine} workspaceId={workspaceId} />
           </SettingsSearchContext.Provider>
         </div>
       </section>
@@ -208,69 +203,44 @@ export function SettingsWindow({ workspaceId: activeId, section, onClose }: Sett
           containerClassName="!h-7 !px-1 !border-transparent !bg-transparent hover:!bg-[color-mix(in_srgb,var(--text-primary)_5%,transparent)] focus-within:!bg-[color-mix(in_srgb,var(--text-primary)_7%,transparent)]" />
       </div>
       <nav className="flex-1 overflow-y-auto px-2 pb-3">
-        {shownScopes.map((shown) => {
+        {SETTINGS_SCOPES.map((shown) => {
           const scoped = navPages.filter((p) => p.scope === shown)
-          if (scoped.length === 0) return null
+          if (scoped.length === 0 && (searching || shown === 'client')) return null
           const ScopeIcon = SCOPE_ICONS[shown]
           return (
-            <div key={shown} className="[&:not(:first-child)]:mt-5">
-              {workspaceId && (shown === 'workspace' && openEntries.length > 1 ? (
+            <div key={shown} role="group" aria-label={scopeTitle(shown)} className="[&:not(:first-child)]:mt-5">
+              {shown === 'machine' && several ? (
                 <DropdownSelect
                   quiet
                   matchTriggerWidth
-                  label="Workspace"
+                  label="Computer"
                   tooltip={scopeDescription(shown)}
-                  value={workspaceId}
+                  value={machine}
                   onChange={setPicked}
-                  options={openEntries.map((entry) => ({ value: entry.id, label: entry.name }))}
+                  options={machines.map(({ key }) => ({ value: key, label: machineTitle(key) }))}
                   icon={<ScopeIcon size={13} className="shrink-0" />}
                   className="mb-1 flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-[13px] text-secondary hover:bg-hover hover:text-primary"
                 />
               ) : (
                 <div title={scopeDescription(shown)} className="flex h-7 items-center gap-2 px-2 mb-1 text-[13px] text-muted">
                   <ScopeIcon size={13} className="shrink-0" />
-                  <span className="truncate">{shown === 'client' ? 'Device' : workspace?.name ?? 'Workspace'}</span>
+                  <span className="truncate">{scopeTitle(shown)}</span>
                 </div>
+              )}
+              {scoped.map(({ id, title, icon: PageIcon }) => (
+                <button
+                  type="button"
+                  key={id}
+                  onClick={() => jumpTo(id)}
+                  aria-current={id === activeId ? 'page' : undefined}
+                  className={`mb-0.5 w-full h-[30px] px-2 flex items-center gap-2 rounded-md text-[13px] font-medium ${
+                    id === activeId ? 'bg-row-selected text-primary' : 'text-secondary hover:bg-hover hover:text-primary'
+                  }`}
+                >
+                  <PageIcon size={15} className="shrink-0" />
+                  {title}
+                </button>
               ))}
-              {SETTINGS_GROUPS.map((group) => {
-                const children = scoped.filter((p) => p.group === group.id)
-                if (children.length === 0) return null
-                const GroupIcon = GROUP_ICONS[group.id]
-                // The group of the page in view opens; the rest collapse.
-                const groupActive = children.some((p) => activeIds.has(p.id))
-                return (
-                  <div key={group.id} className="mb-0.5">
-                    <button
-                      type="button"
-                      onClick={() => jumpTo(children[0].id)}
-                      aria-current={groupActive ? 'true' : undefined}
-                      className={`w-full h-[30px] px-2 flex items-center gap-2 rounded-md text-[13px] font-medium ${
-                        groupActive ? 'bg-row-selected text-primary' : 'text-secondary hover:bg-hover hover:text-primary'
-                      }`}
-                    >
-                      <GroupIcon size={15} />
-                      {group.title}
-                    </button>
-                    {groupActive && (
-                      <div className="ml-6 mt-0.5 mb-1 flex flex-col gap-0.5">
-                        {children.map((page) => (
-                          <button
-                            type="button"
-                            key={page.id}
-                            onClick={() => jumpTo(page.id)}
-                            aria-current={activeIds.has(page.id) ? 'page' : undefined}
-                            className={`text-left px-2 py-1 rounded-md text-xs ${
-                              activeIds.has(page.id) ? 'text-primary' : 'text-muted hover:text-secondary'
-                            }`}
-                          >
-                            {page.title}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )
-              })}
             </div>
           )
         })}
@@ -283,7 +253,7 @@ export function SettingsWindow({ workspaceId: activeId, section, onClose }: Sett
     <main className="relative h-full min-w-0 flex-1 flex flex-col text-primary">
       <OverlayHeader title="Settings">
         {desktop && (
-          <Tooltip label="Open this device's settings.json">
+          <Tooltip label="Open the file with your personal settings">
             <button
               onClick={() => void openSettingsFile()}
               className="flex items-center gap-1.5 px-2 h-7 rounded-md text-secondary hover:bg-hover hover:text-primary text-xs"
@@ -293,7 +263,7 @@ export function SettingsWindow({ workspaceId: activeId, section, onClose }: Sett
             </button>
           </Tooltip>
         )}
-        <Tooltip label="Restore this device's settings to their defaults (workspace settings stay)">
+        <Tooltip label="Restore your personal settings to their defaults (the Workspaces settings stay)">
           <button
             type="button"
             onClick={restoreDefaults}
@@ -307,17 +277,17 @@ export function SettingsWindow({ workspaceId: activeId, section, onClose }: Sett
       </OverlayHeader>
       <div ref={scrollRef} className="flex-1 overflow-y-auto px-6 py-5">
         <div className="w-full max-w-[860px] mx-auto flex flex-col gap-16 pb-12">
-          {shownScopes.map((shown) => {
-            const scoped = shownPages.filter((p) => p.scope === shown)
-            if (scoped.length === 0) return null
+          {SETTINGS_SCOPES.map((shown) => {
+            const scoped = pages.filter((p) => p.scope === shown)
+            if (!allPages.some((p) => p.scope === shown)) return null
             const hidden = searching && !scoped.some((p) => visible.has(p.id))
             return (
-              <div key={shown} data-scope={shown} hidden={hidden} className="flex flex-col gap-7">
+              <div key={shown} data-scope={shown} hidden={hidden} className="flex scroll-mt-5 flex-col gap-7">
                 <header className="px-1 border-b border-subtle pb-3">
-                  <h1 className="text-base font-semibold text-primary truncate">{scopeTitle(shown)}</h1>
+                  <h2 className="text-base font-semibold text-primary truncate">{scopeTitle(shown)}</h2>
                   <p className="text-xs text-muted mt-0.5">{scopeDescription(shown)}</p>
                 </header>
-                {scoped.map(renderPage)}
+                {shown === 'machine' ? <WhileConnected machine={machine}>{scoped.map(renderPage)}</WhileConnected> : scoped.map(renderPage)}
               </div>
             )
           })}

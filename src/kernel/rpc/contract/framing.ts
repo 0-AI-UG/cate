@@ -1,5 +1,5 @@
-// Frame codecs. A frame body is one type byte followed by
-// either UTF-8 JSON (a message) or a u32 stream id and raw bytes (a chunk).
+// Frame codecs. A frame body is the u32 number of its channel, one type byte,
+// then either UTF-8 JSON (a message) or a u32 stream id and raw bytes (a chunk).
 // WebSocket and WebRTC carry one body per message; the local socket prefixes
 // each body with its u32 length. Big-endian throughout.
 
@@ -21,63 +21,63 @@ export class FramingError extends Error {
   }
 }
 
-/** Encodes one frame as a message body (WebSocket, WebRTC). */
-export function encodeFrame(frame: Frame): Uint8Array {
+/** A frame and the channel of the link it belongs to. */
+export interface ChannelFrame {
+  channel: number
+  frame: Frame
+}
+
+/** Encodes one frame after `headroom` free bytes. */
+function encode(channel: number, frame: Frame, headroom: number): Uint8Array {
+  const payload = frame.kind === 'msg' ? encoder.encode(JSON.stringify(frame.msg)) : frame.bytes
+  const head = headroom + (frame.kind === 'msg' ? 5 : 9)
+  const out = new Uint8Array(head + payload.length)
+  const view = new DataView(out.buffer)
+  view.setUint32(headroom, channel)
   if (frame.kind === 'msg') {
-    const json = encoder.encode(JSON.stringify(frame.msg))
-    const out = new Uint8Array(1 + json.length)
-    out[0] = TYPE_MSG
-    out.set(json, 1)
-    return out
+    out[headroom + 4] = TYPE_MSG
+  } else {
+    out[headroom + 4] = TYPE_BYTES
+    view.setUint32(headroom + 5, frame.streamId >>> 0)
   }
-  const out = new Uint8Array(5 + frame.bytes.length)
-  out[0] = TYPE_BYTES
-  new DataView(out.buffer).setUint32(1, frame.streamId >>> 0)
-  out.set(frame.bytes, 5)
+  out.set(payload, head)
+  return out
+}
+
+/** Encodes one frame as a message body (WebSocket, WebRTC). */
+export function encodeFrame(channel: number, frame: Frame): Uint8Array {
+  return encode(channel, frame, 0)
+}
+
+/** Encodes one frame with its u32 length prefix (local socket). */
+export function encodeLengthPrefixed(channel: number, frame: Frame): Uint8Array {
+  const out = encode(channel, frame, 4)
+  const size = out.length - 4
+  if (size > MAX_FRAME_BYTES) throw new FramingError('Frame too large')
+  new DataView(out.buffer).setUint32(0, size)
   return out
 }
 
 /** Decodes one message body. Throws FramingError on anything malformed. */
-export function decodeFrame(body: Uint8Array): Frame {
-  if (body.length === 0) throw new FramingError('Empty frame')
-  if (body[0] === TYPE_MSG) {
+export function decodeFrame(body: Uint8Array): ChannelFrame {
+  if (body.length < 5) throw new FramingError('Truncated frame')
+  const view = new DataView(body.buffer, body.byteOffset, body.byteLength)
+  const channel = view.getUint32(0)
+  if (body[4] === TYPE_MSG) {
     let value: unknown
     try {
-      value = JSON.parse(decoder.decode(body.subarray(1)))
+      value = JSON.parse(decoder.decode(body.subarray(5)))
     } catch {
       throw new FramingError('Malformed JSON frame')
     }
     if (!isMessage(value)) throw new FramingError('Unknown message')
-    return { kind: 'msg', msg: value }
+    return { channel, frame: { kind: 'msg', msg: value } }
   }
-  if (body[0] === TYPE_BYTES) {
-    if (body.length < 5) throw new FramingError('Truncated chunk frame')
-    const streamId = new DataView(body.buffer, body.byteOffset, body.byteLength).getUint32(1)
-    return { kind: 'bytes', streamId, bytes: body.slice(5) }
+  if (body[4] === TYPE_BYTES) {
+    if (body.length < 9) throw new FramingError('Truncated chunk frame')
+    return { channel, frame: { kind: 'bytes', streamId: view.getUint32(5), bytes: body.slice(9) } }
   }
-  throw new FramingError(`Unknown frame type ${body[0]}`)
-}
-
-/** Encodes one frame with its u32 length prefix (local socket). */
-export function encodeLengthPrefixed(frame: Frame): Uint8Array {
-  if (frame.kind === 'bytes') {
-    // Output streams are mostly chunks: one allocation, one copy.
-    const size = 5 + frame.bytes.length
-    if (size > MAX_FRAME_BYTES) throw new FramingError('Frame too large')
-    const out = new Uint8Array(4 + size)
-    const view = new DataView(out.buffer)
-    view.setUint32(0, size)
-    out[4] = TYPE_BYTES
-    view.setUint32(5, frame.streamId >>> 0)
-    out.set(frame.bytes, 9)
-    return out
-  }
-  const body = encodeFrame(frame)
-  if (body.length > MAX_FRAME_BYTES) throw new FramingError('Frame too large')
-  const out = new Uint8Array(4 + body.length)
-  new DataView(out.buffer).setUint32(0, body.length)
-  out.set(body, 4)
-  return out
+  throw new FramingError(`Unknown frame type ${body[4]}`)
 }
 
 /** Incremental reader for length-prefixed frames. Feed it arbitrary chunks. */
@@ -93,12 +93,12 @@ export class LengthPrefixedReader {
 
   /** Returns every frame completed by `chunk`. Throws FramingError; the
    *  stream is unusable afterwards. */
-  push(chunk: Uint8Array): Frame[] {
+  push(chunk: Uint8Array): ChannelFrame[] {
     if (chunk.length > 0) {
       this.chunks.push(chunk)
       this.buffered += chunk.length
     }
-    const frames: Frame[] = []
+    const frames: ChannelFrame[] = []
     while (this.buffered >= 4) {
       const header = this.peek(4)
       const len = new DataView(header.buffer, header.byteOffset, 4).getUint32(0)

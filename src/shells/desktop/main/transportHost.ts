@@ -4,7 +4,7 @@
 
 import { MessageChannelMain, utilityProcess, type MessagePortMain, type UtilityProcess } from 'electron'
 import { createLogger } from '@kernel/log/contract'
-import type { PairResult } from '../contract'
+import type { NetworkTarget } from '@runtime/transports/contract'
 import { createCallChannel, type MainCalls, type TransportCalls, type TransportInit, type TransportMessage, type TransportTarget } from './transportProtocol'
 
 const log = createLogger('transports')
@@ -14,7 +14,7 @@ export interface TransportHost {
   start(): void
   /** The renderer's end of a connection to `target`. */
   dial(target: TransportTarget): Promise<MessagePortMain>
-  pair(request: { link: string; deviceName?: string }): Promise<PairResult>
+  pair(request: { link: string; deviceName?: string }): Promise<NetworkTarget>
 }
 
 type MainHandlers = { [K in keyof MainCalls]: MainCalls[K] }
@@ -27,10 +27,8 @@ export function createTransportHost(opts: { entry: string; init(): TransportInit
     return createCallChannel<MainCalls, TransportCalls>(
       (message, ports) => proc.postMessage(message, ports as MessagePortMain[] | undefined),
       {
-        startLocal: (_ports, root) => services.startLocal(root),
+        startLocal: () => services.startLocal(),
         ensureMachineRuntime: (_ports, machine) => services.ensureMachineRuntime(machine),
-        readKnownRuntimes: () => services.readKnownRuntimes(),
-        writeKnownRuntimes: (_ports, value) => services.writeKnownRuntimes(value),
         withdrawPrompts: (_ports, owner) => services.withdrawPrompts(owner),
       },
     )

@@ -14,7 +14,6 @@ import { documentStoreFor } from '@client/document'
 import { PanelHost } from '../ui/client/host/PanelHost'
 import { declaredActions } from '@kernel/interaction'
 import { WorkspaceScope, selectWorkspace } from '../ui/app'
-import { localWorkspaceId, WORKSPACES_DOCUMENT } from '@client/workspaces'
 import { App } from './App'
 import { bootDesktopClient, type DesktopClient } from './boot'
 import os from 'node:os'
@@ -26,6 +25,7 @@ import { workspaceCapability } from '@workspace/lifecycle/contract/capability'
 import { documentCapability, presenceCapability } from '@workspace/document/contract/capability'
 import { createDocumentService, createPresence, documentCapabilityImpl, presenceCapabilityImpl, type DocumentService } from '@workspace/document/runtime'
 import { createFakeDesktop } from '../../../test/fakeDesktop'
+import { FakeMachine, fakeEntry } from '../../../test/fakeMachine'
 import { buildMenuModel } from './menuModel'
 
 // Native editors and terminals do not run in jsdom.
@@ -70,8 +70,6 @@ vi.mock('@xterm/xterm', () => ({
 }))
 vi.mock('@xterm/addon-search', () => ({ SearchAddon: class { findNext() {} findPrevious() {} clearDecorations() {} } }))
 
-/** A runtime with the document and workspace capabilities over a real
- *  document service; trusted from the start. */
 interface FakeRuntime {
   server: RpcServer
   document: DocumentService
@@ -79,7 +77,7 @@ interface FakeRuntime {
   dispose(): void
 }
 
-/** A runtime with a real document service; trusted from the start. */
+/** A workspace with a real document service; trusted from the start. */
 function createFakeRuntime(): FakeRuntime {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'cate-renderer-test-'))
   const lifecycle = createLifecycleBus()
@@ -89,7 +87,7 @@ function createFakeRuntime(): FakeRuntime {
   server.register(documentCapability, documentCapabilityImpl(document, presence))
   server.register(presenceCapability, presenceCapabilityImpl(presence))
   server.register(workspaceCapability, {
-    info: () => ({ runtimeId: 'r1', root: dir, name: 'test' }),
+    info: () => ({ workspaceId: 'w1', root: dir, name: 'test' }),
     getTrust: () => ({ trusted: true, decidedAt: null }),
     setTrust: ({ trusted }) => ({ trusted, decidedAt: null }),
     watchTrust: () => {},
@@ -117,8 +115,8 @@ let runtime: FakeRuntime
 let client: DesktopClient
 let host: HTMLDivElement
 let root: Root
-let workspaceId: string
-const localDials: Array<[root: string, attachOnly?: boolean]> = []
+const workspaceId = 'this/w1'
+let machine: FakeMachine
 const errors: unknown[] = []
 const onError = (e: ErrorEvent) => { errors.push(e.error ?? e.message) }
 
@@ -135,14 +133,10 @@ beforeAll(async () => {
     const record = freshRecord(runtime.document.get(), type, { title: `A ${type}` }, `p-${type}`)!
     runtime.document.apply({ kind: 'addPanel', record, at: { to: 'window', windowId: MAIN_WINDOW } })
   }
-  workspaceId = localWorkspaceId(runtime.root)
-  const desktop = createFakeDesktop({ features: [], runtime: runtime.server })
-  const dialLocal = desktop.api.transports.dialLocal
-  desktop.api.transports.dialLocal = (...args) => {
-    localDials.push(args)
-    return dialLocal(...args)
-  }
-  await desktop.device.set(WORKSPACES_DOCUMENT, { local: [{ root: runtime.root, name: 'test', lastOpenedAt: 1 }] })
+  machine = new FakeMachine()
+  machine.list = [fakeEntry('w1', runtime.root, { name: 'test', lastOpenedAt: 1, open: true })]
+  machine.workspaces.set('w1', runtime.server)
+  const desktop = createFakeDesktop({ features: [], machine })
   client = await bootDesktopClient(desktop.api, { logSink: () => {} })
   host = document.createElement('div')
   document.body.appendChild(host)
@@ -164,10 +158,10 @@ describe('desktop renderer', () => {
     expect(client.window).toEqual({ kind: 'main' })
   })
 
-  it('observes a remembered running workspace at startup without updating its recency', async () => {
-    await until(() => client.connections.get(workspaceId)?.observing === true)
-    expect(localDials).toEqual([[runtime.root, true]])
-    expect(client.workspaces.get(workspaceId)?.lastOpenedAt).toBe(1)
+  it('joins a workspace that runs on this computer at startup, over one connection', async () => {
+    await until(() => client.connections.get(workspaceId)?.state.kind === 'connected')
+    expect(machine.dials).toBe(1)
+    expect(machine.opened).toEqual(['w1'])
   })
 
   it('declares a new-panel action per creatable type and builds the menu bar from the actions', () => {
@@ -187,7 +181,6 @@ describe('desktop renderer', () => {
   it('connects a client with no features to the runtime and receives the document', async () => {
     expect(client.info.features).toEqual([])
     expect(host.querySelector('[role="tree"][aria-label="Workspaces"]')).not.toBeNull()
-    await client.workspaces.addLocal(runtime.root, 'test')
     const workspaceList = host.querySelector('[role="tree"][aria-label="Workspaces"]')
     expect(workspaceList).not.toBeNull()
     await act(async () => { await selectWorkspace(workspaceId) })

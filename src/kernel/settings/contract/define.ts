@@ -4,7 +4,7 @@
 
 import { isPlainObject } from '../../state/contract'
 
-export type SettingsScope = 'client' | 'workspace'
+export type SettingsScope = 'client' | 'machine'
 
 export interface SettingDef<T> {
   default: T

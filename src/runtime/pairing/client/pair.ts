@@ -1,6 +1,6 @@
 // The client side of pairing: handshake with a runtime it may not know yet,
 // open with `pair` and the proof of the one-time secret, check the runtime's
-// proof and pin its key. The connection ends there; the device then connects
+// proof. The connection ends there; the device then connects
 // by key.
 
 import {
@@ -21,10 +21,9 @@ import {
   verifyRuntimeProof,
   type PairRejectReason,
 } from '../contract'
-import type { KnownRuntimes } from './knownRuntimes'
 
 export interface PairTarget {
-  runtimeId: string
+  machineId: string
   secretId: string
   secret: Uint8Array
   /** From a QR payload; a typed code has none. */
@@ -35,7 +34,6 @@ export interface PairOptions {
   deviceKeys: KeyPair
   deviceName: string
   target: PairTarget
-  pins: Pick<KnownRuntimes, 'pin'>
   timeoutMs?: number
 }
 
@@ -54,17 +52,18 @@ export function pairingErrorMessage(err: unknown): string {
   if (err instanceof PairingError) {
     switch (err.reason) {
       case 'fingerprint-mismatch':
-      case 'id-mismatch': return 'The workspace that answered is not the one in the code.'
-      case 'timeout': return 'The workspace did not answer in time.'
-      case 'closed': return 'The workspace closed the connection.'
-      case 'bad-runtime-proof': return 'The workspace could not prove it knows the code.'
+      case 'id-mismatch': return 'The computer that answered is not the one in the code.'
+      case 'timeout': return 'The computer did not answer in time.'
+      case 'closed': return 'The computer closed the connection.'
+      case 'bad-runtime-proof': return 'The computer could not prove it knows the code.'
       default: return 'The code was refused or expired. Ask for a new one.'
     }
   }
-  return 'Could not reach the workspace.'
+  return 'Could not reach the computer.'
 }
 
-/** Pairs, pins the runtime's key and returns it; the connection is closed. */
+/** Pairs and returns the runtime's key, for the caller to pin; the connection
+ *  is closed. */
 export async function pairWithRuntime(port: MessagePortLike, options: PairOptions): Promise<Uint8Array> {
   const { target } = options
   const channel = await openSecureChannel(port, {
@@ -73,7 +72,7 @@ export async function pairWithRuntime(port: MessagePortLike, options: PairOption
     handshakeTimeoutMs: options.timeoutMs,
   })
   try {
-    if (networkIdOf(channel.remoteStatic) !== target.runtimeId) {
+    if (networkIdOf(channel.remoteStatic) !== target.machineId) {
       throw new PairingError('runtime key does not match the runtime id', 'id-mismatch')
     }
     if (target.fingerprint && fingerprint(channel.remoteStatic) !== target.fingerprint) {
@@ -98,7 +97,6 @@ export async function pairWithRuntime(port: MessagePortLike, options: PairOption
     if (!verifyRuntimeProof(target.secret, channel.handshakeHash, proofFromWire(answer.proof))) {
       throw new PairingError('runtime proof is wrong', 'bad-runtime-proof')
     }
-    await options.pins.pin(target.runtimeId, channel.remoteStatic)
     return channel.remoteStatic
   } finally {
     channel.close()

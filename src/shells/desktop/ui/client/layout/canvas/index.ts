@@ -48,7 +48,7 @@ export {
   type CanvasTabDragSource,
 } from './ports'
 export { installCanvasSettings, canvasSetting, type CanvasSettingsSources } from './settings'
-export { useCanvasSetting, useWorkspaceSetting } from './settingsHooks'
+export { useCanvasSetting } from './settingsHooks'
 export {
   BUILTIN_WALLPAPERS,
   BUILTIN_WALLPAPER_PREFIX,

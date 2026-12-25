@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
-import { AlertTriangle } from 'lucide-react'
-import { machineName, machineOf, type WorkspaceEntry } from '@client/workspaces'
+import { AlertTriangle, X } from 'lucide-react'
+import type { WorkspaceEntry } from '@client/machines'
 import { matchesSearch, type ContextMenuItem } from '@kernel/interaction/contract'
 import { agentPhase, type PanelAgentState } from '@services/agents/contract'
 import { mergeThreads, threadKey, workspaceThreads, type Thread, type UnreportedAgents, type WorkspaceThreads as Reported } from '@services/agents/client'
 import { useClientState, useDocument } from '../../client/document'
-import { showContextMenu, Tooltip } from '../../kernel/interaction'
+import { IconButton, showContextMenu, Tooltip } from '../../kernel/interaction'
 import { useConnectionState } from '../../client/connections'
 import { showAgentChanges, useAgentPanels } from '../../services/agents'
 import { clientApp } from '../app'
@@ -52,11 +52,12 @@ function WorkspaceThreads({ entry, report, onActive }: { entry: WorkspaceEntry; 
   const agents = useAgentPanels(entry.id, (states) => states)
   const connected = useConnectionState(clientApp().connections.get(entry.id)).kind === 'connected'
   const titles = usePanelTitles(entry.id)
+  const machineName = clientApp().machines.machine(entry.machine)?.name ?? ''
   const read = useMemo((): Reported<SidebarThread> => {
     if (!connected) return { workspaceId: entry.id, threads: [], unreported: 0 }
-    const { threads, unreported } = workspaceThreads({ workspaceId: entry.id, workspaceName: entry.name, machineName: machineName(machineOf(entry)), panels, agents })
+    const { threads, unreported } = workspaceThreads({ workspaceId: entry.id, workspaceName: entry.name, machineName, panels, agents })
     return { workspaceId: entry.id, unreported, threads: threads.map((thread) => ({ ...thread, agent: agents[thread.panel.id], focused: focusedId === thread.panel.id, titleProps: titles.props(thread.panel) })) }
-  }, [connected, panels, agents, entry, focusedId, titles])
+  }, [connected, panels, agents, entry, machineName, focusedId, titles])
   useEffect(() => { report(read) }, [read, report])
   useEffect(() => () => report({ workspaceId: entry.id, threads: [], unreported: 0 }), [entry.id, report])
   useEffect(() => {
@@ -82,10 +83,9 @@ function UnreportedWarning({ unreported }: { unreported: UnreportedAgents }) {
 }
 
 /** The threads that wait on the person on top, after the one warning for
- *  agents that report no status, then `children` (the workspace list), and
- *  `footer` always last. Working agents show in the tree, their titles
- *  shimmering. */
-export function ThreadList({ entries, open, query = '', children, footer }: { entries: readonly WorkspaceEntry[]; open: readonly string[]; query?: string; children?: ReactNode; footer?: ReactNode }) {
+ *  agents that report no status, then `children` (the workspace list).
+ *  Working agents show in the tree, their titles shimmering. */
+export function ThreadList({ entries, open, query = '', children }: { entries: readonly WorkspaceEntry[]; open: readonly string[]; query?: string; children?: ReactNode }) {
   const selectedWorkspaceId = useUIStore((state) => state.selectedWorkspaceId)
   const [byWorkspace, setByWorkspace] = useState<Record<string, Reported<SidebarThread>>>({})
   const report = useCallback((read: Reported<SidebarThread>) => {
@@ -123,6 +123,11 @@ export function ThreadList({ entries, open, query = '', children, footer }: { en
   const leave = () => { cancelLeave(); leaveTimer.current = setTimeout(() => { leaveTimer.current = undefined; endPeek() }, PEEK_LEAVE_MS) }
   useEffect(() => () => { clearTimeout(leaveTimer.current); endPeek() }, [])
   const reveal = (thread: SidebarThread) => { cancelLeave(); useUIStore.getState().closeOverlay(); return revealPanel(thread.workspaceId, thread.panel.id) }
+  const dismiss = (key: string) => {
+    // Not one that went to work meanwhile: its next wait shows.
+    const now = latestThreads.current.find((thread) => thread.key === key)
+    if (now && canDismiss(now)) setDismissed((prev) => [...prev, key])
+  }
   const openMenu = async (event: MouseEvent<HTMLDivElement>, thread: SidebarThread) => {
     event.preventDefault()
     event.stopPropagation()
@@ -136,9 +141,7 @@ export function ThreadList({ entries, open, query = '', children, footer }: { en
     activeMenu.current = null
     if (!menu.source.isConnected) return
     if (id === 'dismiss') {
-      // Not one that went to work while the menu was open: its next wait shows.
-      const now = latestThreads.current.find(({ key }) => key === thread.key)
-      if (now && canDismiss(now)) setDismissed((prev) => [...prev, thread.key])
+      dismiss(thread.key)
     } else if (id === 'review') {
       // Where the review goes is picked around the agent's panel.
       if (await reveal(thread)) await showAgentChanges({ workspaceId: thread.workspaceId, panelId: thread.panel.id })
@@ -147,8 +150,8 @@ export function ThreadList({ entries, open, query = '', children, footer }: { en
     })
   }
   const row = (thread: SidebarThread) => (
-    <div key={thread.key} onContextMenu={(event) => void openMenu(event, thread)} onMouseEnter={() => enter(thread)} onMouseLeave={leave} className={`mx-2 my-1.5 rounded-lg transition-colors motion-safe:animate-sidebar-view-in ${thread.focused && thread.workspaceId === selectedWorkspaceId ? 'bg-surface-3' : 'bg-surface-2 hover:bg-surface-3 focus-within:bg-surface-3'}`} data-thread={thread.key}>
-      <button type="button" className="block w-full min-w-0 rounded-md px-2.5 py-2.5 text-left focus-visible:outline-offset-[-2px]"
+    <div key={thread.key} onContextMenu={(event) => void openMenu(event, thread)} onMouseEnter={() => enter(thread)} onMouseLeave={leave} className={`group/thread relative mx-2 my-1.5 rounded-lg transition-colors motion-safe:animate-sidebar-view-in ${thread.focused && thread.workspaceId === selectedWorkspaceId ? 'bg-surface-3' : 'bg-surface-2 hover:bg-surface-3 focus-within:bg-surface-3'}`} data-thread={thread.key}>
+      <button type="button" className={`block w-full min-w-0 rounded-md py-2.5 pl-2.5 text-left focus-visible:outline-offset-[-2px] ${canDismiss(thread) ? 'pr-8' : 'pr-2.5'}`}
         aria-label={`${thread.title}, ${thread.workspaceName}`}
         onClick={() => void reveal(thread)}>
         <span className="flex min-w-0 text-primary">
@@ -160,6 +163,18 @@ export function ThreadList({ entries, open, query = '', children, footer }: { en
         </span>
         <span className="mt-1 block truncate text-[11px] text-muted">{thread.workspaceName}</span>
       </button>
+      {canDismiss(thread) && (
+        <IconButton
+          label={`Dismiss ${thread.title}`}
+          tooltip="Dismiss"
+          size={20}
+          // The row goes away under the pointer, which then never leaves it.
+          onClick={() => { cancelLeave(); endPeek(); dismiss(thread.key) }}
+          className="absolute right-1.5 top-2.5 opacity-0 transition-opacity hover:!opacity-100 focus-visible:opacity-100 group-hover/thread:opacity-80"
+        >
+          <X size={12} />
+        </IconButton>
+      )}
     </div>
   )
   return (
@@ -178,7 +193,6 @@ export function ThreadList({ entries, open, query = '', children, footer }: { en
         </section>}
         {search && listed.length === 0 && <p className="px-3 pt-4 text-xs text-secondary">No matching threads</p>}
         {children}
-        {footer}
         </div>
       </div>
     </div>

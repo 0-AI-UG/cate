@@ -57,6 +57,9 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild \
 For manual inspection, launch a Debug build with `--chat-scroll-fixture`.
 The fixture and its position readout are excluded from Release builds.
 
+The other files in `Tests` need no simulator: each names the `swiftc` command
+that runs it on the Mac in its first line.
+
 ## App Review recording
 
 `scripts/record-ios-review.mjs` drives the installed app on a real iPhone
@@ -85,10 +88,12 @@ Use `--inspect` to print visible controls and `--tap 'Label'` to rehearse a
 single action. The temporary Appium server and signed WebDriverAgent must
 still be running; a new Appium session requires updating the session file.
 
-For the pairing video, create a fresh code in the sample workspace's Share
-dialog and put it in a private file outside the repository (mode `0600`).
-On the phone, open Add → Join a workspace before recording. This keeps
-unrelated saved workspace names out of the video. Then run:
+For the pairing video, use a computer whose only workspace is
+`cate-review-demo`: connecting shows all of a computer's workspaces. Create a
+fresh code there with Share, then Show a code, and put it in a
+private file outside the repository (mode `0600`).
+On the phone, open Add → Connect a computer before recording. This keeps
+other computers and their workspaces out of the video. Then run:
 
 ```bash
 node scripts/record-ios-review.mjs \
@@ -97,7 +102,7 @@ node scripts/record-ios-review.mjs \
   --pairing-code-file /private/tmp/cate-phone-automation/pairing-code.txt --record
 ```
 
-The pairing plan enters the code, joins the workspace, opens its real README,
+The pairing plan enters the code, connects, opens the workspace and its README,
 and shows the connected settings. Codes are single-use, so a rehearsal needs
 its own fresh code. The code is never logged by the runner or stored in the
 plan. The video shows the code being entered; only share a successful take,

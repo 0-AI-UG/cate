@@ -2,7 +2,7 @@
 
 import { runtimeFor } from '@kernel/rpc/client'
 import { errorMessage } from '@kernel/interaction'
-import { closeWarning, openTrusted, stopConnected, stopWorkspaceWarning, joinErrorMessage, joinWorkspace, trustStore } from '@client/workspaces'
+import { closeWarning, removeWarning, stopWorkspaceWarning, trustStore } from '@client/machines'
 import { acquireSession, closePanel, createPanel, creatableDefinitions, movePanelToWorktree, pickSurface, surfaceChoices } from '@client/host'
 import { documentStoreFor, setClientAttentive } from '@client/document'
 import type { AnyPanelDefinition } from '@panels/framework/contract'
@@ -10,7 +10,6 @@ import { isPanelType } from '@workspace/document/contract'
 import type { MobileCoreMethod, MobileCoreMethods, MobilePanelChoice } from '../contract'
 import type { MobileClient } from './boot'
 import { createActionHandlers } from './actions'
-import type { MobileAgents } from './agents'
 import type { MobileBrowsers } from './browser'
 import type { MobileBuffers } from './buffers'
 import type { MobileConversations } from './conversations'
@@ -18,9 +17,9 @@ import { createLinkHandlers, type MobileLinks } from './links'
 import { placementOptions, planPlacementOn } from './placement'
 import { createRelationHandlers } from './relations'
 import { createCanvasItemHandlers } from './canvasItems'
-import { createAvailabilityHandlers } from './availability'
-import type { WorkspaceSettingsMirrors } from '@kernel/settings/client'
-import type { WorkspaceSettings } from '@panels/settings'
+import { attempt } from './attempt'
+import { createComputerHandlers, type MobileComputers } from './computers'
+import { pushedWorkspace, type MobileOpening } from './opening'
 import { createReviewHandlers } from './review'
 import { loopbackPort, type MobileStreams } from './streams'
 import type { MobileTerminals } from './terminals'
@@ -39,10 +38,10 @@ export interface CoreParts {
   browsers: MobileBrowsers
   buffers: MobileBuffers
   streams: MobileStreams
-  agents: MobileAgents
   conversations: MobileConversations
   links: MobileLinks
-  workspaceSettings: WorkspaceSettingsMirrors<WorkspaceSettings>
+  opening: MobileOpening
+  computers: MobileComputers
   threads: MobileThreads
   appearance: MobileAppearance
 }
@@ -55,14 +54,13 @@ const choice = (definition: AnyPanelDefinition): MobilePanelChoice => ({
 })
 
 export function createCoreApi(client: MobileClient, parts: CoreParts): Handlers {
-  const { workspaces, connections } = client
-  const open = (workspaceId: string) => openTrusted({ workspaces, connections }, workspaceId)
-  const { terminals, views, browsers, buffers, streams, agents, conversations, links } = parts
+  const { machines, connections } = client
+  const { terminals, views, browsers, buffers, streams, opening, conversations, links } = parts
   return {
-    ...createActionHandlers(agents, conversations),
+    ...createActionHandlers(conversations),
     ...createRelationHandlers(),
     ...createCanvasItemHandlers(),
-    ...createAvailabilityHandlers(parts.workspaceSettings),
+    ...createComputerHandlers(client, parts.computers),
     ...createLinkHandlers(client, links),
     ...createReviewHandlers(views),
     async 'app.setActive'({ active }) {
@@ -79,19 +77,11 @@ export function createCoreApi(client: MobileClient, parts: CoreParts): Handlers 
       parts.threads.setQuery(query)
       return null
     },
-    async 'workspaces.join'({ input }) {
-      try {
-        const entry = await joinWorkspace(input, { pair: client.pair, workspaces })
-        await open(entry.id)
-        return { ok: true, workspaceId: entry.id }
-      } catch (error) {
-        return { ok: false, message: joinErrorMessage(error) }
-      }
-    },
     async 'workspaces.open'({ workspaceId }) {
-      await open(workspaceId)
+      await opening.open(workspaceId)
       return null
     },
+    'workspaces.pushed': ({ machineId, workspace }) => pushedWorkspace(machines, machineId, workspace),
     async 'workspaces.answerTrust'({ trusted }) {
       try {
         await trustStore.answer(trusted)
@@ -101,37 +91,25 @@ export function createCoreApi(client: MobileClient, parts: CoreParts): Handlers 
       }
     },
     async 'workspaces.closeWarning'({ workspaceId }) {
-      return closeWarning(workspaces, connections, [workspaceId])
+      return closeWarning(machines, connections, [workspaceId])
     },
     async 'workspaces.close'({ workspaceId }) {
-      await workspaces.close(workspaceId)
+      opening.close(workspaceId)
       return null
     },
     async 'workspaces.stopWarning'({ workspaceId }) {
-      return stopWorkspaceWarning(workspaces, connections, workspaceId)
+      return stopWorkspaceWarning(machines, workspaceId)
     },
-    async 'workspaces.stop'({ workspaceId }) {
-      const connection = connections.get(workspaceId)
-      try {
-        // The app asked first (`workspaces.stopWarning`).
-        if (connection) await stopConnected(connection, async () => true)
-      } finally {
-        workspaces.disconnect(workspaceId)
-      }
-      return null
-    },
+    // The app asked before each of these (`workspaces.stopWarning`, ...).
+    'workspaces.stop': ({ workspaceId }) => attempt(async () => {
+      await machines.stop(workspaceId)
+      opening.close(workspaceId)
+    }),
+    'workspaces.rename': ({ workspaceId, name }) => attempt(() => machines.rename(workspaceId, name)),
+    'workspaces.removeWarning': ({ workspaceId }) => removeWarning(machines, [workspaceId]),
+    'workspaces.remove': ({ workspaceId }) => attempt(() => machines.remove(workspaceId)),
     async 'workspaces.retry'({ workspaceId }) {
       connections.get(workspaceId)?.retryNow()
-      return null
-    },
-    async 'workspaces.updateRuntime'({ workspaceId }) {
-      const connection = connections.get(workspaceId)
-      if (!connection) return { ok: false, message: 'The workspace is not open.' }
-      const failed = await client.runtimeUpdates.update(connection)
-      return failed ? { ok: false, message: failed } : { ok: true }
-    },
-    async 'workspaces.forget'({ workspaceId }) {
-      await workspaces.forget(workspaceId)
       return null
     },
     async 'terminal.open'(params) {

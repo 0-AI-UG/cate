@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react'
 import type { ConnectionState } from '@client/connections'
-import { createTrustStore, openTrusted, trustStore, type TrustApi, type WorkspaceList } from '@client/workspaces'
+import { createTrustStore, openTrusted, trustStore, type TrustApi, type MachineList } from '@client/machines'
 import { installClientApp, type ClientApp } from '../../app'
+import { thisComputer, workspaceEntry } from '../../../../../../test/fakeClientApp'
+import { DIALOG_TOP } from '../../../kernel/interaction'
 import { WorkspaceGate } from './WorkspaceGate'
 import { noRuntimeUpdates } from '@client/connections/testing'
 
@@ -36,13 +38,13 @@ let root: Root
 function fakeConnection(state: ConnectionState) {
   const listeners = new Set<() => void>()
   const connection = {
-    workspaceId: 'ws',
+    workspaceId: 'this/ws',
     startsRuntime: true,
     state,
     getState: () => connection.state,
     subscribe: (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } },
     retryNow: vi.fn(),
-    runtime: { runtime: { update: vi.fn(), info: vi.fn() } },
+    machine: { key: 'this' },
     set(next: ConnectionState) {
       connection.state = next
       for (const l of [...listeners]) l()
@@ -51,18 +53,24 @@ function fakeConnection(state: ConnectionState) {
   return connection
 }
 
-const workspaces = {
-  get: () => ({ kind: 'local', id: 'ws', name: 'ws', root: '/p/ws' }),
-  getSnapshot: () => ({ entries: [], open: [] }),
-  open: async () => {},
-  disconnect: vi.fn(),
-  close: vi.fn(async () => {}),
-} as unknown as WorkspaceList
+const machines = {
+  get: () => workspaceEntry('this/ws'),
+  machine: () => thisComputer,
+  getSnapshot: () => ({ machines: [thisComputer], entries: [], recent: [], open: [] }),
+  open: async () => { opened.set(true) },
+} as unknown as MachineList
+
+/** Whether this client has the workspace open. */
+const opened = {
+  value: true,
+  listeners: new Set<() => void>(),
+  set(value: boolean) { opened.value = value; for (const l of [...opened.listeners]) l() },
+}
 
 function mount(connection: ReturnType<typeof fakeConnection>) {
-  const connections = { get: () => connection, subscribe: () => () => {} } as unknown as ClientApp['connections']
-  installClientApp({ runtimeUpdates: noRuntimeUpdates, workspaces, connections, version: '2.0.5' })
-  act(() => root.render(<WorkspaceGate workspaceId="ws"><button>panel</button></WorkspaceGate>))
+  const connections = { get: () => (opened.value ? connection : undefined), subscribe: (l: () => void) => { opened.listeners.add(l); return () => { opened.listeners.delete(l) } } } as unknown as ClientApp['connections']
+  installClientApp({ runtimeUpdates: noRuntimeUpdates, machines, connections, version: '2.0.5' })
+  act(() => root.render(<WorkspaceGate workspaceId="this/ws"><button>panel</button></WorkspaceGate>))
   return connections
 }
 
@@ -71,6 +79,7 @@ const opening = () => host.querySelector('[data-workspace-opening]')
 
 beforeEach(() => {
   doc.synced = true
+  opened.value = true
   vi.useFakeTimers()
   host = document.createElement('div')
   document.body.appendChild(host)
@@ -93,6 +102,12 @@ describe('WorkspaceGate', () => {
     expect(host.textContent).toContain('panel')
   })
 
+  it('puts its card where every dialog sits, at the top', () => {
+    mount(fakeConnection({ kind: 'stopped' }))
+    expect(cover()!.className).toContain(DIALOG_TOP)
+    expect(cover()!.className).toContain('items-start')
+  })
+
   it('shows neither the windows nor a card until the document is in, then the windows', async () => {
     doc.synced = false
     const connection = fakeConnection({ kind: 'connecting' } as ConnectionState)
@@ -113,7 +128,7 @@ describe('WorkspaceGate', () => {
     mount(connection)
     expect(cover()).toBeNull()
     act(() => { vi.advanceTimersByTime(400) })
-    expect(cover()?.textContent).toContain('Starting the workspace runtime.')
+    expect(cover()?.textContent).toContain('Starting Cate.')
     await act(async () => { connection.set({ kind: 'connected' }); doc.set(true) })
     expect(opening()).not.toBeNull()
     act(() => { vi.advanceTimersByTime(300) })
@@ -135,14 +150,14 @@ describe('WorkspaceGate', () => {
     vi.spyOn(trustStore, 'current').mockImplementation(() => store.current())
     vi.spyOn(trustStore, 'subscribe').mockImplementation((l) => store.subscribe(l))
     vi.spyOn(trustStore, 'answer').mockImplementation((t) => store.answer(t))
-    const connection = fakeConnection({ kind: 'connected' })
-    const connections = mount(connection)
-    let opened!: { trusted: Promise<boolean> }
-    await act(async () => { opened = await openTrusted({ workspaces, connections, store }, 'ws') })
+    opened.value = false
+    const connections = mount(fakeConnection({ kind: 'connected' }))
+    let result!: { trusted: Promise<boolean> }
+    await act(async () => { result = await openTrusted({ machines, connections, store }, 'this/ws') })
     expect(host.textContent).toContain('Do you trust this workspace?')
     expect(host.textContent).not.toContain('panel')
     await act(async () => { [...host.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Trust and open'))!.click() })
-    await expect(opened.trusted).resolves.toBe(true)
+    await expect(result.trusted).resolves.toBe(true)
     await act(async () => { vi.advanceTimersByTime(300) })
     expect(host.textContent).toContain('panel')
   })

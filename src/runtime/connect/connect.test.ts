@@ -7,27 +7,26 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
-import { framePortOver } from '@kernel/rpc/contract'
+import { linkOver } from '@kernel/rpc/contract'
 import { RpcClient, createCapabilityProxy } from '@kernel/rpc/client'
-import { createLifecycleBus } from '@kernel/lifecycle/contract'
 import { createLogger, installLogSink, type LogRecord } from '@kernel/log/contract'
-import { createMemoryDeviceStore } from '@kernel/state/contract'
 import { encodePublicKey, generateKeyPair, networkIdOf, type KeyPair, type MessagePortLike } from '../security/contract'
 import { PinMismatchError } from '../security/client'
 import { decodePairingUri, pairingCapability, parsePairingCode } from '../pairing/contract'
 import { encodeBase64, pushCapability } from '../push/contract'
 import { openPushMessage } from '../../test/push'
-import { KnownRuntimes, PairingError, pairWithRuntime } from '../pairing/client'
+import { PairingError, pairWithRuntime } from '../pairing/client'
 import type { IceServer, PeerConnectionFactory, PeerConnectionLike } from '../transports/contract'
 import { openSecureConnection } from '../transports/client'
 import { dialLocal, loadNodePeerConnection, nodeWebSocketFactory } from '../transports/node'
 import { RUNTIME_VERSION, runtimeCapability } from '../daemon/contract'
-import { serveWorkspace, type Daemon } from '../daemon/entry'
+import { serveMachine, type Daemon } from '../daemon/entry'
 import { CateConnectError, CONNECTION_FAILED } from './contract'
 import { dialCateConnect } from './client'
 import { startConnectRegistration, type ConnectRegistration, type RegistrationState } from './runtime'
 import { startConnectStandIn, type ConnectStandIn } from './testing/standIn'
-import { seedWorkspaceSettings } from '../../test/workspaceSettings'
+import { connectMachine } from '../../test/machineClient'
+import { seedMachineSettings } from '../../test/machineSettings'
 
 let createPeer: PeerConnectionFactory
 let tmp: string
@@ -60,15 +59,11 @@ async function standIn(options?: Parameters<typeof startConnectStandIn>[0]) {
   return service
 }
 
-async function daemonOn(service: ConnectStandIn, name = 'w') {
-  const root = path.join(tmp, name)
-  fs.mkdirSync(root, { recursive: true })
-  fs.mkdirSync(path.join(tmp, 'h'), { recursive: true })
-  await seedWorkspaceSettings(root, path.join(tmp, 'h'), { runtimeNetwork: 'cateConnect' })
-  const result = await serveWorkspace({
-    root,
-    home: path.join(tmp, 'h'),
-    lifecycle: createLifecycleBus(),
+async function daemonOn(service: ConnectStandIn) {
+  const cateHome = path.join(tmp, 'h')
+  seedMachineSettings(cateHome, { runtimeNetwork: 'cateConnect' })
+  const result = await serveMachine({
+    cateHome,
     log: createLogger('test'),
     lan: { host: '127.0.0.1', port: 0, advertise: false, addresses: () => [] },
     connect: { url: service.url },
@@ -101,13 +96,13 @@ function rpcClient(name: string, keys: KeyPair) {
 async function addDevice(daemon: Daemon) {
   const desk = new RpcClient({ version: RUNTIME_VERSION, identity: { client: { clientId: 'desk', device: { name: 'desk', publicKey: '' }, features: [] } } })
   clients.push(desk)
-  await desk.attach(framePortOver(await dialLocal(daemon.endpoint), 'stream'))
+  await desk.attach(linkOver(await dialLocal(daemon.endpoint), 'stream').machine)
   const pairing = createCapabilityProxy(desk, pairingCapability)
   return { pairing, created: await pairing.createSecret({ mode: 'cateConnect', acknowledged: true }) }
 }
 
-const dial = (service: ConnectStandIn, runtimeId: string, timeoutMs = 10_000) =>
-  dialCateConnect({ url: service.url, runtimeId, webSocket: nodeWebSocketFactory, createPeer, timeoutMs })
+const dial = (service: ConnectStandIn, machineId: string, timeoutMs = 10_000) =>
+  dialCateConnect({ url: service.url, machineId, webSocket: nodeWebSocketFactory, createPeer, timeoutMs })
 
 describe.skipIf(process.platform === 'win32')('cate connect', { timeout: 30_000 }, () => {
   it('pairs over a WebRTC data channel, then connects by key and calls runtime.info', async () => {
@@ -118,19 +113,19 @@ describe.skipIf(process.platform === 'win32')('cate connect', { timeout: 30_000 
     const { created } = await addDevice(daemon)
     const payload = decodePairingUri(created.uri)
     expect(payload.mode).toBe('cateConnect')
-    const phone = { keys: generateKeyPair(), pins: new KnownRuntimes(createMemoryDeviceStore()) }
+    const phone = { keys: generateKeyPair() }
 
-    await pairWithRuntime(await dial(service, payload.runtimeId), {
-      deviceKeys: phone.keys, deviceName: 'phone', target: payload, pins: phone.pins,
+    const publicKey = await pairWithRuntime(await dial(service, payload.machineId), {
+      deviceKeys: phone.keys, deviceName: 'phone', target: payload,
     })
 
-    const connected = await openSecureConnection(await dial(service, daemon.networkId), {
-      deviceKeys: phone.keys, runtimeId: daemon.networkId, pins: phone.pins,
+    const connected = await openSecureConnection(await dial(service, daemon.machineId), {
+      deviceKeys: phone.keys, publicKey,
     })
     const client = rpcClient('phone', phone.keys)
-    await client.attach(connected.frames)
+    await client.attach(connected.link.machine)
     const info = await createCapabilityProxy(client, runtimeCapability).info()
-    expect(info.runtimeId).toBe(daemon.runtimeId)
+    expect(info.machineId).toBe(daemon.machineId)
     expect(info.clients.map((c) => c.device.name)).toContain('phone')
   }, 30_000)
 
@@ -143,24 +138,27 @@ describe.skipIf(process.platform === 'win32')('cate connect', { timeout: 30_000 
     const service = await standIn({ push: () => 'sent' })
     const daemon = await daemonOn(service)
     const payload = decodePairingUri((await addDevice(daemon)).created.uri)
-    const phone = { keys: generateKeyPair(), pins: new KnownRuntimes(createMemoryDeviceStore()) }
-    await pairWithRuntime(await dial(service, payload.runtimeId), {
-      deviceKeys: phone.keys, deviceName: 'phone', target: payload, pins: phone.pins,
+    const phone = { keys: generateKeyPair() }
+    const publicKey = await pairWithRuntime(await dial(service, payload.machineId), {
+      deviceKeys: phone.keys, deviceName: 'phone', target: payload,
     })
-    const connected = await openSecureConnection(await dial(service, daemon.networkId), {
-      deviceKeys: phone.keys, runtimeId: daemon.networkId, pins: phone.pins,
+    const connected = await openSecureConnection(await dial(service, daemon.machineId), {
+      deviceKeys: phone.keys, publicKey,
     })
     const client = rpcClient('phone', phone.keys)
-    await client.attach(connected.frames)
+    await client.attach(connected.link.machine)
     const push = createCapabilityProxy(client, pushCapability)
     const key = new Uint8Array(32).fill(3)
     expect(await push.register({ target: `apns:sandbox:${'ab'.repeat(32)}`, key: encodeBase64(key) }))
       .toEqual({ registered: true, blocked: null })
 
-    daemon.workspace.notifications.publish({ kind: 'runtime.warning', title: 'Build done', body: 'All green' })
+    const root = path.join(tmp, 'w')
+    fs.mkdirSync(root)
+    const { id } = await (await connectMachine(daemon.endpoint)).openFolder(root)
+    daemon.workspace(id)!.notifications.publish({ kind: 'runtime.warning', title: 'Build done', body: 'All green' })
     await expect.poll(() => service.pushes.length).toBe(1)
-    expect(service.pushes[0]).toMatchObject({ runtimeId: daemon.networkId, push: { target: `apns:sandbox:${'ab'.repeat(32)}` } })
-    expect(openPushMessage(key, service.pushes[0].push.sealed)).toMatchObject({ runtimeId: daemon.networkId, title: 'Build done', body: 'All green' })
+    expect(service.pushes[0]).toMatchObject({ runtimeId: daemon.machineId, push: { target: `apns:sandbox:${'ab'.repeat(32)}` } })
+    expect(openPushMessage(key, service.pushes[0].push.sealed)).toMatchObject({ machineId: daemon.machineId, workspace: { id, name: 'w' }, title: 'Build done', body: 'All green' })
   }, 30_000)
 
   it('a runtime whose key changed registers again and is reachable', async () => {
@@ -169,10 +167,10 @@ describe.skipIf(process.platform === 'win32')('cate connect', { timeout: 30_000 
     await first.stop({ kind: 'signal' })
     daemons.splice(daemons.indexOf(first), 1)
     // secrets.json lost: the runtime makes a new key.
-    fs.rmSync(path.join(first.paths.dir, 'secrets.json'))
+    fs.rmSync(first.paths.secrets)
     const again = await daemonOn(service)
     expect(again.network.registration()!.state()).toEqual({ kind: 'registered' })
-    expect(again.networkId).not.toBe(first.networkId)
+    expect(again.machineId).not.toBe(first.machineId)
   }, 30_000)
 
   it('hands both sides the ICE servers of the session, and logs its path and bytes', async () => {
@@ -198,7 +196,7 @@ describe.skipIf(process.platform === 'win32')('cate connect', { timeout: 30_000 
     registrations.push(echo)
     await registered(echo)
     const port: MessagePortLike = await dialCateConnect({
-      url: service.url, runtimeId: networkIdOf(echoKeys.publicKey), webSocket: nodeWebSocketFactory, createPeer: recording('client'),
+      url: service.url, machineId: networkIdOf(echoKeys.publicKey), webSocket: nodeWebSocketFactory, createPeer: recording('client'),
     })
     const back = new Promise<Uint8Array>((resolve) => port.onMessage(resolve))
     port.send(new Uint8Array(5))
@@ -250,11 +248,11 @@ describe.skipIf(process.platform === 'win32')('cate connect', { timeout: 30_000 
     })
     registrations.push(flooded)
     await registered(flooded)
-    const runtimeId = networkIdOf(runtimeKeys.publicKey)
-    await Promise.allSettled(Array.from({ length: 10 }, () => dial(service, runtimeId, 1_500)))
+    const machineId = networkIdOf(runtimeKeys.publicKey)
+    await Promise.allSettled(Array.from({ length: 10 }, () => dial(service, machineId, 1_500)))
     expect(created).toBe(8)
     // The timed-out sessions gave their places back.
-    await dial(service, runtimeId, 1_500).catch(() => {})
+    await dial(service, machineId, 1_500).catch(() => {})
     expect(created).toBe(9)
   }, 20_000)
 
@@ -270,18 +268,18 @@ describe.skipIf(process.platform === 'win32')('cate connect', { timeout: 30_000 
       const honest = await standIn()
       const daemon = await daemonOn(honest)
       const payload = decodePairingUri((await addDevice(daemon)).created.uri)
-      const phone = { keys: generateKeyPair(), pins: new KnownRuntimes(createMemoryDeviceStore()) }
-      await pairWithRuntime(await dial(honest, payload.runtimeId), {
-        deviceKeys: phone.keys, deviceName: 'phone', target: payload, pins: phone.pins,
+      const phone = { keys: generateKeyPair() }
+      const publicKey = await pairWithRuntime(await dial(honest, payload.machineId), {
+        deviceKeys: phone.keys, deviceName: 'phone', target: payload,
       })
       await daemon.stop({ kind: 'signal' })
       daemons.splice(daemons.indexOf(daemon), 1)
 
       const mitm = await standIn({ mitm: { keys: generateKeyPair(), createPeer } })
       const again = await daemonOn(mitm)
-      expect(again.networkId).toBe(daemon.networkId)
-      await expect(openSecureConnection(await dial(mitm, daemon.networkId), {
-        deviceKeys: phone.keys, runtimeId: daemon.networkId, pins: phone.pins,
+      expect(again.machineId).toBe(daemon.machineId)
+      await expect(openSecureConnection(await dial(mitm, daemon.machineId), {
+        deviceKeys: phone.keys, publicKey,
       })).rejects.toBeInstanceOf(PinMismatchError)
       expect(again.rpc.connections().filter((c) => c.client?.device.name === 'phone')).toEqual([])
     }, 40_000)
@@ -289,24 +287,22 @@ describe.skipIf(process.platform === 'win32')('cate connect', { timeout: 30_000 
     it('a QR payload exposes the substituted key', async () => {
       const { service, daemon } = await mitmSetup()
       const payload = decodePairingUri((await addDevice(daemon)).created.uri)
-      const phone = { keys: generateKeyPair(), pins: new KnownRuntimes(createMemoryDeviceStore()) }
-      await expect(pairWithRuntime(await dial(service, payload.runtimeId), {
-        deviceKeys: phone.keys, deviceName: 'phone', target: payload, pins: phone.pins,
+      const phone = { keys: generateKeyPair() }
+      await expect(pairWithRuntime(await dial(service, payload.machineId), {
+        deviceKeys: phone.keys, deviceName: 'phone', target: payload, 
       })).rejects.toMatchObject({ reason: 'id-mismatch' })
-      expect(await phone.pins.get(daemon.networkId)).toBeUndefined()
     }, 30_000)
 
     it('a typed code exposes the substituted key: the id it carries is the key\'s', async () => {
       const { service, daemon } = await mitmSetup()
       const { pairing, created } = await addDevice(daemon)
       const typed = parsePairingCode(created.code)
-      const phone = { keys: generateKeyPair(), pins: new KnownRuntimes(createMemoryDeviceStore()) }
-      const error = await pairWithRuntime(await dial(service, typed.runtimeId), {
-        deviceKeys: phone.keys, deviceName: 'phone', target: typed, pins: phone.pins,
+      const phone = { keys: generateKeyPair() }
+      const error = await pairWithRuntime(await dial(service, typed.machineId), {
+        deviceKeys: phone.keys, deviceName: 'phone', target: typed, 
       }).catch((e: unknown) => e)
       expect(error).toBeInstanceOf(PairingError)
       expect(error).toMatchObject({ reason: 'id-mismatch' })
-      expect(await phone.pins.get(daemon.networkId)).toBeUndefined()
       expect(await pairing.list()).toEqual([])
     }, 30_000)
   })

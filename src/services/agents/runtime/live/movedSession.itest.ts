@@ -55,7 +55,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent conti
         await runLiveCli('git', ['add', '.'], { cwd: repo, env })
         await runLiveCli('git', ['-c', 'user.name=Cate Live Test', '-c', 'user.email=cate-live@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qnm', 'Fixture'], { cwd: repo, env })
         await runLiveCli('git', ['worktree', 'add', '-q', '-b', 'moved', worktree], { cwd: repo, env })
-        for (const cwd of [repo, worktree]) await hooks.prepareWorkspace(cwd, { [agentId]: 'on' })
+        for (const cwd of [repo, worktree]) await hooks.prepareWorkspace(cwd, {}, undefined, agentId)
         const base = (await configureHookCli(agentId, directory, repo, env, provider, null, [worktree])).args
         if (agentId === 'claude-code') base.unshift('--allowed-tools=Bash')
 

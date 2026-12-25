@@ -121,24 +121,10 @@ describe('worktreeRemovalChanges', () => {
   }
 
   it('closes bound panels, then drops the metadata', () => {
-    expect(worktreeRemovalChanges(doc, 'wt-f', { closePanels: true, root: '/repo' })).toEqual([
+    expect(worktreeRemovalChanges(doc, 'wt-f')).toEqual([
       { kind: 'removePanels', ids: ['t1', 'c1'] },
       { kind: 'removeWorktree', id: 'wt-f' },
     ])
-  })
-
-  it('moves bound panels to the main checkout', () => {
-    expect(worktreeRemovalChanges(doc, 'wt-f', { closePanels: false, root: '/repo/' })).toEqual([
-      { kind: 'updatePanel', id: 't1', patch: { worktreeId: 'wt-main' } },
-      { kind: 'updatePanel', id: 'c1', patch: { worktreeId: 'wt-main' } },
-      { kind: 'removeWorktree', id: 'wt-f' },
-    ])
-  })
-
-  it('unbinds when there is no main checkout metadata', () => {
-    const { 'wt-main': _main, ...rest } = doc.worktrees
-    expect(worktreeRemovalChanges({ ...doc, worktrees: rest }, 'wt-f', { closePanels: false, root: '/repo' })[0])
-      .toEqual({ kind: 'updatePanel', id: 't1', patch: { worktreeId: null } })
   })
 })
 
