@@ -15,7 +15,7 @@ import { RpcClient, createCapabilityProxy } from '@kernel/rpc/client'
 import { settingsCapability } from '@kernel/settings/contract'
 import { BRIDGE_READY, installDirFromExecPath, installLayout, RUNTIME_VERSION } from '@runtime/daemon/contract'
 import { pairingCapability, PAIRING_SECRET_TTL_MS, type CreatedSecret, type PairingMode } from '@runtime/pairing/contract'
-import { workspacesCapability } from '@runtime/workspaces/contract'
+import { WORKSPACE_OPEN_TIMEOUT_MS, workspacesCapability } from '@runtime/workspaces/contract'
 import { workspaceCapability } from '@workspace/lifecycle/contract'
 
 export const SERVE_SUMMARY = 'Serve this machine to paired devices and print a pairing code'
@@ -159,9 +159,10 @@ export function serveCommand(deps: ServeDeps): (argv: string[]) => Promise<numbe
       return 3
     }
     // A local client with no device key: it is not recorded as a device.
-    const connect = async (channel: FramePort) => {
+    const connect = async (channel: FramePort, helloTimeoutMs?: number) => {
       const client = new RpcClient({
         version: RUNTIME_VERSION,
+        helloTimeoutMs,
         identity: { client: { clientId: `serve-${process.pid}`, device: { name: 'cate serve', publicKey: '' }, features: [] } },
       })
       await client.attach(channel)
@@ -173,7 +174,7 @@ export function serveCommand(deps: ServeDeps): (argv: string[]) => Promise<numbe
       const machine = await connect(link.machine)
       for (const root of parsed.folders) {
         const { id } = await createCapabilityProxy(machine, workspacesCapability).add({ root })
-        const workspace = await connect(link.open(id))
+        const workspace = await connect(link.open(id), WORKSPACE_OPEN_TIMEOUT_MS)
         await createCapabilityProxy(workspace, workspaceCapability).setTrust({ trusted: true })
         workspace.close()
       }

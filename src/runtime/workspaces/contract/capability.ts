@@ -3,6 +3,10 @@
 
 import { defineCapability, method, stream, type DeviceInfo } from '@kernel/rpc/contract'
 
+/** How long a client waits for a workspace to answer its hello: one that is
+ *  not open answers once it is, which takes long in a large folder. */
+export const WORKSPACE_OPEN_TIMEOUT_MS = 60_000
+
 /** A kind of running work. */
 export type WorkKind = 'agents' | 'commands'
 

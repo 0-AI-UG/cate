@@ -2,11 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createCapabilityProxy } from '@kernel/rpc/client'
+import { createLifecycleBus } from '@kernel/lifecycle/contract'
 import { createLogger, installLogSink } from '@kernel/log/contract'
-import { decodePairingUri, PAIRING_WEB_LINK } from '@runtime/pairing/contract'
+import { linkOver, type ByteDuplex, type Frame } from '@kernel/rpc/contract'
+import { RpcServer } from '@kernel/rpc/runtime'
+import { settingsCapability } from '@kernel/settings/contract'
+import { decodePairingUri, pairingCapability, PAIRING_WEB_LINK } from '@runtime/pairing/contract'
+import { workspacesCapability } from '@runtime/workspaces/contract'
 import { workspaceCapability } from '@workspace/lifecycle/contract'
 import { dialLocal } from '@runtime/transports/node'
 import { serveMachine, type Daemon } from '../runtime/daemon/entry'
+import { duplexPair } from '../test/duplexPair'
 import { connectMachine } from '../test/machineClient'
 import { parseServeArgs, serveCommand, serveRefusal, SERVE_USAGE } from './serve'
 
@@ -34,11 +40,16 @@ describe('serveRefusal', () => {
   })
 })
 
+/** An implementation of these methods alone. */
+const stub = (methods: Record<string, unknown>) => new Proxy(methods, {
+  get: (target, name: string) => target[name] ?? (() => { throw new Error(`not expected: ${name}`) }),
+}) as never
+
 describe('serveCommand', () => {
   const setup = (opts: { exists?: boolean; env?: Record<string, string> } = {}) => {
     const out: string[] = []
     const err: string[] = []
-    const bridge = vi.fn(async () => { throw new Error('no runtime here') })
+    const bridge = vi.fn(async (): Promise<ByteDuplex> => { throw new Error('no runtime here') })
     const command = serveCommand({
       cwd: '/work/app',
       env: opts.env ?? {},
@@ -57,6 +68,46 @@ describe('serveCommand', () => {
     expect(await command(['--connect'])).toBe(1)
     expect(bridge).toHaveBeenCalledWith('/home/u/.cate/runtime/2.1.0/runtime/bin/node', '/home/u/.cate/runtime/2.1.0/runtime.cjs')
     expect(err).toEqual(['cate serve: no runtime here'])
+  })
+
+  it('waits for a folder that takes long to open', async () => {
+    vi.useFakeTimers()
+    try {
+      const trusted: boolean[] = []
+      const server = () => new RpcServer({ version: '1', lifecycle: createLifecycleBus() })
+      const machine = server()
+      machine.register(workspacesCapability, stub({ add: () => ({ id: 'w1' }) }))
+      machine.register(settingsCapability, stub({ set: () => {} }))
+      machine.register(pairingCapability, stub({ createSecret: () => ({ uri: 'cate:x', code: 'x', expiresAt: 1 }) }))
+      const workspace = server()
+      workspace.register(workspaceCapability, stub({ setTrust: (state: { trusted: boolean }) => { trusted.push(state.trusted) } }))
+      const { command, bridge, err } = setup()
+      bridge.mockImplementation(async () => {
+        const [near, far] = duplexPair()
+        machine.serve(linkOver(far, 'stream', (_id, channel) => {
+          // As the machine does: what comes in waits until it is open.
+          const early: Frame[] = []
+          channel.onFrame((frame) => early.push(frame))
+          setTimeout(() => {
+            workspace.serve({
+              send: (frame) => channel.send(frame),
+              close: (reason, error) => channel.close(reason, error),
+              onClose: (listener) => channel.onClose(listener),
+              onFrame: (listener) => { channel.onFrame(listener); early.splice(0).forEach(listener) },
+            })
+          }, 30_000)
+        }).machine)
+        return near
+      })
+      const done = command(['/abs', '--json'])
+      await vi.advanceTimersByTimeAsync(30_000)
+      await vi.advanceTimersByTimeAsync(100)
+      expect(err).toEqual([])
+      expect(await done).toBe(0)
+      expect(trusted).toEqual([true])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('usage errors exit 2 without running anything', async () => {
