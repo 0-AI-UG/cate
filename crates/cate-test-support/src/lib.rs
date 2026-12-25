@@ -47,8 +47,69 @@ impl TestRun {
     }
 }
 
+/// Runtimes an app under test started from the engines installed in this
+/// fixture. They live on without the app, and no test owns their process.
+#[cfg(unix)]
+fn end_installed_engines(root: &Path) {
+    use std::{process::Command, thread::sleep, time::Duration};
+
+    let Some(name) = root.file_name().and_then(|name| name.to_str()) else {
+        return;
+    };
+    if !root.join("engines").is_dir() {
+        return;
+    }
+    // Only a program inside this folder, whose name no other fixture has.
+    let program = format!("^[^ ]*/{name}/engines/");
+    let found = |tool: &str, signal: &[&str]| {
+        Command::new(tool)
+            .args(signal)
+            .args(["-f", &program])
+            .output()
+            .is_ok_and(|output| output.status.success())
+    };
+    if !found("/usr/bin/pkill", &["-TERM"]) {
+        return;
+    }
+    for _ in 0..40 {
+        sleep(Duration::from_millis(50));
+        if !found("/usr/bin/pgrep", &[]) {
+            return;
+        }
+    }
+    found("/usr/bin/pkill", &["-KILL"]);
+}
+
 impl Drop for TestRun {
     fn drop(&mut self) {
+        #[cfg(unix)]
+        end_installed_engines(&self.root);
         let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::{os::unix::fs::symlink, process::Command};
+
+    #[test]
+    fn a_fixture_ends_only_the_runtimes_of_its_own_engines() {
+        let start = |run: &TestRun| {
+            let engine = run.root().join("engines/fixture/cate-engine");
+            fs::create_dir_all(engine.parent().unwrap()).unwrap();
+            symlink("/bin/sleep", &engine).unwrap();
+            Command::new(engine).arg("60").spawn().unwrap()
+        };
+        let (ended, other) = (TestRun::new().unwrap(), TestRun::new().unwrap());
+        let (mut left, mut kept) = (start(&ended), start(&other));
+        drop(ended);
+        let gone = left.try_wait().unwrap().is_some();
+        let alive = kept.try_wait().unwrap().is_none();
+        for child in [&mut left, &mut kept] {
+            let _ = child.kill();
+            child.wait().unwrap();
+        }
+        assert!(gone && alive);
     }
 }
