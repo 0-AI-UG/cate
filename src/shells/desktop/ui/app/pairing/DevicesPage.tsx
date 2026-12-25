@@ -12,8 +12,6 @@ import { machineSettingsFor, setMachineSetting, useMachineSetting } from '../../
 import type { CreatedSecret, PairingMode, MachineDevice } from '@runtime/pairing/contract'
 import type { SameNetworkProblem } from '@runtime/transports/contract'
 import { clientIdentity, relativeTime } from '@client/connections'
-import { useMachineList } from '../../client/machines'
-import { clientApp } from '../app'
 import type { SettingsPageProps } from '../settings/registry'
 import { useUIStore } from '../state/uiStore'
 
@@ -188,14 +186,31 @@ export function PairingCode({ machine, onSameNetworkProblem, onStale }: {
   )
 }
 
+/** How often the list asks who is connected. */
+const ONLINE_POLL_MS = 5_000
+
 /** Every device that has connected to the machine, live, with remove. */
 export function DeviceList({ machine }: { machine: string }): JSX.Element {
   const api = useMachine(machine)
-  const { recent } = useMachineList(clientApp().machines)
   const [devices, setDevices] = useState<MachineDevice[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [online, setOnline] = useState<ReadonlySet<string>>(new Set())
   const ownKey = clientIdentity().device.publicKey
-  const online = new Set([ownKey, ...recent.filter((entry) => entry.machine === machine).flatMap((entry) => entry.devices.map((device) => device.publicKey))])
+
+  // The clients connected to the machine, in a workspace or not. It tells of
+  // no one leaving, so it is asked again while the list shows.
+  useEffect(() => {
+    if (!api) return
+    let cancelled = false
+    const ask = () => {
+      api.runtime.info().then(({ clients }) => {
+        if (!cancelled) setOnline(new Set(clients.map((client) => client.device.publicKey)))
+      }, () => {})
+    }
+    ask()
+    const timer = setInterval(ask, ONLINE_POLL_MS)
+    return () => { cancelled = true; clearInterval(timer) }
+  }, [api, devices])
 
   // Live: a device paired, connected or removed from another client shows
   // here too.

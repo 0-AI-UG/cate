@@ -120,8 +120,28 @@ describe('SettingsWindow', () => {
     expect(document.body.textContent).toContain('Studio is not connected.')
     expect(document.body.textContent).not.toContain('cli of')
     expect(document.body.textContent).toContain('Appearance row')
-    act(() => [...document.body.querySelectorAll('button')].find((button) => button.textContent === 'Connect')!.click())
+    act(() => [...document.body.querySelectorAll('button')].find((button) => button.textContent === 'Reconnect')!.click())
     expect(app.machines.connect).toHaveBeenCalledExactlyOnceWith('paired:m')
+  })
+
+  it('offers for a computer that is not connected what its menu does', () => {
+    installFakeApp({ machines: [thisComputer, pairedComputer('m', 'Studio', { kind: 'refused', message: 'no', unpaired: true })] })
+    act(() => root.render(<SettingsWindow workspaceId={null} machine="paired:m" onClose={() => {}} />))
+    const actions = () => [...document.body.querySelectorAll('[data-computer] button')].map((button) => button.textContent)
+    expect(actions()).toEqual(['Pair again…', 'Reconnect'])
+    act(() => { installFakeApp({ machines: [thisComputer, pairedComputer('m', 'Studio', { kind: 'incompatible', runtimeVersion: '1.0.0' })] }) })
+    act(() => root.render(<SettingsWindow key="old" workspaceId={null} machine="paired:m" onClose={() => {}} />))
+    expect(actions()).toEqual(['Update…'])
+  })
+
+  it('shows no settings of a computer before it said them', () => {
+    let say = (_event: unknown) => {}
+    const settings = { subscribe: () => ({ onEvent: (listener: typeof say) => { say = listener; return () => {} }, cancel: () => {}, done: new Promise(() => {}) }) }
+    installFakeApp({ api: { this: { settings } } })
+    act(() => root.render(<SettingsWindow workspaceId={null} onClose={() => {}} />))
+    expect(document.body.textContent).not.toContain('cli of')
+    act(() => say({ kind: 'snapshot', rev: 0, snapshot: {} }))
+    expect(document.body.textContent).toContain('cli of this')
   })
 
   it('filters rows by the search and hides empty pages', () => {

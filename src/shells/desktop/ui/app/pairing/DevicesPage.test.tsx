@@ -8,9 +8,10 @@ import { installMockClientUi } from '../../../../../test/clientUi'
 import type { MachineDevice } from '@runtime/pairing/contract'
 import { createClientIdentity, installClientIdentity } from '@client/connections'
 import { installClientApp } from '../app'
-import { installFakeApp } from '../../../../../test/fakeClientApp'
+import { installFakeApp, thisComputer } from '../../../../../test/fakeClientApp'
 import { DevicesPage } from './DevicesPage'
-import { ConnectDevicePanel } from './ConnectDeviceDialog'
+import { ConnectDeviceDialog, ConnectDevicePanel } from './ConnectDeviceDialog'
+import { useUIStore } from '../state/uiStore'
 
 type Event = ChannelEvent<MachineSettings, Partial<MachineSettings>>
 
@@ -27,6 +28,7 @@ function fakeMachine(lifetimeMs = 600_000) {
   ]
   const calls: string[] = []
   const api = {
+    runtime: { info: async () => ({ clients: [{ device: { publicKey: 'aa', name: 'Anton phone' } }] }) },
     settings: {
       set: vi.fn(async ({ key, value }: { key: string; value: unknown }) => {
         calls.push(`set ${key}=${String(value)}`)
@@ -185,6 +187,24 @@ describe('Connect a Device and Devices', () => {
     await flush()
     expect(ui.confirm).toHaveBeenCalled()
     expect(calls).toEqual(['set runtimeNetwork=cateConnect'])
+  })
+
+  it('says who is here now as the machine does, also for a device in no workspace', async () => {
+    fakeMachine()
+    act(() => root.render(<DevicesPage machine="this" workspaceId={null} />))
+    await flush()
+    expect(host.querySelector('[data-device-key="aa"]')!.textContent).toContain('here now')
+    expect(host.querySelector('[data-device-key="bb"]')!.textContent).not.toContain('here now')
+  })
+
+  it('offers no network access or code while the computer is not connected', () => {
+    installFakeApp({ machines: [{ ...thisComputer, live: false, state: { kind: 'offline', lastSeen: null, retrying: false } }] })
+    useUIStore.getState().openConnectDevice('this')
+    act(() => root.render(<ConnectDeviceDialog />))
+    expect(document.body.textContent).toContain('This computer is not connected.')
+    expect(document.body.querySelector('[role="radio"]')).toBeNull()
+    expect(button('Show a code')).toBeUndefined()
+    act(() => useUIStore.getState().openConnectDevice(null))
   })
 
   it('lists every device, this one marked, and revokes after confirmation', async () => {

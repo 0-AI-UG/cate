@@ -10,6 +10,7 @@ import { CliSettingsPage } from '../../kernel/api'
 import { AvailabilitySettings } from '../../runtime/daemon'
 import { GitHubSettings, WorktreeSettings } from '../../workspace/repository'
 import { AgentSetupSettings } from '../../services/agents'
+import { selectWorkspace } from '../navigation'
 import { useUIStore } from '../state/uiStore'
 import { DevicesPage } from '../pairing/DevicesPage'
 import { ComputerSettings } from './ComputerSettings'
@@ -34,12 +35,18 @@ function AgentsPage({ machine, workspaceId }: SettingsPageProps): JSX.Element {
   )
 }
 
+/** The overlay shows the selected workspace, which may be another one. */
+function showPullRequests(workspaceId: string): void {
+  if (useUIStore.getState().selectedWorkspaceId !== workspaceId) void selectWorkspace(workspaceId)
+  useUIStore.getState().openOverlay({ view: 'pullRequests' })
+}
+
 function SourceControlPage({ machine, workspaceId }: SettingsPageProps): JSX.Element {
   return (
     <ComputerSettings machine={machine}>
       <WorktreeSettings machine={machine} />
       {workspaceId
-        ? <GitHubSettings workspaceId={workspaceId} onShowPullRequests={() => useUIStore.getState().openOverlay({ view: 'pullRequests' })} />
+        ? <GitHubSettings workspaceId={workspaceId} onShowPullRequests={() => showPullRequests(workspaceId)} />
         : <NeedsWorkspace what="its GitHub account" />}
     </ComputerSettings>
   )

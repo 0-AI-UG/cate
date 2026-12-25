@@ -65,6 +65,11 @@ export function useMachineSettings(machineKey: string | null | undefined): Machi
   )
 }
 
+/** Whether the machine said its settings: until then they read as defaults. */
+export function useMachineSettingsKnown(machineKey: string): boolean {
+  return useSyncExternalStore((l) => mirrors.subscribe(l, machineKey), () => mirrors.known(machineKey))
+}
+
 export function useMachineSetting<K extends MachineSettingKey>(
   machineKey: string | null | undefined,
   key: K,

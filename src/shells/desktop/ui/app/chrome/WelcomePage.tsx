@@ -1,6 +1,7 @@
 // The screen a window shows with no workspace selected (or none at all): an
 // empty canvas (its grid) with the Cate logo and the workspace picker right
-// on it, so the ways in are one click away, and what is new in this version.
+// on it, so the ways in are one click away, why this computer's Cate does not
+// answer when it does not, and what is new in this version.
 // "Open…" focuses this picker instead of opening a second one.
 
 import { useEffect, useRef } from 'react'
@@ -8,8 +9,10 @@ import { FileText } from 'lucide-react'
 import { CateLogo, CARD_SURFACE } from '../../kernel/interaction'
 import { CANVAS_GRID_SIZE } from '@workspace/canvas/contract'
 import { useCanvasSetting } from '../../client/layout/canvas'
+import { THIS_MACHINE } from '@client/machines'
 import { useUIStore } from '../state/uiStore'
 import { WorkspacePicker } from '../remote/WorkspacePicker'
+import { MachineStatusLine } from '../settings/ComputerSettings'
 import { tryClientApp } from '../app'
 import { WHATS_NEW_VIEW } from './WhatsNew'
 
@@ -49,6 +52,7 @@ export function WelcomePage(): JSX.Element {
           <p className="mt-3 shrink-0 text-center text-[15px] text-secondary">An infinite canvas for your terminals, editors and browsers.</p>
           <div ref={card} data-onboarding="welcome-actions" className={`mt-7 flex min-h-0 w-full flex-col p-2 ${CARD_SURFACE}`}>
             <WorkspacePicker autoFocus listClassName="max-h-[40vh]" />
+            <MachineStatusLine machine={THIS_MACHINE} />
           </div>
           <button
             type="button"

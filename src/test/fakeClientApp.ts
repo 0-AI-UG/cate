@@ -6,6 +6,7 @@ import type { ConnectionState, MachineConnection, WorkspaceConnection } from '@c
 import { noRuntimeUpdates } from '@client/connections/testing'
 import { machineOf, THIS_MACHINE, type ClientMachine, type MachineList, type MachineListSnapshot, type WorkspaceEntry } from '@client/machines'
 import { setMachineResolver, setRuntimeResolver } from '@kernel/rpc/client'
+import { machineSettingsTable } from '@panels/settings'
 import { installClientApp, type ClientApp } from '../shells/desktop/ui/app/app'
 
 export const thisComputer: ClientMachine = { key: THIS_MACHINE, kind: 'this', name: 'This computer', state: { kind: 'connected' }, live: true }
@@ -31,6 +32,19 @@ export interface FakeAppOptions {
    *  runtime to ask. */
   runtime?: Record<string, object>
   app?: Partial<ClientApp>
+}
+
+/** A machine whose settings are the defaults. */
+const defaultSettings = {
+  set: async () => {},
+  subscribe: () => ({
+    onEvent: (listener: (event: unknown) => void) => {
+      listener({ kind: 'snapshot', rev: 0, snapshot: { ...machineSettingsTable.defaults } })
+      return () => {}
+    },
+    cancel: () => {},
+    done: new Promise(() => {}),
+  }),
 }
 
 export function installFakeApp(options: FakeAppOptions = {}) {
@@ -64,7 +78,7 @@ export function installFakeApp(options: FakeAppOptions = {}) {
         reachesClientNetwork: key === THIS_MACHINE,
         retryNow: vi.fn(),
         wake: vi.fn(),
-        api: { workspaces: { whenLeft: async () => ({ stops: false, otherDevices: [], work: [] }) }, ...options.api?.[key] },
+        api: { settings: defaultSettings, workspaces: { whenLeft: async () => ({ stops: false, otherDevices: [], work: [] }) }, ...options.api?.[key] },
       } as unknown as MachineConnection
       machineConnections.set(key, connection)
     }

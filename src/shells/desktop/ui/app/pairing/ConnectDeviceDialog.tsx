@@ -16,6 +16,7 @@ import type { SameNetworkProblem } from '@runtime/transports/contract'
 import { THIS_MACHINE } from '@client/machines'
 import { changeNetwork, NETWORK_ACCESS } from '../../runtime/daemon'
 import { clientApp } from '../app'
+import { WhileConnected } from '../settings/ComputerSettings'
 import { useUIStore } from '../state/uiStore'
 import { DeviceList, PairingCode } from './DevicesPage'
 
@@ -36,7 +37,7 @@ export function ConnectDeviceDialog(): JSX.Element | null {
       subtitle={name && `to ${name}`}
       wrapTitle
     >
-      <ConnectDevicePanel machine={machine} />
+      <WhileConnected machine={machine}><ConnectDevicePanel machine={machine} /></WhileConnected>
     </ListDialog>
   )
 }

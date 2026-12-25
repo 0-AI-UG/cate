@@ -13,7 +13,7 @@ import { createShortcutRegistry, installShortcutRegistry } from '@kernel/interac
 import { installMockClientUi } from '../../../../../test/clientUi'
 import { clientSettingsTable } from '../../../settings'
 import { installClientApp } from '../app'
-import { installFakeApp, pairedComputer, thisComputer } from '../../../../../test/fakeClientApp'
+import { installFakeApp, pairedComputer, thisComputer, workspaceEntry } from '../../../../../test/fakeClientApp'
 import { DEFAULT_SETTINGS_PAGES } from './defaultPages'
 
 const read = vi.hoisted(() => ({ keys: new Set<string>() }))
@@ -31,6 +31,7 @@ vi.mock('../../kernel/settings', async (original) => {
 })
 
 let host: HTMLDivElement
+let github: object
 let root: Root
 const set = { this: vi.fn(async () => {}), studio: vi.fn(async () => {}) }
 
@@ -46,6 +47,7 @@ const machineApi = (write: (typeof set)['this']) => {
 }
 
 beforeEach(async () => {
+  github = { status: 'signed-out', message: '' }
   installMockClientUi()
   installClientIdentity(createClientIdentity({ device: { name: 'Laptop', publicKey: 'bb' }, features: [] }))
   const store = createClientSettingsStore(createMemoryDeviceStore(), clientSettingsTable)
@@ -53,9 +55,10 @@ beforeEach(async () => {
   installShortcutRegistry(createShortcutRegistry(store))
   installFakeApp({
     machines: [thisComputer, pairedComputer('m', 'Studio')],
+    entries: [workspaceEntry('paired:m/w')],
     open: ['paired:m/w'],
     api: { this: machineApi(set.this), 'paired:m': machineApi(set.studio) },
-    runtime: { 'paired:m/w': { agents: { inspectHooks: async () => [], availability: () => fakeStream().sub }, vcs: { githubConnection: async () => ({ status: 'signed-out', message: '' }) } } },
+    runtime: { 'paired:m/w': { agents: { inspectHooks: async () => [], availability: () => fakeStream().sub }, workspace: { getTrust: async () => ({ trusted: true }) }, vcs: { githubConnection: async () => github } } },
   })
   host = document.createElement('div')
   document.body.appendChild(host)
@@ -103,6 +106,17 @@ it('says which parts need an open workspace on the computer', async () => {
   expect(host.textContent).toContain('Open a workspace on the computer to see its agents.')
   await show('source-control', 'this', null)
   expect(host.textContent).toContain('Open a workspace on the computer to see its GitHub account.')
+})
+
+it('shows the pull requests of the workspace the page is about, not of the one on screen', async () => {
+  github = { status: 'connected', account: 'me' }
+  const { useUIStore } = await import('../state/uiStore')
+  useUIStore.getState().setSelectedWorkspace('this/other')
+  await show('source-control', 'paired:m', 'paired:m/w')
+  await act(async () => [...host.querySelectorAll('button')].find((button) => button.textContent === 'Pull requests')!.click())
+  expect(useUIStore.getState()).toMatchObject({ selectedWorkspaceId: 'paired:m/w', overlay: { view: 'pullRequests' } })
+  useUIStore.getState().closeOverlay()
+  useUIStore.getState().setSelectedWorkspace(null)
 })
 
 it('connects a device to the picked computer', async () => {
