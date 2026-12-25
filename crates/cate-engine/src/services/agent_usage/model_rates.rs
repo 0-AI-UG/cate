@@ -61,6 +61,8 @@ pub(crate) struct ModelRates {
     file: PathBuf,
     attempts: Mutex<Attempts>,
     table: watch::Sender<Option<Arc<RateTable>>>,
+    /// True once the workspace closed: no download goes on or is saved.
+    closed: watch::Sender<bool>,
 }
 
 impl ModelRates {
@@ -69,7 +71,13 @@ impl ModelRates {
             file: directory.join(FILE_NAME),
             attempts: Mutex::default(),
             table: watch::channel(None).0,
+            closed: watch::channel(false).0,
         })
+    }
+
+    /// End a download under way.
+    pub(crate) fn close(&self) {
+        self.closed.send_replace(true);
     }
 
     /// The rates known now, refreshed behind the caller once a day. With
@@ -88,7 +96,14 @@ impl ModelRates {
     {
         let mut known = self.table.subscribe();
         let rates = Arc::clone(self);
-        let refresh = tokio::spawn(async move { rates.refresh(renew, fetch).await });
+        let mut closed = self.closed.subscribe();
+        let refresh = tokio::spawn(async move {
+            tokio::select! {
+                biased;
+                _ = closed.wait_for(|closed| *closed) => {}
+                () = rates.refresh(renew, fetch) => {}
+            }
+        });
         let _ = timeout(FIRST_WAIT, async {
             tokio::select! {
                 _ = known.wait_for(Option::is_some), if !renew => {}
@@ -220,6 +235,31 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn closing_ends_a_rate_download_under_way() {
+        let fixture = TestRun::new().unwrap();
+        let rates = ModelRates::new(fixture.root());
+        let (held, ended) = tokio::sync::oneshot::channel::<()>();
+        let (entered, started) = tokio::sync::oneshot::channel();
+        let asking = Arc::clone(&rates);
+        let asked = tokio::spawn(async move {
+            asking
+                .current_with(false, move || async move {
+                    let _held = held;
+                    let _ = entered.send(());
+                    std::future::pending::<Result<Vec<u8>, DownloadError>>().await
+                })
+                .await
+        });
+        started.await.unwrap();
+        rates.close();
+        timeout(Duration::from_secs(3), ended)
+            .await
+            .expect("the download must end")
+            .unwrap_err();
+        assert!(asked.await.unwrap().is_none());
+    }
     use cate_test_support::TestRun;
     use serde_json::json;
     use std::sync::atomic::{AtomicUsize, Ordering};
