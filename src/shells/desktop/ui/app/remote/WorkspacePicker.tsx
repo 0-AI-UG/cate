@@ -101,7 +101,8 @@ export function WorkspacePicker({ autoFocus = false, onPicked, listClassName = '
                 >
                   <span className="min-w-0 break-words text-[13px] text-primary">{item.label}</span>
                   {item.detail && <span className="min-w-0 text-[12px] text-[color-mix(in_srgb,var(--text-muted)_85%,transparent)] truncate">{item.detail}</span>}
-                  {item.action && <ActionKeys action={item.action} className="ml-auto" />}
+                  {/* Holds the row number at the right when the action has no key. */}
+                  {item.action && <span className="ml-auto"><ActionKeys action={item.action} /></span>}
                 </button>
                 {item.remove && (
                   <IconButton
