@@ -16,7 +16,7 @@ const CONNECTED: &str = "66";
 
 impl App {
     /// A canvas with a Files panel and, focused, a Browser beside it.
-    fn start_with_two_panels(name: &'static str) -> Self {
+    pub(super) fn start_with_two_panels(name: &'static str) -> Self {
         let mut app = Self::start(name, &[], None);
         app.key("c");
         app.click("AXButton", "Add Files Panel");
@@ -108,7 +108,7 @@ impl App {
     }
 
     /// Two panels side by side, the focused Browser at the left, connected.
-    fn start_connected(name: &'static str) -> Self {
+    pub(super) fn start_connected(name: &'static str) -> Self {
         let mut app = Self::start_with_two_panels(name);
         for (tab, way) in [("Untitled", 200.0), ("Browser", -200.0)] {
             let tab = app.settled(tab);

@@ -105,6 +105,10 @@ pub enum DriverRequest {
         width: f64,
         height: f64,
     },
+    /// The visible letters and plain icons, in the order they were drawn.
+    Letters {
+        window: isize,
+    },
     /// The pictures drawn in the window, back to front.
     Pictures {
         window: isize,
@@ -136,6 +140,7 @@ pub enum ShapeKind {
     Shadow,
     /// Lines and filled outlines drawn in one go.
     Path,
+    Letter,
 }
 
 /// Where the visible part of a shape is, in points from the top left of the
@@ -402,6 +407,13 @@ impl DriverClient {
     pub fn shapes(&mut self, window: isize) -> io::Result<Vec<DrawnShape>> {
         match self.request(&DriverRequest::Shapes { window })? {
             DriverReply::Shapes(shapes) => Ok(shapes),
+            reply => Err(unexpected(&reply)),
+        }
+    }
+
+    pub fn letters(&mut self, window: isize) -> io::Result<Vec<DrawnShape>> {
+        match self.request(&DriverRequest::Letters { window })? {
+            DriverReply::Shapes(letters) => Ok(letters),
             reply => Err(unexpected(&reply)),
         }
     }

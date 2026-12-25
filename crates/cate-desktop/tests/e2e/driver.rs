@@ -46,6 +46,7 @@ mod usage;
 mod wallpaper;
 mod windows;
 mod workspaces;
+mod zoom;
 
 use super::artifact;
 use cate_desktop::e2e_channel::driver::{
