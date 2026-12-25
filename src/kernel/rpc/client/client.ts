@@ -136,7 +136,7 @@ export class RpcClient {
       this.onDisconnect(reason)
     })
     this.helloTimer = setTimeout(() => {
-      if (this.port === port) port.close('Runtime handshake timed out')
+      if (this.port === port) port.close('The computer did not answer in time')
     }, this.opts.helloTimeoutMs ?? DEFAULT_HELLO_TIMEOUT_MS)
     port.send({ kind: 'msg', msg: { t: 'hello', version: this.opts.version, compatibilityVersion: this.opts.compatibilityVersion ?? COMPATIBILITY_VERSION, ...this.opts.identity } })
     return done
@@ -304,7 +304,7 @@ export class RpcClient {
     waiter?.resolve(hello)
     for (const call of [...this.calls.values()]) {
       if (call.sentEpoch === undefined || call.sentEpoch === hello.epoch || !call.req.opId || call.idempotent) continue
-      this.settleCall(call.req.id, new RpcError('interrupted', 'The runtime restarted; this call may or may not have run'), false)
+      this.settleCall(call.req.id, new RpcError('interrupted', 'Cate restarted on the computer; this may or may not have happened'), false)
     }
     if (!compatible) {
       const err = this.incompatibleError()
@@ -337,7 +337,7 @@ export class RpcClient {
 
   private onDisconnect(reason?: string): void {
     this.port = null
-    this.clearHello(new ConnectionClosedError(reason ? `Runtime connection closed: ${reason}` : undefined))
+    this.clearHello(new ConnectionClosedError(reason ? `The connection to the computer closed: ${reason}` : undefined))
     if (this._state === 'closed') return
     // A refusal stays visible until the next attach.
     if (this._state !== 'refused') this.setState('disconnected')

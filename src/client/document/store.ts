@@ -218,7 +218,7 @@ export function createDocumentStore(link: DocumentLink): DocumentStore {
       (result) => {
         inFlight.delete(key)
         if (disposed) return
-        if (!result?.status) drop(op, 'rejected', 'The runtime gave no outcome for the op')
+        if (!result?.status) drop(op, 'rejected', 'The computer did not say what became of the change')
         // Handled before: either its op already arrived, or it failed while
         // this client was away. Either way it is no longer pending.
         else if (result.status === 'duplicate') forget(op)
