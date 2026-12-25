@@ -240,6 +240,8 @@ function gone(id: string): RpcError {
   return new RpcError('gone', `No terminal ${id}`)
 }
 
+const closing = () => new RpcError('gone', 'This workspace is closing')
+
 function validSize(n: unknown): n is number {
   return typeof n === 'number' && Number.isInteger(n) && n > 0 && n <= 2000
 }
@@ -265,6 +267,7 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
   const activityObservers = new Set<ActivityObserver>()
   const statusListeners = new Set<(change: TerminalStatusChange) => void>()
   let viewerSeq = 0
+  let stopped = false
 
   let settings = deps.settings.getAll()
   const stopSettings = deps.settings.subscribe((next) => {
@@ -534,8 +537,10 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
     }
     // Launch configuration is authoritative and cannot fail open through a contributor.
     if (launchEnv) env = { ...env, ...launchEnv }
-    // Trust may have been revoked while contributors ran.
+    // Trust may have been revoked, or the service shut down, while
+    // contributors ran.
     deps.trust.requireTrusted()
+    if (stopped) throw closing()
     return spawnPty(executable, [...args], { name: 'xterm-256color', cols: params.cols, rows: params.rows, cwd, env })
   }
 
@@ -565,6 +570,11 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
       let pty: PtyProcess
       try {
         pty = await spawnWithEnv(id, panelId, cwd, params, executable, args, plan.env)
+        // Shut down while node-pty loaded: nobody would end this one.
+        if (stopped) {
+          pty.kill()
+          throw closing()
+        }
       } catch (err) {
         notify(exitObservers, id, CLOSED_EXIT_CODE)
         throw err
@@ -782,6 +792,7 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
     },
 
     async shutdown() {
+      stopped = true
       stopSettings()
       if (scanTimer) clearInterval(scanTimer)
       scanTimer = null
