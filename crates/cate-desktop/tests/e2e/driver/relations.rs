@@ -293,6 +293,16 @@ fn a_focused_panel_shows_the_port_nearest_to_the_pointer() {
     app.wait_gone("AXButton", "Connect panel");
 }
 
+/// Only the person draws connections.
+#[test]
+fn a_panel_opened_beside_the_focused_one_is_connected_to_nothing() {
+    let mut app = App::start_with_two_panels("relation-none");
+    app.port();
+    std::thread::sleep(WHILE);
+    assert!(app.find("AXButton", "Remove connection").is_none());
+    assert!(app.relations().is_empty());
+}
+
 #[test]
 fn a_click_on_the_port_connects_the_picked_panel_once() {
     let mut app = App::start_with_two_panels("relation-click");
