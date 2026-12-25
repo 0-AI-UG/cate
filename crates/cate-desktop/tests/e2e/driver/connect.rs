@@ -155,11 +155,14 @@ fn another_computer_joins_works_and_is_removed_through_the_service() {
     save(&mut guest, &notes, "again");
 
     // The host sees the device and removes it.
-    host.click("AXButton", "Shared: paired devices can join from anywhere");
+    host.click("AXButton", "Also here: Cate Desktop");
     let remove = host.wait_for("the paired device", |app| {
-        app.elements()
-            .into_iter()
-            .find(|element| element.role == "AXButton" && element.label.starts_with("Remove "))
+        let elements = app.elements();
+        let device = elements.windows(2).find(|pair| {
+            pair[1].label == "Remove Cate Desktop"
+                && !pair[0].help.starts_with("Joined as this machine's user")
+        })?;
+        Some(device[1].clone())
     });
     host.press_at(super::MouseButton::Left, remove.center());
     host.click("AXButton", "Remove");

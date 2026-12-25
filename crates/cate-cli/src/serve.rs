@@ -270,7 +270,7 @@ fn share(stream: std::os::unix::net::UnixStream, anywhere: bool) -> Result<Share
                 VersionInfo::default(),
                 ClientDeclaration {
                     public_key: key.public_key().to_vec(),
-                    name: "cate serve".into(),
+                    name: String::from("cate serve"),
                     features: Vec::new(),
                 },
                 Instant::now() + READY,
