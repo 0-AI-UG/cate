@@ -1,4 +1,4 @@
-use super::WorkspaceCanvas;
+use super::{WorkspaceCanvas, items::shown_title};
 use crate::native_ui::{
     review,
     review_session::{
@@ -7,7 +7,7 @@ use crate::native_ui::{
     review_tree::{Folds, Row, RowKey, Tree, TreeKey, TreeStep},
     worker::Request,
 };
-use cate_model::{Operation, PanelId, PanelKind, REVIEW_DEFINITION};
+use cate_model::{Operation, PanelId, PanelKind, REVIEW_DEFINITION, review::review_area};
 use cate_protocol::agent_rpc::RecordedEdit;
 use gpui_kit::{
     AnyElement, Context, Entity, FocusHandle, IntoElement, ListAlignment, ListOffset, ListState,
@@ -167,6 +167,15 @@ impl ReviewTree {
 }
 
 impl WorkspaceCanvas {
+    /// The scope of a Review of a canvas area.
+    fn reviewed_area(&self, panel: &PanelId) -> Option<String> {
+        let id = review_area(self.document.panels.get(panel)?)?;
+        Some(match self.document.find_area(&id) {
+            Some((_, area)) => format!("Area: {}", shown_title(area)),
+            None => "Removed area".into(),
+        })
+    }
+
     pub(super) fn render_review(&self, panel: &PanelId, cx: &Context<Self>) -> AnyElement {
         let fallback = ReviewScreen::idle(self.review.available);
         let screen = self.review.panel(panel).unwrap_or(&fallback);
@@ -202,6 +211,7 @@ impl WorkspaceCanvas {
                         .as_deref(),
                     search,
                     terminals: &terminals,
+                    area: self.reviewed_area(panel),
                     tree: &shown.tree,
                     list: &shown.list,
                     focus: &focus,

@@ -41,18 +41,13 @@ pub fn area_review_fields(area: &AreaId) -> BTreeMap<String, Value> {
     [(AREA_FIELD.into(), area.as_str().into())].into()
 }
 
-/// The Review `panel` without its area.
-pub fn without_area(panel: &Panel) -> Panel {
-    let mut panel = panel.clone();
-    panel.fields.remove(AREA_FIELD);
-    panel
-}
-
+/// Picking a source or clearing it also lets go of the area.
 pub(crate) fn set_source(
     fields: &mut BTreeMap<String, Value>,
     worktree: Option<&WorktreeId>,
     source: Option<&PanelId>,
 ) {
+    fields.remove(AREA_FIELD);
     let mut sources = match fields.remove(SOURCES_FIELD) {
         Some(Value::Object(sources)) => sources,
         _ => Map::new(),

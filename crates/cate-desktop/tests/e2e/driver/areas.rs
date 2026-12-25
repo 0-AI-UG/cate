@@ -445,6 +445,7 @@ fn an_area_shows_its_agents_reviews_their_changes_and_its_notes_reach_them() {
         ("Collapse Claude Code", ""),
         ("Expand a.txt", "Uncommitted +1 \u{2212}1"),
     ]);
+    app.wait_element("AXButton", "Clear review scope: Area: API");
     app.picture("area-review.png");
 }
 

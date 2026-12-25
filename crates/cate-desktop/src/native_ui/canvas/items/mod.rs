@@ -18,6 +18,7 @@ use cate_model::{
 use gpui_kit::{AnyElement, App, BoxShadow, Context, Hsla, component::ActiveTheme, hsla};
 use std::collections::BTreeSet;
 
+pub(super) use area::shown_title;
 pub(super) use create::NewItem;
 
 const AREA_MINIMUM: PanelSize = PanelSize {

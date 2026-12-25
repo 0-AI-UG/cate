@@ -21,7 +21,7 @@ use cate_model::{
     PanelId, PanelKind, Placement, PlacementTarget, REVIEW_DEFINITION, RelationEnd,
     TERMINAL_DEFINITION, WorktreeId,
     canvas::PlacementPlan,
-    review::{area_review_fields, review_area, review_fields, without_area},
+    review::{area_review_fields, review_fields},
 };
 use cate_protocol::agent_rpc::{EditCheckout, ReviewPromptRequest};
 use gpui_kit::{Context, Window};
@@ -400,18 +400,7 @@ impl WorkspaceCanvas {
         };
         let (checkout, agent) = (worktree.clone(), source.clone());
         let choose = move |view: &Self, review: &PanelId| {
-            // It shows that agent's edits from now on, no area's.
-            let of_area = view.document.panels.get(review);
-            let of_area = of_area.filter(|panel| review_area(panel).is_some());
-            let mut operations: Vec<_> = of_area
-                .map(|panel| Operation::ReplacePanel {
-                    id: review.clone(),
-                    panel: without_area(panel),
-                })
-                .into_iter()
-                .collect();
-            operations.extend(retarget(review, checkout.clone(), agent.clone()));
-            view.review_layout(operations)
+            view.review_layout(retarget(review, checkout.clone(), agent.clone()))
         };
         match open_panels(&self.document, &place, PanelKind::Review) {
             OpenPanels::Canvas(panels) => {

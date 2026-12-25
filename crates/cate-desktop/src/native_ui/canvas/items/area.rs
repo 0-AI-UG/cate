@@ -13,7 +13,7 @@ const HEADER: f32 = 36.0;
 const RADIUS: f32 = 12.0;
 
 /// An area without a title says so.
-pub(super) fn shown_title(area: &CanvasArea) -> &str {
+pub(in super::super) fn shown_title(area: &CanvasArea) -> &str {
     if area.title.is_empty() {
         "Untitled"
     } else {

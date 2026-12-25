@@ -287,6 +287,20 @@ fn a_review_of_an_area_shows_its_terminals_or_its_whole_checkout() {
     assert_eq!(shown(&review("bound", Some(&worktree))), None);
     assert_eq!(shown(&review("bound", None)), only("t2"));
     assert_eq!(shown(&review("gone", None)), Some(Default::default()));
-    let any = cate_model::review::without_area(&review("free", None));
-    assert_eq!(shown(&any), None);
+
+    // Clearing its source, or picking another one, lets go of the area.
+    for source in [None, Some(PanelId::new("t2").unwrap())] {
+        let id = PanelId::new("review").unwrap();
+        let mut document = document.clone();
+        document.panels.insert(id.clone(), review("free", None));
+        let document = ok(
+            document,
+            vec![Operation::SetReviewSource {
+                id: id.clone(),
+                worktree: None,
+                source,
+            }],
+        );
+        assert_eq!(document.reviewed_panels(&document.panels[&id]), None);
+    }
 }
