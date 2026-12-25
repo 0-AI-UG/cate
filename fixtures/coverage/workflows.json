@@ -41642,9 +41642,8 @@
             "line": 60,
             "column": 3
           },
-          "path": "xtask/tests/phase2_desktop_worktree_toolbar.rs",
-          "test": "the_palette_query_creates_a_terminal_in_the_selected_checkout",
-          "gap": "native-palette-worktree-selection"
+          "path": "crates/cate-desktop/tests/e2e/driver/worktrees.rs",
+          "test": "the_palette_opens_a_terminal_in_a_named_worktree"
         }
       ],
       "targets": [
@@ -57845,9 +57844,8 @@
             "line": 32,
             "column": 1
           },
-          "path": "xtask/tests/phase2_desktop_worktree_toolbar.rs",
-          "test": "a_terminal_tab_worktree_switch_moves_the_existing_terminal_to_another_checkout",
-          "gap": "canvas-worktree-tab-switch"
+          "path": "crates/cate-desktop/tests/e2e/driver/worktrees.rs",
+          "test": "an_idle_terminal_moves_to_another_worktree_without_a_question"
         },
         {
           "source": {
