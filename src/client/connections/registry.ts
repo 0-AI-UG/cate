@@ -36,6 +36,8 @@ export class Connections {
     if (existing) return existing
     const machine = new MachineConnection({ ...this.opts, capabilities: this.opts.capabilities.machine, key: machineKey, target })
     this.machines.set(machineKey, machine)
+    // What ended while it was refused or incompatible starts again.
+    machine.rpc.onReady(() => notifyRuntimesChanged())
     this.changed()
     return machine
   }

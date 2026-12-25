@@ -13,6 +13,8 @@ export interface MachineSettingsMirrors<S extends object> {
   /** All of a machine's settings, the same object until they change; the
    *  defaults while there is no such machine. */
   values(machineKey: string): S
+  /** Whether the machine said its settings, so `values` are not the defaults. */
+  known(machineKey: string): boolean
   /** Calls `listener` when the settings of `machineKey` change or it
    *  comes or goes; without one, on every machine's. */
   subscribe(listener: () => void, machineKey?: string): () => void
@@ -46,6 +48,7 @@ export function createMachineSettingsMirrors<S extends object>(table: SettingsTa
   const offRuntimes = subscribeRuntimes(() => {
     for (const [machineKey, entry] of [...entries]) {
       if (tryMachineFor(machineKey) !== entry.machine) drop(machineKey)
+      else entry.mirror.reopen()
     }
     // Machines that just came: let their subscribers make a mirror.
     for (const machineKey of listeners.keys()) {
@@ -73,6 +76,7 @@ export function createMachineSettingsMirrors<S extends object>(table: SettingsTa
   return {
     of: (machineKey) => entryOf(machineKey)?.mirror ?? null,
     values: (machineKey) => entryOf(machineKey)?.values ?? table.defaults,
+    known: (machineKey) => entryOf(machineKey)?.mirror.known() ?? false,
     subscribe(listener, machineKey) {
       if (machineKey === undefined) {
         everyListeners.add(listener)

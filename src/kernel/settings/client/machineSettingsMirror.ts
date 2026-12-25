@@ -23,6 +23,11 @@ export interface MachineSettingsRemote {
 export interface MachineSettingsMirror<S extends object = SettingsValues> {
   /** Resolves with the first snapshot. */
   readonly ready: Promise<void>
+  /** Whether that arrived: until then the values are the defaults. */
+  known(): boolean
+  /** Subscribes again when the subscription failed (a refused or
+   *  incompatible machine); called when the machine may answer now. */
+  reopen(): void
   /** Runtime values with pending local edits on top; defaults before the
    *  first snapshot. */
   getAll(): S
@@ -64,15 +69,17 @@ export function createMachineSettingsMirror<S extends object>(
 
   let subscription: ReturnType<MachineSettingsRemote['subscribe']>
   let offEvent: () => void = () => {}
+  let failed = false
 
   const open = (): void => {
+    failed = false
     // Resumed across reconnects. One the runtime ends starts over a moment
-    // later; one that fails (a closed client, no such capability) stays ended.
+    // later; one that fails waits for `reopen`.
     const current = remote.subscribe(undefined, { resume: true })
     subscription = current
     current.done.then(() => {
       setTimeout(() => { if (!disposed && subscription === current) open() }, RESTART_MS)
-    }, () => {})
+    }, () => { if (subscription === current) failed = true })
     offEvent = current.onEvent((event) => {
       const next = reduceChannel(confirmed, event, applyShallowPatch)
       if (!next) {
@@ -91,6 +98,8 @@ export function createMachineSettingsMirror<S extends object>(
 
   return {
     ready,
+    known: () => confirmed !== null,
+    reopen() { if (failed && !disposed) open() },
     getAll: values,
     get: (key) => values()[key],
     async set(key, value) {
