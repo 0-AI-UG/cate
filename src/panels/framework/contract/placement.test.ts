@@ -62,10 +62,22 @@ describe('settleNewPanel', () => {
     expect(settleNewPanel(doc(), terminal, { at: at(100), cwd: '/elsewhere' }, id).worktreeId).toBeUndefined()
   })
 
-  it('adds nothing outside an area, in an unbound one or once the worktree is gone', () => {
-    expect(settleNewPanel(doc(), terminal, { at: at(5000) }, id).worktreeId).toBeUndefined()
+  it('starts a tab or split added to a node of a bound area in its worktree', () => {
+    const d = doc({ kind: 'addPanel', record: { id: 't', type: 'terminal', title: 't', fields: {} }, at: at(100) })
+    const node = Object.values(d.canvases[C].nodes)[0]
+    const dock = { kind: 'node' as const, canvasId: C, nodeId: node.id }
+    const stackId = node.dock.kind === 'stack' ? node.dock.id : ''
+    expect(settleNewPanel(d, terminal, { at: { to: 'stack', dock, stackId } }, id).worktreeId).toBe('w1')
+    expect(settleNewPanel(d, terminal, { at: { to: 'split', dock, beside: stackId, side: 'right', stackId: 'x', splitId: 'y' } }, id).worktreeId).toBe('w1')
+  })
+
+  it('takes the worktree of the area around an unbound one', () => {
     const unbound = doc({ kind: 'addArea', canvasId: C, area: { id: 'b', rect: rect(50, 50, 400, 400), title: 'inner' } })
-    expect(settleNewPanel(unbound, terminal, { at: at(100) }, id).worktreeId).toBeUndefined()
+    expect(settleNewPanel(unbound, terminal, { at: at(100) }, id).worktreeId).toBe('w1')
+  })
+
+  it('adds nothing outside a bound area or once the worktree is gone', () => {
+    expect(settleNewPanel(doc(), terminal, { at: at(5000) }, id).worktreeId).toBeUndefined()
     const gone = doc({ kind: 'removeWorktree', id: 'w1' })
     expect(settleNewPanel(gone, terminal, { at: at(100) }, id).worktreeId).toBeUndefined()
   })

@@ -62,9 +62,9 @@ it("creates a note signed by this device's person", () => {
 it('updates and removes areas and notes', async () => {
   const area = createArea('ws', C, { x: 0, y: 0 })!
   const note = createNote('ws', C, { x: 0, y: 0 })!
-  expect(updateArea('ws', C, area, { title: 'API', color: 'blue' })).toBe(true)
+  expect(await updateArea('ws', C, area, { title: 'API' })).toBe(true)
   expect(updateNote('ws', C, note, { text: 'use pnpm' })).toBe(true)
-  expect(h.doc.canvases[C].areas[area]).toMatchObject({ title: 'API', color: 'blue' })
+  expect(h.doc.canvases[C].areas[area]).toMatchObject({ title: 'API' })
   expect(h.doc.canvases[C].notes[note].text).toBe('use pnpm')
   expect(await removeArea('ws', C, area, { contents: false })).toBe(true)
   expect(removeNote('ws', C, note)).toBe(true)
@@ -97,14 +97,14 @@ it("offers a note to its area's panels, else the canvas's, and sends its text", 
   expect(await sendNoteToAgent('ws', C, inside, 'in')).toBe(false)
 })
 
-it('creates a skill with its line as one batch, recolors and removes it with the line', () => {
+it('creates a skill with its line as one batch, moves and removes it with the line', () => {
   expect(placeSkill('ws', C, 'pdf', { point: { x: 0, y: 0 }, to: { kind: 'panel', id: 'in' } })).toBe(true)
   const [id] = Object.keys(h.doc.canvases[C].skills)
   expect(h.proposed).toHaveLength(1)
   expect(h.doc.canvases[C].skills[id]).toMatchObject({ id, names: ['pdf'] })
   expect(Object.values(h.doc.relations)).toMatchObject([{ from: { kind: 'skill', id }, to: { kind: 'panel', id: 'in' } }])
-  expect(updateSkill('ws', C, id, { color: 'blue' })).toBe(true)
-  expect(h.doc.canvases[C].skills[id].color).toBe('blue')
+  expect(updateSkill('ws', C, id, { rect: rect(40, 40) })).toBe(true)
+  expect(h.doc.canvases[C].skills[id].rect.origin).toEqual({ x: 40, y: 40 })
   expect(removeSkill('ws', C, id)).toBe(true)
   expect(h.doc.relations).toEqual({})
   expect(placeSkill('ws', 'no-canvas', 'pdf', { point: { x: 0, y: 0 } })).toBe(false)

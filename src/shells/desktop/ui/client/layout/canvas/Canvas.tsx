@@ -12,6 +12,8 @@ import { accent } from '../../../kernel/interaction'
 import { useWorkspaceRoot } from '../../connections'
 import { useDocument } from '../../document'
 import { canRunAction, creationMenuItems, creationPick, runAction, worktreeChoices } from '@client/host'
+import { documentStoreFor } from '@client/document'
+import { areaWorktreeAt } from '@workspace/document/contract'
 import { RelationCanvasProvider } from '../../../workspace/relations'
 import { registerCanvasDropSurface, useDockFileDrop } from '../drag'
 import { canvasHost } from './ports'
@@ -352,8 +354,11 @@ export default function Canvas({ workspaceId, canvasId, canvasPanelId, children,
     const point = canvasContextMenu.canvasPoint
     const context = { workspaceId, canvasId, point }
     const actions = declaredActions().filter(({ id, spec }) => spec.contextMenus?.includes('canvas') && canRunAction(id, context))
+    // A click in a bound area: its plain entries start in the area's worktree.
+    const doc = documentStoreFor(workspaceId)?.getSnapshot()
+    const areaWorktreeId = doc && areaWorktreeAt(doc, { to: 'canvas', canvasId, nodeId: '', stackId: '', rect: { origin: point, size: { width: 0, height: 0 } } })
     const items: ContextMenuItem[] = [
-      ...creationMenuItems(canvasHost().creatable(), worktreeList),
+      ...creationMenuItems(canvasHost().creatable(), worktreeList, { inBoundArea: !!areaWorktreeId }),
       ...(actions.length > 0 ? [{ type: 'separator' as const }] : []),
       ...actions.map(({ id, spec }) => ({ id: `action:${id}`, label: spec.title, action: id })),
     ]
@@ -365,7 +370,7 @@ export default function Canvas({ workspaceId, canvasId, canvasPanelId, children,
         return
       }
       const pick = creationPick(id, worktreeList)
-      if (pick) createPanelOnCanvas(workspaceId, canvasId, pick.type, { position: point, ...pick.options })
+      if (pick) createPanelOnCanvas(workspaceId, canvasId, pick.type, { position: point, ...(areaWorktreeId ? { worktreeId: areaWorktreeId } : {}), ...pick.options })
     })
     return () => { cancelled = true }
   }, [canvasContextMenu, closeCanvasContextMenu, workspaceId, canvasId, worktreeList])

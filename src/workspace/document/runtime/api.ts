@@ -9,7 +9,7 @@ import type { ApiRouter } from '@kernel/api/runtime'
 import { RpcError } from '@kernel/rpc/contract'
 import {
   areaOfPanel,
-  areaWorktree,
+  areaCheckout,
   NOTE_SIZE,
   SKILL_SIZE,
   canvasNodeOf,
@@ -247,7 +247,7 @@ export function createDocumentApiHandlers(deps: DocumentApiDeps): {
         const canvas = callerCanvas(doc, ctx.caller.panelId)
         const here = ctx.caller.panelId ? areaOfPanel(doc, ctx.caller.panelId)?.area.id : undefined
         return Object.values(canvas.areas).map((area) => {
-          const worktreeId = areaWorktree(doc, area)
+          const worktreeId = areaCheckout(doc, canvas.id, area)
           return { areaId: area.id, title: area.title, ...(worktreeId ? { worktreeId } : {}), here: area.id === here }
         })
       },

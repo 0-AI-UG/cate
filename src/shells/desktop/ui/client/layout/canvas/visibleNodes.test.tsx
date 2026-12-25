@@ -20,6 +20,7 @@ function testMounts(xs: number[], keep = new Set<string>()) {
   function Nodes() { return <>{useMountedNodeIds(store, keep).join(',')}</> }
   return {
     store,
+    document,
     render: () => act(() => root.render(<Nodes />)),
     mounted: () => host.textContent,
     frame: () => act(() => vi.advanceTimersToNextFrame()),
@@ -112,5 +113,31 @@ it('mounts what is in view at once when the person takes over a glide', () => {
     act(() => store.getState().setZoom(0.5))
     expect(store.getState().gliding).toBe(false)
     expect(mounted()).toBe('n0,n1')
+  } finally { dispose() }
+})
+
+it('mounts a new focused node once the camera has landed, before the others', () => {
+  const { store, document, render, mounted, frame, dispose } = testMounts([0, 1450])
+  try {
+    render()
+    act(() => {
+      store.getState().moveCamera({ zoom: 0.4 })
+      document.propose({
+        kind: 'addPanel',
+        record: { id: 'p9', type: 'terminal', title: 'p9', fields: {} },
+        at: { to: 'canvas', canvasId: 'c1', nodeId: 'new', stackId: 's9', rect: rect(400, 0, 200, 200) },
+      })
+      store.getState().focusNode('new')
+    })
+    expect(store.getState().nodes.new).toBeDefined()
+    for (let i = 0; i < 100 && store.getState().gliding; i++) {
+      expect(mounted()).toBe('n0')
+      frame()
+    }
+    expect(store.getState()).toMatchObject({ gliding: false, zoomLevel: 0.4 })
+    frame()
+    expect(mounted()).toBe('n0,new')
+    frame()
+    expect(mounted()).toBe('n0,n1,new')
   } finally { dispose() }
 })

@@ -2,7 +2,7 @@
 // publishing, updating, merging, discarding and pruning worktrees, cleaning
 // up merged branches, and switching a panel to another checkout.
 
-import { isRpcError, type RuntimeProxy } from '@kernel/rpc/contract'
+import { isRpcError, type RpcError, type RuntimeProxy } from '@kernel/rpc/contract'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import type { DocChange, PanelId } from '@workspace/document/contract'
 import { boundWorktreeId, toBranchName, worktreeLabel, type JoinedWorktree, type PullRequestItem } from '../contract'
@@ -330,32 +330,51 @@ export async function deleteMergedBranches(
   return kept
 }
 
-/** Moves a panel to the checkout at `picked`. A type that switches
- *  (`switches`, its definition's `switchesWorktree`) switches through its
- *  session, which may refuse with `dirty` (a running program, unsaved
- *  edits): the person is asked, and the switch is sent again with
- *  `discard`. Others just rebind the record. */
-export async function switchPanelWorktree(deps: {
-  panelId: PanelId
+/** Moves panels to the checkout at `picked`. A type that switches (`switches`,
+ *  its definition's `switchesWorktree`) switches through its session, which may
+ *  refuse with `dirty` (a running program, unsaved edits): the person is asked
+ *  once for all that refused, and on yes those switches are sent again with
+ *  `discard`. Others just rebind the record. A panel that fails does not keep
+ *  the rest; its error is thrown at the end. */
+export async function switchPanelsWorktree(deps: {
+  panels: readonly { panelId: PanelId; switches: boolean }[]
   picked: string
   root: string
-  switches: boolean
   runtime: Pick<RuntimeProxy, 'session'>
   propose(change: DocChange): void
 }): Promise<void> {
-  const { panelId, runtime } = deps
+  const { runtime } = deps
   const worktreeId = boundWorktreeId(deps.picked, deps.root)
-  if (!deps.switches) {
-    deps.propose({ kind: 'updatePanel', id: panelId, patch: { worktreeId } })
-    return
+  const send = (panelId: PanelId, discard: boolean) =>
+    runtime.session.op({ panelId, op: { kind: 'switchWorktree', worktreeId, ...(discard ? { discard } : {}) } })
+  const refused: { panelId: PanelId; error: RpcError }[] = []
+  const failures: unknown[] = []
+  for (const { panelId, switches } of deps.panels) {
+    if (!switches) {
+      deps.propose({ kind: 'updatePanel', id: panelId, patch: { worktreeId } })
+      continue
+    }
+    try {
+      await send(panelId, false)
+    } catch (error) {
+      if (isRpcError(error, 'dirty')) refused.push({ panelId, error })
+      else failures.push(error)
+    }
   }
-  const send = (discard: boolean) => runtime.session.op({ panelId, op: { kind: 'switchWorktree', worktreeId, ...(discard ? { discard } : {}) } })
-  try {
-    await send(false)
-  } catch (err) {
-    if (!isRpcError(err, 'dirty')) throw err
-    const resumes = (err.data as { resumes?: boolean } | undefined)?.resumes === true
-    const question = resumes ? 'Interrupt it and continue its session in the other worktree?' : 'Switch the worktree anyway?'
-    if (await clientUi().confirm(`${err.message}. ${question}`)) await send(true)
+  if (refused.length && await clientUi().confirm(switchQuestion(refused.map(({ error }) => error)))) {
+    for (const { panelId } of refused) {
+      try { await send(panelId, true) } catch (error) { failures.push(error) }
+    }
   }
+  if (failures.length) throw failures[0]
+}
+
+function switchQuestion(refusals: readonly RpcError[]): string {
+  const resumes = refusals.map((error) => (error.data as { resumes?: boolean } | undefined)?.resumes === true)
+  const reasons = refusals.map((error) => `${error.message}.`).join(' ')
+  if (refusals.length === 1) {
+    return `${reasons} ${resumes[0] ? 'Interrupt it and continue its session in the other worktree?' : 'Switch the worktree anyway?'}`
+  }
+  const note = resumes.some(Boolean) ? ' Interrupted agents continue their session in the other worktree.' : ''
+  return `${reasons} Switch these ${refusals.length} panels anyway?${note}`
 }

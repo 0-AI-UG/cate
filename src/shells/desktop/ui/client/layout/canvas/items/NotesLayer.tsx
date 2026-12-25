@@ -41,7 +41,7 @@ function Note({ workspaceId, canvasId, note }: CanvasItemProps & { note: CanvasN
   }, [workspaceId, canvasId, note.text, note.id, note.rect, grown])
 
   const menuRef = useItemContextMenu({
-    workspaceId, canvasId, item, label: 'Note menu', removeLabel: 'Remove Note',
+    label: 'Note menu', removeLabel: 'Remove Note',
     rows: () => {
       const agents = noteAgents(workspaceId, canvasId, note.id)
       return [

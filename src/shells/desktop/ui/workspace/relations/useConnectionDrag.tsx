@@ -8,7 +8,9 @@
 import { useEffect, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { panelConnectionPathFromPoints, panelPlacementAtConnectionEnd, viewToCanvas, type Point } from '@workspace/canvas/contract'
-import { panelEnd, relationEndExists, relationEndKey, type RelationEnd, type RelationSide as PanelConnectionSide } from '@workspace/document/contract'
+import { inheritedAt, panelEnd, relationEndExists, relationEndKey, type RelationEnd, type RelationSide as PanelConnectionSide } from '@workspace/document/contract'
+import { panelCheckoutHooks } from '@client/host'
+import { inheritWorktree } from '@workspace/repository/contract'
 import { menuAnchorOf } from '../../kernel/interaction'
 import { connect } from './actions'
 import { connectToExisting } from './connectPanel'
@@ -174,12 +176,12 @@ export function useConnectionDrag(workspaceId: string, source: RelationEnd, butt
     const doc = host.document(workspaceId)?.getSnapshot()
     const surface = host.placeholder()
     if (!doc || !relationEndExists(doc, source) || !surface) return
-    const worktreeId = source.kind === 'panel' ? doc.panels[source.id].worktreeId : undefined
+    const { worktreeId } = source.kind === 'panel' ? inheritWorktree(doc.panels[source.id], Object.values(doc.worktrees), panelCheckoutHooks) : {}
     const placement = panelPlacementAtConnectionEnd(end, surface.defaultSize, [], OPPOSITE_SIDE[sourceSide])
     const at = canvasApi.getState().placeTarget(surface.defaultSize, { position: placement.origin, exact: true })
     const surfaceId = host.createPanel(workspaceId, surface.type, {
       at,
-      ...(worktreeId ? { worktreeId } : {}),
+      ...inheritedAt(doc, at, worktreeId ? { worktreeId } : {}),
     })
     if (!surfaceId) return
     connect(workspaceId, source, panelEnd(surfaceId), { a: sourceSide, b: placement.side })

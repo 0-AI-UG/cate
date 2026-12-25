@@ -9,13 +9,14 @@ import { NODE_CORNER_RADIUS } from './constants'
 import { shallowArrayEqual, useCanvasView } from './context'
 import { FRAME_SHADOW } from './emphasis'
 import { visiblePanelIds } from './PanelConnectionLayer'
+import { animationStyle, NODE_TRANSITION, useEnterAnimation } from './useEnterAnimation'
 
 const NodeFrame = React.memo(function NodeFrame({ workspaceId, nodeId }: { workspaceId: string; nodeId: NodeId }) {
   const node = useCanvasView((s) => s.nodes[nodeId])
   const activeTabs = useClientState(workspaceId, (s) => s.activeTabs)
   const record = useDocument(workspaceId, (doc) => (node ? doc.panels[visiblePanelIds(node.dock, activeTabs)[0]] : undefined))
-  // A new node animates in, a closed one out: neither has a still frame.
-  if (node?.animationState !== 'idle') return null
+  useEnterAnimation(nodeId, node?.animationState)
+  if (!node || node.animationState === 'exiting') return null
   return (
     <div
       aria-hidden
@@ -34,6 +35,8 @@ const NodeFrame = React.memo(function NodeFrame({ workspaceId, nodeId }: { works
         boxShadow: FRAME_SHADOW,
         backgroundColor: 'var(--node-bg-active)',
         pointerEvents: 'none',
+        transition: NODE_TRANSITION,
+        ...animationStyle(node.animationState),
       }}
     >
       <div className="truncate text-xs text-secondary" style={{ height: 28, lineHeight: '28px', padding: '0 12px', backgroundColor: 'var(--surface-1)' }}>

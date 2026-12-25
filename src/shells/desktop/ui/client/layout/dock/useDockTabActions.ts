@@ -5,13 +5,11 @@
 // question, then each panel's close guard).
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import {
-  isCanvasDock,
+import { areaWorktreeAt, inheritedAt, isCanvasDock,
   type DockRef,
   type DockStack,
   type PanelId,
-  type PlaceTarget,
-} from '@workspace/document/contract'
+  type PlaceTarget } from '@workspace/document/contract'
 import type { ContextMenuItem } from '@kernel/interaction/contract'
 import { actionSpec, clientUi } from '@kernel/interaction'
 import { useWorkspaceRoot } from '../../connections'
@@ -24,6 +22,7 @@ import {
   creatableDefinitions,
   creationMenuItems,
   creationPick,
+  inheritedCheckout,
   newId,
   worktreeChoices,
   type CreationPick,
@@ -85,18 +84,18 @@ export function useDockTabActions({ workspaceId, dock, stack, activePanelId, can
   }), [workspaceId, stack.panels, beginRename])
 
   // --- Create -----------------------------------------------------------------
-  /** A new panel of `type` as a tab or split of this stack, in the active
-   *  tab's checkout unless `options` name one. */
+  /** A new panel of `type` as a tab or split of this stack, in the checkout
+   *  `options` name, else of the bound area the stack is in, else of the active
+   *  tab. */
   const createPanelOfType = useCallback((type: string, at: 'tab' | 'split', options: CreationPick['options'] = {}) => {
     const doc = documentStoreFor(workspaceId)?.getSnapshot()
     if (!doc) return
-    const origin = activePanelId ? doc.panels[activePanelId] : undefined
-    const worktreeId = origin?.worktreeId
+    const { worktreeId } = inheritedCheckout(workspaceId, activePanelId)
     if (isCanvasDock(dock)) {
       const target: PlaceTarget = at === 'tab'
         ? { to: 'stack', dock, stackId: stack.id }
         : { to: 'split', dock, beside: stack.id, side: 'right', stackId: newId(), splitId: newId() }
-      createPanel(workspaceId, type, { at: target, worktreeId, ...options })
+      createPanel(workspaceId, type, { at: target, ...inheritedAt(doc, target, { worktreeId }), ...options })
       return
     }
     // A window: the panel joins it, and this client's layout shows it here.
@@ -142,7 +141,9 @@ export function useDockTabActions({ workspaceId, dock, stack, activePanelId, can
     if (e.target !== e.currentTarget) return
     e.preventDefault()
     if (await showMultiSelectionMenu()) return
-    const worktrees = worktreeChoices(doc(workspaceId)?.worktrees, root)
+    const now = doc(workspaceId)
+    const worktrees = worktreeChoices(now?.worktrees, root)
+    const inBoundArea = !!now && isCanvasDock(dock) && !!areaWorktreeAt(now, { to: 'stack', dock, stackId: stack.id })
     const creatable = creatableDefinitions({ onCanvas })
     // The dock's actions on the shown tab's stack, as its panel menu has them.
     const context = { workspaceId, ...(activePanelId ? { panelId: activePanelId } : {}) }
@@ -150,7 +151,7 @@ export function useDockTabActions({ workspaceId, dock, stack, activePanelId, can
       ? (['splitRight', 'closeAllTabs'] as const).filter((id) => canRunAction(id, context)).map(actionItem)
       : []
     const groups: ContextMenuItem[][] = [
-      [{ label: 'New Tab', submenu: creationMenuItems(creatable, worktrees, (definition) => definition.label) }],
+      [{ label: 'New Tab', submenu: creationMenuItems(creatable, worktrees, { label: (definition) => definition.label, inBoundArea }) }],
       ...actions.map((item) => [item]),
     ]
     const menu = groups.flatMap((group, i) => (i === 0 ? group : [{ type: 'separator' } as ContextMenuItem, ...group]))
@@ -159,7 +160,7 @@ export function useDockTabActions({ workspaceId, dock, stack, activePanelId, can
     if (await runAction(id, context)) return
     const pick = creationPick(id, worktrees)
     if (pick) createPanelOfType(pick.type, 'tab', pick.options)
-  }, [showMultiSelectionMenu, workspaceId, root, onCanvas, activePanelId, createPanelOfType])
+  }, [showMultiSelectionMenu, workspaceId, dock, stack.id, root, onCanvas, activePanelId, createPanelOfType])
 
   return {
     renameId,

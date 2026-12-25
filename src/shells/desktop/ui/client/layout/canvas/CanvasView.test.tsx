@@ -19,6 +19,8 @@ import { installCanvasSettings } from './settings'
 import { useCanvasUi } from './uiState'
 import { RepositoryUiProvider } from '../../../workspace/repository'
 import { fakeHost } from '../../../workspace/repository/testing'
+import { attachSessions, registerPanelDefinitions } from '@client/host'
+import { preloadPanelViews, registerPanelView } from '../../host/views'
 import { soleSelectedItem } from './selection'
 import { FILE_REFS_MIME } from '@workspace/files/contract'
 import { installFileDropHandler } from '../drag/fileDrop'
@@ -190,6 +192,76 @@ describe('CanvasView', () => {
       act(() => store.getState().setZoomAndOffset(0.6, { x: 0, y: 0 }))
       expect(shown()).toEqual([true, false])
     } finally { vi.useRealTimers() }
+  })
+
+  it('a new panel animates in as a frame while the camera glides to it, and its view mounts when it lands', () => {
+    vi.useFakeTimers()
+    try {
+      setCanvasAnimations(true)
+      const store = canvasViewFor('ws', 'c1')!
+      act(() => root.render(<CanvasView workspaceId="ws" canvasId="c1" canvasPanelId="canvas-panel" />))
+      act(() => store.getState().setContainerSize({ width: 300, height: 300 }))
+      act(() => {
+        documentStoreFor('ws')!.propose({
+          kind: 'addPanel',
+          record: { id: 'p3', type: 'terminal', title: 'p3', fields: {} },
+          at: { to: 'canvas', canvasId: 'c1', nodeId: 'n3', stackId: 's3', rect: rect(0, 1000, 300, 200) },
+        })
+        store.getState().focusAndCenter('n3')
+      })
+      const frame = () => container.querySelector<HTMLElement>('[data-node-frame="n3"]')
+      expect(frame()!.style.opacity).toBe('0')
+      act(() => { vi.advanceTimersToNextFrame(); vi.advanceTimersToNextFrame() })
+      expect(store.getState().gliding).toBe(true)
+      expect(frame()!.style.opacity).toBe('1')
+      for (let i = 0; i < 100 && store.getState().gliding; i++) {
+        expect(container.querySelector('[data-node-id="n3"]')).toBeNull()
+        act(() => { vi.advanceTimersToNextFrame() })
+      }
+      act(() => { vi.advanceTimersToNextFrame() })
+      expect(frame()).toBeNull()
+      expect(container.querySelector<HTMLElement>('[data-node-id="n3"]')!.style.opacity).toBe('1')
+    } finally { vi.useRealTimers() }
+  })
+
+  it('a closed panel keeps its tab and content while its node fades out, and takes no input', async () => {
+    relations.uninstall()
+    relations = testRelationHost({ definitions: [...PANEL_DEFINITIONS] })
+    registerPanelDefinitions(PANEL_DEFINITIONS)
+    let state: { rev: number; snapshot: string; subject: string } | null = { rev: 1, snapshot: 'the screen', subject: 'terminal' }
+    const listeners = new Set<() => void>()
+    const connection = {
+      subscribeSession: (panelId: string) => ({
+        panelId,
+        getSnapshot: () => state,
+        subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+        send: async () => {},
+        release: () => {},
+      }),
+    }
+    const stopSessions = attachSessions({ get: () => connection as never, subscribe: () => () => {} })
+    registerPanelView('terminal', async () => ({ default: ({ snapshot, record }) => <div data-test-view>{record.id}: {String(snapshot)}</div> }))
+    try {
+      await preloadPanelViews(['terminal'])
+      setCanvasAnimations(true)
+      const store = canvasViewFor('ws', 'c1')!
+      act(() => root.render(<CanvasView workspaceId="ws" canvasId="c1" canvasPanelId="canvas-panel" />))
+      await frames()
+      const node = () => container.querySelector<HTMLElement>('[data-node-id="n1"]')
+      const view = node()!.querySelector('[data-test-view]')!
+      const text = node()!.textContent
+      expect(view.textContent).toBe('p1: the screen')
+
+      act(() => { documentStoreFor('ws')!.propose({ kind: 'removePanels', ids: ['p1'] }) })
+      // Its session ends too.
+      act(() => { state = null; for (const listener of [...listeners]) listener() })
+      expect(store.getState().nodes.n1.animationState).toBe('exiting')
+      expect(node()!.querySelector('[data-test-view]')).toBe(view)
+      expect(node()!.textContent).toBe(text)
+      expect(node()!.hasAttribute('inert')).toBe(true)
+      await act(() => vi.waitFor(() => expect(store.getState().nodes.n1).toBeUndefined()))
+      expect(node()).toBeNull()
+    } finally { stopSessions() }
   })
 
   it('a node offers Move into Dock instead of maximize: its tab goes after the canvas panel', async () => {

@@ -2,10 +2,10 @@
 // session channel while mounted, release it on unmount, and hand the view its
 // props. Every view of a panel on this client shares the one channel.
 
-import { createContext, useContext, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { PanelRecord } from '@workspace/document/contract'
 import type { SessionHandle } from '@client/connections'
-import { useClientState } from '../document'
+import { HeldDocumentContext, useClientState } from '../document'
 import { LoadingState } from '../../kernel/interaction'
 import type { PanelViewProps } from './views'
 import { acquireSession, sessionOwner, sessionSnapshot, subscribeSessions } from '@client/host'
@@ -48,10 +48,15 @@ export function PanelSessionBoundary({
   const handle = usePanelSession(workspaceId, record.id)
   const visible = useContext(PanelVisibilityContext)
   const focused = useClientState(workspaceId, (s) => s.focusedPanelId === record.id)
-  const snapshot = useSyncExternalStore(
+  const live = useSyncExternalStore(
     handle ? handle.subscribe : noSubscribe,
     handle ? () => sessionSnapshot(handle, record.type) : noSnapshot,
   )
+  // A closed panel that still shows keeps its last snapshot: its session ends.
+  const held = useContext(HeldDocumentContext) !== null
+  const last = useRef(live)
+  if (!held) last.current = live
+  const snapshot = last.current
   if (!handle) return <LoadingState label="Connecting" className="h-full w-full bg-surface-4 text-sm" delayMs={PANEL_LOADING_DELAY_MS} />
   return <>{children({
     workspaceId,

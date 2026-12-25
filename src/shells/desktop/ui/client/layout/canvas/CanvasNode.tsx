@@ -3,12 +3,12 @@
 // layer renders. Moving the whole node or detaching a tab goes through the
 // drag layer.
 
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Lock, LockOpen, X } from 'lucide-react'
 import { Tooltip } from '../../../kernel/interaction'
 import { clientStateFor, documentStoreFor } from '@client/document'
-import { useClientState, useDocument } from '../../document'
+import { HeldDocumentContext, useClientState, useDocument } from '../../document'
 import { dockPanels, stackOfPanel, type NodeId, type PanelId } from '@workspace/document/contract'
 import type { ActionId } from '@kernel/interaction/contract'
 import { PanelRelationHandle, useCanConnectFrom } from '../../../workspace/relations'
@@ -23,6 +23,7 @@ import { layeredEmphasisOf, strongestEmphasis } from './emphasis'
 import { useCanvasTopOverlayTarget, useCanvasView, useCanvasViewStore } from './context'
 import { useIsDragging, useIsDragSource } from './dragState'
 import { isFileDrag } from '../../../workspace/files'
+import { useEnterAnimation } from './useEnterAnimation'
 import { useCanvasNodeStyle } from './useCanvasNodeStyle'
 import { useNodeResize } from './useNodeResize'
 import { NodeResizeOverlay } from './NodeResizeOverlay'
@@ -162,18 +163,11 @@ function CanvasNode({ workspaceId, canvasId, nodeId, isFocused }: CanvasNodeProp
   // Cleared only on unmount, so the group never flickers.
   useEffect(() => () => store.getState().setNodeActiveWorktree(nodeId, null), [store, nodeId])
 
-  // --- Enter animation ------------------------------------------------------------
-  useEffect(() => {
-    if (node?.animationState !== 'entering') return
-    let inner = 0
-    const outer = requestAnimationFrame(() => {
-      inner = requestAnimationFrame(() => store.getState().setNodeAnimationState(nodeId, 'idle'))
-    })
-    return () => {
-      cancelAnimationFrame(outer)
-      cancelAnimationFrame(inner)
-    }
-  }, [node?.animationState, nodeId, store])
+  useEnterAnimation(nodeId, node?.animationState)
+
+  // A closed panel shows until its node is gone, but takes no keys or clicks.
+  const exiting = node?.animationState === 'exiting'
+  useLayoutEffect(() => { nodeRef.current?.toggleAttribute('inert', exiting) }, [exiting])
 
   // --- Dragging -------------------------------------------------------------------
   const startNodeDrag = useCallback((e: React.MouseEvent) => {
@@ -449,15 +443,17 @@ function CanvasNode({ workspaceId, canvasId, nodeId, isFocused }: CanvasNodeProp
               focusThisNode()
             }}
           >
-            <NodeDock
-              workspaceId={workspaceId}
-              canvasId={canvasId}
-              nodeId={nodeId}
-              dock={node.dock}
-              onTabBarMouseDown={rootIsStack ? handleTabBarMouseDown : undefined}
-              trailingControls={rootIsStack ? controls : undefined}
-              dropDisabled={isWholeNodeDragSource}
-            />
+            <HeldDocumentContext.Provider value={node.closedFrom ?? null}>
+              <NodeDock
+                workspaceId={workspaceId}
+                canvasId={canvasId}
+                nodeId={nodeId}
+                dock={node.dock}
+                onTabBarMouseDown={rootIsStack ? handleTabBarMouseDown : undefined}
+                trailingControls={rootIsStack ? controls : undefined}
+                dropDisabled={isWholeNodeDragSource || exiting}
+              />
+            </HeldDocumentContext.Provider>
           </div>
         </div>
         {/* The lens is on another worktree: this node recedes, still opaque,

@@ -39,20 +39,21 @@ export function clientPanelKit(workspaceId: string, spot?: LayoutSpot): PanelKit
 /** Creates a panel of `type` in the workspace and returns its id, or null
  *  when the type is unknown or the placement failed. A new panel starts in
  *  the worktree the options name, else the one of the bound area it lands
- *  in, else the one of `near`. It becomes the focused panel and the active
+ *  in, else the one of `near`; with `inherit` (a request that names no file or
+ *  folder of its own) also the one `near`'s file or folder is in. It becomes the focused panel and the active
  *  tab of its stack. `spot` says where it shows in this client's window
  *  layout when it goes into a window. */
 export function createPanel(
   workspaceId: string,
   type: PanelType | string,
-  { spot, ...options }: PanelCreateOptions & { spot?: LayoutSpot } & Record<string, unknown> = {},
+  { spot, inherit, ...options }: PanelCreateOptions & { spot?: LayoutSpot; inherit?: boolean } & Record<string, unknown> = {},
 ): PanelId | null {
   const definition = panelDefinition(type)
   if (!definition) return null
   const kit = clientPanelKit(workspaceId, spot as LayoutSpot | undefined)
   const settled = settleNewPanel(kit.document(), definition, options, newId)
   const nearRecord = options.near ? kit.document().panels[options.near] : undefined
-  const worktreeId = settled.worktreeId ?? nearRecord?.worktreeId
+  const worktreeId = settled.worktreeId ?? (inherit ? inheritedCheckout(workspaceId, options.near).worktreeId : nearRecord?.worktreeId)
   const withWorktree = worktreeId ? { ...settled, worktreeId } : settled
   const id = buildPanel(definition, withWorktree, kit)
   if (id) activatePanel(workspaceId, id)

@@ -4,9 +4,9 @@
 
 import type { AgentStartPorts } from '@services/agents/runtime'
 import type { LaunchIntent } from '@services/terminal/contract'
-import type { PanelKit } from '@panels/framework/contract'
+import { settleNewPanel, type PanelKit } from '@panels/framework/contract'
 import type { DisposeReason, PanelSessionClass, SessionKit } from '@panels/framework/runtime'
-import { PANEL_TITLE_CHOSEN_FIELD, type PanelRecord } from '@workspace/document/contract'
+import { PANEL_TITLE_CHOSEN_FIELD, panelAreaWorktree, type PanelRecord } from '@workspace/document/contract'
 import { terminalDefinition } from './definition'
 import { TerminalSession, type TerminalSessionDeps } from './session'
 
@@ -82,6 +82,9 @@ export function createTerminalPanels(deps: Omit<TerminalSessionDeps, 'takeLaunch
         void host.started(id).finally(() => launches.delete(id)).catch(() => {})
         return id
       },
+      areaWorktree: (target) => 'panelId' in target
+        ? panelAreaWorktree(kit.document(), target.panelId)
+        : settleNewPanel(kit.document(), terminalDefinition, target.placement, kit.newId).worktreeId,
       relaunch: (panelId, { cwd, worktreeId, launch }) => liveSession(panelId).launch(launch, { cwd, worktreeId }),
       refresh: async (panelId) => { await live.get(panelId)?.refreshCloseBlocker() },
       state(panelId) {
