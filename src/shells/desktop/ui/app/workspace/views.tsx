@@ -3,6 +3,8 @@
 // decorations, the tab's worktree switch, the tab bar's relation grip, canvas
 // toolbar items, new item views and spawn flyouts, the canvas and relation slots.
 
+import { documentStoreFor } from '@client/document'
+import { inheritedAt } from '@workspace/document/contract'
 import { useMemo, useRef, useState } from 'react'
 import { Puzzle } from 'lucide-react'
 import { tryRuntimeFor } from '@kernel/rpc/client'
@@ -147,7 +149,9 @@ function AgentTerminalFlyout({ workspaceId, canvasId, side, onClose, onShown }: 
     placeOnCanvas(workspaceId, canvasId, type, (at) => {
       const runtime = tryRuntimeFor(workspaceId)
       if (!runtime) return false
-      runtime.agents.start({ agentId, at, ...(worktreeId ? { worktreeId } : {}) }).then(
+      const doc = documentStoreFor(workspaceId)?.getSnapshot()
+      if (!doc) return false
+      runtime.agents.start({ agentId, at, ...inheritedAt(doc, at, worktreeId ? { worktreeId } : {}) }).then(
         ({ panelId }) => { void revealPanel(workspaceId, panelId) },
         (error) => clientUi().showError(errorMessage(error, 'Could not start the agent.')),
       )

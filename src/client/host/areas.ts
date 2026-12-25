@@ -35,10 +35,11 @@ import {
 } from '@workspace/document/contract'
 import { documentStoreFor } from '@client/document'
 import { clientIdentity } from '@client/connections'
-import { clientUi } from '@kernel/interaction'
+import { clientUi, errorMessage } from '@kernel/interaction'
 import { runtimeFor } from '@kernel/rpc/client'
 import { closeWith } from './close'
 import { newId } from './createPanel'
+import { moveAreaPanels } from './worktree'
 
 declare module '@kernel/interaction/contract' {
   interface ClientUi {
@@ -116,7 +117,7 @@ export function removeSkill(workspaceId: string, canvasId: CanvasId, id: CanvasS
   return !!change && propose(workspaceId, change)
 }
 
-/** Moves, resizes or recolors an item of any kind. */
+/** Moves or resizes an item of any kind. */
 export function updateCanvasItem(workspaceId: string, canvasId: CanvasId, { kind, id }: CanvasItemRef, patch: CanvasItemPatch): boolean {
   return propose(workspaceId, itemPatchChange(canvasId, kind, id, patch))
 }
@@ -128,8 +129,19 @@ export function removeCanvasItem(workspaceId: string, canvasId: CanvasId, { kind
   else propose(workspaceId, removeItemChange(canvasId, kind, id))
 }
 
-export function updateArea(workspaceId: string, canvasId: CanvasId, id: AreaId, patch: AreaPatch): boolean {
-  return propose(workspaceId, { kind: 'updateArea', canvasId, id, patch })
+/** Edits an area. Binding it to a worktree also moves its panels there, asking
+ *  once about those that would lose work; unbinding leaves them where they are.
+ *  False when the edit was refused. */
+export async function updateArea(workspaceId: string, canvasId: CanvasId, id: AreaId, patch: AreaPatch): Promise<boolean> {
+  if (!propose(workspaceId, { kind: 'updateArea', canvasId, id, patch })) return false
+  if (patch.worktreeId) {
+    try {
+      await moveAreaPanels(workspaceId, canvasId, id)
+    } catch (err) {
+      clientUi().showError(errorMessage(err))
+    }
+  }
+  return true
 }
 
 export function updateNote(workspaceId: string, canvasId: CanvasId, id: NoteId, patch: NotePatch): boolean {

@@ -6,6 +6,7 @@ import { useMemo } from 'react'
 import { NODE_CORNER_RADIUS } from './constants'
 import { EMPHASIS_Z, FRAME_SHADOW, emphasisShadow, type Emphasis } from './emphasis'
 import type { ViewNode } from './store'
+import { animationStyle, NODE_TRANSITION } from './useEnterAnimation'
 
 interface StyleArgs {
   node: ViewNode | undefined
@@ -21,7 +22,6 @@ export function useCanvasNodeStyle(args: StyleArgs) {
 
   const containerStyle = useMemo<React.CSSProperties>(() => {
     if (!node) return { display: 'none' }
-    const entering = node.animationState === 'entering'
     const exiting = node.animationState === 'exiting'
     return {
       position: 'absolute',
@@ -40,9 +40,8 @@ export function useCanvasNodeStyle(args: StyleArgs) {
       ['--node-chrome-bg' as string]: 'var(--surface-1)',
       ['--node-chrome-active-bg' as string]: 'var(--surface-3)',
       ['--node-chrome-accent' as string]: 'var(--focus-blue)',
-      transition: 'border-color 150ms ease, transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 150ms ease-out',
-      transform: entering ? 'scale(0.85)' : exiting ? 'scale(0.9)' : 'scale(1)',
-      opacity: entering || exiting ? 0 : 1,
+      transition: `border-color 150ms ease, ${NODE_TRANSITION}`,
+      ...animationStyle(node.animationState),
       // A webview guest can stay painted through an opacity:0 ancestor;
       // visibility reliably hides it while the drag ghost stands in.
       visibility: isWholeNodeDragSource ? 'hidden' : undefined,
@@ -54,8 +53,6 @@ export function useCanvasNodeStyle(args: StyleArgs) {
   const emphasisStyle = useMemo<React.CSSProperties | null>(() => {
     if (!node) return null
     if (!emphasis || isWholeNodeDragSource) return null
-    const entering = node.animationState === 'entering'
-    const exiting = node.animationState === 'exiting'
     return {
       position: 'absolute',
       left: node.origin.x,
@@ -68,9 +65,8 @@ export function useCanvasNodeStyle(args: StyleArgs) {
       borderRadius: NODE_CORNER_RADIUS,
       boxShadow: emphasisShadow(emphasis, worktreeColor),
       pointerEvents: 'none',
-      transform: entering ? 'scale(0.85)' : exiting ? 'scale(0.9)' : 'scale(1)',
-      opacity: entering || exiting ? 0 : 1,
-      transition: 'transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 150ms ease-out, box-shadow 200ms ease',
+      ...animationStyle(node.animationState),
+      transition: `${NODE_TRANSITION}, box-shadow 200ms ease`,
     }
   }, [node, emphasis, isWholeNodeDragSource, worktreeColor])
 

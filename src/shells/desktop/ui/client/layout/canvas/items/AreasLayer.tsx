@@ -1,9 +1,9 @@
 // Canvas areas: each a quiet floor behind the nodes, with its header along
-// the top. A click anywhere on its floor selects it (`SelectedItemBar`; the
+// the top. A click anywhere on its floor selects it (the
 // canvas takes that press, so a drag there still draws a selection window), and another
 // on the header renames it. Dragging the header moves the area with what it
 // holds. Its edges resize it; the header switches its worktree,
-// and its menu names, colors and removes it. Context flows into it by the port on its left
+// and its menu names and removes it. Context flows into it by the port on its left
 // edge and out by the one on its right. What an area holds is derived from
 // position, so nothing here stores it.
 
@@ -80,11 +80,11 @@ function Area({ workspaceId, canvasId, area, z }: CanvasItemProps & { area: Canv
   const [previewId, setPreviewId] = useState<string | null>(null)
   const color = useItemColor(workspaceId, { kind: 'area', item: previewId ? { ...area, worktreeId: previewId } : area })
 
-  const patch = useCallback((next: AreaPatch) => { updateArea(workspaceId, canvasId, area.id, next) }, [workspaceId, canvasId, area.id])
+  const patch = useCallback((next: AreaPatch) => { void updateArea(workspaceId, canvasId, area.id, next) }, [workspaceId, canvasId, area.id])
   const openChanges = useCallback(() => reviewArea(workspaceId, area.id), [workspaceId, area.id])
 
   const headerRef = useItemContextMenu({
-    workspaceId, canvasId, item: { kind: 'area', item: area }, label: 'Area menu', removeLabel: 'Delete Area…',
+    label: 'Area menu', removeLabel: 'Delete Area…',
     rows: () => [
       { id: 'rename', label: 'Rename' },
       { id: 'review', label: 'Review Changes', enabled: panels.length > 0 || !!boundId },
@@ -117,7 +117,6 @@ function Area({ workspaceId, canvasId, area, z }: CanvasItemProps & { area: Canv
         className="flex items-center gap-2.5 overflow-hidden whitespace-nowrap pl-3.5 pr-3 select-none text-[12px]"
         style={{ height: REGION_HEADER, cursor: 'grab', pointerEvents: 'auto' }}
       >
-        <span aria-hidden className="h-2 w-2 shrink-0 rounded-[3px]" style={{ backgroundColor: color }} />
         {editing
           ? <AreaTitleInput area={area} onRename={(title) => patch({ title })} />
           : <span className="min-w-0 truncate font-medium text-primary">{area.title || 'Untitled'}</span>}

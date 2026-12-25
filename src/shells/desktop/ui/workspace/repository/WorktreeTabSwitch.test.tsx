@@ -36,6 +36,14 @@ it('switches the panel to the picked worktree through the client', async () => {
   expect(host.switchPanelWorktree).toHaveBeenCalledWith('panel', 'feature')
 })
 
+it('shows on a surface the worktree the picked type will start in', async () => {
+  const host = fakeHost({ worktrees })
+  await m.render(<WorktreeTabSwitch panel={{ ...terminal, type: 'surface', worktreeId: undefined }} />, host)
+  expect(m.host.querySelector('button')?.dataset.value).toBe('main')
+  await act(async () => m.host.querySelector('button')!.click())
+  expect(host.switchPanelWorktree).toHaveBeenCalledWith('panel', 'feature')
+})
+
 it('stays hidden for panel types that do not bind a worktree', async () => {
   await m.render(<WorktreeTabSwitch panel={{ ...terminal, type: 'browser' }} />, fakeHost({ worktrees }))
   expect(m.host.querySelector('button')).toBeNull()

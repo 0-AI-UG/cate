@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-import { MAIN_WINDOW, applyOp, createDocument, placementOf, type DocChange, type WorkspaceDocument } from '@workspace/document/contract'
+import { MAIN_WINDOW, applyOp, createDocument, opChanges, placementOf, type DocBatch, type DocChange, type WorkspaceDocument } from '@workspace/document/contract'
 
 const h = vi.hoisted(() => ({
   doc: null as unknown as WorkspaceDocument,
@@ -10,10 +10,12 @@ const h = vi.hoisted(() => ({
 vi.mock('@client/document', () => ({
   documentStoreFor: () => ({
     getSnapshot: () => h.doc,
-    propose: (change: DocChange) => {
-      const result = applyOp(h.doc, change)
-      if (result.error) return { ok: false, refused: result.error }
-      h.doc = result.doc
+    propose: (op: DocChange | DocBatch) => {
+      for (const change of opChanges(op)) {
+        const result = applyOp(h.doc, change)
+        if (result.error) return { ok: false, refused: result.error }
+        h.doc = result.doc
+      }
       return { ok: true }
     },
   }),
@@ -83,4 +85,8 @@ it('opens the changes of a canvas area in its worktree, next to a panel of it', 
   expect(h.doc.panels[id]).toMatchObject({ type: 'review', title: 'API changes', fields: { repoPath: '/wt', request: { agentChanges: { areaId: 'a' } } } })
   expect(placementOf(h.doc, id)).toMatchObject({ kind: 'node', dock: { canvasId: 'c' } })
   expect(openAreaChanges('ws', 'gone')).toBeNull()
+  // An unbound area in it works in the same worktree.
+  h.doc = applyOp(h.doc, { kind: 'addArea', canvasId: 'c', area: { id: 'inner', title: 'Sub', rect } }).doc
+  const inner = openAreaChanges('ws', 'inner')!
+  expect(h.doc.panels[inner]).toMatchObject({ fields: { repoPath: '/wt' } })
 })

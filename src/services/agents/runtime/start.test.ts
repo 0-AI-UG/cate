@@ -13,7 +13,7 @@ let root: string
 let agents: AgentsCore
 let hookConfig: AgentHookConfig
 let ports: {
-  terminals: { create: ReturnType<typeof vi.fn>; relaunch: ReturnType<typeof vi.fn>; state: ReturnType<typeof vi.fn>; refresh: ReturnType<typeof vi.fn> }
+  terminals: { create: ReturnType<typeof vi.fn>; relaunch: ReturnType<typeof vi.fn>; state: ReturnType<typeof vi.fn>; refresh: ReturnType<typeof vi.fn>; areaWorktree: ReturnType<typeof vi.fn> }
   worktrees: { create: ReturnType<typeof vi.fn>; remove: ReturnType<typeof vi.fn> }
 }
 
@@ -21,7 +21,7 @@ const panels: PanelRecord[] = [
   { id: 'supervisor', type: 'terminal', title: 'Lead', worktreeId: 'wt-lead', fields: {} },
   { id: 'idle', type: 'terminal', title: 'Idle', fields: {} },
 ]
-const worktrees: Record<string, string> = { 'wt-lead': '/repo/.cate/worktrees/lead' }
+const worktrees: Record<string, string> = { 'wt-lead': '/repo/.cate/worktrees/lead', 'wt-area': '/repo/.cate/worktrees/area' }
 
 beforeEach(() => {
   root = mkdtempSync(path.join(os.tmpdir(), 'cate-agent-start-'))
@@ -62,6 +62,7 @@ beforeEach(() => {
     terminals: {
       create: vi.fn(async () => 'new-terminal'),
       relaunch: vi.fn(async () => {}),
+      areaWorktree: vi.fn(() => undefined),
       refresh: vi.fn(async () => {}),
       state: vi.fn((panelId: string) => (panelId === 'idle' ? { alive: true, busy: false } : null)),
     },
@@ -103,6 +104,22 @@ describe('agent start', () => {
     })
     // The first prompt goes through the prompts, as any prompt does.
     expect(agents.prompts.of('new-terminal')).toMatchObject([{ text: 'Fix the login', state: 'queued' }])
+  })
+
+  it("runs in the worktree of the area the terminal lands in, over the caller's own", async () => {
+    ports.terminals.areaWorktree.mockReturnValue('wt-area')
+    await starter().start('supervisor', {})
+    expect(ports.terminals.areaWorktree).toHaveBeenCalledWith({ placement: { near: 'supervisor' } })
+    expect(ports.terminals.create).toHaveBeenCalledWith(expect.objectContaining({ worktreeId: 'wt-area', cwd: '/repo/.cate/worktrees/area' }))
+    await starter().start('supervisor', { terminalPanelId: 'idle' })
+    expect(ports.terminals.areaWorktree).toHaveBeenLastCalledWith({ panelId: 'idle' })
+    expect(ports.terminals.relaunch).toHaveBeenCalledWith('idle', expect.objectContaining({ worktreeId: 'wt-area' }))
+  })
+
+  it("runs in an asked worktree over the area's", async () => {
+    ports.terminals.areaWorktree.mockReturnValue('wt-area')
+    await starter().start('supervisor', { worktreeId: 'wt-lead' })
+    expect(ports.terminals.create).toHaveBeenCalledWith(expect.objectContaining({ worktreeId: 'wt-lead' }))
   })
 
   it('drops the first prompt of an agent whose CLI never came up', async () => {

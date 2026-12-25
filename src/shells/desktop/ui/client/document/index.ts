@@ -1,4 +1,4 @@
-import { useCallback, useRef, useSyncExternalStore } from 'react'
+import { createContext, useCallback, useContext, useMemo, useRef, useSyncExternalStore } from 'react'
 import { createDocument, type DockNode, type PresenceClient, type WindowId, type WorkspaceDocument } from '@workspace/document/contract'
 import type { ClientState, WindowLayouts } from '@client/document'
 import { clientStateFor, documentStoreFor, documentStoresVersion, otherClientsOf, subscribeDocumentStores, windowLayoutsFor } from '@client/document'
@@ -30,6 +30,10 @@ function useStores(): void {
   useSyncExternalStore(subscribeDocumentStores, documentStoresVersion)
 }
 
+/** The document as it was, for what still shows after its panels closed (a
+ *  canvas node fading out): `useDocument` reads this one below it. */
+export const HeldDocumentContext = createContext<WorkspaceDocument | null>(null)
+
 /** Selects from the workspace's document (an empty one while it is not open).
  *  Re-renders only when the selected value changes under `isEqual`. */
 export function useDocument<T>(
@@ -38,8 +42,10 @@ export function useDocument<T>(
   isEqual: (a: T, b: T) => boolean = Object.is,
 ): T {
   useStores()
+  const held = useContext(HeldDocumentContext)
+  const heldSource = useMemo(() => (held ? { getSnapshot: () => held, subscribe: noop } : null), [held])
   const store = workspaceId ? documentStoreFor(workspaceId) : null
-  return useSelected(store, EMPTY_DOCUMENT, selector, isEqual)
+  return useSelected(heldSource ?? store, EMPTY_DOCUMENT, selector, isEqual)
 }
 
 const EMPTY_CLIENT_STATE: ClientState = {

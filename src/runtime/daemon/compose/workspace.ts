@@ -509,6 +509,7 @@ function lateAgentTerminals(port: () => AgentStartPorts['terminals'] | undefined
     create: (params) => get().create(params),
     relaunch: (panelId, params) => get().relaunch(panelId, params),
     state: (panelId) => port()?.state(panelId) ?? null,
+    areaWorktree: (target) => port()?.areaWorktree(target),
     refresh: async (panelId) => { await port()?.refresh(panelId) },
   }
 }

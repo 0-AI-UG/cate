@@ -85,7 +85,7 @@ async function newPanel(type: string, workspaceId: string | null): Promise<void>
   const ws = await ensureWorkspace(workspaceId)
   if (!ws) return
   const near = newPanelNear(ws)
-  createPanel(ws, type, near ? { near } : {})
+  createPanel(ws, type, near ? { near, inherit: true } : {})
 }
 
 /** The focused panel handles an action its definition claims. */

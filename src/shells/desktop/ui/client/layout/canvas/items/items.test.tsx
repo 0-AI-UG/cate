@@ -15,7 +15,6 @@ import { useCanvasInteraction } from '../useCanvasInteraction'
 import { AreasLayer } from './AreasLayer'
 import { NotesLayer } from './NotesLayer'
 import { SkillsLayer } from './SkillsLayer'
-import { SelectedItemBar } from './SelectedItemBar'
 import PlacementLayer from '../PlacementLayer'
 import { beginSkillDrag } from './skillDrag'
 import { registerCanvasDropSurface } from '../../drag'
@@ -58,7 +57,6 @@ function mount(doc: WorkspaceDocument, repository = fakeHost()): void {
       <AreasLayer workspaceId={WS} canvasId={C} />
       <NotesLayer workspaceId={WS} canvasId={C} />
       <SkillsLayer workspaceId={WS} canvasId={C} />
-      <SelectedItemBar workspaceId={WS} canvasId={C} />
       <ContextMenuHost />
     </CanvasViewProvider></RepositoryUiProvider>,
   ))
@@ -164,42 +162,29 @@ const press = (selector: string) => {
   pointer('mousedown', q(selector)!, 0, 0)
   pointer('mouseup', window, 0, 0)
 }
-const bar = () => q('[data-canvas-item-bar]')
+const selected = () => soleSelectedItem(view.getState())
 
-it('a click selects an item in place of the panels and shows its bar; another edits it', async () => {
+it('a click selects an item in place of the panels, with no bar of its own; another edits it', async () => {
   mount(seed({ kind: 'addArea', canvasId: C, area }, { kind: 'addNote', canvasId: C, note }))
   act(() => view.getState().focusNode('n1'))
-  expect(bar()).toBeNull()
   press('[data-canvas-note-id="n"]')
   expect(view.getState().selection).toEqual([])
   expect(clientStateFor(WS)!.getSnapshot().focusedPanelId).toBe('canvas-panel')
-  expect(bar()!.dataset.canvasItemBar).toBe('note')
+  expect(selected()).toEqual({ kind: 'note', id: 'n' })
+  expect(q('[role="toolbar"]')).toBeNull()
   expect(q('textarea')).toBeNull()
-  await click(q('[data-canvas-item-bar] [aria-label="blue"]')!)
-  expect(snapshot().notes.n.color).toBe('blue')
   press('[data-canvas-note-id="n"]')
   expect(q('textarea')).not.toBeNull()
   press('[data-canvas-item="area"]')
-  expect(bar()!.dataset.canvasItemBar).toBe('area')
+  expect(selected()).toEqual({ kind: 'area', id: 'a' })
   // Selecting a panel lets go of the item.
   act(() => view.getState().selectNodes(['n1']))
-  expect(bar()).toBeNull()
-  expect(soleSelectedItem(view.getState())).toBeNull()
-})
-
-it("the bar's Delete removes a note, which is then no longer selected", async () => {
-  mount(seed({ kind: 'addNote', canvasId: C, note }))
-  press('[data-canvas-note-id="n"]')
-  await click(q('[aria-label="Delete note"]')!)
-  expect(snapshot().notes).toEqual({})
-  expect(bar()).toBeNull()
-  expect(soleSelectedItem(view.getState())).toBeNull()
+  expect(selected()).toBeNull()
 })
 
 it('zooming changes nothing in what is drawn: the canvas scales it all', () => {
   mount(seed({ kind: 'addArea', canvasId: C, area }, { kind: 'addNote', canvasId: C, note }))
   press('[data-canvas-item="area"]')
-  expect(bar()).not.toBeNull()
   const drawn = container.innerHTML
   for (const zoom of [0.3, 2]) {
     act(() => view.getState().setZoomAndOffset(zoom, { x: 0, y: 0 }))
@@ -227,16 +212,10 @@ it('drags a note alone', () => {
   expect(snapshot().areas.a.rect.origin).toEqual({ x: 0, y: 0 })
 })
 
-it("recolors and removes through the items' menus", async () => {
+it("removes through the items' menus", async () => {
   mount(seed({ kind: 'addArea', canvasId: C, area }, { kind: 'addNote', canvasId: C, note }))
   await openMenu('[data-canvas-note-id="n"]')
   expect(rows().map((row) => row.textContent)).toEqual(['Edit', 'Send to Agent', 'Remove Note'])
-  await click(q('[data-context-menu] [aria-label="blue"]')!)
-  expect(snapshot().notes.n.color).toBe('blue')
-  expect(q('[data-context-menu]')).toBeNull()
-  await openMenu('[data-canvas-note-id="n"]')
-  await click(q('[data-context-menu] [aria-label="Default"]')!)
-  expect(snapshot().notes.n.color).toBeUndefined()
   await openMenu('[data-canvas-item="area"]')
   expect(rows().map((row) => row.textContent)).toEqual(['Rename', 'Review Changes', 'Delete Area…'])
   const confirmRemoveArea = vi.fn().mockResolvedValue('area')
@@ -721,11 +700,6 @@ it('joins a skill dragged onto another into a list, and takes one dragged out of
     expect(item('s').style.boxShadow).not.toContain('--focus-blue')
     expect(item('s').textContent).toContain('2 skills')
 
-    // The list has the color, its skills have their own rows.
-    await openMenu('[data-canvas-skill="docx"]')
-    expect(document.querySelector('[data-context-menu] [aria-label="Color"]')).toBeNull()
-    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
-
     // Let go over the list it is in, it stays.
     pointer('mousedown', q('[data-canvas-skill="docx"]')!, 320, 380)
     pointer('mousemove', window, 340, 360)
@@ -745,7 +719,7 @@ it.each([
   ['area', { kind: 'addArea', canvasId: C, area: { ...area, rect: rect(1000, 1000, 400, 300) } }, '[data-canvas-item="area"]', 'areas', 'a'],
   ['note', { kind: 'addNote', canvasId: C, note }, '[data-canvas-note-id="n"]', 'notes', 'n'],
   ['skill', { kind: 'addSkill', canvasId: C, skill: card }, '[data-canvas-skill-id="s"]', 'skills', 's'],
-] as const)('selects, recolors and removes a canvas item of any kind: %s', async (kind, add, selector, key, id) => {
+] as const)('selects and removes a canvas item of any kind: %s', async (kind, add, selector, key, id) => {
   const restore = installFakeSkills(WS, { installed: [workspaceSkill('pdf')] }).remove
   try {
     mount(seed(add as DocChange))
@@ -755,13 +729,8 @@ it.each([
     pointer('mousedown', el, 10, 10)
     pointer('mouseup', window, 10, 10)
     expect(soleSelectedItem(view.getState())).toEqual({ kind, id })
-    const bar = () => q(`[data-canvas-item-bar="${kind}"]`)!
-    expect(bar().querySelector('[aria-label="Default"]')!.getAttribute('aria-pressed')).toBe('true')
-    await click(bar().querySelector('[aria-label="blue"]')!)
-    expect(snapshot()[key][id].color).toBe('blue')
-    await click(bar().querySelector('[aria-label="Default"]')!)
-    expect(snapshot()[key][id].color).toBeUndefined()
-    await click([...bar().querySelectorAll('button')].at(-1)!)
+    // What the Delete key runs.
+    await act(() => view.getState().deleteSelection())
     expect(snapshot()[key][id]).toBeUndefined()
     expect(soleSelectedItem(view.getState())).toBeNull()
   } finally { restore() }
@@ -859,7 +828,6 @@ it('Shift+click adds items of any kind to a selection of panels, rings each, and
   expect(emphasised()).toEqual(['area', 'note', 'skill'])
   // Keys are the selection's now, not the panel's.
   expect(clientStateFor(WS)!.getSnapshot().focusedPanelId).toBe('canvas-panel')
-  expect(bar()).toBeNull()
   expect(useItemGesture.getState().editing).toBeNull()
   shiftClick('[data-canvas-note-id="n"]')
   expect(emphasised()).toEqual(['area', 'skill'])

@@ -1,6 +1,6 @@
 // Canvas areas and notes in the running app: New Area around the selected
-// panel and New Note through the canvas actions, typed into, drawn, moved
-// and colored.
+// panel and New Note through the canvas actions, typed into, drawn and
+// moved.
 
 import { test, expect } from '@playwright/test'
 import { launchApp, closeApp } from './fixtures/electron-app'
@@ -49,15 +49,11 @@ test('areas and notes are made, named and drawn on the canvas', async () => {
     await page.mouse.up()
     await expect.poll(() => page.evaluate(() => window.__cateE2E!.canvasItems().notes[0].origin)).not.toEqual({ x: 1200, y: 200 })
 
-    // A click on the header selects the area; a swatch of its bar colors it.
-    await page.locator('[data-canvas-item="area"]').click({ position: { x: 12, y: 10 } })
-    const bar = page.locator('[data-canvas-item-bar="area"]')
-    await bar.getByRole('button', { name: 'blue', exact: true }).click()
-    await expect.poll(() => page.evaluate(() => window.__cateE2E!.canvasItems().areas[0].color)).toBe('blue')
     if (process.env.CATE_E2E_SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: `${process.env.CATE_E2E_SHOTS}/area.png` }) }
 
     // Deleting an area that holds something asks what goes with it.
-    await bar.getByRole('button', { name: 'Delete area' }).click()
+    await page.locator('[data-canvas-item="area"]').click({ button: 'right', position: { x: 12, y: 10 } })
+    await page.locator('[data-context-menu]').getByText('Delete Area…').click()
     await expect(page.getByRole('dialog').last()).toContainText('Delete Area Only')
     if (process.env.CATE_E2E_SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: `${process.env.CATE_E2E_SHOTS}/area-delete.png` }) }
     await page.getByRole('dialog').last().getByText('Delete Area Only').click()

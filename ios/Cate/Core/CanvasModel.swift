@@ -22,11 +22,9 @@ struct CanvasModel: Decodable, Equatable, Hashable {
         let id: String
         let title: String
         let rect: CanvasRect
-        /// Its color in the active theme, `#rrggbbaa` (its worktree's while
-        /// bound); nil draws the plain outline.
+        /// Its worktree's color in the active theme, `#rrggbbaa`; nil while
+        /// unbound draws the plain outline.
         let color: String?
-        /// Its own palette key; nil for none.
-        let colorKey: String?
         /// The worktree it is bound to.
         let worktreeId: String?
         /// The panels in it, which its header counts.
@@ -52,9 +50,6 @@ struct CanvasModel: Decodable, Equatable, Hashable {
         let id: String
         let text: String
         let rect: CanvasRect
-        /// Its color in the active theme, `#rrggbbaa`; nil for the default.
-        let color: String?
-        let colorKey: String?
         /// Who wrote it, a person or an agent.
         let author: String?
         /// The panels it can be sent to.
@@ -67,9 +62,6 @@ struct CanvasModel: Decodable, Equatable, Hashable {
         let id: String
         let names: [String]
         let rect: CanvasRect
-        /// As a note's.
-        let color: String?
-        let colorKey: String?
     }
 
     let id: String

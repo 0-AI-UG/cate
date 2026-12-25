@@ -19,6 +19,7 @@ import { activatePanel, focusedLeafPanelId, newPanelNear } from './focus'
 import { canMoveIntoDock, moveIntoDock } from './moveIntoDock'
 import { CANVAS_REVEAL_INTENT, endPeek, installRevealHooks, peekPanel, revealPanel } from './reveal'
 import { movePanelToWorktree } from './worktree'
+import { updateArea } from './areas'
 
 beforeAll(() => registerPanelDefinitions(testPanelDefinitions()))
 
@@ -53,6 +54,21 @@ describe('createPanel', () => {
     expect(doc.panels[id]).toMatchObject({ type: 'editor', title: 'editor', worktreeId: 'wt' })
     expect(ws.state.getSnapshot().activeTabs[ws.layouts.stackOf(id)!]).toBe(id)
     expect(ws.state.getSnapshot().focusedPanelId).toBe(id)
+  })
+
+  it("takes the worktree of `near`'s folder only for a request that names nothing of its own", () => {
+    registerPanelDefinitions(testPanelDefinitions().map((definition) => ({ ...definition, checkoutPath: (record) => record.fields.cwd as string | undefined })))
+    try {
+      ws = attachTestWorkspace('w', fixture(), undefined, S1)
+      ws.remote({ kind: 'setWorktree', worktree: { id: 'feat', path: '/feat', color: 'cyan', status: 'ready' } })
+      ws.remote(add('t2', { to: 'window', ...main }, 'terminal', { fields: { cwd: '/feat/src' } }))
+      const plain = createPanel('w', 'terminal', { near: 't2', inherit: true })!
+      const named = createPanel('w', 'terminal', { near: 't2', cwd: '/repo' })!
+      expect(ws.confirmed().panels[plain].worktreeId).toBe('feat')
+      expect(ws.confirmed().panels[named].worktreeId).toBeUndefined()
+    } finally {
+      registerPanelDefinitions(testPanelDefinitions())
+    }
   })
 
   it('gives a type that runs in no checkout no worktree from `near`', () => {
@@ -274,6 +290,66 @@ describe('movePanelToWorktree', () => {
   })
 })
 
+describe('binding an area to a worktree', () => {
+  const at = (x: number, nodeId: string) => ({ to: 'canvas' as const, canvasId: 'C', nodeId, stackId: `s-${nodeId}`, rect: { origin: { x, y: 0 }, size: { width: 400, height: 300 } } })
+  const area = (id: string, x: number, width: number, worktreeId?: string) => ({ kind: 'addArea' as const, canvasId: 'C', area: { id, title: id, rect: { origin: { x, y: -50 }, size: { width, height: 500 } }, ...(worktreeId ? { worktreeId } : {}) } })
+
+  function areas() {
+    return buildDocument([
+      { kind: 'setWorktree', worktree: { id: 'main', path: '/repo', color: 'green', status: 'ready' } },
+      { kind: 'setWorktree', worktree: { id: 'wt', path: '/wt', color: 'cyan', status: 'ready' } },
+      add('cv', { to: 'window', ...main }, 'canvas', { canvasId: 'C' }),
+      add('idle', at(0, 'n1')),
+      add('busy', at(500, 'n2')),
+      add('busy2', at(1000, 'n3')),
+      add('there', at(1500, 'n4'), 'terminal', { worktreeId: 'wt' }),
+      add('web', at(2000, 'n5'), 'browser'),
+      add('own', at(2600, 'n6')),
+      add('outside', at(5000, 'n7')),
+      area('a', -50, 3200),
+      area('nested', 2550, 500, 'main'),
+    ])
+  }
+
+  async function bind(confirmed: boolean, worktreeId: string | null = 'wt') {
+    ws = attachTestWorkspace('w', areas())
+    const sent: { panelId: string; discard?: boolean }[] = []
+    const stop = setRuntimeResolver(() => ({
+      workspace: { info: async () => ({ root: '/repo' }) },
+      session: {
+        op: async ({ panelId, op }: { panelId: string; op: { discard?: boolean } }) => {
+          sent.push({ panelId, ...(op.discard ? { discard: true } : {}) })
+          if (panelId.startsWith('busy') && !op.discard) throw new RpcError('dirty', `vite is running in ${panelId}`)
+        },
+      },
+    }) as unknown as RuntimeProxy)
+    const confirm = vi.fn(async (_message: string) => confirmed)
+    installMockClientUi({ confirm })
+    try {
+      expect(await updateArea('w', 'C', 'a', { worktreeId })).toBe(true)
+    } finally {
+      stop()
+    }
+    return { sent, confirm }
+  }
+
+  it('moves the panels in it, leaving those already there, of a type without a worktree, or in a nested area bound elsewhere', async () => {
+    const { sent, confirm } = await bind(true)
+    expect(sent).toEqual([{ panelId: 'idle' }, { panelId: 'busy' }, { panelId: 'busy2' }, { panelId: 'busy', discard: true }, { panelId: 'busy2', discard: true }])
+    expect(confirm.mock.calls).toEqual([['vite is running in busy. vite is running in busy2. Switch these 2 panels anyway?']])
+  })
+
+  it('keeps the panels with work in them where they are on a no, and stays bound', async () => {
+    const { sent } = await bind(false)
+    expect(sent.filter(({ discard }) => discard)).toEqual([])
+    expect(ws!.confirmed().canvases.C.areas.a.worktreeId).toBe('wt')
+  })
+
+  it('moves nothing when unbound', async () => {
+    expect((await bind(true, null)).sent).toEqual([])
+  })
+})
+
 describe('actions', () => {
   it('declares and binds in one call, runs by id, and withdraws both', async () => {
     const handler = vi.fn()
@@ -430,6 +506,14 @@ describe('creation menus', () => {
       { id: 'new:editor', label: 'New Editor', action: 'panel.new.editor' },
     ])
     expect(creationMenuItems([terminal], worktrees.slice(0, 1))).toEqual([{ id: 'new:terminal', label: 'New Terminal', action: 'panel.new.terminal' }])
+  })
+
+  it('in a bound area, offers the plain entry before the worktrees', () => {
+    const terminal = { ...panelDefinition('terminal')!, creation: { order: 1, inWorktree: true } }
+    expect(creationMenuItems([terminal], worktrees, { inBoundArea: true })).toEqual([
+      { id: 'new:terminal', label: 'New Terminal', action: 'panel.new.terminal' },
+      { label: 'New Terminal in', submenu: [{ id: 'new:terminal:a', label: 'repo (primary)' }, { id: 'new:terminal:b', label: 'feat' }] },
+    ])
   })
 
   it('turns a pick into the type and its checkout', () => {

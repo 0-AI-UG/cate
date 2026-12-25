@@ -45,7 +45,7 @@ export function addItemChange(canvasId: CanvasId, added: CanvasItem): DocChange 
   }
 }
 
-/** The change that moves, resizes or recolors an item. */
+/** The change that moves or resizes an item. */
 export function itemPatchChange(canvasId: CanvasId, kind: CanvasItemKind, id: string, patch: CanvasItemPatch): DocChange {
   switch (kind) {
     case 'area': return { kind: 'updateArea', canvasId, id, patch }

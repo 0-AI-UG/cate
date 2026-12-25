@@ -20,7 +20,7 @@ export {
   pruneWorktrees,
   pullRequestNotOpenMessage,
   removeOrphanWorktree,
-  switchPanelWorktree,
+  switchPanelsWorktree,
   updateWorktreeFromBase,
 } from './flows'
 export type { RepositoryHost, ReviewRequest, WorktreeLaunchType, WorktreeLosses } from './host'

@@ -2,11 +2,11 @@
 // and what an area holds. Membership comes from position (`workspace/canvas`
 // areas), never from a stored list.
 
-import { areaContents, areaOfRect, boundingRect, inflateRect, isWithinArea, type Point, type Rect } from '@workspace/canvas/contract'
+import { areaContents, areaOfRect, boundingRect, inflateRect, isWithinArea, parentArea, type Point, type Rect } from '@workspace/canvas/contract'
 import { dockPanels } from './dock'
 import { canvasItems, findItem, itemKey, itemPatchChange } from './items'
 import type { DocChange, PlaceTarget } from './ops'
-import { placementOf } from './placement'
+import { isCanvasDock, placementOf } from './placement'
 import { panelsOnCanvas } from './selectors'
 import type { AreaId, CanvasArea, CanvasId, CanvasItem, CanvasItemRef, CanvasModel, CanvasNode, CanvasNote, CanvasSkill, CanvasSkillId, NodeId, NoteId, PanelId, WorkspaceDocument, WorktreeId } from './schema'
 
@@ -40,17 +40,12 @@ export function notePanels(doc: Doc, canvasId: CanvasId, noteId: NoteId): PanelI
   return area ? areaHoldings(doc, canvasId, area.id).panels : panelsOnCanvas(doc, canvasId)
 }
 
-/** The worktree whose color an item draws in instead of its own: a bound
- *  area's. */
-export function itemColorOwner(doc: Pick<Doc, 'worktrees'>, { kind, item }: CanvasItem): WorktreeId | undefined {
-  return kind === 'area' ? areaWorktree(doc, item) : undefined
-}
-
-/** The palette key an item draws in, the one way every shell learns of it;
- *  undefined is the default color. Resolved with `worktreeColor`. */
-export function itemColorKey(doc: Pick<Doc, 'worktrees'>, item: CanvasItem): string | undefined {
-  const owner = itemColorOwner(doc, item)
-  return (owner ? doc.worktrees[owner].color : undefined) ?? item.item.color
+/** The palette key an item draws in, the one way every shell learns of it:
+ *  its worktree's for a bound area. Color stands for a worktree only, so
+ *  anything else is the default color. Resolved with `worktreeColor`. */
+export function itemColorKey(doc: Pick<Doc, 'worktrees'>, { kind, item }: CanvasItem): string | undefined {
+  const worktreeId = kind === 'area' ? areaWorktree(doc, item) : undefined
+  return worktreeId ? doc.worktrees[worktreeId].color : undefined
 }
 
 /** The canvas node a panel is a tab of, or null for a panel not on a canvas. */
@@ -89,11 +84,51 @@ export function areaWorktree(doc: Pick<Doc, 'worktrees'>, area: CanvasArea): Wor
   return area.worktreeId && doc.worktrees[area.worktreeId] ? area.worktreeId : undefined
 }
 
-/** The worktree of the bound area a new canvas node at `at` lands in. */
+/** The worktree work in `area` happens in: its own, else that of the innermost
+ *  bound area around it. */
+export function areaCheckout(doc: Doc, canvasId: CanvasId, area: CanvasArea | null): WorktreeId | undefined {
+  const areas = Object.values(doc.canvases[canvasId]?.areas ?? {})
+  for (let at = area; at; at = parentArea(areas, at)) {
+    const worktreeId = areaWorktree(doc, at)
+    if (worktreeId) return worktreeId
+  }
+  return undefined
+}
+
+/** The worktree that applies to a node at `rect`. */
+function worktreeAtRect(doc: Doc, canvasId: CanvasId, rect: Rect): WorktreeId | undefined {
+  return areaCheckout(doc, canvasId, areaOfRect(Object.values(doc.canvases[canvasId]?.areas ?? {}), rect))
+}
+
+/** The worktree of the bound area a new panel at `at` lands in: as a new canvas
+ *  node, or as a tab or split of one. */
 export function areaWorktreeAt(doc: Doc, at: PlaceTarget): WorktreeId | undefined {
-  if (at.to !== 'canvas') return undefined
-  const area = areaOfRect(Object.values(doc.canvases[at.canvasId]?.areas ?? {}), at.rect)
-  return area ? areaWorktree(doc, area) : undefined
+  if (at.to === 'canvas') return worktreeAtRect(doc, at.canvasId, at.rect)
+  if (at.to === 'window' || !isCanvasDock(at.dock)) return undefined
+  const node = doc.canvases[at.dock.canvasId]?.nodes[at.dock.nodeId]
+  return node && worktreeAtRect(doc, at.dock.canvasId, node.rect)
+}
+
+/** The worktree of the bound area a panel sits in. */
+export function panelAreaWorktree(doc: Doc, panelId: PanelId): WorktreeId | undefined {
+  const at = canvasNodeOf(doc, panelId)
+  return at ? worktreeAtRect(doc, at.canvas.id, at.node.rect) : undefined
+}
+
+/** What a new panel at `at` takes over from another panel: nothing in a bound
+ *  area, whose worktree goes first. Only a checkout a person or caller asked
+ *  for outranks it. */
+export function inheritedAt<T extends object>(doc: Doc, at: PlaceTarget, inherited: T): T | Record<string, never> {
+  return areaWorktreeAt(doc, at) ? {} : inherited
+}
+
+/** The panels of an area that work in the area's worktree: all it holds but
+ *  those of a nested area bound to another. */
+export function areaWorktreePanels(doc: Doc, canvasId: CanvasId, areaId: AreaId): PanelId[] {
+  const area = doc.canvases[canvasId]?.areas[areaId]
+  const worktreeId = area && areaWorktree(doc, area)
+  if (!worktreeId) return []
+  return areaHoldings(doc, canvasId, areaId).panels.filter((panelId) => panelAreaWorktree(doc, panelId) === worktreeId)
 }
 
 export interface AreaHoldings {

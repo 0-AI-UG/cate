@@ -16,7 +16,11 @@ import { registerDockActions } from './actions'
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-beforeAll(() => registerPanelDefinitions(testPanelDefinitions()))
+// The terminal as it is: created in a checkout, and in the one its folder is in.
+const registerDefinitions = () => registerPanelDefinitions(testPanelDefinitions().map((definition) => definition.type === 'terminal'
+  ? { ...definition, creation: { order: 1, inWorktree: true }, checkoutPath: (record) => record.fields.cwd as string | undefined }
+  : definition))
+beforeAll(registerDefinitions)
 
 const main = { windowId: MAIN_WINDOW }
 let ws: TestWorkspace
@@ -81,7 +85,7 @@ describe('DockView', () => {
       expect(tab('p2').style.backgroundColor).toMatch(/#abcdef|rgb\(171, 205, 239\)/)
     } finally {
       act(uninstall)
-      registerPanelDefinitions(testPanelDefinitions())
+      registerDefinitions()
     }
   })
 
@@ -129,6 +133,21 @@ describe('DockView', () => {
     expect(Object.values(ws.confirmed().panels).map((panel) => panel.type)).toEqual(['terminal'])
     expect(container.querySelectorAll('[data-tab-panel-id]')).toHaveLength(1)
     expect(container.querySelector('[aria-label="Open a surface"]')).toBeNull()
+  })
+
+  it('an empty main window with several worktrees opens a pick at once, without asking which', async () => {
+    const menu = vi.fn().mockResolvedValue(null)
+    installMockClientUi({ showContextMenu: menu })
+    act(() => {
+      ws.remote({ kind: 'removePanels', ids: ['p1', 'p2', 'p3'] })
+      ws.remote({ kind: 'setWorktree', worktree: { id: 'old', path: '/old', color: 'green', status: 'ready' } })
+      ws.remote({ kind: 'setWorktree', worktree: { id: 'new', path: '/new', color: 'cyan', status: 'ready' } })
+    })
+    act(() => { root.render(<MainWindowView workspaceId="w" />) })
+    const rows = [...container.querySelectorAll<HTMLElement>('[role="group"][aria-label="Open a surface"] button')]
+    await act(async () => rows.find((row) => row.textContent?.startsWith('Terminal'))!.click())
+    expect(menu).not.toHaveBeenCalled()
+    expect(Object.values(ws.confirmed().panels).map((panel) => panel.type)).toEqual(['terminal'])
   })
 
   it('the new-tab button opens the surface picker as a tab of this stack', () => {
@@ -263,6 +282,53 @@ describe('DockView', () => {
     const ratios = findSplit(ws.layouts.layoutOf(MAIN_WINDOW), 'sp')!.ratios
     expect(ratios[0]).toBeCloseTo(0.4, 2)
     expect(ratios[0] + ratios[1]).toBeCloseTo(1, 5)
+  })
+
+  it("a new tab in a bound area starts in the area's worktree, not the active tab's", () => {
+    const node = { canvasId: 'c', nodeId: 'n' }
+    const rect = { origin: { x: 0, y: 0 }, size: { width: 800, height: 400 } }
+    act(() => {
+      ws.remote({ kind: 'setWorktree', worktree: { id: 'old', path: '/old', color: 'green', status: 'ready' } })
+      ws.remote({ kind: 'setWorktree', worktree: { id: 'new', path: '/new', color: 'cyan', status: 'ready' } })
+      ws.remote(add('cv', { to: 'window', ...main }, 'canvas', { canvasId: 'c' }))
+      ws.remote(add('n1', { to: 'canvas', canvasId: 'c', nodeId: 'n', stackId: 'ns1', rect }, 'terminal', { worktreeId: 'old' }))
+      ws.remote({ kind: 'addArea', canvasId: 'c', area: { id: 'a', rect, title: 'API', worktreeId: 'new' } })
+    })
+    act(() => { root.render(<DockView workspaceId="w" dock={node} renderPanel={(id) => <div>{id}</div>} />) })
+    click(stack('ns1').querySelector('[aria-label="New Tab"]')!)
+    expect(Object.values(ws.confirmed().panels).find((panel) => panel.type === 'surface')!.worktreeId).toBe('new')
+  })
+
+  it("the tab bar menu in a bound area starts a plain pick in the area's worktree", async () => {
+    const menu = vi.fn().mockResolvedValue('new:terminal')
+    installMockClientUi({ showContextMenu: menu })
+    const node = { canvasId: 'c', nodeId: 'n' }
+    const rect = { origin: { x: 0, y: 0 }, size: { width: 800, height: 400 } }
+    act(() => {
+      ws.remote({ kind: 'setWorktree', worktree: { id: 'old', path: '/old', color: 'green', status: 'ready' } })
+      ws.remote({ kind: 'setWorktree', worktree: { id: 'new', path: '/new', color: 'cyan', status: 'ready' } })
+      ws.remote(add('cv', { to: 'window', ...main }, 'canvas', { canvasId: 'c' }))
+      ws.remote(add('n1', { to: 'canvas', canvasId: 'c', nodeId: 'n', stackId: 'ns1', rect }, 'terminal', { worktreeId: 'old' }))
+      ws.remote({ kind: 'addArea', canvasId: 'c', area: { id: 'a', rect, title: 'API', worktreeId: 'new' } })
+    })
+    act(() => { root.render(<DockView workspaceId="w" dock={node} renderPanel={(id) => <div>{id}</div>} />) })
+    const before = new Set(Object.keys(ws.confirmed().panels))
+    const bar = stack('ns1').querySelector<HTMLElement>('.dock-tab-bar')!
+    await act(async () => { bar.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })) })
+    expect(menu.mock.calls[0][0][0].submenu.map((item: { label: string }) => item.label)).toEqual(expect.arrayContaining(['Terminal', 'Terminal in']))
+    expect(Object.values(ws.confirmed().panels).find((panel) => !before.has(panel.id))).toMatchObject({ type: 'terminal', worktreeId: 'new' })
+  })
+
+  it("a new tab starts in the worktree the active tab's folder is in", () => {
+    act(() => {
+      ws.remote({ kind: 'setWorktree', worktree: { id: 'new', path: '/new', color: 'cyan', status: 'ready' } })
+      ws.remote(add('p4', { to: 'window', ...main }, 'terminal', { fields: { cwd: '/new/src' } }))
+      ws.layouts.place(MAIN_WINDOW, 'p4', { to: 'stack', stackId: 's2' })
+      ws.state.setActiveTab('s2', 'p4')
+    })
+    renderDock()
+    click(stack('s2').querySelector('[aria-label="New Tab"]')!)
+    expect(Object.values(ws.confirmed().panels).find((panel) => panel.type === 'surface')!.worktreeId).toBe('new')
   })
 
   it('a divider drag in a canvas node changes the split for everyone, once, when it ends', () => {

@@ -7,7 +7,7 @@ import { documentStoreFor } from '@client/document'
 import type { Point, Size } from '@workspace/canvas/contract'
 import { inheritedCheckout as checkoutOfPanel, dockLeaf, openLink } from '@client/host'
 import type { CanvasId, NodeId, PanelId, PlaceTarget } from '@workspace/document/contract'
-import { areaWorktreeAt, canvasPanelOf } from '@workspace/document/contract'
+import { canvasPanelOf, inheritedAt } from '@workspace/document/contract'
 import { canvasHost, panelDefinition } from './ports'
 import { canvasViewFor } from './registry'
 import { canvasSetting } from './settings'
@@ -58,9 +58,8 @@ export function createPanelOnCanvas(workspaceId: string, canvasId: CanvasId, typ
 
   let created: PanelId | null = null
   placeOnCanvas(workspaceId, canvasId, type, (at) => {
-    // The area's worktree, settled by createPanel, wins over the selection's.
-    const inArea = areaWorktreeAt(documentStoreFor(workspaceId)?.getSnapshot() ?? doc, at) !== undefined
-    created = host.createPanel(workspaceId, type, { ...(inArea ? {} : inherited()), ...rest, at })
+    const now = documentStoreFor(workspaceId)?.getSnapshot() ?? doc
+    created = host.createPanel(workspaceId, type, { ...inheritedAt(now, at, inherited()), ...rest, at })
     return created !== null
   }, { position, exact, size, focus })
   return created

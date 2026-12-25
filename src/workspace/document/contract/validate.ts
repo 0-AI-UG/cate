@@ -103,16 +103,14 @@ export function checkWorktree(v: unknown): Problem {
 }
 
 const isText = (max: number) => (x: unknown) => typeof x === 'string' && x.length <= max
-const isColor = (x: unknown) => typeof x === 'string' && x.length > 0 && x.length <= 64
 
 function checkArea(v: unknown): Problem {
   if (!isObject(v)) return 'area is not an object'
   if (!isId(v.id)) return 'area id is missing'
   if (!isRect(v.rect)) return 'area rect is not a rect'
   if (!isText(MAX_ITEM_NAME)(v.title)) return 'area title is not a short string'
-  if (!optional(v.color, isColor)) return 'area color is not a color'
   if (!optional(v.worktreeId, isId)) return 'area worktreeId is not an id'
-  if (Object.keys(v).some((key) => !['id', 'rect', 'title', 'color', 'worktreeId'].includes(key))) return 'area has unknown keys'
+  if (Object.keys(v).some((key) => !['id', 'rect', 'title', 'worktreeId'].includes(key))) return 'area has unknown keys'
   return null
 }
 
@@ -121,9 +119,8 @@ function checkNote(v: unknown): Problem {
   if (!isId(v.id)) return 'note id is missing'
   if (!isRect(v.rect)) return 'note rect is not a rect'
   if (!isText(MAX_NOTE_TEXT)(v.text)) return 'note text is not a string or too long'
-  if (!optional(v.color, isColor)) return 'note color is not a color'
   if (!optional(v.author, isText(MAX_ITEM_NAME))) return 'note author is not a short string'
-  if (Object.keys(v).some((key) => !['id', 'rect', 'text', 'color', 'author'].includes(key))) return 'note has unknown keys'
+  if (Object.keys(v).some((key) => !['id', 'rect', 'text', 'author'].includes(key))) return 'note has unknown keys'
   return null
 }
 
@@ -135,8 +132,7 @@ function checkSkill(v: unknown): Problem {
   if (!isId(v.id)) return 'skill id is missing'
   if (!isRect(v.rect)) return 'skill rect is not a rect'
   if (!isSkillNames(v.names)) return 'skill names are not distinct short strings'
-  if (!optional(v.color, isColor)) return 'skill color is not a color'
-  if (Object.keys(v).some((key) => !['id', 'rect', 'names', 'color'].includes(key))) return 'skill has unknown keys'
+  if (Object.keys(v).some((key) => !['id', 'rect', 'names'].includes(key))) return 'skill has unknown keys'
   return null
 }
 
@@ -146,10 +142,9 @@ export const ITEM_CHECKS: Record<CanvasItemKind, (v: unknown) => Problem> = { ar
 function checkAreaPatch(v: unknown): Problem {
   if (!isObject(v)) return 'patch is not an object'
   const p = v as AreaPatch
-  if (Object.keys(p).some((key) => !['rect', 'title', 'color', 'worktreeId'].includes(key))) return 'area patch has unknown keys'
+  if (Object.keys(p).some((key) => !['rect', 'title', 'worktreeId'].includes(key))) return 'area patch has unknown keys'
   if (!optional(p.rect, isRect)) return 'patch rect is not a rect'
   if (!optional(p.title, isText(MAX_ITEM_NAME))) return 'patch title is not a short string'
-  if (!optional(p.color, (x) => x === null || isColor(x))) return 'patch color is not a color'
   if (!optional(p.worktreeId, (x) => x === null || isId(x))) return 'patch worktreeId is not an id'
   return null
 }
@@ -157,20 +152,18 @@ function checkAreaPatch(v: unknown): Problem {
 function checkNotePatch(v: unknown): Problem {
   if (!isObject(v)) return 'patch is not an object'
   const p = v as NotePatch
-  if (Object.keys(p).some((key) => !['rect', 'text', 'color'].includes(key))) return 'note patch has unknown keys'
+  if (Object.keys(p).some((key) => !['rect', 'text'].includes(key))) return 'note patch has unknown keys'
   if (!optional(p.rect, isRect)) return 'patch rect is not a rect'
   if (!optional(p.text, isText(MAX_NOTE_TEXT))) return 'patch text is not a string or too long'
-  if (!optional(p.color, (x) => x === null || isColor(x))) return 'patch color is not a color'
   return null
 }
 
 function checkSkillPatch(v: unknown): Problem {
   if (!isObject(v)) return 'patch is not an object'
   const p = v as SkillPatch
-  if (Object.keys(p).some((key) => !['rect', 'names', 'color'].includes(key))) return 'skill patch has unknown keys'
+  if (Object.keys(p).some((key) => !['rect', 'names'].includes(key))) return 'skill patch has unknown keys'
   if (!optional(p.rect, isRect)) return 'patch rect is not a rect'
   if (!optional(p.names, isSkillNames)) return 'patch names are not distinct short strings'
-  if (!optional(p.color, (x) => x === null || isColor(x))) return 'patch color is not a color'
   return null
 }
 

@@ -95,6 +95,8 @@ export interface ViewNode {
   /** Locked on this client: no drag, no resize. */
   isLocked: boolean
   animationState: NodeAnimation
+  /** While it exits: the document before it closed, which it still shows. */
+  closedFrom?: WorkspaceDocument
 }
 
 export interface SnapGuideLine {
@@ -397,6 +399,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
   const locked = new Set<NodeId>()
   let lastCanvas: CanvasModel | undefined
   let lastPanels: WorkspaceDocument['panels'] | undefined
+  let lastDocument: WorkspaceDocument | undefined
   let synced = false
   // The camera move under way (parts/camera.ts): its target and velocity.
   let cameraRaf = 0
@@ -486,7 +489,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         if (next[id]) continue
         const closed = animate && dockPanels(old.dock).every((panelId) => !doc.panels[panelId])
         if (closed) {
-          next[id] = old.animationState === 'exiting' ? old : { ...old, animationState: 'exiting' }
+          next[id] = old.animationState === 'exiting' ? old : { ...old, animationState: 'exiting', closedFrom: lastDocument }
           if (old.animationState !== 'exiting') {
             changed = true
             setTimeout(() => get().finalizeRemoveNode(id), EXIT_KEEP_MS)
@@ -512,10 +515,14 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
     syncDocument = () => {
       const doc = document.getSnapshot()
       const canvas = doc.canvases[canvasId]
-      if (synced && canvas === lastCanvas && doc.panels === lastPanels) return
+      if (synced && canvas === lastCanvas && doc.panels === lastPanels) {
+        lastDocument = doc
+        return
+      }
       lastCanvas = canvas
       lastPanels = doc.panels
       const patch = derive(doc, get().preview)
+      lastDocument = doc
       synced = true
       if (patch) set(patch)
     }

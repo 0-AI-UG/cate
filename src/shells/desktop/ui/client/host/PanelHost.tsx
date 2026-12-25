@@ -8,6 +8,7 @@ import { documentStoreFor, documentStoresVersion, subscribeDocumentStores } from
 import { useDocument } from '../document'
 import { LoadingState, PanelCenteredState, PanelErrorBoundary } from '../../kernel/interaction'
 import { panelDefinition } from '@client/host'
+import { holdsWorktree } from '@panels/framework/contract'
 import { PANEL_LOADING_DELAY_MS, PanelSessionBoundary } from './PanelSessionBoundary'
 import { PanelSurfaceSlot } from './surfaceRegistry'
 import { panelView } from './views'
@@ -87,6 +88,6 @@ export function PanelView({ workspaceId, record }: { workspaceId: string; record
     </PanelErrorBoundary>
   )
   const definition = panelDefinition(record.type)
-  if (!definition?.switchesWorktree && !definition?.checkoutPath) return view
+  if (!definition || (!holdsWorktree(definition) && !definition.checkoutPath)) return view
   return <div className="relative h-full w-full min-h-0 min-w-0">{view}<WorktreeTint workspaceId={workspaceId} record={record} /></div>
 }

@@ -3,8 +3,8 @@
 // not already taken by an earlier row). The key works while the list has focus.
 
 import React, { useEffect, useRef } from 'react'
-import { Icon, isTextEntry, menuAnchorOf } from '../../../kernel/interaction'
-import { isIconName, type IconName, type MenuAnchor } from '@kernel/interaction/contract'
+import { Icon, isTextEntry } from '../../../kernel/interaction'
+import { isIconName, type IconName } from '@kernel/interaction/contract'
 
 export interface SurfaceChoice { type: string; label: string; icon: string }
 
@@ -18,9 +18,7 @@ export function choiceKeys(labels: readonly string[]): (string | undefined)[] {
   })
 }
 
-/** `onPick` gets the picked row's box, for a menu that follows the pick
- *  (which checkout) to open under it. */
-export function SurfaceChoiceList({ choices, onPick }: { choices: readonly SurfaceChoice[]; onPick: (type: string, anchor: MenuAnchor) => void }): JSX.Element {
+export function SurfaceChoiceList({ choices, onPick }: { choices: readonly SurfaceChoice[]; onPick: (type: string) => void }): JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   const keys = choiceKeys(choices.map((c) => c.label))
   const handler = useRef<(event: KeyboardEvent) => void>(() => {})
@@ -36,8 +34,7 @@ export function SurfaceChoiceList({ choices, onPick }: { choices: readonly Surfa
     if (index < 0) return
     event.preventDefault()
     event.stopPropagation()
-    const row = el.children[index]
-    onPick(choices[index].type, row ? menuAnchorOf(row) : menuAnchorOf(el))
+    onPick(choices[index].type)
   }
   useEffect(() => {
     const listener = (event: KeyboardEvent) => handler.current(event)
@@ -55,7 +52,7 @@ export function SurfaceChoiceList({ choices, onPick }: { choices: readonly Surfa
         <button
           type="button"
           key={choice.type}
-          onClick={(event) => onPick(choice.type, menuAnchorOf(event.currentTarget))}
+          onClick={() => onPick(choice.type)}
           className="flex h-8 items-center gap-2.5 rounded-md px-2.5 text-left text-[12px] text-primary hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px]"
         >
           {isIconName(choice.icon) && <Icon name={choice.icon as IconName} size={14} className="shrink-0 text-muted" />}

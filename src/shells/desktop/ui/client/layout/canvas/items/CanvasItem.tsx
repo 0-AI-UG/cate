@@ -1,17 +1,17 @@
 // What every canvas item does, whatever its kind: a press selects it and drags
 // it (with the rest of a selection it is part of), Shift+click adds it to the
 // selection or takes it out, another click edits its text, its edges resize
-// it, a right click opens its menu, and it draws in its color. Notes and
+// it, and a right click opens its menu. Notes and
 // skills are both an `ItemCard`; an area draws itself around `useCanvasItem`.
 
 import React, { useCallback, useRef } from 'react'
 import { updateCanvasItem } from '@client/host'
 import type { Point, Rect, Size } from '@workspace/canvas/contract'
-import { itemColorKey, itemColorOwner, itemKey, type CanvasItem, type CanvasItemKind, type CanvasItemRecord } from '@workspace/document/contract'
-import type { MenuEntry } from '../../../../kernel/interaction'
+import { itemColorKey, itemKey, type CanvasItem, type CanvasItemKind, type CanvasItemRecord } from '@workspace/document/contract'
+import { showMenu, type MenuEntry } from '../../../../kernel/interaction'
 import { useDocument } from '../../../document'
 import { relationEndAttribute, RelationCanvasProvider, RelationPort } from '../../../../workspace/relations'
-import { DEFAULT_COLOR, showColorMenu, useTheme, useWorktreeColor } from '../../../../workspace/repository'
+import { DEFAULT_COLOR, useTheme, useWorktreeColor } from '../../../../workspace/repository'
 import { useCanvasView, useCanvasViewStore } from '../context'
 import { emphasisShadow, layeredEmphasisOf, strongestEmphasis, type Emphasis } from '../emphasis'
 import { startMove } from '../move'
@@ -85,29 +85,22 @@ export function useCanvasItem({ workspaceId, canvasId, kind, item, drag }: Canva
   }
 }
 
-/** The menu of an item on a right click: its own rows, its colors, and taking
- *  it away. Returns the ref of the element that has it. */
-export function useItemContextMenu({ workspaceId, canvasId, item: { kind, item }, label, rows, recolors = true, removeLabel, onPick, onRemove }: CanvasItemProps & {
-  item: CanvasItem
+/** The menu of an item on a right click: its own rows and taking it away.
+ *  Returns the ref of the element that has it. */
+export function useItemContextMenu({ label, rows, removeLabel, onPick, onRemove }: {
   label: string
   /** Read as the menu opens. */
   rows?: () => MenuEntry[]
-  /** Off where the item's colors are in another menu. */
-  recolors?: boolean
   removeLabel: string
   onPick?: (id: string) => void
   onRemove: () => void
 }): React.RefObject<HTMLDivElement> {
-  // A bound area draws in its worktree's color.
-  const colored = useDocument(workspaceId, (d) => !itemColorOwner(d, { kind, item } as CanvasItem)) && recolors
   const show = async () => {
     const own = rows?.() ?? []
-    const separator = { type: 'separator' as const }
-    const picked = await showColorMenu((swatches) => [
-      ...own, ...(own.length ? [separator] : []),
-      ...(colored ? [swatches, separator] : []),
+    const picked = await showMenu([
+      ...own, ...(own.length ? [{ type: 'separator' as const }] : []),
       { id: 'remove', label: removeLabel },
-    ], { label, color: item.color, onColor: (color) => { updateCanvasItem(workspaceId, canvasId, { kind, id: item.id }, { color }) }, clearable: true })
+    ], { label })
     if (picked === 'remove') onRemove()
     else if (picked) onPick?.(picked)
   }
@@ -119,7 +112,7 @@ export function useItemContextMenu({ workspaceId, canvasId, item: { kind, item }
 const CARD_CORNER_RADIUS = 6
 const CARD_SHADOW = '0 1px 2px rgba(0,0,0,0.18)'
 
-/** An item drawn as a card of flat paper in its color, with the port that
+/** An item drawn as a card of flat paper, with the port that
  *  connects it to what reads it. */
 export function ItemCard({ workspaceId, canvasId, item: canvasItem, menuRef, drag, minSize, editingHeight = 0, portLabel, className = '', padding, children }: CanvasItemProps & {
   item: Extract<CanvasItem, { kind: 'note' | 'skill' }>

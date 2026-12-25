@@ -44,8 +44,8 @@ function canvasDoc(): Doc {
 
 describe('canvas items in the document', () => {
   it('adds, patches and removes areas and notes', () => {
-    let doc = ok(canvasDoc(), { kind: 'addArea', canvasId: C, area: area('a', 0, 0, 800, 600, { color: 'blue' }) })
-    doc = ok(doc, { kind: 'updateArea', canvasId: C, id: 'a', patch: { title: 'API', color: null, worktreeId: 'w1' } })
+    let doc = ok(canvasDoc(), { kind: 'addArea', canvasId: C, area: area('a', 0, 0, 800, 600) })
+    doc = ok(doc, { kind: 'updateArea', canvasId: C, id: 'a', patch: { title: 'API', worktreeId: 'w1' } })
     expect(doc.canvases[C].areas.a).toEqual({ id: 'a', rect: rect(0, 0, 800, 600), title: 'API', worktreeId: 'w1' })
     doc = ok(doc, { kind: 'addNote', canvasId: C, note: { ...note('n', 10, 10, 'use pnpm'), author: 'Anna' } })
     doc = ok(doc, { kind: 'updateNote', canvasId: C, id: 'n', patch: { text: 'use pnpm, not npm' } })
@@ -56,9 +56,9 @@ describe('canvas items in the document', () => {
 
   it('adds, patches and removes a skill, as often as it is placed', () => {
     let doc = ok(canvasDoc(), { kind: 'addSkill', canvasId: C, skill: skill('s', 10, 10) }, { kind: 'addSkill', canvasId: C, skill: skill('again', 200, 10) })
-    doc = ok(doc, { kind: 'updateSkill', canvasId: C, id: 's', patch: { color: 'blue', rect: rect(5, 5, 100, 100) } })
+    doc = ok(doc, { kind: 'updateSkill', canvasId: C, id: 's', patch: { rect: rect(5, 5, 100, 100) } })
     // Its size is not the sender's to choose.
-    expect(doc.canvases[C].skills.s).toEqual({ id: 's', names: ['pdf'], color: 'blue', rect: rect(5, 5, 240, 40) })
+    expect(doc.canvases[C].skills.s).toEqual({ id: 's', names: ['pdf'], rect: rect(5, 5, 240, 40) })
     fails(doc, { kind: 'addSkill', canvasId: C, skill: skill('nameless', 0, 0, '') }, 'rejected')
     fails(doc, { kind: 'updateSkill', canvasId: C, id: 's', patch: { names: [] } }, 'rejected')
     fails(doc, { kind: 'updateSkill', canvasId: C, id: 's', patch: { names: ['pdf', 'pdf'] } }, 'rejected')
@@ -140,16 +140,16 @@ describe('undo of area and note changes', () => {
   }
 
   it('inverts every change', () => {
-    const doc = ok(canvasDoc(), { kind: 'addArea', canvasId: C, area: area('a', 0, 0, 800, 600, { color: 'red' }) }, { kind: 'addNote', canvasId: C, note: note('n', 0, 0) })
+    const doc = ok(canvasDoc(), { kind: 'addArea', canvasId: C, area: area('a', 0, 0, 800, 600) }, { kind: 'addNote', canvasId: C, note: note('n', 0, 0) })
     roundTrip(doc, { kind: 'addArea', canvasId: C, area: area('b', 0, 0, 10, 10) })
-    roundTrip(doc, { kind: 'updateArea', canvasId: C, id: 'a', patch: { rect: rect(5, 5, 50, 50), color: null, worktreeId: 'w' } })
+    roundTrip(doc, { kind: 'updateArea', canvasId: C, id: 'a', patch: { rect: rect(5, 5, 50, 50), worktreeId: 'w' } })
     roundTrip(doc, { kind: 'removeArea', canvasId: C, id: 'a' })
     roundTrip(doc, { kind: 'addNote', canvasId: C, note: note('m', 0, 0) })
-    roundTrip(doc, { kind: 'updateNote', canvasId: C, id: 'n', patch: { text: 'x', color: 'green' } })
+    roundTrip(doc, { kind: 'updateNote', canvasId: C, id: 'n', patch: { text: 'x' } })
     roundTrip(doc, { kind: 'removeNote', canvasId: C, id: 'n' })
     const placed = ok(doc, { kind: 'addSkill', canvasId: C, skill: skill('s', 0, 0) })
     roundTrip(placed, { kind: 'addSkill', canvasId: C, skill: skill('t', 0, 0) })
-    roundTrip(placed, { kind: 'updateSkill', canvasId: C, id: 's', patch: { color: 'green', rect: rect(1, 1, 10, 10) } })
+    roundTrip(placed, { kind: 'updateSkill', canvasId: C, id: 's', patch: { rect: rect(1, 1, 10, 10) } })
     roundTrip(placed, { kind: 'removeSkill', canvasId: C, id: 's' })
   })
 
@@ -262,13 +262,12 @@ describe('moving an area', () => {
   })
 })
 
-it('every kind of item draws in its own color, but a bound area in its worktree\'s', () => {
+it("only a bound area draws in a color, its worktree's", () => {
   const rect = { origin: { x: 0, y: 0 }, size: { width: 10, height: 10 } }
   const worktrees = { w: { id: 'w', path: '/w', color: 'green' } } as unknown as WorkspaceDocument['worktrees']
   const colorOf = (item: CanvasItem) => itemColorKey({ worktrees }, item)
-  expect(colorOf({ kind: 'note', item: { id: 'n', rect, text: '', color: 'red' } })).toBe('red')
-  expect(colorOf({ kind: 'skill', item: { id: 's', rect, names: ['pdf'], color: 'red' } })).toBe('red')
-  expect(colorOf({ kind: 'area', item: { id: 'a', rect, title: '', color: 'red' } })).toBe('red')
-  expect(colorOf({ kind: 'area', item: { id: 'a', rect, title: '', color: 'red', worktreeId: 'w' } })).toBe('green')
+  expect(colorOf({ kind: 'area', item: { id: 'a', rect, title: '', worktreeId: 'w' } })).toBe('green')
+  expect(colorOf({ kind: 'area', item: { id: 'a', rect, title: '' } })).toBeUndefined()
   expect(colorOf({ kind: 'note', item: { id: 'n', rect, text: '' } })).toBeUndefined()
+  expect(colorOf({ kind: 'skill', item: { id: 's', rect, names: ['pdf'] } })).toBeUndefined()
 })
