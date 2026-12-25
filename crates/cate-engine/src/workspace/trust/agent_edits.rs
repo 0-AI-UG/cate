@@ -799,7 +799,11 @@ impl TrustHandle {
     ) -> Result<String, RpcError> {
         self.reconcile_edits().await?;
         self.with_edits(move |_, store| {
-            store.review_prompt(request.checkout.as_ref(), request.source.as_ref())
+            store.review_prompt(
+                request.checkout.as_ref(),
+                request.source.as_ref(),
+                request.among.as_ref(),
+            )
         })
         .await
     }
@@ -1178,7 +1182,7 @@ mod tests {
         assert_eq!(seen(Some(linked.clone()), None), (vec![3, 2], 2));
         assert_eq!(seen(Some(linked.clone()), Some(&first)), (vec![3], 1));
         let prompt = history
-            .review_prompt(Some(&linked), Some(&first.panel))
+            .review_prompt(Some(&linked), Some(&first.panel), None)
             .unwrap();
         assert!(prompt.contains("Record 3 ") && !prompt.contains("Record 1 "));
     }

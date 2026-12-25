@@ -10,11 +10,11 @@ use cate_model::{
     node_minimum,
 };
 use gpui_kit::{
-    AnyElement, Context, CursorStyle, DispatchPhase, IntoElement, MouseButton, MouseDownEvent,
+    AnyElement, App, Context, CursorStyle, DispatchPhase, IntoElement, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Subscription, Window, canvas, component::ActiveTheme,
     div, point, prelude::*, px,
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, rc::Rc};
 
 #[cfg(test)]
 mod phase2_desktop_drag_move;
@@ -185,7 +185,7 @@ impl WorkspaceCanvas {
     /// already, or it moves with the other selected nodes.
     fn works_in(&self, node: &NodeId) -> bool {
         self.selection.contains(node)
-            && (self.selection.len() > 1 || !self.dock_state.only_selected)
+            && (self.selection_size() > 1 || !self.dock_state.only_selected)
     }
 
     pub(super) fn begin_node_drag(
@@ -197,6 +197,18 @@ impl WorkspaceCanvas {
         cx: &mut Context<Self>,
     ) {
         if self.gesture_active() || (edge.is_none() && event.modifiers.shift) {
+            return;
+        }
+        // Selected with items, they all move together.
+        if edge.is_none()
+            && self.selection.contains(node)
+            && self.selection_size() > self.selection.len()
+            && !self.node_locked(node)
+        {
+            self.terminal_focus = None;
+            self.focus.focus(window, cx);
+            self.press_selection(node, event, window, cx);
+            cx.stop_propagation();
             return;
         }
         // A node locked on this client only takes the selection.
@@ -320,9 +332,12 @@ impl WorkspaceCanvas {
         }
     }
 
-    /// A node, panel or divider drag holds the pointer.
+    /// A node, item, panel or divider drag holds the pointer.
     pub(super) fn gesture_active(&self) -> bool {
-        self.node_drag.is_some() || self.panel_drag.is_some() || self.split_drag.is_some()
+        self.node_drag.is_some()
+            || self.panel_drag.is_some()
+            || self.split_drag.is_some()
+            || self.dock_state.items.held()
     }
 
     /// Cancels whichever drag is running.
@@ -358,7 +373,8 @@ impl WorkspaceCanvas {
         self.dock_state.spring = None;
         let panel = self.panel_drag.take().is_some();
         let split = self.split_drag.take().is_some();
-        if self.node_drag.take().is_none() && !panel && !split {
+        let items = self.dock_state.items.let_go();
+        if self.node_drag.take().is_none() && !panel && !split && !items {
             return false;
         }
         cx.notify();
@@ -369,6 +385,13 @@ impl WorkspaceCanvas {
         let Some(canvas) = self.canvas() else {
             return BTreeMap::new();
         };
+        if let Some((carried, by)) = self.dock_state.items.moves() {
+            let nodes = canvas.nodes.iter();
+            let carried = nodes.filter(|(id, _)| carried.nodes.contains(*id));
+            return carried
+                .map(|(id, node)| (id, node.rect.moved(by)))
+                .collect();
+        }
         let Some(drag) = self.node_drag.as_ref() else {
             return BTreeMap::new();
         };
@@ -431,7 +454,7 @@ impl WorkspaceCanvas {
             return;
         }
         cx.stop_propagation();
-        if self.move_panel_drag(event, window, cx) {
+        if self.move_item_gesture(event, window, cx) || self.move_panel_drag(event, window, cx) {
             return;
         }
         if self.split_drag.is_some() {
@@ -467,7 +490,9 @@ impl WorkspaceCanvas {
         if event.button != MouseButton::Left {
             return;
         }
-        if self.finish_panel_drag(event, window, cx) {
+        if self.finish_item_gesture(!event.modifiers.alt, window, cx)
+            || self.finish_panel_drag(event, window, cx)
+        {
             cx.stop_propagation();
             return;
         }
@@ -513,7 +538,10 @@ impl WorkspaceCanvas {
                 cate_model::Axis::Horizontal => CursorStyle::ResizeLeftRight,
                 cate_model::Axis::Vertical => CursorStyle::ResizeUpDown,
             },
-            (None, None) => CursorStyle::ClosedHand,
+            (None, None) => match self.dock_state.items.resizes() {
+                Some(edge) => resize_cursor(edge),
+                None => CursorStyle::ClosedHand,
+            },
         };
         Some(
             div()
@@ -579,60 +607,78 @@ impl WorkspaceCanvas {
         if self.editable_epoch().is_none() || self.node_locked(id) {
             return Vec::new();
         }
-        use ResizeEdge::*;
-        let corner_side = (rect.width.min(rect.height) as f32 / 3.0).min(13.0);
-        let border = px(corner_side.min(5.0));
-        let corner = px(corner_side);
-        [
-            ("top", Top),
-            ("right", Right),
-            ("bottom", Bottom),
-            ("left", Left),
-            ("top-left", TopLeft),
-            ("top-right", TopRight),
-            ("bottom-left", BottomLeft),
-            ("bottom-right", BottomRight),
-        ]
-        .into_iter()
-        .map(|(name, edge)| {
-            let node = id.clone();
-            let handle = div()
-                .id(format!("resize-node-{}-{name}", id.as_str()))
-                .absolute()
-                .cursor(resize_cursor(edge))
-                .occlude()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |view, event, window, cx| {
-                        view.begin_node_drag(&node, Some(edge), event, window, cx);
-                    }),
-                );
-            match edge {
-                Top => handle.top_0().left(corner).right(corner).h(border),
-                Right => handle.right_0().top(corner).bottom(corner).w(border),
-                Bottom => handle.bottom_0().left(corner).right(corner).h(border),
-                Left => handle.left_0().top(corner).bottom(corner).w(border),
-                // Like legacy, the top corners stay off the tab bar: a full
-                // corner square there hid the centre of its rightmost control
-                // (Lock) and first tab from presses.
-                TopLeft => handle.top_0().left_0().w(corner).h(border),
-                TopRight => handle.top_0().right_0().w(corner).h(border),
-                BottomLeft => handle.bottom_0().left_0().size(corner),
-                BottomRight => handle.bottom_0().right_0().size(corner).child(
-                    div()
-                        .absolute()
-                        .right(px(corner_side * 0.15))
-                        .bottom(px(corner_side * 0.15))
-                        .size(px(corner_side * 0.45))
-                        .border_r_1()
-                        .border_b_1()
-                        .border_color(cx.theme().muted_foreground),
-                ),
-            }
-            .into_any_element()
-        })
-        .collect()
+        let node = id.clone();
+        resize_handles(
+            &format!("resize-node-{}", id.as_str()),
+            rect,
+            cx.listener(
+                move |view, (edge, event): &(ResizeEdge, MouseDownEvent), window, cx| {
+                    view.begin_node_drag(&node, Some(*edge), event, window, cx);
+                },
+            ),
+            cx,
+        )
     }
+}
+
+/// The edges and corners of what is at `rect`, which `press` resizes.
+pub(super) fn resize_handles(
+    id: &str,
+    rect: Rect,
+    press: impl Fn(&(ResizeEdge, MouseDownEvent), &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Vec<AnyElement> {
+    use ResizeEdge::*;
+    let press = Rc::new(press);
+    let corner_side = (rect.width.min(rect.height) as f32 / 3.0).min(13.0);
+    let border = px(corner_side.min(5.0));
+    let corner = px(corner_side);
+    [
+        ("top", Top),
+        ("right", Right),
+        ("bottom", Bottom),
+        ("left", Left),
+        ("top-left", TopLeft),
+        ("top-right", TopRight),
+        ("bottom-left", BottomLeft),
+        ("bottom-right", BottomRight),
+    ]
+    .into_iter()
+    .map(|(name, edge)| {
+        let press = Rc::clone(&press);
+        let handle = div()
+            .id(format!("{id}-{name}"))
+            .absolute()
+            .cursor(resize_cursor(edge))
+            .occlude()
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                press(&(edge, event.clone()), window, cx)
+            });
+        match edge {
+            Top => handle.top_0().left(corner).right(corner).h(border),
+            Right => handle.right_0().top(corner).bottom(corner).w(border),
+            Bottom => handle.bottom_0().left(corner).right(corner).h(border),
+            Left => handle.left_0().top(corner).bottom(corner).w(border),
+            // Like legacy, the top corners stay off the tab bar: a full
+            // corner square there hid the centre of its rightmost control
+            // (Lock) and first tab from presses.
+            TopLeft => handle.top_0().left_0().w(corner).h(border),
+            TopRight => handle.top_0().right_0().w(corner).h(border),
+            BottomLeft => handle.bottom_0().left_0().size(corner),
+            BottomRight => handle.bottom_0().right_0().size(corner).child(
+                div()
+                    .absolute()
+                    .right(px(corner_side * 0.15))
+                    .bottom(px(corner_side * 0.15))
+                    .size(px(corner_side * 0.45))
+                    .border_r_1()
+                    .border_b_1()
+                    .border_color(cx.theme().muted_foreground),
+            ),
+        }
+        .into_any_element()
+    })
+    .collect()
 }
 
 fn resize_cursor(edge: ResizeEdge) -> CursorStyle {

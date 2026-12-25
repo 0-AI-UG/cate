@@ -146,7 +146,8 @@ pub(super) struct WorkspaceCanvas {
     relations_enabled: bool,
     wallpaper: Option<Arc<RenderImage>>,
     /// Settings › Canvas: new panels wait for a picked spot.
-    placement_picker: bool,
+    /// How many spots something new can be put at (Settings › Canvas).
+    placement_spots: usize,
     /// The terminal whose connected context is previewed.
     agent_context_preview: Option<PanelId>,
     /// The terminal whose agent changes Review never opened.
@@ -283,7 +284,7 @@ impl WorkspaceCanvas {
             grid_style: Default::default(),
             relations_enabled: true,
             wallpaper: None,
-            placement_picker: true,
+            placement_spots: cate_model::canvas::MAX_PLACEMENTS,
             agent_context_preview: None,
             agent_changes_failed: None,
             agents: Arc::default(),
@@ -481,6 +482,7 @@ impl WorkspaceCanvas {
         } else {
             self.selection.clear();
         }
+        self.reconcile_items();
     }
 
     fn select_canvas(&mut self, canvas: Option<CanvasId>) {
@@ -500,6 +502,7 @@ impl WorkspaceCanvas {
             self.browser_chrome.addresses = Default::default();
             self.terminal_caption = None;
             self.node_drag = None;
+            self.dock_state.items = Default::default();
             self.selection.clear();
             self.terminal_focus = None;
             self.terminal_keys.observe(None);
@@ -521,7 +524,7 @@ impl WorkspaceCanvas {
     fn select_node(&mut self, node: Option<NodeId>) {
         self.dock_state.revealed = None;
         self.dock_state.only_selected = false;
-        self.selection.clear();
+        self.clear_canvas_selection();
         if let Some(node) = &node {
             self.dock_state.node_order.raise(node);
         }
@@ -596,8 +599,8 @@ impl WorkspaceCanvas {
         }
     }
 
-    pub fn update_placement_picker(&mut self, enabled: bool) {
-        self.placement_picker = enabled;
+    pub fn update_placement_spots(&mut self, spots: u8) {
+        self.placement_spots = spots.into();
     }
 
     pub(super) fn update_grid_style(
@@ -1423,6 +1426,8 @@ impl WorkspaceCanvas {
         self.apply_file_open(window, cx);
         self.apply_pull_request_panels(window, cx);
         self.focus_placement(window, cx);
+        self.follow_selection(window, cx);
+        self.write_in_new_item(window, cx);
         // A detached window holding the keyboard syncs it as it draws.
         let active_window = cx.active_window();
         let detached_active = active_window.is_some_and(|active| {
@@ -1518,16 +1523,19 @@ impl WorkspaceCanvas {
                     view.begin_background_drag(event, window, cx);
                 }),
             )
-            .on_click(cx.listener(|view, event: &ClickEvent, _, cx| {
+            .on_click(cx.listener(|view, event: &ClickEvent, window, cx| {
                 // GPUI can generate a click on the focused canvas from Enter or Space.
                 if event.is_keyboard() || std::mem::take(&mut view.dock_state.suppress_click) {
+                    return;
+                }
+                if view.click_floor(event, window, cx) {
                     return;
                 }
                 view.terminal_focus = None;
                 view.terminal_keys.observe(None);
                 view.terminal_ime.observe(None);
-                let changed = !view.selection.is_empty() || view.focused_checkout().is_some();
-                view.selection.clear();
+                let changed = view.selection_size() > 0 || view.focused_checkout().is_some();
+                view.clear_canvas_selection();
                 view.focus_checkout(None);
                 // A terminal selection stays, as xterm's did, so Copy still
                 // takes it once the user comes back to the node.
@@ -1646,7 +1654,7 @@ impl WorkspaceCanvas {
                 let frame = self.dock_state.node_motion.frame(id, rect, now);
                 let emphasis = match node_dock::NodeEmphasis::of(
                     self.selection.contains(id),
-                    self.selection.len(),
+                    self.selection_size(),
                 ) {
                     node_dock::NodeEmphasis::Idle if relations.connected.contains(id) => {
                         node_dock::NodeEmphasis::Connected
@@ -1787,7 +1795,7 @@ impl WorkspaceCanvas {
         scene = scene.child(self.relation_port_pointer(cx));
         scene = scene.child(self.relation_drag_capture(cx));
         scene = scene.children(self.render_tool_layer(cx));
-        scene = scene.children(self.render_placement(cx));
+        scene = scene.children(self.render_placement(window, cx));
         scene = scene.children(self.render_canvas_chrome(window, cx));
         scene = scene.children(self.screenshot_preview(cx));
         scene = scene.children(self.render_relation_drag(window, cx));

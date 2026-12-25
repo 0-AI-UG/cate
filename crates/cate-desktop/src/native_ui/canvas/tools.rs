@@ -7,13 +7,12 @@
 //! hand-tool pan, CanvasToolbar's SpawnButton and the minimap handle.
 
 use super::{WorkspaceCanvas, worktree_menu::RowKey};
-use cate_model::{NodeId, Point, Rect};
+use cate_model::{Canvas, CanvasItem, CanvasThings, Point, Rect};
 use gpui_kit::{
     AnyElement, Context, CursorStyle, DispatchPhase, IntoElement, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Window, canvas, component::ActiveTheme, div, prelude::*,
     px,
 };
-use std::collections::BTreeSet;
 
 const DRAG_THRESHOLD: f64 = 4.0;
 /// A toolbar button moves this far before it drags instead of clicking.
@@ -114,7 +113,7 @@ pub(super) enum BackgroundDrag {
         current: Option<Point>,
         press: gpui_kit::Point<Pixels>,
         /// The selection a Shift drag adds to.
-        base: BTreeSet<NodeId>,
+        base: CanvasThings,
     },
 }
 
@@ -128,20 +127,19 @@ fn span(a: Point, b: Point) -> Rect {
     }
 }
 
-fn overlaps(a: Rect, b: Rect) -> bool {
-    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
-}
-
-/// The nodes a marquee overlaps.
-fn marquee_hits<'a>(
-    nodes: impl IntoIterator<Item = (&'a NodeId, Rect)>,
-    marquee: Rect,
-) -> BTreeSet<NodeId> {
-    nodes
-        .into_iter()
-        .filter(|(_, rect)| overlaps(*rect, marquee))
-        .map(|(id, _)| id.clone())
-        .collect()
+/// What a marquee selects: all it touches, but an area only when it holds it
+/// whole, since a marquee is often drawn inside one.
+fn marquee_hits(canvas: &Canvas, marquee: Rect) -> CanvasThings {
+    let nodes = canvas.nodes.iter();
+    let nodes = nodes.filter(|(_, node)| marquee.overlaps(node.rect));
+    let items = canvas.items().filter(|item| match item {
+        CanvasItem::Area { area, .. } => marquee.contains(area.rect),
+        _ => marquee.overlaps(item.rect()),
+    });
+    CanvasThings {
+        nodes: nodes.map(|(id, _)| id.clone()).collect(),
+        items: items.map(|item| item.id()).collect(),
+    }
 }
 
 fn point_of_pixels(point: gpui_kit::Point<Pixels>) -> Point {
@@ -212,9 +210,9 @@ impl WorkspaceCanvas {
                     current: None,
                     press: event.position,
                     base: if event.modifiers.shift {
-                        self.selection.clone()
+                        self.selected_things()
                     } else {
-                        BTreeSet::new()
+                        CanvasThings::default()
                     },
                 }
             }
@@ -243,7 +241,7 @@ impl WorkspaceCanvas {
             origin: self.origin,
             button: event.button,
             moved: false,
-            menu: (event.button == MouseButton::Right).then_some(at),
+            menu: (event.button == MouseButton::Right && !self.places_freely()).then_some(at),
         });
         cx.notify();
     }
@@ -437,14 +435,14 @@ impl WorkspaceCanvas {
         {
             // The click that ends a marquee does not clear what it selected.
             self.dock_state.suppress_click = true;
-            let hits = self.canvas().map(|canvas| {
-                marquee_hits(
-                    canvas.nodes.iter().map(|(id, node)| (id, node.rect)),
-                    span(start, current),
-                )
+            let hits = self
+                .canvas()
+                .map(|canvas| marquee_hits(canvas, span(start, current)))
+                .unwrap_or_default();
+            self.select_things(CanvasThings {
+                nodes: &base.nodes | &hits.nodes,
+                items: &base.items | &hits.items,
             });
-            self.selection = base;
-            self.selection.extend(hits.into_iter().flatten());
             self.dock_state.only_selected = true;
             self.terminal_focus = None;
         }
@@ -577,6 +575,8 @@ impl WorkspaceCanvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cate_model::{AreaId, CanvasArea, CanvasItemId, CanvasNode, Dock, DockId, NodeId, PanelId};
+    use std::collections::BTreeSet;
 
     fn node(id: &str) -> NodeId {
         NodeId::new(id.to_owned()).expect("node id")
@@ -592,22 +592,49 @@ mod tests {
     }
 
     #[test]
-    fn a_marquee_selects_the_nodes_it_overlaps_from_either_corner() {
-        let (a, b, c) = (node("a"), node("b"), node("c"));
-        let nodes = [
-            (&a, rect(0.0, 0.0, 100.0, 100.0)),
-            (&b, rect(200.0, 0.0, 100.0, 100.0)),
-            (&c, rect(0.0, 300.0, 100.0, 100.0)),
-        ];
+    fn a_marquee_selects_what_it_touches_but_an_area_only_when_it_holds_it() {
+        let mut board = Canvas::default();
+        for (id, at) in [
+            ("a", rect(0.0, 0.0, 100.0, 100.0)),
+            ("b", rect(200.0, 0.0, 100.0, 100.0)),
+            ("c", rect(0.0, 300.0, 100.0, 100.0)),
+        ] {
+            board.nodes.insert(
+                node(id),
+                CanvasNode {
+                    rect: at,
+                    dock: Dock::Stack {
+                        id: DockId::new(format!("{id}-stack")).expect("dock id"),
+                        panels: vec![PanelId::new(id).expect("panel id")],
+                    },
+                    creation: 0,
+                },
+            );
+        }
+        let area = |id: &str, rect| {
+            let area = CanvasArea {
+                rect,
+                title: id.into(),
+                color: None,
+                worktree: None,
+                creation: 0,
+            };
+            (AreaId::new(id).expect("area id"), area)
+        };
+        let held = area("held", rect(120.0, 0.0, 60.0, 40.0));
+        board.areas = [
+            area("around", rect(-50.0, -50.0, 900.0, 900.0)),
+            held.clone(),
+        ]
+        .into();
         // Dragged up and to the left, across the first two nodes.
         let marquee = span(Point { x: 250.0, y: 50.0 }, Point { x: 50.0, y: -20.0 });
         assert_eq!(marquee, rect(50.0, -20.0, 200.0, 70.0));
-        assert_eq!(marquee_hits(nodes, marquee), BTreeSet::from([a, b]));
+        let hits = marquee_hits(&board, marquee);
+        assert_eq!(hits.nodes, BTreeSet::from([node("a"), node("b")]));
+        assert_eq!(hits.items, [CanvasItemId::Area { id: held.0 }].into());
         // Touching an edge is no overlap.
-        assert!(!overlaps(
-            rect(0.0, 0.0, 10.0, 10.0),
-            rect(10.0, 0.0, 5.0, 5.0)
-        ));
+        assert!(!rect(0.0, 0.0, 10.0, 10.0).overlaps(rect(10.0, 0.0, 5.0, 5.0)));
     }
 
     #[test]

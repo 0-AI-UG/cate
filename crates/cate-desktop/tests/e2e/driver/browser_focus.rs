@@ -124,7 +124,7 @@ fn going_back_to_a_page_on_the_canvas_puts_the_keyboard_in_it() {
     let ways: [Way; 3] = [
         ("Next Panel", |app| app.key("ctrl-tab")),
         ("Enter on the selected panel", |app| {
-            app.key("cmd-down");
+            app.key("cmd-left");
             app.key("enter");
         }),
         ("a press on its tab", |app| {

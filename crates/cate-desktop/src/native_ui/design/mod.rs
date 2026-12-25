@@ -9,6 +9,7 @@ mod icons;
 mod keys;
 pub(super) mod list_nav;
 mod menu;
+mod swatches;
 mod theme;
 mod tip;
 
@@ -26,6 +27,9 @@ pub(super) use menu::{
     At, Bar, Menu, MenuButton, MenuRow, Picked, RowIcon, active_row, close_menu, install_menus,
     menu_covers, menu_open, menu_shows, select, show_flyout, show_menu, top_layer, update_menu,
 };
+#[cfg(test)]
+pub(super) use swatches::palette;
+pub(super) use swatches::swatches;
 #[cfg(test)]
 pub(super) use theme::catalog;
 pub(super) use theme::{

@@ -45,8 +45,8 @@ pub(super) struct Rebindable {
     /// The legacy action id `customShortcuts` keys by.
     pub id: &'static str,
     pub title: &'static str,
-    /// The default chord in GPUI's notation.
-    pub default: &'static str,
+    /// The default chord in GPUI's notation, if it has one.
+    pub default: Option<&'static str>,
     runs: Runs,
 }
 
@@ -73,7 +73,7 @@ impl Rebindable {
         Self {
             id: spec.id,
             title: spec.title,
-            default: interned(&default_chord(&spec.key)),
+            default: spec.key.map(|key| interned(&default_chord(&key))),
             runs: Runs::Canvas(spec),
         }
     }
@@ -95,7 +95,9 @@ impl Rebindable {
     }
 
     fn action(&self) -> Box<dyn Action> {
-        self.bindings(self.default)[0].1.action().boxed_clone()
+        // Any chord names it.
+        let chord = self.default.unwrap_or("f1");
+        self.bindings(chord)[0].1.action().boxed_clone()
     }
 
     /// Everything the keymap holds for this action on `chord`: what runs it,
@@ -139,7 +141,11 @@ pub(super) fn canvas_key_bindings() -> Vec<KeyBinding> {
     REBINDABLE
         .iter()
         .filter(|entry| matches!(entry.runs, Runs::Canvas(_)))
-        .flat_map(|entry| entry.bindings(entry.default))
+        .flat_map(|entry| {
+            entry
+                .default
+                .map_or_else(Vec::new, |chord| entry.bindings(chord))
+        })
         .map(|(_, binding)| binding)
         .collect()
 }
@@ -150,7 +156,11 @@ pub(super) fn page_key_bindings() -> Vec<KeyBinding> {
     REBINDABLE
         .iter()
         .filter(|entry| matches!(entry.runs, Runs::Shell(_)))
-        .flat_map(|entry| entry.bindings(entry.default))
+        .flat_map(|entry| {
+            entry
+                .default
+                .map_or_else(Vec::new, |chord| entry.bindings(chord))
+        })
         .map(|(_, binding)| binding)
         .filter(|binding| gpui_kit::is_no_action(binding.action()))
         .collect()
@@ -186,7 +196,7 @@ macro_rules! rebindable {
         Rebindable {
             id: $id,
             title: $title,
-            default: $default,
+            default: Some($default),
             runs: Runs::Shell(|chord| KeyBinding::new(chord, $action, None)),
         }
     };
@@ -440,7 +450,7 @@ pub(super) fn recordable(keystroke: &Keystroke) -> bool {
 pub(super) fn resolved(entry: &Rebindable, preferences: &ShortcutPreferences) -> Option<String> {
     match preferences.custom.get(entry.id) {
         Some(shortcut) => chord(shortcut),
-        None => Some(entry.default.to_owned()),
+        None => entry.default.map(str::to_owned),
     }
 }
 
@@ -448,7 +458,7 @@ pub(super) fn resolved(entry: &Rebindable, preferences: &ShortcutPreferences) ->
 /// override (only differences are stored).
 pub(super) fn set(preferences: &mut ShortcutPreferences, id: &str, shortcut: StoredShortcut) {
     let default = REBINDABLE.iter().find(|entry| entry.id == id);
-    if default.is_some_and(|entry| chord(&shortcut).as_deref() == Some(entry.default)) {
+    if default.is_some_and(|entry| chord(&shortcut).as_deref() == entry.default) {
         preferences.custom.remove(id);
     } else {
         preferences.custom.insert(id.to_owned(), shortcut);
@@ -457,6 +467,11 @@ pub(super) fn set(preferences: &mut ShortcutPreferences, id: &str, shortcut: Sto
 
 /// Disables `id` (legacy `clear`): an override with an empty key.
 pub(super) fn clear(preferences: &mut ShortcutPreferences, id: &str) {
+    let entry = REBINDABLE.iter().find(|entry| entry.id == id);
+    if entry.is_some_and(|entry| entry.default.is_none()) {
+        preferences.custom.remove(id);
+        return;
+    }
     preferences
         .custom
         .insert(id.to_owned(), StoredShortcut::default());
@@ -497,7 +512,7 @@ impl Global for Applied {}
 fn applied_chord<'a>(applied: &'a Chords, entry: &'a Rebindable) -> Option<&'a str> {
     match applied.get(entry.id) {
         Some(chord) => chord.as_deref(),
-        None => Some(entry.default),
+        None => entry.default,
     }
 }
 
@@ -724,7 +739,10 @@ mod tests {
         let keymap = defaults();
         for entry in REBINDABLE.iter() {
             let keeps = kept.contains(&entry.id);
-            let stroke = keystroke(entry.default);
+            let Some(default) = entry.default else {
+                continue;
+            };
+            let stroke = keystroke(default);
             assert_eq!(
                 page_keeps_in(&Chords::new(), &stroke),
                 keeps,
@@ -739,11 +757,11 @@ mod tests {
                 entry.id
             );
             if matches!(entry.runs, Runs::Shell(_)) {
-                assert_eq!(app_runs(&keymap, entry.default, &PAGE), app, "{}", entry.id);
+                assert_eq!(app_runs(&keymap, default, &PAGE), app, "{}", entry.id);
                 // The tabs, the toolbar and the address are not the page.
-                assert!(app_runs(&keymap, entry.default, &PAGE[..2]), "{}", entry.id);
+                assert!(app_runs(&keymap, default, &PAGE[..2]), "{}", entry.id);
                 assert!(
-                    app_runs(&keymap, entry.default, &[PAGE[0], PAGE[2]]),
+                    app_runs(&keymap, default, &[PAGE[0], PAGE[2]]),
                     "{}",
                     entry.id
                 );
@@ -773,14 +791,17 @@ mod tests {
     fn every_default_is_what_the_shell_binds_at_launch() {
         let keymap = defaults();
         for entry in REBINDABLE.iter() {
-            let keystroke = keystroke(entry.default);
+            let Some(default) = entry.default else {
+                continue;
+            };
+            let keystroke = keystroke(default);
             assert!(
                 keymap
                     .bindings_for_action(entry.action().as_ref())
                     .any(|binding| binding.keystrokes()[0].as_keystroke() == &keystroke),
                 "{} is not bound to {}",
                 entry.id,
-                entry.default
+                default
             );
         }
     }

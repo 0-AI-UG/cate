@@ -1,13 +1,13 @@
 //! Runs the canvas actions of the shared registry from key presses.
 
-use super::{KEYBOARD_CONTEXT, WorkspaceCanvas, ZOOM_STEP, camera::center_of, tools::CanvasTool};
+use super::{
+    KEYBOARD_CONTEXT, WorkspaceCanvas, ZOOM_STEP, camera::center_of, items::NewItem,
+    tools::CanvasTool,
+};
 use crate::native_ui::shortcuts::canvas_action;
 use cate_desktop::{CanvasArrangement, CanvasDirection};
-use cate_model::{
-    Canvas, Dock, NodeId, PanelId, PanelKind, Point, Rect, interaction::CanvasAction,
-};
+use cate_model::{Dock, NodeId, PanelId, PanelKind, Point, Rect, interaction::CanvasAction};
 use gpui_kit::{Context, KeyContext, KeyDownEvent, Window};
-use std::collections::BTreeSet;
 
 /// Screen points one pan key moves the canvas.
 const PAN_STEP: f64 = 120.0;
@@ -32,7 +32,7 @@ impl WorkspaceCanvas {
             || (spec.yields_to_keyboard_owner && self.terminal_focus.is_some())
             || (spec.yields_to_text && text_focused(&window.context_stack()))
             || (spec.yields_to_list && !self.focus.is_focused(window))
-            || (spec.action == CanvasAction::DeleteSelection && self.selection.is_empty())
+            || (spec.action == CanvasAction::DeleteSelection && self.selection_size() == 0)
         {
             return false;
         }
@@ -71,18 +71,10 @@ impl WorkspaceCanvas {
             PanLeft => self.pan(-PAN_STEP, 0.0, window, cx),
             PanRight => self.pan(PAN_STEP, 0.0, window, cx),
             DeleteNode => self.close_selected_panel(window, cx),
-            SelectAllNodes => {
-                self.selection = self
-                    .canvas()
-                    .map(|canvas| canvas.nodes.keys().cloned().collect())
-                    .unwrap_or_default();
-                self.dock_state.only_selected = true;
-                cx.notify();
-            }
-            DeleteSelection => {
-                let panels = panels_in_selection(self.canvas(), &self.selection);
-                self.close(&panels, window, cx);
-            }
+            SelectAllNodes => self.select_everything(cx),
+            DeleteSelection => self.delete_selection(window, cx),
+            NewNote => self.add_item(NewItem::Note, None, window, cx),
+            NewArea => self.add_item(NewItem::Area, None, window, cx),
             ToggleMinimap => self.toggle_minimap(cx),
             ToggleTool => self.set_tool(self.dock_state.tool.toggled(), cx),
             SelectTool => self.set_tool(CanvasTool::Select, cx),
@@ -122,13 +114,19 @@ impl WorkspaceCanvas {
                 }
             }
             Some(PlainKey::Escape) => {
-                self.selection.clear();
+                self.clear_canvas_selection();
                 self.set_tool(CanvasTool::Select, cx);
                 cx.notify();
                 return false;
             }
-            Some(PlainKey::Activate) if self.selection.len() == 1 => {
-                let node = self.selection.first().cloned();
+            Some(PlainKey::Activate) if self.sole_item().is_some() => {
+                let item = self.sole_item().cloned();
+                if let Some(item) = item {
+                    self.edit_item(&item, window, cx);
+                }
+            }
+            Some(PlainKey::Activate) if self.sole_node().is_some() => {
+                let node = self.sole_node().cloned();
                 let Some(panel) = node.as_ref().and_then(|node| self.preferred_panel_of(node))
                 else {
                     return false;
@@ -181,12 +179,8 @@ impl WorkspaceCanvas {
         let Some(canvas) = self.canvas() else {
             return;
         };
-        let Some(next) = viewport.node_in_direction(
-            canvas,
-            self.selection.first().filter(|_| self.selection.len() == 1),
-            None,
-            direction,
-        ) else {
+        let Some(next) = viewport.node_in_direction(canvas, self.sole_node(), None, direction)
+        else {
             return;
         };
         let next = next.clone();
@@ -211,9 +205,7 @@ impl WorkspaceCanvas {
             return;
         }
         let current = self
-            .selection
-            .first()
-            .filter(|_| self.selection.len() == 1)
+            .sole_node()
             .and_then(|selected| ids.iter().position(|id| *id == selected));
         let index = match (current, forward) {
             (None, true) => 0,
@@ -233,9 +225,8 @@ impl WorkspaceCanvas {
     /// (an arrow key, Shift-click, a marquee or Select All) keeps its panels.
     fn close_selected_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(panel) = self
-            .selection
-            .first()
-            .filter(|_| self.selection.len() == 1 && !self.dock_state.only_selected)
+            .sole_node()
+            .filter(|_| !self.dock_state.only_selected)
             .and_then(|node| self.preferred_panel_of(node))
         else {
             return;
@@ -281,18 +272,6 @@ enum PlainKey {
     ToggleTool,
     Escape,
     Activate,
-}
-
-fn panels_in_selection(canvas: Option<&Canvas>, selection: &BTreeSet<NodeId>) -> Vec<PanelId> {
-    let mut panels = Vec::new();
-    if let Some(canvas) = canvas {
-        for id in selection {
-            if let Some(node) = canvas.nodes.get(id) {
-                super::tab_menu::collect_panels(&node.dock, &mut panels);
-            }
-        }
-    }
-    panels
 }
 
 /// The legacy raw canvas key `key` names; `any` when a modifier is held.

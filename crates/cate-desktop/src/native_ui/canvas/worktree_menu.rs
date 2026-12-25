@@ -27,12 +27,11 @@ use crate::native_ui::{
     worktree_lifecycle::{WorktreeIntent, WorktreeLifecycleScreen},
 };
 use cate_model::{
-    Document, Operation, PRIMARY_WORKTREE_COLOR, PanelId, WORKTREE_COLORS, Worktree, WorktreeId,
-    WorktreeStatus,
+    Document, Operation, PRIMARY_WORKTREE_COLOR, PanelId, Worktree, WorktreeId, WorktreeStatus,
 };
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, ClickEvent, Context, Div, Entity, FocusHandle, Hsla, KeyDownEvent,
-    MouseButton, Role, Stateful, Subscription, Window,
+    AnyElement, AnyWindowHandle, App, ClickEvent, Context, Div, Entity, FocusHandle, Hsla,
+    KeyDownEvent, MouseButton, Role, Stateful, Subscription, Window,
     component::{
         Icon, Sizable,
         button::{Button, ButtonVariants},
@@ -202,23 +201,6 @@ fn compare(id: &WorktreeId, current: &Worktree, replacement: Worktree) -> Operat
         expected: Box::new(current.clone()),
         replacement: Box::new(replacement),
     }
-}
-
-/// The palette keys whose colors differ in the theme, in palette order
-/// (legacy `worktreePalette`).
-fn palette(resolve: impl Fn(&str) -> Option<Hsla>) -> Vec<(&'static str, Hsla)> {
-    let mut seen: Vec<Hsla> = Vec::new();
-    WORKTREE_COLORS
-        .into_iter()
-        .filter_map(|key| {
-            let color = resolve(key)?;
-            if seen.contains(&color) {
-                return None;
-            }
-            seen.push(color);
-            Some((key, color))
-        })
-        .collect()
 }
 
 impl WorktreeMenu {
@@ -473,36 +455,26 @@ impl WorkspaceCanvas {
         let swatches = recoloring.then(|| {
             let record = row.record.clone().expect("recoloring rows have a record");
             let current = row.color.clone();
-            let resolve = |key: &str| cx.cate().worktree_color(key);
-            let options = palette(resolve);
+            let view = cx.weak_entity();
+            let pick = move |key: Option<&'static str>, window: &mut Window, cx: &mut App| {
+                let _ = view.update(cx, |view, cx| {
+                    view.dock_state.worktree_menu.recoloring = None;
+                    view.focus_worktree_menu(window, cx);
+                    let operation = key.and_then(|key| recolor(&view.document, &record, key));
+                    if let Some(operation) = operation {
+                        view.send_worktree_edit(operation);
+                    }
+                    cx.notify();
+                });
+            };
+            let id = format!("canvas-worktree-swatch-{index}");
             div()
                 .flex()
                 .flex_wrap()
                 .gap(ui_px(6.0))
                 .pl(ui_px(20.0))
                 .pt_1()
-                .children(options.into_iter().map(|(key, swatch)| {
-                    let record = record.clone();
-                    div()
-                        .id(format!("canvas-worktree-swatch-{index}-{key}"))
-                        .role(Role::Button)
-                        .aria_label(key)
-                        .map(|swatch| reachable(swatch, ring))
-                        .size(ui_px(14.0))
-                        .rounded_full()
-                        .cursor_pointer()
-                        .bg(swatch)
-                        .when(key == current, |dot| dot.border_2().border_color(text))
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            cx.stop_propagation();
-                            view.dock_state.worktree_menu.recoloring = None;
-                            view.focus_worktree_menu(window, cx);
-                            if let Some(operation) = recolor(&view.document, &record, key) {
-                                view.send_worktree_edit(operation);
-                            }
-                            cx.notify();
-                        }))
-                }))
+                .children(design::swatches(&id, Some(&current), None, pick, cx))
         });
         let key = row.key.clone();
         let pointed = row.key.clone();

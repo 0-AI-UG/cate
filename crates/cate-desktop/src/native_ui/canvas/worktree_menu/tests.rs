@@ -1,4 +1,5 @@
 use super::*;
+use crate::native_ui::design::palette;
 use cate_model::{Panel, PanelId, PanelKind};
 
 fn worktree(path: &str, color: &str, label: Option<&str>) -> Worktree {

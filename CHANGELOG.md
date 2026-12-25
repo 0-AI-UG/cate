@@ -9,6 +9,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ### Added
 
 - The canvas in the Rust desktop shows areas and notes: an area with its name, color and worktree around what lies in it, a note with its text and who wrote it. The minimap and Zoom to Fit include them.
+- New Note and New Area in the Rust desktop, from the canvas menu, the toolbar, the command palette or a shortcut you choose in Settings. Notes and areas are selected, moved, resized, written in place, colored, deleted and brought back like panels. An area goes around what is selected and moves with all it holds. Deleting one asks whether what is in it goes too.
+- An area in the Rust desktop can be bound to a worktree: it takes its color, and terminals and agents started in it work there.
+- An area in the Rust desktop shows how many of its agents work and wait and how many lines they changed. A click on the lines opens a Review of only this area.
+- Send to Agent in the menu of a note in the Rust desktop hands its text to an agent as a prompt.
+- New panels, notes and areas in the Rust desktop go to better spots: beside what they belong to, clear of notes, areas and connections, and into the area you work in, which grows when it is full. While you pick a spot, A puts an area around things that belong together.
+- Settings › Canvas in the Rust desktop has Recommended spots, 0 to 6: 1 takes the best spot at once, 0 lets you click where something new goes.
 - **Workspaces start empty.** The Rust runtime saves workspaces in a new format and does not carry older ones over: panels, layouts and connections have to be set up again. The old file is set aside, not deleted. Your project files are not touched.
 - Window layouts in the Rust desktop belong to each device. Splitting or arranging a window no longer changes it for everyone else in the workspace, and it is still split after a restart. A panel you close and bring back with Undo returns to its pane.
 - A new panel in the Rust desktop opens right after the panel you are in, when it goes into a window.

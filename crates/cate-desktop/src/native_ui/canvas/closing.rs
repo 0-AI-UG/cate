@@ -18,8 +18,8 @@ use crate::native_ui::{
     worker::{CloseOutcome, Request},
 };
 use cate_model::{
-    Batch, Discard, Document, EpochId, FilePath, Operation, Panel, PanelId, PanelKind, Placement,
-    PlacementTarget, WindowId, WorktreeId,
+    Batch, CanvasId, CanvasItemId, CanvasThings, Discard, Document, EpochId, FilePath, Operation,
+    Panel, PanelId, PanelKind, Placement, PlacementTarget, WindowId, WorktreeId,
 };
 use cate_protocol::{CloseBlocker, ClosingWork};
 use gpui_kit::{App, AsyncWindowContext, Context, PromptLevel, Task, WeakEntity, Window};
@@ -44,6 +44,32 @@ type Moves = Vec<(PanelId, PlacementTarget)>;
 enum Target {
     Panels(Vec<PanelId>),
     Window(WindowId),
+    /// Panels of a canvas and items on it, as one step.
+    Things {
+        canvas: CanvasId,
+        panels: Vec<PanelId>,
+        items: Vec<CanvasItemId>,
+        /// The person already chose to close them all.
+        agreed: bool,
+    },
+}
+
+impl Target {
+    /// Its items that are still on their canvas.
+    fn items(&self, document: &Document) -> Vec<Operation> {
+        let Self::Things { canvas, items, .. } = self else {
+            return Vec::new();
+        };
+        let Some(record) = document.canvases.get(canvas) else {
+            return Vec::new();
+        };
+        let left = items.iter().filter(|id| record.has_item(id));
+        let remove = left.map(|id| Operation::RemoveItem {
+            canvas: canvas.clone(),
+            item: id.clone(),
+        });
+        remove.collect()
+    }
 }
 
 /// The closes this view has started, oldest first. They run one at a time.
@@ -66,7 +92,7 @@ struct Removal {
 fn removal(document: &Document, target: &Target, moves: &Moves) -> Option<Removal> {
     let placements = document.placements().ok()?;
     let roots: Vec<PanelId> = match target {
-        Target::Panels(panels) => panels
+        Target::Panels(panels) | Target::Things { panels, .. } => panels
             .iter()
             .filter(|panel| document.panels.contains_key(*panel))
             .cloned()
@@ -82,7 +108,8 @@ fn removal(document: &Document, target: &Target, moves: &Moves) -> Option<Remova
                 .collect()
         }
     };
-    if roots.is_empty() && matches!(target, Target::Panels(_)) {
+    if roots.is_empty() && !matches!(target, Target::Window(_)) && target.items(document).is_empty()
+    {
         return None;
     }
     let canvases: BTreeSet<_> = roots
@@ -131,7 +158,8 @@ fn batch(
             target: target.clone(),
         })
         .collect();
-    let recover = recover && operations.is_empty() && discard.is_empty();
+    let items = target.items(document);
+    let recover = recover && operations.is_empty() && items.is_empty() && discard.is_empty();
     match target {
         Target::Window(window) => {
             let window = window.clone();
@@ -150,7 +178,7 @@ fn batch(
                 Operation::CloseWindow { window }
             });
         }
-        Target::Panels(_) => match removal.roots.as_slice() {
+        Target::Panels(_) | Target::Things { .. } => match removal.roots.as_slice() {
             [id] if recover && finished(id) => {
                 operations.push(Operation::CloseRecoverableTerminal { id: id.clone() });
             }
@@ -161,6 +189,7 @@ fn batch(
             ),
         },
     }
+    operations.extend(items);
     Batch {
         operations,
         discard,
@@ -171,7 +200,8 @@ fn batch(
 /// or a window with its panels.
 fn bulk_question(target: &Target, removal: &Removal) -> Option<String> {
     match target {
-        Target::Panels(panels) => {
+        Target::Things { agreed: true, .. } => None,
+        Target::Panels(panels) | Target::Things { panels, .. } => {
             (panels.len() > 1).then(|| format!("Close {} panels?", panels.len()))
         }
         Target::Window(_) => match removal.removed.len() {
@@ -290,6 +320,29 @@ impl WorkspaceCanvas {
         }
     }
 
+    /// Takes nodes with their panels and items off a canvas as one step.
+    /// `agreed`: the person already chose to close them all.
+    pub(super) fn close_things(
+        &mut self,
+        canvas: CanvasId,
+        things: CanvasThings,
+        agreed: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let panels = self.document.panels_of_nodes(&canvas, &things.nodes);
+        if things.items.is_empty() {
+            return self.close(&panels, window, cx);
+        }
+        let target = Target::Things {
+            canvas,
+            panels,
+            items: things.items.into_iter().collect(),
+            agreed,
+        };
+        self.start_close(target, window, cx);
+    }
+
     /// Closes detached `id` and its panels. The native window goes once the
     /// document no longer has it.
     pub(super) fn close_window(
@@ -322,6 +375,7 @@ impl WorkspaceCanvas {
                     let what = match target {
                         Target::Window(_) => "Could not close this window",
                         Target::Panels(panels) if panels.len() > 1 => "Could not close the panels",
+                        Target::Things { .. } => "Could not delete the selection",
                         Target::Panels(_) => "Could not close the panel",
                     };
                     stop.show(what, window, cx);
@@ -492,7 +546,7 @@ async fn run(
         }
     }
     let chosen = match target {
-        Target::Panels(panels) => panels,
+        Target::Panels(panels) | Target::Things { panels, .. } => panels,
         Target::Window(_) => &first.roots,
     };
     for panel in &first.roots {

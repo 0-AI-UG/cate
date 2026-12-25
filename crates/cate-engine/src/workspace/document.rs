@@ -76,9 +76,10 @@ pub(crate) struct RelationContextRequest {
 }
 
 /// Plans one panel creation against the current document, given the next
-/// counter of the reserved author (a fresh number for its IDs).
+/// counter of the reserved author (a fresh number for its IDs): the room it
+/// needs first, then the panel.
 pub(crate) type AgentPanelPlan =
-    Box<dyn FnOnce(&Document, u64) -> Result<(PanelId, Operation), CommandError> + Send>;
+    Box<dyn FnOnce(&Document, u64) -> Result<(PanelId, Vec<Operation>), CommandError> + Send>;
 
 /// Plans one Browser tab edit against the current document.
 pub(crate) type BrowserEditPlan =
@@ -1490,14 +1491,14 @@ impl Owner {
         author: &str,
     ) -> Result<PanelId, CommandError> {
         let key = self.next_key(author)?;
-        let (panel, operation) = plan(&self.state.document, key.counter)?;
+        let (panel, operations) = plan(&self.state.document, key.counter)?;
         self.apply(
             DocumentMutation {
                 epoch: self.epoch.clone(),
                 base_sequence: self.state.sequence,
                 key,
                 batch: Batch {
-                    operations: vec![operation],
+                    operations,
                     discard: Default::default(),
                 },
             },

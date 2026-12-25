@@ -35,10 +35,10 @@ pub(super) struct RelationPort {
 impl WorkspaceCanvas {
     /// The focused node and its panel, when a connection can start there.
     pub(super) fn relation_source(&self) -> Option<(NodeId, PanelId)> {
-        if self.selection.len() != 1 || self.dock_state.only_selected || self.gesture_active() {
+        if self.dock_state.only_selected || self.gesture_active() {
             return None;
         }
-        let node = self.selection.first()?;
+        let node = self.sole_node()?;
         let panel = self.shown_panel_of(node)?;
         self.may_connect(&panel).then(|| (node.clone(), panel))
     }

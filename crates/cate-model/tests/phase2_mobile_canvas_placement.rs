@@ -1,7 +1,7 @@
 use cate_model::{
     Batch, CanvasId, Dock, DockId, Document, DocumentError, NodeId, Operation, Panel, PanelId,
     PanelKind, PlacementTarget, Rect, TERMINAL_DEFINITION, WindowId,
-    canvas::{PlacementContext, PlacementPlan, plan_placement},
+    canvas::{CanvasSpace, MAX_PLACEMENTS, PlacementContext, PlacementPlan, plan_placement},
 };
 
 const VISIBLE: Rect = Rect {
@@ -85,18 +85,19 @@ fn explicit_default_dock_placement_creates_no_canvas_node() {
 fn placement_without_a_pick_uses_the_next_free_spot_beside_the_focused_node() {
     let size = TERMINAL_DEFINITION.default_size;
     let plan = plan_placement(
-        &[OCCUPIED],
+        &CanvasSpace::of([OCCUPIED]),
         size,
-        PlacementContext {
+        &PlacementContext {
             focused: Some(OCCUPIED),
             view: Some(VISIBLE),
-            anchor: None,
+            ..Default::default()
         },
-        false,
+        1,
     );
-    let PlacementPlan::Place(rect) = plan else {
+    let PlacementPlan::Place(spot) = plan else {
         panic!("direct placement should choose one free spot");
     };
+    let rect = spot.rect;
 
     assert_eq!((rect.width, rect.height), (size.width, size.height));
     assert!(
@@ -147,42 +148,45 @@ fn an_explicit_planned_rectangle_is_preserved_in_the_created_canvas_node() {
 fn an_empty_visible_canvas_centers_a_terminal_even_when_the_picker_is_enabled() {
     let size = TERMINAL_DEFINITION.default_size;
     let plan = plan_placement(
-        &[],
+        &CanvasSpace::default(),
         size,
-        PlacementContext {
+        &PlacementContext {
             view: Some(VISIBLE),
             ..Default::default()
         },
-        true,
+        MAX_PLACEMENTS,
     );
     assert_eq!(
         plan,
-        PlacementPlan::Place(Rect {
-            x: 600.0 - size.width / 2.0,
-            y: 400.0 - size.height / 2.0,
-            width: size.width,
-            height: size.height,
-        })
+        PlacementPlan::Place(
+            Rect {
+                x: 600.0 - size.width / 2.0,
+                y: 400.0 - size.height / 2.0,
+                width: size.width,
+                height: size.height,
+            }
+            .into()
+        )
     );
 }
 
 #[test]
 fn an_occupied_canvas_offers_free_picker_spots_adjacent_to_its_node() {
     let plan = plan_placement(
-        &[OCCUPIED],
+        &CanvasSpace::of([OCCUPIED]),
         TERMINAL_DEFINITION.default_size,
-        PlacementContext {
+        &PlacementContext {
             view: Some(VISIBLE),
             ..Default::default()
         },
-        true,
+        MAX_PLACEMENTS,
     );
     let PlacementPlan::Pick(spots) = plan else {
         panic!("occupied canvas should offer a spot picker");
     };
 
     assert!(!spots.is_empty());
-    assert!(spots.iter().all(|spot| {
+    assert!(spots.iter().map(|spot| spot.rect).all(|spot| {
         spot.x >= OCCUPIED.x + OCCUPIED.width
             || spot.x + spot.width <= OCCUPIED.x
             || spot.y >= OCCUPIED.y + OCCUPIED.height

@@ -64,7 +64,7 @@ fn a_valid_empty_toggle_tool_override_disables_its_native_default() {
         custom: serde_json::from_value(values).unwrap(),
     };
     let toggle = REBINDABLE.iter().find(|entry| entry.id == "toggleTool");
-    assert_eq!(toggle.unwrap().default, "ctrl-space");
+    assert_eq!(toggle.unwrap().default, Some("ctrl-space"));
     assert_eq!(
         resolved(toggle.unwrap(), &preferences),
         None,

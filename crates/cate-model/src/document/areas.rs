@@ -227,6 +227,21 @@ impl Document {
         self.panels_of_nodes(canvas, &self.area_holdings(canvas, area).nodes)
     }
 
+    /// The terminals whose edits the Review `panel` shows for its area, or
+    /// None for all: it is of no area, or its area is bound to the checkout it
+    /// reviews. An area that is gone holds none.
+    pub fn reviewed_panels(&self, panel: &Panel) -> Option<BTreeSet<PanelId>> {
+        let id = crate::review::review_area(panel)?;
+        let Some((canvas, area)) = self.find_area(&id) else {
+            return Some(BTreeSet::new());
+        };
+        let bound = self.area_worktree(area);
+        if bound.is_some() && bound == panel.worktree.as_ref() {
+            return None;
+        }
+        Some(self.area_panels(canvas, &id).into_iter().collect())
+    }
+
     /// Whom a note can be sent to: the panels of the area it is in, else of
     /// its whole canvas.
     pub fn note_panels(&self, id: &NoteId) -> Vec<PanelId> {

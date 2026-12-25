@@ -16,9 +16,9 @@ pub use document::{
     CanvasSkillId, CanvasThings, Change, ClientId, Discard, Dock, DockId, Document, DocumentError,
     EpochId, MAX_ITEM_NAME, MAX_NOTE_TEXT, NodeId, NoteId, NotePatch, Operation,
     PRIMARY_WORKTREE_COLOR, Panel, PanelClosure, PanelId, PanelKind, Placement,
-    PlacementRootChange, PlacementTarget, Point, Rect, Relation, RelationEnd, RelationId,
-    ResizeAnchors, Side, SkillPatch, SplitLayout, TerminalCloseReceipt, WORKTREE_COLORS, Window,
-    WindowId, WindowPlace, Worktree, WorktreeId, WorktreeStatus, discards,
+    PlacementRootChange, PlacementSubject, PlacementTarget, Placing, Point, Rect, Relation,
+    RelationEnd, RelationId, ResizeAnchors, Side, SkillPatch, SplitLayout, TerminalCloseReceipt,
+    WORKTREE_COLORS, Window, WindowId, WindowPlace, Worktree, WorktreeId, WorktreeStatus, discards,
 };
 
 /// Dock geometry and drag-and-drop rules.

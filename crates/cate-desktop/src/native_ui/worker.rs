@@ -24,7 +24,7 @@ use super::{
     layout_session::{
         CanvasArrangementRequest, CanvasGeometryChange, CanvasSharedResize, LayoutEdits,
         LayoutWrites, PageZoom, arrange_canvas, change_canvas_geometry, change_shared_border,
-        connect_new_surface, edit_dock,
+        connect_new_surface, edit_dock, edit_items,
     },
     machine_folder::{MachineFolderAction, MachineFolderScreen, MachineInstall},
     pull_requests::PullRequestsIntent,
@@ -243,7 +243,7 @@ pub(super) enum Request {
     /// The window showed this notice; the same one can be reported again.
     NoticeSeen(String),
     ToggleCanvasSnapping,
-    ToggleCanvasPlacementPicker,
+    SetCanvasPlacementSpots(u8),
     SetCanvasGridStyle(cate_desktop::CanvasGridStyle),
     /// Uses a copy of this image behind the canvases, or none.
     SetCanvasWallpaper(Option<cate_desktop::CanvasWallpaper>),
@@ -386,6 +386,12 @@ pub(super) enum Request {
     ArrangeCanvas {
         folder: DesktopWorkspace,
         request: Box<CanvasArrangementRequest>,
+    },
+    /// One edit of the areas, notes and panels on a canvas.
+    EditItems {
+        folder: DesktopWorkspace,
+        epoch: EpochId,
+        operations: Vec<cate_model::Operation>,
     },
     /// A dock drop, divider move or tab close.
     DockLayout {
@@ -552,6 +558,12 @@ pub(super) enum Request {
         setup: Option<cate_protocol::terminal_rpc::AgentSetupAction>,
         operation: Box<cate_model::Operation>,
     },
+    /// A note's text goes to an agent as its prompt, queued while it is busy.
+    SendNote {
+        folder: DesktopWorkspace,
+        agent: cate_protocol::external_api::TerminalResource,
+        text: String,
+    },
     /// A new terminal whose agent reviews the recorded edits of `scope`.
     ReviewWithAgent {
         folder: DesktopWorkspace,
@@ -692,8 +704,8 @@ pub(super) struct Snapshot {
     /// A Join Workspace code is being tried.
     pub joining: bool,
     pub canvas_snapping: bool,
-    /// Settings › Canvas's "Recommend where new panels go".
-    pub canvas_placement_picker: bool,
+    /// How many spots something new can be put at (Settings › Canvas).
+    pub canvas_placement_spots: u8,
     pub canvas_grid_style: cate_desktop::CanvasGridStyle,
     /// The image file behind the canvases.
     pub canvas_wallpaper: Option<cate_desktop::CanvasWallpaper>,
@@ -736,7 +748,7 @@ impl Snapshot {
             join_error: None,
             joining: false,
             canvas_snapping: false,
-            canvas_placement_picker: true,
+            canvas_placement_spots: cate_model::canvas::MAX_PLACEMENTS as u8,
             canvas_grid_style: Default::default(),
             canvas_wallpaper: None,
             warn_before_quit: false,
@@ -1232,8 +1244,8 @@ async fn observe_device_settings(
         publish(&updates, workspaces.canvas_snapping().await, |s| {
             &mut s.canvas_snapping
         });
-        publish(&updates, workspaces.canvas_placement_picker().await, |s| {
-            &mut s.canvas_placement_picker
+        publish(&updates, workspaces.canvas_placement_spots().await, |s| {
+            &mut s.canvas_placement_spots
         });
         publish(&updates, workspaces.canvas_grid_style().await, |s| {
             &mut s.canvas_grid_style
@@ -1333,9 +1345,9 @@ impl Owner {
             }
             Err(error) => Some(format!("Could not read canvas settings. {error}")),
         };
-        if let Ok(enabled) = workspaces.canvas_placement_picker().await {
+        if let Ok(spots) = workspaces.canvas_placement_spots().await {
             self.updates
-                .send_modify(|snapshot| snapshot.canvas_placement_picker = enabled);
+                .send_modify(|snapshot| snapshot.canvas_placement_spots = spots);
         }
         if let Ok(wallpaper) = workspaces.canvas_wallpaper().await {
             self.updates
@@ -3361,6 +3373,19 @@ impl Owner {
                             .err();
                     }
                 }
+                Some(Request::SendNote {
+                    folder: requested,
+                    agent,
+                    text,
+                }) if requested == folder => {
+                    let sent = match connection.client_mut() {
+                        Some(client) => client.send_agent_prompt(&agent, text).await,
+                        None => false,
+                    };
+                    if !sent {
+                        notice = Some("Could not send the note to the agent".into());
+                    }
+                }
                 Some(Request::ReviewWithAgent {
                     folder: requested,
                     epoch,
@@ -3507,6 +3532,14 @@ impl Owner {
                 }) if requested == folder => {
                     notice = layout_edits.track(arrange_canvas(connection.client_mut(), *request));
                 }
+                Some(Request::EditItems {
+                    folder: requested,
+                    epoch,
+                    operations,
+                }) if requested == folder => {
+                    let client = connection.client_mut();
+                    notice = layout_edits.track(edit_items(client, &epoch, operations));
+                }
                 Some(Request::ReviewLayout {
                     folder: requested,
                     operations,
@@ -3523,6 +3556,9 @@ impl Owner {
                         let valid = operations.iter().all(|operation| match operation {
                             cate_model::Operation::CreatePanel { panel, .. } => {
                                 panel.kind == PanelKind::Review
+                            }
+                            cate_model::Operation::ReplacePanel { id, panel } => {
+                                panel.kind == PanelKind::Review && is_review(id)
                             }
                             cate_model::Operation::RemovePanel { id }
                             | cate_model::Operation::SetPanelWorktree { id, .. }
@@ -4443,8 +4479,8 @@ impl Owner {
     ) -> Option<Request> {
         let failure = match request {
             Request::ToggleCanvasSnapping => self.toggle_canvas_snapping(workspaces).await,
-            Request::ToggleCanvasPlacementPicker => {
-                self.toggle_canvas_placement_picker(workspaces).await
+            Request::SetCanvasPlacementSpots(spots) => {
+                self.set_canvas_placement_spots(workspaces, spots).await
             }
             Request::SetCanvasGridStyle(style) => {
                 self.set_canvas_grid_style(workspaces, style).await
@@ -4563,17 +4599,15 @@ impl Owner {
         }
     }
 
-    async fn toggle_canvas_placement_picker(
+    async fn set_canvas_placement_spots(
         &self,
         workspaces: &DesktopWorkspaces,
+        spots: u8,
     ) -> Option<String> {
-        match workspaces.toggle_canvas_placement_picker().await {
-            Ok(enabled) => {
-                self.updates.send_if_modified(|snapshot| {
-                    let changed = snapshot.canvas_placement_picker != enabled;
-                    snapshot.canvas_placement_picker = enabled;
-                    changed
-                });
+        match workspaces.set_canvas_placement_spots(spots).await {
+            Ok(()) => {
+                self.updates
+                    .send_modify(|snapshot| snapshot.canvas_placement_spots = spots);
                 None
             }
             Err(error) => Some(format!("Could not save canvas settings. {error}")),

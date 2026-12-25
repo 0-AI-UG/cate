@@ -1,14 +1,16 @@
-//! Which terminal's edits a Review panel shows. The choice is stored with the
+//! Whose edits a Review panel shows. The picked terminal is stored with the
 //! panel, one for every checkout it was in, so each window and a restart show
-//! the same.
+//! the same. A Review opened from a canvas area shows that area's edits only.
 
-use crate::{DocumentError, Panel, PanelId, WorktreeId};
+use crate::{AreaId, DocumentError, Panel, PanelId, WorktreeId};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 /// The record field with the source of each checkout: a panel id by worktree
 /// id. The workspace folder itself has the empty id.
 const SOURCES_FIELD: &str = "sources";
+/// The record field with the canvas area a Review is of.
+const AREA_FIELD: &str = "area";
 /// More checkouts than a workspace has.
 const MAX_SOURCES: usize = 1024;
 
@@ -27,6 +29,23 @@ pub fn review_fields(worktree: Option<&WorktreeId>, source: &PanelId) -> BTreeMa
     let mut fields = BTreeMap::new();
     set_source(&mut fields, worktree, Some(source));
     fields
+}
+
+/// The canvas area whose edits the Review `panel` shows, if it is of one.
+pub fn review_area(panel: &Panel) -> Option<AreaId> {
+    AreaId::new(panel.fields.get(AREA_FIELD)?.as_str()?).ok()
+}
+
+/// The fields of a new Review panel of `area`.
+pub fn area_review_fields(area: &AreaId) -> BTreeMap<String, Value> {
+    [(AREA_FIELD.into(), area.as_str().into())].into()
+}
+
+/// The Review `panel` without its area.
+pub fn without_area(panel: &Panel) -> Panel {
+    let mut panel = panel.clone();
+    panel.fields.remove(AREA_FIELD);
+    panel
 }
 
 pub(crate) fn set_source(
@@ -56,6 +75,9 @@ pub(crate) fn retain_sources(fields: &mut BTreeMap<String, Value>, known: impl F
 
 pub(crate) fn validate_fields(fields: &BTreeMap<String, Value>) -> Result<(), DocumentError> {
     let valid = fields.iter().all(|(name, value)| {
+        if name == AREA_FIELD {
+            return value.as_str().is_some_and(|id| AreaId::new(id).is_ok());
+        }
         let Value::Object(sources) = value else {
             return false;
         };

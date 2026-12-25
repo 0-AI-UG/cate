@@ -46,7 +46,7 @@ impl RelationEnd {
         })
     }
 
-    fn same_thing(&self, other: &Self) -> bool {
+    pub fn same_thing(&self, other: &Self) -> bool {
         self.panel() == other.panel() && self.item() == other.item()
     }
 }

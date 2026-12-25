@@ -421,7 +421,6 @@ impl WorkspacesView {
     /// The Canvas page: this device's canvas preferences.
     pub(super) fn canvas_page(&self, cx: &Context<Self>) -> AnyElement {
         let entity = cx.entity().downgrade();
-        let picker = entity.clone();
         let snapping = design::setting_row(
             "Snap to grid",
             Some(
@@ -438,19 +437,12 @@ impl WorkspacesView {
             cx,
         );
         let placement = design::setting_row(
-            "Recommend where new panels go",
+            "Recommended spots",
             Some(
-                "On Cmd+T or a toolbar click, show numbered spots to pick from. Off places panels automatically."
+                "How many spots to pick from when you add something by key or from the toolbar. 1 uses the best spot, 0 lets you click where it goes."
                     .into(),
             ),
-            Switch::new("canvas-placement-picker")
-                .checked(self.snapshot.canvas_placement_picker)
-                .accessibility_label("Recommend where new panels go")
-                .on_click(move |_, _, cx| {
-                    let _ = picker.update(cx, |view, cx| {
-                        view.request(Request::ToggleCanvasPlacementPicker, cx)
-                    });
-                }),
+            Self::placement_spots_select(self.snapshot.canvas_placement_spots, cx),
             cx,
         );
         div()
@@ -465,6 +457,30 @@ impl WorkspacesView {
                 cx,
             ))
             .into_any_element()
+    }
+
+    fn placement_spots_select(current: u8, cx: &Context<Self>) -> AnyElement {
+        let label = |spots: u8| match spots {
+            0 => "None".to_owned(),
+            1 => "Best spot".to_owned(),
+            spots => spots.to_string(),
+        };
+        let entity = cx.weak_entity();
+        design::select(
+            "canvas-placement-spots",
+            "Recommended spots",
+            label(current),
+            current,
+            (0..=cate_model::canvas::MAX_PLACEMENTS as u8)
+                .map(|spots| (spots, label(spots).into()))
+                .collect(),
+            move |spots, _, cx| {
+                let _ = entity.update(cx, |view, cx| {
+                    view.request(Request::SetCanvasPlacementSpots(spots), cx);
+                });
+            },
+        )
+        .into_any_element()
     }
 
     fn canvas_grid_select(current: CanvasGridStyle, cx: &Context<Self>) -> AnyElement {

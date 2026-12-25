@@ -1,5 +1,6 @@
 use super::canvas_wallpaper;
 use cate_foundation::{FileLockMode, JsonStore, PrivateFileLock};
+use cate_model::canvas::MAX_PLACEMENTS;
 use serde::{Deserialize, Serialize};
 use std::{
     io,
@@ -32,8 +33,12 @@ pub enum CanvasWallpaper {
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 struct CanvasPreferences {
     snap_to_grid: bool,
-    /// Legacy `placementPicker`: new panels wait for a picked spot.
-    placement_picker: bool,
+    /// How many spots something new can be put at. None are recommended with
+    /// 0; the best one is taken with 1.
+    placement_spots: u8,
+    /// What `placement_spots` replaces: read once from older files.
+    #[serde(skip_serializing)]
+    placement_picker: Option<bool>,
     grid_style: CanvasGridStyle,
     /// `builtin:<id>`, or the name of the managed copy of an own image.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -44,7 +49,8 @@ impl Default for CanvasPreferences {
     fn default() -> Self {
         Self {
             snap_to_grid: false,
-            placement_picker: true,
+            placement_spots: MAX_PLACEMENTS as u8,
+            placement_picker: None,
             grid_style: CanvasGridStyle::default(),
             wallpaper: None,
         }
@@ -56,18 +62,26 @@ fn store(directory: &Path) -> io::Result<JsonStore<CanvasPreferences>> {
 }
 
 fn load(directory: &Path) -> io::Result<CanvasPreferences> {
-    Ok(store(directory)?
+    read(&mut store(directory)?)
+}
+
+fn read(store: &mut JsonStore<CanvasPreferences>) -> io::Result<CanvasPreferences> {
+    let mut preferences = store
         .load_by_key(&Default::default())
         .map_err(io::Error::other)?
-        .unwrap_or_default())
+        .unwrap_or_default();
+    if preferences.placement_picker.take() == Some(false) {
+        preferences.placement_spots = 1;
+    }
+    Ok(preferences)
 }
 
 pub(super) fn snapping(directory: &Path) -> io::Result<bool> {
     Ok(load(directory)?.snap_to_grid)
 }
 
-pub(super) fn placement_picker(directory: &Path) -> io::Result<bool> {
-    Ok(load(directory)?.placement_picker)
+pub(super) fn placement_spots(directory: &Path) -> io::Result<u8> {
+    Ok(load(directory)?.placement_spots.min(MAX_PLACEMENTS as u8))
 }
 
 pub(super) fn grid_style(directory: &Path) -> io::Result<CanvasGridStyle> {
@@ -111,8 +125,8 @@ pub(super) fn toggle_snapping(directory: &Path) -> io::Result<bool> {
     toggle(directory, |preferences| &mut preferences.snap_to_grid)
 }
 
-pub(super) fn toggle_placement_picker(directory: &Path) -> io::Result<bool> {
-    toggle(directory, |preferences| &mut preferences.placement_picker)
+pub(super) fn set_placement_spots(directory: &Path, spots: u8) -> io::Result<()> {
+    edit(directory, |preferences| preferences.placement_spots = spots)
 }
 
 /// Flips one preference under the settings lock, keeping the others.
@@ -133,10 +147,7 @@ fn edit<T>(directory: &Path, change: impl FnOnce(&mut CanvasPreferences) -> T) -
         FileLockMode::Exclusive,
     )?;
     let mut store = store(directory)?;
-    let mut preferences = store
-        .load_by_key(&Default::default())
-        .map_err(io::Error::other)?
-        .unwrap_or_default();
+    let mut preferences = read(&mut store)?;
     let result = change(&mut preferences);
     store.save(&preferences).map_err(io::Error::other)?;
     Ok(result)
@@ -176,7 +187,7 @@ mod tests {
         )
         .unwrap();
         assert!(!snapping(root).unwrap());
-        assert!(!placement_picker(root).unwrap());
+        assert_eq!(placement_spots(root).unwrap(), 1);
         // Unreadable JSON stays intact and blocks writes.
         let corrupt = b"{\"snapToGrid\":";
         fs::write(&path, corrupt).unwrap();
@@ -186,22 +197,25 @@ mod tests {
     }
 
     #[test]
-    fn the_placement_picker_is_on_by_default_and_toggles_apart_from_snapping() {
+    fn six_spots_are_recommended_until_chosen_otherwise_apart_from_snapping() {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let root = fixture.root();
-        assert!(placement_picker(root).unwrap());
+        assert_eq!(placement_spots(root).unwrap(), 6);
         // A file written before the setting existed keeps the default.
         let path = root.join("canvas-settings.json");
         fs::write(&path, b"{\"snapToGrid\":true}").unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-        assert!(placement_picker(root).unwrap());
-        assert!(!toggle_placement_picker(root).unwrap());
-        assert!(!placement_picker(root).unwrap());
+        assert_eq!(placement_spots(root).unwrap(), 6);
+        set_placement_spots(root, 0).unwrap();
+        assert_eq!(placement_spots(root).unwrap(), 0);
         assert!(snapping(root).unwrap());
         assert!(!toggle_snapping(root).unwrap());
-        assert!(!placement_picker(root).unwrap());
-        assert!(toggle_placement_picker(root).unwrap());
-        assert!(!snapping(root).unwrap());
+        assert_eq!(placement_spots(root).unwrap(), 0);
+        // The switch it replaces took the best spot when it was off.
+        fs::write(&path, b"{\"placementPicker\":false}").unwrap();
+        assert_eq!(placement_spots(root).unwrap(), 1);
+        set_placement_spots(root, 3).unwrap();
+        assert_eq!(placement_spots(root).unwrap(), 3);
     }
 
     #[test]
@@ -285,7 +299,7 @@ mod tests {
             set_grid_style(root, style).unwrap();
             assert_eq!(grid_style(root).unwrap(), style);
             assert!(snapping(root).unwrap());
-            assert!(!placement_picker(root).unwrap());
+            assert_eq!(placement_spots(root).unwrap(), 1);
         }
     }
 }

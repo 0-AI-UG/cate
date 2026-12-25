@@ -38,7 +38,7 @@ impl CanvasViewport {
             return None;
         }
         // Creation order, so Auto Layout and coordinate ties read oldest first.
-        let mut nodes: Vec<_> = canvas
+        let nodes: Vec<_> = canvas
             .nodes_by_creation()
             .into_iter()
             .filter(|(id, _)| selection.is_none_or(|ids| ids.contains(*id)))
@@ -50,49 +50,70 @@ impl CanvasViewport {
             return None;
         }
         if arrangement == CanvasArrangement::AutoLayout {
-            return auto_layout(document, nodes, self.canvas_bounds());
+            return auto_layout(document, nodes, self.canvas_bounds(), &[]);
         }
+        let boxes = nodes.into_iter().map(|(id, node)| (id.clone(), node.rect));
+        let placed = arrange_boxes(boxes.collect(), arrangement)?;
+        let placed = placed.into_iter();
+        Some(
+            placed
+                .map(|(node, rect)| ArrangedNode { node, rect })
+                .collect(),
+        )
+    }
 
-        let start = Point {
-            x: nodes
-                .iter()
-                .map(|(_, node)| node.rect.x)
-                .fold(f64::INFINITY, f64::min),
-            y: nodes
-                .iter()
-                .map(|(_, node)| node.rect.y)
-                .fold(f64::INFINITY, f64::min),
-        };
-        match arrangement {
-            CanvasArrangement::StackRow | CanvasArrangement::StackColumn => {
-                stack(nodes, start, arrangement == CanvasArrangement::StackRow)
-            }
-            CanvasArrangement::TidyGrid => {
-                nodes.sort_by(|(_, a), (_, b)| {
-                    a.rect
-                        .y
-                        .total_cmp(&b.rect.y)
-                        .then_with(|| a.rect.x.total_cmp(&b.rect.x))
-                });
-                let columns = (nodes.len() as f64).sqrt().ceil() as usize;
-                let width = nodes
-                    .iter()
-                    .map(|(_, node)| node.rect.width)
-                    .fold(0.0, f64::max);
-                let height = nodes
-                    .iter()
-                    .map(|(_, node)| node.rect.height)
-                    .fold(0.0, f64::max);
-                grid(nodes, start, columns, width, height, ARRANGE_GAP, false)
-            }
-            CanvasArrangement::AutoLayout => unreachable!("handled above"),
+    /// Auto Layout for `nodes`, oldest first, below `stays` rather than over
+    /// it.
+    pub fn auto_layout(
+        self,
+        document: &Document,
+        nodes: Vec<(&NodeId, &CanvasNode)>,
+        stays: &[Rect],
+    ) -> Option<Vec<ArrangedNode>> {
+        if nodes.is_empty() {
+            return Some(Vec::new());
         }
+        auto_layout(document, nodes, self.canvas_bounds(), stays)
+    }
+}
+
+/// Lines boxes up in a row, a column or a grid from their top left corner,
+/// each at its own size.
+pub fn arrange_boxes<K>(
+    mut boxes: Vec<(K, Rect)>,
+    arrangement: CanvasArrangement,
+) -> Option<Vec<(K, Rect)>> {
+    let around = Rect::around(boxes.iter().map(|(_, rect)| *rect))?;
+    let start = Point {
+        x: around.x,
+        y: around.y,
+    };
+    match arrangement {
+        CanvasArrangement::StackRow | CanvasArrangement::StackColumn => {
+            stack(boxes, start, arrangement == CanvasArrangement::StackRow)
+        }
+        CanvasArrangement::TidyGrid => {
+            boxes.sort_by(|(_, a), (_, b)| a.y.total_cmp(&b.y).then_with(|| a.x.total_cmp(&b.x)));
+            let columns = (boxes.len() as f64).sqrt().ceil() as usize;
+            let largest = |side: fn(&Rect) -> f64| {
+                let sides = boxes.iter().map(|(_, rect)| side(rect));
+                sides.fold(0.0, f64::max)
+            };
+            let (width, height) = (largest(|rect| rect.width), largest(|rect| rect.height));
+            grid(boxes, start, columns, width, height, ARRANGE_GAP, false)
+        }
+        CanvasArrangement::AutoLayout => None,
     }
 }
 
 type Node<'a> = (&'a NodeId, &'a CanvasNode);
 
-fn auto_layout(document: &Document, nodes: Vec<Node<'_>>, area: Rect) -> Option<Vec<ArrangedNode>> {
+fn auto_layout(
+    document: &Document,
+    nodes: Vec<Node<'_>>,
+    area: Rect,
+    stays: &[Rect],
+) -> Option<Vec<ArrangedNode>> {
     let count = nodes.len();
     let aspect = area.width / area.height.max(1.0);
     let columns = ((count as f64 * aspect).sqrt().round() as usize).clamp(1, count);
@@ -112,74 +133,92 @@ fn auto_layout(document: &Document, nodes: Vec<Node<'_>>, area: Rect) -> Option<
         x: area.x + GRID_GAP,
         y: area.y + GRID_GAP,
     };
-    grid(nodes, start, columns, width, height, GRID_GAP, true)
+    let covered = Rect {
+        x: start.x,
+        y: start.y,
+        width: columns as f64 * (width + GRID_GAP) - GRID_GAP,
+        height: rows as f64 * (height + GRID_GAP) - GRID_GAP,
+    };
+    let start = match Rect::around(stays.iter().copied()) {
+        Some(kept) if stays.iter().any(|rect| covered.overlaps(*rect)) => Point {
+            x: kept.x,
+            y: kept.y + kept.height + GRID_GAP,
+        },
+        _ => start,
+    };
+    let boxes = nodes.into_iter().map(|(id, node)| (id.clone(), node.rect));
+    let placed = grid(
+        boxes.collect(),
+        start,
+        columns,
+        width,
+        height,
+        GRID_GAP,
+        true,
+    )?;
+    let placed = placed.into_iter();
+    Some(
+        placed
+            .map(|(node, rect)| ArrangedNode { node, rect })
+            .collect(),
+    )
 }
 
-fn stack(mut nodes: Vec<Node<'_>>, mut next: Point, row: bool) -> Option<Vec<ArrangedNode>> {
+fn stack<K>(mut boxes: Vec<(K, Rect)>, mut next: Point, row: bool) -> Option<Vec<(K, Rect)>> {
     // Stable sorting retains creation order when coordinates tie.
-    nodes.sort_by(|(_, a), (_, b)| {
+    boxes.sort_by(|(_, a), (_, b)| {
         if row {
-            a.rect.x.total_cmp(&b.rect.x)
+            a.x.total_cmp(&b.x)
         } else {
-            a.rect.y.total_cmp(&b.rect.y)
+            a.y.total_cmp(&b.y)
         }
     });
-    nodes
-        .into_iter()
-        .map(|(id, node)| {
-            let rect = Rect {
-                x: next.x,
-                y: next.y,
-                ..node.rect
-            };
-            if row {
-                next.x = rect.x + rect.width + ARRANGE_GAP
-            } else {
-                next.y = rect.y + rect.height + ARRANGE_GAP
-            }
-            arranged(id, rect)
-        })
-        .collect()
+    let place = |(key, from): (K, Rect)| {
+        let rect = Rect {
+            x: next.x,
+            y: next.y,
+            ..from
+        };
+        if row {
+            next.x = rect.x + rect.width + ARRANGE_GAP
+        } else {
+            next.y = rect.y + rect.height + ARRANGE_GAP
+        }
+        representable(rect).then_some((key, rect))
+    };
+    boxes.into_iter().map(place).collect()
 }
 
-fn grid(
-    nodes: Vec<Node<'_>>,
+fn grid<K>(
+    boxes: Vec<(K, Rect)>,
     start: Point,
     columns: usize,
     width: f64,
     height: f64,
     gap: f64,
     uniform: bool,
-) -> Option<Vec<ArrangedNode>> {
+) -> Option<Vec<(K, Rect)>> {
     let mut next = start;
-    nodes
-        .into_iter()
-        .enumerate()
-        .map(|(index, (id, node))| {
-            let rect = Rect {
-                x: next.x,
-                y: next.y,
-                width: if uniform { width } else { node.rect.width },
-                height: if uniform { height } else { node.rect.height },
-            };
-            if (index + 1).is_multiple_of(columns) {
-                next.x = start.x;
-                next.y = next.y + height + gap;
-            } else {
-                next.x = next.x + width + gap;
-            }
-            arranged(id, rect)
-        })
-        .collect()
+    let place = |(index, (key, from)): (usize, (K, Rect))| {
+        let rect = Rect {
+            x: next.x,
+            y: next.y,
+            width: if uniform { width } else { from.width },
+            height: if uniform { height } else { from.height },
+        };
+        if (index + 1).is_multiple_of(columns) {
+            next.x = start.x;
+            next.y = next.y + height + gap;
+        } else {
+            next.x = next.x + width + gap;
+        }
+        representable(rect).then_some((key, rect))
+    };
+    boxes.into_iter().enumerate().map(place).collect()
 }
 
-fn arranged(id: &NodeId, rect: Rect) -> Option<ArrangedNode> {
-    (rect.is_valid() && rect.x + rect.width > rect.x && rect.y + rect.height > rect.y).then(|| {
-        ArrangedNode {
-            node: id.clone(),
-            rect,
-        }
-    })
+fn representable(rect: Rect) -> bool {
+    rect.is_valid() && rect.x + rect.width > rect.x && rect.y + rect.height > rect.y
 }
 
 #[cfg(test)]
@@ -385,5 +424,23 @@ mod tests {
             ),
             Some(Vec::new())
         );
+    }
+
+    #[test]
+    fn auto_layout_puts_the_grid_below_what_stays_only_when_it_would_cover_it() {
+        let viewport = CanvasViewport::new(Point { x: 0.0, y: 0.0 }, 1.0, 800.0, 600.0).unwrap();
+        let canvas = canvas(&[("a", rect(0.0, 0.0, 100.0, 100.0))]);
+        let nodes = || canvas.nodes_by_creation();
+        let first = |stays: &[Rect]| {
+            let plan = viewport.auto_layout(&Document::default(), nodes(), stays);
+            plan.unwrap()[0].rect
+        };
+        let free = first(&[rect(5000.0, 0.0, 100.0, 100.0)]);
+        assert_eq!((free.x, free.y), (6.0, 6.0));
+        let below = first(&[
+            rect(50.0, 50.0, 300.0, 200.0),
+            rect(20.0, 90.0, 10.0, 400.0),
+        ]);
+        assert_eq!((below.x, below.y), (20.0, 496.0));
     }
 }

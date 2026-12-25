@@ -57,10 +57,16 @@ fn automatic_placement_uses_the_most_recent_document_node_with_reverse_sorted_id
         .into_iter()
         .map(|(_, node)| node.rect)
         .collect();
-    let plan = plan_placement(&rects, size, PlacementContext::default(), false);
-    let PlacementPlan::Place(placement) = plan else {
+    let plan = plan_placement(
+        &document.canvas_space(&canvas),
+        size,
+        &PlacementContext::default(),
+        1,
+    );
+    let PlacementPlan::Place(spot) = plan else {
         panic!("expected one automatic placement, got {plan:?}");
     };
+    let placement = spot.rect;
     assert!(rects.iter().all(|node| {
         placement.x + placement.width <= node.x
             || node.x + node.width <= placement.x

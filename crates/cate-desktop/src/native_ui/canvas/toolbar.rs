@@ -331,6 +331,7 @@ impl WorkspaceCanvas {
         let mut items = [select.into_any_element(), hand.into_any_element()]
             .into_iter()
             .chain(worktrees)
+            .chain([self.new_item_button(horizontal, window, cx)])
             .chain([divider().into_any_element()])
             .chain(spawn_buttons)
             .chain(screenshots)

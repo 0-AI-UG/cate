@@ -207,6 +207,16 @@ fn moving_an_area_moves_all_it_holds_once() {
     );
 }
 
+fn linked(path: &str) -> Worktree {
+    Worktree {
+        path: path.into(),
+        color: "green".into(),
+        label: None,
+        pr_number: None,
+        status: WorktreeStatus::Ready,
+    }
+}
+
 #[test]
 fn a_bound_area_draws_in_its_worktrees_color_while_that_exists() {
     let worktree = WorktreeId::new("w1").unwrap();
@@ -218,16 +228,7 @@ fn a_bound_area_draws_in_its_worktrees_color_while_that_exists() {
         document.area_worktree_at(&cv(), rect(10.0, 10.0, 50.0, 50.0)),
         None
     );
-    document.worktrees.insert(
-        worktree.clone(),
-        Worktree {
-            path: "/w1".into(),
-            color: "green".into(),
-            label: None,
-            pr_number: None,
-            status: WorktreeStatus::Ready,
-        },
-    );
+    document.worktrees.insert(worktree.clone(), linked("/w1"));
     assert_eq!(document.item_color(&bound), Some("green"));
     let inside = document.area_worktree_at(&cv(), rect(10.0, 10.0, 50.0, 50.0));
     assert_eq!(inside, Some(&worktree));
@@ -255,4 +256,37 @@ fn a_new_area_goes_around_what_is_selected() {
         rect(-40.0, -40.0, 480.0, 380.0)
     );
     assert_eq!(CanvasNote::new_rect(at), rect(20.0, 40.0, 240.0, 160.0));
+}
+
+#[test]
+fn a_review_of_an_area_shows_its_terminals_or_its_whole_checkout() {
+    let worktree = WorktreeId::new("w").unwrap();
+    let mut document = ok(
+        document(),
+        vec![
+            area("free", 0.0, 0.0, 800.0, 600.0),
+            add(area_item(
+                "bound",
+                rect(1000.0, 0.0, 800.0, 600.0),
+                Some("w"),
+                None,
+            )),
+        ],
+    );
+    document.worktrees.insert(worktree.clone(), linked("/w"));
+    let review = |area: &str, worktree: Option<&WorktreeId>| Panel {
+        kind: PanelKind::Review,
+        title: "Review".into(),
+        canvas: None,
+        worktree: worktree.cloned(),
+        fields: cate_model::review::area_review_fields(&AreaId::new(area).unwrap()),
+    };
+    let shown = |review: &Panel| document.reviewed_panels(review);
+    let only = |id: &str| Some([PanelId::new(id).unwrap()].into());
+    assert_eq!(shown(&review("free", None)), only("t1"));
+    assert_eq!(shown(&review("bound", Some(&worktree))), None);
+    assert_eq!(shown(&review("bound", None)), only("t2"));
+    assert_eq!(shown(&review("gone", None)), Some(Default::default()));
+    let any = cate_model::review::without_area(&review("free", None));
+    assert_eq!(shown(&any), None);
 }

@@ -118,50 +118,56 @@ impl NodeEmphasis {
         }
     }
 
-    /// The frame's drop shadow (`SHADOW_UNFOCUSED`) plus the active glow
-    /// (`FOCUS_GLOW`) or the selection ring (`SELECTION_RING`).
+    /// The frame's drop shadow (`SHADOW_UNFOCUSED`) plus what sets it apart.
     pub fn shadows(self, focus: Hsla) -> Vec<BoxShadow> {
-        let shadow = |y: f32, blur: f32, spread: f32, color: Hsla| BoxShadow {
-            color,
-            offset: point(px(0.0), px(y)),
-            blur_radius: px(blur),
-            spread_radius: px(spread),
-            inset: false,
-        };
         let black = |alpha| hsla(0.0, 0.0, 0.0, alpha);
-        let white = |alpha| hsla(0.0, 0.0, 1.0, alpha);
         let mut shadows = vec![
             shadow(12.0, 36.0, -14.0, black(0.28)),
             shadow(4.0, 10.0, -5.0, black(0.16)),
         ];
+        shadows.extend(self.glow(focus));
+        shadows
+    }
+
+    /// The active glow (`FOCUS_GLOW`), the selection ring (`SELECTION_RING`)
+    /// or what else sets a frame apart, without its drop shadow.
+    pub fn glow(self, focus: Hsla) -> Vec<BoxShadow> {
+        let white = |alpha| hsla(0.0, 0.0, 1.0, alpha);
         match self {
-            Self::Active => shadows.extend([
+            Self::Active => vec![
                 shadow(0.0, 20.0, 1.0, white(0.025)),
                 shadow(0.0, 8.0, 0.0, white(0.02)),
-            ]),
-            Self::Selected => {
-                shadows.extend([shadow(0.0, 0.0, 2.0, focus), shadow(0.0, 14.0, -2.0, focus)])
-            }
-            Self::Peeked => shadows.extend([
+            ],
+            Self::Selected => vec![shadow(0.0, 0.0, 2.0, focus), shadow(0.0, 14.0, -2.0, focus)],
+            Self::Peeked => vec![
                 shadow(0.0, 0.0, 1.0, white(0.4)),
                 shadow(0.0, 26.0, -2.0, white(0.22)),
-            ]),
-            Self::Worktree(color) => shadows.extend([
+            ],
+            Self::Worktree(color) => vec![
                 shadow(0.0, 0.0, 1.5, color.opacity(0.28)),
                 shadow(0.0, 18.0, -4.0, color.opacity(0.2)),
-            ]),
-            Self::Eligible => shadows.extend([
+            ],
+            Self::Eligible => vec![
                 shadow(0.0, 0.0, 3.0, focus),
                 shadow(0.0, 0.0, 8.0, focus.opacity(0.2)),
-            ]),
-            Self::Connected => shadows.push(shadow(0.0, 0.0, 1.0, focus.opacity(0.4))),
-            Self::DropTarget => shadows.extend([
+            ],
+            Self::Connected => vec![shadow(0.0, 0.0, 1.0, focus.opacity(0.4))],
+            Self::DropTarget => vec![
                 shadow(0.0, 0.0, 2.0, focus.opacity(0.8)),
                 shadow(0.0, 18.0, -2.0, focus.opacity(0.45)),
-            ]),
-            Self::Idle => {}
+            ],
+            Self::Idle => Vec::new(),
         }
-        shadows
+    }
+}
+
+fn shadow(y: f32, blur: f32, spread: f32, color: Hsla) -> BoxShadow {
+    BoxShadow {
+        color,
+        offset: point(px(0.0), px(y)),
+        blur_radius: px(blur),
+        spread_radius: px(spread),
+        inset: false,
     }
 }
 

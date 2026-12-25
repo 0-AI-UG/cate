@@ -178,7 +178,7 @@ impl WorkspaceCanvas {
     /// The panels of the selected canvas nodes when `node` is one of several
     /// selected; their tabs' menus collapse to Close All.
     fn selected_node_panels(&self, node: &NodeId) -> Option<Vec<PanelId>> {
-        if self.selection.len() < 2 || !self.selection.contains(node) {
+        if self.selection_size() < 2 || !self.selection.contains(node) {
             return None;
         }
         let canvas = self.canvas()?;

@@ -105,6 +105,8 @@ pub(super) struct ReviewScreen {
     pub layout_editable: bool,
     pub panel: Option<PanelId>,
     pub source: Option<PanelId>,
+    /// The terminals of the canvas area it is of; None shows all.
+    pub among: Option<Arc<BTreeSet<PanelId>>>,
     pub sources: Arc<Vec<ReviewSource>>,
     /// Every edit recorded in the checkout, newest first, once `loaded`.
     pub records: Arc<Vec<Arc<RecordedEdit>>>,
@@ -140,11 +142,14 @@ impl ReviewScreen {
         }
     }
 
-    /// The edits of the picked terminal, or of all.
+    /// The edits of the picked terminal, or of all, in its area.
     pub(super) fn shown(&self) -> impl Iterator<Item = &Arc<RecordedEdit>> {
         let source = self.source.as_ref();
         let within = move |record: &&Arc<RecordedEdit>| {
-            source.is_none_or(|source| record.source.panel == *source)
+            let panel = &record.source.panel;
+            let among = self.among.as_ref();
+            source.is_none_or(|source| panel == source)
+                && among.is_none_or(|among| among.contains(panel))
         };
         self.records.iter().filter(within)
     }
@@ -357,6 +362,7 @@ impl ReviewSession {
             return;
         };
         self.show_source(client, panel, source);
+        self.show_area(client, panel);
         self.take_reply(client, panel);
         match client.agent_review().take_observation(panel) {
             Some(Ok(changes)) => self.install(changes),
@@ -488,6 +494,19 @@ impl ReviewSession {
     ) {
         if self.screen.source != source {
             self.screen.source = source;
+            self.release_diffs(client, panel);
+            self.load_next_diff(client, panel);
+        }
+    }
+
+    /// The area's edits follow the panels that move in and out of it.
+    fn show_area(&mut self, client: &mut LocalReconnectSession, panel: &PanelId) {
+        let among = client.session().core().projection().and_then(|known| {
+            let document = known.visible();
+            document.reviewed_panels(document.panels.get(panel)?)
+        });
+        if self.screen.among.as_deref() != among.as_ref() {
+            self.screen.among = among.map(Arc::new);
             self.release_diffs(client, panel);
             self.load_next_diff(client, panel);
         }

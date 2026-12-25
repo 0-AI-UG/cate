@@ -1,7 +1,7 @@
 //! The cards of the canvas toolbar that open while the pointer rests on their
-//! button: the agents over New terminal, Keep Awake's durations, the recent
+//! button: the agents over New terminal, what else goes on a canvas, Keep Awake's durations, the recent
 //! screenshots and the worktrees. They slide out of the horizontal toolbar and
-//! float to the left of the compact column. The first two are the window's
+//! float to the left of the compact column. The first three are the window's
 //! menu, so they take the keyboard while they show; the others leave it where
 //! it is. One is open at a time.
 
@@ -19,6 +19,7 @@ use std::{cell::Cell, collections::BTreeMap, rc::Rc};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Flyout {
     Agents,
+    NewItem,
     KeepAwake,
     Screenshots,
     Worktrees,
@@ -29,6 +30,7 @@ impl Flyout {
     const fn menu(self) -> Option<&'static str> {
         match self {
             Self::Agents => Some("canvas-agent-spawn"),
+            Self::NewItem => Some("canvas-new-item-menu"),
             Self::KeepAwake => Some("canvas-keep-awake-menu"),
             Self::Screenshots | Self::Worktrees => None,
         }
@@ -37,6 +39,7 @@ impl Flyout {
     const fn trigger(self) -> &'static str {
         match self {
             Self::Agents => "canvas-terminal-spawn",
+            Self::NewItem => "canvas-new-item",
             Self::KeepAwake => "canvas-keep-awake",
             Self::Screenshots => "canvas-recent-screenshot-control",
             Self::Worktrees => "canvas-worktree-button",
@@ -71,6 +74,7 @@ impl WorkspaceCanvas {
     fn flyout_rows(&self, flyout: Flyout, cx: &Context<Self>) -> Vec<Vec<MenuRow>> {
         match flyout {
             Flyout::Agents => self.agent_rows(cx),
+            Flyout::NewItem => self.new_item_rows(cx),
             Flyout::KeepAwake => self.keep_awake_rows(cx),
             Flyout::Screenshots | Flyout::Worktrees => Vec::new(),
         }
@@ -215,6 +219,9 @@ impl WorkspaceCanvas {
                 });
                 self.open_flyout_menu(flyout, "Start an agent", 176.0, window, cx);
             }
+            Flyout::NewItem => {
+                self.open_flyout_menu(flyout, "Notes, areas and skills", 176.0, window, cx);
+            }
             Flyout::KeepAwake => {
                 self.open_flyout_menu(flyout, "Keep awake duration", 148.0, window, cx);
             }
@@ -296,7 +303,7 @@ impl WorkspaceCanvas {
 
     /// What the menus offer may change while they are open.
     pub(super) fn refresh_flyouts(&self, window: &Window, cx: &mut Context<Self>) {
-        for flyout in [Flyout::Agents, Flyout::KeepAwake] {
+        for flyout in [Flyout::Agents, Flyout::NewItem, Flyout::KeepAwake] {
             if let Some(id) = flyout.menu()
                 && design::menu_shows(id, window, cx)
             {

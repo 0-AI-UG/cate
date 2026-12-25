@@ -529,18 +529,19 @@ impl DesktopWorkspaces {
             .map_err(io::Error::other)?
     }
 
-    /// Whether new canvas panels wait for a picked spot (Settings › Canvas).
-    pub async fn canvas_placement_picker(&self) -> io::Result<bool> {
+    /// How many spots something new on a canvas can be put at (Settings ›
+    /// Canvas).
+    pub async fn canvas_placement_spots(&self) -> io::Result<u8> {
         let directory = self.data.device.clone();
-        tokio::task::spawn_blocking(move || super::canvas_preferences::placement_picker(&directory))
+        tokio::task::spawn_blocking(move || super::canvas_preferences::placement_spots(&directory))
             .await
             .map_err(io::Error::other)?
     }
 
-    pub async fn toggle_canvas_placement_picker(&self) -> io::Result<bool> {
+    pub async fn set_canvas_placement_spots(&self, spots: u8) -> io::Result<()> {
         let directory = self.data.device.clone();
         tokio::task::spawn_blocking(move || {
-            super::canvas_preferences::toggle_placement_picker(&directory)
+            super::canvas_preferences::set_placement_spots(&directory, spots)
         })
         .await
         .map_err(io::Error::other)?
