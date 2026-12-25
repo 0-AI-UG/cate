@@ -40,7 +40,8 @@ browsers and reviews on a shared canvas. Three ideas shape everything:
   records, never by reading the screen.
 - Language servers, project indexing, debuggers and IDE extensions are not
   part of Cate.
-- Clean cuts: no migration code, no old formats, no compatibility shims.
+- Clean cuts: no migration code, no old formats, no compatibility shims. A
+  stored document of another format is set aside unchanged.
 
 ## 2. Vocabulary
 
@@ -152,8 +153,7 @@ the sync comes with it.
 - **Undo** is per client, covers only its own changes, and is sent as a new
   operation.
 
-**On disk.** A stored document of another format is set aside unchanged, never
-migrated. Workspace state is in `workspaces/<runtimeId>/` below the data
+**On disk.** Workspace state is in `workspaces/<runtimeId>/` below the data
 root, outside the repository, because a cloned repository must not ship trust,
 credentials or commands that run. The project's own `.cate/` holds only
 skills, temporary files and worktree checkouts. State files are written
@@ -262,8 +262,7 @@ reports success, and a gate that is not implemented fails.
   runtime owns it and its outcome is state.
 - A panel's context is compiled when its prompt goes, from what flows to it
   through relations. Position connects nothing.
-- Nothing in the canvas world reads the zoom for its look. Everything in it is
-  laid out as at 100% and scaled as a whole (`WorkspaceCanvas::in_world`).
+- The canvas world is laid out as at 100% and scaled as a whole (`in_world`).
 - What an agent edited comes from what its tools reported. What Cate cannot
   know is marked as such, never guessed.
 
@@ -384,12 +383,10 @@ its types and its tests.
 **Change it when**
 
 - a crate, module or state class is added, removed or given a new purpose;
-- a decision, a boundary or a rule that always holds changes;
-- a shared concern gets a new home (section 7).
+- a rule that always holds changes, or a shared concern gets a new home.
 
-**Do not change it for** a feature, UI, a bug fix, a setting, a limit, a
-timing or an edge case. Those belong in a test, or in a comment beside the
-code when the reason is not obvious.
+**Do not change it for** a feature, a bug fix, a setting, a limit or an edge
+case. Those belong in a test, or in a comment beside the code.
 
 **How**
 
@@ -399,5 +396,4 @@ code when the reason is not obvious.
 4. Change it in the pull request that changes the structure.
 5. Code never cites section numbers.
 
-A test keeps this file under 400 lines and the repository free of other
-documents. At the limit, something goes before anything is added.
+A test keeps this file under 400 lines and the repository free of others.
