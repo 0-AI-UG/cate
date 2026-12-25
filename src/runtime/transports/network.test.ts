@@ -7,11 +7,10 @@ import { defineCapability, method } from '@kernel/rpc/contract'
 import { RpcClient, createCapabilityProxy } from '@kernel/rpc/client'
 import { RpcServer } from '@kernel/rpc/runtime'
 import { createLifecycleBus } from '@kernel/lifecycle/contract'
-import { createMemoryDeviceStore } from '@kernel/state/contract'
 import { createMemoryPortPair, encodePublicKey, fingerprint, generateKeyPair, networkIdOf, type KeyPair, type MemoryPort } from '../security/contract'
 import { connectToRuntime } from '../security/client'
 import { decodePairingUri, parsePairingCode } from '../pairing/contract'
-import { KnownRuntimes, pairWithRuntime } from '../pairing/client'
+import { pairWithRuntime } from '../pairing/client'
 import { PairingService, type DevicesFile } from '../pairing/runtime'
 import { dialSameNetwork, openSecureConnection, SameNetworkUnreachableError } from './client'
 import { nodeWebSocketFactory } from './node'
@@ -64,8 +63,7 @@ afterEach(async () => {
 
 function device(name = 'phone') {
   const keys = generateKeyPair()
-  const pins = new KnownRuntimes(createMemoryDeviceStore())
-  return { name, keys, pins }
+  return { name, keys }
 }
 type Device = ReturnType<typeof device>
 
@@ -90,12 +88,11 @@ async function pairByQr(dev: Device) {
     deviceKeys: dev.keys,
     deviceName: dev.name,
     target: { machineId: payload.machineId, secretId: payload.secretId, secret: payload.secret, fingerprint: payload.fingerprint },
-    pins: dev.pins,
   })
 }
 
 async function connectByKey(dev: Device) {
-  return openSecureConnection(await dial(), { deviceKeys: dev.keys, machineId: MACHINE_ID, pins: dev.pins })
+  return openSecureConnection(await dial(), { deviceKeys: dev.keys, publicKey: runtimeKeys.publicKey })
 }
 
 /** Pairs, then connects by key, as the app does. */
@@ -112,7 +109,6 @@ describe('same network', () => {
   it('pairs from the QR payload, then connects by key and calls the runtime', async () => {
     const phone = device()
     expect(await pairByQr(phone)).toEqual(runtimeKeys.publicKey)
-    expect(await phone.pins.get(MACHINE_ID)).toEqual(runtimeKeys.publicKey)
     expect(pairing.list()).toMatchObject([{ name: 'phone', fingerprint: fingerprint(phone.keys.publicKey) }])
     // A pairing connection ends once answered.
     expect(peers.connected()).toHaveLength(0)
@@ -134,11 +130,10 @@ describe('same network', () => {
   it('pairs a device that is already paired again, as after it lost the runtime\'s pin', async () => {
     const phone = device()
     await pairByQr(phone)
-    const lost = { ...phone, pins: new KnownRuntimes(createMemoryDeviceStore()) }
-    expect(await pairByQr(lost)).toEqual(runtimeKeys.publicKey)
+    expect(await pairByQr(phone)).toEqual(runtimeKeys.publicKey)
     expect(pairing.list()).toHaveLength(1)
-    const { link } = await connectByKey(lost)
-    const client = rpcClient(lost)
+    const { link } = await connectByKey(phone)
+    const client = rpcClient(phone)
     await client.attach(link.machine)
     expect(await createCapabilityProxy(client, pingCap).ping()).toBe('pong')
   })
@@ -154,7 +149,7 @@ describe('same network', () => {
       webSocket: nodeWebSocketFactory,
       timeoutMs: 2_000,
     })
-    await pairWithRuntime(port, { deviceKeys: phone.keys, deviceName: phone.name, target: typed, pins: phone.pins })
+    await pairWithRuntime(port, { deviceKeys: phone.keys, deviceName: phone.name, target: typed })
     const { link } = await connectByKey(phone)
     const client = rpcClient(phone)
     await client.attach(link.machine)
@@ -173,7 +168,6 @@ describe('same network', () => {
   it('refuses an unknown key that connects, telling it it is not paired', async () => {
     const stranger = device('stranger')
     // It knows the runtime's key, but the runtime does not know its key.
-    await stranger.pins.pin(MACHINE_ID, runtimeKeys.publicKey)
     const { link } = await connectByKey(stranger)
     const client = rpcClient(stranger)
     const attached = client.attach(link.machine)
@@ -221,7 +215,7 @@ describe('same network', () => {
     let portClosed = false
     port.onClose(() => { portClosed = true })
     await expect(pairWithRuntime(port, {
-      deviceKeys: guesser.keys, deviceName: 'guesser', target: wrong, pins: guesser.pins,
+      deviceKeys: guesser.keys, deviceName: 'guesser', target: wrong,
     })).rejects.toMatchObject({ reason: 'invalid-proof' })
     await new Promise((r) => setTimeout(r, 50))
     expect(portClosed).toBe(true)
@@ -230,7 +224,7 @@ describe('same network', () => {
     const phone = device()
     await pairWithRuntime(await dial(), {
       deviceKeys: phone.keys, deviceName: phone.name,
-      target: { machineId: MACHINE_ID, secretId: payload.secretId, secret: payload.secret, fingerprint: payload.fingerprint }, pins: phone.pins,
+      target: { machineId: MACHINE_ID, secretId: payload.secretId, secret: payload.secret, fingerprint: payload.fingerprint },
     })
     expect(pairing.list().map((d) => d.name)).toEqual([phone.name])
   })
@@ -292,7 +286,7 @@ describe('same network', () => {
   it('ends a connection whose opening it does not understand', async () => {
     const phone = device()
     await pairByQr(phone)
-    const channel = await connectToRuntime(await dial(), { deviceKeys: phone.keys, machineId: MACHINE_ID, pins: phone.pins })
+    const channel = await connectToRuntime(await dial(), { deviceKeys: phone.keys, publicKey: runtimeKeys.publicKey })
     const ended = new Promise<void>((resolve) => channel.onClose(() => resolve()))
     channel.send(new TextEncoder().encode('{"type":"hello"}'))
     await ended
@@ -301,8 +295,7 @@ describe('same network', () => {
 
   it('a device pinned to another key refuses the runtime', async () => {
     const phone = device()
-    await phone.pins.pin(MACHINE_ID, generateKeyPair().publicKey)
-    await expect(connectToRuntime(await dial(), { deviceKeys: phone.keys, machineId: MACHINE_ID, pins: phone.pins }))
+    await expect(connectToRuntime(await dial(), { deviceKeys: phone.keys, publicKey: generateKeyPair().publicKey }))
       .rejects.toThrow(/pinned/)
   })
 })

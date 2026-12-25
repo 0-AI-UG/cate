@@ -4,7 +4,7 @@
 // work for this connection: a runtime the transport cannot start is not
 // offered a start.
 
-import type { ConnectionState } from './connection'
+import type { ConnectionState } from './state'
 import { runtimeMismatch, type RuntimeMismatch } from './runtimeUpdate'
 
 /** "5 minutes ago", coarse. */
@@ -43,18 +43,13 @@ export interface ConnectionStatus {
 }
 
 export interface StatusContext {
-  /** Dialing starts the runtime when nothing answers (`startsRuntime`). */
+  /** Trying again starts it when nothing runs (`startsRuntime`). */
   startsRuntime: boolean
   /** This client's version. */
   version: string
   /** The shared update controller's decision, not a release comparison. */
   requiredUpdate?: RuntimeMismatch | null
   now?: number
-}
-
-/** The folder of a dial error that says the workspace folder is gone. */
-export function missingFolderOf(error: string | undefined): string | null {
-  return /ENOENT[^,]*, realpath '([^']+)'/.exec(error ?? '')?.[1] ?? null
 }
 
 /** A dial error worth showing: one written for people (ssh, the bridge), not
@@ -73,10 +68,6 @@ export function connectionStatus(state: ConnectionState, context: StatusContext)
     case 'connecting':
       return { title: 'Connecting', message: startsRuntime ? 'Starting the workspace runtime.' : 'Connecting to the workspace.', remedies: [] }
     case 'offline': {
-      const missing = missingFolderOf(state.error)
-      if (missing) {
-        return { title: 'Folder not found', message: `${missing} was moved or deleted.`, remedies: ['close', 'retry'] }
-      }
       if (/runtime tarball[\s\S]*is build[\s\S]*not /i.test(state.error ?? '')) {
         return { title: 'Runtime builds don’t match', message: 'Cate couldn’t install the runtime needed to open this workspace. Restart Cate with a matching runtime, then try again.', details: state.error, remedies: unreachable }
       }
@@ -100,17 +91,22 @@ export function connectionStatus(state: ConnectionState, context: StatusContext)
       return runtimeMismatch(state, version)?.update === 'app'
         ? { title: 'Update Cate', message: `The workspace runs Cate ${state.runtimeVersion}, newer than this app (${version}). Update Cate to use it.`, remedies: ['updateApp'] }
         : { title: 'Workspace update ready', message: `The workspace runs Cate ${state.runtimeVersion}. Update it to ${version} to use it; that ends its terminals and running agents.`, remedies: ['updateRuntime'] }
-    case 'refused':
+    case 'refused': {
       if (state.overlaps) {
         const other = folderName(state.overlaps.root)
         return state.overlaps.inside
           ? { title: `${other} is still running`, message: `This folder is inside ${other}. It opens when ${other} stops.`, details: state.message, remedies: ['stopOverlapping', 'openOverlapping', 'close'] }
           : { title: `${other} is still running`, message: `This folder contains ${other}. It opens when ${other} stops.`, details: state.message, remedies: ['stopOverlapping', 'close'] }
       }
+      const missing = /^The folder (.+) does not exist\.$/.exec(state.message)?.[1]
+      if (missing) {
+        return { title: 'Folder not found', message: `${missing} was moved or deleted.`, remedies: ['close', 'retry'] }
+      }
       if (state.unpaired) {
         return { title: 'Not paired', message: 'Pair again with a new code.', remedies: ['pair', 'close'] }
       }
       return { title: 'Connection refused', message: state.message, remedies: ['retry'] }
+    }
     case 'stopped':
       return startsRuntime
         ? { title: 'Workspace stopped', message: 'Its terminals and agents have ended.', remedies: ['start'] }

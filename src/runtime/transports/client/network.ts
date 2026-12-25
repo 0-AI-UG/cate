@@ -9,25 +9,16 @@ import type { ByteDuplex } from '@kernel/rpc/contract'
 import { dialCateConnect } from '../../connect/client'
 import { DEFAULT_CATE_CONNECT_URL } from '../../connect/contract'
 import { decodePairingUri, isPairingLink, parsePairingCode, type PairingMode } from '../../pairing/contract'
-import { pairWithRuntime, type KnownRuntimes } from '../../pairing/client'
-import { secureChannelDuplex, type KeyPair, type MessagePortLike } from '../../security/contract'
-import { formatAddress, pairingEndpoints, type NetworkEndpoint, type NetworkTarget, type PeerConnectionFactory, type WebSocketFactory } from '../contract'
+import { pairWithRuntime } from '../../pairing/client'
+import { decodePublicKey, encodePublicKey, secureChannelDuplex, type KeyPair, type MessagePortLike } from '../../security/contract'
+import { formatAddress, pairingEndpoints, type NetworkTarget, type PeerConnectionFactory, type WebSocketFactory } from '../contract'
 import { connectFailureOf, NetworkUnreachableError, sameNetworkFailureOf, type NetworkFailure } from './failure'
 import { dialSameNetwork, type SameNetworkDialOptions } from './sameNetwork'
 import { openSecureConnection } from './secure'
 
-export interface NetworkPairResult {
-  machineId: string
-  /** Where to reach the runtime; stored with the paired workspace. */
-  endpoints: NetworkEndpoint[]
-  /** The runtime's static key, now pinned. */
-  publicKey: Uint8Array
-}
-
 export interface NetworkDialerDeps {
   deviceKeys(): KeyPair
   deviceName(): string
-  pins: KnownRuntimes
   webSocket: WebSocketFactory
   /** mDNS lookup by machineId, when the platform has it. */
   discover?: (machineId: string, signal: AbortSignal) => Promise<string[]>
@@ -46,8 +37,9 @@ export type SameNetworkDialer = <T>(options: SameNetworkDialOptions<T> & { verif
 export interface NetworkDialer {
   /** A message pipe to a paired runtime, already inside the security layer. */
   dialNetwork(target: NetworkTarget): Promise<ByteDuplex>
-  /** Pairs from a pairing link or a typed code and pins the runtime key. */
-  pair(request: { link: string; deviceName?: string }): Promise<NetworkPairResult>
+  /** Pairs from a pairing link or a typed code. What it returns is how to dial
+   *  the machine from now on, its key included. */
+  pair(request: { link: string; deviceName?: string }): Promise<NetworkTarget>
 }
 
 export function createNetworkDialer(deps: NetworkDialerDeps): NetworkDialer {
@@ -91,8 +83,7 @@ export function createNetworkDialer(deps: NetworkDialerDeps): NetworkDialer {
       const addresses = target.endpoints.flatMap((e) => (e.kind === 'lan' ? [formatAddress(e.address, e.port)] : []))
       const secure = async (port: MessagePortLike) => (await openSecureConnection(port, {
         deviceKeys: deps.deviceKeys(),
-        machineId: target.machineId,
-        pins: deps.pins,
+        publicKey: decodePublicKey(target.publicKey),
       })).channel
       let failure: NetworkFailure
       try {
@@ -131,14 +122,12 @@ export function createNetworkDialer(deps: NetworkDialerDeps): NetworkDialer {
         ;({ machineId, secretId, secret } = parsePairingCode(link))
       }
       const { port, via } = await reach(machineId, addresses, mode !== 'sameNetwork')
-      // Pins the runtime key; the workspace connection then dials by key.
       const publicKey = await pairWithRuntime(port, {
         deviceKeys: deps.deviceKeys(),
         deviceName: request.deviceName?.trim() || deps.deviceName(),
         target: { machineId, secretId, secret, ...(fingerprint ? { fingerprint } : {}) },
-        pins: deps.pins,
       })
-      return { machineId, endpoints: pairingEndpoints(addresses, mode ?? via), publicKey }
+      return { machineId, endpoints: pairingEndpoints(addresses, mode ?? via), publicKey: encodePublicKey(publicKey) }
     },
   }
 }

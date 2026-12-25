@@ -1,11 +1,7 @@
-export {
-  WorkspaceConnection,
-  DEFAULT_BACKOFF,
-  type Backoff,
-  type ConnectionState,
-  type WorkspaceConnectionOptions,
-} from './connection'
-export { WorkspaceConnections, watchForWake, type WorkspaceConnectionsOptions } from './registry'
+export type { ConnectionState } from './state'
+export { WorkspaceConnection, type WorkspaceConnectionOptions } from './connection'
+export { MachineConnection, DEFAULT_BACKOFF, type Backoff, type MachineConnectionOptions } from './machineConnection'
+export { Connections, watchForWake, type ConnectionsOptions } from './registry'
 export { eachConnection } from './eachConnection'
 export { cachedWorkspaceRoot, readWorkspaceRoot } from './workspaceRoot'
 export {
@@ -17,13 +13,7 @@ export {
 } from './identity'
 export type { SessionHandle } from './session'
 export { tunnelDuplex } from './tunnel'
-export type {
-  ShellTransports,
-  ConnectionTarget,
-  ConnectionKind,
-  PairedRuntime,
-  RunningLocalRuntime,
-} from './transports'
+export type { MachineTarget, ShellTransports } from './transports'
 export {
   createRuntimeUpdates,
   runtimeMismatch,
@@ -35,7 +25,6 @@ export {
 export {
   connectionStatus,
   folderName,
-  missingFolderOf,
   relativeTime,
   type ConnectionRemedy,
   type ConnectionStatus,

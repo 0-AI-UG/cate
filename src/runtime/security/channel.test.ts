@@ -10,7 +10,7 @@ import {
   openSecureChannel,
   type SecureChannel,
 } from './contract'
-import { connectToRuntime, PinMismatchError, UnknownRuntimeError } from './client'
+import { connectToRuntime, PinMismatchError } from './client'
 import { acceptPeer, UNPAIRED_MAX_FRAME } from './runtime'
 
 function nextFrame(channel: SecureChannel): Promise<Uint8Array> {
@@ -121,10 +121,8 @@ describe('peer checks', () => {
     const [a, b] = createMemoryPortPair()
     const runtimeKeys = generateKeyPair()
     const deviceKeys = generateKeyPair()
-    const machineId = networkIdOf(runtimeKeys.publicKey)
-    const pins = { get: async (id: string) => (id === machineId ? runtimeKeys.publicKey : undefined) }
     const [client, runtime] = await Promise.all([
-      connectToRuntime(a, { deviceKeys, machineId, pins }),
+      connectToRuntime(a, { deviceKeys, publicKey: runtimeKeys.publicKey }),
       acceptPeer(b, { runtimeKeys }),
     ])
     expect(fingerprint(client.remoteStatic)).toBe(fingerprint(runtimeKeys.publicKey))
@@ -136,19 +134,11 @@ describe('peer checks', () => {
     const pinned = generateKeyPair().publicKey
     const impostor = openSecureChannel(b, { role: 'responder', staticKeys: generateKeyPair() })
     await expect(
-      connectToRuntime(a, { deviceKeys: generateKeyPair(), machineId: 'r1', pins: { get: async () => pinned } }),
+      connectToRuntime(a, { deviceKeys: generateKeyPair(), publicKey: pinned }),
     ).rejects.toBeInstanceOf(PinMismatchError)
     const channel = await impostor
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(channel.closed).toBe(true)
-  })
-
-  it('client refuses a runtime it never paired with', async () => {
-    const [a] = createMemoryPortPair()
-    await expect(
-      connectToRuntime(a, { deviceKeys: generateKeyPair(), machineId: 'r1', pins: { get: async () => undefined } }),
-    ).rejects.toBeInstanceOf(UnknownRuntimeError)
-    expect(a.closed).toBe(true)
   })
 
   it('closes a peer not yet admitted that streams a frame past the limit', async () => {

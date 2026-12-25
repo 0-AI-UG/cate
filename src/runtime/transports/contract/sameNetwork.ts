@@ -78,10 +78,12 @@ export type NetworkEndpoint =
   | { kind: 'lan'; address: string; port: number }
   | { kind: 'connect' }
 
-/** A paired runtime and where to reach it. */
+/** A paired machine and where to reach it. */
 export interface NetworkTarget {
   machineId: string
   endpoints: readonly NetworkEndpoint[]
+  /** Its public key in hex, pinned when this device paired with it. */
+  publicKey: string
 }
 
 /** The endpoints a pairing gives: its LAN addresses, and Cate Connect when

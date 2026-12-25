@@ -1,17 +1,19 @@
-// The open workspace connections of this client. It fills the kernel/rpc
-// runtime slot, so `runtimeFor(workspaceId)` works for everything above.
+// The machines this client is connected to and the workspaces open on them.
+// The client core fills the kernel/rpc slot from it, so `runtimeFor` and
+// `machineFor` work for everything above.
 
 import { notifyRuntimesChanged } from '@kernel/rpc/client'
 import type { AnyCapability } from '@kernel/rpc/contract'
-import { WorkspaceConnection, type Backoff } from './connection'
+import { WorkspaceConnection } from './connection'
 import type { ClientIdentity } from './identity'
-import type { ConnectionTarget, ShellTransports } from './transports'
+import { MachineConnection, type Backoff } from './machineConnection'
+import type { MachineTarget, ShellTransports } from './transports'
 
-export interface WorkspaceConnectionsOptions {
+export interface ConnectionsOptions {
   identity: ClientIdentity
   transports: ShellTransports
-  /** The capabilities of each runtime proxy (`RUNTIME_CAPABILITIES`). */
-  capabilities: readonly AnyCapability[]
+  /** `MACHINE_CAPABILITIES` and `WORKSPACE_CAPABILITIES`. */
+  capabilities: { machine: readonly AnyCapability[]; workspace: readonly AnyCapability[] }
   version: string
   backoff?: Partial<Backoff>
   now?: () => number
@@ -19,146 +21,99 @@ export interface WorkspaceConnectionsOptions {
   sessionLingerMs?: number
 }
 
-export class WorkspaceConnections {
-  private readonly byId = new Map<string, WorkspaceConnection>()
-  private readonly pendingObservations = new Map<string, WorkspaceConnection>()
+export class Connections {
+  private readonly machines = new Map<string, MachineConnection>()
+  private readonly workspaces = new Map<string, WorkspaceConnection>()
   private readonly listeners = new Set<() => void>()
   private snapshot: readonly WorkspaceConnection[] = []
-  constructor(private readonly opts: WorkspaceConnectionsOptions) {}
+  private machineSnapshot: readonly MachineConnection[] = []
 
-  /** Opens (and starts) the workspace's connection, or returns the open one. */
-  open(workspaceId: string, target: ConnectionTarget): WorkspaceConnection {
-    const existing = this.byId.get(workspaceId)
-    if (existing) {
-      existing.activate()
-      return existing
-    }
-    this.close(workspaceId)
-    const connection = new WorkspaceConnection({ ...this.opts, workspaceId, target })
-    this.byId.set(workspaceId, connection)
+  constructor(private readonly opts: ConnectionsOptions) {}
+
+  /** Dials the machine, or returns the connection there is. */
+  connect(machineKey: string, target: MachineTarget): MachineConnection {
+    const existing = this.machines.get(machineKey)
+    if (existing) return existing
+    const machine = new MachineConnection({ ...this.opts, capabilities: this.opts.capabilities.machine, key: machineKey, target })
+    this.machines.set(machineKey, machine)
     this.changed()
-    connection.start()
+    return machine
+  }
+
+  /** Opens a workspace of `machine`, or returns the open one. `workspaceId`
+   *  is its address on this client, `idOnMachine` its id there. */
+  open(workspaceId: string, machine: MachineConnection, idOnMachine: string): WorkspaceConnection {
+    const existing = this.workspaces.get(workspaceId)
+    if (existing) return existing
+    const connection = new WorkspaceConnection({ ...this.opts, capabilities: this.opts.capabilities.workspace, workspaceId, machine, idOnMachine })
+    this.workspaces.set(workspaceId, connection)
+    this.changed()
     return connection
   }
 
-  /** Publishes an observation only after the existing runtime answers and
-   *  the caller accepts it. An explicit open can supersede it at any point. */
-  async observe(
-    workspaceId: string,
-    target: ConnectionTarget,
-    accept: (connection: WorkspaceConnection) => Promise<boolean>,
-  ): Promise<void> {
-    if (target.kind !== 'local' || !this.opts.transports.attachLocal || this.byId.has(workspaceId) || this.pendingObservations.has(workspaceId)) return
-    const connection = new WorkspaceConnection({ ...this.opts, workspaceId, target, observeOnly: true })
-    this.pendingObservations.set(workspaceId, connection)
-    const accepted = await new Promise<boolean>((resolve) => {
-      let checking = false
-      const finish = (result: boolean) => { off(); resolve(result) }
-      const off = connection.subscribe(() => {
-        if (connection.state.kind === 'connecting') return
-        if (connection.state.kind !== 'connected') { finish(false); return }
-        if (checking) return
-        checking = true
-        void accept(connection).then(finish, () => finish(false))
-      })
-      connection.start()
-    })
-    if (this.pendingObservations.get(workspaceId) === connection) {
-      this.pendingObservations.delete(workspaceId)
-      if (accepted && connection.state.kind === 'connected') {
-        this.byId.set(workspaceId, connection)
-        this.changed()
-        return
-      }
-    }
-    connection.close()
-  }
-
-  /** Runs `run` over a short-lived connection to the running runtime at
-   *  `target`, one this client does not show (another workspace on the same
-   *  machine: one to stop, or to ask what it runs). It never starts a local
-   *  runtime; a machine's is reached through its bridge. Fails when the
-   *  runtime does not answer within `timeoutMs`. */
-  async reach<T>(target: ConnectionTarget, run: (connection: WorkspaceConnection) => Promise<T>, timeoutMs = 10_000): Promise<T> {
-    if (target.kind === 'network') throw new Error('Only a runtime on a machine this client runs on can be reached this way')
-    const connection = new WorkspaceConnection({ ...this.opts, workspaceId: `reach:${target.root}`, target, observeOnly: true })
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => { off(); reject(new Error('The workspace did not answer')) }, timeoutMs)
-        const off = connection.subscribe(() => {
-          const { state } = connection
-          if (state.kind === 'connecting') return
-          clearTimeout(timer)
-          off()
-          if (state.kind === 'connected') resolve()
-          else reject(new Error(state.kind === 'refused' ? state.message : state.kind === 'offline' && state.error ? state.error : 'The workspace is not running'))
-        })
-        connection.start()
-      })
-      return await run(connection)
-    } finally {
-      connection.close()
-    }
-  }
-
-  /** Closes the workspace's connection, telling its runtime first that this
-   *  device leaves on purpose (`WorkspaceConnection.leave`). */
-  async leave(workspaceId: string): Promise<void> {
-    const pending = this.pendingObservations.get(workspaceId)
-    if (pending) {
-      this.pendingObservations.delete(workspaceId)
-      pending.close()
-    }
-    const connection = this.byId.get(workspaceId)
-    if (!connection) return
-    this.byId.delete(workspaceId)
-    this.changed()
-    await connection.leave()
-  }
-
-  /** Leaves every workspace (quitting). */
-  async leaveAll(): Promise<void> {
-    await Promise.all([...new Set([...this.byId.keys(), ...this.pendingObservations.keys()])].map((id) => this.leave(id)))
-  }
-
   get(workspaceId: string): WorkspaceConnection | undefined {
-    return this.byId.get(workspaceId)
+    return this.workspaces.get(workspaceId)
   }
 
+  machine(machineKey: string): MachineConnection | undefined {
+    return this.machines.get(machineKey)
+  }
+
+  /** Leaves the workspace; its machine stays connected. */
   close(workspaceId: string): void {
-    const pending = this.pendingObservations.get(workspaceId)
-    if (pending) {
-      this.pendingObservations.delete(workspaceId)
-      pending.close()
-    }
-    const connection = this.byId.get(workspaceId)
+    const connection = this.workspaces.get(workspaceId)
     if (!connection) return
-    this.byId.delete(workspaceId)
+    this.workspaces.delete(workspaceId)
     this.changed()
     connection.close()
   }
 
+  /** Leaves the machine and every workspace open on it. */
+  async leave(machineKey: string): Promise<void> {
+    const machine = this.machines.get(machineKey)
+    if (!machine) return
+    for (const connection of this.snapshot) if (connection.machine === machine) this.close(connection.workspaceId)
+    this.machines.delete(machineKey)
+    this.changed()
+    await machine.leave()
+  }
+
+  /** Leaves every machine (quitting). */
+  async leaveAll(): Promise<void> {
+    await Promise.all([...this.machines.keys()].map((key) => this.leave(key)))
+  }
+
+  /** The open workspaces. */
   getSnapshot = (): readonly WorkspaceConnection[] => this.snapshot
 
+  getMachines = (): readonly MachineConnection[] => this.machineSnapshot
+
+  /** Called when a workspace opened or closed, or a machine came or went. */
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
   }
 
-  /** `checkAlive` on every connection (after sleep, or when the network
+  /** `checkAlive` on every machine (after sleep, or when the network
    *  changed). */
   checkAll(): void {
-    for (const connection of this.byId.values()) void connection.checkAlive()
+    for (const machine of this.machines.values()) void machine.checkAlive()
   }
 
+  /** This client goes away; nobody left on purpose. */
   dispose(): void {
-    for (const id of this.pendingObservations.keys()) this.close(id)
-    for (const id of [...this.byId.keys()]) this.close(id)
+    const { machineSnapshot, snapshot } = this
+    this.machines.clear()
+    this.workspaces.clear()
+    this.changed()
     this.listeners.clear()
+    for (const machine of machineSnapshot) machine.drop()
+    for (const connection of snapshot) connection.close()
   }
 
   private changed(): void {
-    this.snapshot = [...this.byId.values()]
+    this.snapshot = [...this.workspaces.values()]
+    this.machineSnapshot = [...this.machines.values()]
     notifyRuntimesChanged()
     for (const listener of [...this.listeners]) {
       try { listener() } catch { /* isolate listeners */ }

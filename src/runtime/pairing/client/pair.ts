@@ -1,6 +1,6 @@
 // The client side of pairing: handshake with a runtime it may not know yet,
 // open with `pair` and the proof of the one-time secret, check the runtime's
-// proof and pin its key. The connection ends there; the device then connects
+// proof. The connection ends there; the device then connects
 // by key.
 
 import {
@@ -21,7 +21,6 @@ import {
   verifyRuntimeProof,
   type PairRejectReason,
 } from '../contract'
-import type { KnownRuntimes } from './knownRuntimes'
 
 export interface PairTarget {
   machineId: string
@@ -35,7 +34,6 @@ export interface PairOptions {
   deviceKeys: KeyPair
   deviceName: string
   target: PairTarget
-  pins: Pick<KnownRuntimes, 'pin'>
   timeoutMs?: number
 }
 
@@ -64,7 +62,8 @@ export function pairingErrorMessage(err: unknown): string {
   return 'Could not reach the machine.'
 }
 
-/** Pairs, pins the runtime's key and returns it; the connection is closed. */
+/** Pairs and returns the runtime's key, for the caller to pin; the connection
+ *  is closed. */
 export async function pairWithRuntime(port: MessagePortLike, options: PairOptions): Promise<Uint8Array> {
   const { target } = options
   const channel = await openSecureChannel(port, {
@@ -98,7 +97,6 @@ export async function pairWithRuntime(port: MessagePortLike, options: PairOption
     if (!verifyRuntimeProof(target.secret, channel.handshakeHash, proofFromWire(answer.proof))) {
       throw new PairingError('runtime proof is wrong', 'bad-runtime-proof')
     }
-    await options.pins.pin(target.machineId, channel.remoteStatic)
     return channel.remoteStatic
   } finally {
     channel.close()

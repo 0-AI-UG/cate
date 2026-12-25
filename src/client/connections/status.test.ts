@@ -41,7 +41,7 @@ describe('connection status', () => {
   })
 
   it('names a folder that is gone and offers to close it', () => {
-    expect(connectionStatus({ kind: 'offline', lastSeen: null, retrying: true, error: "ENOENT: no such file or directory, realpath '/p/app'" }, starts)).toMatchObject({
+    expect(connectionStatus({ kind: 'refused', message: 'The folder /p/app does not exist.' }, starts)).toMatchObject({
       title: 'Folder not found',
       remedies: ['close', 'retry'],
     })
@@ -53,9 +53,9 @@ describe('connection status', () => {
   })
 
   it('offers the way out of every refusal', () => {
-    expect(connectionStatus({ kind: 'refused', message: 'nested', overlaps: { root: '/p', inside: true } }, starts)).toMatchObject({ title: 'p is still running', remedies: ['stopOverlapping', 'openOverlapping', 'close'] })
+    expect(connectionStatus({ kind: 'refused', message: 'nested', overlaps: { id: 'o', root: '/p', inside: true } }, starts)).toMatchObject({ title: 'p is still running', remedies: ['stopOverlapping', 'openOverlapping', 'close'] })
     // A folder containing the running one cannot open that one instead.
-    expect(connectionStatus({ kind: 'refused', message: 'nested', overlaps: { root: '/p/app', inside: false } }, starts)).toMatchObject({ title: 'app is still running', remedies: ['stopOverlapping', 'close'] })
+    expect(connectionStatus({ kind: 'refused', message: 'nested', overlaps: { id: 'o', root: '/p/app', inside: false } }, starts)).toMatchObject({ title: 'app is still running', remedies: ['stopOverlapping', 'close'] })
     expect(connectionStatus({ kind: 'refused', message: 'no', unpaired: true }, paired)).toMatchObject({
       message: 'Pair again with a new code.',
       remedies: ['pair', 'close'],

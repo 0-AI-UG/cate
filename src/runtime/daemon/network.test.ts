@@ -8,11 +8,10 @@ import path from 'node:path'
 import { linkOver } from '@kernel/rpc/contract'
 import { RpcClient, createCapabilityProxy } from '@kernel/rpc/client'
 import { createLogger, installLogSink } from '@kernel/log/contract'
-import { createMemoryDeviceStore } from '@kernel/state/contract'
 import { settingsCapability } from '@kernel/settings/contract'
 import { encodePublicKey, fingerprint, generateKeyPair, type MessagePortLike } from '@runtime/security/contract'
 import { decodePairingUri, pairingCapability, parsePairingCode } from '@runtime/pairing/contract'
-import { KnownRuntimes, pairWithRuntime, type PairTarget } from '@runtime/pairing/client'
+import { pairWithRuntime, type PairTarget } from '@runtime/pairing/client'
 import { readRuntimeInfo } from '@runtime/data/node'
 import { workspacesCapability } from '@runtime/workspaces/contract'
 import { workspaceCapability } from '@workspace/lifecycle/contract'
@@ -69,7 +68,6 @@ function device(name: string) {
   return {
     keys,
     name,
-    pins: new KnownRuntimes(createMemoryDeviceStore()),
     rpc: () => client({ client: { clientId: name, device: { name, publicKey: encodePublicKey(keys.publicKey) }, features: [] } }),
   }
 }
@@ -78,8 +76,8 @@ type Device = ReturnType<typeof device>
 
 /** Pairs with the code, then connects by key, as the app does. */
 async function join(dev: Device, target: PairTarget, dial: () => Promise<MessagePortLike>) {
-  await pairWithRuntime(await dial(), { deviceKeys: dev.keys, deviceName: dev.name, target, pins: dev.pins })
-  return openSecureConnection(await dial(), { deviceKeys: dev.keys, machineId: target.machineId, pins: dev.pins })
+  const publicKey = await pairWithRuntime(await dial(), { deviceKeys: dev.keys, deviceName: dev.name, target })
+  return { ...await openSecureConnection(await dial(), { deviceKeys: dev.keys, publicKey }), publicKey }
 }
 
 describe.skipIf(process.platform === 'win32')('daemon network access', () => {
@@ -129,7 +127,7 @@ describe.skipIf(process.platform === 'win32')('daemon network access', () => {
     // Coming back with the removed key, the client is told it was refused.
     const removed = await openSecureConnection(
       await dialSameNetwork({ machineId: typed.machineId, discover, webSocket: nodeWebSocketFactory }),
-      { deviceKeys: laptop.keys, machineId: typed.machineId, pins: laptop.pins },
+      { deviceKeys: laptop.keys, publicKey: again.publicKey },
     )
     const refused = laptop.rpc()
     await expect(refused.attach(removed.link.machine)).rejects.toThrow(/not paired/)

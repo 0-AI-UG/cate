@@ -8,10 +8,9 @@ import path from 'node:path'
 import { installLogSink } from '@kernel/log/contract'
 import { createCapabilityProxy } from '@kernel/rpc/client'
 import { settingsCapability } from '@kernel/settings/contract'
-import { createMemoryDeviceStore } from '@kernel/state/contract'
 import { sessionCapability } from '@panels/framework/contract'
 import { BRIDGE_READY } from '@runtime/daemon/contract'
-import { KnownRuntimes, pairWithRuntime } from '@runtime/pairing/client'
+import { pairWithRuntime } from '@runtime/pairing/client'
 import { decodePairingUri, pairingCapability } from '@runtime/pairing/contract'
 import { generateKeyPair } from '@runtime/security/contract'
 import { dialSameNetwork } from '@runtime/transports/client'
@@ -415,7 +414,7 @@ describe.skipIf(process.platform === 'win32')('cate CLI', () => {
     const pair = async (uri: string, deviceName: string) => {
       const target = decodePairingUri(uri)
       const channel = await dialSameNetwork({ machineId: target.machineId, addresses: target.addresses, webSocket: nodeWebSocketFactory, timeoutMs: 3_000 })
-      await pairWithRuntime(channel, { deviceKeys: generateKeyPair(), deviceName, target, pins: new KnownRuntimes(createMemoryDeviceStore()) })
+      await pairWithRuntime(channel, { deviceKeys: generateKeyPair(), deviceName, target })
     }
     const devices = async () => (await workspace.machine.cap(pairingCapability).list()).map((device) => device.name)
 

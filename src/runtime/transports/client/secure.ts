@@ -4,15 +4,15 @@
 // (`pairWithRuntime`).
 
 import type { Link } from '@kernel/rpc/contract'
-import { connectToRuntime, type RuntimePins } from '../../security/client'
+import { connectToRuntime } from '../../security/client'
 import type { KeyPair, MessagePortLike, SecureChannel } from '../../security/contract'
 import { encodeOpening } from '../../pairing/contract'
 import { secureLink } from '../contract'
 
 export interface SecureConnectOptions {
   deviceKeys: KeyPair
-  machineId: string
-  pins: RuntimePins
+  /** The machine's pinned key. */
+  publicKey: Uint8Array
   timeoutMs?: number
 }
 
@@ -25,8 +25,7 @@ export interface SecureConnection {
 export async function openSecureConnection(port: MessagePortLike, options: SecureConnectOptions): Promise<SecureConnection> {
   const channel = await connectToRuntime(port, {
     deviceKeys: options.deviceKeys,
-    machineId: options.machineId,
-    pins: options.pins,
+    publicKey: options.publicKey,
     handshakeTimeoutMs: options.timeoutMs,
   })
   channel.send(encodeOpening({ type: 'connect' }))

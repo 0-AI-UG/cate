@@ -2,10 +2,10 @@
 // connection goes (closed, or the registry disposed).
 
 import type { WorkspaceConnection } from './connection'
-import type { WorkspaceConnections } from './registry'
+import type { Connections } from './registry'
 
 export function eachConnection(
-  connections: Pick<WorkspaceConnections, 'getSnapshot' | 'subscribe'>,
+  connections: Pick<Connections, 'getSnapshot' | 'subscribe'>,
   attach: (connection: WorkspaceConnection) => () => void,
 ): () => void {
   const attached = new Map<WorkspaceConnection, () => void>()

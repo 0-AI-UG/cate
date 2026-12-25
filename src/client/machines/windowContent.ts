@@ -6,7 +6,7 @@
 // `reconcileWindow` brings the window's state back to what the rule can show
 // whenever the list changes; views render `windowContent`.
 
-import type { WorkspaceEntry, WorkspaceListSnapshot } from './workspaceList'
+import type { MachineListSnapshot, WorkspaceEntry } from './machineList'
 
 export type WindowContent =
   | { kind: 'workspace'; workspaceId: string }
@@ -32,7 +32,7 @@ export interface WindowState {
 /** `state` with every workspace it names still listed: a selected one that
  *  left gives way to the next open one (or none), a dialog about one that
  *  left closes. Returns `state` itself when nothing changes. */
-export function reconcileWindow(state: WindowState, list: WorkspaceListSnapshot): WindowState {
+export function reconcileWindow(state: WindowState, list: Pick<MachineListSnapshot, 'entries' | 'open'>): WindowState {
   const listed = (id: string | null) => id === null || list.entries.some((e) => e.id === id)
   if (listed(state.selected) && listed(state.share)) return state
   return {

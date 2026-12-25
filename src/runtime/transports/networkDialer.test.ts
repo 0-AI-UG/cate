@@ -7,8 +7,6 @@ import { createLifecycleBus } from '@kernel/lifecycle/contract'
 import { createCapabilityProxy, RpcClient } from '@kernel/rpc/client'
 import { defineCapability, linkOver, method } from '@kernel/rpc/contract'
 import { RpcServer } from '@kernel/rpc/runtime'
-import { createMemoryDeviceStore } from '@kernel/state/contract'
-import { KnownRuntimes } from '@runtime/pairing/client'
 import { PairingService, type DevicesFile } from '@runtime/pairing/runtime'
 import { encodePublicKey, generateKeyPair, networkIdOf, type KeyPair } from '@runtime/security/contract'
 import { CateConnectError } from '@runtime/connect/contract'
@@ -19,6 +17,7 @@ import { createNetworkPeers, serveSameNetwork, type NetworkPeers, type SameNetwo
 
 const RUNTIME_KEYS = generateKeyPair()
 const MACHINE_ID = networkIdOf(RUNTIME_KEYS.publicKey)
+const PUBLIC_KEY = encodePublicKey(RUNTIME_KEYS.publicKey)
 const pingCap = defineCapability('ping', { methods: { ping: method<void, string>() } })
 
 let runtimeKeys: KeyPair
@@ -50,11 +49,9 @@ afterEach(async () => {
 
 function shell(overrides: Partial<NetworkDialerDeps> = {}) {
   const deviceKeys = generateKeyPair()
-  const pins = new KnownRuntimes(createMemoryDeviceStore())
   const host = createNetworkDialer({
     deviceKeys: () => deviceKeys,
     deviceName: () => 'laptop',
-    pins,
     webSocket: nodeWebSocketFactory,
     // Discovery stands in for mDNS, which the transports' own test covers.
     sameNetwork: (options) => dialSameNetwork({ ...options, discover: async (id) => (id === MACHINE_ID ? lan.addresses() : []) }),
@@ -62,7 +59,7 @@ function shell(overrides: Partial<NetworkDialerDeps> = {}) {
     cateConnect: () => Promise.reject(new Error('Cate Connect is not part of this test')),
     ...overrides,
   })
-  return { host, pins, deviceKeys }
+  return { host, deviceKeys }
 }
 
 async function ping(duplex: Awaited<ReturnType<NetworkDialer['dialNetwork']>>, keys: KeyPair) {
@@ -76,32 +73,26 @@ async function ping(duplex: Awaited<ReturnType<NetworkDialer['dialNetwork']>>, k
 }
 
 describe('network dialer', () => {
-  it('pairs from a link, pins the runtime key, then dials by key into the security layer', async () => {
-    const { host, pins, deviceKeys } = shell()
+  it('pairs from a link, then dials by the key it got into the security layer', async () => {
+    const { host, deviceKeys } = shell()
     const { uri } = pairing.createSecret('sameNetwork')
     const paired = await host.pair({ link: uri })
-    expect(paired).toEqual({ machineId: MACHINE_ID, endpoints: pairingEndpoints(lan.addresses(), 'sameNetwork'), publicKey: runtimeKeys.publicKey })
-    expect(await pins.get(MACHINE_ID)).toEqual(runtimeKeys.publicKey)
+    expect(paired).toEqual({ machineId: MACHINE_ID, endpoints: pairingEndpoints(lan.addresses(), 'sameNetwork'), publicKey: PUBLIC_KEY })
     expect(pairing.list()).toMatchObject([{ name: 'laptop' }])
 
     const [address, port] = lan.addresses()[0].split(':')
-    const duplex = await host.dialNetwork({ machineId: MACHINE_ID, endpoints: [{ kind: 'lan', address, port: Number(port) }] })
+    const duplex = await host.dialNetwork({ machineId: MACHINE_ID, publicKey: PUBLIC_KEY, endpoints: [{ kind: 'lan', address, port: Number(port) }] })
     expect(await ping(duplex, deviceKeys)).toBe('pong')
   })
 
   it('pairs from a typed code found by discovery', async () => {
-    const { host, pins } = shell()
+    const { host } = shell()
     const { code } = pairing.createSecret('sameNetwork')
     const paired = await host.pair({ link: code, deviceName: 'work laptop' })
     expect(paired.endpoints.every((endpoint) => endpoint.kind === 'lan')).toBe(true)
-    expect(await pins.get(MACHINE_ID)).toEqual(runtimeKeys.publicKey)
     expect(pairing.list()).toMatchObject([{ name: 'work laptop' }])
   })
 
-  it('refuses to dial a runtime it never paired with', async () => {
-    const { host } = shell()
-    await expect(host.dialNetwork({ machineId: MACHINE_ID, endpoints: [] })).rejects.toThrow()
-  })
 })
 
 describe('network dialer and a stranger on a known address', () => {
@@ -112,13 +103,12 @@ describe('network dialer and a stranger on a known address', () => {
     const strangerPeers = createNetworkPeers({ channels: { machine: (channel) => strangerRpc.serve(channel), workspace: (_id, channel) => channel.close() }, runtimeKeys: strangerKeys, pairing, handshakeTimeoutMs: 2_000 })
     const stranger = await serveSameNetwork({ machineId: MACHINE_ID, peers: strangerPeers, host: '127.0.0.1', port: 0, advertise: false, addresses: (port) => [`127.0.0.1:${port}`] })
     try {
-      const { host, deviceKeys, pins } = shell()
+      const { host, deviceKeys } = shell()
       await host.pair({ link: pairing.createSecret('sameNetwork').uri })
       const dialer = createNetworkDialer({
         deviceKeys: () => deviceKeys,
         deviceName: () => 'laptop',
-        pins,
-        webSocket: nodeWebSocketFactory,
+            webSocket: nodeWebSocketFactory,
         // The runtime itself is found a moment later, by discovery.
         sameNetwork: (options) => dialSameNetwork({
           ...options,
@@ -128,7 +118,7 @@ describe('network dialer and a stranger on a known address', () => {
         cateConnect: () => Promise.reject(new Error('Cate Connect is not part of this test')),
       })
       const [address, port] = stranger.addresses()[0].split(':')
-      const duplex = await dialer.dialNetwork({ machineId: MACHINE_ID, endpoints: [{ kind: 'lan', address, port: Number(port) }] })
+      const duplex = await dialer.dialNetwork({ machineId: MACHINE_ID, publicKey: PUBLIC_KEY, endpoints: [{ kind: 'lan', address, port: Number(port) }] })
       expect(await ping(duplex, deviceKeys)).toBe('pong')
     } finally {
       strangerPeers.dispose()
@@ -141,15 +131,14 @@ describe('network dialer when the same network fails', () => {
   const unreachable = (): never => { throw new SameNetworkUnreachableError('noAnswer', 'no answer') }
 
   it('tries Cate Connect for a runtime paired on the same network only', async () => {
-    const { host: pairer, deviceKeys, pins } = shell()
+    const { host: pairer, deviceKeys } = shell()
     await pairer.pair({ link: pairing.createSecret('sameNetwork').uri })
     const connected: string[] = []
     // Cate Connect stands in as a raw port to the same runtime.
     const host = createNetworkDialer({
       deviceKeys: () => deviceKeys,
       deviceName: () => 'phone',
-      pins,
-      webSocket: nodeWebSocketFactory,
+        webSocket: nodeWebSocketFactory,
       sameNetwork: async () => unreachable(),
       createPeer: () => { throw new Error('unused') },
       cateConnect: (machineId) => {
@@ -157,7 +146,7 @@ describe('network dialer when the same network fails', () => {
         return openWebSocket(nodeWebSocketFactory, sameNetworkUrl(lan.addresses()[0], MACHINE_ID)!)
       },
     })
-    const duplex = await host.dialNetwork({ machineId: MACHINE_ID, endpoints: pairingEndpoints(['10.9.9.9:1'], 'sameNetwork') })
+    const duplex = await host.dialNetwork({ machineId: MACHINE_ID, publicKey: PUBLIC_KEY, endpoints: pairingEndpoints(['10.9.9.9:1'], 'sameNetwork') })
     expect(connected).toEqual([MACHINE_ID])
     expect(await ping(duplex, deviceKeys)).toBe('pong')
   })
@@ -167,7 +156,7 @@ describe('network dialer when the same network fails', () => {
       sameNetwork: async () => unreachable(),
       cateConnect: () => Promise.reject(new CateConnectError('offline', 'The workspace is not online')),
     })
-    const error = await host.dialNetwork({ machineId: MACHINE_ID, endpoints: [] }).catch((e: unknown) => e)
+    const error = await host.dialNetwork({ machineId: MACHINE_ID, publicKey: PUBLIC_KEY, endpoints: [] }).catch((e: unknown) => e)
     expect(error).toBeInstanceOf(NetworkUnreachableError)
     expect((error as NetworkUnreachableError).failure).toEqual({ sameNetwork: 'noAnswer', connect: 'offline' })
     expect((error as Error).message).toBe('Its machine is asleep or off, or shares on its own network only.')

@@ -1,6 +1,6 @@
 // Where a listed workspace belongs: with the workspaces in
-// use, or with those not open. One rule every shell shows; the
-// machine's running workspaces the list does not show are `BackgroundRuntimes`.
+// use, or with those not open. One rule every shell shows; those that run
+// although the list does not show them are `backgroundWorkspaces`.
 //
 // A workspace is in use while it is connected, while it connects, and for a
 // short while after a dropped connection (sleep, a network change, an app

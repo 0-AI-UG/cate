@@ -1,0 +1,31 @@
+export {
+  MachineList,
+  backgroundWorkspaces,
+  groupByMachine,
+  workspaceLocation,
+  type ClientMachine,
+  type MachineGroup,
+  type MachineListOptions,
+  type MachineListSnapshot,
+  type WorkspaceEntry,
+} from './machineList'
+export { MACHINES_DOCUMENT } from './machinesFile'
+export { THIS_MACHINE, machineOf } from './address'
+export { reconcileWindow, selectionAfter, windowContent, type WindowContent, type WindowState } from './windowContent'
+export { pairMachine, pairErrorMessage, pairingMachineId, type PairDeps } from './pairing'
+export { createTrustStore, trustStore, type TrustApi, type TrustPrompt, type TrustStore } from './trust'
+export { joinRunning, openTrusted, subscribeWorkspacePhase, workspacePhase, workspacePhaseOf, type OpeningDeps, type WorkspacePhase } from './opening'
+export {
+  closeWarning,
+  overlappedWorkspace,
+  stopOverlapping,
+  stopWarning,
+  stopWorkspace,
+  stopWorkspaceWarning,
+  stoppingWarning,
+  stoppingWorkspaces,
+  workSummary,
+  type ConfirmStop,
+  type StoppingWorkspace,
+} from './leaving'
+export { RECONNECT_GRACE_MS, isReconnecting, placementChangesAt, workspacePlacement, type WorkspacePlacement } from './placement'

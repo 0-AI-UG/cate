@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { reconcileWindow, selectionAfter, windowContent } from './windowContent'
-import type { WorkspaceEntry } from './workspaceList'
+import type { WorkspaceEntry } from './machineList'
 
-const entry = (id: string): WorkspaceEntry => ({ kind: 'local', id, root: `/${id}`, name: id, lastOpenedAt: 0 })
+const entry = (id: string): WorkspaceEntry => ({ id, machine: 'this', root: `/${id}`, name: id, lastOpenedAt: 0, open: false, work: [], devices: [] })
 
 describe('windowContent', () => {
   it('shows the welcome screen with no workspace at all, or none of the listed selected', () => {
