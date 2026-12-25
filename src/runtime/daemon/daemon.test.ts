@@ -343,7 +343,7 @@ describe.skipIf(process.platform === 'win32')('workspaces of a machine', () => {
     fs.mkdirSync(inner)
     const { add, close } = client.cap(workspacesCapability)
     const refused = await add({ root: inner }).then(() => null, (err: { message: string; data?: unknown }) => err)
-    expect(refused?.message).toBe(`${inner} is inside the workspace ${root}, which is already open. Use that workspace instead, or close it and try again.`)
+    expect(refused?.message).toBe(`${inner} is inside the workspace ${root}, which is already open. Use that workspace instead, or stop it and try again.`)
     expect(refused?.data).toEqual({ nested: { id, root, inside: true } })
     await expect(add({ root: tmp })).rejects.toThrow(`${tmp} contains the workspace ${root}`)
     await close({ id })

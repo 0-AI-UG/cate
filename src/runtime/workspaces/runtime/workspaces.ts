@@ -136,8 +136,8 @@ export function createWorkspaces(deps: WorkspacesDeps): Workspaces {
       const inside = contains(other.root, root)
       if (!inside && !contains(root, other.root)) continue
       throw new RpcError('rejected', inside
-        ? `${root} is inside the workspace ${other.root}, which is already open. Use that workspace instead, or close it and try again.`
-        : `${root} contains the workspace ${other.root}, which is already open. Close it, then try again.`,
+        ? `${root} is inside the workspace ${other.root}, which is already open. Use that workspace instead, or stop it and try again.`
+        : `${root} contains the workspace ${other.root}, which is already open. Stop it, then try again.`,
       { nested: { id: other.id, root: other.root, inside } } satisfies NestedRefusal)
     }
   }
