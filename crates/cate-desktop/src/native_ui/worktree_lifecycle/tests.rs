@@ -335,14 +335,13 @@ fn one_confirmation_names_everything_a_discard_loses() {
         branch: Some(FilePath::Utf8("refs/heads/feature".into())),
         ..CheckoutSummary::default()
     };
-    let confirm = |document: &Document, worktrees: &[WorktreeId], checkout, close| {
-        discard_confirmation(document, worktrees, vec![checkout], close).unwrap()
+    let confirm = |document: &Document, worktrees: &[WorktreeId], checkout| {
+        discard_confirmation(document, worktrees, vec![checkout]).unwrap()
     };
     let shown = confirm(
         &document,
         std::slice::from_ref(&id),
         Checkout::Known(clean.clone(), 0),
-        true,
     );
     assert_eq!(shown.message, "Discard “Feature A”?");
     assert_eq!(
@@ -396,16 +395,11 @@ fn one_confirmation_names_everything_a_discard_loses() {
     }));
     let dirty = Checkout::Known(summary, lost);
     assert_eq!(
-        confirm(&document, std::slice::from_ref(&id), dirty.clone(), true).detail,
+        confirm(&document, std::slice::from_ref(&id), dirty).detail,
         "This deletes the parallel branch and everything in it.\n\
          Its 2 open panels will be closed.\n\
          WARNING: uncommitted changes here will be lost.\n\
          WARNING: 2 unpublished commits will be lost."
-    );
-    assert!(
-        confirm(&document, std::slice::from_ref(&id), dirty, false)
-            .detail
-            .contains("Its 2 open panels will move to the primary checkout.")
     );
 }
 
@@ -421,7 +415,6 @@ fn a_missing_or_unreadable_checkout_says_so() {
         &document,
         &[id.clone(), other],
         vec![Checkout::Missing, Checkout::Unknown],
-        true,
     )
     .unwrap();
     assert_eq!(shown.message, "Delete 2 worktrees?");
@@ -438,7 +431,7 @@ fn a_missing_or_unreadable_checkout_says_so() {
         panic!("{shown:?}");
     };
     assert!(entries.iter().all(|entry| entry.request.shown.is_none()));
-    assert!(discard_confirmation(&document, &[], Vec::new(), true).is_err());
+    assert!(discard_confirmation(&document, &[], Vec::new()).is_err());
 }
 
 /// One operation at a time: a request while another runs or while a
@@ -449,9 +442,7 @@ fn requests_wait_for_the_running_operation_and_the_open_confirmation() {
     let (document, id, _) = fixture();
     let confirmation = || {
         let checkouts = vec![Checkout::Missing];
-        Arc::new(
-            discard_confirmation(&document, std::slice::from_ref(&id), checkouts, true).unwrap(),
-        )
+        Arc::new(discard_confirmation(&document, std::slice::from_ref(&id), checkouts).unwrap())
     };
     let mut session = WorktreeLifecycle::default();
     session.act(WorktreeIntent::PrepareDiscard(vec![id.clone()]));

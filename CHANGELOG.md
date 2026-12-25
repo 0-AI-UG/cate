@@ -431,6 +431,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- Discarding a worktree in the Rust desktop always closes its panels. The setting that moved them to the main checkout instead is gone.
 - Update of a worktree in the Rust desktop takes the base branch as origin has it now and says how many commits it is behind. Fetch works without a remote named origin, and is no error without any remote.
 - Review branch in the Rust desktop shows what the current branch would bring into the picked one, as in Electron. Before, it showed the opposite.
 - The Worktrees menu of the Rust desktop has one line per worktree, which says the one thing that matters about its work: its pull request and checks, uncommitted files, or what there is to pull, push or publish. Pointing at a line shows its buttons, and its menu starts with the next step. The arrow keys, Enter and digits work, and merged worktrees collapse into one line that cleans them all up.

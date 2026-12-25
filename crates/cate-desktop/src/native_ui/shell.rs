@@ -46,7 +46,6 @@ pub(super) enum SettingsPage {
     Providers,
     Skills,
     Cli,
-    Worktrees,
     GitHub,
     Terminal,
     /// What this workspace's canvases do; `Canvas` is about this device.
@@ -77,11 +76,10 @@ enum Scope {
 
 impl SettingsPage {
     /// Legacy order: the workspace's pages first, agents first.
-    pub(super) const ALL: [Self; 15] = [
+    pub(super) const ALL: [Self; 14] = [
         Self::Providers,
         Self::Skills,
         Self::Cli,
-        Self::Worktrees,
         Self::GitHub,
         Self::Terminal,
         Self::WorkspaceCanvas,
@@ -100,7 +98,6 @@ impl SettingsPage {
             Self::Providers => "Agents",
             Self::Skills => "Skills",
             Self::Cli => "CLI",
-            Self::Worktrees => "Worktrees",
             Self::GitHub => "GitHub",
             Self::Terminal => "Terminal",
             Self::Availability => "Availability",
@@ -135,7 +132,6 @@ impl SettingsPage {
                 "allow control",
                 "install cate cli skill",
             ],
-            Self::Worktrees => &["worktrees", "close panels when discarding a worktree"],
             Self::GitHub => &[
                 "github",
                 "source control providers",
@@ -204,7 +200,6 @@ impl SettingsPage {
             Self::Providers => "Hide Agents",
             Self::Skills => "Hide Skills",
             Self::Cli => "Hide CLI",
-            Self::Worktrees => "Hide Worktrees",
             Self::GitHub => "Hide GitHub",
             Self::Terminal => "Hide Terminal Settings",
             Self::WorkspaceCanvas => "Hide Workspace Canvas Settings",
@@ -223,7 +218,7 @@ impl SettingsPage {
     fn group_glyph(self) -> Glyph {
         match self {
             Self::Providers | Self::Skills | Self::Cli => Glyph::Sparkles,
-            Self::Worktrees | Self::GitHub => Glyph::GitBranch,
+            Self::GitHub => Glyph::GitBranch,
             Self::Terminal
             | Self::WorkspaceCanvas
             | Self::Editor
@@ -260,7 +255,6 @@ impl SettingsPage {
             Self::Providers
             | Self::Skills
             | Self::Cli
-            | Self::Worktrees
             | Self::GitHub
             | Self::Terminal
             | Self::WorkspaceCanvas
@@ -272,7 +266,7 @@ impl SettingsPage {
     fn group(self) -> &'static str {
         match self {
             Self::Providers | Self::Skills | Self::Cli => "Agents",
-            Self::Worktrees | Self::GitHub => "Source control",
+            Self::GitHub => "Source control",
             Self::Terminal
             | Self::WorkspaceCanvas
             | Self::Editor
@@ -328,7 +322,6 @@ pub(super) struct OpenPages {
     /// The Skills page: this workspace's skill sources.
     pub skills: bool,
     pub cli: bool,
-    pub worktrees: bool,
     pub terminal: bool,
     pub canvas: bool,
     pub availability: bool,
@@ -341,7 +334,6 @@ impl OpenPages {
         match page {
             SettingsPage::Skills => Some(self.skills),
             SettingsPage::Cli => Some(self.cli),
-            SettingsPage::Worktrees => Some(self.worktrees),
             SettingsPage::Terminal => Some(self.terminal),
             SettingsPage::WorkspaceCanvas => Some(self.canvas),
             SettingsPage::Availability => Some(self.availability),
@@ -430,7 +422,6 @@ impl WorkspacesView {
             } => OpenPages {
                 skills: skills.sources.open,
                 cli: workspace_settings.viewing(SettingsViewer::Cli),
-                worktrees: workspace_settings.viewing(SettingsViewer::Worktrees),
                 terminal: workspace_settings.viewing(SettingsViewer::Terminal),
                 canvas: workspace_settings.viewing(SettingsViewer::Canvas),
                 availability: power.open,
@@ -501,10 +492,6 @@ impl WorkspacesView {
                     SettingsPage::Cli => Request::WorkspaceSettings {
                         folder,
                         intent: WorkspaceSettingsIntent::Toggle(SettingsViewer::Cli),
-                    },
-                    SettingsPage::Worktrees => Request::WorkspaceSettings {
-                        folder,
-                        intent: WorkspaceSettingsIntent::Toggle(SettingsViewer::Worktrees),
                     },
                     SettingsPage::Terminal => Request::WorkspaceSettings {
                         folder,
@@ -723,7 +710,6 @@ impl WorkspacesView {
             SettingsPage::Providers
             | SettingsPage::Skills
             | SettingsPage::Cli
-            | SettingsPage::Worktrees
             | SettingsPage::GitHub
             | SettingsPage::Terminal
             | SettingsPage::WorkspaceCanvas
@@ -1556,7 +1542,6 @@ mod tests {
     const NONE: OpenPages = OpenPages {
         skills: false,
         cli: false,
-        worktrees: false,
         terminal: false,
         canvas: false,
         availability: false,
@@ -1636,7 +1621,6 @@ mod tests {
                 ("Agents", "Hide Agents"),
                 ("Skills", "Hide Skills"),
                 ("CLI", "Hide CLI"),
-                ("Worktrees", "Hide Worktrees"),
                 ("GitHub", "Hide GitHub"),
                 ("Terminal Settings", "Hide Terminal Settings"),
                 (
@@ -1680,7 +1664,7 @@ mod tests {
             navigation_rows(SettingsPage::Browser, "", Scope::Workspace),
             [
                 group(SettingsPage::Providers, false),
-                group(SettingsPage::Worktrees, false),
+                group(SettingsPage::GitHub, false),
                 group(SettingsPage::Terminal, false),
                 group(SettingsPage::Availability, false),
             ]

@@ -94,8 +94,6 @@ pub(crate) struct HostGit<'a> {
     pub identity: &'a Arc<GitIdentity>,
     /// Their login shell names the user's Git and its environment.
     pub sessions: Option<&'a crate::TerminalSessions>,
-    /// Whether discarding a worktree closes its panels.
-    pub close_worktree_panels: bool,
 }
 
 pub(crate) async fn call(
@@ -110,7 +108,6 @@ pub(crate) async fn call(
         credential,
         identity: git_identity,
         sessions,
-        close_worktree_panels,
     } = host;
     match rpc::Call::decode(request.method, request.params) {
         Ok(rpc::Call::Worktrees(())) => {
@@ -327,9 +324,7 @@ pub(crate) async fn call(
                 Err(error) => return Reply::Error(error),
             };
             bounded_reply::<rpc::ForgetMissingWorktrees>(
-                trust
-                    .forget_missing_worktrees(document, request, git, close_worktree_panels)
-                    .await,
+                trust.forget_missing_worktrees(document, request, git).await,
             )
         }
         Ok(rpc::Call::MoveEditor(request)) => bounded_reply::<rpc::MoveEditor>(
@@ -448,9 +443,7 @@ pub(crate) async fn call(
                 Err(error) => return Reply::Error(error),
             };
             bounded_reply::<rpc::DiscardWorktree>(
-                trust
-                    .discard_worktree(document, request, git, close_worktree_panels)
-                    .await,
+                trust.discard_worktree(document, request, git).await,
             )
         }
         Ok(rpc::Call::VerifyWorktreeArchive(request)) => {
@@ -1090,7 +1083,7 @@ pub(crate) async fn discard_agent_worktree(
         shown: None,
         discard: Default::default(),
     };
-    trust.discard_worktree(document, request, git, false).await
+    trust.discard_worktree(document, request, git).await
 }
 
 async fn github_cli(sessions: Option<&crate::TerminalSessions>) -> Option<github::GitHubCli> {

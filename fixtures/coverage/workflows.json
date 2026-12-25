@@ -57486,8 +57486,7 @@
             "line": 35,
             "column": 1
           },
-          "path": "crates/cate-engine/tests/phase2_desktop_workspace_files.rs",
-          "test": "closing_worktree_panels_setting_writes_through_the_workspace_service"
+          "exclusion": "Electron PR #904 removes closeWorktreePanelsOnDelete: discarding a worktree always closes its panels."
         },
         {
           "source": {

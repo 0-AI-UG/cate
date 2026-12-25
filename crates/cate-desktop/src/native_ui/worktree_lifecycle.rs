@@ -29,7 +29,6 @@ use cate_protocol::{
         WorktreePullRequest, WorktreePullRequestReport, WorktreePullRequestsRequest,
         WorktreeReports, WorktreeRepositorySelection, WorktreeSummaryRequest,
     },
-    runtime_rpc::{WorkspaceSettings, WorkspaceSettingsFeed},
 };
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -462,21 +461,12 @@ async fn pull_request(
 /// What discarding a worktree loses, one line each (legacy `warning`).
 /// Commits count when no other branch, remote branch, tag or merged pull
 /// request has them.
-fn warnings(
-    document: &Document,
-    id: &WorktreeId,
-    checkout: &Checkout,
-    close_panels: bool,
-) -> Vec<String> {
+fn warnings(document: &Document, id: &WorktreeId, checkout: &Checkout) -> Vec<String> {
     let bound = bound_panels(document, id).count();
     let mut lines = Vec::new();
     if bound > 0 {
         let panels = plural(bound, "open panel", "open panels");
-        lines.push(if close_panels {
-            format!("Its {panels} will be closed.")
-        } else {
-            format!("Its {panels} will move to the primary checkout.")
-        });
+        lines.push(format!("Its {panels} will be closed."));
     }
     if matches!(checkout, Checkout::Known(summary, _) if summary.dirty()) {
         lines.push("WARNING: uncommitted changes here will be lost.".into());
@@ -507,12 +497,11 @@ fn discard_confirmation(
     document: &Document,
     worktrees: &[WorktreeId],
     checkouts: Vec<Checkout>,
-    close_panels: bool,
 ) -> Result<WorktreeConfirmation, String> {
     let mut entries = Vec::new();
     let mut lost = Vec::new();
     for (id, checkout) in worktrees.iter().zip(checkouts) {
-        lost.push(warnings(document, id, &checkout, close_panels));
+        lost.push(warnings(document, id, &checkout));
         let shown = match checkout {
             Checkout::Known(summary, _) => Some(summary),
             Checkout::Missing | Checkout::Unknown => None,
@@ -539,12 +528,9 @@ fn discard_confirmation(
         }
         ([], _) => return Err("Select a worktree to discard.".into()),
         _ => {
-            let panels = if close_panels {
-                "This deletes their checkouts and branches and closes their panels."
-            } else {
-                "This deletes their checkouts and branches."
-            };
-            let mut parts = vec![panels.to_owned()];
+            let mut parts = vec![
+                "This deletes their checkouts and branches and closes their panels.".to_owned(),
+            ];
             parts.extend(entries.iter().zip(&lost).map(|(entry, lost)| {
                 let mut lines = vec![format!("“{}”", entry.label)];
                 lines.extend(lost.iter().cloned());
@@ -564,16 +550,6 @@ fn discard_confirmation(
     })
 }
 
-/// Whether discarding a worktree closes its panels.
-fn closes_panels(settings: &WorkspaceSettingsFeed) -> bool {
-    let (WorkspaceSettingsFeed::Snapshot { values, .. }
-    | WorkspaceSettingsFeed::Change { patch: values, .. }) = settings;
-    values
-        .get("closeWorktreePanelsOnDelete")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(true)
-}
-
 async fn prepare_discard(
     client: &RepositoryRequests,
     document: &Document,
@@ -591,10 +567,6 @@ async fn prepare_discard(
             Some(FilePath::Utf8(format!("refs/heads/{branch}")))
         })
         .collect();
-    let settings = client
-        .call::<WorkspaceSettings>(&())
-        .await
-        .map_err(|error| failed("Reading the workspace settings", &error))?;
     let inventory = client
         .call::<rpc::Worktrees>(&())
         .await
@@ -603,7 +575,7 @@ async fn prepare_discard(
     for id in worktrees {
         read.push(read_checkout(client, document, &inventory, id, &discarding).await);
     }
-    discard_confirmation(document, worktrees, read, closes_panels(&settings))
+    discard_confirmation(document, worktrees, read)
 }
 
 fn failed(what: &str, error: &DocumentTransportError) -> String {

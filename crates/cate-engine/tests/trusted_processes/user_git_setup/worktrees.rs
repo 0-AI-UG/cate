@@ -18,7 +18,6 @@ use cate_protocol::{
         ForgetMissingWorktreesRequest, InitializeRepository, WorktreeRepositorySelection,
         WorktreeSummaries, WorktreeSummary, WorktreeSummaryRequest, Worktrees,
     },
-    runtime_rpc::{SetWorkspaceSetting, WorkspaceSettingChange},
     terminal_rpc as terminal,
 };
 use std::{
@@ -353,68 +352,6 @@ fn a_commit_on_two_branches_is_lost_only_when_both_go() {
         call::<DiscardWorktree>(&mut workspace.peer, &request(&one, Some(alone))).await;
         refused::<DiscardWorktree>(&mut workspace.peer, &request(&two, Some(shown))).await;
         assert!(two.path.exists());
-    });
-}
-
-#[test]
-fn panels_move_to_the_primary_checkout_when_the_setting_is_off() {
-    run_with(async |workspace| {
-        call::<SetWorkspaceSetting>(
-            &mut workspace.peer,
-            &WorkspaceSettingChange {
-                key: "closeWorktreePanelsOnDelete".into(),
-                value: false.into(),
-            },
-        )
-        .await;
-        let checkout = checkout(workspace, "topic").await;
-        let shell = open(
-            workspace,
-            1,
-            "shell",
-            PanelKind::Terminal,
-            Some(&checkout.id),
-        )
-        .await;
-        open(
-            workspace,
-            2,
-            "review",
-            PanelKind::Review,
-            Some(&checkout.id),
-        )
-        .await;
-        let running = start_program(workspace, &shell).await;
-        let mut asked = request(&checkout, Some(summary(workspace, &checkout).await));
-        refused::<DiscardWorktree>(&mut workspace.peer, &asked).await;
-        asked.discard = agree(workspace, &[&shell]).await;
-        call::<DiscardWorktree>(&mut workspace.peer, &asked).await;
-
-        let document = document(workspace).await;
-        assert_eq!(document.panels.len(), 2);
-        assert!(
-            document
-                .panels
-                .values()
-                .all(|panel| panel.worktree.is_none())
-        );
-        assert!(document.worktrees.is_empty());
-        // The terminal's program ended with its folder; its shell is new.
-        let sessions = session_catalog(&mut workspace.peer).await.sessions;
-        let session = sessions.iter().find(|item| item.id.panel == shell).unwrap();
-        assert!(session.id.generation > 1, "{session:?}");
-        timeout(Duration::from_secs(5), async {
-            while terminal_catalog(&mut workspace.peer)
-                .await
-                .terminals
-                .iter()
-                .any(|entry| entry.cursor.terminal == running && entry.foreground.is_some())
-            {
-                sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
     });
 }
 
