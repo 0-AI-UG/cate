@@ -300,6 +300,11 @@ fn a_commit_tells_its_counts_and_opens_the_working_file() {
     app.wait_element("Heading", "Changes");
     app.wait_element("AXStaticText", "1 file, +1 −0");
     app.click("AXButton", "History");
+    let row = app.wait_element("AXButton", "Second");
+    let author = git(&project, &["show", "-s", "--format=%an"]);
+    let made = format!("{}, {}, ", &hash[..7], author.trim());
+    let age = row.help.strip_prefix(&made).expect(&row.help);
+    assert!(age == "just now" || age.ends_with("m ago"), "{age}");
     app.click_settled("Second");
     app.wait_element("Heading", &format!("Commit {}", &hash[..8]));
     app.wait_element("AXStaticText", "2 files, +2 −2");

@@ -46,6 +46,9 @@ use combined::{CombinedRepository, CombinedRow};
 #[path = "repository_branches.rs"]
 mod branches;
 
+#[path = "repository_history.rs"]
+mod history;
+
 #[path = "repository_worktrees.rs"]
 pub(super) mod worktrees;
 
@@ -1322,50 +1325,7 @@ impl RepositoryPane {
         let border = cx.theme().border;
         let rows = match self.snapshot.sources.as_ref()? {
             RepositorySources::Branches(inventory) => self.branch_list(inventory, cx),
-            RepositorySources::History(history) => {
-                let mut rows = div()
-                    .id("repository-comparison-sources")
-                    .max_h(ui_px(164.0))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap_1();
-                for commit in &history.commits {
-                    let hash = commit.hash.clone();
-                    let short = hash.chars().take(12).collect::<String>();
-                    let button = Button::new(format!("repository-commit-{hash}"))
-                        .accessibility_label(commit.title.clone())
-                        .w_full()
-                        .child(
-                            div()
-                                .flex()
-                                .w_full()
-                                .items_center()
-                                .justify_between()
-                                .gap_2()
-                                .child(div().min_w_0().truncate().child(commit.title.clone()))
-                                .child(div().flex_none().text_xs().child(short)),
-                        );
-                    rows = rows.child(if commit.shallow {
-                        button.disabled(true)
-                    } else {
-                        let checkout = self.snapshot.checkout.clone();
-                        let history = Arc::clone(history);
-                        bind_button_action(button, cx, move |view, _, cx| {
-                            (view.on_action)(RepositoryAction::CompareCommit {
-                                checkout: checkout.clone(),
-                                history: Arc::clone(&history),
-                                hash: hash.clone(),
-                            });
-                            cx.stop_propagation();
-                        })
-                    });
-                }
-                if history.commits.is_empty() {
-                    rows = rows.child("No commits");
-                }
-                rows.into_any_element()
-            }
+            RepositorySources::History(history) => self.commit_list(history, cx),
             RepositorySources::Worktrees(_) => return None,
         };
         Some(
