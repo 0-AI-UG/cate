@@ -47,6 +47,7 @@ mod terminal_program;
 mod terminal_selection;
 mod terminal_web_links;
 mod text_menu;
+mod toolbar;
 mod usage;
 mod wallpaper;
 mod windows;

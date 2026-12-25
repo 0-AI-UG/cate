@@ -59,45 +59,45 @@ const LABEL: &str = "AXUserInterfaceTooltip";
 fn a_label_shows_on_rest_with_its_key_and_goes_with_the_pointer() {
     let mut app = App::start("hover-label", &[], None);
     app.key("c");
-    let (hand, label) = app.wait_label("Hand Tool", "Hand tool \u{2325} \u{2318} 2");
-    assert_eq!(hand.help, "Hand tool");
-    assert!((label.center().0 - hand.center().0).abs() < 1.0);
-    assert!((label.y + label.height - (hand.y - 4.0)).abs() < 1.0);
+    let (tool, label) = app.wait_label("Select Tool", "Select tool \u{2303} SPACE");
+    assert_eq!(tool.help, "Select tool");
+    assert!((label.center().0 - tool.center().0).abs() < 1.0);
+    assert!((label.y + label.height - (tool.y - 4.0)).abs() < 1.0);
 
-    let away = (hand.center().0, hand.y - 200.0);
+    let away = (tool.center().0, tool.y - 200.0);
     app.point_at(away);
     app.wait_no_label();
 
     // A press says it too: no label until the pointer comes again.
-    app.wait_label("Hand Tool", "Hand tool \u{2325} \u{2318} 2");
-    app.press_at(MouseButton::Left, hand.center());
+    app.wait_label("Select Tool", "Select tool \u{2303} SPACE");
+    app.press_at(MouseButton::Left, tool.center());
     app.wait_no_label();
-    app.point_at((hand.center().0 + 2.0, hand.center().1));
+    app.point_at((tool.center().0 + 2.0, tool.center().1));
     std::thread::sleep(REST);
     assert!(app.label().is_none(), "the label came back after a press");
     app.point_at(away);
     std::thread::sleep(REST);
-    app.wait_label("Hand Tool", "Hand tool \u{2325} \u{2318} 2");
+    app.wait_label("Hand Tool", "Hand tool \u{2303} SPACE");
 
     app.key("escape");
     app.wait_no_label();
-    app.point_at((hand.center().0 + 2.0, hand.center().1));
+    app.point_at((tool.center().0 + 2.0, tool.center().1));
     std::thread::sleep(REST);
     assert!(app.label().is_none(), "the label came back after Escape");
 }
 
-/// The label of Hand tool after `change` in the shortcut settings.
-fn hand_label_after(app: &mut App, change: impl FnOnce(&mut App), label: &str) {
+/// The label of the tool button after `change` in the shortcut settings.
+fn tool_label_after(app: &mut App, change: impl FnOnce(&mut App), label: &str) {
     app.key("cmd-,");
     app.click("AXTextField", "Search settings");
-    app.text("hand tool");
+    app.text("toggle select");
     app.click("AXButton", "Shortcuts");
     change(app);
     // The first Escape clears the search.
     app.key("escape");
     app.key("escape");
     app.wait_gone("AXWindow", "Settings");
-    app.wait_label("Hand Tool", label);
+    app.wait_label("Select Tool", label);
     app.point_at((600.0, 300.0));
     app.wait_no_label();
 }
@@ -107,22 +107,25 @@ fn the_key_in_a_label_follows_the_shortcut_settings() {
     let mut app = App::start("hover-shortcut", &[], None);
     app.key("c");
     let press = |app: &mut App, key: &str, button: &str| {
-        let row = format!("Hand Tool shortcut {key}");
+        let row = format!("Toggle Select / Hand Tool shortcut {key}");
         let button = app.wait_for(&row, |app| app.find_in(&row, "AXButton", button));
         app.press_at(MouseButton::Left, button.center());
     };
     let record = |app: &mut App| {
-        press(app, "\u{2325}\u{2318}2", "\u{2325}\u{2318}2");
+        press(app, "\u{2303}Space", "\u{2303}Space");
         app.wait_element("AXButton", "Press keys\u{2026}");
         app.key("cmd-shift-j");
-        app.wait_element("AXGroup", "Hand Tool shortcut \u{21e7}\u{2318}J");
+        app.wait_element(
+            "AXGroup",
+            "Toggle Select / Hand Tool shortcut \u{21e7}\u{2318}J",
+        );
     };
-    hand_label_after(&mut app, record, "Hand tool \u{21e7} \u{2318} J");
+    tool_label_after(&mut app, record, "Select tool \u{21e7} \u{2318} J");
     let clear = |app: &mut App| {
         press(app, "\u{21e7}\u{2318}J", "Disable shortcut");
-        app.wait_element("AXGroup", "Hand Tool shortcut None");
+        app.wait_element("AXGroup", "Toggle Select / Hand Tool shortcut None");
     };
-    hand_label_after(&mut app, clear, "Hand tool");
+    tool_label_after(&mut app, clear, "Select tool");
 }
 
 #[test]
