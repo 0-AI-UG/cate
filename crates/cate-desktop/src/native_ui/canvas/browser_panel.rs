@@ -3,7 +3,7 @@ use crate::native_ui::{
     app_menu::OpenDetachedBrowserSettings,
     bind_button_action, browser_tabs,
     design::{
-        ActiveCateTheme, Glyph, MenuButton, MenuRow, RowIcon, Tipped, area_in_window, button,
+        self, ActiveCateTheme, Glyph, MenuButton, MenuRow, RowIcon, Tipped, area_in_window, button,
         dialog_has_keyboard, icon, menu_open, metrics,
     },
     editor::MarkdownWebLink,
@@ -2601,11 +2601,8 @@ impl BrowserSizeForm {
 
 /// A whole number of points, as near to the typed one as a page can be.
 fn typed_side(text: &str) -> Option<u16> {
-    let side: f64 = text.trim().parse().ok()?;
-    let side = side
-        .round()
-        .clamp(1.0, f64::from(MAX_BROWSER_VIEWPORT_SIDE));
-    side.is_finite().then_some(side as u16)
+    let side = design::whole_number(text)?.clamp(1, u64::from(MAX_BROWSER_VIEWPORT_SIDE));
+    u16::try_from(side).ok()
 }
 
 #[cfg(test)]

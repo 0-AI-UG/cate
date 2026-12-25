@@ -163,20 +163,6 @@ impl Patch {
         Some(Self { hunks })
     }
 
-    /// One hunk of an apply-patch section, whose place is not reported.
-    pub(crate) fn section<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<Self> {
-        let mut text = String::from("@@ -1 +1 @@\n");
-        for line in lines {
-            text.push_str(line);
-            text.push('\n');
-        }
-        Self::parse(&text)
-    }
-
-    pub(crate) fn join(&mut self, other: Self) {
-        self.hunks.extend(other.hunks);
-    }
-
     /// Whether any line was added or removed.
     pub(crate) fn changes_lines(&self) -> bool {
         self.counts() != (0, 0)

@@ -135,14 +135,14 @@ fn the_compact_toolbar_shows_its_cards_and_labels_beside_it() {
     // The key of the worktrees opens the column for as long as they are open.
     app.key("alt-cmd-w");
     app.wait_element("AXMenu", "Worktrees");
-    app.wait_element("AXButton", "Hand Tool");
+    app.wait_element("AXButton", "Select Tool");
     app.key("escape");
-    app.wait_gone("AXButton", "Hand Tool");
+    app.wait_gone("AXButton", "Select Tool");
 
     app.click("AXButton", "Toolbar");
-    let (hand, label) = app.wait_label("Hand Tool", "Hand tool \u{2325} \u{2318} 2");
-    assert!((label.x - (hand.x + hand.width + 6.0)).abs() < 1.0);
-    assert!((label.center().1 - hand.center().1).abs() < 1.0);
+    let (tool, label) = app.wait_label("Select Tool", "Select tool \u{2303} SPACE");
+    assert!((label.x - (tool.x + tool.width + 6.0)).abs() < 1.0);
+    assert!((label.center().1 - tool.center().1).abs() < 1.0);
     for (button, name, width) in [
         ("Add Terminal", "Start an agent", 176.0),
         (WORKTREES, "Worktrees", 256.0),

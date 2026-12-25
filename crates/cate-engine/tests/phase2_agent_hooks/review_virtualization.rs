@@ -25,33 +25,25 @@ async fn review_record_child() {
         let provider = std::env::var("CATE_REVIEW_PROVIDER").unwrap();
         let cwd = std::env::current_dir().unwrap();
         let (mut read, mut write) = hook_peer().await;
-        let (session, path, text, tool, input, result) = match provider.as_str() {
+        let (session, path, text, tool) = match provider.as_str() {
             "codex" => {
                 let lines = std::env::var("CATE_REVIEW_LINES").unwrap().parse().unwrap();
-                let text = large_file(lines);
-                let mut patch = "*** Begin Patch\n*** Add File: large.ts\n".to_owned();
-                for line in text.lines() {
-                    patch.push('+');
-                    patch.push_str(line);
-                    patch.push('\n');
-                }
-                patch.push_str("*** End Patch\n");
-                ("long-session", "large.ts", text, "apply_patch", json!({"command": patch}), json!("Exit code: 0\nOutput:\nSuccess. Updated the following files:\n"))
+                ("long-session", "large.ts", large_file(lines), "apply_patch")
             }
-            "claude" => {
-                let text = "another provider\n";
-                ("11111111-2222-4333-8444-555555555555", "other.ts", text.to_owned(), "Write", json!({"file_path": "other.ts", "content": text}), json!({"filePath": "other.ts", "content": text, "type": "create"}))
-            }
+            "claude" => ("11111111-2222-4333-8444-555555555555", "other.ts", "another provider\n".to_owned(), "Write"),
             _ => panic!("the Review fixture rejected provider {provider:?}"),
         };
-        let start = json!({"hook_event_name": "UserPromptSubmit", "session_id": session, "cwd": cwd, "turn_id": "review-turn"});
-        call::<api::ReportAgentHook>(&mut read, &mut write, 1, &api::AgentHookReport { payload: start.as_object().unwrap().clone() }).await;
-        fs::write(path, text).unwrap();
-        let edit = json!({
-            "hook_event_name": "PostToolUse", "session_id": session, "cwd": cwd, "turn_id": "review-turn",
-            "tool_name": tool, "tool_use_id": "review-change", "tool_input": input, "tool_response": result,
-        });
-        call::<api::ReportAgentHook>(&mut read, &mut write, 2, &api::AgentHookReport { payload: edit.as_object().unwrap().clone() }).await;
+        for (request, event) in (1..).zip(["UserPromptSubmit", "PreToolUse", "PostToolUse"]) {
+            let mut payload = json!({"hook_event_name": event, "session_id": session, "cwd": cwd, "turn_id": "review-turn"});
+            if event != "UserPromptSubmit" {
+                payload["tool_name"] = tool.into();
+                payload["tool_use_id"] = "review-change".into();
+            }
+            if event == "PostToolUse" {
+                fs::write(path, &text).unwrap();
+            }
+            call::<api::ReportAgentHook>(&mut read, &mut write, request, &api::AgentHookReport { payload: payload.as_object().unwrap().clone() }).await;
+        }
         drop((read, write));
         fs::write(format!("{provider}-review-ready"), b"").unwrap();
         // Keep the provider alive until the runtime removes the panel or shuts
@@ -78,6 +70,7 @@ async fn check_review_rows(lines: usize) {
         let home = root.join("home");
         fs::create_dir(&workspace).unwrap();
         fs::create_dir(&home).unwrap();
+        commit_all(&workspace, &["*-review-ready"]);
         let target = std::env::current_exe().unwrap();
         let profiles = [(AgentProvider::Codex, "codex"), (AgentProvider::ClaudeCode, "claude")]
             .into_iter().map(|(provider, label)| {
@@ -110,9 +103,9 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_REVIEW_CHILD" --ignored --exact review_virtual
         let serving = tokio::spawn(runtime.serve(async { let _ = stopped.await; }));
         let (mut read, mut write) = owner_peer(&config).await;
         let source = launch_terminal(&mut read, &mut write, 1, &codex, AgentProvider::Codex).await;
+        wait_for_file(&workspace.join("codex-review-ready")).await;
         let other = launch_terminal(&mut read, &mut write, 3, &claude, AgentProvider::ClaudeCode).await;
         let mut peer = ActivityPeer { read, write, next_request: 5 };
-        wait_for_file(&workspace.join("codex-review-ready")).await;
         wait_for_file(&workspace.join("claude-review-ready")).await;
         assert_eq!(fs::read_to_string(workspace.join("large.ts")).unwrap(), large_file(lines));
 

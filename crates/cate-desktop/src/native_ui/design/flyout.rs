@@ -11,7 +11,11 @@ use gpui_kit::{
     base::animation::cubic_bezier, deferred, div, hsla, linear_color_stop, linear_gradient, point,
     prelude::*, px, size,
 };
-use std::time::{Duration, Instant};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 const SLIDE: Duration = Duration::from_millis(200);
 /// How far the card is inset from each side of its bar.
@@ -22,6 +26,8 @@ const SHADOW: f32 = 32.0;
 const GAP: f32 = 10.0;
 /// Kept free towards the window's edges.
 const MARGIN: f32 = 8.0;
+/// The highest a popup of the toolbar gets.
+const POPUP: f32 = 520.0;
 
 /// A card on its way out of its bar, or back.
 #[derive(Clone, Copy, Debug)]
@@ -51,7 +57,7 @@ impl Slide {
     }
 
     /// How much of the card is out, and whether it still moves.
-    fn out(&self, cx: &App) -> (f32, bool) {
+    pub fn out(&self, cx: &App) -> (f32, bool) {
         let passed = self.since.elapsed().as_secs_f32() / SLIDE.as_secs_f32();
         if passed >= 1.0 || cx.reduce_motion() {
             return (if self.open { 1.0 } else { 0.0 }, false);
@@ -62,6 +68,68 @@ impl Slide {
             1.0 - cubic_bezier(0.4, 0.0, 1.0, 1.0)(passed)
         };
         (out, true)
+    }
+}
+
+/// How high a popup of the toolbar gets before it scrolls: over the horizontal
+/// bar, or beside `control`, with whose bottom it is lined up.
+pub(in crate::native_ui) fn popup_height(
+    control: Option<Bounds<Pixels>>,
+    window: &Window,
+) -> Pixels {
+    let rem = window.rem_size();
+    room(
+        control.map(|control| control.bottom()),
+        window.viewport_size().height,
+        rem,
+    )
+}
+
+fn room(bottom: Option<Pixels>, window: Pixels, rem: Pixels) -> Pixels {
+    let free = match bottom {
+        None => window * 0.6,
+        Some(bottom) => bottom - ui_px(12.0).to_pixels(rem),
+    };
+    ui_px(POPUP).to_pixels(rem).min(free)
+}
+
+/// The height of a card whose content changes: it glides from the one it shows
+/// to the one the content needs.
+#[derive(Clone, Default)]
+pub(in crate::native_ui) struct Glide(Rc<Cell<Option<Heights>>>);
+
+#[derive(Clone, Copy)]
+struct Heights {
+    from: Pixels,
+    to: Pixels,
+    slide: Slide,
+}
+
+impl Glide {
+    /// How high the card is now, and whether that still changes; none before
+    /// its content was measured.
+    pub fn height(&self, cx: &App) -> Option<(Pixels, bool)> {
+        let heights = self.0.get()?;
+        let (done, moves) = heights.slide.out(cx);
+        Some((heights.from + (heights.to - heights.from) * done, moves))
+    }
+
+    /// The content needs this height. Whether that is news.
+    pub fn settle(&self, to: Pixels, cx: &App) -> bool {
+        let shown = self.height(cx).map(|(height, _)| height);
+        if self
+            .0
+            .get()
+            .is_some_and(|heights| (heights.to - to).abs() < px(0.5))
+        {
+            return false;
+        }
+        self.0.set(Some(Heights {
+            from: shown.unwrap_or(to),
+            to,
+            slide: Slide::opening(),
+        }));
+        shown.is_some()
     }
 }
 
@@ -238,5 +306,19 @@ impl Element for Card {
         cx: &mut App,
     ) {
         window.with_content_mask(*mask, |window| self.card.paint(window, cx));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_popup_is_at_most_520_points_high() {
+        let room = |bottom: Option<f32>, window| room(bottom.map(px), px(window), px(13.0));
+        assert_eq!(room(None, 1400.0), px(520.0));
+        assert_eq!(room(None, 500.0), px(300.0));
+        assert_eq!(room(Some(900.0), 1400.0), px(520.0));
+        assert_eq!(room(Some(412.0), 1400.0), px(400.0));
     }
 }

@@ -13,19 +13,19 @@ mod theme;
 mod tip;
 
 pub(super) use controls::{
-    backdrop, button, card, dialog_border, icon, icon_button, inline_notice, logo, primary_button,
-    read_text, section_label, setting_row,
+    Tone, backdrop, button, card, dialog_border, icon, icon_button, inline_notice, logo,
+    primary_button, read_text, section_label, setting_row, whole_number,
 };
 pub(super) use dialog::{dialog, dialog_gave_back, dialog_has_keyboard, modal};
-pub(super) use flyout::{Slide, attached, beside};
+pub(super) use flyout::{Slide, attached, beside, popup_height};
 pub(super) use hover::{Does, Due, HoverIntent, HoverPart, Leave, Next};
 pub(super) use icons::{Assets, Glyph};
 pub(super) use keys::{kbd, keys_of};
 pub(super) use list_nav::digit_of;
 pub(super) use menu::{
-    At, Bar, Menu, MenuButton, MenuRow, Picked, RowIcon, active_row, close_menu, install_menus,
-    menu_covers, menu_open, menu_shows, select, show_choices, show_flyout, show_menu, top_layer,
-    update_menu,
+    At, Bar, Menu, MenuButton, MenuRow, Picked, RowIcon, active_row, close_menu, in_field,
+    install_menus, menu_covers, menu_open, menu_shows, select, show_choices, show_flyout,
+    show_menu, top_layer, update_menu,
 };
 #[cfg(test)]
 pub(super) use theme::catalog;
@@ -34,6 +34,11 @@ pub(super) use theme::{
     install, is_custom, remove_custom_theme, selected, themes, ui_scale, write_theme_export,
 };
 pub(super) use tip::{Tip, Tipped};
+#[allow(unused_imports, reason = "only the sample menus use them so far")]
+pub(super) use {
+    controls::slider,
+    menu::{MenuList, MenuView},
+};
 
 use gpui_kit::{Bounds, Pixels, Point, Window};
 

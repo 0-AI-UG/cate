@@ -133,8 +133,12 @@ pub struct RecordedEdit {
     pub provider: RecordedAgent,
     pub conversation: String,
     pub turn: Option<String>,
-    /// When the edit was captured, in milliseconds since the epoch. Records of
-    /// older versions have none.
+    /// The tool that ran while the files changed. Absent where only the turn is
+    /// known, and for records of older versions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    /// When the files changed, in milliseconds since the epoch. Records of older
+    /// versions have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_at: Option<i64>,
     /// Pull request associated with the verified checkout when the edit was captured.
@@ -165,7 +169,11 @@ impl RecordedEdit {
 pub struct EditFile {
     pub changed: ChangedFile,
     pub coverage: EditCoverage,
-    /// Lines the tool reports as added and removed; absent when it does not say.
+    /// Another agent was also running a tool when this was written; it is
+    /// listed for both.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ambiguous: bool,
+    /// Lines added and removed; absent when they are not known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub additions: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -197,9 +205,11 @@ pub const MAX_EDIT_COMMIT_MESSAGE_BYTES: usize = 768;
 pub enum EditCoverage {
     /// The change with its real line numbers.
     Patch,
-    /// Tool-reported text. Its place in the file is not known.
+    /// Text a tool reported to an older version. Its place in the file is not
+    /// known.
     Fragment,
-    /// The tool names the file but supplies insufficient text to show it.
+    /// The file changed, but its text is not known: it is binary, too large or
+    /// filtered by Git.
     Unavailable,
 }
 

@@ -4,9 +4,9 @@ use crate::repository::{
     patch_history::{self, Evidence, Key, Tracked},
 };
 use cate_foundation::StoreError;
-use cate_model::{AgentHookEvent, EpochId, PanelId, RecordedAgent, WorktreeId, WorktreeStatus};
+use cate_model::{EpochId, PanelId, RecordedAgent, WorktreeId};
 use cate_protocol::{
-    DocumentSnapshot, RpcError, RpcErrorCode as Code,
+    RpcError, RpcErrorCode as Code,
     agent_rpc::{
         EditChanges, EditChangesRequest, EditCheckout, EditCommit, EditCoverage, EditDiff,
         EditDiffRequest, EditFile, EditHistoryCursor, EditHistoryPage, EditHistoryPoll,
@@ -19,21 +19,21 @@ use cate_protocol::{
     trust_rpc::{TrustHealth, TrustSnapshot},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::{
     collections::HashMap,
     ops::Bound,
     path::{Component, Path, PathBuf},
     sync::{Arc, OnceLock},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 use tokio::time::{Instant, timeout_at};
 
 mod capture;
 mod legacy;
 mod review_prompt;
+mod spans;
 mod store;
-pub(super) use capture::reports_edit;
+pub(super) use capture::{Captures, Reporter, opens_span};
 pub(super) use store::EditStore;
 
 const MAX_PATH_BYTES: usize = 4096;
@@ -54,7 +54,11 @@ struct Edit {
     provider: RecordedAgent,
     conversation: String,
     turn: Option<String>,
+    /// The CLI's own name for the call.
     tool: String,
+    /// The tool as the CLI calls it, where the edit is known to be its.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tool_name: Option<String>,
     /// Milliseconds since the epoch. Records of older versions have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     created_at: Option<i64>,
@@ -74,11 +78,14 @@ struct Edit {
 struct StoredFile {
     changed: ChangedFile,
     coverage: EditCoverage,
+    /// Written while several agents ran tools, and recorded for each.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    ambiguous: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     additions: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     deletions: Option<u32>,
-    /// The reported change as unified hunks.
+    /// The change as unified hunks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     patch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -95,15 +102,8 @@ struct StoredFile {
 }
 
 impl StoredFile {
-    /// `reported` are the added and removed lines a tool names without
-    /// showing them.
-    fn new(
-        changed: ChangedFile,
-        coverage: EditCoverage,
-        patch: Option<Patch>,
-        reported: Option<(u32, u32)>,
-    ) -> Self {
-        let counts = patch.as_ref().map(Patch::counts).or(reported);
+    fn new(changed: ChangedFile, coverage: EditCoverage, patch: Option<Patch>) -> Self {
+        let counts = patch.as_ref().map(Patch::counts);
         Self {
             changed,
             coverage: if patch.is_some() {
@@ -111,6 +111,7 @@ impl StoredFile {
             } else {
                 EditCoverage::Unavailable
             },
+            ambiguous: false,
             additions: counts.map(|counts| counts.0),
             deletions: counts.map(|counts| counts.1),
             patch: patch.map(|patch| patch.text()),
@@ -120,15 +121,6 @@ impl StoredFile {
             uncommitted: false,
             blocks: OnceLock::new(),
         }
-    }
-
-    /// The added and removed lines as the tool counted them, when it did.
-    fn with_lines(mut self, reported: Option<(u32, u32)>) -> Self {
-        if let Some((additions, deletions)) = reported {
-            self.additions = Some(additions);
-            self.deletions = Some(deletions);
-        }
-        self
     }
 
     fn patch(&self) -> Option<Patch> {
@@ -145,6 +137,7 @@ impl StoredFile {
         EditFile {
             changed: self.changed.clone(),
             coverage: self.coverage,
+            ambiguous: self.ambiguous,
             additions: self.additions,
             deletions: self.deletions,
             commit: self.commit.clone(),
@@ -207,7 +200,7 @@ fn valid_path(path: &FilePath) -> bool {
 fn native(path: &FilePath) -> &Path {
     match path {
         FilePath::Utf8(path) => Path::new(path),
-        _ => unreachable!("agent capture emits only UTF-8 paths"),
+        _ => unreachable!("records hold only UTF-8 paths"),
     }
 }
 
@@ -464,7 +457,7 @@ impl Edit {
             && source.is_none_or(|source| self.source.panel == *source)
     }
 
-    /// Lines added and removed, as far as the tools report them.
+    /// Lines added and removed, as far as they are known.
     fn changed_lines(&self) -> (u64, u64) {
         self.files.iter().fold((0, 0), |(added, removed), file| {
             (
@@ -481,6 +474,7 @@ impl Edit {
             provider: self.provider.clone(),
             conversation: self.conversation.clone(),
             turn: self.turn.clone(),
+            tool: self.tool_name.clone(),
             created_at: self.created_at,
             pull_request: self.pull_request,
             source_title: self.source_title.clone(),
@@ -494,6 +488,7 @@ impl Edit {
             && valid_id(&self.conversation)
             && self.turn.as_deref().is_none_or(valid_id)
             && valid_id(&self.tool)
+            && self.tool_name.as_deref().is_none_or(valid_id)
             && self.pull_request != Some(0)
             && self.source_title.as_deref().is_none_or(valid_title)
             && !self.files.is_empty()
@@ -505,127 +500,6 @@ impl Edit {
                         .all(|other| other.changed.path != file.changed.path)
             })
     }
-}
-
-fn captured_pull_request(
-    inner: &Inner,
-    snapshot: &DocumentSnapshot,
-    report: &capture::Report<'_>,
-) -> Option<u32> {
-    if &snapshot.epoch != inner._endpoint.epoch() || snapshot.persistence_problem.is_some() {
-        return None;
-    }
-    let mut matches = snapshot
-        .document
-        .worktrees
-        .values()
-        .filter(|tree| Path::new(&tree.path) == report.cwd);
-    let tree = matches.next()?;
-    if tree.status != WorktreeStatus::Ready || matches.next().is_some() {
-        return None;
-    }
-    let pull_request = tree.pr_number?;
-    let files = report.files.iter().flat_map(|file| {
-        let change = &file.changed;
-        std::iter::once(&change.path).chain(change.previous_path.as_ref())
-    });
-    let files = files.map(native);
-    patch_history::verify_linked_checkout(
-        inner._endpoint.paths().workspace(),
-        inner.root_identity,
-        report.cwd,
-        files,
-    )?;
-    Some(pull_request)
-}
-
-/// Store only admitted evidence, independent of terminal lifetime and Git state.
-pub(super) fn record(
-    inner: &Inner,
-    source: &SessionId,
-    event: AgentHookEvent<'_>,
-    payload: &Value,
-    document: Option<&DocumentSnapshot>,
-) -> Result<(), TrustError> {
-    let paths = inner._endpoint.paths();
-    let Some(conversation) = event.session_id.filter(|id| valid_id(id)) else {
-        return Ok(());
-    };
-    let Some(mut report) = capture::capture(event.provider, paths.workspace(), payload) else {
-        return Ok(());
-    };
-    if !capture::confined(paths.workspace(), inner.root_identity, &report.files) {
-        return Ok(());
-    }
-    let mut store = inner.agent_edits.lock().map_err(|_| TrustError::Storage)?;
-    store
-        .load(paths.directory())
-        .map_err(|_| TrustError::Storage)?;
-    let turn = event.turn_id.filter(|turn| valid_id(turn));
-    // Only an exact retransmission is a duplicate; a later turn may reuse a
-    // tool ID for a genuine new edit.
-    if let Some(tool) = report.tool
-        && store.records.values().rev().any(|record| {
-            record.source == *source
-                && record.conversation == conversation
-                && record.turn.as_deref() == turn
-                && record.tool == tool
-        })
-    {
-        return Ok(());
-    }
-    let blocks: Vec<_> = report.files.iter().map(StoredFile::blocks).collect();
-    let asked: Vec<_> = report
-        .files
-        .iter()
-        .zip(&blocks)
-        .map(|(file, blocks)| {
-            let previous = file.changed.previous_path.as_ref().map(native);
-            (native(&file.changed.path), previous, blocks.as_ref())
-        })
-        .collect();
-    let seen = patch_history::capture(paths.workspace(), inner.root_identity, &asked);
-    for (file, seen) in report.files.iter_mut().zip(seen) {
-        file.uncommitted = seen.base.is_some();
-        (file.checkout, file.base) = (seen.checkout, seen.base);
-    }
-    let pull_request =
-        document.and_then(|snapshot| captured_pull_request(inner, snapshot, &report));
-    let panel = document.and_then(|snapshot| snapshot.document.panels.get(&source.panel));
-    let source_title = panel
-        .map(|panel| panel.title.clone())
-        .filter(|title| valid_title(title));
-    let worktree = panel.and_then(|panel| panel.worktree.clone());
-    let created_at = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|time| i64::try_from(time.as_millis()).ok());
-    for files in report.files.chunks(MAX_FILES_PER_RECORD) {
-        let id = store.last_id.checked_add(1).ok_or(TrustError::Exhausted)?;
-        let record = Edit {
-            id,
-            source: source.clone(),
-            provider: event.provider.into(),
-            conversation: conversation.into(),
-            turn: turn.map(str::to_owned),
-            // A provider edit without an operation ID is never deduplicated: a
-            // repeated edit may be a genuine second change.
-            tool: report
-                .tool
-                .map_or_else(|| format!("edit-{id}"), str::to_owned),
-            created_at,
-            files: files.to_vec(),
-            pull_request,
-            source_title: source_title.clone(),
-            worktree: worktree.clone(),
-        };
-        store
-            .save(paths.directory(), record)
-            .map_err(|_| TrustError::Storage)?;
-    }
-    drop(store);
-    inner.agent_edit_changes.send_replace(());
-    Ok(())
 }
 
 impl TrustHandle {
@@ -713,6 +587,7 @@ impl TrustHandle {
         &self,
         request: EditHistoryRequest,
     ) -> Result<EditHistoryPage, RpcError> {
+        self.inner.edit_captures.settled().await;
         self.reconcile_edits().await?;
         self.read_edit_page(request).await
     }
@@ -722,6 +597,7 @@ impl TrustHandle {
         request: EditChangesRequest,
     ) -> Result<EditChanges, RpcError> {
         if request.refresh {
+            self.inner.edit_captures.settled().await;
             self.reconcile_edits().await?;
         }
         self.with_edits(move |inner, store| store.changes_after(&request, inner._endpoint.epoch()))
@@ -797,6 +673,7 @@ impl TrustHandle {
         &self,
         request: ReviewPromptRequest,
     ) -> Result<String, RpcError> {
+        self.inner.edit_captures.settled().await;
         self.reconcile_edits().await?;
         self.with_edits(move |_, store| {
             store.review_prompt(request.checkout.as_ref(), request.source.as_ref())
@@ -848,10 +725,11 @@ mod tests {
             conversation: "conversation".into(),
             turn: None,
             tool: format!("tool-{id}"),
+            tool_name: None,
             created_at: Some(1_700_000_000_000),
             files: vec![
-                StoredFile::new(changed("file"), EditCoverage::Fragment, patch, None),
-                StoredFile::new(changed("other"), EditCoverage::Fragment, None, None),
+                StoredFile::new(changed("file"), EditCoverage::Fragment, patch),
+                StoredFile::new(changed("other"), EditCoverage::Fragment, None),
             ],
             pull_request: None,
             source_title: None,

@@ -6738,6 +6738,7 @@ fn admitted_worktree_merge_preserves_primary_on_conflict_and_creates_ordered_par
                     commit: worker_tip.clone(),
                     remote: false,
                 },
+                switch: false,
                 destination: repo::Branch {
                     name: FilePath::Utf8("refs/heads/main".into()),
                     commit: primary_tip.clone(),
@@ -6809,7 +6810,7 @@ fn admitted_worktree_merge_preserves_primary_on_conflict_and_creates_ordered_par
             assert!(
                 matches!(&dirty_refusal, Reply::Error(error)
                     if error.code == RpcErrorCode::Conflict
-                        && error.message.contains("before merging into the primary checkout")),
+                        && error.message.contains("in main before merging into it")),
                 "unexpected dirty-primary reply: {dirty_refusal:?}"
             );
             assert_eq!(oid(primary, "HEAD"), primary_tip);
@@ -6992,7 +6993,7 @@ fn admitted_worktree_update_keeps_native_conflicts_in_the_linked_checkout() {
                     registration: entry.registration.clone(),
                     observation: entry.observation.clone().unwrap(),
                 },
-                primary: repo::Branch {
+                base: repo::Branch {
                     name: FilePath::Utf8("refs/heads/main".into()),
                     commit: oid(primary, "HEAD"),
                     remote: false,
@@ -7019,10 +7020,10 @@ fn admitted_worktree_update_keeps_native_conflicts_in_the_linked_checkout() {
             let starting_index = fs::read(&worker_index).unwrap();
             for (primary_commit, linked_commit) in [
                 (base.clone(), request.linked.commit.clone()),
-                (request.primary.commit.clone(), base),
+                (request.base.commit.clone(), base),
             ] {
                 let mut stale = request.clone();
-                stale.primary.commit = primary_commit;
+                stale.base.commit = primary_commit;
                 stale.linked.commit = linked_commit;
                 rejected(
                     peer.call::<repo::UpdateWorktree>(&stale).await,
@@ -7055,14 +7056,14 @@ fn admitted_worktree_update_keeps_native_conflicts_in_the_linked_checkout() {
             );
             assert_eq!(
                 git_bytes(&worker, &["show", "-s", "--format=%P", "HEAD"]),
-                format!("{} {}\n", request.linked.commit, request.primary.commit).as_bytes()
+                format!("{} {}\n", request.linked.commit, request.base.commit).as_bytes()
             );
             assert_eq!(fs::read(&worker_file).unwrap(), b"worker committed\n");
             assert_eq!(
                 fs::read(worker.join("primary.txt")).unwrap(),
                 b"primary committed\n"
             );
-            assert_eq!(oid(primary, "HEAD"), request.primary.commit);
+            assert_eq!(oid(primary, "HEAD"), request.base.commit);
             assert_eq!(fs::read(&primary_index).unwrap(), original_primary_index);
             assert_eq!(fs::read(&primary_log).unwrap(), original_primary_log);
             assert_eq!(fs::read(&primary_file).unwrap(), b"primary working\n");
@@ -7075,7 +7076,7 @@ fn admitted_worktree_update_keeps_native_conflicts_in_the_linked_checkout() {
             );
             commit(primary, "shared.txt", b"primary side\n");
             commit(&worker, "shared.txt", b"worker side\n");
-            request.primary.commit = oid(primary, "HEAD");
+            request.base.commit = oid(primary, "HEAD");
             request.linked.commit = oid(&worker, "HEAD");
             let conflict_primary_index = fs::read(&primary_index).unwrap();
             let conflict_primary_log = fs::read(&primary_log).unwrap();
@@ -7091,7 +7092,7 @@ fn admitted_worktree_update_keeps_native_conflicts_in_the_linked_checkout() {
             );
             assert_eq!(
                 fs::read(&worker_merge_head).unwrap(),
-                format!("{}\n", request.primary.commit).as_bytes()
+                format!("{}\n", request.base.commit).as_bytes()
             );
             assert_eq!(git_bytes(&worker, &["show", ":1:shared.txt"]), b"base\n");
             assert_eq!(
@@ -7105,7 +7106,7 @@ fn admitted_worktree_update_keeps_native_conflicts_in_the_linked_checkout() {
             let markers = fs::read_to_string(&worker_shared).unwrap();
             assert!(markers.starts_with("<<<<<<< HEAD\nworker side\n"));
             assert!(markers.contains("\n=======\nprimary side\n>>>>>>> "));
-            assert_eq!(oid(primary, "HEAD"), request.primary.commit);
+            assert_eq!(oid(primary, "HEAD"), request.base.commit);
             assert_eq!(
                 git_bytes(primary, &["symbolic-ref", "HEAD"]),
                 b"refs/heads/main\n"
@@ -7194,6 +7195,7 @@ fn admitted_worktree_merge_exempts_only_the_verified_managed_checkout() {
         let mut request = repo::MergeWorktreeRequest {
             source_checkout: selection,
             source,
+            switch: false,
             destination: destination.clone(),
         };
         assert!(!primary.join(".gitignore").exists());
@@ -7212,7 +7214,7 @@ fn admitted_worktree_merge_exempts_only_the_verified_managed_checkout() {
             assert!(
                 matches!(&refusal, Reply::Error(error)
                     if error.code == RpcErrorCode::Conflict
-                        && error.message.contains("before merging into the primary checkout")),
+                        && error.message.contains("in main before merging into it")),
                 "unexpected dirty-primary reply for {path}: {refusal:?}"
             );
             assert_eq!(fs::read(&untracked).unwrap(), b"untracked primary bytes\n");
@@ -7325,7 +7327,7 @@ fn admitted_push_publishes_only_the_observed_commit_to_the_configured_upstream()
             let push = root.join("push.git");
             let note = root.join("note.txt");
             let index = root.join(".git/index");
-            let upstream = "refs/heads/upstream";
+            let upstream = "refs/heads/main";
             let unrelated = "refs/heads/unrelated";
             let oid = |repository: &Path, rev: &str| {
                 String::from_utf8(git_bytes(repository, &["rev-parse", rev]))
@@ -7347,7 +7349,7 @@ fn admitted_push_publishes_only_the_observed_commit_to_the_configured_upstream()
                     &[
                         "push",
                         remote,
-                        "HEAD:refs/heads/upstream",
+                        "HEAD:refs/heads/main",
                         "HEAD:refs/heads/unrelated",
                     ],
                 );
@@ -7434,13 +7436,22 @@ fn admitted_push_publishes_only_the_observed_commit_to_the_configured_upstream()
             assert_eq!(fs::read(&index).unwrap(), guarded_index);
             git(root, &["config", "--unset", "push.gpgSign"]);
 
+            // A branch that only started from another one is not pushed there.
+            git(root, &["config", "branch.main.merge", unrelated]);
+            rejected(
+                peer.call::<repo::PushBranch>(&request).await,
+                RpcErrorCode::Conflict,
+            );
+            assert_eq!(refs(&push), initial_push_refs);
+            git(root, &["config", "branch.main.merge", upstream]);
+
             let logs = push.join("logs/refs/heads");
             fs::create_dir_all(&logs).unwrap();
-            let alias = logs.join("UPSTREAM");
+            let alias = logs.join("MAIN");
             let log_entry =
                 format!("{base} {base} Fixture <fixture@example.test> 0 +0000\tother ref\n");
             fs::write(&alias, &log_entry).unwrap();
-            if logs.join("upstream").exists() {
+            if logs.join("main").exists() {
                 git(&push, &["config", "core.logAllRefUpdates", "true"]);
                 rejected(
                     peer.call::<repo::PushBranch>(&request).await,
@@ -7456,12 +7467,9 @@ fn admitted_push_publishes_only_the_observed_commit_to_the_configured_upstream()
             assert_eq!(oid(&push, unrelated), base);
             assert_eq!(
                 git_bytes(&push, &["for-each-ref", "--format=%(refname)"]),
-                b"refs/heads/unrelated\nrefs/heads/upstream\n"
+                b"refs/heads/main\nrefs/heads/unrelated\n"
             );
-            assert_eq!(
-                git_bytes(&push, &["show", "upstream:note.txt"]),
-                b"committed\n"
-            );
+            assert_eq!(git_bytes(&push, &["show", "main:note.txt"]), b"committed\n");
             assert_eq!(refs(root), sender_refs);
             assert_eq!(fs::read(&index).unwrap(), guarded_index);
             assert_eq!(fs::read(&note).unwrap(), b"working\n");

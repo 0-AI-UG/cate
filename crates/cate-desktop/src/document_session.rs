@@ -802,7 +802,7 @@ impl LocalDocumentSession {
     }
     pub(crate) fn take_worktree_pull_requests(
         &mut self,
-    ) -> Option<Vec<cate_protocol::repository_rpc::WorktreePullRequest>> {
+    ) -> Option<cate_protocol::repository_rpc::WorktreePullRequestReport> {
         self.agent_notification_connection()?;
         self.github_requests.take_worktree_pulls()
     }

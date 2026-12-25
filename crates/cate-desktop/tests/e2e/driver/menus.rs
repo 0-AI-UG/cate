@@ -260,6 +260,16 @@ fn browser_menu_has_submenus_a_zoom_row_and_size_fields() {
     side(&mut app, "width", "721");
     side(&mut app, "height", "500");
     assert_eq!(app.wait_element("AXMenuItem", "Custom").value, "1");
+    // A press elsewhere saves the field too, rounded.
+    app.click("AXTextField", "Viewport width");
+    app.wait_active("AXTextField", "Viewport width");
+    app.key("cmd-a");
+    app.text("640.6");
+    app.press_at(MouseButton::Left, (760.0, 600.0));
+    app.wait_gone("AXMenu", "Browser menu");
+    app.click("AXButton", "Browser menu");
+    app.click("AXMenuItem", "Viewport");
+    side(&mut app, "width", "641");
     app.click("AXMenuItem", "Browser settings…");
     app.wait_element("AXButton", "Open links");
 }

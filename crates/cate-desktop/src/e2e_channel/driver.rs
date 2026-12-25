@@ -92,6 +92,13 @@ pub enum DriverRequest {
     },
     /// Tells the app that its windows are covered or minimized, or seen again.
     Unseen(bool),
+    /// Opens this sample menu at a place in the window.
+    MenuSample {
+        window: isize,
+        name: String,
+        x: f64,
+        y: f64,
+    },
     /// The text on the app's own pasteboard, never the person's.
     Clipboard,
     /// Puts text on the app's own pasteboard, as if another app had copied it.

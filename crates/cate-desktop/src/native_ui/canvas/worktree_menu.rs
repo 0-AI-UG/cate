@@ -307,7 +307,7 @@ impl WorkspaceCanvas {
             |row| row.label.clone(),
         );
         let notices = self.worktree_lifecycle_notices(cx);
-        let height = ui_px(480.0).to_pixels(window.rem_size());
+        let height = self.popup_height(Flyout::Worktrees, horizontal, window);
         // The toolbar's card frames it.
         let frame = if horizontal {
             div().w_full()
@@ -318,7 +318,7 @@ impl WorkspaceCanvas {
             .id("canvas-worktree-menu")
             .role(Role::Menu)
             .aria_label("Worktrees")
-            .max_h(height.min(window.viewport_size().height * 0.6))
+            .max_h(height)
             .overflow_y_scroll()
             .px_1()
             .py_2()
@@ -548,7 +548,7 @@ impl WorkspaceCanvas {
 
     /// A row's "More actions" (legacy `runWorktreeContextMenu`): Publish
     /// branch and the pull request, then Update from and Merge into the
-    /// primary for a linked worktree, then Rename… and Change color…, then
+    /// base for a linked worktree, then Rename… and Change color…, then
     /// Discard for a linked worktree.
     fn worktree_actions(
         &self,
@@ -584,16 +584,9 @@ impl WorkspaceCanvas {
             ),
         ];
         if let Some(id) = row.key.clone() {
-            git.push(send(
-                "update",
-                format!("Update from {primary}"),
-                WorktreeIntent::Update(id.clone()),
-            ));
-            git.push(send(
-                "merge",
-                format!("Merge into {primary}"),
-                WorktreeIntent::PrepareMerge(id),
-            ));
+            let (update, merge) = self.base_labels(row, primary);
+            git.push(send("update", update, WorktreeIntent::Update(id.clone())));
+            git.push(send("merge", merge, WorktreeIntent::PrepareMerge(id)));
         }
         let mut record_rows = Vec::new();
         if let Some(record) = row.record.clone() {
@@ -730,6 +723,11 @@ impl WorkspaceCanvas {
     pub(super) fn typing_in_worktrees(&self, window: &Window, cx: &Context<Self>) -> bool {
         let menu = &self.dock_state.worktree_menu;
         (menu.create.is_some() || menu.rename.is_some()) && self.worktrees_have_keyboard(window, cx)
+    }
+
+    /// The form of a new worktree has the menu to itself.
+    pub(super) fn creates_worktree(&self) -> bool {
+        self.dock_state.worktree_menu.create.is_some()
     }
 
     /// A question waits for its answer in the menu.

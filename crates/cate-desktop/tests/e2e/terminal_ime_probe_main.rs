@@ -1,4 +1,8 @@
 #[cfg(target_os = "macos")]
+macro_rules! menu_sample_module {
+    () => {};
+}
+#[cfg(target_os = "macos")]
 macro_rules! terminal_ime_probe_module {
     (entry) => {
         pub(crate) use canvas::terminal_ime_probe::run as run_terminal_ime_probe;
