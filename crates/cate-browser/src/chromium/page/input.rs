@@ -359,7 +359,8 @@ impl Page {
             && let Some(host) = browser.host()
             && host.is_fullscreen() != 0
         {
-            host.exit_fullscreen(1);
+            // The page stays the size of its panel, so no resize follows.
+            host.exit_fullscreen(0);
             return drop(reply.send(Ok((PageKeyUse::Used, None))));
         }
         let waits = press.answer || press.copies() || press.pastes();
