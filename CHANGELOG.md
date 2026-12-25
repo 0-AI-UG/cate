@@ -416,6 +416,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- Changes of a linked worktree in the Rust desktop no longer says at times that "Git repository data could not be verified" while a file is staged or another program adds one.
 - Merging a worktree in the Rust desktop goes to the base branch, in the checkout that is on it. Before, it went to whatever branch the main checkout showed. If no checkout is on the base, the question says that the main checkout will switch.
 - Push and Publish in the Rust desktop send a branch to its own branch on the remote. For a worktree made from a pull request that is the pull request's branch, also in a fork. A branch that only started from another one, such as main, is never pushed there, and a fork that takes no pushes says so.
 - Markdown previews and pictures fill their pane in the Rust desktop's Files panel again. Before, a Markdown file opened to an empty pane.
