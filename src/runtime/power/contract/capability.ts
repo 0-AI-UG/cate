@@ -1,6 +1,6 @@
 // The `power` host capability: keep the runtime's machine
 // awake. A person can ask for it for a while or until turned off; the runtime
-// also holds it on its own while a `keepRunningWhile` trigger holds.
+// also holds it on its own while a workspace is kept going.
 
 import { channelStream, defineCapability, method } from '@kernel/rpc/contract'
 
@@ -23,7 +23,7 @@ export interface PowerState {
   requested: boolean
   /** Unix ms when the request lapses; null while unlimited or off. */
   endsAt: number | null
-  /** A `keepRunningWhile` trigger holds (work runs, a client is in use), so
+  /** A workspace is kept going (work it is to finish, a client in use), so
    *  the runtime holds the machine awake on its own. */
   busy: boolean
   /** The platform helper is holding the machine awake right now. */

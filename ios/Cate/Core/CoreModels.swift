@@ -116,7 +116,6 @@ struct Computer: Decodable, Equatable, Identifiable {
     let power: PowerState?
     /// What happens to its workspaces when the person closes Cate; nil while
     /// not connected.
-    let whenClosed: WhenClosed?
     /// This phone's pushes from it; nil until registered.
     let push: PushStatus?
 }
@@ -163,7 +162,6 @@ struct WorkspaceState: Decodable, Equatable {
     let panels: [Panel]?
     let worktrees: [Worktree]
     let relations: [Relation]
-    let relationsEnabled: Bool
     let agents: [Agent]
     let others: [OtherClient]
 }
@@ -187,10 +185,8 @@ final class Workspace: Identifiable {
     private(set) var panels: [Panel]?
     /// Its ready checkouts, the main one first; empty unless two or more.
     private(set) var worktrees: [Worktree]
-    /// Empty while not connected or while relations are off.
+    /// Empty while not connected.
     private(set) var relations: [Relation]
-    /// Its computer's setting `panelRelationsEnabled`.
-    private(set) var relationsEnabled: Bool
     /// Empty while not connected.
     private(set) var agents: [Agent]
     /// The other clients in the workspace; empty while not connected.
@@ -206,7 +202,6 @@ final class Workspace: Identifiable {
         panels = state.panels
         worktrees = state.worktrees
         relations = state.relations
-        relationsEnabled = state.relationsEnabled
         agents = state.agents
         others = state.others
     }
@@ -219,7 +214,6 @@ final class Workspace: Identifiable {
         if panels != state.panels { panels = state.panels }
         if worktrees != state.worktrees { worktrees = state.worktrees }
         if relations != state.relations { relations = state.relations }
-        if relationsEnabled != state.relationsEnabled { relationsEnabled = state.relationsEnabled }
         if agents != state.agents { agents = state.agents }
         if others != state.others { others = state.others }
     }
@@ -253,14 +247,14 @@ struct RememberedList: Codable, Equatable {
     }
 
     var computers: [Computer] {
-        machines.map { Computer(id: $0.id, name: $0.name, connection: connection(.connecting, "Connecting"), power: nil, whenClosed: nil, push: nil) }
+        machines.map { Computer(id: $0.id, name: $0.name, connection: connection(.connecting, "Connecting"), power: nil, push: nil) }
     }
 
     var workspaceStates: [WorkspaceState] {
         workspaces.map {
             WorkspaceState(
                 id: $0.id, machine: $0.machine, name: $0.name, root: $0.root, open: false, connection: connection(.closed, "Not open"),
-                panels: nil, worktrees: [], relations: [], relationsEnabled: false, agents: [], others: []
+                panels: nil, worktrees: [], relations: [], agents: [], others: []
             )
         }
     }
@@ -331,17 +325,6 @@ struct PowerState: Decodable, Equatable, Hashable {
     let holding: Bool
 }
 
-/// A computer's setting `keepRunningWhile` as a close choice
-/// (`MobileWhenClosed`).
-struct WhenClosed: Decodable, Equatable, Hashable {
-    /// `finish`, `always`, `stop` or `custom` (set by hand).
-    let choice: String
-    /// Terminal commands count when finishing what's running.
-    let commands: Bool
-    /// False on a server, which never sleeps.
-    let machineSleeps: Bool
-}
-
 /// The runtime's `push` status for this phone.
 struct PushStatus: Decodable, Equatable, Hashable {
     let registered: Bool
@@ -399,12 +382,7 @@ struct Panel: Decodable, Equatable, Identifiable, Hashable {
     let worktreeId: String?
     /// It can be moved to another checkout (`panel.setWorktree`).
     let switchesWorktree: Bool
-    /// Its worktree wash color, `#rrggbbaa`, as the core decides it (the
-    /// desktop's tint rule and the `worktreeTint` setting); nil for none.
-    let tint: String?
 
-    /// `tint` as a color.
-    var wash: Color? { tint.flatMap(Color.init(hex:)) }
 }
 
 /// A checkout of the workspace's repository (`MobileWorktree`).

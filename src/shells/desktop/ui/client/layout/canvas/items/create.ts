@@ -8,7 +8,6 @@ import { ensureSkill, type PickedSkill } from '@workspace/skills/client'
 import { snapToGrid, type Point } from '@workspace/canvas/contract'
 import { growthChanges, newAreaRect, SKILL_SIZE, spotFor, type CanvasItemKind, type CanvasSkillId, type RelationEnd } from '@workspace/document/contract'
 import type { CanvasViewStore } from '../store'
-import { canvasSetting } from '../settings'
 import { selectionSize, type SelectionState } from '../selection'
 import { editItem } from './gesture'
 
@@ -50,7 +49,6 @@ function placeItem(store: CanvasViewStore, kind: CanvasItemKind, create: (point:
     subject: { kind },
     availability: 'new',
     existing: [],
-    spots: canvasSetting('placementSpots'),
     place: (at) => {
       const id = place(at)
       if (id) showNewItem(store)

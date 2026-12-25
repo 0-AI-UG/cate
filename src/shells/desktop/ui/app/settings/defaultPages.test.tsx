@@ -35,14 +35,18 @@ let github: object
 let root: Root
 const set = { this: vi.fn(async () => {}), studio: vi.fn(async () => {}) }
 
+const codex = { agentId: 'codex', displayName: 'Codex', downloadUrl: '', installation: { status: 'missing' }, authentication: { status: 'unknown' }, canLogin: true, canInstall: true }
+
 /** The capabilities the pages read of a machine. */
 const machineApi = (write: (typeof set)['this']) => {
   const settings = fakeStream<unknown>()
   return {
     settings: { set: write, subscribe: () => { queueMicrotask(() => settings.emit({ kind: 'snapshot', rev: 1, snapshot: { ...machineSettingsTable.defaults } })); return settings.sub } },
-    runtime: { info: async () => ({ machineName: 'x', machineSleeps: true, clients: [], version: '1' }) },
+    runtime: { info: async () => ({ machineName: 'x', clients: [], version: '1' }), clients: () => fakeStream().sub },
     pairing: { watch: () => fakeStream().sub },
     power: { subscribe: () => fakeStream().sub, set: async () => {} },
+    github: { connection: async () => github },
+    agentClis: { state: () => { const clis = fakeStream<unknown>(); queueMicrotask(() => clis.emit({ kind: 'snapshot', rev: 0, snapshot: { agents: [codex], error: null } })); return clis.sub } },
   }
 }
 
@@ -58,7 +62,7 @@ beforeEach(async () => {
     entries: [workspaceEntry('paired:m/w')],
     open: ['paired:m/w'],
     api: { this: machineApi(set.this), 'paired:m': machineApi(set.studio) },
-    runtime: { 'paired:m/w': { agents: { inspectHooks: async () => [], availability: () => fakeStream().sub }, workspace: { getTrust: async () => ({ trusted: true }) }, vcs: { githubConnection: async () => github } } },
+    runtime: { 'paired:m/w': { agents: { inspectHooks: async () => [], availability: () => fakeStream().sub }, workspace: { getTrust: async () => ({ trusted: true }) } } },
   })
   host = document.createElement('div')
   document.body.appendChild(host)
@@ -78,7 +82,10 @@ const show = async (id: string, machine: string, workspaceId: string | null) => 
   await act(async () => root.render(<Page key={id} machine={machine} workspaceId={workspaceId} />))
 }
 
-it('gives every setting one page, and every setting of a computer a page', async () => {
+/** Settings of a computer whose switch is elsewhere: the Keep awake menu. */
+const ELSEWHERE = ['keepScreenOn']
+
+it('gives every setting one page, and every setting of a computer a place', async () => {
   const pagesOf = new Map<string, string[]>()
   for (const { id } of DEFAULT_SETTINGS_PAGES) {
     read.keys.clear()
@@ -86,7 +93,7 @@ it('gives every setting one page, and every setting of a computer a page', async
     for (const key of read.keys) pagesOf.set(key, [...pagesOf.get(key) ?? [], id])
   }
   expect([...pagesOf].filter(([, pages]) => pages.length > 1)).toEqual([])
-  expect(machineSettingsTable.keys.filter((key) => !pagesOf.has(key))).toEqual([])
+  expect(machineSettingsTable.keys.filter((key) => !pagesOf.has(key))).toEqual(ELSEWHERE)
 })
 
 it('has one page per topic', () => {
@@ -95,17 +102,29 @@ it('has one page per topic', () => {
 })
 
 it('writes the settings of the picked computer to it', async () => {
-  await show('source-control', 'paired:m', null)
-  await act(async () => host.querySelector<HTMLButtonElement>('[role="switch"]')!.click())
-  expect(set.studio).toHaveBeenCalledExactlyOnceWith({ key: 'closeWorktreePanelsOnDelete', value: !machineSettingsTable.defaults.closeWorktreePanelsOnDelete })
+  await show('agents', 'paired:m', null)
+  await act(async () => [...host.querySelectorAll<HTMLElement>('[data-srow]')].find((row) => row.textContent?.includes('Agents can control Cate'))!.querySelector<HTMLButtonElement>('[role="switch"]')!.click())
+  expect(set.studio).toHaveBeenCalledExactlyOnceWith({ key: 'cliEnabled', value: false })
   expect(set.this).not.toHaveBeenCalled()
 })
 
-it('says which parts need an open workspace on the computer', async () => {
+it('shows the agents and the GitHub account of a computer without an open workspace', async () => {
+  github = { status: 'connected', account: 'me' }
   await show('agents', 'this', null)
-  expect(host.textContent).toContain('Open a workspace on the computer to see its agents.')
+  expect(host.textContent).toContain('Not installed')
   await show('source-control', 'this', null)
-  expect(host.textContent).toContain('Open a workspace on the computer to see its GitHub account.')
+  expect(host.textContent).toContain('Authenticated as me')
+  // There is no workspace to open them in.
+  expect(host.textContent).not.toContain('Pull requests')
+})
+
+it('has no page that mixes the personal settings with those of a computer', async () => {
+  for (const { id, scope } of DEFAULT_SETTINGS_PAGES) {
+    read.keys.clear()
+    await show(id, 'paired:m', 'paired:m/w')
+    const table: { keys: readonly string[] } = scope === 'client' ? machineSettingsTable : clientSettingsTable
+    expect([id, [...read.keys].filter((key) => table.keys.includes(key))]).toEqual([id, []])
+  }
 })
 
 it('shows the pull requests of the workspace the page is about, not of the one on screen', async () => {
@@ -119,10 +138,12 @@ it('shows the pull requests of the workspace the page is about, not of the one o
   useUIStore.getState().setSelectedWorkspace(null)
 })
 
-it('connects a device to the picked computer', async () => {
-  await show('devices', 'paired:m', null)
+it('opens the share dialog of the picked computer, which holds the choices', async () => {
+  await show('sharing', 'paired:m', null)
+  expect(host.textContent).toContain('Who can connect: Off')
+  expect(host.querySelector('[role="radio"]')).toBeNull()
   const { useUIStore } = await import('../state/uiStore')
-  await act(async () => [...host.querySelectorAll('button')].find((button) => button.textContent === 'Connect a Device…')!.click())
-  expect(useUIStore.getState().connectDevice).toBe('paired:m')
-  useUIStore.getState().openConnectDevice(null)
+  await act(async () => [...host.querySelectorAll('button')].find((button) => button.textContent === 'Share…')!.click())
+  expect(useUIStore.getState().shareComputer).toBe('paired:m')
+  useUIStore.getState().openShareComputer(null)
 })

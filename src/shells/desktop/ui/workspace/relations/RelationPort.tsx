@@ -4,7 +4,6 @@
 import { useRef } from 'react'
 import type { RelationEnd } from '@workspace/document/contract'
 import { Tooltip } from '../../kernel/interaction'
-import { useRelationsEnabled } from './host'
 import { relationEndAttribute, useConnectionDrag } from './useConnectionDrag'
 
 export function RelationPort({ workspaceId, end, label, targeted, style, className = '' }: {
@@ -19,7 +18,6 @@ export function RelationPort({ workspaceId, end, label, targeted, style, classNa
 }) {
   const button = useRef<HTMLButtonElement>(null)
   const { begin, dragging, overlay } = useConnectionDrag(workspaceId, end, button)
-  if (!useRelationsEnabled(workspaceId)) return null
   return (
     <>
       <Tooltip label={label} suppressed={dragging}>

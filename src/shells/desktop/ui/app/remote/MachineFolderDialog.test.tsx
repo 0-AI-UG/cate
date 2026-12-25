@@ -29,7 +29,7 @@ const createFolder = vi.fn(async ({ path }: { path: string }) => ({ path }))
 async function show({ machine = pairedComputer('m', 'Studio'), last }: { machine?: ClientMachine; last?: string } = {}) {
   const app = installFakeApp({
     machines: [thisComputer, machine],
-    hidden: last ? [workspaceEntry(`${machine.key}/last`, { root: last })] : [],
+    entries: last ? [workspaceEntry(`${machine.key}/last`, { root: last })] : [],
     api: { [machine.key]: { workspaces: { listFolders, createFolder } } },
   })
   useUIStore.getState().openFolderDialog(machine.key)

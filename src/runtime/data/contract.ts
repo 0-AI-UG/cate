@@ -60,6 +60,7 @@ export const MACHINE_FILES = {
   devices: 'devices.json',
   push: 'push.json',
   workspaces: 'workspaces.json',
+  agents: 'agents',
   logs: 'logs',
 } as const
 

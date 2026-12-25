@@ -17,6 +17,7 @@ import {
   type UsagePeriodTotals,
   type UsageSummary,
 } from '@services/agents/contract'
+import { machineOf } from '@client/machines'
 import { createUsageReports, type UsageReport } from '@services/agents/client'
 import { LoadingState, PopoverButton, IconButton, Segmented } from '../../../kernel/interaction'
 import { setUiState, useUiState, type UsageMetric, type UsageWindowDays } from '../../../kernel/state'
@@ -81,7 +82,7 @@ export function UsageOverview({ workspace, header }: {
   const workspaceId = workspace?.id ?? null
   const usage: UsageReport<UsageSummary> = workspaceId ? reports.summary(workspaceId, window) : { isPending: false, error: null, value: null }
   const summary = usage.value
-  const limits = workspaceId && showingLimits ? reports.limits(workspaceId) : null
+  const limits = workspaceId && showingLimits ? reports.limits(machineOf(workspaceId)) : null
 
   const days = useMemo(() => enumerateDays(window.sinceDay, window.untilDay), [window.sinceDay, window.untilDay])
   const hours = useMemo(() => window.sinceTime && window.untilTime ? enumerateHourStarts(window.sinceTime, window.untilTime) : [], [window.sinceTime, window.untilTime])
@@ -101,13 +102,13 @@ export function UsageOverview({ workspace, header }: {
     setRefreshing(true)
     let work: Promise<void>
     if (showingLimits) {
-      work = reports.refreshLimits(workspaceId)
+      work = reports.refreshLimits(machineOf(workspaceId))
     } else {
       const nextWindow = usageWindow(windowDays)
       if (nextWindow.sinceDay !== window.sinceDay || nextWindow.untilDay !== window.untilDay || nextWindow.sinceTime !== window.sinceTime || nextWindow.untilTime !== window.untilTime) {
         setSelection({ days: windowDays, window: nextWindow })
       }
-      work = reports.refreshSummary(workspaceId, nextWindow)
+      work = reports.refreshSummary(machineOf(workspaceId), workspaceId, nextWindow)
     }
     void work.finally(() => {
       refreshingRef.current = false

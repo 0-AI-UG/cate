@@ -2,7 +2,7 @@
 
 import { runtimeFor } from '@kernel/rpc/client'
 import { errorMessage } from '@kernel/interaction'
-import { closeWarning, removeWarning, stoppingWarning, stoppingWorkspaces, stopWorkspaceWarning, trustStore } from '@client/machines'
+import { closeWarning, removeWarning, stopWorkspaceWarning, trustStore } from '@client/machines'
 import { acquireSession, closePanel, createPanel, creatableDefinitions, movePanelToWorktree, pickSurface, surfaceChoices } from '@client/host'
 import { documentStoreFor, setClientAttentive } from '@client/document'
 import type { AnyPanelDefinition } from '@panels/framework/contract'
@@ -19,8 +19,6 @@ import { createRelationHandlers } from './relations'
 import { createCanvasItemHandlers } from './canvasItems'
 import { attempt, createComputerHandlers, type MobileComputers } from './computers'
 import { pushedWorkspace, type MobileOpening } from './opening'
-import type { MachineSettingsMirrors } from '@kernel/settings/client'
-import type { MachineSettings } from '@panels/settings'
 import { createReviewHandlers } from './review'
 import { loopbackPort, type MobileStreams } from './streams'
 import type { MobileTerminals } from './terminals'
@@ -43,7 +41,6 @@ export interface CoreParts {
   links: MobileLinks
   opening: MobileOpening
   computers: MobileComputers
-  machineSettings: MachineSettingsMirrors<MachineSettings>
   threads: MobileThreads
   appearance: MobileAppearance
 }
@@ -62,7 +59,7 @@ export function createCoreApi(client: MobileClient, parts: CoreParts): Handlers 
     ...createActionHandlers(conversations),
     ...createRelationHandlers(),
     ...createCanvasItemHandlers(),
-    ...createComputerHandlers(client, parts.computers, parts.machineSettings),
+    ...createComputerHandlers(client, parts.computers),
     ...createLinkHandlers(client, links),
     ...createReviewHandlers(views),
     async 'app.setActive'({ active }) {
@@ -107,16 +104,8 @@ export function createCoreApi(client: MobileClient, parts: CoreParts): Handlers 
       await machines.stop(workspaceId)
       opening.close(workspaceId)
     }),
-    async 'workspaces.hideWarning'({ workspaceId }) {
-      const stopping = await stoppingWorkspaces(machines, connections, [workspaceId])
-      return stopping.length > 0 ? stoppingWarning(stopping, 'hide') : null
-    },
-    'workspaces.hide': ({ workspaceId }) => attempt(async () => {
-      opening.close(workspaceId)
-      await machines.hide(workspaceId)
-    }),
     'workspaces.rename': ({ workspaceId, name }) => attempt(() => machines.rename(workspaceId, name)),
-    'workspaces.removeWarning': ({ workspaceId }) => removeWarning(machines, workspaceId),
+    'workspaces.removeWarning': ({ workspaceId }) => removeWarning(machines, [workspaceId]),
     'workspaces.remove': ({ workspaceId }) => attempt(() => machines.remove(workspaceId)),
     async 'workspaces.retry'({ workspaceId }) {
       connections.get(workspaceId)?.retryNow()

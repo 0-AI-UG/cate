@@ -9,7 +9,7 @@ import { createLogger, installLogSink, type LogSink } from '@kernel/log/contract
 import { createElectronRendererSink } from '@kernel/log/desktop/renderer'
 import { createClientSettingsStore, type ClientSettingsStore } from '@kernel/settings/client'
 import { clientSettingsTable } from '../settings'
-import { installClientSettings, machineSettingsFor } from '../ui/kernel/settings'
+import { installClientSettings } from '../ui/kernel/settings'
 import { applyTheme, applyUiScale, installAppearanceHost, installErrorReporter, showMessage } from '../ui/kernel/interaction'
 import { createShortcutRegistry, installClientUi, installShortcutRegistry } from '@kernel/interaction'
 import type { NotificationAction } from '@kernel/interaction/contract'
@@ -42,7 +42,7 @@ import {
   useUIStore,
 } from '../ui/app'
 import { createUiStateStore, installUiState, TELEMETRY_NOTICE_VERSION } from '../ui/kernel/state'
-import { joinRunning, machineOf, stoppingWorkspaces, THIS_MACHINE, type MachineList } from '@client/machines'
+import { joinRunning, stoppingWorkspaces, THIS_MACHINE, type MachineList } from '@client/machines'
 import { installEditorSettings } from '../ui/panels/editor'
 import { installTerminalViewSettings } from '../ui/panels/terminal'
 import { MAIN_WINDOW } from '@workspace/document/contract'
@@ -200,7 +200,7 @@ export async function bootDesktopClient(api: DesktopApi, options: BootOptions = 
   installEditorSettings(settings)
 
   // Canvas.
-  installCanvasSettings({ client: settings, workspace: (workspaceId) => machineSettingsFor(machineOf(workspaceId)) })
+  installCanvasSettings({ client: settings })
   stops.push(installCanvasRelationHost())
   installCanvasBackgroundPort({
     pickImage: () => api.dialogs.pickCanvasBackground(),

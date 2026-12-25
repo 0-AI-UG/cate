@@ -35,12 +35,12 @@ export interface WorkspaceEntry {
 
 /** What happens once every connection of the caller's device is gone. */
 export interface LeaveOutcome {
-  /** The workspace (or one of them) closes: no other device is in it and
-   *  `keepRunningWhile` does not hold without this one. */
+  /** The workspace (or one of them) closes, once its agents are done: no other
+   *  device is in it and nothing else keeps it (`createKeepRunning`). */
   stops: boolean
   /** Names of the other devices in it now. */
   otherDevices: string[]
-  /** What runs now; it ends when the workspace closes. */
+  /** The commands that end with it; agents finish first. */
   work: RunningWork[]
 }
 

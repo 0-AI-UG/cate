@@ -45,9 +45,8 @@ export interface SkillsRuntimeDeps {
   trust: SkillsTrust
   /** The workspace's canvases: a skill that is uninstalled leaves them. */
   document: { get(): WorkspaceDocument; apply(op: DocBatch): void }
-  /** Agents get the `cate-cli` skill: the CLI is on and the person kept its
-   *  instructions on. */
-  cliSkillEnabled: () => boolean
+  /** Agents get the `cate-cli` skill: they may control Cate. */
+  cliEnabled: () => boolean
   /** The runtime tarball's `skills/` dir (`cate-cli/`, `cate-theme/`). */
   bundledSkillsDir?: string
   fetch?: FetchLike
@@ -169,13 +168,13 @@ export function createSkillsRuntime(deps: SkillsRuntimeDeps) {
 
   /** Cate's own skill as the root should hold it. */
   async function cateSkill(): Promise<DesiredSkills> {
-    if (!deps.bundledSkillsDir || !deps.cliSkillEnabled()) return new Map()
+    if (!deps.bundledSkillsDir || !deps.cliEnabled()) return new Map()
     const own = await readBundledSkill(files, deps.bundledSkillsDir, CATE_CLI_SKILL).catch(() => null)
     return new Map([[CATE_CLI_SKILL, own && prepareBundle(own, CATE_CLI_SKILL)]])
   }
 
   async function rootSkill(name: string): Promise<readonly BundleFile[] | null | undefined> {
-    if (name === CATE_CLI_SKILL && !deps.cliSkillEnabled()) return undefined
+    if (name === CATE_CLI_SKILL && !deps.cliEnabled()) return undefined
     const bundle = await readSkillBundle(files, root, name)
     if (bundle) return bundle.files
     return (await installer.readManifest()).some((row) => row.name === name) ? null : undefined
@@ -262,7 +261,7 @@ export function createSkillsRuntime(deps: SkillsRuntimeDeps) {
     install: work(install),
     sync: work(sync),
     /** The skills every agent gets, whatever it is connected to. */
-    automatic: (): readonly string[] => (trust.isTrusted() && deps.cliSkillEnabled() ? [CATE_CLI_SKILL] : []),
+    automatic: (): readonly string[] => (trust.isTrusted() && deps.cliEnabled() ? [CATE_CLI_SKILL] : []),
     /** Changes when the skill is installed or removed. */
     mark: (name: string): string => (state.skills.find((skill) => skill.name === name)?.state === 'installed' ? 'installed' : ''),
     syncCheckout: work(async (checkout: string): Promise<void> => {

@@ -28,7 +28,7 @@ import type {
   TerminalStatuses,
   terminalSettings,
 } from '../contract'
-import { TERMINAL_RESTORE_LAUNCH } from '../contract'
+import { TERMINAL_RESTORE_LAUNCH, TERMINAL_SCROLLBACK } from '../contract'
 import type {
   ActivityObserver,
   EnvContributor,
@@ -271,11 +271,7 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
 
   let settings = deps.settings.getAll()
   const stopSettings = deps.settings.subscribe((next) => {
-    const before = settings
     settings = next
-    if (next.terminalScrollback !== before.terminalScrollback) {
-      for (const term of terms.values()) term.screen.setScrollback(next.terminalScrollback)
-    }
   })
 
   const notify = <A extends unknown[]>(set: Set<(...args: A) => void>, ...args: A): void => {
@@ -589,7 +585,7 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
         pty,
         alive: true,
         exitCode: null,
-        screen: new HeadlessScreen(params.cols, params.rows, settings.terminalScrollback),
+        screen: new HeadlessScreen(params.cols, params.rows, TERMINAL_SCROLLBACK),
         log: null,
         viewers: new Map(),
         activity: { type: 'idle' },

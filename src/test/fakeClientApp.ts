@@ -22,8 +22,6 @@ export const workspaceEntry = (id: string, patch: Partial<WorkspaceEntry> = {}):
 export interface FakeAppOptions {
   machines?: ClientMachine[]
   entries?: WorkspaceEntry[]
-  /** Known workspaces this device hides. */
-  hidden?: WorkspaceEntry[]
   /** Ids of the workspaces open in this client. */
   open?: string[]
   /** Capabilities of a machine, by its key. */
@@ -32,7 +30,18 @@ export interface FakeAppOptions {
    *  runtime to ask. */
   runtime?: Record<string, object>
   app?: Partial<ClientApp>
+  /** The devices connected to a machine, by its key. */
+  clients?: Record<string, { name: string; publicKey: string }[]>
 }
+
+const clientsStream = (devices: { name: string; publicKey: string }[]) => ({
+  onEvent: (listener: (event: unknown) => void) => {
+    listener(devices.map((device, index) => ({ clientId: `c${index}`, device, features: [] })))
+    return () => {}
+  },
+  cancel: () => {},
+  done: new Promise(() => {}),
+})
 
 /** A machine whose settings are the defaults. */
 const defaultSettings = {
@@ -52,7 +61,7 @@ export function installFakeApp(options: FakeAppOptions = {}) {
   let snapshot: MachineListSnapshot = {
     machines: options.machines ?? [thisComputer],
     entries,
-    recent: [...entries, ...options.hidden ?? []],
+    recent: entries,
     open: options.open ?? [],
   }
   const listeners = new Set<() => void>()
@@ -78,7 +87,7 @@ export function installFakeApp(options: FakeAppOptions = {}) {
         reachesClientNetwork: key === THIS_MACHINE,
         retryNow: vi.fn(),
         wake: vi.fn(),
-        api: { settings: defaultSettings, workspaces: { whenLeft: async () => ({ stops: false, otherDevices: [], work: [] }) }, ...options.api?.[key] },
+        api: { settings: defaultSettings, runtime: { clients: () => clientsStream(options.clients?.[key] ?? []) }, workspaces: { whenLeft: async () => ({ stops: false, otherDevices: [], work: [] }) }, ...options.api?.[key] },
       } as unknown as MachineConnection
       machineConnections.set(key, connection)
     }
@@ -123,7 +132,6 @@ export function installFakeApp(options: FakeAppOptions = {}) {
       return entry.id
     }),
     open: vi.fn(async (id: string) => { if (!snapshot.open.includes(id)) set({ open: [...snapshot.open, id] }) }),
-    hide: vi.fn(async (id: string) => { set({ entries: without(snapshot.entries, id), open: snapshot.open.filter((o) => o !== id) }) }),
     rename: vi.fn(async () => {}),
     work: vi.fn(async (id: string) => snapshot.recent.find((entry) => entry.id === id)?.work ?? []),
     stop: vi.fn(async (_id: string) => {}),

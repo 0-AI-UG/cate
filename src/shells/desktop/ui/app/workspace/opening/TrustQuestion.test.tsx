@@ -82,13 +82,11 @@ describe('WorkspaceTrustDialog', () => {
     expect(setTrust).toHaveBeenCalledTimes(2)
   })
 
-  it('moves between the answers with the arrows and has no digits that could grant trust', async () => {
+  it('moves between the answers with the arrows and picks one by its digit, the safe one first', async () => {
     const { store, setTrust } = setup()
     await act(async () => { void store.ensureTrusted('ws', '/repo') })
-    expect(document.querySelector('[data-menu-item]')).toBeNull()
-    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true })) })
-    expect(setTrust).not.toHaveBeenCalled()
-    expect(document.body.textContent).not.toContain('Pick')
+    expect(button('Don\'t open').dataset.key).toBe('1')
+    expect(button('Trust and open').dataset.key).toBe('2')
     const key = (k: string) => act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })) })
     // ↑ on the safe row stays there: the list does not wrap round to trust.
     await key('ArrowUp')
@@ -99,6 +97,9 @@ describe('WorkspaceTrustDialog', () => {
     expect(button('Don\'t open').getAttribute('aria-selected')).toBe('true')
     await key('Enter')
     expect(setTrust).not.toHaveBeenCalled()
+    await act(async () => { void store.ensureTrusted('ws', '/repo') })
+    await key('2')
+    expect(setTrust).toHaveBeenCalledExactlyOnceWith({ trusted: true })
   })
 
   it('declines on Escape, in the dialog and in the card drawn in place', async () => {

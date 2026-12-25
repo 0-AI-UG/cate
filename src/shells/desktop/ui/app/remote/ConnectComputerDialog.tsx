@@ -1,5 +1,5 @@
 // "Connect to a Computer": every way to reach another machine, in one place.
-// A code or link from its "Connect a Device" pairs with it; one this device
+// A code or link from its share dialog pairs with it; one this device
 // runs commands on (SSH, WSL) gets Cate installed the first time. A machine
 // is remembered once it answered.
 
@@ -79,7 +79,7 @@ function WaysToConnect({ listRef, request, field, onField, onLeaveField, onMachi
   const { pair, setup } = clientApp()
   const found = useCommandMachines(setup)
   const rows = [
-    ...(pair ? [{ key: 'code', label: 'Code or link…', detail: 'from Connect a Device on that computer', run: () => onField('code') }] : []),
+    ...(pair ? [{ key: 'code', label: 'Code or link…', detail: 'from Share on that computer', run: () => onField('code') }] : []),
     ...(setup ? [{ key: 'ssh', label: 'SSH…', detail: 'a computer you can sign in to', run: () => onField('ssh') }] : []),
     ...found.map(({ machine, label, detail }) => ({ key: machineKey(machine), label, detail, run: () => onMachine(machine) })),
   ]
@@ -190,7 +190,7 @@ function SetUpMachine({ machine, setup }: { machine: Machine; setup: MachineSetu
     }
   }, [machine, setup, attempt])
 
-  const nav = useListNavigation({ count: error ? 1 : 0, onPick: () => setAttempt((n) => n + 1), numbered: false, pickLabel: 'Try again' })
+  const nav = useListNavigation({ count: error ? 1 : 0, onPick: () => setAttempt((n) => n + 1), pickLabel: 'Try again' })
   useDialogHints(nav.hints)
   return (
     <div onKeyDown={nav.onKeyDown}>

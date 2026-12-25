@@ -93,10 +93,6 @@ export class HeadlessScreen {
     this.term.resize(cols, rows)
   }
 
-  setScrollback(lines: number): void {
-    if (!this.disposed) this.term.options.scrollback = lines
-  }
-
   /** Text of the active buffer, without trailing empty rows; a row the
    *  terminal soft-wrapped joins the line it continues, so output reads as
    *  written. Call after `settled()` to include everything written. */

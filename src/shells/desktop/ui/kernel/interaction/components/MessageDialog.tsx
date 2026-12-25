@@ -4,8 +4,7 @@
 // window and draws the oldest pending message.
 
 import { useEffect, useState } from 'react'
-import { MENU_ROW } from './Menu'
-import { COMPACT_DIALOG_WIDTH, Modal } from './Modal'
+import { COMPACT_DIALOG_WIDTH, ListRow, Modal } from './Modal'
 import { useListNavigation } from '../listNavigation'
 
 export interface MessageRequest {
@@ -59,17 +58,8 @@ function Message({ pending: { request }, done }: { pending: Pending; done(index:
       showClose={false}
     >
       {request.detail && <p className="m-0 whitespace-pre-wrap break-words px-4 pb-2 text-[12px] leading-[1.45] text-muted">{request.detail}</p>}
-      <div role="listbox" aria-label={request.message} tabIndex={0} data-autofocus onKeyDown={nav.onKeyDown} className="flex flex-col gap-0.5 px-1.5 pb-1.5 outline-none">
-        {buttons.map((label, index) => (
-          <button
-            key={label}
-            type="button"
-            {...nav.rowProps(index)}
-            className={`${MENU_ROW} ${index === nav.active ? 'bg-row-selected' : ''}`}
-          >
-            <span className="flex-1 truncate">{label}</span>
-          </button>
-        ))}
+      <div role="listbox" aria-label={request.message} tabIndex={0} data-autofocus onKeyDown={nav.onKeyDown} className="flex flex-col gap-px px-1.5 pb-1.5 outline-none">
+        {buttons.map((label, index) => <ListRow key={label} label={label} {...nav.rowProps(index)} />)}
       </div>
     </Modal>
   )

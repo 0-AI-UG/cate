@@ -10,7 +10,7 @@
 // workspaces stay usable).
 
 import { useId, useSyncExternalStore } from 'react'
-import { ListRow, ModalCard, ProgressBar, Spinner, COMPACT_DIALOG_WIDTH, useListNavigation } from '../../kernel/interaction'
+import { ListRow, PlaceDialog, ProgressBar, Spinner, useListNavigation } from '../../kernel/interaction'
 import { runtimeMismatch, type RuntimeMismatch, type RuntimeUpdateRun, type MachineConnection } from '@client/connections'
 import { useConnectionState } from '../../client/connections'
 import { tryClientApp } from '../app'
@@ -51,10 +51,10 @@ function UpdateProgressCard({ run }: { run: RuntimeUpdateRun }): JSX.Element {
       ? 'Downloading the update'
       : progress?.phase === 'install' ? 'Installing the update' : 'Updating Cate'
   return (
-    <ModalCard icon={<Spinner size={16} />} title={<span role="status">{label}</span>} wrapTitle showClose={false} bodyClassName="flex flex-col gap-2 px-4 pb-3 pt-2">
+    <PlaceDialog label={label} icon={<Spinner size={16} />} title={<span role="status">{label}</span>} bodyClassName="flex flex-col gap-2 px-4 pb-3 pt-2">
       <ProgressBar value={fraction} label={label} />
       {detail && <p className="m-0 text-[12px] text-muted">{detail}</p>}
-    </ModalCard>
+    </PlaceDialog>
   )
 }
 
@@ -67,11 +67,11 @@ export function RuntimeMismatchCard({ connection }: { connection: MachineConnect
 
   const name = app?.machines.machine(connection.key)?.name ?? 'The computer'
   return (
-    <div className="min-w-0 max-w-[92%]" style={{ width: COMPACT_DIALOG_WIDTH }}>
+    <>
       {run ? <UpdateProgressCard run={run} /> : mismatch && app && (
         <UpdatePrompt mismatch={mismatch} name={name} running={runningOn(connection.key)} error={error} updateRuntime={() => void app.runtimeUpdates.update(connection)} />
       )}
-    </div>
+    </>
   )
 }
 
@@ -87,18 +87,17 @@ function UpdatePrompt({ mismatch, name, running, error, updateRuntime }: {
   const updateApp = mismatch.update === 'app'
   const from = updateApp ? mismatch.appVersion : mismatch.runtimeVersion
   const to = updateApp ? mismatch.runtimeVersion : mismatch.appVersion
+  const title = updateApp ? 'Update Cate' : `Update Cate on ${name}`
   const nav = useListNavigation({
     count: 1,
     pickLabel: updateApp ? 'Check for updates' : 'Update',
     onPick: () => { if (updateApp) runWindowAction('checkForUpdates'); else updateRuntime() },
   })
   return (
-    <ModalCard
-      title={updateApp ? 'Update Cate' : `Update Cate on ${name}`}
-      wrapTitle
-      showClose={false}
+    <PlaceDialog
+      label={title}
+      title={title}
       hints={nav.hints}
-      bodyClassName="min-h-0 overflow-auto px-1.5 pb-1.5 pt-0.5"
     >
       <div className="flex flex-col gap-1 px-2.5 pb-2.5 pt-1 text-[12px] leading-relaxed">
         <p className="break-words font-mono text-muted">
@@ -115,6 +114,6 @@ function UpdatePrompt({ mismatch, name, running, error, updateRuntime }: {
           aria-describedby={updateApp ? undefined : consequenceId}
         />
       </div>
-    </ModalCard>
+    </PlaceDialog>
   )
 }

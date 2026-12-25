@@ -1,5 +1,6 @@
 // A machine in the sidebar, shown once this device knows several: its name,
-// its connection state in a word or two, and its menu.
+// which other devices are connected to it, its connection state in a word or
+// two, and its menu.
 
 import { useState, useSyncExternalStore } from 'react'
 import type { ClientMachine } from '@client/machines'
@@ -10,6 +11,8 @@ import { clientApp } from '../app'
 import { forgetMachine } from '../navigation'
 import { useUIStore } from '../state/uiStore'
 import { machineActions, useMachineStatus } from './connectionStatus'
+import { DeviceAvatars } from './DeviceAvatars'
+import { connectedLabel, useConnectedDevices } from './ShareComputer'
 import { SidebarGroupHeader } from './SidebarGroupHeader'
 
 /** The connection to a machine, if this client has one. */
@@ -23,6 +26,9 @@ export function MachineHeading({ machine, sectionId, collapsed }: { machine: Cli
   const state = useConnectionState(connection)
   const status = useMachineStatus(connection)
   const [menuOpen, setMenuOpen] = useState(false)
+  // This computer's are at the bottom, on its share button.
+  const connected = useConnectedDevices(machine.key)
+  const devices = machine.kind === 'this' ? [] : connected
 
   const openMenu = async (anchor?: MenuAnchor) => {
     const ui = useUIStore.getState()
@@ -30,13 +36,13 @@ export function MachineHeading({ machine, sectionId, collapsed }: { machine: Cli
     setMenuOpen(true)
     const id = await showContextMenu([
       ...actions.map((action) => ({ id: action.label, label: action.label })),
-      { id: 'connectDevice', label: 'Connect a Device…', enabled: state.kind === 'connected' },
+      { id: 'shareComputer', label: 'Share…', enabled: state.kind === 'connected' },
       { id: 'settings', label: 'Settings…' },
       ...(machine.kind === 'this' ? [] : [{ type: 'separator' as const }, { id: 'forget', label: 'Forget…' }]),
     ], { anchor })
     setMenuOpen(false)
-    if (id === 'connectDevice') ui.openConnectDevice(machine.key)
-    else if (id === 'settings') ui.openSettings('availability', machine.key)
+    if (id === 'shareComputer') ui.openShareComputer(machine.key)
+    else if (id === 'settings') ui.openSettings('agents', machine.key)
     else if (id === 'forget') await forgetMachine(machine.key)
     else actions.find((action) => action.label === id)?.run()
   }
@@ -50,6 +56,11 @@ export function MachineHeading({ machine, sectionId, collapsed }: { machine: Cli
       <SidebarGroupHeader id={sectionId} collapsed={collapsed} className="min-w-0 flex-1 gap-1.5 text-xs text-muted">
         <span className="truncate">{machine.name}</span>
       </SidebarGroupHeader>
+      {devices.length > 0 && (
+        <Tooltip label={connectedLabel(devices)}>
+          <span role="img" aria-label={connectedLabel(devices)}><DeviceAvatars devices={devices} /></span>
+        </Tooltip>
+      )}
       {status && (
         <Tooltip label={status.detail ?? status.label}>
           <span role="status" data-machine-status className="flex shrink-0 items-center gap-1.5">

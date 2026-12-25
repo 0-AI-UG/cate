@@ -12,10 +12,9 @@ import type { ConnectionInfo, RpcServer } from '@kernel/rpc/runtime'
 import type { JsonStateFile } from '@kernel/state/node'
 import { RUNTIME_STOP_DEADLINE_MS, workspaceIdFromRoot } from '../../data/contract'
 import { canonicalRoot, isInside } from '../../data/node'
-import type { KeepRunningTrigger } from '../../daemon/contract'
 import type { LeaveOutcome, NestedRefusal, WorkspaceEntry } from '../contract'
 import type { BusyRegistry } from './busy'
-import { createKeepRunning, type KeepRunningClient } from './keepRunning'
+import { createKeepRunning, type KeepRunning, type KeepRunningClient } from './keepRunning'
 import { createLifetime, type Lifetime, type LifetimeOptions } from './lifetime'
 import type { ListedWorkspace, WorkspacesFile } from './workspacesFile'
 
@@ -37,8 +36,8 @@ export interface OpenWorkspace {
 export interface WorkspacesDeps {
   file: JsonStateFile<WorkspacesFile>
   openWorkspace(workspace: ListedWorkspace): Promise<OpenWorkspace>
-  /** The `keepRunningWhile` setting. */
-  triggers(): readonly KeepRunningTrigger[]
+  /** The machine never sleeps: its workspaces run until someone stops them. */
+  server: boolean
   /** Something of the machine holds every open workspace (a keep-awake
    *  request). */
   held(): boolean
@@ -69,7 +68,7 @@ export interface Workspaces {
   openCount(): number
   /** Work runs in one of them. */
   busy(): boolean
-  /** A `keepRunningWhile` trigger holds for one of them. */
+  /** One of them is kept going (`createKeepRunning`). */
   keepsRunning(): boolean
   /** Every client in a workspace. */
   clients(): ConnectionInfo[]
@@ -83,7 +82,7 @@ interface Opened {
   /** `started`, and what a failed opening left is closed again. */
   opening: Promise<void>
   workspace: OpenWorkspace | null
-  keepsRunning: (withoutDevice?: string) => boolean
+  keepsRunning: KeepRunning
   lifetime: Lifetime | null
   leftOnPurpose: boolean
   /** Set while it closes; settles at the close deadline at the latest. */
@@ -158,7 +157,7 @@ export function createWorkspaces(deps: WorkspacesDeps): Workspaces {
     const workspace = await deps.openWorkspace(entry)
     state.workspace = workspace
     await workspace.start()
-    state.keepsRunning = createKeepRunning({ triggers: deps.triggers, work: workspace.busy, clients: workspace.clients })
+    state.keepsRunning = createKeepRunning({ server: deps.server, work: workspace.busy, clients: workspace.clients })
     workspace.rpc.lifecycle.onClientConnected(() => {
       state.leftOnPurpose = false
       state.lifetime?.check()
@@ -172,7 +171,7 @@ export function createWorkspaces(deps: WorkspacesDeps): Workspaces {
     state.lifetime = createLifetime({
       ...deps.lifetime,
       users: () => clientsOf(state).length,
-      held: () => state.keepsRunning() || deps.held(),
+      held: () => state.keepsRunning.now() || deps.held(),
       leftOnPurpose: () => state.leftOnPurpose,
       stop: () => void close(entry.id, 'idle'),
     })
@@ -206,7 +205,7 @@ export function createWorkspaces(deps: WorkspacesDeps): Workspaces {
         throw err
       }),
       workspace: null,
-      keepsRunning: () => false,
+      keepsRunning: { now: () => false, without: () => false },
       lifetime: null,
       leftOnPurpose: false,
       closing: null,
@@ -253,9 +252,9 @@ export function createWorkspaces(deps: WorkspacesDeps): Workspaces {
   const leaving = (state: Opened | undefined, device: string): LeaveOutcome => {
     const others = clientsOf(state).filter((c) => c.client!.device.publicKey !== device)
     return {
-      stops: !!state && others.length === 0 && !state.keepsRunning(device) && !deps.held(),
+      stops: !!state && others.length === 0 && !state.keepsRunning.without(device) && !deps.held(),
       otherDevices: [...new Set(others.map((c) => c.client!.device.name).filter(Boolean))],
-      work: state?.workspace?.busy.list() ?? [],
+      work: state?.workspace?.busy.list(['commands']) ?? [],
     }
   }
 
@@ -347,7 +346,7 @@ export function createWorkspaces(deps: WorkspacesDeps): Workspaces {
     openCount: () => opened.size,
     // One that closes has ended its work only once it is closed.
     busy: () => [...opened.values()].some((state) => state.closing !== null || state.workspace?.busy.busy()),
-    keepsRunning: () => [...opened.values()].some((state) => state.keepsRunning()),
+    keepsRunning: () => [...opened.values()].some((state) => state.keepsRunning.now()),
     clients: () => [...opened.values()].flatMap(clientsOf),
     check() {
       for (const state of opened.values()) state.lifetime?.check()

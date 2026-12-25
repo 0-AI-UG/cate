@@ -4,7 +4,6 @@
 
 import { installCanvasTargetPicker as installPicker, type CanvasTargetChoice } from '@client/host'
 import { canvasViewFor } from './registry'
-import { canvasSetting } from './settings'
 
 let installed = false
 
@@ -22,7 +21,6 @@ export function installCanvasTargetPicker(): void {
           from: request.sourcePanelId ? { kind: 'panel', id: request.sourcePanelId } : undefined,
           availability: request.availability,
           existing: request.existing,
-          spots: canvasSetting('placementSpots'),
           onSelected: (choice) => resolve(choice),
           onCancelled: () => resolve(null),
         })

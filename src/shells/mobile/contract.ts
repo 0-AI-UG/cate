@@ -9,7 +9,6 @@
 //   `window.cateCore.call(method, paramsJson)`, answered with JSON text; and
 //   the core's state, pushed to the app as one snapshot on every change.
 
-import type { CloseChoice } from '@runtime/daemon/contract'
 import type { PowerState, KeepAwakeDuration } from '@runtime/power/contract'
 import type { PushStatus } from '@runtime/push/contract'
 import type { FolderListing } from '@runtime/workspaces/contract'
@@ -184,11 +183,6 @@ export interface MobilePanel {
   worktreeId: string | null
   /** It can be moved to another checkout (`panel.setWorktree`). */
   switchesWorktree: boolean
-  /** Its worktree tint (`panelWorktreeTint`, as the desktop washes its
-   *  view), as `#rrggbbaa`: its checkout's color, the primary included,
-   *  while the workspace has parallel worktrees and `worktreeTint` is on;
-   *  null otherwise. The wash and outline of its tile. */
-  tint: string | null
 }
 
 /** A checkout of the workspace's repository, as the app shows it. */
@@ -344,9 +338,6 @@ export interface MobileMachine {
   connection: MobileConnection
   /** Keep-awake there; null while not connected. */
   power: PowerState | null
-  /** What happens to its workspaces when the person closes Cate; null while
-   *  not connected. */
-  whenClosed: MobileWhenClosed | null
   /** This phone's pushes from it; null while not connected or before the app
    *  gave the core a push token. */
   push: PushStatus | null
@@ -369,25 +360,12 @@ export interface MobileWorkspace {
   /** Its ready checkouts, the main one first; empty unless there are two or
    *  more (one checkout is no parallel branch). */
   worktrees: MobileWorktree[]
-  /** Empty while not connected or while relations are off. */
+  /** Empty while not connected. */
   relations: MobileRelation[]
-  /** Its computer's setting `panelRelationsEnabled`. */
-  relationsEnabled: boolean
   /** Agent state for the workspace's panels. Empty while not connected. */
   agents: MobileAgent[]
   /** The other clients in the workspace (presence); empty while not connected. */
   others: MobileOtherClient[]
-}
-
-/** A computer's setting `keepRunningWhile` as a close choice (the
- *  desktop's Availability page): finish what's running, always stay
- *  available, stop when closed (the default), or custom (set by hand). */
-export interface MobileWhenClosed {
-  choice: CloseChoice | 'custom'
-  /** Terminal commands count when finishing what's running. */
-  commands: boolean
-  /** False on a server, which never sleeps; true until known. */
-  machineSleeps: boolean
 }
 
 /** Another client in a workspace, as the app shows it. */
@@ -620,9 +598,6 @@ export interface MobileCoreMethods {
    *  which ends the terminals and running agents of all its workspaces;
    *  resolves once it answers again. */
   'machines.update': { params: { machine: string }; result: MobileActionResult }
-  /** Sets what happens when the person closes Cate (`keepRunningWhile`);
-   *  `commands` counts with `finish` only. */
-  'machines.setWhenClosed': { params: { machine: string; choice: CloseChoice; commands: boolean }; result: MobileActionResult }
   /** The folders in a folder of the computer; an empty `path` is the home
    *  folder. Rejects when it cannot be read. */
   'machines.folders': { params: { machine: string; path: string }; result: FolderListing }
@@ -647,10 +622,6 @@ export interface MobileCoreMethods {
   'workspaces.stopWarning': { params: { workspaceId: string }; result: MobileWarning }
   /** Closes the workspace on its computer for everyone. */
   'workspaces.stop': { params: { workspaceId: string }; result: MobileActionResult }
-  /** What to ask before hiding it, or null when that stops no running work. */
-  'workspaces.hideWarning': { params: { workspaceId: string }; result: MobileWarning | null }
-  /** Takes it out of this phone's list; adding its folder shows it again. */
-  'workspaces.hide': { params: { workspaceId: string }; result: MobileActionResult }
   /** Renames it for everyone. */
   'workspaces.rename': { params: { workspaceId: string; name: string }; result: MobileActionResult }
   /** What to ask before removing it (`removeWarning`). */

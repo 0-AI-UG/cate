@@ -587,33 +587,6 @@ it('a panel only selected counts as the focused one: a note goes beside it', () 
   act(() => view.getState().cancelPlacement())
 })
 
-it('with one spot recommended, a new note goes straight to a free spot', () => {
-  installCanvasSettings({ client: { get: (key: string) => key === 'placementSpots' ? 1 : undefined, subscribe: () => () => {} } } as never)
-  try {
-    mount(seed())
-    act(() => view.getState().setContainerSize({ width: 2000, height: 1200 }))
-    act(() => addCanvasNote(WS, C, view))
-    expect(view.getState().pendingPlacement).toBeNull()
-    expect(rectsOverlap(Object.values(snapshot().notes)[0].rect, rect(100, 100))).toBe(false)
-  } finally { installCanvasSettings(null) }
-})
-
-it('with no spots recommended, the person clicks where a new note goes', () => {
-  installCanvasSettings({ client: { get: (key: string) => key === 'placementSpots' ? 0 : undefined, subscribe: () => () => {} } } as never)
-  try {
-    mount(seed())
-    act(() => view.getState().setContainerSize({ width: 2000, height: 1200 }))
-    act(() => root.render(<CanvasViewProvider store={view}><PlacementLayer /></CanvasViewProvider>))
-    act(() => addCanvasNote(WS, C, view))
-    expect(container.querySelector('[data-ghost-candidate]')).toBeNull()
-    // There are no spots to go back to.
-    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f' })) })
-    expect(container.querySelector('[data-placement-surface]')).not.toBeNull()
-    act(() => { view.getState().commitFreePlacement({ x: 1500, y: 900 }) })
-    expect(rectContains(Object.values(snapshot().notes)[0].rect, { origin: { x: 1500, y: 900 }, size: { width: 1, height: 1 } })).toBe(true)
-  } finally { installCanvasSettings(null) }
-})
-
 it('takes focus off the focused panel while an item is edited, so a terminal cannot take it back', () => {
   mount(seed({ kind: 'addNote', canvasId: C, note }))
   act(() => view.getState().focusNode('n1'))

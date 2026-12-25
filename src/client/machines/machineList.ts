@@ -33,7 +33,8 @@ export interface WorkspaceEntry {
   name: string
   /** Epoch ms; 0 when it was never open. */
   lastOpenedAt: number
-  /** Open on its machine, here or anywhere. False while that is not known. */
+  /** Open on its machine, here or anywhere. False while that is not known
+   *  (`workspacePlacement` tells the two apart). */
   open: boolean
   work: readonly RunningWork[]
   devices: readonly DeviceInfo[]
@@ -41,9 +42,9 @@ export interface WorkspaceEntry {
 
 export interface MachineListSnapshot {
   machines: readonly ClientMachine[]
-  /** The workspaces this device shows, in sidebar order. */
+  /** Every workspace, in sidebar order. */
   entries: readonly WorkspaceEntry[]
-  /** Every workspace, the hidden ones too, last opened first. */
+  /** The same, last opened first. */
   recent: readonly WorkspaceEntry[]
   /** Ids of the workspaces open in this client. */
   open: readonly string[]
@@ -102,7 +103,7 @@ export class MachineList {
     return () => { this.listeners.delete(listener) }
   }
 
-  /** A workspace of any machine, hidden or not. */
+  /** A workspace of any machine. */
   get(id: string): WorkspaceEntry | undefined {
     return this.snapshot.recent.find((entry) => entry.id === id)
   }
@@ -158,43 +159,24 @@ export class MachineList {
     await this.save({
       machines: this.file.machines.filter((m) => keyOf(m.target) !== key),
       order: this.file.order.filter(elsewhere),
-      hidden: this.file.hidden.filter(elsewhere),
     })
     await leaving
   }
 
   // ---- Workspaces -------------------------------------------------------------
 
-  /** Makes a folder of a machine a workspace there and shows it here. Returns
-   *  its id. */
+  /** Makes a folder of a machine a workspace there. Returns its id. */
   async addFolder(machine: string, root: string): Promise<string> {
     // The machine sends the changed list before it answers.
     const { id } = await this.connect(machine).api.workspaces.add({ root })
-    const added = workspaceIdOn(machine, id)
-    await this.show(added)
-    return added
+    return workspaceIdOn(machine, id)
   }
 
   /** Opens the workspace in this client. */
   async open(id: string): Promise<WorkspaceConnection> {
     const entry = this.get(id)
     if (!entry) throw new Error(`Unknown workspace ${id}`)
-    const shown = this.show(id)
-    const connection = this.connections.open(id, this.connect(entry.machine), idOnMachine(id))
-    await shown
-    return connection
-  }
-
-  /** Shows a hidden workspace again without opening it. */
-  async show(id: string): Promise<void> {
-    if (this.file.hidden.includes(id)) await this.save({ hidden: this.file.hidden.filter((hidden) => hidden !== id) })
-  }
-
-  /** Leaves the workspace and takes it out of this device's sidebar. Its
-   *  machine keeps it, and closes it unless something holds it. */
-  async hide(id: string): Promise<void> {
-    this.connections.close(id)
-    await this.save({ hidden: [...new Set([...this.file.hidden, id])], order: this.file.order.filter((other) => other !== id) })
+    return this.connections.open(id, this.connect(entry.machine), idOnMachine(id))
   }
 
   /** Renames it for everyone. Like a removal, only while its machine is
@@ -274,7 +256,6 @@ export class MachineList {
     const stays = (id: string) => machineOf(id) !== key || listed.has(id)
     this.update(key, { workspaces: workspaces.map(({ id, root, name, lastOpenedAt }) => ({ id, root, name, lastOpenedAt })) }, {
       order: this.file.order.filter(stays),
-      hidden: this.file.hidden.filter(stays),
     })
     this.closeUnlisted()
   }
@@ -296,8 +277,7 @@ export class MachineList {
     else void this.save({ machines, ...rest })
   }
 
-  /** Closes what this client has open but no longer shows: removed on its
-   *  machine, or hidden in another window. */
+  /** Closes what this client has open but its machine no longer lists. */
   private closeUnlisted(): void {
     const listed = new Set(this.snapshot.entries.map((entry) => entry.id))
     for (const id of this.snapshot.open) if (!listed.has(id)) this.connections.close(id)
@@ -325,12 +305,11 @@ export class MachineList {
       const workspaces = live ?? stored.workspaces.map((w) => ({ ...w, open: false, work: [], devices: [] }))
       all.push(...workspaces.map((w) => ({ ...w, id: workspaceIdOn(machine, w.id), machine })))
     }
-    const hidden = new Set(this.file.hidden)
     const rank = new Map(this.file.order.map((id, i) => [id, i]))
     const place = (entry: WorkspaceEntry) => rank.get(entry.id) ?? Infinity
     this.snapshot = {
       machines,
-      entries: all.filter((entry) => !hidden.has(entry.id)).sort((a, b) => (place(a) === place(b) ? 0 : place(a) - place(b))),
+      entries: [...all].sort((a, b) => (place(a) === place(b) ? 0 : place(a) - place(b))),
       recent: [...all].sort((a, b) => b.lastOpenedAt - a.lastOpenedAt),
       open: this.connections.getSnapshot().map((connection) => connection.workspaceId),
     }
@@ -351,19 +330,13 @@ export function workspaceLocation(entry: WorkspaceEntry, machine: ClientMachine 
   return !machine || machine.kind === 'this' ? entry.root : `${machine.name}:${entry.root}`
 }
 
-/** Workspaces that run although this device does not show them, so a person
- *  can see what still runs and stop it. */
-export function backgroundWorkspaces({ entries, recent }: MachineListSnapshot): WorkspaceEntry[] {
-  return recent.filter((entry) => entry.open && !entries.includes(entry))
-}
-
 export interface MachineGroup {
   machine: ClientMachine
   /** In sidebar order. */
   entries: WorkspaceEntry[]
 }
 
-/** Every machine with its shown workspaces, this computer first. */
+/** Every machine with its workspaces, this computer first. */
 export function groupByMachine({ machines, entries }: Pick<MachineListSnapshot, 'machines' | 'entries'>): MachineGroup[] {
   return machines.map((machine) => ({ machine, entries: entries.filter((entry) => entry.machine === machine.key) }))
 }

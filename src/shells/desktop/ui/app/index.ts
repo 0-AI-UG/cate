@@ -31,7 +31,6 @@ export { WindowIdContext, useWindowId } from './state/windowContext'
 export {
   selectWorkspace,
   openFolder,
-  hideWorkspaces,
   cycleWorkspace,
   revealPanel,
   openUrl,

@@ -1,6 +1,6 @@
 // What stopping ends: the one question before a workspace is stopped (its
-// row, the overlap card, the sidebar's background list), and what a whole
-// machine runs, which an update of it ends.
+// row, the overlap card), and what a whole machine runs, which an update of it
+// ends.
 
 import { stopWarning, workSummary, type ConfirmStop } from '@client/machines'
 import { showMessage } from '../../kernel/interaction'

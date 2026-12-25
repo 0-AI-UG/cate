@@ -41,7 +41,7 @@ afterEach(async () => {
 })
 
 async function start(options: ServeOptions = {}): Promise<Daemon> {
-  const result = await serveMachine({ cateHome, log: createLogger('test'), ...options })
+  const result = await serveMachine({ cateHome, log: createLogger('test'), sleeps: true, ...options })
   if (result.kind !== 'serving') throw new Error('expected to serve')
   daemons.push(result.daemon)
   return result.daemon
@@ -328,20 +328,16 @@ describe.skipIf(process.platform === 'win32')('workspaces of a machine', () => {
     for (const list of calls) await expect(list()).rejects.toThrow(/cli-disabled/)
   })
 
-  it('leaving names what stops: nothing while another device, the triggers or a keep-awake request hold it', async () => {
+  it('leaving names the commands that would end: not while agents finish, another device or a keep-awake request keeps it', async () => {
     const daemon = await start(NEVER)
     const client = await connectMachine(daemon.endpoint)
     const { id } = await client.openFolder(root)
-    daemon.workspace(id)!.busy.contribute('agents', () => true, () => [{ kind: 'agents', label: 'Claude' }])
+    const { busy } = daemon.workspace(id)!
+    busy.contribute('agents', () => true, () => [{ kind: 'agents', label: 'Claude' }])
+    busy.contribute('commands', () => true, () => [{ kind: 'commands', label: 'npm run dev' }])
     const { whenLeft } = client.cap(workspacesCapability)
-    const settings = client.cap(settingsCapability)
-    // By default running work does not keep it: the client warns with the list.
-    expect(await whenLeft({ id })).toEqual({ stops: true, otherDevices: [], work: [{ kind: 'agents', label: 'Claude' }] })
-
-    await settings.set({ key: 'keepRunningWhile', value: ['agents'] })
-    expect((await whenLeft({ id })).stops).toBe(false)
-    await settings.set({ key: 'keepRunningWhile', value: ['commands'] })
-    expect((await whenLeft({ id })).stops).toBe(true)
+    // Agents finish on their own, so only the command is named.
+    expect(await whenLeft({ id })).toEqual({ stops: true, otherDevices: [], work: [{ kind: 'commands', label: 'npm run dev' }] })
 
     await client.cap(powerCapability).set({ duration: 30 })
     expect((await whenLeft({ id })).stops).toBe(false)
@@ -350,6 +346,14 @@ describe.skipIf(process.platform === 'win32')('workspaces of a machine', () => {
 
     await (await connectMachine(daemon.endpoint, PHONE)).open(id)
     expect(await whenLeft({ id })).toMatchObject({ stops: false, otherDevices: ['phone'] })
+  })
+
+  it('a server keeps its workspaces when everyone leaves', async () => {
+    const daemon = await start({ ...NEVER, sleeps: false })
+    const client = await connectMachine(daemon.endpoint)
+    const { id } = await client.openFolder(root)
+    daemon.workspace(id)!.busy.contribute('commands', () => true, () => [{ kind: 'commands', label: 'npm run dev' }])
+    expect((await client.cap(workspacesCapability).whenLeft({ id })).stops).toBe(false)
   })
 
   it('refuses a folder inside or around an open one until that is closed', async () => {
@@ -380,7 +384,7 @@ describe.skipIf(process.platform === 'win32')('workspaces of a machine', () => {
     const client = await connectMachine(first.endpoint)
     const { id, rpc } = await client.openFolder(root)
     await createCapabilityProxy(rpc, workspaceCapability).setTrust({ trusted: true })
-    await client.cap(settingsCapability).set({ key: 'keepRunningWhile', value: ['always'] })
+    await client.cap(settingsCapability).set({ key: 'cliBrowserPasswordsEnabled', value: true })
     first.workspace(id)!.document.apply(worktree('wt'))
     const { paths } = first.workspace(id)!
     await first.stop({ kind: 'signal' })
@@ -395,7 +399,7 @@ describe.skipIf(process.platform === 'win32')('workspaces of a machine', () => {
     const again = await connectMachine(daemon.endpoint)
     const cloned = await again.openFolder(root)
     expect((await createCapabilityProxy(cloned.rpc, workspaceCapability).getTrust()).trusted).toBe(false)
-    expect((await again.cap(settingsCapability).getAll()).keepRunningWhile).toEqual(['clients'])
+    expect((await again.cap(settingsCapability).getAll()).cliBrowserPasswordsEnabled).toBe(false)
     expect(Object.keys(daemon.workspace(cloned.id)!.document.get().worktrees)).not.toContain('wt')
   })
 })

@@ -423,7 +423,7 @@ export function PlacementHint({ canvasRef }: { canvasRef: React.RefObject<HTMLDi
     }}>
       <span>
         {armed ? (
-          <>Click anywhere to place{count > 0 && <><Dot /><Kbd>F</Kbd> to go back</>}<Dot /><Kbd>Esc</Kbd> to cancel</>
+          <>Click anywhere to place<Dot /><Kbd>F</Kbd> to go back<Dot /><Kbd>Esc</Kbd> to cancel</>
         ) : pending.availability !== 'new' ? (
           <>Choose {pending.availability === 'both' ? 'a new or existing' : 'an existing'} {pending.subject.kind === 'panel' ? pending.subject.type : ''} panel<Dot /><Kbd>1</Kbd>{count > 1 ? <>–<Kbd>{Math.min(count, 9)}</Kbd></> : null}{pending.availability === 'both' ? <><Dot /><Kbd>F</Kbd> anywhere</> : null}<Dot /><Kbd>Esc</Kbd> to cancel</>
         ) : (

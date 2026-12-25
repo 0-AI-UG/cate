@@ -14,8 +14,6 @@ import { type RepositoryHost, type ReviewRequest, type WorktreeLaunchType } from
 import { RepositoryUiProvider } from '../../workspace/repository'
 import { FileViewsContext } from '../../workspace/files'
 import type { PanelRecord, WorktreeMeta } from '@workspace/document/contract'
-import { machineOf } from '@client/machines'
-import { machineSettingsFor } from '../../kernel/settings'
 import { fileViewsHost } from './fileActions'
 import { useUIStore } from '../state/uiStore'
 
@@ -63,8 +61,7 @@ export function RepositoryHost({ workspaceId, children }: { workspaceId: string;
     },
     async worktreeLosses(worktreeId) {
       const doc = documentStoreFor(workspaceId)?.getSnapshot()
-      const closes = machineSettingsFor(machineOf(workspaceId))?.get('closeWorktreePanelsOnDelete') ?? true
-      return closeLosses(workspaceId, doc && closes ? panelsBoundTo(doc, worktreeId).map((panel) => panel.id) : [])
+      return closeLosses(workspaceId, doc ? panelsBoundTo(doc, worktreeId).map((panel) => panel.id) : [])
     },
     switchPanelWorktree(panelId, picked) {
       // The lens would dim the panel the person is moving.
@@ -79,7 +76,6 @@ export function RepositoryHost({ workspaceId, children }: { workspaceId: string;
     },
     focusWorktree: (worktreeId) => useCanvasUi.getState().setFocusedWorktree(worktreeId),
     setHoveredWorktree: (worktreeId) => useCanvasUi.getState().setHoveredWorktree(worktreeId),
-    previewPanelWorktree: (panelId, worktreeId) => useCanvasUi.getState().setPreviewWorktree(worktreeId ? { panelId, worktreeId } : null),
   }), [workspaceId, root, worktrees, panels, focusedWorktreeId])
 
   return <RepositoryUiProvider host={host}>{children}</RepositoryUiProvider>

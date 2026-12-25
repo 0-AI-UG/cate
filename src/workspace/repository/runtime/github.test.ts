@@ -5,10 +5,10 @@ import { beforeEach, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({ exec: vi.fn(), spawn: vi.fn(), env: {} as NodeJS.ProcessEnv }))
 vi.mock('node:child_process', () => ({ execFile: mocks.exec, spawn: mocks.spawn }))
 
-import { createGithubHost } from './github'
+import { createGithubAccount, pullRequestContext } from './github'
 import { githubRepository, githubRepositoryUrl, parsePullRequests } from '../contract'
 
-const host = () => createGithubHost({ env: () => mocks.env })
+const host = () => createGithubAccount({ env: () => mocks.env })
 
 const pr = { id: 'PR_1', number: 42, title: 'Fix startup', url: 'https://github.com/org/repo/pull/42', updatedAt: '2026-09-08T10:00:00Z', additions: 20, deletions: 3, isDraft: false, repository: { nameWithOwner: 'org/repo' }, author: null, commits: { nodes: [] } }
 const payload = { data: { viewer: { login: 'alice' }, authored: { nodes: [pr], pageInfo: { hasNextPage: false } }, review: { nodes: [pr], pageInfo: { hasNextPage: true } } } }
@@ -94,14 +94,14 @@ it('reports account and version independently of the pull request API', async ()
 
 it('does not fetch or check out a PR in a different repository', async () => {
   mocks.exec.mockImplementation((_cmd, _args, _opts, callback) => callback(null, { stdout: 'git@github.com:other/repo.git' }))
-  expect(await host().pullRequestContext('/project', 'org/repo', 42)).toBeNull()
+  expect(await pullRequestContext(mocks.env, '/project', 'org/repo', 42)).toBeNull()
   expect(mocks.exec).toHaveBeenCalledTimes(1)
 })
 
 it('fetches the PR base without changing the current branch', async () => {
   const baseOid = 'a'.repeat(40)
   mocks.exec.mockImplementation((cmd, args, _opts, callback) => callback(null, { stdout: cmd === 'gh' ? JSON.stringify({ headRefName: 'feature', baseRefOid: baseOid }) : args[0] === 'remote' ? 'https://github.com/org/repo.git' : '' }))
-  expect(await host().pullRequestContext('/project', 'org/repo', 42)).toEqual({ headRefName: 'feature', baseOid })
+  expect(await pullRequestContext(mocks.env, '/project', 'org/repo', 42)).toEqual({ headRefName: 'feature', baseOid })
   expect(mocks.exec.mock.calls.map((call) => call[1])).toEqual([
     ['remote', 'get-url', 'origin'], ['pr', 'view', '42', '--repo', 'org/repo', '--json', 'headRefName,baseRefOid'], ['fetch', 'origin', baseOid],
   ])
@@ -124,7 +124,7 @@ it('never lets git or gh wait on a credential prompt', async () => {
     if (args[0] === 'pr') return callback(null, { stdout: JSON.stringify({ headRefName: 'feature', baseRefOid: baseOid }) })
     return callback(null, { stdout: '' })
   })
-  await host().pullRequestContext('/repo', 'org/repo', 42)
+  await pullRequestContext(mocks.env, '/repo', 'org/repo', 42)
   for (const call of mocks.exec.mock.calls) {
     expect(call[2].env).toMatchObject({ GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1' })
   }

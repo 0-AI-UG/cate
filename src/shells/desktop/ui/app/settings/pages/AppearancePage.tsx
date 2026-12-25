@@ -1,11 +1,10 @@
 // Appearance page (kernel/interaction's appearance slice): theme catalog, system
-// light/dark mapping, custom theme import/export, UI scale and the canvas
-// wallpaper. Editor fonts
-// moved to the Editor page, GPU rasterization to the desktop shell's page.
+// light/dark mapping, custom theme import/export, UI scale, the font of code
+// (panels/editor's slice), and the canvas wallpaper and grid.
 
 import { useState, type ReactNode } from 'react'
 import { Check, Trash, Upload, Download as DownloadSimple, Sparkles as Sparkle } from 'lucide-react'
-import { InlineNotice, SearchableBlock, SecondaryButton, Select, SettingRow, Toggle, Tooltip, IconButton } from '../../../kernel/interaction'
+import { InlineNotice, SearchableBlock, NumberInput, SecondaryButton, Select, SettingRow, TextInput, Tooltip, IconButton } from '../../../kernel/interaction'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import {
   BUILT_IN_THEMES,
@@ -17,6 +16,7 @@ import {
   type Theme,
 } from '@kernel/interaction/contract'
 import { setClientSetting, useClientSetting } from '../../../kernel/settings'
+import type { ClientSettings } from '../../../../settings'
 import { WallpaperSetting } from './WallpaperSetting'
 
 const SKILL_GUIDE_URL = 'https://github.com/0-AI-UG/cate/blob/main/skills/cate-theme/SKILL.md'
@@ -40,7 +40,9 @@ export function AppearancePage(): JSX.Element {
   const systemLightThemeId = useClientSetting('systemLightThemeId')
   const systemDarkThemeId = useClientSetting('systemDarkThemeId')
   const uiScale = useClientSetting('uiScale')
-  const worktreeTint = useClientSetting('worktreeTint')
+  const fontSize = useClientSetting('editorFontSize')
+  const fontFamily = useClientSetting('editorFontFamily')
+  const gridStyle = useClientSetting('canvasGridStyle')
   const isSystem = activeThemeId === 'system'
   const [importError, setImportError] = useState<string | null>(null)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
@@ -175,9 +177,23 @@ export function AppearancePage(): JSX.Element {
       <SettingRow label="UI scale" description="Zooms Cate's interface; doesn't affect browser-panel pages">
         <Select value={String(uiScale)} onChange={(v) => setClientSetting('uiScale', parseFloat(v))} options={UI_SCALE_OPTIONS} />
       </SettingRow>
+      <SettingRow label="Font" description="In terminals and editors. Blank uses Menlo or Monaco." keywords="family monospace code terminal editor">
+        <TextInput value={fontFamily} onChange={(v) => setClientSetting('editorFontFamily', v)} placeholder="e.g., JetBrains Mono" />
+      </SettingRow>
+      <SettingRow label="Font size" keywords="code terminal editor">
+        <NumberInput value={fontSize} onChange={(v) => setClientSetting('editorFontSize', v)} min={8} max={32} step={1} />
+      </SettingRow>
       <WallpaperSetting />
-      <SettingRow label="Tint panels with worktree color" description="With two or more worktrees, tint each terminal (and any panel that can switch worktrees) with its worktree's color. The worktree menu previews it too.">
-        <Toggle checked={worktreeTint} onChange={(v) => setClientSetting('worktreeTint', v)} />
+      <SettingRow label="Canvas grid">
+        <Select
+          value={gridStyle}
+          onChange={(v) => setClientSetting('canvasGridStyle', v as ClientSettings['canvasGridStyle'])}
+          options={[
+            { value: 'dots', label: 'Dots' },
+            { value: 'lines', label: 'Grid lines' },
+            { value: 'none', label: 'None' },
+          ]}
+        />
       </SettingRow>
     </div>
   )

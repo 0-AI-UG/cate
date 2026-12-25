@@ -1,7 +1,8 @@
 // The sidebar's workspaces, in the order the person gave them: with only this
-// computer known, those in use and those not open; with several machines, each
+// computer known, those running, those not open, and all others while it is not
+// connected and cannot say; with several machines, each
 // machine's under its heading. Click selects (and opens), Cmd/Ctrl and Shift
-// build a multi-selection that Delete hides, rows drag to reorder within their
+// build a multi-selection that Delete removes, rows drag to reorder within their
 // machine, and "+" opens the Open picker.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -10,10 +11,9 @@ import { SearchField, SidebarHeaderButton, SidebarSectionHeader, showContextMenu
 import { useMachineList } from '../../client/machines'
 import { groupByMachine, type WorkspaceEntry } from '@client/machines'
 import { clientApp } from '../app'
-import { browseMachine, hideWorkspaces, selectWorkspace } from '../navigation'
+import { browseMachine, removeWorkspaces, selectWorkspace } from '../navigation'
 import { useUIStore } from '../state/uiStore'
 import { WorkspaceRow } from './WorkspaceRow'
-import { BackgroundWorkspaces } from './BackgroundWorkspaces'
 import { ThreadList } from './ThreadList'
 import { MachineHeading } from './MachineHeading'
 import { SidebarGroupHeader } from './SidebarGroupHeader'
@@ -94,8 +94,8 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
     void selectWorkspace(id)
   }, [entries])
 
-  const hideSelected = useCallback(() => {
-    void hideWorkspaces([...multiSelected])
+  const removeSelected = useCallback(() => {
+    void removeWorkspaces([...multiSelected])
     setMultiSelected(new Set())
     anchorRef.current = null
   }, [multiSelected])
@@ -103,7 +103,7 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if ((e.key === 'Delete' || e.key === 'Backspace') && multiSelected.size > 0) {
       e.preventDefault()
-      hideSelected()
+      removeSelected()
     }
     if (e.key === 'Escape' && multiSelected.size > 0) {
       e.preventDefault()
@@ -115,8 +115,8 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
     if (multiSelected.size < 2 || !multiSelected.has(id)) return false
     e.preventDefault()
     e.stopPropagation()
-    const choice = await showContextMenu([{ id: 'hide-selected', label: `Hide ${multiSelected.size} Workspaces on This Device` }])
-    if (choice === 'hide-selected') hideSelected()
+    const choice = await showContextMenu([{ id: 'remove-selected', label: `Remove ${multiSelected.size} Workspaces…` }])
+    if (choice === 'remove-selected') removeSelected()
     return true
   }
 
@@ -127,9 +127,7 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
     return next
   })
 
-  // In use (connected, connecting, briefly reconnecting) or not open; those
-  // that run although this device hides them are BackgroundWorkspaces.
-  const placements = useWorkspacePlacements(entries)
+  const placements = useWorkspacePlacements(entries, snapshot.machines)
   // The search narrows them by name, like the threads.
   // Reordering a filtered list is ambiguous, so rows don't drag meanwhile.
   const searching = query.trim() !== ''
@@ -138,8 +136,9 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
     ? byMachine.map((group) => ({ id: `machine:${group.machine.key}`, title: group.machine.name, machine: group.machine, empty: group.entries.length === 0, entries: group.entries.filter(isShown) }))
       .filter((group) => !searching || group.entries.length > 0)
     : [
-      { id: 'workspaces', title: 'Workspaces', machine: null, empty: false, entries: entries.filter((e) => isShown(e) && placements.get(e.id) === 'inUse') },
+      { id: 'workspaces', title: 'Workspaces', machine: null, empty: false, entries: entries.filter((e) => isShown(e) && placements.get(e.id) === 'running') },
       { id: 'notOpen', title: 'Not open', machine: null, empty: false, entries: entries.filter((e) => isShown(e) && placements.get(e.id) === 'notOpen') },
+      { id: 'unknown', title: 'Not connected', machine: null, empty: false, entries: entries.filter((e) => isShown(e) && placements.get(e.id) === 'unknown') },
     ].filter((group) => group.entries.length > 0)
 
   const inLowerHalf = (e: React.DragEvent): boolean => {
@@ -170,10 +169,9 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
       {entries.length === 0 && !several ? (
         <div className="flex-1 overflow-y-auto pb-20" role="tree" aria-label="Workspaces">
           <p className="px-4 py-8 text-center text-xs text-muted">No workspaces yet</p>
-          <BackgroundWorkspaces />
         </div>
       ) : (
-        <ThreadList entries={entries} open={open} query={query} footer={<BackgroundWorkspaces query={query} />}>
+        <ThreadList entries={entries} open={open} query={query}>
           <div className="pb-1" role="tree" aria-label="Workspaces">
             {groups.map((group) => {
               const collapsedGroup = sidebarSectionsCollapsed.includes(group.id)
@@ -222,7 +220,7 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
               <WorkspaceRow
                 entry={entry}
                 isOpen={open.includes(entry.id)}
-                available={placements.get(entry.id) === 'inUse'}
+                available={placements.get(entry.id) === 'running'}
                 underMachine={several}
                 isSelected={entry.id === selectedId}
                 isMultiSelected={multiSelected.has(entry.id)}

@@ -1,12 +1,14 @@
-// The settings window's pages: one list of topics. Each slice owner's page
-// registers here (the window never imports a module's page by name): ui/app
-// registers the pages of the modules below it at start, the desktop shell
-// registers its own (General, Updates), and higher modules register theirs.
-// A page edits this device's settings, a machine's, or both; rows of a
-// machine sit in `ComputerSettings`.
+// The settings window's pages (`defaultPages.tsx` registers them). They are
+// split by whose settings they edit: `machine` pages a computer's, for all its
+// workspaces, `client` pages this person's own. A page never mixes the two.
 
 import { useSyncExternalStore, type ComponentType } from 'react'
 import type { LucideIcon } from 'lucide-react'
+
+export type SettingsScope = 'client' | 'machine'
+
+/** The window's sections, in order: the workspaces' (agents live there) first. */
+export const SETTINGS_SCOPES: readonly SettingsScope[] = ['machine', 'client']
 
 export interface SettingsPageProps {
   /** The machine whose settings show (its key). */
@@ -19,8 +21,9 @@ export interface SettingsPage {
   /** Stable, lowercase; `openSettings(id)` scrolls to it. */
   id: string
   title: string
+  scope: SettingsScope
   icon: LucideIcon
-  /** Position in the list; lower first. */
+  /** Position within its section; lower first. */
   order: number
   component: ComponentType<SettingsPageProps>
 }
@@ -30,7 +33,8 @@ const listeners = new Set<() => void>()
 let snapshot: readonly SettingsPage[] = []
 
 const changed = (): void => {
-  snapshot = [...pages.values()].sort((a, b) => a.order - b.order)
+  snapshot = [...pages.values()].sort((a, b) =>
+    (SETTINGS_SCOPES.indexOf(a.scope) - SETTINGS_SCOPES.indexOf(b.scope)) || (a.order - b.order))
   for (const l of [...listeners]) l()
 }
 

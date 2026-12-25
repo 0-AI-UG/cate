@@ -1,4 +1,5 @@
-// runtime/daemon ui: the Availability settings page, and the network access
-// choices, which "Connect a Device" offers too.
+// runtime/daemon ui: the network access choices and who is connected to a
+// machine.
 
-export { AvailabilitySettings, changeNetwork, NETWORK_ACCESS } from './AvailabilitySettings'
+export { useConnectedClients } from './useConnectedClients'
+export { changeNetwork, NETWORK_ACCESS } from './networkAccess'

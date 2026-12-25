@@ -3,13 +3,13 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { installClientApp, type ClientApp } from '../app'
 import { installDesktopPort, type DesktopPort } from '../desktop'
-import { openFolder, removeWorkspace, selectWorkspace } from '../navigation'
+import { openFolder, removeWorkspaces, selectWorkspace } from '../navigation'
 import { INITIAL_UI_STATE, useUIStore } from '../state/uiStore'
 import { installFakeApp, pairedComputer, thisComputer, workspaceEntry, type FakeAppOptions } from '../../../../../test/fakeClientApp'
 import { OpenWorkspaceDialog } from './OpenWorkspaceDialog'
 import { WorkspacePicker } from './WorkspacePicker'
 
-vi.mock('../navigation', () => ({ selectWorkspace: vi.fn(), openFolder: vi.fn(async () => true), removeWorkspace: vi.fn(async () => {}) }))
+vi.mock('../navigation', () => ({ selectWorkspace: vi.fn(), openFolder: vi.fn(async () => true), removeWorkspaces: vi.fn(async () => {}) }))
 
 const pickFolder = vi.fn<() => Promise<string | null>>(async () => null)
 const recent = workspaceEntry('paired:m/recent', { name: 'Recent', lastOpenedAt: 2 })
@@ -97,7 +97,7 @@ it('removes a workspace with the button in its row, without opening it', async (
   expect(remove.parentElement!.querySelector('[role="option"]')!.textContent).toContain('Recent')
   expect(remove.parentElement!.textContent).not.toContain('Recent workspaces')
   await act(async () => remove.click())
-  expect(removeWorkspace).toHaveBeenCalledExactlyOnceWith('paired:m/recent')
+  expect(removeWorkspaces).toHaveBeenCalledExactlyOnceWith(['paired:m/recent'])
   expect(selectWorkspace).not.toHaveBeenCalled()
 })
 

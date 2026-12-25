@@ -17,7 +17,7 @@ vi.mock('../../client/document', async () => {
 vi.mock('@client/document', () => ({ documentStoreFor: () => null, clientStateFor: () => null }))
 vi.mock('../../workspace/repository', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../workspace/repository')>()),
-  useRepositoryUi: () => ({ root: '/repo', previewPanelWorktree: vi.fn() }),
+  useRepositoryUi: () => ({ root: '/repo' }),
   useWorktrees: () => [],
 }))
 vi.mock('../../services/agents', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../services/agents')>()), useAgentAvailability: (id: string | null) => { h.watching = id !== null; return id === null ? null : h.availability } }))

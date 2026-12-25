@@ -26,10 +26,9 @@ Panels, terminals, editors and Review panels are covered below.
 
 ## Permissions
 
-The workspace's Settings → CLI has the master switch "Command-line control
-(cate CLI)", which every call needs, and "Allow control", which every call
-that acts (creates, types, clicks, opens, starts or prompts) needs on top.
-Using saved browser passwords is a separate opt-in, off by default. A denied
+Settings → Agents has the switch "Agents can control Cate", which every call
+needs, and "Agents can use saved passwords", off by default, which
+`cate browser login` and `signup` need on top. A denied
 call fails with an error naming the setting: tell the person which one to
 turn on instead of working around it.
 

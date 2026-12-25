@@ -154,7 +154,7 @@ export async function openTrusted(deps: OpeningDeps, workspaceId: string, { ask 
   return result
 }
 
-/** Once `machine` has sent its list, joins the shown workspaces already open
+/** Once `machine` has sent its list, joins the workspaces already open
  *  on it, so a client started again shows what their agents do. One that is
  *  not trusted is left alone. Returns the stop. */
 export function joinRunning(deps: OpeningDeps, machine: string): () => void {

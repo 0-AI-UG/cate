@@ -8,10 +8,8 @@ import type { PanelViewProps } from '../../client/host/views'
 import type { SessionHandle } from '@client/connections'
 import { FILE_REFS_MIME } from '@workspace/files/contract'
 import { panelCommandActionId, requestPanelShortcut } from '@client/host'
+import { TERMINAL_SCROLLBACK } from '@services/terminal/contract'
 import type { TerminalOp, TerminalSnapshot } from '@panels/terminal/contract/types'
-
-const historySettings = vi.hoisted(() => ({ scrollback: 2000 }))
-vi.mock('../../kernel/settings', () => ({ useMachineSetting: () => historySettings.scrollback }))
 
 const WS = 'ws'
 
@@ -149,7 +147,6 @@ const buttonWithText = (text: string) => [...host.querySelectorAll('button')].fi
 
 beforeEach(() => {
   xterms.length = 0
-  historySettings.scrollback = 2000
   installMockClientUi({ promptLinkOpen: vi.fn(async () => 'cancel' as const), confirmCloseTerminal: vi.fn(async () => 'close' as const) })
   process_ = fakeProcess()
   restore = setRuntimeResolver((id) => (id === 'ws' || id === 'parks' ? ({ process: process_.proxy } as never) : null))
@@ -175,23 +172,10 @@ describe('TerminalView', () => {
     expect(xterms[0].focus).toHaveBeenCalled()
   })
 
-  it('matches workspace scrollback and reattaches when its limit changes', () => {
+  it('keeps as many lines as the runtime sends it', () => {
     render(<TerminalView {...props(snapshotOf())} />)
-    expect(xterms[0].options.scrollback).toBe(2000)
-    expect(process_.proxy.attach).toHaveBeenLastCalledWith(expect.objectContaining({ scrollback: 2000 }), expect.anything())
-
-    historySettings.scrollback = 5000
-    render(<TerminalView {...props(snapshotOf())} />)
-    expect(xterms).toHaveLength(1)
-    expect(xterms[0].options.scrollback).toBe(5000)
-    expect(process_.attaches[0].cancelled).toBe(true)
-    expect(process_.proxy.attach).toHaveBeenLastCalledWith(expect.objectContaining({ scrollback: 5000 }), expect.anything())
-
-    historySettings.scrollback = 500
-    render(<TerminalView {...props(snapshotOf())} />)
-    expect(xterms[0].options.scrollback).toBe(500)
-    expect(process_.attaches[1].cancelled).toBe(true)
-    expect(process_.proxy.attach).toHaveBeenLastCalledWith(expect.objectContaining({ scrollback: 500 }), expect.anything())
+    expect(xterms[0].options.scrollback).toBe(TERMINAL_SCROLLBACK)
+    expect(process_.proxy.attach).toHaveBeenLastCalledWith(expect.objectContaining({ scrollback: TERMINAL_SCROLLBACK }), expect.anything())
   })
 
   it('shows startup feedback before the PTY is ready', () => {

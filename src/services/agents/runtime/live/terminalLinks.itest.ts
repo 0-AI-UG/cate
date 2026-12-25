@@ -106,7 +106,7 @@ describe.skipIf(!live)('agent CLI terminal links', () => {
           await mkdir(path.join(cwd, path.dirname(FILE)), { recursive: true })
           await writeFile(path.join(cwd, FILE), 'export {}\n')
           await runLiveCli('git', ['init', '-q'], { cwd, env })
-          await hooks.prepareWorkspace(cwd, { [agentId]: 'on' })
+          await hooks.prepareWorkspace(cwd, {}, undefined, agentId)
           launch = await configureHookCli(agentId, directory, cwd, env, provider, PROMPT)
           let lastOutput = Date.now()
           await runLiveTui(command, launch.args, {

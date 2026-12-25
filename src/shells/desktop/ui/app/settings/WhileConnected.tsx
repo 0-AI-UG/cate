@@ -1,7 +1,5 @@
-// What needs a machine to answer: the part of a settings page that belongs to
-// it, under its name once this device knows several, and other content about
-// one machine. Until this client is connected to it, its state and what can be
-// done about it show instead.
+// What needs a machine to answer. Until this client is connected to it, its
+// state and what can be done about it show instead.
 
 import type { ReactNode } from 'react'
 import { SecondaryButton, Spinner } from '../../kernel/interaction'
@@ -32,25 +30,16 @@ export function MachineStatusLine({ machine }: { machine: string }): JSX.Element
   )
 }
 
-/** Shows `children` once the machine is connected and said its settings, so
- *  no default is ever taken for its value. */
-export function WhileConnected({ machine, children }: { machine: string; children: ReactNode }): JSX.Element {
+/** Whether the machine is connected, and whether it said its settings: until
+ *  then no default is taken for its value. */
+export function useMachineAnswers(machine: string): { connected: boolean; known: boolean } {
   const connected = useConnectionState(useMachineConnection(machine)).kind === 'connected'
-  const known = useMachineSettingsKnown(machine)
-  if (!connected) return <MachineStatusLine machine={machine} />
-  return known ? <>{children}</> : <div className="px-1.5 py-2"><Spinner size={12} label="Loading" /></div>
+  return { connected, known: useMachineSettingsKnown(machine) }
 }
 
-export function ComputerSettings({ machine, children }: { machine: string; children: ReactNode }): JSX.Element {
-  const { machines } = useMachineList(clientApp().machines)
-  const connected = useConnectionState(useMachineConnection(machine)).kind === 'connected'
-  const name = machines.find((known) => known.key === machine)?.name ?? 'The computer'
-  return (
-    <div data-computer={machine} className="group/computer flex flex-col gap-1">
-      {machines.length > 1 && (
-        <h3 className={`mt-2 px-1.5 text-xs text-muted ${connected ? 'hidden group-has-[[data-srow]]/computer:block' : ''}`}>On {name}</h3>
-      )}
-      <WhileConnected machine={machine}>{children}</WhileConnected>
-    </div>
-  )
+/** Shows `children` once the machine is connected and said its settings. */
+export function WhileConnected({ machine, children }: { machine: string; children: ReactNode }): JSX.Element {
+  const { connected, known } = useMachineAnswers(machine)
+  if (!connected) return <MachineStatusLine machine={machine} />
+  return known ? <>{children}</> : <div className="px-1.5 py-2"><Spinner size={12} label="Loading" /></div>
 }

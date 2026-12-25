@@ -25,15 +25,11 @@ export function terminalViewSettings(): ClientSettings {
   return source?.getAll() ?? clientSettingsTable.defaults
 }
 
-export function resolveTerminalFontFamily(raw: string): string {
+function resolveFontFamily(raw: string): string {
   return (typeof raw === 'string' ? raw.trim() : '') || DEFAULT_FONT_FAMILY
 }
 
-/** 0 follows the editor font size. */
-export function resolveTerminalFontSize(raw: number, editorFontSize: number): number {
-  const size = Number.isFinite(raw) && raw > 0 ? raw : editorFontSize
-  return Number.isFinite(size) && size > 0 ? Math.max(1, Math.min(size, 32)) : DEFAULT_FONT_SIZE
-}
+const resolveFontSize = (size: number): number => (Number.isFinite(size) && size > 0 ? Math.max(1, Math.min(size, 32)) : DEFAULT_FONT_SIZE)
 
 /** What an xterm takes from the settings. */
 export interface TerminalOptionsFromSettings {
@@ -47,10 +43,11 @@ export interface TerminalOptionsFromSettings {
 
 export function terminalOptions(settings: ClientSettings): TerminalOptionsFromSettings {
   return {
-    fontFamily: resolveTerminalFontFamily(settings.terminalFontFamily),
-    fontSize: resolveTerminalFontSize(settings.terminalFontSize, settings.editorFontSize),
+    fontFamily: resolveFontFamily(settings.editorFontFamily),
+    fontSize: resolveFontSize(settings.editorFontSize),
     minimumContrastRatio: 4.5,
-    cursorBlink: settings.terminalCursorBlink,
+    // Each blink wakes the compositor.
+    cursorBlink: false,
     macOptionIsMeta: settings.terminalOptionIsMeta,
   }
 }

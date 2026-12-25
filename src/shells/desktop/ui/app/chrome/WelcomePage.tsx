@@ -12,7 +12,7 @@ import { useCanvasSetting } from '../../client/layout/canvas'
 import { THIS_MACHINE } from '@client/machines'
 import { useUIStore } from '../state/uiStore'
 import { WorkspacePicker } from '../remote/WorkspacePicker'
-import { MachineStatusLine } from '../settings/ComputerSettings'
+import { MachineStatusLine } from '../settings/WhileConnected'
 import { tryClientApp } from '../app'
 import { WHATS_NEW_VIEW } from './WhatsNew'
 

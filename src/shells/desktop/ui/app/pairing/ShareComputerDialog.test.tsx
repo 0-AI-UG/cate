@@ -9,8 +9,7 @@ import type { MachineDevice } from '@runtime/pairing/contract'
 import { createClientIdentity, installClientIdentity } from '@client/connections'
 import { installClientApp } from '../app'
 import { installFakeApp, thisComputer } from '../../../../../test/fakeClientApp'
-import { DevicesPage } from './DevicesPage'
-import { ConnectDeviceDialog, ConnectDevicePanel } from './ConnectDeviceDialog'
+import { ShareComputerDialog, ShareComputerPanel } from './ShareComputerDialog'
 import { useUIStore } from '../state/uiStore'
 
 type Event = ChannelEvent<MachineSettings, Partial<MachineSettings>>
@@ -28,7 +27,7 @@ function fakeMachine(lifetimeMs = 600_000) {
   ]
   const calls: string[] = []
   const api = {
-    runtime: { info: async () => ({ clients: [{ device: { publicKey: 'aa', name: 'Anton phone' } }] }) },
+    runtime: { clients: () => ({ onEvent: (l: (clients: unknown[]) => void) => { l([{ device: { publicKey: 'aa', name: 'Anton phone' } }]); return () => {} }, done: new Promise(() => {}), cancel: () => {} }) },
     settings: {
       set: vi.fn(async ({ key, value }: { key: string; value: unknown }) => {
         calls.push(`set ${key}=${String(value)}`)
@@ -91,44 +90,44 @@ afterEach(() => {
 
 const row = (label: string) => button(label)!
 
-describe('Connect a Device and Devices', () => {
+describe('Sharing a computer and its devices', () => {
   it('makes nothing until a code is asked for; it turns on access from anywhere, then shows the code, QR and expiry', async () => {
     const { calls } = fakeMachine()
     installMockClientUi()
-    act(() => root.render(<ConnectDevicePanel machine="this" />))
+    act(() => root.render(<ShareComputerPanel machine="this" />))
     await flush()
     expect(host.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toContain(NETWORK_ACCESS[0].label)
     expect(host.textContent).toContain('A connected device can open every workspace on this computer and use it as you.')
     expect(calls).toEqual([])
-    await act(async () => { row('Show a code').click() })
+    await act(async () => { row('Pair a device').click() })
     await flush()
     expect(calls).toEqual(['set runtimeNetwork=cateConnect', 'createSecret cateConnect'])
     expect(host.textContent).toContain('ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ23-4567')
     expect(host.textContent).toContain('Scan with your iPhone camera, or type the code in Connect to a Computer')
     expect(host.querySelector('[data-testid="pairing-qr"] svg')).not.toBeNull()
     expect(host.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toContain('Anywhere')
-    expect(row('Show a code').getAttribute('aria-expanded')).toBe('true')
+    expect(row('Pair a device').getAttribute('aria-expanded')).toBe('true')
   })
 
   it('a digit picks a row', async () => {
     const { calls } = fakeMachine()
     installMockClientUi()
-    act(() => root.render(<ConnectDevicePanel machine="this" />))
+    act(() => root.render(<ShareComputerPanel machine="this" />))
     await flush()
     const list = host.querySelector('[data-list-row]')!.closest('[tabindex="-1"]:not([data-list-row])') as HTMLElement
     expect([...host.querySelectorAll<HTMLElement>('[data-list-row]')].map((row) => row.dataset.key)).toEqual(['1', '2', '3', '4'])
     await act(async () => { list.dispatchEvent(new KeyboardEvent('keydown', { key: '4', bubbles: true })) })
     await flush()
-    expect(row('Show a code').getAttribute('aria-expanded')).toBe('true')
+    expect(row('Pair a device').getAttribute('aria-expanded')).toBe('true')
     expect(calls).toEqual(['set runtimeNetwork=cateConnect', 'createSecret cateConnect'])
   })
 
   it('copies the displayed pairing code and confirms the copy', async () => {
     fakeMachine()
     const ui = installMockClientUi()
-    act(() => root.render(<ConnectDevicePanel machine="this" />))
+    act(() => root.render(<ShareComputerPanel machine="this" />))
     await flush()
-    await act(async () => { row('Show a code').click() })
+    await act(async () => { row('Pair a device').click() })
     await flush()
     const copy = host.querySelector('[aria-label="Copy pairing code"]') as HTMLButtonElement
     expect(copy).not.toBeNull()
@@ -141,9 +140,9 @@ describe('Connect a Device and Devices', () => {
   it('disables copying an expired code', async () => {
     fakeMachine(-1)
     const ui = installMockClientUi()
-    act(() => root.render(<ConnectDevicePanel machine="this" />))
+    act(() => root.render(<ShareComputerPanel machine="this" />))
     await flush()
-    await act(async () => { row('Show a code').click() })
+    await act(async () => { row('Pair a device').click() })
     await flush()
     const copy = host.querySelector('[aria-label="Copy pairing code"]') as HTMLButtonElement
     expect(copy.disabled).toBe(true)
@@ -155,9 +154,9 @@ describe('Connect a Device and Devices', () => {
   it('renews the code when it runs out; changing the access drops the shown code', async () => {
     const { calls } = fakeMachine(50)
     installMockClientUi({ confirm: vi.fn(async () => true) })
-    act(() => root.render(<ConnectDevicePanel machine="this" />))
+    act(() => root.render(<ShareComputerPanel machine="this" />))
     await flush()
-    await act(async () => { row('Show a code').click() })
+    await act(async () => { row('Pair a device').click() })
     await flush()
     expect(host.textContent).toContain('ABCD-EFGH')
 
@@ -169,14 +168,14 @@ describe('Connect a Device and Devices', () => {
     await act(async () => { nearby.click() })
     await flush()
     expect(host.textContent).not.toContain('ABCD-EFGH')
-    expect(row('Show a code').getAttribute('aria-expanded')).toBe('false')
+    expect(row('Pair a device').getAttribute('aria-expanded')).toBe('false')
     expect(calls.at(-1)).toBe('set runtimeNetwork=sameNetwork')
   })
 
   it('widens access at once and asks before narrowing it', async () => {
     const { calls } = fakeMachine()
     const ui = installMockClientUi({ confirm: vi.fn(async () => false) })
-    act(() => root.render(<ConnectDevicePanel machine="this" />))
+    act(() => root.render(<ShareComputerPanel machine="this" />))
     await flush()
     const radio = (label: string) => [...host.querySelectorAll('[role="radio"]')].find((b) => b.textContent?.includes(label)) as HTMLButtonElement
     await act(async () => { radio('Anywhere').click() })
@@ -191,7 +190,7 @@ describe('Connect a Device and Devices', () => {
 
   it('says who is here now as the machine does, also for a device in no workspace', async () => {
     fakeMachine()
-    act(() => root.render(<DevicesPage machine="this" workspaceId={null} />))
+    act(() => root.render(<ShareComputerPanel machine="this" />))
     await flush()
     expect(host.querySelector('[data-device-key="aa"]')!.textContent).toContain('here now')
     expect(host.querySelector('[data-device-key="bb"]')!.textContent).not.toContain('here now')
@@ -199,18 +198,18 @@ describe('Connect a Device and Devices', () => {
 
   it('offers no network access or code while the computer is not connected', () => {
     installFakeApp({ machines: [{ ...thisComputer, live: false, state: { kind: 'offline', lastSeen: null, retrying: false } }] })
-    useUIStore.getState().openConnectDevice('this')
-    act(() => root.render(<ConnectDeviceDialog />))
+    useUIStore.getState().openShareComputer('this')
+    act(() => root.render(<ShareComputerDialog />))
     expect(document.body.textContent).toContain('This computer is not connected.')
     expect(document.body.querySelector('[role="radio"]')).toBeNull()
-    expect(button('Show a code')).toBeUndefined()
-    act(() => useUIStore.getState().openConnectDevice(null))
+    expect(button('Pair a device')).toBeUndefined()
+    act(() => useUIStore.getState().openShareComputer(null))
   })
 
   it('lists every device, this one marked, and revokes after confirmation', async () => {
     const { api } = fakeMachine()
     const ui = installMockClientUi({ confirm: vi.fn(async () => true) })
-    act(() => root.render(<DevicesPage machine="this" workspaceId={null} />))
+    act(() => root.render(<ShareComputerPanel machine="this" />))
     await flush()
     expect(host.textContent).toContain('Anton phone')
     expect(host.textContent).toContain('Laptop (this device)')

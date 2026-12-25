@@ -25,8 +25,8 @@ describe('workspace actions', () => {
   it('are offered in the workspace menu, those that end or remove marked destructive', () => {
     stop = registerWorkspaceActions()
     const offered = declaredActions().filter(({ spec }) => spec.contextMenus?.includes('workspace'))
-    expect(offered.map(({ id }) => id)).toEqual(['renameWorkspace', 'copyWorkingDirectory', 'closeAllPanels', 'hideWorkspace', 'stopWorkspace', 'removeWorkspace'])
-    expect(offered.filter(({ spec }) => spec.danger).map(({ id }) => id)).toEqual(['hideWorkspace', 'stopWorkspace', 'removeWorkspace'])
+    expect(offered.map(({ id }) => id)).toEqual(['renameWorkspace', 'copyWorkingDirectory', 'closeAllPanels', 'stopWorkspace', 'removeWorkspace'])
+    expect(offered.filter(({ spec }) => spec.danger).map(({ id }) => id)).toEqual(['stopWorkspace', 'removeWorkspace'])
   })
 
   it('rename asks the named workspace row to edit its name, showing the sidebar', async () => {
@@ -44,7 +44,6 @@ describe('workspace actions', () => {
       expect(canRunAction(action, { workspaceId: 'this/a' })).toBe(true)
       expect(canRunAction(action, { workspaceId: 'paired:m/a' })).toBe(false)
     }
-    expect(canRunAction('hideWorkspace', { workspaceId: 'paired:m/a' })).toBe(true)
   })
 
   it('copies the focused terminal directory on first use with no status snapshot', async () => {
@@ -86,7 +85,6 @@ describe('workspace actions', () => {
   it('needs a workspace, and an open one for its panels', () => {
     stop = registerWorkspaceActions()
     expect(canRunAction('renameWorkspace', { workspaceId: null })).toBe(false)
-    expect(canRunAction('hideWorkspace', { workspaceId: 'closed' })).toBe(true)
     expect(canRunAction('closeAllPanels', { workspaceId: 'closed' })).toBe(false)
     expect(canRunAction('copyWorkingDirectory', { workspaceId: 'closed' })).toBe(false)
   })

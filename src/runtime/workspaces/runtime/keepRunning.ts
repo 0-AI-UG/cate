@@ -1,8 +1,9 @@
-// Whether the workspace stays available: while a trigger
-// that `keepRunningWhile` picks holds, it stays open (lifetime) and its
-// machine stays awake (power).
+// What keeps an open workspace going (lifetime) and its machine awake (power).
+// Its agents finish what they do, a device in use keeps it, and on a machine
+// that never sleeps, a server, it runs until someone stops it. A command in a
+// terminal does not: a dev server never finishes, so a client warns before it
+// leaves one (`workspaces.whenLeft`).
 
-import type { KeepRunningTrigger } from '../../daemon/contract'
 import type { BusyRegistry } from './busy'
 
 /** A client counts as in use this long after its last action. */
@@ -16,11 +17,19 @@ export interface KeepRunningClient {
 }
 
 export interface KeepRunningDeps {
-  triggers: () => readonly KeepRunningTrigger[]
+  /** The machine never sleeps. */
+  server: boolean
   work: BusyRegistry
   /** Every connected client, as presence knows it. */
   clients: () => readonly KeepRunningClient[]
   now?: () => number
+}
+
+export interface KeepRunning {
+  now(): boolean
+  /** It stays open once that device's clients are gone and its agents are
+   *  done. */
+  without(device: string): boolean
 }
 
 /** A client is in use while it has the person's attention and acted lately. */
@@ -28,19 +37,11 @@ export function clientInUse(client: KeepRunningClient, now: number): boolean {
   return client.attentive && now - client.lastActiveAt < IN_USE_MS
 }
 
-/** True while a picked trigger holds; with `withoutDevice`, as it would
- *  once that device's clients are gone (`workspaces.whenLeft`). */
-export function createKeepRunning(deps: KeepRunningDeps): (withoutDevice?: string) => boolean {
+export function createKeepRunning(deps: KeepRunningDeps): KeepRunning {
   const now = deps.now ?? Date.now
-  return (withoutDevice) => {
-    const triggers = deps.triggers()
-    if (triggers.includes('always')) return true
-    const work = triggers.filter((t): t is 'agents' | 'commands' => t === 'agents' || t === 'commands')
-    if (work.length > 0 && deps.work.busy(work)) return true
-    if (triggers.includes('clients')) {
-      const at = now()
-      if (deps.clients().some((client) => client.device.publicKey !== withoutDevice && clientInUse(client, at))) return true
-    }
-    return false
+  const stays = (withoutDevice?: string): boolean => {
+    const at = now()
+    return deps.server || deps.clients().some((client) => client.device.publicKey !== withoutDevice && clientInUse(client, at))
   }
+  return { now: () => deps.work.busy(['agents']) || stays(), without: stays }
 }

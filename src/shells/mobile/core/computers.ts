@@ -9,7 +9,6 @@ import { errorMessage } from '@kernel/interaction'
 import { mirrorChannel, type ChannelMirror } from '@kernel/rpc/client'
 import type { MachineSettingsMirrors } from '@kernel/settings/client'
 import type { MachineSettings } from '@panels/settings'
-import { closeChoiceOf, closeChoiceTriggers } from '@runtime/daemon/contract'
 import type { PowerState } from '@runtime/power/contract'
 import type { PushStatus } from '@runtime/push/contract'
 import type { MobileActionResult, MobileCoreMethods, MobileMachine } from '../contract'
@@ -20,7 +19,7 @@ export interface PushDevice {
   key: string
 }
 
-type MachineFacts = Pick<MobileMachine, 'power' | 'whenClosed' | 'push'>
+type MachineFacts = Pick<MobileMachine, 'power' | 'push'>
 
 export interface MobileComputers {
   /** What the computer says about itself; nulls while not connected. */
@@ -35,7 +34,6 @@ export interface MobileComputers {
 interface Live {
   power: PowerState | null
   push: PushStatus | null
-  sleeps: boolean
   refreshPush(): void
   detach(): void
 }
@@ -60,8 +58,6 @@ export function createMobileComputers(client: Pick<MobileClient, 'connections'>,
     const entry: Live = {
       power: null,
       push: null,
-      // Unknown: worded for a computer that sleeps, as the desktop does.
-      sleeps: true,
       refreshPush() {
         if (pushTimer) clearTimeout(pushTimer)
         pushTimer = null
@@ -94,10 +90,6 @@ export function createMobileComputers(client: Pick<MobileClient, 'connections'>,
           entry.power = state?.snapshot ?? null
           changed()
         })
-        machine.api.runtime.info().then((info) => {
-          entry.sleeps = info.machineSleeps ?? true
-          changed()
-        }, () => {})
         entry.refreshPush()
       }
       wasConnected = connected
@@ -125,12 +117,10 @@ export function createMobileComputers(client: Pick<MobileClient, 'connections'>,
     facts(key) {
       const [machine, entry] = find(key) ?? []
       const mirror = settings.of(key)
-      if (!entry || !mirror?.known() || machine?.getState().kind !== 'connected') return { power: null, whenClosed: null, push: null }
-      const triggers = mirror.get('keepRunningWhile')
+      if (!entry || !mirror?.known() || machine?.getState().kind !== 'connected') return { power: null, push: null }
       return {
         power: entry.power,
         push: entry.push,
-        whenClosed: { choice: closeChoiceOf(triggers), commands: triggers.includes('commands'), machineSleeps: entry.sleeps },
       }
     },
     setPushDevice(next) {
@@ -151,7 +141,7 @@ export function createMobileComputers(client: Pick<MobileClient, 'connections'>,
 
 type ComputerMethod =
   | 'machines.pair' | 'machines.forget' | 'machines.forgetWarning' | 'machines.retry' | 'machines.retryAll' | 'machines.update'
-  | 'machines.setWhenClosed' | 'machines.folders' | 'machines.addFolder'
+  | 'machines.folders' | 'machines.addFolder'
   | 'power.set' | 'push.device' | 'push.useCateConnect'
 
 type Handlers = {
@@ -167,7 +157,7 @@ export async function attempt(work: () => Promise<unknown>, words = errorMessage
   }
 }
 
-export function createComputerHandlers(client: MobileClient, computers: MobileComputers, settings: MachineSettingsMirrors<MachineSettings>): Handlers {
+export function createComputerHandlers(client: MobileClient, computers: MobileComputers): Handlers {
   const { machines, connections } = client
   const connected = (key: string): MachineConnection => {
     const machine = connections.machine(key)
@@ -179,7 +169,7 @@ export function createComputerHandlers(client: MobileClient, computers: MobileCo
     async 'machines.forgetWarning'({ machine }) {
       const warning = await forgetWarning(machines, connections, machine)
       if (connections.machine(machine)?.getState().kind === 'connected') return warning
-      return { ...warning, detail: `${warning.detail}\n\nThe computer is not connected, so it cannot be told: it keeps sending alerts to this phone until you remove the phone there, in Settings under Devices.` }
+      return { ...warning, detail: `${warning.detail}\n\nThe computer is not connected, so it cannot be told: it keeps sending alerts to this phone until you remove the phone there, in its Share dialog.` }
     },
     async 'machines.forget'({ machine }) {
       // It would go on notifying a phone that no longer knows it. Leaving
@@ -203,10 +193,6 @@ export function createComputerHandlers(client: MobileClient, computers: MobileCo
       const failed = connection ? await client.runtimeUpdates.update(connection) : 'This phone does not know the computer.'
       return failed ? { ok: false, message: failed } : { ok: true }
     },
-    'machines.setWhenClosed': ({ machine, choice, commands }) => attempt(async () => {
-      connected(machine)
-      await settings.of(machine)?.set('keepRunningWhile', closeChoiceTriggers(choice, commands))
-    }),
     async 'machines.folders'({ machine, path }) {
       return connected(machine).api.workspaces.listFolders({ path })
     },

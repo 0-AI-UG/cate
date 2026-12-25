@@ -12,11 +12,8 @@ export interface RuntimeClientInfo {
 export interface RuntimeStatus {
   /** The machine's id on the network, from its key. */
   machineId: string
-  /** The machine as its owner knows it (its host name). */
+  /** The machine as its owner knows it (the name they gave it). */
   machineName: string
-  /** The machine sleeps on its own (a laptop or desktop, not a server), so
-   *  keeping it awake means something. */
-  machineSleeps: boolean
   version: string
   pid: number
   clients: RuntimeClientInfo[]
@@ -73,6 +70,9 @@ export const runtimeCapability = defineCapability('runtime', {
     /** Told before the runtime goes away and why, so clients can tell a
      *  deliberate stop (stay stopped) from a crash or update (reconnect). */
     lifecycle: stream<void, RuntimeLifecycleEvent>(),
+    /** Every client connected to the machine, in a workspace or not: now, and
+     *  again whenever one comes or goes. */
+    clients: stream<void, RuntimeClientInfo[]>(),
   },
 })
 

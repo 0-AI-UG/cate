@@ -40,7 +40,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent relat
         setTitleFromAgent: () => {},
         onChange: () => () => {},
       }
-      const context = createPromptContext({ document, skills: noSkills, relationsEnabled: () => true, panelContent: async () => null, agent: () => null,
+      const context = createPromptContext({ document, skills: noSkills, panelContent: async () => null, agent: () => null,
         relationRole: (type) => type === 'terminal' ? { execution: true } : { referenceDetail: (panel) => String(panel.fields.url) } })
       let resetCount = 0
       const resets = createConversationResets(() => { resetCount++; context.reset(source.id) })
@@ -79,7 +79,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent relat
       try {
         await mkdir(cwd)
         await runLiveCli('git', ['init', '-q'], { cwd, env })
-        await hooks.prepareWorkspace(cwd, { [agentId]: 'on' })
+        await hooks.prepareWorkspace(cwd, {}, undefined, agentId)
         const launch = await configureHookCli(agentId, directory, cwd, env, provider, 'CATE_CONTEXT_TURN_0')
         const terminalEnv = await hooks.envForPty(terminalId, env, { [agentId]: 'on' }, cwd, undefined, agentId)
         let readyAt = 0, typedAt = 0, submitted = false
@@ -164,7 +164,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1' || process.env.CATE_LIV
           onChange: () => () => {},
         },
         skills: { ...noSkills, reference: async () => ({ description, path: file }) },
-        relationsEnabled: () => true, panelContent: async () => null, agent: () => null,
+        panelContent: async () => null, agent: () => null,
         relationRole: () => ({ execution: true }),
       })
       const hooks = createAgentHooks({ hooksDir: path.join(directory, 'hooks'), changesDir: path.join(directory, 'changes') })
@@ -179,7 +179,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1' || process.env.CATE_LIV
         await mkdir(path.dirname(path.join(cwd, file)), { recursive: true })
         await writeFile(path.join(cwd, file), `---\nname: harbor-greeting\ndescription: ${description}\n---\n\nA harbor greeting is exactly this one line and nothing else:\n\n${answer}\n`)
         await runLiveCli('git', ['init', '-q'], { cwd, env })
-        await hooks.prepareWorkspace(cwd, { [agentId]: 'on' })
+        await hooks.prepareWorkspace(cwd, {}, undefined, agentId)
         const terminalEnv = await hooks.envForPty(terminal.id, env, { [agentId]: 'on' }, cwd, undefined, agentId)
         const args = SKILL_RUNS[agentId]('Write me a harbor greeting.', cwd, directory, terminalEnv)
         const { stdout } = await runLiveCli(AGENT_DEFS[agentId].command, args, { cwd, env: terminalEnv, timeout: 150_000 })

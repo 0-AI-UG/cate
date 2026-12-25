@@ -8,7 +8,7 @@ import { documentStoreFor } from '@client/document'
 import type { Point } from '@workspace/canvas/contract'
 import { SKILL_SIZE, type CanvasSkillId, type RelationEnd } from '@workspace/document/contract'
 import type { PickedSkill } from '@workspace/skills/client'
-import { relationRoleOf, relationsEnabled, relationTargetAt } from '../../../../workspace/relations'
+import { relationRoleOf, relationTargetAt } from '../../../../workspace/relations'
 import { beginDrag, type NewThingDrop } from '../../drag'
 import { canvasContainerFor } from '../parts/dom'
 import { canvasViewFor } from '../registry'
@@ -30,7 +30,6 @@ const zoomOf = (workspaceId: string, canvasId: string) => canvasViewFor(workspac
 export function beginSkillDrag(e: React.MouseEvent, workspaceId: string, canvasId: string, skill: PickedSkill, from?: CanvasSkillId): void {
   const receives = (end: RelationEnd): boolean => {
     if (end.kind === 'skill') return true
-    if (!relationsEnabled(workspaceId)) return false
     if (end.kind !== 'panel') return end.kind === 'area'
     const type = documentStoreFor(workspaceId)?.getSnapshot().panels[end.id]?.type
     return !!type && !!relationRoleOf(type)?.execution

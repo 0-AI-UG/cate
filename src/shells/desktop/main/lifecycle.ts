@@ -1,6 +1,6 @@
-// Quitting leaves every machine on purpose: its workspaces then follow
-// `keepRunningWhile`, and by default one nobody else uses closes. Before that the windows say which workspaces would stop while
-// work runs there, and quitting asks first; so do client-local work (a file
+// Quitting leaves every machine on purpose: a workspace nobody else uses stops
+// once its agents are done. Before that the windows say in which a command
+// would end, and quitting asks first; so do client-local work (a file
 // drop still importing) and the "Warn before quit" setting. A restart for an
 // update does not leave: the app is back within the runtimes' grace period.
 

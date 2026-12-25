@@ -2,8 +2,6 @@
 // gives a worktree its key, each client maps it to its active theme's color.
 
 import { TERMINAL_ANSI_KEYS, type Theme } from '@kernel/interaction/contract'
-import type { PanelRecord, WorktreeMeta } from '@workspace/document/contract'
-import { panelCheckout, type PanelCheckoutHooks } from './worktrees'
 
 const ANSI_KEYS: ReadonlySet<string> = new Set(TERMINAL_ANSI_KEYS)
 
@@ -30,26 +28,4 @@ export function worktreePalette(theme: Theme): Array<{ key: string; color: strin
     seen.add(color.toLowerCase())
     return [{ key, color }]
   })
-}
-
-export interface PanelTintInput {
-  record: PanelRecord | undefined
-  /** The workspace's `parallelWorktrees`: empty with fewer than two. */
-  parallel: readonly WorktreeMeta[]
-  root: string
-  hooks: PanelCheckoutHooks
-  theme: Theme
-  /** The client setting `worktreeTint`. */
-  enabled: boolean
-  /** A checkout shown in its place for now (a picker's preview). */
-  preview?: string | null
-}
-
-/** A panel's worktree tint, as every client washes it: the theme color of
- *  its checkout (`panelCheckout`, the primary included) while the workspace
- *  has parallel worktrees and the setting is on; undefined otherwise. */
-export function panelWorktreeTint({ record, parallel, root, hooks, theme, enabled, preview }: PanelTintInput): string | undefined {
-  if (!enabled) return undefined
-  const worktree = (preview ? parallel.find((w) => w.id === preview) : undefined) ?? panelCheckout(record, parallel, root, hooks)
-  return worktreeColor(worktree?.color, theme)
 }

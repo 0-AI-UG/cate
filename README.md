@@ -61,9 +61,9 @@ Press `Cmd+K` for everything else. Shortcuts are rebindable in Settings.
 
 ## Connecting devices
 
-Cate runs in the background on each computer and serves all the workspaces there. Choose **Connect a Device** to pair another one: on the same network, or from anywhere through Cate Connect. A connected device can open every workspace on that computer and use it as you, and removing it disconnects it at once.
+Cate runs in the background on each computer and serves all the workspaces there. Choose **Share** to pair another one: on the same network, or from anywhere through Cate Connect. A connected device can open every workspace on that computer and use it as you, and removing it disconnects it at once.
 
-Settings → Availability decides what happens when you quit Cate: finish running work and stop, stay available, or stop right away. Cate keeps your computers on the same version for you.
+When you quit Cate, agents finish what they are doing and then the workspace stops. Cate asks first if a command would end. Keep awake keeps everything running, and on a server workspaces just keep running. Cate keeps your computers on the same version for you.
 
 ## Contributing
 

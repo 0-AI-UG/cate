@@ -6,13 +6,11 @@ import { SHARED_SETTINGS_SLICES } from '@panels/settings'
 import {
   canvasSettings,
   desktopSettings,
-  sidebarSettings,
 } from './contract/settings'
 
 const DESKTOP_SETTINGS_SLICES = [
   ...SHARED_SETTINGS_SLICES,
   canvasSettings,
-  sidebarSettings,
   desktopSettings,
 ] as const
 

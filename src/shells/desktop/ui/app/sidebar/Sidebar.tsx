@@ -1,10 +1,10 @@
 // The sidebar frame: the workspace list; resizable, hideable, with the
-// repository / usage / settings buttons (they open modals), connecting a device
-// (with several machines it is in each one's menu), What's New and
-// the update button at the bottom. Window controls (macOS traffic lights) inset its header.
+// repository / usage / settings buttons (they open modals), sharing this
+// computer (another one is shared from its heading's menu), What's New and the
+// update button at the bottom. Window controls (macOS traffic lights) inset its header.
 
 import React, { useRef, useState } from 'react'
-import { ChartNoAxesCombined, GitPullRequest, Settings as Gear, FileText, Smartphone, type LucideIcon } from 'lucide-react'
+import { ChartNoAxesCombined, GitPullRequest, Settings as Gear, FileText, type LucideIcon } from 'lucide-react'
 import { CateLogo, Splitter, IconButton } from '../../kernel/interaction'
 import type { ActionId } from '@kernel/interaction/contract'
 import { UpdateButton } from '../chrome/UpdateButton'
@@ -12,9 +12,8 @@ import { useWhatsNewPending } from '../chrome/WhatsNew'
 import { SidebarToggleIcon, useWindowControlsInset } from '../chrome/chrome'
 import { hasOverlay, useOverlaysVersion } from '../overlays'
 import { THIS_MACHINE } from '@client/machines'
-import { useMachineList } from '../../client/machines'
-import { clientApp } from '../app'
 import { useUIStore } from '../state/uiStore'
+import { ShareComputer } from './ShareComputer'
 import { WorkspaceList } from './WorkspaceList'
 
 export interface SidebarProps {
@@ -41,7 +40,6 @@ const DEFAULT_OVERLAY_BUTTONS: readonly SidebarOverlayButton[] = [
 export function Sidebar({ defaultWidth = 280, minWidth = 220, maxWidth = 400, overlayButtons = DEFAULT_OVERLAY_BUTTONS }: SidebarProps): JSX.Element {
   const hidden = useUIStore((s) => s.sidebarHidden)
   const settingsOpen = useUIStore((s) => s.overlay?.view === 'settings')
-  const onlyThis = useMachineList(clientApp().machines).machines.length === 1
   const controlsInset = useWindowControlsInset()
   const whatsNew = useWhatsNewPending()
   useOverlaysVersion()
@@ -90,20 +88,7 @@ export function Sidebar({ defaultWidth = 280, minWidth = 220, maxWidth = 400, ov
           <ButtonIcon size={16} className="pointer-events-none" />
         </IconButton>
       ))}
-      {onlyThis && (
-        <IconButton
-          label="Connect a Device"
-          action="connectDevice"
-          tooltipPlacement="top"
-          size={24}
-          tone="muted"
-          onClick={() => ui().openConnectDevice(THIS_MACHINE)}
-          className="pointer-events-auto"
-          data-onboarding="connect-device"
-        >
-          <Smartphone size={16} className="pointer-events-none" />
-        </IconButton>
-      )}
+      <ShareComputer machine={THIS_MACHINE} className="pointer-events-auto" />
       <IconButton
         label="Settings"
         action="openSettings"

@@ -1,34 +1,17 @@
-// The devices connected to a machine: the "Devices" settings page and the
-// list with remove the "Connect a Device" dialog shows too, and the one-time
-// pairing code (QR and typed, with its expiry) that dialog offers.
+// What the share dialog shows of a machine's devices: the list with remove,
+// and the one-time pairing code (QR and typed, with its expiry).
 
 import { useEffect, useRef, useState } from 'react'
 import QRCode from 'qrcode'
 import { Check, Copy, Trash2 } from 'lucide-react'
 import { useMachine } from '../../kernel/rpc'
-import { SecondaryButton, SearchableBlock, SettingRow, Spinner, IconButton, Button } from '../../kernel/interaction'
+import { useConnectedClients } from '../../runtime/daemon'
+import { Spinner, IconButton, Button } from '../../kernel/interaction'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { machineSettingsFor, setMachineSetting, useMachineSetting } from '../../kernel/settings'
 import type { CreatedSecret, PairingMode, MachineDevice } from '@runtime/pairing/contract'
 import type { SameNetworkProblem } from '@runtime/transports/contract'
 import { clientIdentity, relativeTime } from '@client/connections'
-import type { SettingsPageProps } from '../settings/registry'
-import { useUIStore } from '../state/uiStore'
-
-export function DevicesPage({ machine }: SettingsPageProps): JSX.Element {
-  return (
-    <div className="flex flex-col gap-1">
-      <SettingRow
-        label="Connect a device"
-        description="Choose how devices can reach the computer and show a one-time code."
-        keywords="add device pair pairing qr code phone network"
-      >
-        <SecondaryButton onClick={() => useUIStore.getState().openConnectDevice(machine)}>Connect a Device…</SecondaryButton>
-      </SettingRow>
-      <DeviceList machine={machine} />
-    </div>
-  )
-}
 
 /** Seconds left until `expiresAt`, ticking. */
 function useSecondsLeft(expiresAt: number | null, now: () => number = Date.now): number {
@@ -186,31 +169,13 @@ export function PairingCode({ machine, onSameNetworkProblem, onStale }: {
   )
 }
 
-/** How often the list asks who is connected. */
-const ONLINE_POLL_MS = 5_000
-
 /** Every device that has connected to the machine, live, with remove. */
 export function DeviceList({ machine }: { machine: string }): JSX.Element {
   const api = useMachine(machine)
   const [devices, setDevices] = useState<MachineDevice[] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [online, setOnline] = useState<ReadonlySet<string>>(new Set())
+  const online = new Set(useConnectedClients(machine).map((client) => client.device.publicKey))
   const ownKey = clientIdentity().device.publicKey
-
-  // The clients connected to the machine, in a workspace or not. It tells of
-  // no one leaving, so it is asked again while the list shows.
-  useEffect(() => {
-    if (!api) return
-    let cancelled = false
-    const ask = () => {
-      api.runtime.info().then(({ clients }) => {
-        if (!cancelled) setOnline(new Set(clients.map((client) => client.device.publicKey)))
-      }, () => {})
-    }
-    ask()
-    const timer = setInterval(ask, ONLINE_POLL_MS)
-    return () => { cancelled = true; clearInterval(timer) }
-  }, [api, devices])
 
   // Live: a device paired, connected or removed from another client shows
   // here too.
@@ -239,11 +204,7 @@ export function DeviceList({ machine }: { machine: string }): JSX.Element {
   }
 
   return (
-    <SearchableBlock keywords="devices paired revoke remove phone">
       <div className="flex flex-col gap-px">
-        <span className="px-2 pb-0.5 pt-1.5 text-[11px] text-muted">
-          Connected devices{devices && devices.length > 0 && <span className="ml-1.5">{devices.length}</span>}
-        </span>
         {error && <span className="px-2 text-xs text-danger">{error}</span>}
         {devices === null ? (
           !error && <span className="px-2"><Spinner size={12} /></span>
@@ -282,6 +243,5 @@ export function DeviceList({ machine }: { machine: string }): JSX.Element {
           </ul>
         )}
       </div>
-    </SearchableBlock>
   )
 }

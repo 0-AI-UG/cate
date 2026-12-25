@@ -18,6 +18,8 @@ import { fileCapability, searchCapability } from '@workspace/files/contract/capa
 import { vcsCapability } from '@workspace/repository/contract/capability'
 import { skillsCapability } from '@workspace/skills/contract/capability'
 import { notificationsCapability } from '@workspace/notifications/contract/capability'
+import { agentClisCapability } from '@services/agents/contract/clisCapability'
+import { githubCapability } from '@workspace/repository/contract/githubCapability'
 import { agentsCapability } from '@services/agents/contract/capability'
 import { browserDataCapability } from '@services/browser/contract/capability'
 import { processCapability } from '@services/terminal/contract/capability'
@@ -32,6 +34,8 @@ export const MACHINE_CAPABILITIES = [
   pushCapability,
   powerCapability,
   tunnelCapability,
+  agentClisCapability,
+  githubCapability,
 ] as const
 
 /** What a workspace's channel serves. */

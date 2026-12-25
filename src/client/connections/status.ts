@@ -21,10 +21,10 @@ export function relativeTime(then: number, now: number = Date.now()): string {
 
 /** What the person can do: update a runtime of an older version to this
  *  client's, update this app to a newer runtime's version, try again, start
- *  a stopped runtime, close the workspace (drop it from the list), pair
+ *  a stopped runtime, remove the workspace from its machine's list, pair
  *  again, stop the running workspace a folder overlaps, or open that one
  *  instead (when the folder lies inside it). */
-export type ConnectionRemedy = 'updateRuntime' | 'updateApp' | 'retry' | 'start' | 'close' | 'pair' | 'stopOverlapping' | 'openOverlapping'
+export type ConnectionRemedy = 'updateRuntime' | 'updateApp' | 'retry' | 'start' | 'remove' | 'pair' | 'stopOverlapping' | 'openOverlapping'
 
 /** The last part of a path: what people call a folder. */
 export function folderName(root: string): string {
@@ -69,7 +69,7 @@ function readableError(error: string | undefined): string | null {
 /** The state in words and what to do about it; null when connected. */
 export function connectionStatus(state: ConnectionState, context: StatusContext): ConnectionStatus | null {
   const { startsRuntime, version, now } = context
-  const unreachable: ConnectionRemedy[] = ['retry', 'close']
+  const unreachable: ConnectionRemedy[] = ['retry']
   switch (state.kind) {
     case 'connecting':
       return { title: 'Connecting', message: startsRuntime ? 'Starting Cate.' : 'Connecting to the computer.', remedies: [] }
@@ -102,22 +102,22 @@ export function connectionStatus(state: ConnectionState, context: StatusContext)
         return {
           ...overlapWords(state.overlaps),
           details: state.message,
-          remedies: state.overlaps.inside ? ['stopOverlapping', 'openOverlapping', 'close'] : ['stopOverlapping', 'close'],
+          remedies: state.overlaps.inside ? ['stopOverlapping', 'openOverlapping', 'remove'] : ['stopOverlapping', 'remove'],
         }
       }
       const missing = /^The folder (.+) does not exist\.$/.exec(state.message)?.[1]
       if (missing) {
-        return { title: 'Folder not found', message: `${missing} was moved or deleted.`, remedies: ['close', 'retry'] }
+        return { title: 'Folder not found', message: `${missing} was moved or deleted.`, remedies: ['remove', 'retry'] }
       }
       if (state.unpaired) {
-        return { title: 'Not paired', message: 'Pair again with a new code.', remedies: ['pair', 'close'] }
+        return { title: 'Not paired', message: 'Pair again with a new code.', remedies: ['pair'] }
       }
       return { title: 'Connection refused', message: state.message, remedies: ['retry'] }
     }
     case 'stopped':
       return startsRuntime
         ? { title: 'Workspace stopped', message: 'Its terminals and agents have ended.', remedies: ['start'] }
-        : { title: 'Workspace stopped', message: 'It runs again when opened on its computer.', remedies: ['retry', 'close'] }
+        : { title: 'Workspace stopped', message: 'It runs again when opened on its computer.', remedies: ['retry'] }
     default:
       return null
   }

@@ -33,9 +33,6 @@ struct ComputerView: View {
                             Text("Makes a folder on \(computer.name) a workspace.")
                         }
                     }
-                    if let whenClosed = computer.whenClosed {
-                        AvailabilitySection(computer: computer, whenClosed: whenClosed)
-                    }
                     if computer.power != nil || computer.push != nil {
                         AwaySection(computer: computer)
                     }
@@ -168,81 +165,6 @@ private struct FolderPicker: View {
             let result = await core.stop(other.workspaceId)
             busy = false
             if result.ok { add() } else { failure = OpFailure(message: result.message ?? "Could not stop \(other.name).") }
-        }
-    }
-}
-
-/// What happens to the computer's workspaces once they are closed, as the
-/// desktop's Availability page offers it: finish what's running, always stay
-/// available or stop them (the default), worded for a computer that sleeps or
-/// a server.
-private struct AvailabilitySection: View {
-    @Environment(CoreHost.self) private var core
-    let computer: Computer
-    let whenClosed: WhenClosed
-    @State private var failure: OpFailure?
-
-    private var server: Bool { !whenClosed.machineSleeps }
-
-    private var choices: [(value: String, label: String)] {
-        let always = (value: "always", label: server ? "Always stay available (recommended)" : "Always stay available")
-        // A server is meant to stay available: that comes first.
-        var list = server ? [always] : []
-        list.append((value: "stop", label: "Stop"))
-        list.append((value: "finish", label: "Finish what's running, then stop"))
-        if !server { list.append(always) }
-        if whenClosed.choice == "custom" { list.append((value: "custom", label: "Custom")) }
-        return list
-    }
-
-    private var description: String {
-        let work = whenClosed.commands ? "Agents and commands" : "Agents"
-        switch whenClosed.choice {
-        case "finish":
-            return server
-                ? "\(work) keep going until they are done, then the workspace stops."
-                : "\(work) keep going until they are done. \(computer.name) stays awake until then, then sleeps as usual."
-        case "always":
-            return server
-                ? "Workspaces keep running so you can connect from any device at any time."
-                : "Workspaces keep running and \(computer.name) stays awake, so this phone can connect at any time. Uses more battery."
-        case "stop":
-            return "A workspace stops once no device uses it."
-        default:
-            return "Set by hand in the computer's settings.json. Picking another option replaces it."
-        }
-    }
-
-    var body: some View {
-        Section {
-            Picker("After closing", selection: Binding(
-                get: { whenClosed.choice },
-                set: { choice in if choice != "custom" { set(choice, commands: true) } }
-            )) {
-                ForEach(choices, id: \.value) { Text($0.label).tag($0.value) }
-            }
-            if whenClosed.choice == "finish" {
-                Toggle("Include terminal commands", isOn: Binding(
-                    get: { whenClosed.commands },
-                    set: { set("finish", commands: $0) }
-                ))
-            }
-        } header: {
-            Text("Availability")
-        } footer: {
-            if whenClosed.choice == "always" || server {
-                Text(description)
-            } else {
-                Text("\(description) This phone cannot connect while \(computer.name) sleeps.")
-            }
-        }
-        .alert(item: $failure) { Alert(title: Text($0.message)) }
-    }
-
-    private func set(_ choice: String, commands: Bool) {
-        Task {
-            let result = await core.action("machines.setWhenClosed", ["machine": computer.id, "choice": choice, "commands": commands])
-            if !result.ok { failure = OpFailure(message: result.message ?? "Could not change the setting.") }
         }
     }
 }

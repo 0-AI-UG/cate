@@ -1,9 +1,10 @@
-// The workspace's agent usage: every agent's session store
+// The usage of the machine's agent CLIs: every agent's session store
 // says where its CLI records usage (`AgentSessionStore.usage`); this reads
-// them all, keeps the sessions that ran in the workspace (the root or a
-// worktree under it), prices and buckets their records and totals them. Transcripts are
-// cached per file in `agents/usage/`, and a file that grew re-reads only what
-// was appended.
+// them all and totals one workspace: the sessions that ran in it (the root or
+// a worktree under it), priced and bucketed. One per daemon: every workspace
+// reads the same transcripts, cached per file in the machine's `agents/usage/`
+// (a file that grew re-reads only what was appended), with one rate table.
+// The accounts' limits are the machine's too.
 
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -35,8 +36,6 @@ const CACHE_RETENTION_MS = 90 * DAY_MS
 const LIMITS_TTL_MS = 60 * 1000
 
 export interface AgentUsageDeps {
-  /** The canonical workspace root; its worktrees live under it. */
-  root: string
   /** Holds `model-rates.json` and `scan-cache.json`. */
   dataDir: string
   homeDir: string
@@ -49,7 +48,8 @@ export interface AgentUsageDeps {
 }
 
 export interface AgentUsageService {
-  summary(input: UsageSummaryInput): Promise<UsageSummary>
+  /** `root`: the canonical workspace root; its worktrees live under it. */
+  summary(root: string, input: UsageSummaryInput): Promise<UsageSummary>
   refreshRates(): Promise<UsagePricing>
   limits(refresh: boolean): Promise<UsageLimitsReport>
 }
@@ -213,7 +213,7 @@ export function createAgentUsage(deps: AgentUsageDeps): AgentUsageService {
     return records ? { agent, status: 'ok', note: null, records } : missing
   }
 
-  async function scan(input: UsageSummaryInput): Promise<UsageSummary> {
+  async function scan(root: string, input: UsageSummaryInput): Promise<UsageSummary> {
     if (input.sinceDay > input.untilDay) throw new RpcError('rejected', `sinceDay '${input.sinceDay}' is after untilDay '${input.untilDay}'`)
     let hourly: { sinceTimeMs: number; untilTimeMs: number } | undefined
     if (input.resolution === 'hour') {
@@ -228,7 +228,7 @@ export function createAgentUsage(deps: AgentUsageDeps): AgentUsageService {
 
     const startedAt = now()
     await loadCache()
-    const contains = workspaceScope(deps.root)
+    const contains = workspaceScope(root)
     const scope: AgentUsageScope = {
       sinceMs: (hourly?.sinceTimeMs ?? firstDay) - MTIME_SLACK_MS,
       untilMs: hourly?.untilTimeMs ?? lastDay + 2 * DAY_MS,
@@ -270,11 +270,11 @@ export function createAgentUsage(deps: AgentUsageDeps): AgentUsageService {
   /** Identical requests in flight (the overview open on two clients) share a scan. */
   const inflight = new Map<string, Promise<UsageSummary>>()
 
-  function summary(input: UsageSummaryInput): Promise<UsageSummary> {
-    const key = JSON.stringify([input.timeZone, input.sinceDay, input.untilDay, input.resolution ?? 'day', input.sinceTime ?? null, input.untilTime ?? null])
+  function summary(root: string, input: UsageSummaryInput): Promise<UsageSummary> {
+    const key = JSON.stringify([root, input.timeZone, input.sinceDay, input.untilDay, input.resolution ?? 'day', input.sinceTime ?? null, input.untilTime ?? null])
     let running = inflight.get(key)
     if (!running) {
-      running = scan(input).finally(() => inflight.delete(key))
+      running = scan(root, input).finally(() => inflight.delete(key))
       inflight.set(key, running)
     }
     return running
@@ -291,7 +291,7 @@ export function createAgentUsage(deps: AgentUsageDeps): AgentUsageService {
     })
     const agents = await Promise.all(probes.map(async ({ agent, probe }): Promise<UsageAgentLimits | null> => {
       try {
-        return await probe({ cwd: deps.root, env: deps.env(), now: new Date(now()) })
+        return await probe({ cwd: deps.homeDir, env: deps.env(), now: new Date(now()) })
       } catch (error) {
         if (error instanceof CliMissingError) return null
         deps.log?.debug('usage limits probe failed', { agent, error: String(error) })

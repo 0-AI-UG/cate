@@ -8,7 +8,7 @@ import type { RunningWork, WorkKind } from '../contract'
 export interface BusyRegistry {
   /** Adds a source; returns its removal. `describe` lists what runs. */
   contribute(kind: WorkKind, source: () => boolean, describe?: () => RunningWork[]): () => void
-  /** Any work of `kinds` (default: every kind) runs. */
+  /** Work of `kinds` (default: every kind) runs. */
   busy(kinds?: readonly WorkKind[]): boolean
   /** What runs now, of `kinds` (default: every kind). */
   list(kinds?: readonly WorkKind[]): RunningWork[]

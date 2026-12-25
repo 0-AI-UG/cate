@@ -83,10 +83,9 @@ function UnreportedWarning({ unreported }: { unreported: UnreportedAgents }) {
 }
 
 /** The threads that wait on the person on top, after the one warning for
- *  agents that report no status, then `children` (the workspace list), and
- *  `footer` always last. Working agents show in the tree, their titles
- *  shimmering. */
-export function ThreadList({ entries, open, query = '', children, footer }: { entries: readonly WorkspaceEntry[]; open: readonly string[]; query?: string; children?: ReactNode; footer?: ReactNode }) {
+ *  agents that report no status, then `children` (the workspace list).
+ *  Working agents show in the tree, their titles shimmering. */
+export function ThreadList({ entries, open, query = '', children }: { entries: readonly WorkspaceEntry[]; open: readonly string[]; query?: string; children?: ReactNode }) {
   const selectedWorkspaceId = useUIStore((state) => state.selectedWorkspaceId)
   const [byWorkspace, setByWorkspace] = useState<Record<string, Reported<SidebarThread>>>({})
   const report = useCallback((read: Reported<SidebarThread>) => {
@@ -194,7 +193,6 @@ export function ThreadList({ entries, open, query = '', children, footer }: { en
         </section>}
         {search && listed.length === 0 && <p className="px-3 pt-4 text-xs text-secondary">No matching threads</p>}
         {children}
-        {footer}
         </div>
       </div>
     </div>

@@ -10,14 +10,13 @@ import { documentStoreFor } from '@client/document'
 import { machineOf } from '@client/machines'
 import { closePanels, focusedLeafPanelId, registerActions } from '@client/host'
 import { isWorkspaceOpen, tryClientApp } from '../app'
-import { hideWorkspaces, removeWorkspace, stopWorkspace } from '../navigation'
+import { removeWorkspaces, stopWorkspace } from '../navigation'
 import { useUIStore } from '../state/uiStore'
 
 export const WORKSPACE_ACTIONS = defineActions({
   renameWorkspace: { title: 'Rename Workspace', icon: 'pencil', contextMenus: ['workspace'] },
   copyWorkingDirectory: { title: 'Copy Working Directory', icon: 'copy', contextMenus: ['workspace'] },
   closeAllPanels: { title: 'Close All Panels', icon: 'panels', contextMenus: ['workspace'] },
-  hideWorkspace: { title: 'Hide on This Device', icon: 'log-out', contextMenus: ['workspace'], danger: true },
   stopWorkspace: { title: 'Stop Workspace', contextMenus: ['workspace'], danger: true },
   removeWorkspace: { title: 'Remove Workspace…', contextMenus: ['workspace'], danger: true },
 })
@@ -58,12 +57,6 @@ export function registerWorkspaceActions(): () => void {
       },
       enabled: ({ workspaceId: id }) => !!id && isWorkspaceOpen(id) && panelIds(id).length > 0,
     },
-    hideWorkspace: {
-      async run({ workspaceId: id }) {
-        if (id) await hideWorkspaces([id])
-      },
-      enabled: ({ workspaceId: id }) => !!id,
-    },
     stopWorkspace: {
       async run({ workspaceId: id }) {
         if (id) await stopWorkspace(id)
@@ -72,7 +65,7 @@ export function registerWorkspaceActions(): () => void {
     },
     removeWorkspace: {
       async run({ workspaceId: id }) {
-        if (id) await removeWorkspace(id)
+        if (id) await removeWorkspaces([id])
       },
       enabled: ({ workspaceId: id }) => !!id && isLive(id),
     },

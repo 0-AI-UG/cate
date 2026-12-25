@@ -9,3 +9,4 @@ export {
   setCurrentRuntime,
   spawnDetachedDaemon,
 } from './install'
+export { computerName } from './computerName'

@@ -21,6 +21,19 @@ describe.skipIf(process.platform === 'win32')('shared workspace: connection', ()
     expect(info.clients.map((c) => c.device.name).sort()).toEqual(['A', 'B'])
   })
 
+  it('a client is told who is connected to the machine as devices come and go', async () => {
+    let names: string[] = []
+    const watch = ws.a.machine.api.runtime.clients()
+    watch.onEvent((clients) => { names = clients.map((c) => c.device.name).sort() })
+    await until(() => names.length === 2 || undefined, 5_000, 'both')
+    await ws.join('C', 'paired')
+    await until(() => names.join() === 'A,B,C' || undefined, 10_000, 'C came')
+    const devices = await ws.a.machine.api.pairing.list()
+    await ws.a.machine.api.pairing.revoke({ deviceKey: devices.find((device) => device.name === 'C')!.publicKey })
+    await until(() => names.join() === 'A,B' || undefined, 5_000, 'C left')
+    watch.cancel()
+  })
+
   it('a panel created in A appears in B', async () => {
     const id = ws.a.createPanel('terminal')
     await until(() => ws.b.document.getSnapshot().panels[id], 5_000, 'panel in B')
@@ -33,7 +46,7 @@ describe.skipIf(process.platform === 'win32')('shared workspace: connection', ()
     await ws.a.machine.api.pairing.revoke({ deviceKey: b.publicKey })
     const state = await untilState(ws.b, 'refused')
     expect(connectionStatus(state, { version: '1.0.0', startsRuntime: false })).toEqual({
-      title: 'Not paired', message: 'Pair again with a new code.', remedies: ['pair', 'close'],
+      title: 'Not paired', message: 'Pair again with a new code.', remedies: ['pair'],
     })
     expect(ws.a.connection.state.kind).toBe('connected')
   })

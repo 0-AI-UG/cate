@@ -111,7 +111,7 @@ describe('MachineList', () => {
     expect((await client(machine, store)).ids()).toEqual(['this/b', 'this/a'])
   })
 
-  it('hiding affects only this device, a rename or a removal every client', async () => {
+  it('a rename or a removal affects every client', async () => {
     const machine = computer()
     const here = await connected(machine)
     const phone = await connected(machine)
@@ -119,44 +119,23 @@ describe('MachineList', () => {
     await phone.list.open('this/b')
     await vi.waitFor(() => expect(machine.opened).toEqual(['a', 'b']))
 
-    await here.list.hide('this/a')
-    expect(here.ids()).toEqual(['this/b'])
-    expect(here.list.getSnapshot()).toMatchObject({ open: [] })
-    expect(here.list.getSnapshot().recent.map((entry) => entry.id)).toEqual(['this/b', 'this/a'])
-    await vi.waitFor(() => expect(machine.left).toEqual(['a']))
-    expect(phone.ids()).toEqual(['this/a', 'this/b'])
-    expect((await client(machine, here.store)).ids()).toEqual(['this/b'])
-
     await here.list.rename('this/b', 'Beta')
     await vi.waitFor(() => expect(phone.list.get('this/b')?.name).toBe('Beta'))
     await here.list.remove('this/b')
     await vi.waitFor(() => expect(phone.ids()).toEqual(['this/a']))
     // Nothing is left open of a removed workspace.
     expect(phone.list.getSnapshot().open).toEqual([])
-    expect(here.ids()).toEqual([])
+    expect(here.ids()).toEqual(['this/a'])
   })
 
-  it('opening or adding a hidden workspace shows it again', async () => {
+  it('shows what another client opened or added', async () => {
     const machine = computer()
     const { list, ids } = await connected(machine)
-    await list.hide('this/a')
-    await list.show('this/a')
-    expect(ids()).toEqual(['this/a', 'this/b'])
-    expect(list.getSnapshot().open).toEqual([])
-    await list.hide('this/a')
-    await list.open('this/a')
-    expect(ids()).toContain('this/a')
-    await list.hide('this/a')
-    expect(await list.addFolder('this', '/home/me/alpha')).toBe('this/a')
-    expect(ids()).toContain('this/a')
-  })
-
-  it('leaves a workspace another window hid', async () => {
-    const machine = computer()
-    const { list, store, ids } = await connected(machine)
-    await list.open('this/a')
-    store.change(MACHINES_DOCUMENT, { ...await store.get(MACHINES_DOCUMENT) as MachinesFile, hidden: ['this/a'] })
-    expect(ids()).toEqual(['this/b'])
+    const phone = await connected(machine)
+    await phone.list.addFolder('this', '/home/me/gamma')
+    await vi.waitFor(() => expect(ids()).toHaveLength(3))
+    machine.setList(machine.list.map((w) => (w.id === 'a' ? { ...w, open: true } : w)))
+    await vi.waitFor(() => expect(list.get('this/a')?.open).toBe(true))
     expect(list.getSnapshot().open).toEqual([])
   })
 
@@ -269,13 +248,12 @@ describe('MachineList', () => {
     const key = await list.addPaired(studio)
     await vi.waitFor(() => expect(list.machine(key)?.live).toBe(true))
     await list.reorder([`${key}/a`, 'this/a'])
-    await list.hide(`${key}/b`)
     await list.forgetMachine(key)
     expect(ids()).toEqual(['this/a', 'this/b'])
     expect(connections.machine(key)).toBeUndefined()
     const file = await store.get(MACHINES_DOCUMENT) as MachinesFile
     expect(file.machines.map((m) => m.target.kind)).toEqual(['this'])
-    expect(file).toMatchObject({ order: ['this/a'], hidden: [] })
+    expect(file).toMatchObject({ order: ['this/a'] })
   })
 
   it('a machine paired in another window is connected here, one forgotten there is left', async () => {

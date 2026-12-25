@@ -1,5 +1,5 @@
 // A second desktop client on "another machine": client B has its own
-// HOME and userData, pairs through the link A's "Connect a device" created
+// HOME and userData, pairs through the link A's share dialog created
 // (`pairing.createSecret`), and connects over the LAN WebSocket with the
 // Noise layer. B then opens a dev
 // server on the runtime machine's localhost (with its hot-reload WebSocket)
@@ -45,7 +45,7 @@ test.beforeAll(async () => {
   a = await launchApp({ home: homeA, workspace: makeProject(homeA, { git: true }) })
   b = await launchApp({ home: homeB, workspace: false, domTerminals: true })
 
-  // "Connect a device" on A: network access on, then a one-time pairing link.
+  // Sharing A: network access on, then a one-time pairing link.
   const secret = await a.mainWindow.evaluate(async () => {
     await window.__cateE2E!.call('settings', 'set', { key: 'runtimeNetwork', value: 'sameNetwork' })
     return window.__cateE2E!.call('pairing', 'createSecret', { mode: 'sameNetwork', acknowledged: true })

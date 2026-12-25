@@ -9,13 +9,13 @@ import { documentStoreFor, otherClientsOf, subscribeDocumentStores } from '@clie
 import { trustStore } from '@client/machines'
 import { panelCheckoutHooks, panelDefinition } from '@client/host'
 import { canvasOf, dockPanels, type WorkspaceDocument, type WorktreeMeta } from '@workspace/document/contract'
-import { panelCheckout, panelWorktreeTint, parallelWorktrees, primaryFirst, worktreeColor, worktreeLabel } from '@workspace/repository/contract'
+import { panelCheckout, parallelWorktrees, primaryFirst, worktreeColor, worktreeLabel } from '@workspace/repository/contract'
 import type { Theme } from '@kernel/interaction/contract'
 import type { MobileCanvas, MobileConnection, MobileConnectionAction, MobileCoreState, MobilePanel, MobileWorkspace, MobileWorktree } from '../contract'
 import type { MobileClient } from './boot'
 import type { MobileAgents } from './agents'
 import type { MobileLinks } from './links'
-import { CONTEXT_MODES, relationFieldsOf, relationsOf, type MobileRelations } from './relations'
+import { CONTEXT_MODES, relationFieldsOf, relationsOf } from './relations'
 import type { MobileComputers } from './computers'
 import type { MobileThreads } from './threads'
 import { colorHex, mobileThemeOf, type MobileAppearance } from './theme'
@@ -86,11 +86,10 @@ function worktreesOf(worktrees: readonly WorktreeMeta[], root: string, theme: Th
   })
 }
 
-function panelsOf(doc: WorkspaceDocument, worktrees: readonly WorktreeMeta[], root: string, relationsEnabled: boolean, theme: Theme, tintEnabled: boolean): MobilePanel[] {
+function panelsOf(doc: WorkspaceDocument, worktrees: readonly WorktreeMeta[], root: string, theme: Theme): MobilePanel[] {
   return Object.values(doc.panels).map((panel) => {
     const definition = panelDefinition(panel.type)
     const typeLabel = definition?.label ?? panel.type
-    const tint = panelWorktreeTint({ record: panel, parallel: worktrees, root, hooks: panelCheckoutHooks, theme, enabled: tintEnabled })
     return {
       id: panel.id,
       type: panel.type,
@@ -99,11 +98,10 @@ function panelsOf(doc: WorkspaceDocument, worktrees: readonly WorktreeMeta[], ro
       title: panel.title || typeLabel,
       onCanvas: canvasOf(doc, panel.id),
       canvas: canvasOfDoc(doc, panel.canvasId, theme),
-      ...relationFieldsOf(doc, panel, relationsEnabled),
+      ...relationFieldsOf(doc, panel),
       detail: definition?.describe?.(panel) ?? null,
       worktreeId: panelCheckout(panel, worktrees, root, panelCheckoutHooks)?.id ?? null,
       switchesWorktree: !!definition?.switchesWorktree,
-      tint: tint ? colorHex(tint) : null,
     }
   })
 }
@@ -111,7 +109,6 @@ function panelsOf(doc: WorkspaceDocument, worktrees: readonly WorktreeMeta[], ro
 /** The parts of the core the state is read from. */
 export interface StateParts {
   agents: MobileAgents
-  relations: MobileRelations
   computers: MobileComputers
   links: MobileLinks
   threads: MobileThreads
@@ -119,7 +116,7 @@ export interface StateParts {
 }
 
 export function snapshotOf(client: MobileClient, parts: StateParts): MobileCoreState {
-  const { agents, relations, computers, links, threads, appearance } = parts
+  const { agents, computers, links, threads, appearance } = parts
   const theme = appearance.theme()
   const { machines, entries } = client.machines.getSnapshot()
   const workspaces: MobileWorkspace[] = entries
@@ -129,7 +126,6 @@ export function snapshotOf(client: MobileClient, parts: StateParts): MobileCoreS
       const doc = store?.isSynced() ? store.getSnapshot() : null
       const root = connection?.workspaceRoot ?? ''
       const worktrees = doc ? parallelWorktrees(doc.worktrees) : []
-      const relationsEnabled = relations.enabled(entry.id)
       return {
         id: entry.id,
         name: entry.name,
@@ -137,10 +133,9 @@ export function snapshotOf(client: MobileClient, parts: StateParts): MobileCoreS
         root: entry.root,
         open: entry.open,
         connection: workspaceConnectionOf(client, connection),
-        panels: doc ? panelsOf(doc, worktrees, root, relationsEnabled, theme, client.settings.get('worktreeTint')) : null,
+        panels: doc ? panelsOf(doc, worktrees, root, theme) : null,
         worktrees: worktreesOf(worktrees, root, theme),
-        relations: relationsEnabled && doc ? relationsOf(doc) : [],
-        relationsEnabled,
+        relations: doc ? relationsOf(doc) : [],
         agents: agents.agents(entry.id),
         others: connection ? otherClientsOf(entry.id).map((client) => ({ clientId: client.clientId, name: client.device.name, attentive: client.attentive })) : [],
       }
@@ -203,7 +198,6 @@ export function watchState(client: MobileClient, parts: StateParts, onChange: ()
     client.runtimeUpdates.subscribe(schedule),
     subscribeDocumentStores(schedule),
     parts.agents.subscribe(schedule),
-    parts.relations.subscribe(schedule),
     parts.computers.subscribe(schedule),
     parts.links.subscribe(schedule),
     parts.threads.subscribe(schedule),

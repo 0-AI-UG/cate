@@ -3,7 +3,6 @@
 // per dial and only brokers; the bytes run here, so a busy main never stalls
 // a workspace. What only main does it asks main for (transportProtocol.ts).
 
-import os from 'node:os'
 import { askpassPrompting } from '@runtime/daemon/desktop'
 import { bridgePipe, type MainPort } from './pipes'
 import { createShellTransportHost, type ShellTransportDeps, type ShellTransportHost } from './transports'
@@ -42,7 +41,7 @@ export function serveTransports(parent: TransportParent, seams: Partial<ShellTra
       ...(init.build ? { build: init.build } : {}),
       ...(init.askpass ? { prompting: askpassPrompting(init.askpass, (owner) => { void channel.call('withdrawPrompts', [owner]).catch(() => {}) }) } : {}),
       deviceKeys: () => init.deviceKeys,
-      deviceName: () => init.deviceName || os.hostname().replace(/\.local$/, ''),
+      deviceName: () => init.deviceName,
       ...(init.connectUrl ? { connectUrl: init.connectUrl } : {}),
       ...seams,
     })

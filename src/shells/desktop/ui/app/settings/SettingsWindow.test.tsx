@@ -10,8 +10,7 @@ import { SettingsWindow } from './SettingsWindow'
 import { registerSettingsPage, resolveSectionId, settingsPages, type SettingsPage, type SettingsPageProps } from './registry'
 import { installClientApp } from '../app'
 import { installFakeApp, pairedComputer, thisComputer, type FakeAppOptions } from '../../../../../test/fakeClientApp'
-import { ComputerSettings } from './ComputerSettings'
-import { NotificationsPage } from './pages/clientPages'
+import { GeneralPage } from './pages/clientPages'
 import { clientSettingsTable } from '../../../settings'
 
 let host: HTMLDivElement
@@ -19,6 +18,7 @@ let root: Root
 const stops: (() => void)[] = []
 
 const page = (over: Partial<SettingsPage> & Pick<SettingsPage, 'id' | 'title'>): SettingsPage => ({
+  scope: 'client',
   icon: Settings2,
   order: 0,
   component: () => <SettingRow label={`${over.title} row`}><span /></SettingRow>,
@@ -57,10 +57,11 @@ describe('settings page registry', () => {
     page({ id: 'canvas', title: 'Canvas' }),
   ]
 
-  it('lists pages in their order', () => {
+  it('lists the workspaces\' pages, then the personal ones, each in their order', () => {
     stops.push(registerSettingsPage(page({ id: 'shortcuts', title: 'Shortcuts', order: 99 })))
-    stops.push(registerSettingsPage(page({ id: 'cli', title: 'CLI', order: 1 })))
-    expect(settingsPages().map((p) => p.id)).toEqual(['cli', 'shortcuts'])
+    stops.push(registerSettingsPage(page({ id: 'appearance', title: 'Appearance', order: 1 })))
+    stops.push(registerSettingsPage(page({ id: 'cli', title: 'CLI', scope: 'machine', order: 0 })))
+    expect(settingsPages().map((p) => p.id)).toEqual(['cli', 'appearance', 'shortcuts'])
   })
 
   it('resolves a section by id or title, falling back to the first page', () => {
@@ -78,9 +79,8 @@ describe('SettingsWindow', () => {
     stops.push(registerSettingsPage(page({
       id: 'cli',
       title: 'CLI',
-      component: ({ machine, workspaceId }: SettingsPageProps) => (
-        <ComputerSettings machine={machine}><SettingRow label={`cli of ${machine} through ${workspaceId}`}><span /></SettingRow></ComputerSettings>
-      ),
+      scope: 'machine',
+      component: ({ machine, workspaceId }: SettingsPageProps) => <SettingRow label={`cli of ${machine} through ${workspaceId}`}><span /></SettingRow>,
     })))
   })
 
@@ -90,11 +90,16 @@ describe('SettingsWindow', () => {
     act(() => [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === name)!.click())
   }
 
-  it('is one list of topics, which names no computer while there is one', () => {
+  const nav = () => Object.fromEntries([...document.body.querySelectorAll('nav [role="group"]')].map((group) => [
+    group.getAttribute('aria-label'), [...group.querySelectorAll('button:not([aria-haspopup])')].map((button) => button.textContent)]))
+  const computerGroup = () => document.body.querySelector<HTMLElement>('[data-scope="machine"]')!
+
+  it('keeps personal settings apart from those of the workspaces', () => {
     act(() => root.render(<SettingsWindow workspaceId={null} onClose={() => {}} />))
-    expect([...document.body.querySelectorAll('nav button')].map((button) => button.textContent)).toEqual(['Appearance', 'Notifications', 'CLI'])
+    expect(nav()).toEqual({ Workspaces: ['CLI'], Personal: ['Appearance', 'Notifications'] })
+    expect(computerGroup().textContent).toContain('in every workspace on this computer')
+    expect(computerGroup().textContent).not.toContain('Appearance row')
     expect(document.body.textContent).toContain('cli of this through null')
-    expect(document.body.textContent).not.toContain('This computer')
     expect(computerPicker()).toBeNull()
   })
 
@@ -102,10 +107,24 @@ describe('SettingsWindow', () => {
     installFakeApp(several)
     act(() => root.render(<SettingsWindow workspaceId="paired:m/b" onClose={() => {}} />))
     expect(document.body.textContent).toContain('cli of paired:m through paired:m/b')
-    expect(document.body.textContent).toContain('On Studio')
-    pickComputer('This computer')
+    expect(nav()).toMatchObject({ 'Workspaces on Studio': ['CLI'] })
+    expect(computerGroup().querySelector('h2')!.textContent).toBe('Workspaces on Studio')
+    pickComputer('Workspaces on this computer')
     expect(document.body.textContent).toContain('cli of this through this/a')
-    expect(document.body.textContent).toContain('On This computer')
+    expect(computerGroup().querySelector('h2')!.textContent).toBe('Workspaces on this computer')
+  })
+
+  it('shows a section\'s first page under the section\'s heading, and other pages at the top', () => {
+    const shown: string[] = []
+    const scroll = vi.fn(function (this: HTMLElement) { shown.push(this.dataset.scope ?? this.id) })
+    Element.prototype.scrollIntoView = scroll as never
+    try {
+      act(() => root.render(<SettingsWindow workspaceId={null} onClose={() => {}} />))
+      for (const title of ['Notifications', 'CLI']) act(() => [...document.body.querySelectorAll<HTMLButtonElement>('nav button')].find((button) => button.textContent === title)!.click())
+      expect(shown.slice(-2)).toEqual(['settings-section-notifications', 'machine'])
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView
+    }
   })
 
   it('opens for the computer it was asked for', () => {
@@ -120,6 +139,7 @@ describe('SettingsWindow', () => {
     expect(document.body.textContent).toContain('Studio is not connected.')
     expect(document.body.textContent).not.toContain('cli of')
     expect(document.body.textContent).toContain('Appearance row')
+    expect(nav()).toMatchObject({ 'Workspaces on Studio': [] })
     act(() => [...document.body.querySelectorAll('button')].find((button) => button.textContent === 'Reconnect')!.click())
     expect(app.machines.connect).toHaveBeenCalledExactlyOnceWith('paired:m')
   })
@@ -127,7 +147,7 @@ describe('SettingsWindow', () => {
   it('offers for a computer that is not connected what its menu does', () => {
     installFakeApp({ machines: [thisComputer, pairedComputer('m', 'Studio', { kind: 'refused', message: 'no', unpaired: true })] })
     act(() => root.render(<SettingsWindow workspaceId={null} machine="paired:m" onClose={() => {}} />))
-    const actions = () => [...document.body.querySelectorAll('[data-computer] button')].map((button) => button.textContent)
+    const actions = () => [...document.body.querySelectorAll('[data-scope="machine"] button')].map((button) => button.textContent)
     expect(actions()).toEqual(['Pair again…', 'Reconnect'])
     act(() => { installFakeApp({ machines: [thisComputer, pairedComputer('m', 'Studio', { kind: 'incompatible', runtimeVersion: '1.0.0' })] }) })
     act(() => root.render(<SettingsWindow key="old" workspaceId={null} machine="paired:m" onClose={() => {}} />))
@@ -138,10 +158,12 @@ describe('SettingsWindow', () => {
     let say = (_event: unknown) => {}
     const settings = { subscribe: () => ({ onEvent: (listener: typeof say) => { say = listener; return () => {} }, cancel: () => {}, done: new Promise(() => {}) }) }
     installFakeApp({ api: { this: { settings } } })
-    act(() => root.render(<SettingsWindow workspaceId={null} onClose={() => {}} />))
+    act(() => root.render(<SettingsWindow workspaceId={null} section="cli" onClose={() => {}} />))
     expect(document.body.textContent).not.toContain('cli of')
     act(() => say({ kind: 'snapshot', rev: 0, snapshot: {} }))
     expect(document.body.textContent).toContain('cli of this')
+    // The page asked for is the active one once it is there.
+    expect(document.body.querySelector('nav [aria-current="page"]')!.textContent).toBe('CLI')
   })
 
   it('filters rows by the search and hides empty pages', () => {
@@ -172,12 +194,18 @@ describe('client settings hooks and pages', () => {
     const store = createClientSettingsStore(device, clientSettingsTable)
     await store.load()
     installClientSettings(store)
-    act(() => root.render(<NotificationsPage />))
-    const toggles = [...host.querySelectorAll('[role="switch"]')] as HTMLButtonElement[]
-    expect(toggles[0].getAttribute('aria-checked')).toBe('true')
-    act(() => { toggles[0].click() })
+    act(() => root.render(<GeneralPage />))
+    const picker = () => host.querySelector<HTMLButtonElement>('[aria-haspopup="listbox"]')!
+    const pick = (label: string) => {
+      act(() => picker().click())
+      act(() => [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === label)!.click())
+    }
+    expect(picker().textContent).toBe('When Cate is in the background')
+    pick('Always')
+    expect([store.get('notificationsEnabled'), store.get('notifyOnlyWhenUnfocused')]).toEqual([true, false])
+    pick('Off')
     expect(store.get('notificationsEnabled')).toBe(false)
-    expect(host.querySelectorAll('[role="switch"]')[0].getAttribute('aria-checked')).toBe('false')
+    expect(picker().textContent).toBe('Off')
   })
 
   it('re-renders on outside edits', async () => {

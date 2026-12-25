@@ -1,22 +1,17 @@
 import { RpcError } from '@kernel/rpc/contract'
 import type { AgentSetupService } from './setup/service'
 import type { CapabilityImpl } from '@kernel/rpc/runtime'
-import { applyAgentPanelStatesChange, type agentsCapability } from '../contract'
+import { applyAgentPanelStatesChange, type agentsCapability, type UsageSummary, type UsageSummaryInput } from '../contract'
 import type { AgentsCore } from './core'
 import { interruptAgent, sendToAgent, startAgent, withdrawFromAgent } from './api'
 import type { AgentStarter } from './start'
-import type { AgentUsageService } from './usage/usage'
 
-export function agentsCapabilityImpl(agents: AgentsCore, starter: AgentStarter, usage: AgentUsageService, setup?: AgentSetupService): CapabilityImpl<typeof agentsCapability> {
+export function agentsCapabilityImpl(agents: AgentsCore, starter: AgentStarter, usage: (input: UsageSummaryInput) => Promise<UsageSummary>, setup?: AgentSetupService): CapabilityImpl<typeof agentsCapability> {
   const unavailable = (): never => { throw new RpcError('rejected', 'Agent setup is unavailable.') }
   return {
-    setupInspect: ({ refresh }) => setup ? setup.inspect(refresh) : unavailable(),
     setupBegin: (args) => setup ? setup.begin(args) : unavailable(),
-    setupOperation: ({ operationId }) => setup ? setup.operation(operationId) : unavailable(),
     setupCancel: ({ operationId }) => setup ? setup.cancel(operationId) : unavailable(),
-    usage: (input) => usage.summary(input),
-    refreshUsageRates: () => usage.refreshRates(),
-    usageLimits: (args) => usage.limits(args?.refresh === true),
+    usage,
     start: (request) => startAgent(starter, undefined, request),
     types: () => starter.types(),
     send: ({ panelId, prompt, attachments }) => sendToAgent(agents, starter, panelId, prompt, attachments),

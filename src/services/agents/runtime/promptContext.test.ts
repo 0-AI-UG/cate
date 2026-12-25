@@ -17,7 +17,6 @@ let contents: Record<string, FlowContent>
  *  reading it fails. */
 let broken: Record<string, 'hangs' | 'fails'>
 let agents: Record<string, AgentConversationMessage[] | null>
-let enabled: boolean
 let context: PromptContext
 
 const note = (id: string): RelationEnd => ({ kind: 'note', id })
@@ -54,7 +53,6 @@ beforeEach(() => {
   contents = {}
   broken = {}
   agents = {}
-  enabled = true
   const document: AgentsDocument = {
     panel: (id) => panels[id],
     panels: () => Object.values(panels),
@@ -70,7 +68,6 @@ beforeEach(() => {
     : broken[id] ? Promise.reject(new Error('no')) : Promise.resolve(value))
   context = createPromptContext({
     document,
-    relationsEnabled: () => enabled,
     skills,
     relationRole: (type) => panelDefinition(type)?.relation,
     panelContent: (id) => read(id, contents[id] ?? null),
@@ -380,12 +377,9 @@ describe('the skill every agent gets', () => {
     expect(context.sentAt('me')).toBeUndefined()
   })
 
-  it('comes with relations disabled and with the mode off', async () => {
+  it('comes with the mode off', async () => {
     connect(panelEnd('web'), me)
-    enabled = false
-    expect(await context.consume('me')).toBe(alone)
-    enabled = true
-    context.reset('me')
+      context.reset('me')
     setMode('off')
     expect(await context.consume('me')).toBe(alone)
   })
@@ -443,13 +437,6 @@ describe('modes', () => {
     context.reset('me')
     expect(await context.consume('me')).toBeNull()
     expect(await context.preview('me')).toContain('Docs')
-  })
-
-  it('sends nothing while relations are disabled', async () => {
-    enabled = false
-    expect(context.pending('me')).toBe(false)
-    expect(await context.consume('me')).toBeNull()
-    expect(await context.preview('me')).toBeNull()
   })
 
   it('stamps and announces each send that carried context', async () => {

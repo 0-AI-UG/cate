@@ -104,8 +104,8 @@ const located = { target, ...locator }
 export const browserPasswordsCliOptIn = defineCliOptIn({
   key: 'cliBrowserPasswordsEnabled',
   code: 'browser-passwords-disabled',
-  label: 'Browser passwords',
-  detail: '`cate browser login / signup`: fill a password saved in the browser into a sign-in form, or a supplied or generated one into a sign-up form and save it. Saved and generated passwords are never returned to the agent, but it can sign in with them.',
+  label: 'Agents can use saved passwords',
+  detail: 'Agents can sign in and sign up on websites with the passwords saved in the browser. They never see a password.',
 })
 
 export const browserApi = defineCateApi(

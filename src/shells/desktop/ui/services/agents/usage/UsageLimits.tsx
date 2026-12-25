@@ -159,7 +159,7 @@ export function UsageLimitsSection({ report }: { report: UsageReport<UsageLimits
   const { accounts, notices } = report.value
   return (
     <div className="flex flex-col gap-8">
-      {accounts.length === 0 && <p className="text-[13px] text-muted">No agent in this workspace reports subscription limits.</p>}
+      {accounts.length === 0 && <p className="text-[13px] text-muted">No agent on this computer reports subscription limits.</p>}
       {accounts.map((account) => <AccountSection key={account.agent} account={account} now={now} />)}
       {notices.length > 0 && (
         <ul className="flex flex-col gap-1 text-[12px] text-muted">

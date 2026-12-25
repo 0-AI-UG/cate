@@ -1,16 +1,12 @@
-// Relations for the app: each workspace's relations as
-// the app shows them, whether relations are on there (its computer's setting), and the core API that edits them with the shared
-// edits (workspace/relations client) on the document mirror.
+// Relations for the app: each workspace's relations as the app shows them, and
+// the core API that edits them with the shared edits (workspace/relations client) on the document mirror.
 
 import { documentStoreFor } from '@client/document'
-import { machineOf } from '@client/machines'
 import { panelDefinition } from '@client/host'
 import { canvasNodeOf, itemsOf, pairedRelations, panelEnd, relationCurve, type PanelRecord, type Relation, type RelationEnd, type WorkspaceDocument } from '@workspace/document/contract'
 import { CONTEXT_MODE_LABELS, contextFlow, flowDocument, flowPanels, flowSources, relationContextMode, type RelationContextMode, type RelationRole } from '@workspace/relations/contract'
 import { connect, disconnectSource, removeRelation, setRelationContextMode } from '@workspace/relations/client'
 import type { MobileConnected, MobileContextMode, MobileCoreMethods, MobilePanel, MobileRelation, MobileRelationCurve } from '../contract'
-import type { MachineSettingsMirrors } from '@kernel/settings/client'
-import type { MachineSettings } from '@panels/settings'
 
 type Handlers<M extends keyof MobileCoreMethods> = {
   [K in M]: (params: MobileCoreMethods[K]['params']) => Promise<MobileCoreMethods[K]['result']>
@@ -18,24 +14,17 @@ type Handlers<M extends keyof MobileCoreMethods> = {
 
 type RelationMethod = 'relations.connect' | 'relations.remove' | 'relations.disconnect' | 'relations.setContextMode'
 
-export interface MobileRelations {
-  /** Its computer's setting `panelRelationsEnabled`; on until it is known. */
-  enabled(workspaceId: string): boolean
-  subscribe(listener: () => void): () => void
-}
-
 /** Every context mode with its name, in menu order. */
 export const CONTEXT_MODES: MobileContextMode[] = (Object.keys(CONTEXT_MODE_LABELS) as RelationContextMode[])
   .map((mode) => ({ mode, label: CONTEXT_MODE_LABELS[mode] }))
 
 const roleOf = (type: string): RelationRole | undefined => panelDefinition(type)?.relation
 
-/** What the app shows of a panel's part in relations; `enabled`: the
- *  workspace's relations are on. */
-export function relationFieldsOf(doc: WorkspaceDocument, record: PanelRecord, enabled: boolean): Pick<MobilePanel, 'relatable' | 'execution' | 'contextMode' | 'contextModeLabel' | 'connected' | 'flowsTo'> {
+/** What the app shows of a panel's part in relations. */
+export function relationFieldsOf(doc: WorkspaceDocument, record: PanelRecord): Pick<MobilePanel, 'relatable' | 'execution' | 'contextMode' | 'contextModeLabel' | 'connected' | 'flowsTo'> {
   const role = roleOf(record.type)
   const contextMode = relationContextMode(record.fields)
-  const flow = (direction: 'in' | 'out') => contextFlow(panelEnd(record.id), enabled ? Object.values(doc.relations) : [], direction)
+  const flow = (direction: 'in' | 'out') => contextFlow(panelEnd(record.id), Object.values(doc.relations), direction)
   return {
     relatable: role !== undefined,
     execution: role?.execution === true,
@@ -69,13 +58,6 @@ export function relationsOf(doc: WorkspaceDocument): MobileRelation[] {
     return null
   }
   return relations.map((relation) => ({ id: relation.id, curve: curveOf(relation) }))
-}
-
-export function createMobileRelations(settings: MachineSettingsMirrors<MachineSettings>): MobileRelations {
-  return {
-    enabled: (workspaceId) => settings.of(machineOf(workspaceId))?.get('panelRelationsEnabled') ?? true,
-    subscribe: (listener) => settings.subscribe(listener),
-  }
 }
 
 export function createRelationHandlers(): Handlers<RelationMethod> {

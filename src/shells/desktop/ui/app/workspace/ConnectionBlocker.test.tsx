@@ -7,7 +7,10 @@ import { installClientApp, type ClientApp } from '../app'
 import { installFakeApp, pairedComputer, thisComputer, workspaceEntry } from '../../../../../test/fakeClientApp'
 import { INITIAL_UI_STATE, useUIStore } from '../state/uiStore'
 import { installDesktopPort, type DesktopPort, type InstallProgressEvent } from '../desktop'
+import { removeWorkspaces } from '../navigation'
 import { ConnectionBlocker } from './ConnectionBlocker'
+
+vi.mock('../navigation', async (original) => ({ ...await original<object>(), removeWorkspaces: vi.fn() }))
 
 let host: HTMLDivElement
 let root: Root
@@ -111,7 +114,7 @@ describe('ConnectionBlocker', () => {
     expect(cover()?.textContent).toContain('p is still running')
     expect(cover()?.textContent).toContain('It opens when p stops.')
     const labels = [...cover()!.querySelectorAll('[data-menu-item]')].map((b) => b.textContent)
-    expect(labels).toEqual(['Stop p', 'Open p', 'Hide on This Device'])
+    expect(labels).toEqual(['Stop p', 'Open p', 'Remove Workspace…', 'Copy diagnostic', 'Show full text'])
     // The daemon's own sentence stays in the technical details (with Copy).
     expect(cover()?.textContent).toContain('Technical details')
     const buttons = [...cover()!.querySelectorAll('button')]
@@ -142,30 +145,30 @@ describe('ConnectionBlocker', () => {
     const list = cover()!.querySelector<HTMLElement>('[role="listbox"]')!
     const press = (key: string) => act(() => { list.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) })
     const active = () => cover()!.querySelector('[data-list-row][aria-selected="true"]')?.textContent
-    expect([...cover()!.querySelectorAll<HTMLElement>('[data-list-row]')].map((row) => row.dataset.key)).toEqual(['1', '2', '3'])
-    expect(cover()!.textContent).toContain('1–3Pick')
+    expect([...cover()!.querySelectorAll<HTMLElement>('[data-list-row]')].map((row) => row.dataset.key)).toEqual(['1', '2', '3', '4', '5'])
+    expect(cover()!.textContent).toContain('1–5Pick')
     expect(active()).toBe('Stop p')
     press('ArrowUp')
-    expect(active()).toBe('Hide on This Device')
+    expect(active()).toBe('Show full text')
     press('Home')
     expect(active()).toBe('Stop p')
     press('3')
     await act(async () => {})
-    expect(app.machines.hide).toHaveBeenCalledWith('this/ws')
+    expect(removeWorkspaces).toHaveBeenCalledWith(['this/ws'])
   })
 
   it('a folder containing a running workspace offers only to stop it', () => {
     mount(fakeConnection({ kind: 'refused', message: 'contains', overlaps: { id: 'running', root: '/p/app', inside: false } }))
     const labels = [...cover()!.querySelectorAll('[data-menu-item]')].map((b) => b.textContent)
-    expect(labels).toEqual(['Stop app', 'Hide on This Device'])
+    expect(labels).toEqual(['Stop app', 'Remove Workspace…', 'Copy diagnostic', 'Show full text'])
   })
 
-  it('a folder that is gone offers to hide it', async () => {
+  it('a folder that is gone offers to remove it', async () => {
     mount(fakeConnection({ kind: 'refused', message: 'The folder /p/app does not exist.' }))
     expect(cover()?.textContent).toContain('Folder not found')
     act(() => (cover()!.querySelector('[data-menu-item]') as HTMLButtonElement).click())
     await act(async () => {})
-    expect(app.machines.hide).toHaveBeenCalledWith('this/ws')
+    expect(removeWorkspaces).toHaveBeenCalledWith(['this/ws'])
   })
 
   it('covers a lost connection only after a grace, and uncovers when it is back', () => {

@@ -44,30 +44,22 @@ export function openTestDocument(workspaceId: string, doc: WorkspaceDocument): (
   return detach
 }
 
-/** A relation UI host over the client document registry, with in-memory
- *  settings, for tests. */
+/** A relation UI host over the client document registry, for tests. */
 export function testRelationHost(options: {
   definitions?: RelationPanelKind[]
   placeholder?: RelationPanelKind
   /** Defaults to the definitions that can live on a canvas. */
   createPanel?: RelationUiHost['createPanel']
-  enabled?: boolean
 } = {}) {
-  let enabled = options.enabled ?? true
-  const listeners = new Set<() => void>()
-  const emit = () => { for (const l of [...listeners]) l() }
-  const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } }
   const host: RelationUiHost = {
     document: (workspaceId) => documentStoreFor(workspaceId),
     subscribeDocuments: subscribeDocumentStores,
-    relationsEnabled: () => ({ get: () => enabled, subscribe }),
     definitions: () => options.definitions ?? [],
     placeholder: () => options.placeholder,
     createPanel: options.createPanel ?? (() => null),
   }
   installRelationUiHost(host)
   return {
-    setEnabled: (next: boolean) => { enabled = next; emit() },
     uninstall: () => installRelationUiHost(null),
   }
 }

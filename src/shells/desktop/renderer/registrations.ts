@@ -1,16 +1,12 @@
 // What the desktop renderer registers into the slots other modules own, once
 // per window before the first render: every panel view, the client's
 // workspace views, the review and agent changes openers, file drops, native
-// window actions, the menu bar sync and the desktop settings pages.
+// window actions and the menu bar sync.
 
-import { Download, Settings2 } from 'lucide-react'
-import { SettingRow, Toggle, keyLabel, Button } from '../ui/kernel/interaction'
-import { clientUi } from '@kernel/interaction'
-import { setClientSetting, useClientSetting } from '../ui/kernel/settings'
 import { defineActions, storedShortcut } from '@kernel/interaction/contract'
 import { pickPanelPlace, registerActions, revealPanel } from '@client/host'
 import { installFileDropHandler } from '../ui/client/layout/drag'
-import { installReviewOpener, openDroppedFiles, registerSettingsPage, registerWorkspaceViews } from '../ui/app'
+import { installReviewOpener, openDroppedFiles, registerWorkspaceViews } from '../ui/app'
 import { setAgentChangesOpener } from '../ui/services/agents'
 import { openAgentChanges } from '@panels/review/client'
 import type { DesktopApi, NativeAction } from '../contract'
@@ -25,46 +21,6 @@ import '../ui/panels/browser'
 import '../ui/panels/review'
 import '../ui/panels/canvas'
 import '../ui/panels/surface'
-
-// --- Desktop settings pages -------------------------------------------------------
-
-/** The native Quit item's key (an Electron role, not an action). */
-const QUIT_KEY = storedShortcut('q', { command: true })
-
-function GeneralPage() {
-  const warnBeforeQuit = useClientSetting('warnBeforeQuit')
-  return (
-    <div className="flex flex-col gap-1">
-      <SettingRow label="Warn before quit" description={`Ask before quitting with ${keyLabel(QUIT_KEY)}`}>
-        <Toggle checked={warnBeforeQuit} onChange={(v) => setClientSetting('warnBeforeQuit', v)} />
-      </SettingRow>
-      <SettingRow
-        label="Privacy"
-        description="Cate collects anonymous usage data and crash reports to improve the app. No file paths, workspace names, or personal data."
-      >
-        <Button variant="link" className="text-[12px] font-medium whitespace-nowrap" onClick={() => clientUi().openExternal('https://cate.cero-ai.com/privacy')}>Privacy Policy</Button>
-      </SettingRow>
-    </div>
-  )
-}
-
-function UpdatesPage() {
-  const beta = useClientSetting('betaUpdatesEnabled')
-  const gpu = useClientSetting('disableGpuRasterization')
-  return (
-    <div className="flex flex-col gap-1">
-      <SettingRow
-        label="Receive beta builds"
-        description="Get early access to less stable pre-release builds. Turning this off keeps any beta you've installed until stable catches up."
-      >
-        <Toggle checked={beta} onChange={(v) => setClientSetting('betaUpdatesEnabled', v)} />
-      </SettingRow>
-      <SettingRow label="Disable GPU rasterization" description="Works around garbled text on some GPUs. Applies after a restart.">
-        <Toggle checked={gpu} onChange={(v) => setClientSetting('disableGpuRasterization', v)} />
-      </SettingRow>
-    </div>
-  )
-}
 
 // --- Window actions ---------------------------------------------------------------
 
@@ -117,8 +73,6 @@ export function registerDesktopRenderer(api: DesktopApi): () => void {
       if (id) void revealPanel(request.workspaceId, id)
       return id !== null
     }),
-    registerSettingsPage({ id: 'general', title: 'General', icon: Settings2, order: 0, component: GeneralPage }),
-    registerSettingsPage({ id: 'updates', title: 'Updates', icon: Download, order: 140, component: UpdatesPage }),
   ]
   return () => {
     for (const stop of stops.splice(0)) stop()

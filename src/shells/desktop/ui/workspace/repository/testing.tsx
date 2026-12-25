@@ -4,8 +4,8 @@
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { vi } from 'vitest'
-import { setRuntimeResolver } from '@kernel/rpc/client'
-import type { RuntimeProxy } from '@kernel/rpc/contract'
+import { setMachineResolver, setRuntimeResolver } from '@kernel/rpc/client'
+import type { MachineProxy, RuntimeProxy } from '@kernel/rpc/contract'
 import { EMPTY_REPO_STATUS, type RepoStatus } from '@workspace/repository/contract'
 import type { RepositoryHost } from '@workspace/repository/client'
 import { RepositoryUiProvider } from './context'
@@ -66,19 +66,29 @@ export function fakeVcs(statusFor: (cwd: string) => Partial<RepoStatus> | null |
     createPr: resolved({ ok: true, created: true, url: 'https://github.com/o/r/pull/1' }),
     prStatus: resolved(null),
     prContext: resolved(null),
-    githubConnection: resolved({ status: 'connected', account: 'alice' }),
-    githubLogin: resolved({ status: 'idle' }),
+  } satisfies Record<string, Fn>
+}
+
+/** The fake machine's GitHub account. */
+export function fakeGithub() {
+  const resolved = (value: unknown) => vi.fn().mockResolvedValue(value)
+  return {
+    connection: resolved({ status: 'connected', account: 'alice' }),
+    login: resolved({ status: 'idle' }),
     pullRequests: resolved({ status: 'ready', account: 'alice', items: [], truncated: false }),
   } satisfies Record<string, Fn>
 }
 
 export type FakeVcs = ReturnType<typeof fakeVcs>
 
-/** Installs a runtime for every workspace id; returns it and the uninstall. */
+/** Installs a runtime for every workspace id and a machine for every key;
+ *  returns them and the uninstall. */
 export function installFakeRuntime(vcs: FakeVcs = fakeVcs(), file: Record<string, Fn> = { stat: vi.fn().mockResolvedValue({}) }) {
   const runtime = { vcs, file } as unknown as RuntimeProxy
-  const uninstall = setRuntimeResolver(() => runtime)
-  return { runtime, vcs, file, uninstall }
+  const github = fakeGithub()
+  const machine = { github } as unknown as MachineProxy
+  const stops = [setRuntimeResolver(() => runtime), setMachineResolver(() => machine)]
+  return { runtime, vcs, file, github, uninstall: () => { for (const stop of stops) stop() } }
 }
 
 export function fakeHost(patch: Partial<RepositoryHost> = {}): RepositoryHost {
@@ -96,7 +106,6 @@ export function fakeHost(patch: Partial<RepositoryHost> = {}): RepositoryHost {
     focusedWorktreeId: null,
     focusWorktree: vi.fn(),
     setHoveredWorktree: vi.fn(),
-    previewPanelWorktree: vi.fn(),
     ...patch,
   }
 }

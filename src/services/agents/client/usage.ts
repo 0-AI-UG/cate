@@ -1,7 +1,8 @@
-// Agent usage of a workspace, as its runtime totals it. Results are kept per
-// workspace and window, so switching periods or workspaces back is instant.
+// Agent usage of a workspace and the limits of its machine's accounts, as the
+// runtime totals them. Results are kept per workspace and window (limits per
+// machine), so switching periods or workspaces back is instant.
 
-import { tryRuntimeFor } from '@kernel/rpc/client'
+import { tryMachineFor, tryRuntimeFor } from '@kernel/rpc/client'
 import type { UsageLimitsReport, UsageSummary, UsageSummaryInput } from '../contract'
 
 export interface UsageReport<T> {
@@ -22,10 +23,11 @@ export interface UsageReports {
   version(): number
   /** The workspace's usage for the window, querying it the first time. */
   summary(workspaceId: string, input: UsageSummaryInput): UsageReport<UsageSummary>
-  /** Refetches the rate table, then rescans the workspace. */
-  refreshSummary(workspaceId: string, input: UsageSummaryInput): Promise<void>
-  limits(workspaceId: string): UsageReport<UsageLimitsReport>
-  refreshLimits(workspaceId: string): Promise<void>
+  /** Refetches the machine's rate table, then rescans the workspace. */
+  refreshSummary(machine: string, workspaceId: string, input: UsageSummaryInput): Promise<void>
+  /** The accounts signed in on a machine. */
+  limits(machine: string): UsageReport<UsageLimitsReport>
+  refreshLimits(machine: string): Promise<void>
 }
 
 const windowKey = (input: UsageSummaryInput) =>
@@ -35,6 +37,12 @@ function agentsOf(workspaceId: string) {
   const runtime = tryRuntimeFor(workspaceId)
   if (!runtime) throw new Error('This workspace is not connected.')
   return runtime.agents
+}
+
+function clisOf(machine: string) {
+  const api = tryMachineFor(machine)
+  if (!api) throw new Error('This computer is not connected.')
+  return api.agentClis
 }
 
 export function createUsageReports(): UsageReports {
@@ -66,8 +74,8 @@ export function createUsageReports(): UsageReports {
   const summaryKey = (workspaceId: string, input: UsageSummaryInput) => `${workspaceId}\u0000${windowKey(input)}`
   const loadSummary = (workspaceId: string, input: UsageSummaryInput) =>
     load(summaries, summaryKey(workspaceId, input), () => agentsOf(workspaceId).usage(input), 'This workspace could not report usage.')
-  const loadLimits = (workspaceId: string, refresh: boolean) =>
-    load(limits, workspaceId, () => agentsOf(workspaceId).usageLimits({ refresh }), 'This workspace could not report limits.')
+  const loadLimits = (machine: string, refresh: boolean) =>
+    load(limits, machine, () => clisOf(machine).usageLimits({ refresh }), 'This computer could not report limits.')
 
   return {
     subscribe(listener) {
@@ -80,15 +88,15 @@ export function createUsageReports(): UsageReports {
       if (!summaries.has(key)) void loadSummary(workspaceId, input)
       return report(summaries.get(key))
     },
-    async refreshSummary(workspaceId, input) {
+    async refreshSummary(machine, workspaceId, input) {
       // Rates first, so a model LiteLLM just added is priced by the rescan.
-      await Promise.resolve().then(() => agentsOf(workspaceId).refreshUsageRates()).catch(() => undefined)
+      await Promise.resolve().then(() => clisOf(machine).refreshUsageRates()).catch(() => undefined)
       await loadSummary(workspaceId, input)
     },
-    limits(workspaceId) {
-      if (!limits.has(workspaceId)) void loadLimits(workspaceId, false)
-      return report(limits.get(workspaceId))
+    limits(machine) {
+      if (!limits.has(machine)) void loadLimits(machine, false)
+      return report(limits.get(machine))
     },
-    refreshLimits: (workspaceId) => loadLimits(workspaceId, true),
+    refreshLimits: (machine) => loadLimits(machine, true),
   }
 }

@@ -6,6 +6,7 @@
 
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
+import path from 'node:path'
 import { createLogger, type Logger } from '@kernel/log/contract'
 import { createLifecycleBus } from '@kernel/lifecycle/contract'
 import { removeStrayTemporaries } from '@kernel/state/node'
@@ -48,10 +49,14 @@ import {
   type Workspaces,
 } from '@runtime/workspaces/runtime'
 import type { PanelRuntime } from '@panels/runtime'
+import { agentClisCapability } from '@services/agents/contract'
+import { createMachineAgents, withoutInheritedHookIdentity } from '@services/agents/runtime'
 import { applyLoginEnv } from '@services/terminal/runtime'
+import { githubCapability } from '@workspace/repository/contract'
+import { createGithubAccount, githubCapabilityImpl } from '@workspace/repository/runtime'
 import { installDirFromExecPath, RUNTIME_BUILD, RUNTIME_VERSION, runtimeCapability } from './contract'
 import { openWorkspace, type Workspace } from './compose/workspace'
-import { ensureRuntimeInstalled } from './node'
+import { computerName, ensureRuntimeInstalled } from './node'
 import { createNetworkAccess, createPerfSampler, runtimeCapabilityImpl, type NetworkAccess } from './runtime'
 
 type StopReason =
@@ -66,6 +71,8 @@ export interface ServeOptions {
   installDir?: string
   log?: Logger
   lifetime?: LifetimeOptions
+  /** Test seam: whether the machine sleeps on its own; default: `machineSleeps`. */
+  sleeps?: boolean
   /** How long closing one workspace is waited for. */
   closeDeadlineMs?: number
   /** For `runtime.update` downloads. */
@@ -107,9 +114,6 @@ export type ServeResult =
   | { kind: 'serving'; daemon: Daemon }
   /** Another daemon serves this Cate home. */
   | { kind: 'running'; endpoint: string }
-
-/** This machine as people know it, for paired devices. */
-const machineName = (): string => os.hostname().replace(/\.local$/, '')
 
 /** Once per daemon process, before serving: PTYs inherit the login shell's
  *  environment. */
@@ -196,6 +200,12 @@ export async function serveMachine(options: ServeOptions = {}): Promise<ServeRes
   })
   pairing.onRevoked((publicKey) => push.forgetDevice(fingerprint(hexToBytes(publicKey))))
 
+  // What the person has on this computer, one for all its workspaces: the
+  // agent CLIs and the GitHub account, with their sign-ins.
+  const toolEnv = () => withoutInheritedHookIdentity(process.env)
+  const agents = createMachineAgents({ homeDir: os.homedir(), usageDir: path.join(paths.agents, 'usage'), env: toolEnv, log: log.child('agents') })
+  const github = createGithubAccount({ env: toolEnv })
+
   const workspacesFile = openWorkspacesFile(paths.workspaces)
   const open = new Map<string, Workspace>()
   const workspaces = createWorkspaces({
@@ -208,6 +218,7 @@ export async function serveMachine(options: ServeOptions = {}): Promise<ServeRes
         version,
         installDir,
         settings,
+        agents,
         log,
         notifyAway: (event) => {
           push.notify({ id: entry.id, name: listed().name }, event)
@@ -229,7 +240,7 @@ export async function serveMachine(options: ServeOptions = {}): Promise<ServeRes
         },
       }
     },
-    triggers: () => settings.get('keepRunningWhile'),
+    server: !(options.sleeps ?? machineSleeps()),
     held: () => power.state().requested,
     onChange: () => lifetime.check(),
     log: log.child('workspaces'),
@@ -274,6 +285,8 @@ export async function serveMachine(options: ServeOptions = {}): Promise<ServeRes
       rpc.close()
       await listener.close()
       await closing
+      agents.dispose()
+      github.dispose()
       power.dispose()
       await removeSocket(endpoint)
       for (const file of files) file.dispose()
@@ -285,10 +298,10 @@ export async function serveMachine(options: ServeOptions = {}): Promise<ServeRes
 
   rpc.register(runtimeCapability, runtimeCapabilityImpl({
     machineId,
-    machineName: machineName(),
-    machineSleeps: machineSleeps(),
+    machineName: computerName(),
     version,
     rpc,
+    presence: lifecycle,
     workspaceClients: () => workspaces.clients(),
     perf,
     endpoints: () => {
@@ -312,6 +325,8 @@ export async function serveMachine(options: ServeOptions = {}): Promise<ServeRes
   rpc.register(tunnelCapability, tunnelCapabilityImpl())
   rpc.register(powerCapability, powerCapabilityImpl(power))
   rpc.register(pushCapability, pushCapabilityImpl(push))
+  rpc.register(agentClisCapability, agents.capability())
+  rpc.register(githubCapability, githubCapabilityImpl(github))
 
   // The daemon runs while a client is connected, a workspace is open or
   // network access is on. Nobody is waited for once the last workspace closed.

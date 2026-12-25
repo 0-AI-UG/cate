@@ -10,7 +10,7 @@
 import { useSyncExternalStore, type ComponentType } from 'react'
 import { WorkspaceTrustDialog } from './workspace/opening'
 import { CommandPalette } from './palette/CommandPalette'
-import { ConnectDeviceDialog } from './pairing/ConnectDeviceDialog'
+import { ShareComputerDialog } from './pairing/ShareComputerDialog'
 import { ConnectComputerDialog } from './remote/ConnectComputerDialog'
 import { MachineFolderDialog } from './remote/MachineFolderDialog'
 import { MachinePromptDialog } from './remote/MachinePromptDialog'
@@ -86,7 +86,7 @@ export function ClientOverlays({ firstRun = true }: ClientOverlaysProps): JSX.El
       <OpenWorkspaceDialog />
       <ConnectComputerDialog />
       <MachineFolderDialog />
-      <ConnectDeviceDialog />
+      <ShareComputerDialog />
       <MachinePromptDialog />
       <WorkspaceTrustDialog />
       {firstRun && (

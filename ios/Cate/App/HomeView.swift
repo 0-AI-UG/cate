@@ -132,7 +132,6 @@ struct HomeView: View {
                         .contextMenu {
                             Button("Rename", systemImage: "pencil") { managing = .rename(workspace) }
                                 .disabled(!computer.connection.usable)
-                            Button("Hide on This Phone", systemImage: "eye.slash") { managing = .hide(workspace) }
                             Button("Remove Workspace", systemImage: "trash", role: .destructive) { managing = .remove(workspace) }
                                 .disabled(!computer.connection.usable)
                         }
@@ -170,8 +169,6 @@ struct HomeView: View {
 private enum WorkspaceChange {
     /// For everyone.
     case rename(Workspace)
-    /// On this phone only.
-    case hide(Workspace)
     /// Off its computer's list, for everyone.
     case remove(Workspace)
 }
@@ -236,13 +233,6 @@ private struct WorkspaceChangeDialog: ViewModifier {
         case .rename(let workspace):
             name = workspace.name
             renaming = workspace
-        case .hide(let workspace):
-            let id = workspace.id
-            if let warning = await core.hideWarning(id) {
-                question = Question(warning: warning, confirm: "Stop and Hide") { await core.hide(id) }
-            } else {
-                run { await core.hide(id) }
-            }
         case .remove(let workspace):
             let id = workspace.id
             guard let warning = await core.removeWarning(id) else { return }

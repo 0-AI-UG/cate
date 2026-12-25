@@ -9,6 +9,7 @@ import { relationsAfterReplace } from '@workspace/relations/contract'
 import { documentStoreFor } from '@client/document'
 import { creatableDefinitions, panelDefinition } from './definitions'
 import { newId } from './createPanel'
+import type { CreationPick } from './creation'
 
 /**
  * A fresh record of `type`, built the way `createPanel` builds one
@@ -42,21 +43,22 @@ export function surfaceChoices(doc: WorkspaceDocument, surfaceId: PanelId): AnyP
 }
 
 /** The record of `type` that replaces the surface (under its id), or null
- *  when the type cannot go where the surface sits. */
-export function surfaceReplacement(doc: WorkspaceDocument, surfaceId: PanelId, type: PanelType): PanelRecord | null {
+ *  when the type cannot go where the surface sits. It is made in the picked
+ *  checkout (`options`), else in the surface's own. */
+export function surfaceReplacement(doc: WorkspaceDocument, surfaceId: PanelId, type: PanelType, options: CreationPick['options'] = {}): PanelRecord | null {
   const definition = panelDefinition(type)
   const surface = doc.panels[surfaceId]
   if (!definition?.creation || !surface) return null
   const placement = placementOf(doc, surfaceId)
   if (!definition.canLiveOnCanvas && placement?.kind === 'node') return null
-  return freshRecord(doc, type, surface.worktreeId ? { worktreeId: surface.worktreeId } : {}, surfaceId)
+  return freshRecord(doc, type, { ...(surface.worktreeId ? { worktreeId: surface.worktreeId } : {}), ...options }, surfaceId)
 }
 
 /** Turns the surface into `type`. False when it cannot go there or the op
  *  was refused. */
-export function pickSurface(workspaceId: string, surfaceId: PanelId, type: PanelType): boolean {
+export function pickSurface(workspaceId: string, surfaceId: PanelId, type: PanelType, options?: CreationPick['options']): boolean {
   const store = documentStoreFor(workspaceId)
-  const record = store ? surfaceReplacement(store.getSnapshot(), surfaceId, type) : null
+  const record = store ? surfaceReplacement(store.getSnapshot(), surfaceId, type, options) : null
   if (!store || !record) return false
   const replace = { kind: 'replacePanel', record } as const
   const doc = applyOp(store.getSnapshot(), replace).doc

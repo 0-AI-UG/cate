@@ -56,6 +56,7 @@ import { notificationsCapability, type NotificationEvent } from '@workspace/noti
 import { createNotifications, notificationsCapabilityImpl } from '@workspace/notifications/runtime'
 import { CATE_API } from '@panels/api'
 import {
+  type MachineAgents,
   createAgentsRuntime,
   withoutInheritedHookIdentity,
   type AgentStartPorts,
@@ -82,6 +83,8 @@ export interface WorkspaceDeps {
   installDir: string
   /** The machine's settings, which every open workspace reads. */
   settings: MachineSettingsStore<MachineSettings>
+  /** The machine's agent CLIs, which every workspace starts agents from. */
+  agents: MachineAgents
   log: Logger
   /** An agent wants attention, for devices that are away. */
   notifyAway: (event: NotificationEvent) => void
@@ -170,7 +173,6 @@ function composeWorkspace(deps: WorkspaceDeps, listed: () => ListedWorkspace, pa
       apply: async (op) => { document.apply(op) },
       get: () => document.get(),
     },
-    settings: { get: (key) => settings.get(key) },
     checkRemoval: async (removing, discard) => { await host?.checkRemovalNow(removing, discard) },
     log: log.child('repository'),
     watch: (dir, onChange) => files.watch(dir, (changedPath) => onChange(changedPath)),
@@ -183,7 +185,7 @@ function composeWorkspace(deps: WorkspaceDeps, listed: () => ListedWorkspace, pa
     dataPaths: paths,
     trust,
     document,
-    cliSkillEnabled: () => settings.get('cliEnabled') && settings.get('cliSkillEnabled'),
+    cliEnabled: () => settings.get('cliEnabled'),
     bundledSkillsDir: layout.skills,
     listCheckouts: () => files.paths.checkouts(),
     ensureCateGitignore: prepareCateDir,
@@ -191,7 +193,7 @@ function composeWorkspace(deps: WorkspaceDeps, listed: () => ListedWorkspace, pa
   })
   syncCheckout = (checkout) => skills.syncCheckout(checkout)
   settings.subscribe((_values, patch) => {
-    if ('cliEnabled' in patch || 'cliSkillEnabled' in patch) void skills.sync()
+    if ('cliEnabled' in patch) void skills.sync()
   })
 
   // Sessions and panel types come later; both are looked up when needed.
@@ -201,10 +203,6 @@ function composeWorkspace(deps: WorkspaceDeps, listed: () => ListedWorkspace, pa
   let hostsAgent: (type: string) => boolean = () => false
   const connectedEditors = createConnectedEditors({
     document: { get: () => document.get(), subscribe: (listener) => document.subscribe(() => listener()) },
-    enabled: () => settings.get('panelRelationsEnabled'),
-    onEnabledChange: (listener) => settings.subscribe((_values, patch) => {
-      if ('panelRelationsEnabled' in patch) listener()
-    }),
     editor: (panelId) => sharedEditor(sessionOf(panelId)),
     relationRole: (type) => relationRole(type),
   })
@@ -300,16 +298,18 @@ function composeWorkspace(deps: WorkspaceDeps, listed: () => ListedWorkspace, pa
     patchHistory: repository.patchHistory,
     pullRequestNumber: (cwd) => Object.values(document.get().worktrees).find((tree) => path.resolve(tree.path) === path.resolve(cwd))?.prNumber,
     trust,
+    machine: deps.agents,
     settings: {
       agentHookInjection: () => settings.get('agentHookInjection'),
-      panelRelationsEnabled: () => settings.get('panelRelationsEnabled'),
     },
     env: baseEnv,
     onAgentSettingsChange: (listener) => settings.subscribe((_values, patch) => {
       if ('agentHookInjection' in patch) listener()
     }),
     enableAgent: async (agentId) => {
-      settings.set('agentHookInjection', { ...settings.get('agentHookInjection'), [agentId]: 'on' })
+      const { [agentId]: chosen, ...others } = settings.get('agentHookInjection')
+      if (chosen !== 'off') return
+      settings.set('agentHookInjection', others)
       await settings.flushDurable()
     },
     document: agentsDocument(document),

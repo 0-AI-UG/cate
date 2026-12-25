@@ -10,10 +10,11 @@ import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode 
 import { documentStoreFor } from '@client/document'
 import { subscribeWorkspacePhase, trustStore, workspacePhaseOf, type WorkspacePhase } from '@client/machines'
 import type { ConnectionState, WorkspaceConnection } from '@client/connections'
+import { DialogPlace } from '../../../kernel/interaction'
 import { useConnectionState } from '../../../client/connections'
 import { panelViewsLoaded, preloadPanelViews } from '../../../client/host/views'
 import { tryClientApp } from '../../app'
-import { hideWorkspaces, selectWorkspace } from '../../navigation'
+import { selectWorkspace } from '../../navigation'
 import { useUIStore } from '../../state/uiStore'
 import { ConnectionBlocker, ConnectionStatusCard, StatusCard, useWorkspaceConnection } from '../ConnectionBlocker'
 import { RuntimeMismatchCard, useRequiredRuntimeUpdate, useRuntimeUpdate, useRuntimeUpdateFailure } from '../RuntimeMismatch'
@@ -99,18 +100,20 @@ export function WorkspaceGate({ workspaceId, children }: { workspaceId: string |
   if (!opening && !card) return <ConnectionBlocker workspaceId={workspaceId}>{children}</ConnectionBlocker>
   return (
     <div className="h-full overflow-y-auto" data-workspace-opening>
-      <div className="flex min-h-full flex-col items-center justify-center gap-5 px-4 py-6">
-        {!asking && (!card || busy) && <OpeningLoader label={busy ? `Opening ${workspaceName}` : undefined} />}
-        {card && !busy && workspaceId && (asking
-          ? <WorkspaceTrustCard workspaceId={workspaceId} />
-          : (
-            <div data-connection-blocker className="flex w-full justify-center">
-              {(mismatch || updating) && connection
-                ? <RuntimeMismatchCard connection={connection.machine} />
-                : <OpeningStatus workspaceId={workspaceId} connection={connection} state={state} />}
-            </div>
-          ))}
-      </div>
+      {!asking && (!card || busy) && (
+        <div className="flex min-h-full flex-col items-center justify-center px-4 py-6">
+          <OpeningLoader label={busy ? `Opening ${workspaceName}` : undefined} />
+        </div>
+      )}
+      {card && !busy && workspaceId && (
+        <DialogPlace cover={false} data-connection-blocker={asking ? undefined : ''}>
+          {asking
+            ? <WorkspaceTrustCard workspaceId={workspaceId} />
+            : (mismatch || updating) && connection
+              ? <RuntimeMismatchCard connection={connection.machine} />
+              : <OpeningStatus workspaceId={workspaceId} connection={connection} state={state} />}
+        </DialogPlace>
+      )}
     </div>
   )
 }
@@ -123,10 +126,7 @@ function OpeningStatus({ workspaceId, connection, state }: { workspaceId: string
       <StatusCard
         title="Not open"
         message="This workspace is not open in this window."
-        actions={[
-          { label: 'Open', run: () => void selectWorkspace(workspaceId) },
-          { label: 'Hide on This Device', run: () => void hideWorkspaces([workspaceId]) },
-        ]}
+        actions={[{ label: 'Open', run: () => void selectWorkspace(workspaceId) }]}
       />
     )
   }

@@ -25,7 +25,7 @@ export function WorktreeSwitch({ worktrees, current, compact = false, onPick, on
   /** Offers "No worktree", for what can be in none. */
   onClear?: () => void
   /** The checkout under the menu's highlight, null when it leaves. */
-  onPreview: (worktreeId: string | null) => void
+  onPreview?: (worktreeId: string | null) => void
 }) {
   const { setHoveredWorktree, focusWorktree, focusedWorktreeId } = useRepositoryUi()
   const theme = useTheme()
@@ -53,12 +53,12 @@ export function WorktreeSwitch({ worktrees, current, compact = false, onPick, on
         ] : []),
         ...(onClear ? [row(NONE, 'No worktree', !current)] : []),
         ...worktrees.map((worktree) => row(worktree.id, worktreeLabel(worktree), worktree.id === current?.id)),
-      ], { anchor, onHighlight: (id) => onPreview(known(id) ? id : null) })
+      ], { anchor, onHighlight: (id) => onPreview?.(known(id) ? id : null) })
       if (choice === FOCUS && current) focusWorktree(focused ? null : current.id)
       else if (choice === NONE) onClear?.()
       else if (choice && known(choice)) await onPick(choice)
     } finally {
-      onPreview(null)
+      onPreview?.(null)
       setMenuOpen(false)
     }
   }

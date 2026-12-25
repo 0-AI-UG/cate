@@ -47,7 +47,6 @@ const terminal = (id: string, worktreeId?: string): PanelRecord =>
 describe('worktree lifecycle', () => {
   let root: string
   let trusted: boolean
-  let closePanels: boolean
   /** Panels that would lose work. */
   const busy = new Set<string>()
   let document: ReturnType<typeof fakeDocument>
@@ -65,7 +64,6 @@ describe('worktree lifecycle', () => {
     await git.add('README.md')
     await git.commit('initial')
     trusted = true
-    closePanels = true
     busy.clear()
     ids = 0
     document = fakeDocument()
@@ -83,7 +81,6 @@ describe('worktree lifecycle', () => {
         removeCheckout: (p) => checkouts.delete(p),
       },
       document,
-      settings: { get: () => closePanels },
       checkRemoval: async (removing, discard) => {
         for (const id of removing) if (busy.has(id) && !discard.has(id)) throw new RpcError('dirty', `${id} is busy`)
       },
@@ -213,16 +210,12 @@ describe('worktree lifecycle', () => {
     expect(document.get().panels).toEqual({})
   })
 
-  test('panels that move to the main checkout are never in the way, and a client that sends no `discard` is not checked', async () => {
-    const [kept, old] = [await repo.createWorktree({ branch: 'one' }), await repo.createWorktree({ branch: 'two' })]
-    await document.apply({ kind: 'batch', changes: [addPanel(terminal('t1', kept.id)), addPanel(terminal('t2', old.id))] })
-    busy.add('t1').add('t2')
-    closePanels = false
-    await repo.removeWorktree({ worktreeId: kept.id, discard: [] })
-    expect(document.get().panels.t1.worktreeId).toBeUndefined()
-    closePanels = true
-    await repo.removeWorktree({ worktreeId: old.id })
-    expect(Object.keys(document.get().panels)).toEqual(['t1'])
+  test('a client that sends no `discard` is not checked', async () => {
+    const meta = await repo.createWorktree({ branch: 'feature' })
+    await document.apply(addPanel(terminal('t1', meta.id)))
+    busy.add('t1')
+    await repo.removeWorktree({ worktreeId: meta.id })
+    expect(document.get().panels).toEqual({})
   })
 
   test('pruning is stopped by work nobody agreed to lose as well', async () => {
@@ -307,20 +300,6 @@ describe('worktree lifecycle', () => {
     }
   })
 
-  test('remove moves bound panels to the main checkout when closing is off', async () => {
-    closePanels = false
-    await repo.reconcileWorktrees()
-    const main = Object.values(document.get().worktrees).find((w) => samePath(w.path, root))!
-    const meta = await repo.createWorktree({ branch: 'feature' })
-    await document.apply(addPanel(terminal('t1', meta.id)))
-
-    await repo.removeWorktree({ worktreeId: meta.id, deleteBranch: false })
-
-    expect(document.get().panels.t1.worktreeId).toBe(main.id)
-    expect(Object.keys(document.get().worktrees)).toEqual([main.id])
-    expect((await simpleGit(root).branchLocal()).all).toContain('feature')
-  })
-
   test('a second identical remove joins the running one', async () => {
     const meta = await repo.createWorktree({ branch: 'feature' })
     const [a, b] = await Promise.all([
@@ -385,7 +364,7 @@ describe('worktree lifecycle', () => {
     await expect(Promise.resolve().then(() => impl.readStatus({}, ctx))).rejects.toSatisfy(untrusted)
     await expect(Promise.resolve().then(() => impl.isRepo({}, ctx))).rejects.toSatisfy(untrusted)
     await expect(Promise.resolve().then(() => impl.commit({ message: 'm' }, ctx))).rejects.toSatisfy(untrusted)
-    await expect(Promise.resolve().then(() => impl.githubConnection(undefined, ctx))).rejects.toSatisfy(untrusted)
+    await expect(Promise.resolve().then(() => impl.prContext({ repository: 'a/b', number: 1 }, ctx))).rejects.toSatisfy(untrusted)
     // The status stream waits for trust: no snapshot, no git.
     const emit = vi.fn()
     const stop = await impl.status({}, { emit } as never, ctx)
@@ -420,7 +399,6 @@ describe('worktree lifecycle', () => {
       },
       paths: { resolveDir: (dir) => dir, addCheckout: () => {}, removeCheckout: () => {} },
       document,
-      settings: { get: () => closePanels },
       checkRemoval: async () => {},
       watch,
     })

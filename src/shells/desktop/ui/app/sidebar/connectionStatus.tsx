@@ -14,7 +14,7 @@ import { isReconnecting, overlappedWorkspace, stopOverlapping } from '@client/ma
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { clientApp, tryClientApp } from '../app'
 import { runWindowAction } from '../actions/run'
-import { hideWorkspaces, selectWorkspace } from '../navigation'
+import { removeWorkspaces, selectWorkspace } from '../navigation'
 import { useUIStore } from '../state/uiStore'
 import { useRequiredRuntimeUpdate } from '../workspace/RuntimeMismatch'
 import { confirmStop, runningOn } from '../workspace/stopWorkspace'
@@ -77,7 +77,7 @@ function workspaceAction(connection: WorkspaceConnection, state: ConnectionState
     case 'updateRuntime': return { label: 'Update…', run: () => void selectWorkspace(id) }
     case 'retry': return { label: 'Try again', run: () => connection.retryNow() }
     case 'start': return { label: 'Open Workspace', run: () => connection.retryNow() }
-    case 'close': return { label: 'Hide on This Device', run: () => void hideWorkspaces([id]) }
+    case 'remove': return { label: 'Remove Workspace…', run: () => void removeWorkspaces([id]) }
     case 'stopOverlapping': {
       if (state.kind !== 'refused' || !state.overlaps || !machines) return null
       const name = folderName(state.overlaps.root)

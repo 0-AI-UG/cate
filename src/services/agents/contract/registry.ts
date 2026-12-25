@@ -149,8 +149,8 @@ export function agentDisplayName(id: AgentId): string {
   return agentDef(id)?.displayName ?? id
 }
 
-/** The project folder whose presence gates 'auto' injection for one agent
- *  (`.claude`, `.codex`, ...). */
+/** The project folder that says a project uses the agent (`.claude`,
+ *  `.codex`, ...). */
 export function agentHookFolder(agentId: AgentId): string {
   return AGENT_DEFS[agentId].configFolder
 }

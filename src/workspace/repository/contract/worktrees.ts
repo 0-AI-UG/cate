@@ -195,24 +195,16 @@ export function panelsBoundTo(doc: Pick<WorkspaceDocument, 'panels'>, worktreeId
   return Object.values(doc.panels).filter((panel) => panel.worktreeId === worktreeId)
 }
 
-/** The document changes that drop a worktree: its bound panels are closed, or
- *  moved to the main checkout (unbound when there is none), then the metadata
- *  goes. `discard`: the panels whose work the person agreed to lose. */
+/** The document changes that drop a worktree: its bound panels are closed,
+ *  then the metadata goes. `discard`: the panels whose work the person agreed to lose. */
 export function worktreeRemovalChanges(
   doc: Pick<WorkspaceDocument, 'panels' | 'worktrees'>,
   worktreeId: WorktreeId,
-  opts: { closePanels: boolean; root: string; discard?: readonly PanelId[] },
+  discard?: readonly PanelId[],
 ): DocChange[] {
   const bound = panelsBoundTo(doc, worktreeId)
   const changes: DocChange[] = []
-  if (opts.closePanels) {
-    if (bound.length > 0) changes.push({ kind: 'removePanels', ids: bound.map((p) => p.id), ...(opts.discard?.length ? { discard: [...opts.discard] } : {}) })
-  } else {
-    const main = mainWorktree(Object.values(doc.worktrees).filter((w) => w.id !== worktreeId), opts.root)
-    for (const panel of bound) {
-      changes.push({ kind: 'updatePanel', id: panel.id, patch: { worktreeId: main?.id ?? null } })
-    }
-  }
+  if (bound.length > 0) changes.push({ kind: 'removePanels', ids: bound.map((p) => p.id), ...(discard?.length ? { discard: [...discard] } : {}) })
   if (doc.worktrees[worktreeId]) changes.push({ kind: 'removeWorktree', id: worktreeId })
   return changes
 }

@@ -28,6 +28,19 @@ describe('agent setup', () => {
     'claude-code': ['auth', 'login'], codex: ['login', '--device-auth'],
     pi: [], opencode: ['auth', 'login'],
   }
+  it('asks the CLIs once for all workspaces, and tells each what holds in its own folder', async () => {
+    const { deps, probe, setup } = await fixture()
+    probe.mockImplementation(async (_command, args) => ({ code: 0, stdout: args[0] === '--version' ? '1.4.0' : '{"loggedIn":true}' }))
+    const second = createAgentSetup({ ...deps, agentsDir: path.join(deps.root, 'second'), hooksReady: async () => true })
+    disposals.push(() => second.dispose())
+    const codex = (snapshot: Awaited<ReturnType<typeof setup.inspect>>) => snapshot.agents.find((agent) => agent.agentId === 'codex')!
+    const first = codex(await setup.inspect())
+    const asked = probe.mock.calls.length
+    const other = codex(await second.inspect())
+    expect(probe).toHaveBeenCalledTimes(asked)
+    expect([first.hooksReady, other.hooksReady]).toEqual([false, true])
+    expect(other.installation).toEqual(first.installation)
+  })
   it('rejects untrusted setup work before probing, fetching or opening terminals', async () => {
     const { setup, deps, probe } = await fixture()
     deps.trust.requireTrusted = () => { throw new Error('untrusted') }

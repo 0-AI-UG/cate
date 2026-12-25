@@ -1,52 +1,41 @@
 import { expect, it } from 'vitest'
-import type { KeepRunningTrigger } from '../../daemon/contract'
 import { createBusyRegistry } from './busy'
 import { createKeepRunning, IN_USE_MS, type KeepRunningClient } from './keepRunning'
 
 const device = { publicKey: 'd1' }
 
-function setup(triggers: KeepRunningTrigger[]) {
+function setup(server = false) {
   const state = { agents: false, commands: false, clients: [] as KeepRunningClient[], now: 1_000_000 }
   const work = createBusyRegistry()
   work.contribute('agents', () => state.agents)
   work.contribute('commands', () => state.commands)
-  const held = createKeepRunning({ triggers: () => triggers, work, clients: () => state.clients, now: () => state.now })
-  return { state, held }
+  return { state, keeps: createKeepRunning({ server, work, clients: () => state.clients, now: () => state.now }) }
 }
 
-it('holds only for the work the triggers pick', () => {
-  const agents = setup(['agents'])
-  agents.state.commands = true
-  expect(agents.held()).toBe(false)
-  agents.state.agents = true
-  expect(agents.held()).toBe(true)
-
-  const commands = setup(['commands'])
-  commands.state.agents = true
-  expect(commands.held()).toBe(false)
-  commands.state.commands = true
-  expect(commands.held()).toBe(true)
+it('goes on while agents work, not for a command', () => {
+  const { state, keeps } = setup()
+  state.commands = true
+  expect(keeps.now()).toBe(false)
+  state.agents = true
+  expect(keeps.now()).toBe(true)
+  // It stops once they are done.
+  expect(keeps.without('d1')).toBe(false)
 })
 
-it('holds while a client is attentive and acted lately, whatever client it is', () => {
-  const t = setup(['clients'])
-  t.state.clients = [{ attentive: true, lastActiveAt: t.state.now - IN_USE_MS, device }]
-  expect(t.held()).toBe(false)
-  t.state.clients = [{ attentive: false, lastActiveAt: t.state.now, device }]
-  expect(t.held()).toBe(false)
-  t.state.clients = [{ attentive: true, lastActiveAt: t.state.now - IN_USE_MS + 1, device }]
-  expect(t.held()).toBe(true)
-  // As it would be once that device left.
-  expect(t.held('d1')).toBe(false)
-  expect(t.held('d2')).toBe(true)
-  expect(setup([]).held()).toBe(false)
+it('always goes on on a server', () => {
+  const { keeps } = setup(true)
+  expect(keeps.now()).toBe(true)
+  expect(keeps.without('d1')).toBe(true)
 })
 
-it('always holds with `always`, never with no trigger', () => {
-  expect(setup(['always']).held()).toBe(true)
-  const none = setup([])
-  none.state.agents = true
-  none.state.commands = true
-  none.state.clients = [{ attentive: true, lastActiveAt: none.state.now, device }]
-  expect(none.held()).toBe(false)
+it('goes on while a client is attentive and acted lately, whatever client it is', () => {
+  const { state, keeps } = setup()
+  state.clients = [{ attentive: true, lastActiveAt: state.now - IN_USE_MS, device }]
+  expect(keeps.now()).toBe(false)
+  state.clients = [{ attentive: false, lastActiveAt: state.now, device }]
+  expect(keeps.now()).toBe(false)
+  state.clients = [{ attentive: true, lastActiveAt: state.now - IN_USE_MS + 1, device }]
+  expect(keeps.now()).toBe(true)
+  expect(keeps.without('d1')).toBe(false)
+  expect(keeps.without('d2')).toBe(true)
 })

@@ -58,7 +58,7 @@ function openingTags(text: string, tag: RegExp): { line: number; attrs: string; 
 /** Places whose control is part of a drawing of its own: the address bar, the
  *  row that types a machine; controls drawn on an image or the canvas, window
  *  chrome, a tab that is only its favicon, and the marks inside a row. */
-const OWN_FIELDS = ['app/remote/InlinePickerInput.tsx', 'panels/browser/BrowserView.tsx']
+const OWN_FIELDS = ['panels/browser/BrowserView.tsx']
 const OWN_ICON_BUTTONS = [
   'app/onboarding/OnboardingTour.tsx', 'app/sidebar/ShareSlot.tsx', 'app/sidebar/WorkspaceRow.tsx',
   'client/layout/canvas/CanvasToolbar.tsx', 'client/layout/canvas/ScreenshotDrawing.tsx', 'client/layout/canvas/ScreenshotsButton.tsx',

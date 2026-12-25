@@ -127,7 +127,7 @@ the sync comes with it.
 | **Session** | panel session | terminal screen, editor buffer, browser tabs, agent status | every viewer |
 | **Resource** | runtime capability | processes, files, git | through the runtime |
 | **Workspace data** | runtime | secrets, trust, history | every client |
-| **Machine** | runtime | workspace list, machine settings, keys, devices | every client |
+| **Machine** | runtime | workspace list, machine settings, agent CLIs and accounts, keys, devices | every client |
 | **Device** | one device | client settings, machine list, sidebar order, window layouts, viewports, cookies | never |
 | **Client** | one client, in memory | focus, selection, active tab, undo, view options | never |
 
@@ -194,10 +194,10 @@ applies nothing from the repository. The gate sits inside each runtime module
 that runs processes, so no caller can go around it.
 
 **Lifetime.** The daemon is nobody's child. A workspace stays open while a
-client uses it or what the machine setting names keeps it running; the daemon
-stays while a workspace is open or the network can reach it. Leaving is
-deliberate, and asks first when it would end work. A workspace that fails
-closes alone. Workspaces never nest.
+client uses it, its agents work, or the machine is kept awake or never sleeps;
+the daemon stays while a workspace is open or the network can reach it. Leaving
+is deliberate, and asks first when it would end a command. A workspace that
+fails closes alone. Workspaces never nest.
 
 **The `cate` API.** Everything outside the UI drives Cate through one router.
 A method is declared once, in its module's contract; dispatch, permissions,

@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import type { CallContext, ConnectionInfo, RpcServer } from '@kernel/rpc/runtime'
+import { createLifecycleBus } from '@kernel/lifecycle/contract'
 import type { RuntimeUpdateProgress } from '../contract'
 import type { PerfSampler } from './perf'
 import { runtimeCapabilityImpl } from './runtimeCapability'
@@ -19,7 +20,7 @@ function setup(opts: { clients?: number[]; inWorkspaces?: string[]; otherVersion
     ],
   } as unknown as RpcServer
   const impl = runtimeCapabilityImpl({
-    machineId: 'm1', machineName: 'm', machineSleeps: true, version: '2.0.4', rpc,
+    machineId: 'm1', machineName: 'm', version: '2.0.4', rpc, presence: createLifecycleBus(),
     workspaceClients: () => (opts.inWorkspaces ?? []).map((publicKey) => ({ compatible: true, client: { device: { name: 'd', publicKey } } }) as unknown as ConnectionInfo),
     perf: {} as PerfSampler,
     endpoints: () => [{ kind: 'lan', address: '10.0.0.2', port: 4000 }],

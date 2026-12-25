@@ -24,8 +24,9 @@ beforeAll(async () => {
   tmp = fs.mkdtempSync('/tmp/cate-s-')
 }, 30_000)
 
-// The stopped daemon may still be flushing its compile cache next to the bundle.
 const removeTree = (dir: string) => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+
+const runs = (pid: number) => { try { process.kill(pid, 0); return true } catch { return false } }
 
 afterAll(() => {
   removeTree(path.dirname(bundle))
@@ -42,8 +43,8 @@ it.skipIf(process.platform === 'win32')('starts the runtime when nothing answers
   expect(first.started).toBe(true)
   const machine = await clientOver(linkOver(first.duplex, 'stream'))
   const runtime = machine.cap(runtimeCapability)
+  const info = await runtime.info()
   try {
-    const info = await runtime.info()
     expect(info.pid).not.toBe(process.pid)
 
     // Exercise the real native addon through the split production build.
@@ -66,6 +67,8 @@ it.skipIf(process.platform === 'win32')('starts the runtime when nothing answers
     machine.leave()
   }
   await waitFor(() => !fs.existsSync(first.endpoint))
+  // It writes its log and compile cache until it is gone.
+  await waitFor(() => !runs(info.pid), 10_000)
   expect(fs.readFileSync(path.join(cateHome, 'machine', 'logs', 'daemon.log'), 'utf-8'))
     .toMatch(/stopping \(stop\)/)
 }, 30_000)

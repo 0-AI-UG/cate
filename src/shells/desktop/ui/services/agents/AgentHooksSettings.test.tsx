@@ -8,12 +8,6 @@ import { machineSettingsTable, type MachineSettings } from '@panels/settings'
 import { fakeStream } from '@services/agents/client/testing'
 import { AgentHookControl, useAgentHookSettings } from './AgentHooksSettings'
 
-/** Picks an option of a DropdownSelect by its label. */
-async function choose(trigger: HTMLButtonElement, label: string) {
-  await act(async () => trigger.click())
-  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((o) => o.textContent === label)!.click())
-}
-
 function HookHarness({ workspaceId }: { workspaceId: string }) {
   const controller = useAgentHookSettings('this', workspaceId)
   return <div><button onClick={() => { void controller.refresh() }}>Refresh detection</button>{controller.error && <p role="alert">{controller.error}</p>}{AGENTS.map((agent) => <AgentHookControl key={agent.id} agentId={agent.id} name={agent.displayName} controller={controller} />)}</div>
@@ -70,42 +64,34 @@ describe('agent activity controls', () => {
 
   it('shows hook approval separately from integration On and automatic tool approvals', async () => {
     inspectHooks.mockResolvedValue([{ agentId: 'codex', displayName: 'Codex', folderPresent: true, injected: true, hookTrust: 'approval-required', approvalDetection: { source: 'config', mode: 'automatic', detail: 'test' } }])
-    await render(<HookHarness workspaceId="ws" />, install({ codex: 'on' }))
+    await render(<HookHarness workspaceId="ws" />, install())
     const row = host.querySelector('[data-agent-hook-id="codex"]')!
     expect(row.textContent).toContain('Cate integration needs approval')
     expect(row.textContent).toContain('/hooks')
     expect(row.textContent).toContain('Automatic')
     expect(row.querySelector('[aria-label="Codex Cate integration status"] span')?.getAttribute('style')).toContain('--activity-orange')
-    expect(row.querySelector('[aria-label="Codex Cate integration"]')?.textContent).toBe('On')
+    expect(row.querySelector('[aria-label="Codex Cate integration"]')?.getAttribute('aria-checked')).toBe('true')
     inspectHooks.mockResolvedValue([{ agentId: 'codex', displayName: 'Codex', folderPresent: true, injected: true, hookTrust: 'trusted' }])
     await act(async () => host.querySelector<HTMLButtonElement>('button')!.click())
     expect(row.textContent).not.toContain('Cate integration needs approval')
     expect(row.querySelector('[aria-label="Codex Cate integration status"] span')?.getAttribute('style')).toContain('--git-added')
   })
 
-  it('shows a neutral status when Auto has no agent config folder', async () => {
-    inspectHooks.mockResolvedValue([])
-    await render(<HookHarness workspaceId="ws" />, install())
-    expect(host.querySelector('[data-agent-hook-id="codex"]')?.textContent).toContain('On where the agent is configured')
-  })
-
-  it('shows when explicitly enabled hooks will be installed', async () => {
+  it('shows when the hooks will be installed', async () => {
     inspectHooks.mockResolvedValue([{ agentId: 'claude-code', displayName: 'Claude Code', folderPresent: false, injected: false }])
-    await render(<HookHarness workspaceId="ws" />, install({ 'claude-code': 'on' }))
+    await render(<HookHarness workspaceId="ws" />, install())
     expect(host.querySelector('[data-agent-hook-id="claude-code"]')?.textContent).toContain('Installs when a terminal opens')
   })
 
-  it('writes the sparse per-agent mode to the machine setting', async () => {
+  it('stores only what is off', async () => {
     inspectHooks.mockResolvedValue([])
     await render(<HookHarness workspaceId="ws" />, install({ codex: 'off' }))
-    const row = host.querySelector('[data-agent-hook-id="claude-code"]')!
-    await choose(row.querySelector<HTMLButtonElement>('[aria-haspopup="listbox"]')!, 'On')
-    expect(set).toHaveBeenCalledWith({ key: 'agentHookInjection', value: { codex: 'off', 'claude-code': 'on' } })
-
-    const codex = host.querySelector('[data-agent-hook-id="codex"]')!
-    expect(codex.textContent).toContain('Off for new terminals')
-    await choose(codex.querySelector<HTMLButtonElement>('[aria-haspopup="listbox"]')!, 'Auto')
-    expect(set).toHaveBeenLastCalledWith({ key: 'agentHookInjection', value: { 'claude-code': 'on' } })
+    const toggle = (id: string) => host.querySelector<HTMLButtonElement>(`[data-agent-hook-id="${id}"] [role="switch"]`)!
+    await act(async () => toggle('claude-code').click())
+    expect(set).toHaveBeenLastCalledWith({ key: 'agentHookInjection', value: { codex: 'off', 'claude-code': 'off' } })
+    expect(host.querySelector('[data-agent-hook-id="codex"]')!.textContent).toContain('Off for new terminals')
+    await act(async () => toggle('codex').click())
+    expect(set).toHaveBeenLastCalledWith({ key: 'agentHookInjection', value: { 'claude-code': 'off' } })
   })
 
   it('shows an error when inspection fails', async () => {
@@ -117,18 +103,18 @@ describe('agent activity controls', () => {
   it('renders compact activity controls without repeating agent names or logos', async () => {
     inspectHooks.mockResolvedValue([])
     await render(<HookHarness workspaceId="ws" />, install())
-    expect(host.querySelectorAll('[aria-haspopup="listbox"]')).toHaveLength(4)
+    expect(host.querySelectorAll('[role="switch"]')).toHaveLength(4)
     expect(host.querySelectorAll('img')).toHaveLength(0)
     expect(host.querySelector('[data-agent-hook-id="opencode"]')?.textContent).not.toContain('OpenCode')
   })
 
-  it('reports failed mode updates and restores the confirmed selection', async () => {
+  it('reports a failed change and shows the confirmed choice again', async () => {
     inspectHooks.mockResolvedValue([])
     await render(<HookHarness workspaceId="ws" />, install({ codex: 'off' }))
     set.mockRejectedValueOnce(new Error('refused'))
-    await choose(host.querySelector<HTMLButtonElement>('[aria-label="Codex Cate integration"]')!, 'On')
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Codex Cate integration"]')!.click())
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not update Cate integration')
-    expect(host.querySelector('[aria-label="Codex Cate integration"]')?.textContent).toBe('Off')
+    expect(host.querySelector('[aria-label="Codex Cate integration"]')?.getAttribute('aria-checked')).toBe('false')
   })
 
   it.each([

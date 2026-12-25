@@ -110,7 +110,10 @@ describe('CanvasView', () => {
     act(() => {
       state().setContainerSize({ width: 1000, height: 800 })
       state().setZoomAndOffset(1, { x: 0, y: 0 })
-      state().beginPlacement({ subject: { kind: 'panel', type: 'terminal' }, availability: 'new', existing: [], spots: 0, onCancelled: () => {} })
+      state().beginPlacement({ subject: { kind: 'panel', type: 'terminal' }, availability: 'new', existing: [], onCancelled: () => {} })
+      state().setFreeArmed(true)
+      // Over empty canvas again, not where the offered spots took the camera.
+      state().setZoomAndOffset(1, { x: 0, y: 0 })
     })
     const surface = document.querySelector('[data-placement-surface]')!
     const at = { bubbles: true, cancelable: true, clientX: 600, clientY: 600 }

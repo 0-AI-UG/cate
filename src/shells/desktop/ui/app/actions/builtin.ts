@@ -51,7 +51,7 @@ export const BUILTIN_ACTIONS = defineActions({
   openWorkspace: { title: 'Open Workspace…', key: key('o', { command: true }), menu: { bar: 'file', group: 'open', order: 0 } },
   openFolder: { title: 'Open Folder…', key: key('o', { command: true, shift: true }), menu: { bar: 'file', group: 'open', order: 1 }, keys: { yieldToText: true } },
   connectComputer: { title: 'Connect to a Computer…', menu: { bar: 'file', group: 'open', order: 2 } },
-  connectDevice: { title: 'Connect a Device…', icon: 'user-plus', key: key('s', { command: true, shift: true }), menu: { bar: 'file', group: 'open', order: 3 } },
+  shareComputer: { title: 'Share Computer…', icon: 'share', key: key('s', { command: true, shift: true }), menu: { bar: 'file', group: 'open', order: 3 } },
   showTutorial: { title: 'Show Tutorial', menu: { bar: 'help', group: 'learn' } },
   whatsNew: { title: "What's New", menu: { bar: 'help', group: 'learn' } },
   saveFile: { title: 'Save', key: key('s', { command: true }), menu: { bar: 'file', group: 'save' } },
@@ -164,7 +164,7 @@ export function registerBuiltinActions(): () => void {
         enabled: () => !!tryClientApp()?.pair || !!tryClientApp()?.setup,
       },
       // The computer in use: the shown workspace's, else this one.
-      connectDevice: { run: ({ workspaceId }) => useUIStore.getState().openConnectDevice(workspaceId ? machineOf(workspaceId) : THIS_MACHINE) },
+      shareComputer: { run: ({ workspaceId }) => useUIStore.getState().openShareComputer(workspaceId ? machineOf(workspaceId) : THIS_MACHINE) },
       showTutorial: { run: () => setUiState('onboardingCompleted', false) },
       whatsNew: overlay('whatsNew'),
       saveFile: focusedPanelClaim('saveFile'),

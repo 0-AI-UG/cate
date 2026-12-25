@@ -10,7 +10,6 @@ import type { CanvasId, NodeId, PanelId, PlaceTarget } from '@workspace/document
 import { areaWorktreeAt, canvasPanelOf } from '@workspace/document/contract'
 import { canvasHost, panelDefinition } from './ports'
 import { canvasViewFor } from './registry'
-import { canvasSetting } from './settings'
 import { type CanvasViewStore } from './store'
 import { focusedNodeId } from './selection'
 import { clientStateFor } from '@client/document'
@@ -107,7 +106,6 @@ export function placeOnCanvas(
     availability: 'new',
     existing: [],
     size,
-    spots: canvasSetting('placementSpots'),
     // The planned spots are already free and grid aligned.
     place: (point, nodeSize) => place(point, nodeSize, true),
     onCancelled: () => {},

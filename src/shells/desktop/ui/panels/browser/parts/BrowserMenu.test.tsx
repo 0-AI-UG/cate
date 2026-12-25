@@ -96,11 +96,11 @@ describe('BrowserMenu', () => {
     expect(props.onZoomIn).toHaveBeenCalledOnce()
   })
 
-  it('opens Cate settings at the Browser section and closes', async () => {
+  it('opens Cate settings at the Tools page and closes', async () => {
     render()
     await open()
     await act(async () => { row('Browser settings').click() })
-    expect(ui.openSettings).toHaveBeenCalledWith('browser')
+    expect(ui.openSettings).toHaveBeenCalledWith('tools')
     expect(menu()).toBeNull()
   })
 

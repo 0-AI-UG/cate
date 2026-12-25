@@ -64,7 +64,7 @@ export function powerHelperCommand(platform: NodeJS.Platform, pid: number, scree
 }
 
 export interface PowerDeps {
-  /** True while a `keepRunningWhile` trigger holds. */
+  /** True while a workspace is kept going (`createKeepRunning`). */
   busy: () => boolean
   /** A request also keeps the screen on; work alone never does. Default no. */
   screen?: () => boolean

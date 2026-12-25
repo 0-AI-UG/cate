@@ -33,7 +33,7 @@ class Computer extends FakeMachine {
   readonly awake: KeepAwakeDuration[] = []
 
   constructor(machineId: string, name: string, refuse?: () => RpcError | null) {
-    super({ refuse, info: { machineId, machineName: name, machineSleeps: false } })
+    super({ refuse, info: { machineId, machineName: name } })
     this.list = [fakeEntry('a', '/srv/app'), fakeEntry('b', '/srv/site')]
     this.workspaces.set('a', fakeWorkspace('/srv/app'))
     this.workspaces.set('b', fakeWorkspace('/srv/site'))
@@ -87,10 +87,9 @@ async function start() {
   const client = { ...core, version: '9.0.0', pair, settings: { get: () => null } } as unknown as MobileClient
   const machineSettings = createMachineSettingsMirrors(machineSettingsTable)
   const facts = createMobileComputers(client, machineSettings)
-  const api = createCoreApi(client, { opening: createMobileOpening(client), computers: facts, machineSettings } as unknown as CoreParts)
+  const api = createCoreApi(client, { opening: createMobileOpening(client), computers: facts } as unknown as CoreParts)
   const parts = {
     agents: { agents: () => [] },
-    relations: { enabled: () => false },
     computers: facts,
     links: { prompt: () => null },
     threads: { snapshot: () => ({ threads: [], unreportedAgents: null, search: { query: '', workspaceIds: [] } }) },
@@ -173,7 +172,7 @@ it('shows the workspaces an offline computer had, also after the app starts agai
   studio.goAway()
   await vi.waitFor(() => expect(phone.computer('studio').connection).toMatchObject({ kind: 'offline', title: 'Offline', actions: ['retry'] }))
   expect(phone.shown()).toEqual(['studio app: closed', 'studio site: closed'])
-  expect(phone.computer('studio')).toMatchObject({ power: null, push: null, whenClosed: null })
+  expect(phone.computer('studio')).toMatchObject({ power: null, push: null })
 
   core.dispose()
   phone = await start()
@@ -232,7 +231,7 @@ it('knows the settings of a computer that refused this phone at first', async ()
   paired = true
   await phone.api['machines.retry']({ machine })
   await ready
-  expect(phone.state().machines[0].whenClosed).toMatchObject({ choice: 'stop' })
+  expect(phone.settings.of(machine)!.get('runtimeNetwork')).toBe('off')
 })
 
 it('says that an offline computer cannot be told that this phone forgets it', async () => {
@@ -243,16 +242,12 @@ it('says that an offline computer cannot be told that this phone forgets it', as
   expect(detail).toContain('it cannot be told')
 })
 
-it('hides a workspace on this phone, renames and removes one for everyone', async () => {
+it('renames and removes a workspace for everyone', async () => {
   const phone = await connected(STUDIO)
   const app = phone.idOf('studio', 'app')
   const site = phone.idOf('studio', 'site')
-  expect(await phone.api['workspaces.hideWarning']({ workspaceId: app })).toBeNull()
-  expect(await phone.api['workspaces.hide']({ workspaceId: app })).toEqual({ ok: true })
-  expect(phone.shown()).toEqual(['studio site: closed'])
-  expect(studio.list).toHaveLength(2)
   expect(await phone.api['workspaces.rename']({ workspaceId: site, name: 'Shop' })).toEqual({ ok: true })
-  await vi.waitFor(() => expect(phone.shown()).toEqual(['studio Shop: closed']))
+  await vi.waitFor(() => expect(phone.shown()).toEqual(['studio app: closed', 'studio Shop: closed']))
   expect(await phone.api['workspaces.removeWarning']({ workspaceId: site })).toEqual({ message: 'Remove Shop from studio?', detail: 'It is removed for every device. Its files stay where they are.' })
   expect(await phone.api['workspaces.remove']({ workspaceId: site })).toEqual({ ok: true })
   expect(studio.list.map((w) => w.id)).toEqual(['a'])
@@ -353,17 +348,14 @@ it('forgets a computer with all its workspaces, and tells it to stop notifying',
 it('changes what belongs to a computer there, and refuses while it is not connected', async () => {
   const phone = await connected(STUDIO)
   const machine = phone.computer('studio').id
-  await vi.waitFor(() => expect(phone.computer('studio').whenClosed).toMatchObject({ choice: 'stop', machineSleeps: false }))
-  await phone.api['machines.setWhenClosed']({ machine, choice: 'finish', commands: false })
   await phone.api['push.useCateConnect']({ machine })
   await phone.api['power.set']({ machine, duration: 30 })
-  expect(studio.set).toEqual({ keepRunningWhile: ['agents', 'clients'], runtimeNetwork: 'cateConnect' })
+  expect(studio.set).toEqual({ runtimeNetwork: 'cateConnect' })
   expect(studio.awake).toEqual([30])
 
   studio.goAway()
   await vi.waitFor(() => expect(phone.computer('studio').connection.kind).toBe('offline'))
   const refused = { ok: false, message: 'The computer is not connected.' }
-  expect(await phone.api['machines.setWhenClosed']({ machine, choice: 'always', commands: true })).toEqual(refused)
   expect(await phone.api['machines.addFolder']({ machine, root: '/srv/x' })).toEqual(refused)
 })
 

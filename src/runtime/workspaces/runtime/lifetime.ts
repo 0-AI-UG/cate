@@ -18,7 +18,7 @@ export interface LifetimeDeps extends LifetimeOptions {
   /** Whoever keeps it in use now: connected clients (not callers such as the
    *  CLI), for the daemon the open workspaces too. */
   users: () => number
-  /** Something else holds it (a `keepRunningWhile` trigger, network access). */
+  /** Something else holds it (work it is to finish, network access). */
   held: () => boolean
   /** The last user to go left on purpose, and none came since. */
   leftOnPurpose: () => boolean

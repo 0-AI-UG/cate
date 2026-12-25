@@ -1,6 +1,5 @@
 export {
   MachineList,
-  backgroundWorkspaces,
   groupByMachine,
   workspaceLocation,
   type ClientMachine,

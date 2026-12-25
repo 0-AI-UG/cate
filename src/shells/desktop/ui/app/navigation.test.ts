@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { installClientApp } from './app'
 import { installFakeApp, pairedComputer, thisComputer, workspaceEntry } from '../../../../test/fakeClientApp'
-import { cycleWorkspace, forgetMachine, hideWorkspaces, installNavigationHooks, openFolder, openUrl, removeWorkspace } from './navigation'
+import { cycleWorkspace, forgetMachine, installNavigationHooks, openFolder, openUrl, removeWorkspaces } from './navigation'
 import { showMessage } from '../kernel/interaction'
 import { INITIAL_UI_STATE, useUIStore } from './state/uiStore'
 import { RpcError } from '@kernel/rpc/contract'
@@ -50,35 +50,27 @@ it('a web URL opened with the app opens in the shown workspace, else outside Cat
   }
 })
 
-it('hiding a workspace that stops with work running asks first, and Cancel keeps it', async () => {
-  const work = [{ kind: 'commands' as const, label: 'sleep' }]
-  const app = installFakeApp({
-    entries: [workspaceEntry('this/a', { work })],
-    open: ['this/a'],
-    api: { this: { workspaces: { whenLeft: async () => ({ stops: true, otherDevices: [], work }) } } },
-  })
-  vi.mocked(showMessage).mockResolvedValueOnce(1)
-  expect(await hideWorkspaces(['this/a'])).toBe(false)
-  expect(showMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-    message: 'Hiding stops a', detail: expect.stringContaining('Still running: sleep.'), buttons: ['Stop and Hide', 'Cancel'],
-  }))
-  expect(app.machines.hide).not.toHaveBeenCalled()
-  vi.mocked(showMessage).mockResolvedValueOnce(0)
-  expect(await hideWorkspaces(['this/a'])).toBe(true)
-  expect(app.machines.hide).toHaveBeenCalledExactlyOnceWith('this/a')
-})
-
 it('removing a workspace always asks, saying for whom and what stays', async () => {
   const app = installFakeApp({ entries: [workspaceEntry('this/a')] })
   vi.mocked(showMessage).mockResolvedValueOnce(1)
-  await removeWorkspace('this/a')
+  await removeWorkspaces(['this/a'])
   expect(showMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     message: 'Remove a from This computer?', detail: 'It is removed for every device. Its files stay where they are.',
   }))
   expect(app.machines.remove).not.toHaveBeenCalled()
   vi.mocked(showMessage).mockResolvedValueOnce(0)
-  await removeWorkspace('this/a')
+  await removeWorkspaces(['this/a'])
   expect(app.machines.remove).toHaveBeenCalledExactlyOnceWith('this/a')
+})
+
+it('removing several asks once, naming what still runs', async () => {
+  const app = installFakeApp({ entries: [workspaceEntry('this/a', { work: [{ kind: 'commands', label: 'sleep' }] }), workspaceEntry('this/b')] })
+  vi.mocked(showMessage).mockResolvedValueOnce(0)
+  await removeWorkspaces(['this/a', 'this/b'])
+  expect(showMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    message: 'Remove 2 workspaces?', detail: expect.stringContaining('a: sleep'), buttons: ['Remove', 'Cancel'], defaultId: 1,
+  }))
+  expect(app.machines.remove.mock.calls).toEqual([['this/a'], ['this/b']])
 })
 
 it('forgetting a computer that holds work says what ends, and Cancel keeps it', async () => {

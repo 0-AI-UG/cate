@@ -15,7 +15,7 @@ import { createElectronMainSink } from '@kernel/log/desktop/main'
 import { clientSettingsTable, type ClientSettings } from '../settings'
 import { machineKey, RUNTIME_BUILD, RUNTIME_VERSION } from '@runtime/daemon/contract'
 import { createMachineProvisioner, listSshHosts, listWslDistros, startAskpass, startLocalRuntime, type AskpassServer } from '@runtime/daemon/desktop'
-import { isRuntimeInstalled } from '@runtime/daemon/node'
+import { computerName, isRuntimeInstalled } from '@runtime/daemon/node'
 import { cateHome } from '@runtime/data/node'
 import { createBrowserDesktop, flushPersistentSessions, installPersistentSessionTracking } from '@services/browser/desktop'
 import { CANVAS_BACKGROUNDS_DIR, DESKTOP_CHANNELS as C, desktopClientFeatures, PRIVATE_DEVICE_FILES, type UpdateStatus } from '../contract'
@@ -369,7 +369,7 @@ app.whenReady().then(() => {
     entry: path.join(__dirname, 'transportProcess.js'),
     init: () => ({
       deviceKeys: device.deviceKeys(),
-      deviceName: os.hostname().replace(/\.local$/, ''),
+      deviceName: computerName(),
       ...(RUNTIME_BUILD ? { build: RUNTIME_BUILD } : {}),
       ...(process.env.CATE_CONNECT_URL ? { connectUrl: process.env.CATE_CONNECT_URL } : {}),
       ...(prompting ? { askpass: prompting.paths } : {}),
@@ -405,7 +405,7 @@ app.whenReady().then(() => {
       isPackaged: app.isPackaged,
       e2e: IS_E2E,
       features,
-      device: { name: os.hostname().replace(/\.local$/, ''), publicKey: device.devicePublicKey() },
+      device: { name: computerName(), publicKey: device.devicePublicKey() },
     }),
   })
 

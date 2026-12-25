@@ -6,6 +6,8 @@ import { installFakeApp, pairedComputer, thisComputer, workspaceEntry } from '..
 import { registerOverlay } from '../overlays'
 import { INITIAL_UI_STATE, useUIStore } from '../state/uiStore'
 import { Sidebar } from './Sidebar'
+import { machineSettingsTable } from '@panels/settings'
+import { createClientIdentity, installClientIdentity } from '@client/connections'
 import { createMemoryDeviceStore } from '@kernel/state/contract'
 import { ContextMenuHost, showMessage } from '../../kernel/interaction'
 import { createUiStateStore, installUiState } from '../../kernel/state'
@@ -33,12 +35,14 @@ function drag(element: HTMLElement, type: string): void {
 }
 
 beforeEach(async () => {
+  vi.mocked(showMessage).mockClear()
   const ui = createUiStateStore(createMemoryDeviceStore())
   await ui.load()
   installUiState(ui)
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
+  installClientIdentity(createClientIdentity({ device: { name: 'My Mac', publicKey: 'mine' }, features: [] }))
   app = installFakeApp({ entries: [cate, site, docs] })
   useUIStore.setState(INITIAL_UI_STATE)
 })
@@ -47,6 +51,7 @@ afterEach(() => {
   act(() => root.unmount())
   host.remove()
   installClientApp(null)
+  installClientIdentity(null)
   installUiState(null)
 })
 
@@ -59,21 +64,30 @@ describe('Sidebar', () => {
     expect(host.querySelector('[aria-label="Open Workspace…"]')).not.toBeNull()
   })
 
-  it('a hidden workspace that keeps running is listed in the background, and stops from there', async () => {
-    app = installFakeApp({ entries: [cate], hidden: [workspaceEntry('this/served', { open: true })] })
-    act(() => root.render(<Sidebar />))
-    expect(host.querySelector('[data-background-workspaces]')?.textContent).toContain('served')
-    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Stop served"]')!.click() })
-    expect(app.machines.stop).toHaveBeenCalledExactlyOnceWith('this/served')
-  })
-
-  it('with only this computer known, shows no machine heading and connects a device from the bottom', () => {
+  it('with only this computer known, shows no machine heading and shares it from the bottom', () => {
     act(() => root.render(<Sidebar />))
     expect(host.querySelectorAll('[role="treeitem"]')).toHaveLength(3)
     expect(host.querySelectorAll('[data-machine]')).toHaveLength(0)
     expect(host.textContent).not.toContain('This computer')
-    act(() => host.querySelector<HTMLButtonElement>('[aria-label="Connect a Device"]')!.click())
-    expect(useUIStore.getState().connectDevice).toBe('this')
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="Share this computer"]')!.click())
+    expect(useUIStore.getState().shareComputer).toBe('this')
+  })
+
+  it('the share button shows how the computer is shared and which other devices are connected, in a workspace or not', () => {
+    const settings = (runtimeNetwork: string) => ({ subscribe: () => ({
+      onEvent: (listener: (event: unknown) => void) => { listener({ kind: 'snapshot', rev: 0, snapshot: { ...machineSettingsTable.defaults, runtimeNetwork } }); return () => {} },
+      cancel: () => {}, done: new Promise(() => {}),
+    }) })
+    const phone = { name: 'Anna Phone', publicKey: 'phone' }
+    const share = () => host.querySelector<HTMLElement>('[data-share-mode]')!
+    installFakeApp({ entries: [cate], api: { this: { settings: settings('sameNetwork') } } })
+    act(() => root.render(<Sidebar key="lan" />))
+    expect(share().getAttribute('aria-label')).toBe('Shared on this network')
+    // The phone runs two clients; this device does not count.
+    installFakeApp({ entries: [cate], api: { this: { settings: settings('cateConnect') } }, clients: { this: [{ name: 'My Mac', publicKey: 'mine' }, phone, phone] } })
+    act(() => root.render(<Sidebar key="anywhere" />))
+    expect(share().getAttribute('aria-label')).toBe('Shared from anywhere. Connected: Anna Phone')
+    expect(share().textContent).toBe('AP')
   })
 
   it('leaves connection startup to the client when the sidebar mounts', async () => {
@@ -103,12 +117,20 @@ describe('Sidebar', () => {
     expect(rowOf('site').closest('[draggable]')!.getAttribute('draggable')).toBe('true')
   })
 
-  it('lists workspaces in use apart from those not open', () => {
-    installFakeApp({ entries: [cate, site], open: ['this/cate'] })
+  it('lists workspaces running on the computer, opened here or not, apart from those not open', () => {
+    installFakeApp({ entries: [cate, site, workspaceEntry('this/served', { open: true })], open: ['this/cate'] })
     act(() => root.render(<Sidebar />))
     const groupOf = (name: string) => rowOf(name).closest('[role="group"]')!.getAttribute('aria-label')
     expect(groupOf('cate')).toBe('Workspaces')
+    expect(groupOf('served')).toBe('Workspaces')
     expect(groupOf('site')).toBe('Not open')
+  })
+
+  it('does not call a workspace not open while its computer cannot say', () => {
+    installFakeApp({ machines: [{ ...thisComputer, state: { kind: 'stopped' }, live: false }], entries: [site] })
+    act(() => root.render(<Sidebar />))
+    expect(rowOf('site').closest('[role="group"]')!.getAttribute('aria-label')).toBe('Not connected')
+    expect(host.textContent).not.toContain('Not open')
   })
 
   it('reorders workspaces by dragging a row', () => {
@@ -127,7 +149,7 @@ describe('Sidebar', () => {
     expect(useUIStore.getState().selectedWorkspaceId).toBe('this/site')
   })
 
-  it('multi-selects with Cmd/Ctrl-click and hides the selection with Delete', async () => {
+  it('multi-selects with Cmd/Ctrl-click and removes the selection with Delete, asking first', async () => {
     act(() => root.render(<Sidebar />))
     await act(async () => { rowOf('cate').click() })
     await act(async () => { rowOf('site').click() })
@@ -138,21 +160,8 @@ describe('Sidebar', () => {
     expect(rowOf('cate').closest('[data-workspace-id]')!.className).toContain('--surface-2')
     const container = host.querySelector('[data-sidebar-keynav]') as HTMLElement
     await act(async () => { container.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true })) })
-    expect(app.machines.hide).toHaveBeenCalledWith('this/cate')
-    expect(app.machines.hide).toHaveBeenCalledWith('this/site')
-  })
-
-  it('hiding the shown workspace with its neighbour shows the next one left', async () => {
-    act(() => root.render(<Sidebar />))
-    await act(async () => { rowOf('cate').click() })
-    act(() => {
-      rowOf('cate').dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }))
-      rowOf('site').dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }))
-    })
-    const container = host.querySelector('[data-sidebar-keynav]') as HTMLElement
-    await act(async () => { container.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true })) })
-    expect(app.machines.hide).toHaveBeenCalledTimes(2)
-    expect(useUIStore.getState().selectedWorkspaceId).toBe('this/docs')
+    expect(showMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: 'Remove 2 workspaces?' }))
+    expect(app.machines.remove.mock.calls).toEqual([['this/cate'], ['this/site']])
   })
 
   it('hides itself and toggles settings', () => {
@@ -200,7 +209,14 @@ describe('Sidebar with several machines', () => {
     expect(groupOf('cate')).toBe('This computer')
     expect(groupOf('site')).toBe('This computer')
     expect(groupOf('api')).toBe('Studio')
-    expect(host.querySelector('[aria-label="Connect a Device"]')).toBeNull()
+  })
+
+  it('shows who is connected to another machine on its heading, to this one on the share button', () => {
+    installFakeApp({ machines: [thisComputer, studio], entries: [cate, api], clients: { this: [{ name: 'Tablet', publicKey: 't' }], 'paired:abc': [{ name: 'Phone', publicKey: 'p' }] } })
+    act(() => root.render(<Sidebar />))
+    expect(heading('paired:abc').querySelector('[role="img"]')!.getAttribute('aria-label')).toBe('Connected: Phone')
+    expect(heading('this').querySelector('[role="img"]')).toBeNull()
+    expect(host.querySelector('[data-share-mode]')!.getAttribute('aria-label')).toBe('Share this computer. Connected: Tablet')
   })
 
   it('shows the state of a machine once, on its heading', () => {
@@ -237,7 +253,7 @@ describe('Sidebar with several machines', () => {
     expect(app.machines.reorder).not.toHaveBeenCalled()
   })
 
-  it('its menu connects a device, opens its settings, reconnects and forgets it', async () => {
+  it('its menu shares it, opens its settings, reconnects and forgets it', async () => {
     render({ kind: 'offline', lastSeen: null, retrying: false })
     const pick = async (key: string, label: string) => {
       await act(async () => { heading(key).querySelector<HTMLButtonElement>('[aria-label^="Actions for"]')!.click() })
@@ -246,10 +262,10 @@ describe('Sidebar with several machines', () => {
       await act(async () => { rows.find((row) => row.textContent === label)!.click() })
       return labels
     }
-    expect(await pick('this', 'Connect a Device…')).not.toContain('Forget…')
-    expect(useUIStore.getState().connectDevice).toBe('this')
+    expect(await pick('this', 'Share…')).not.toContain('Forget…')
+    expect(useUIStore.getState().shareComputer).toBe('this')
     await pick('paired:abc', 'Settings…')
-    expect(useUIStore.getState().overlay).toEqual({ view: 'settings', section: 'availability', machine: 'paired:abc' })
+    expect(useUIStore.getState().overlay).toEqual({ view: 'settings', section: 'agents', machine: 'paired:abc' })
     await pick('paired:abc', 'Reconnect')
     expect(app.machines.connect).toHaveBeenCalledExactlyOnceWith('paired:abc')
     await pick('paired:abc', 'Forget…')

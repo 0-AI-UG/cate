@@ -8,7 +8,6 @@ import { linkOver } from '@kernel/rpc/contract'
 import { RpcClient } from '@kernel/rpc/client'
 import { RpcServer } from '@kernel/rpc/runtime'
 import { duplexPair } from '../../../test/duplexPair'
-import type { KeepRunningTrigger } from '../../daemon/contract'
 import { createBusyRegistry, type BusyRegistry } from './busy'
 import { createWorkspaces, type Workspaces } from './workspaces'
 import { workspacesCapabilityImpl } from './workspacesCapability'
@@ -18,7 +17,6 @@ let dir: string
 let root: string
 let workspaces: Workspaces
 let file: ReturnType<typeof openWorkspacesFile>
-let triggers: KeepRunningTrigger[]
 let work: BusyRegistry
 let closed: string[]
 let failOpen: Error | null
@@ -32,7 +30,6 @@ beforeEach(() => {
   dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cate-ws-')))
   root = path.join(dir, 'w')
   fs.mkdirSync(root)
-  triggers = []
   closed = []
   failOpen = null
   starting = closing = Promise.resolve()
@@ -57,7 +54,7 @@ function serve(): Workspaces {
       work = createBusyRegistry()
       return { rpc, busy: work, clients: () => [], start: async () => { started.push(entry.id); await starting }, close: async () => { closed.push(entry.id); await closing } }
     },
-    triggers: () => triggers,
+    server: false,
     held: () => false,
     log: createLogger('test'),
     lifetime: { graceMs: 400, leftGraceMs: 10, pollMs: 20 },
@@ -121,9 +118,8 @@ describe('how long a workspace stays open', () => {
     await vi.waitFor(() => expect(isOpen(id)).toBe(false), 1_000)
   })
 
-  it('stays while keepRunningWhile holds for its own work, and closes after it', async () => {
+  it('lets its agents finish, and closes after them', async () => {
     const { id } = await workspaces.add(root)
-    triggers = ['agents']
     const { leave } = await join(id)
     let busy = true
     work.contribute('agents', () => busy, () => [{ kind: 'agents', label: 'Claude' }])

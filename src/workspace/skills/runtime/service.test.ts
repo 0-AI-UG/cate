@@ -68,7 +68,7 @@ function createService(fetch: SkillsRuntimeDeps['fetch'] = fakeFetch): SkillsRun
       requireTrusted: () => { if (!trusted) throw new RpcError('untrusted') },
     },
     document: { get: () => doc, apply: (op) => { for (const next of opChanges(op)) change(next) } },
-    cliSkillEnabled: () => cliSkill,
+    cliEnabled: () => cliSkill,
     bundledSkillsDir: BUNDLED,
     fetch,
     listCheckouts: () => checkouts,

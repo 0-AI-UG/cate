@@ -5,6 +5,7 @@ import type { ConnectionState } from '@client/connections'
 import { createTrustStore, openTrusted, trustStore, type TrustApi, type MachineList } from '@client/machines'
 import { installClientApp, type ClientApp } from '../../app'
 import { thisComputer, workspaceEntry } from '../../../../../../test/fakeClientApp'
+import { DIALOG_TOP } from '../../../kernel/interaction'
 import { WorkspaceGate } from './WorkspaceGate'
 import { noRuntimeUpdates } from '@client/connections/testing'
 
@@ -99,6 +100,12 @@ describe('WorkspaceGate', () => {
     await act(async () => {})
     expect(opening()).toBeNull()
     expect(host.textContent).toContain('panel')
+  })
+
+  it('puts its card where every dialog sits, at the top', () => {
+    mount(fakeConnection({ kind: 'stopped' }))
+    expect(cover()!.className).toContain(DIALOG_TOP)
+    expect(cover()!.className).toContain('items-start')
   })
 
   it('shows neither the windows nor a card until the document is in, then the windows', async () => {

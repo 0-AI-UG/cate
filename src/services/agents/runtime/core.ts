@@ -16,6 +16,7 @@ import type {
   AgentPrompt,
   AgentHookAgentState,
   AgentHookConfig,
+  AgentId,
   AgentSendResult,
   AgentSession,
   AgentStep,
@@ -42,7 +43,6 @@ export interface TrustGate {
 /** The machine settings the agents service reads. */
 export interface AgentsSettingsReader {
   agentHookInjection(): AgentHookConfig
-  panelRelationsEnabled(): boolean
 }
 
 export interface AgentsCoreDeps {
@@ -50,6 +50,8 @@ export interface AgentsCoreDeps {
   root: string
   /** `dataPaths(dataDir).agents`: holds `hooks/` and `changes/`. */
   agentsDir: string
+  /** Whether an agent's CLI is on the computer (`AgentHooksDeps`). */
+  installed?: (agentId: AgentId) => boolean
   patchHistory?: PatchHistory
   pullRequestNumber?: (cwd: string) => number | undefined
   trust: TrustGate
@@ -167,6 +169,7 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
     panelTitle: (panelId) => deps.document.panel(panelId)?.title,
     homeDir: deps.homeDir,
     isTrusted: () => deps.trust.isTrusted(),
+    installed: deps.installed,
     ...deps.hookOptions,
     onPost: ({ terminalId, agentId, pid }) =>
       presence.notePost(terminalId, agentId, pid),
@@ -183,7 +186,6 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
   }
   const promptContext = createPromptContext({
     document: deps.document,
-    relationsEnabled: () => deps.settings.panelRelationsEnabled(),
     relationRole: deps.relationRole,
     skills: deps.skills,
     panelContent: deps.panelContent,

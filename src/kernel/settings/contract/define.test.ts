@@ -35,11 +35,9 @@ describe('composed slices', () => {
   })
 
   it('default the runtime keys and validate agentHookInjection as one value', () => {
-    expect(machineSettingsTable.defaults.keepRunningWhile).toEqual(['clients'])
-    expect(machineSettingsTable.validate('keepRunningWhile', ['agents', 'always'])).toBe(true)
-    expect(machineSettingsTable.validate('keepRunningWhile', ['sometimes'])).toBe(false)
     expect(machineSettingsTable.defaults.runtimeNetwork).toBe('off')
     expect(machineSettingsTable.validate('agentHookInjection', { claude: 'on', codex: 'off' })).toBe(true)
+    expect(machineSettingsTable.validate('agentHookInjection', { claude: 'auto' })).toBe(false)
     expect(machineSettingsTable.validate('agentHookInjection', { ws1: { claude: 'on' } })).toBe(false)
   })
 
@@ -48,7 +46,7 @@ describe('composed slices', () => {
     expect(clientSettingsTable.validate('canvasGridStyle', 'dots')).toBe(true)
     expect(clientSettingsTable.validate('customShortcuts', { 'panel.new.terminal': { key: 'k', command: true, shift: false, option: false, control: false } })).toBe(true)
     expect(clientSettingsTable.validate('customShortcuts', { zoomIn: { key: 42 } })).toBe(false)
-    expect(machineSettingsTable.validate('terminalScrollback', 50)).toBe(false)
+    expect(machineSettingsTable.validate('defaultShellPath', 5)).toBe(false)
     expect(machineSettingsTable.validate('browserSearchEngine', 'brave')).toBe(true)
     expect(machineSettingsTable.validate('runtimeNetwork', 'lan')).toBe(false)
   })

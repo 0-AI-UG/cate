@@ -73,7 +73,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent takes
           await mkdir(path.dirname(image))
           await writeFile(image, Buffer.from(PNG_BASE64, 'base64'))
           await runLiveCli('git', ['init', '-q'], { cwd, env })
-          await hooks.prepareWorkspace(cwd, { [agentId]: 'on' })
+          await hooks.prepareWorkspace(cwd, {}, undefined, agentId)
           const launch = await configureHookCli(agentId, directory, cwd, env, provider, 'CATE_FIRST reply briefly')
           if (agentId === 'claude-code') launch.args.unshift('--permission-mode', 'default')
           await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve))

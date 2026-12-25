@@ -32,8 +32,8 @@ export interface UIState {
   folderMachine: string | null
   /** "Connect to a Computer": what it starts with, while it is open. */
   connectComputer: ConnectComputerRequest | null
-  /** The machine "Connect a Device" is about. */
-  connectDevice: string | null
+  /** The machine the share dialog is about. */
+  shareComputer: string | null
   /** The workspace whose sidebar row is editing its name. */
   renamingWorkspaceId: string | null
 }
@@ -62,7 +62,7 @@ export interface UIActions {
   openFolderDialog(machine: string | null): void
   openConnectComputer(request?: ConnectComputerRequest): void
   closeConnectComputer(): void
-  openConnectDevice(machine: string | null): void
+  openShareComputer(machine: string | null): void
   renameWorkspace(workspaceId: string | null): void
 }
 
@@ -77,7 +77,7 @@ export const INITIAL_UI_STATE: UIState = {
   pickerOnPage: false,
   folderMachine: null,
   connectComputer: null,
-  connectDevice: null,
+  shareComputer: null,
   renamingWorkspaceId: null,
 }
 
@@ -104,7 +104,7 @@ export const useUIStore = create<UIStore>((set, get) => ({
   openFolderDialog: (folderMachine) => set({ folderMachine }),
   openConnectComputer: (request = {}) => set({ connectComputer: request, openDialogOpen: false, folderMachine: null, overlay: null }),
   closeConnectComputer: () => set({ connectComputer: null }),
-  openConnectDevice: (connectDevice) => set({ connectDevice }),
+  openShareComputer: (shareComputer) => set({ shareComputer }),
   renameWorkspace: (renamingWorkspaceId) => set({ renamingWorkspaceId }),
 }))
 

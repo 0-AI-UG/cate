@@ -6,12 +6,13 @@
 // a dimmed backdrop. A compact title row (no bar, no divider) carries
 // the title, optional actions, and close.
 //
-// Two entry points:
-//   • <Modal>      — portaled, centered, with backdrop. The default for dialogs.
-//   • <ModalCard>  — the bare card (header + body), no portal/backdrop, for
-//                    overlays scoped to a region (e.g. the canvas lock that must
-//                    not cover the sidebar) and search palettes that bring their
-//                    own positioning.
+// Three entry points:
+//   • <Modal>       — portaled over the window, with backdrop. The default.
+//   • <PlaceDialog> — the same dialog in the place it is about (a workspace, a
+//                     page), inside a <DialogPlace>; the rest of the window
+//                     stays usable.
+//   • <ModalCard>   — the bare card (header + body), for search palettes and
+//                     tours that bring their own positioning.
 //
 // Shared class tokens (BACKDROP, CARD_SURFACE, btn, inputCls, SEGMENT) are
 // exported so even hand-rolled overlays match without a component per element.
@@ -37,6 +38,9 @@ export const CARD_SURFACE =
 
 /** Where every dialog sits: the top of the card at the same height on screen. */
 export const DIALOG_TOP = 'pt-[12vh]'
+
+/** The body of a dialog whose content is a list of rows. */
+const LIST_BODY = 'flex min-h-0 flex-1 flex-col overflow-auto px-1.5 pb-1.5 pt-0.5'
 
 /** Width of compact confirmations, pickers and workspace status cards. */
 export const COMPACT_DIALOG_WIDTH = 380
@@ -235,6 +239,46 @@ export function ModalCard({
   )
 }
 
+/** The region a dialog drawn in place covers: its card sits where every
+ *  dialog sits, over the shared backdrop (`cover`) or alone in an empty place. */
+export function DialogPlace({ cover = true, className = '', children, ...rest }: { cover?: boolean; className?: string; children: ReactNode } & Record<`data-${string}`, string | boolean | undefined>): JSX.Element {
+  return <div {...rest} className={`flex items-start justify-center overflow-y-auto ${DIALOG_TOP} ${cover ? `absolute inset-0 ${BACKDROP}` : 'min-h-full w-full'} ${className}`}>{children}</div>
+}
+
+/** A dialog in the place it is about. It is no layer of the window: Escape
+ *  (`onEscape`) and the list's keys work while focus is in it, never from
+ *  elsewhere. */
+export function PlaceDialog({ label, role = 'group', busy, width = COMPACT_DIALOG_WIDTH, onEscape, escapeLabel = 'Close', onKeyDown, ...card }: Omit<ModalCardProps, 'className' | 'showClose' | 'onClose' | 'escapeHint' | 'titleId'> & {
+  /** Accessible name. */
+  label: string | undefined
+  role?: 'group' | 'alertdialog'
+  busy?: boolean
+  width?: number
+  onKeyDown?: (event: ReactKeyboardEvent<HTMLElement>) => void
+}): JSX.Element {
+  return (
+    <section
+      role={role}
+      aria-label={label}
+      aria-busy={busy}
+      data-place-dialog
+      className="flex min-w-0 max-w-[92%] flex-col text-left"
+      style={{ width }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && onEscape) {
+          event.preventDefault()
+          event.stopPropagation()
+          onEscape()
+          return
+        }
+        onKeyDown?.(event)
+      }}
+    >
+      <ModalCard wrapTitle bodyClassName={LIST_BODY} {...card} showClose={false} escapeHint={onEscape ? escapeLabel : null} />
+    </section>
+  )
+}
+
 interface ModalProps extends Omit<ModalCardProps, 'onClose' | 'className' | 'onEscape' | 'escapeLabel' | 'escapeHint'> {
   onClose: () => void
   /** Card width (px number or CSS string). */
@@ -355,7 +399,7 @@ type ListDialogProps = Pick<ModalProps, 'onClose' | 'icon' | 'subtitle' | 'wrapT
  *  as its body and a footer of shortcuts. */
 export function ListDialog({ width = 520, children, ...props }: ListDialogProps) {
   return (
-    <Modal {...props} width={width} showClose={false} bodyClassName="flex min-h-0 flex-1 flex-col px-1.5 pb-1.5 pt-0.5">
+    <Modal {...props} width={width} showClose={false} bodyClassName={LIST_BODY}>
       {children}
     </Modal>
   )
@@ -374,9 +418,11 @@ export const ListRow = forwardRef<HTMLButtonElement, {
   detail?: ReactNode
   /** Replaces the detail's muted colour (a warning, mono). */
   detailClassName?: string
+  /** Shown at the row's end (a key, a check). */
+  trailing?: ReactNode
   active?: boolean
   danger?: boolean
-} & Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> & Record<`data-${string}`, string | boolean | undefined>>(function ListRow({ icon, label, detail, detailClassName, active: activeProp, danger = false, className = '', ...button }, ref) {
+} & Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> & Record<`data-${string}`, string | boolean | undefined>>(function ListRow({ icon, label, detail, detailClassName, trailing, active: activeProp, danger = false, className = '', ...button }, ref) {
   const active = activeProp ?? button['aria-selected'] === true
   return (
     <button
@@ -392,6 +438,7 @@ export const ListRow = forwardRef<HTMLButtonElement, {
       {icon && <span className={`flex shrink-0 ${danger ? '' : 'text-muted'}`}>{icon}</span>}
       <span className="truncate">{label}</span>
       {detail && <span className={`min-w-0 truncate text-[12px] ${detailClassName ?? MUTED_TEXT}`}>{detail}</span>}
+      {trailing && <span className="ml-auto flex shrink-0 items-center text-muted">{trailing}</span>}
     </button>
   )
 })

@@ -1,17 +1,12 @@
-// The settings the canvas reads: client settings (grid, snapping, ...) and
-// those of the machine a workspace is on. The client shell installs its
-// stores; until then defaults apply.
+// The client settings the canvas reads (grid, snapping, ...). The client shell
+// installs its store; until then defaults apply.
 
-import type { MachineSettings } from '@panels/settings'
 import { clientSettingsTable, type ClientSettingKey, type ClientSettings } from '../../../../settings'
-import type { ClientSettingsStore, MachineSettingsMirror } from '@kernel/settings/client'
+import type { ClientSettingsStore } from '@kernel/settings/client'
 
-type WorkspaceSource = Pick<MachineSettingsMirror<MachineSettings>, 'get' | 'subscribe'>
-
-/** The kernel settings stores, as the shell holds them. */
+/** The kernel settings store, as the shell holds it. */
 export interface CanvasSettingsSources {
-  client: Pick<ClientSettingsStore<ClientSettings>, 'get' | 'subscribe'> & Partial<Pick<ClientSettingsStore<ClientSettings>, 'set'>>
-  workspace?(workspaceId: string): WorkspaceSource | null
+  client: Pick<ClientSettingsStore<ClientSettings>, 'get' | 'subscribe'>
 }
 
 let sources: CanvasSettingsSources | null = null
@@ -33,18 +28,9 @@ export function canvasSetting<K extends ClientSettingKey>(key: K): ClientSetting
   return sources ? sources.client.get(key) : clientSettingsTable.defaults[key]
 }
 
-export function setCanvasSetting<K extends ClientSettingKey>(key: K, value: ClientSettings[K]): void {
-  sources?.client.set?.(key, value)
-}
-
 /** Fires on any client settings change or a new install. */
 export function subscribeCanvasSettings(listener: () => void): () => void {
   return subscribeSources(listener)
-}
-
-/** The installed settings of the machine a workspace is on, null without one. */
-export function workspaceSettingsSource(workspaceId: string): WorkspaceSource | null {
-  return sources?.workspace?.(workspaceId) ?? null
 }
 
 function subscribeSources(listener: () => void): () => void {

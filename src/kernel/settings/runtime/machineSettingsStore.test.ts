@@ -41,9 +41,9 @@ it('refuses unknown keys and invalid values with rejected', () => {
 })
 
 it('drops invalid keys from a hand-edited file', () => {
-  fs.writeFileSync(file, JSON.stringify({ terminalScrollback: 5, defaultShellPath: '/bin/x', junk: 1 }))
+  fs.writeFileSync(file, JSON.stringify({ cliEnabled: 5, defaultShellPath: '/bin/x', junk: 1 }))
   const store = createMachineSettingsStore({ file, table: machineSettingsTable })
-  expect(store.get('terminalScrollback')).toBe(2000)
+  expect(store.get('cliEnabled')).toBe(true)
   expect(store.get('defaultShellPath')).toBe('/bin/x')
   store.dispose()
 })
@@ -55,12 +55,12 @@ it('handlers emit a snapshot, then each edit as a patch', () => {
   const stop = handlers.subscribe((e) => events.push(e))
   handlers.set({ key: 'runtimeNetwork', value: 'sameNetwork' })
   handlers.set({ key: 'runtimeNetwork', value: 'sameNetwork' })
-  handlers.set({ key: 'panelRelationsEnabled', value: false })
+  handlers.set({ key: 'cliEnabled', value: false })
   stop()
   expect(events[0]).toMatchObject({ kind: 'snapshot', rev: 0 })
   expect(events.slice(1)).toEqual([
     { kind: 'change', rev: 1, change: { runtimeNetwork: 'sameNetwork' } },
-    { kind: 'change', rev: 2, change: { panelRelationsEnabled: false } },
+    { kind: 'change', rev: 2, change: { cliEnabled: false } },
   ])
   expect(handlers.getAll().runtimeNetwork).toBe('sameNetwork')
   store.dispose()

@@ -6,7 +6,7 @@ import { storedShortcut } from '@kernel/interaction/contract'
 import { registerActions } from '@client/host'
 import { SettingsSearchContext } from '../../../kernel/interaction'
 import { handleShortcutKey } from '../../actions/useShortcuts'
-import { ShortcutsPage } from './ShortcutsPage'
+import { ShortcutsSetting } from './ShortcutsSetting'
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 Object.defineProperty(navigator, 'platform', { value: 'MacIntel', configurable: true })
@@ -28,7 +28,7 @@ beforeEach(() => {
   root = createRoot(host)
   act(() => root.render(
     <SettingsSearchContext.Provider value={{ query: 'rec ', sectionMatched: false }}>
-      <ShortcutsPage />
+      <ShortcutsSetting />
     </SettingsSearchContext.Provider>,
   ))
   // The window's keyboard, registered before the recorder's listener.

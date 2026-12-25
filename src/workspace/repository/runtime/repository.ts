@@ -1,7 +1,7 @@
 // The repository runtime: git and `gh` behind trust, status monitors, and the
 // worktree lifecycle, which writes `WorktreeMeta` status through the document
 // so every client sees a create or remove in progress. Trust is enforced
-// here, not at the capability: the `git` and `github` it hands out refuse
+// here, not at the capability: the `git` it hands out refuses
 // every call while the workspace is untrusted, and the monitors run no git
 // until it is trusted.
 
@@ -31,7 +31,7 @@ import {
 } from '../contract'
 import { nextWorktreeColor } from './worktreeColor'
 import { createGitHost, type GitHost } from './git'
-import { createGithubHost, type GithubHost } from './github'
+import { pullRequestContext as fetchPullRequestContext } from './github'
 import { createStatusMonitors, type StatusMonitors } from './statusMonitor'
 
 export interface RepositoryTrust {
@@ -63,7 +63,6 @@ export interface RepositoryRuntimeDeps {
   trust: RepositoryTrust
   paths: RepositoryPathScope
   document: DocumentWriter
-  settings: { get(key: 'closeWorktreePanelsOnDelete'): boolean }
   /** Fails `dirty` when removing these panels would lose work not in
    *  `discard`. */
   checkRemoval(removing: ReadonlySet<PanelId>, discard: ReadonlySet<PanelId>): Promise<void>
@@ -90,9 +89,6 @@ const GIT_READS = [
 
 /** The git the rest of the runtime gets: every call needs trust. */
 export type RepositoryGit = Pick<GitHost, (typeof GIT_WRITES)[number] | (typeof GIT_READS)[number]>
-/** The `gh` the rest of the runtime gets: every call needs trust. */
-export type RepositoryGithub = Pick<GithubHost, 'connection' | 'pullRequests' | 'loginState' | 'startLogin' | 'cancelLogin'>
-  & { pullRequestContext(repository: string, number: number): Promise<PullRequestContext | null> }
 
 type CreateParams = ParamsOf<VcsCapability['methods']['worktreeCreate']>
 type RemoveParams = ParamsOf<VcsCapability['methods']['worktreeRemove']>
@@ -101,7 +97,8 @@ export interface RepositoryRuntime {
   readonly root: string
   readonly git: RepositoryGit
   readonly patchHistory: PatchHistory
-  readonly github: RepositoryGithub
+  /** A pull request of this repository; null when it is another one's. */
+  pullRequestContext(repository: string, number: number): Promise<PullRequestContext | null>
   /** Status monitors; they read nothing while the workspace is untrusted. */
   readonly monitors: Pick<StatusMonitors, 'subscribe' | 'kick'>
   /** Trust was granted or revoked: monitors resume, or stop reading. */
@@ -132,7 +129,6 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
     removeCheckout: (p) => deps.paths.removeCheckout(p),
     prepareCateDir: deps.prepareCateDir,
   })
-  const rawGithub = createGithubHost({ env: deps.env })
 
   const gated = <A extends unknown[], R>(fn: (...args: A) => R) => (...args: A): R => {
     trust.requireTrusted()
@@ -143,17 +139,8 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
     ...GIT_WRITES.map((name) => [name, gated((p: unknown) =>
       write(() => (raw[name] as (p: unknown) => Promise<unknown>)(p)).finally(() => monitors.kick()))]),
   ]) as unknown as RepositoryGit
-  const github: RepositoryGithub = {
-    connection: gated(() => rawGithub.connection()),
-    pullRequests: gated((refresh?: boolean) => rawGithub.pullRequests(refresh)),
-    loginState: gated((owner: number) => rawGithub.loginState(owner)),
-    startLogin: gated((owner: number) => rawGithub.startLogin(owner)),
-    cancelLogin: gated((owner: number) => rawGithub.cancelLogin(owner)),
-    pullRequestContext: gated(async (repository: string, number: number) => {
-      if (!(await raw.isRepo({}))) return null
-      return rawGithub.pullRequestContext(root, repository, number)
-    }),
-  }
+  const pullRequestContext = gated(async (repository: string, number: number) =>
+    (await raw.isRepo({})) ? fetchPullRequestContext(deps.env(), root, repository, number) : null)
 
   async function snapshot(cwd: string): Promise<RepoStatus> {
     if (!(await raw.isRepo({ cwd }))) return EMPTY_REPO_STATUS
@@ -267,7 +254,7 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
 
   /** Before the panels of `worktreeIds` go: see `worktreeRemove`. */
   async function checkPanels(worktreeIds: readonly string[], discard: readonly PanelId[] | undefined): Promise<void> {
-    if (!discard || !deps.settings.get('closeWorktreePanelsOnDelete')) return
+    if (!discard) return
     const doc = document.get()
     const bound = worktreeIds.flatMap((id) => panelsBoundTo(doc, id).map((panel) => panel.id))
     await deps.checkRemoval(removalSet(doc, bound), new Set(discard))
@@ -334,11 +321,7 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
           result.branchDeleteError = errorText(err)
         }
       }
-      await applyAll(worktreeRemovalChanges(document.get(), meta.id, {
-        closePanels: deps.settings.get('closeWorktreePanelsOnDelete'),
-        root,
-        discard: params.discard,
-      }))
+      await applyAll(worktreeRemovalChanges(document.get(), meta.id, params.discard))
       return result
     }).finally(() => monitors.kick()))
   }
@@ -355,11 +338,10 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
       const orphans = worktrees().filter((w) =>
         w.status === 'ready' && !samePath(w.path, root) && !liveKeys.has(pathKey(w.path)))
       await checkPanels(orphans.map((orphan) => orphan.id), discard)
-      const closePanels = deps.settings.get('closeWorktreePanelsOnDelete')
       const changes: DocChange[] = []
       for (const orphan of orphans) {
         deps.paths.removeCheckout(orphan.path)
-        changes.push(...worktreeRemovalChanges(document.get(), orphan.id, { closePanels, root, discard }))
+        changes.push(...worktreeRemovalChanges(document.get(), orphan.id, discard))
       }
       await applyAll(changes)
       return { output, removed: orphans.map((w) => w.id) }
@@ -371,7 +353,6 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
    *  stopped midway: a checkout git lists becomes ready, a missing one is
    *  dropped, and a removal is finished (its branch is kept). */
   async function finishInterrupted(live: { path: string }[]): Promise<void> {
-    const closePanels = deps.settings.get('closeWorktreePanelsOnDelete')
     for (const meta of worktrees()) {
       if (meta.status === 'ready') continue
       const listed = live.some((w) => samePath(w.path, meta.path))
@@ -382,7 +363,7 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
         }
         if (listed) await raw.removeWorktree({ targetPath: meta.path, force: true })
         else deps.paths.removeCheckout(meta.path)
-        await applyAll(worktreeRemovalChanges(document.get(), meta.id, { closePanels, root }))
+        await applyAll(worktreeRemovalChanges(document.get(), meta.id))
       } catch (err) {
         deps.log?.warn('finishing the interrupted %s of %s failed: %s', meta.status, meta.path, errorText(err))
       }
@@ -409,7 +390,7 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
     root,
     git,
     patchHistory: { snapshot: gated((cwd, dir) => raw.patchHistory.snapshot(cwd, dir)), capture: gated((cwd, files) => raw.patchHistory.capture(cwd, files)), reconcile: gated((cwd, patches) => raw.patchHistory.reconcile(cwd, patches)) },
-    github,
+    pullRequestContext,
     monitors,
     trustChanged: () => monitors.kick(),
     resolveDir: async (cwd) => deps.paths.resolveDir(cwd ?? root),
@@ -418,10 +399,7 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
     pruneWorktrees,
     reconcileWorktrees,
     snapshot,
-    dispose() {
-      monitors.dispose()
-      rawGithub.dispose()
-    },
+    dispose: () => monitors.dispose(),
   }
 }
 
@@ -429,10 +407,10 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
-/** The `vcs` capability: the repository runtime's git, gh and monitors,
+/** The `vcs` capability: the repository runtime's git and monitors,
  *  which check trust themselves. */
 export function vcsCapabilityImpl(repo: RepositoryRuntime): CapabilityImpl<VcsCapability> {
-  const { git, github } = repo
+  const { git } = repo
   return {
     ...git,
     async fileDiff(params) {
@@ -442,15 +420,7 @@ export function vcsCapabilityImpl(repo: RepositoryRuntime): CapabilityImpl<VcsCa
     worktreeCreate: (p) => repo.createWorktree(p),
     worktreeRemove: (p) => repo.removeWorktree(p),
     worktreePrune: (p) => repo.pruneWorktrees(p ?? {}),
-    prContext: ({ repository, number }) => github.pullRequestContext(repository, number),
-    githubConnection: () => github.connection(),
-    githubLogin: ({ operation }, ctx) => {
-      const owner = ctx.connection.id
-      if (operation === 'start') return github.startLogin(owner)
-      if (operation === 'cancel') github.cancelLogin(owner)
-      return github.loginState(owner)
-    },
-    pullRequests: ({ refresh }) => github.pullRequests(refresh === true),
+    prContext: ({ repository, number }) => repo.pullRequestContext(repository, number),
     status: async ({ cwd }, sink) => {
       const dir = await repo.resolveDir(cwd)
       let rev = -1

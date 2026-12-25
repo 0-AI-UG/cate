@@ -43,7 +43,7 @@ it('carries every workspace, open or not, and each panel and worktree in the col
   ])
   const ws = attachTestWorkspace('ws', doc)
   const entry = (id: string, name: string, open: boolean) => ({ id, machine: 'm', root: '/repo', name, open, lastOpenedAt: 0, work: [], devices: [] })
-  const settings: Record<string, unknown> = { worktreeTint: true, linkOpenTarget: 'ask' }
+  const settings: Record<string, unknown> = { linkOpenTarget: 'ask' }
   const machine = { key: 'm', getState: () => ({ kind: 'connected', runtimeVersion: '1' }) }
   const connection = { workspaceId: 'ws', machine, workspaceRoot: '/repo', getState: () => ({ kind: 'connected', runtimeVersion: '1' }) } as unknown as WorkspaceConnection
   const client = {
@@ -58,8 +58,7 @@ it('carries every workspace, open or not, and each panel and worktree in the col
   const theme = BUILT_IN_BY_ID[DEFAULT_DARK_THEME_ID]
   const parts = {
     agents: { agents: () => [] },
-    relations: { enabled: () => false },
-    computers: { facts: () => ({ power: null, push: null, whenClosed: null }) },
+    computers: { facts: () => ({ power: null, push: null }) },
     links: { prompt: () => null },
     threads: { snapshot: () => ({ threads: [], unreportedAgents: null, search: { query: '', workspaceIds: [] } }) },
     appearance: { theme: () => theme },
@@ -70,9 +69,7 @@ it('carries every workspace, open or not, and each panel and worktree in the col
     expect(state.machines).toMatchObject([{ id: 'm', name: 'studio', connection: { kind: 'connected' } }])
     expect(state.workspaces.map((w) => [w.id, w.machine, w.open, w.connection.kind])).toEqual([['ws', 'm', true, 'connected'], ['old', 'm', false, 'closed']])
     expect(state.workspaces[0].worktrees.map((w) => [w.id, w.color])).toEqual([['main', colorHex(worktreeColor('green', theme)!)], ['feat', blue]])
-    expect(state.workspaces[0].panels![0]).toMatchObject({ id: 't', worktreeId: 'feat', tint: blue })
-    settings.worktreeTint = false
-    expect(snapshotOf(client, parts).workspaces[0].panels![0].tint).toBeNull()
+    expect(state.workspaces[0].panels![0]).toMatchObject({ id: 't', worktreeId: 'feat' })
   } finally {
     ws.detach()
     installClientIdentity(null)

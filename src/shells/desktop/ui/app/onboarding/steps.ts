@@ -56,8 +56,7 @@ export const ONBOARDING_STEPS: OnboardingStep[] = [
   },
   {
     id: 'phone',
-    // The sidebar's button, or this computer's heading (whose menu has it).
-    target: '[data-onboarding="connect-device"], [data-machine="this"]',
+    target: '[data-onboarding="share"]',
     title: 'Take it with you',
     body: 'Connect your phone or another computer to follow your agents from there.',
   },

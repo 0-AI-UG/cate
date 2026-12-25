@@ -8,20 +8,30 @@ export interface AgentSetupAuthentication {
   method?: string
   detail?: string
 }
-export interface AgentSetupInfo {
+/** An agent CLI as the computer has it: installed or not, and its account. */
+export interface AgentCliInfo {
   agentId: AgentId
   displayName: string
   downloadUrl: string
   installation: { status: 'missing' | 'installed' | 'error'; version?: string; executable?: string; detail?: string }
   authentication: AgentSetupAuthentication
-  hooksReady?: boolean
   canLogin: boolean
   canInstall: boolean
 }
+/** The agent CLIs of a computer, the same for all its workspaces. */
+export interface AgentClisState {
+  agents: AgentCliInfo[] | null
+  error: string | null
+}
+/** A CLI as a workspace sees it. */
+export interface AgentSetupInfo extends AgentCliInfo {
+  /** Cate's hooks would run in the workspace's folder. */
+  hooksReady: boolean
+}
 export interface AgentSetupSnapshot {
-  host: { name: string; platform: string; arch: string }
   agents: AgentSetupInfo[]
-  operations?: AgentSetupOperation[]
+  /** Installs and sign-ins, which run in a terminal of the workspace. */
+  operations: AgentSetupOperation[]
 }
 export interface AgentSetupOperation {
   id: string
@@ -33,7 +43,8 @@ export interface AgentSetupOperation {
   startedAt: string
 }
 
-/** Runtime-owned CLI availability; clients only mirror this state. */
+/** What a workspace can start: its computer's CLIs with what depends on its
+ *  folder. Runtime-owned; clients only mirror this state. */
 export interface AgentAvailability {
   snapshot: AgentSetupSnapshot | null
   types: import('./launch').AgentTypeInfo[]

@@ -90,7 +90,7 @@ still be running; a new Appium session requires updating the session file.
 
 For the pairing video, use a computer whose only workspace is
 `cate-review-demo`: connecting shows all of a computer's workspaces. Create a
-fresh code there with Connect a Device, then Show a code, and put it in a
+fresh code there with Share, then Show a code, and put it in a
 private file outside the repository (mode `0600`).
 On the phone, open Add → Connect a computer before recording. This keeps
 other computers and their workspaces out of the video. Then run:

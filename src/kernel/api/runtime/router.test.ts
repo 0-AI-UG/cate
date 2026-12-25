@@ -27,7 +27,6 @@ const panelLike = defineCateApi(
 
 const ALL_ON: Record<string, unknown> = {
   cliEnabled: true,
-  cliControlEnabled: true,
   cliNotifyEnabled: true,
 }
 
@@ -57,7 +56,7 @@ function setup(panels: ApiPanelInfo[] = []) {
 }
 
 describe('ApiRouter gating', () => {
-  it('denies CLI callers when the master switch is off', async () => {
+  it('denies CLI callers when the CLI is off', async () => {
     const { router, settings, cli } = setup([{ id: 'term-1', type: 'terminal' }])
     settings.cliEnabled = false
     await expect(router.call(cli.caller, 'cate.terminal.read', { panelId: 'term-1' })).rejects.toMatchObject({
@@ -66,24 +65,15 @@ describe('ApiRouter gating', () => {
     })
   })
 
-  it('checks the control switch for control methods', async () => {
-    const { router, settings, cli } = setup([{ id: 'term-1', type: 'terminal' }])
-    settings.cliControlEnabled = false
-    await expect(router.call(cli.caller, 'cate.terminal.read', { panelId: 'term-1' })).resolves.toBeDefined()
-    await expect(router.call(cli.caller, 'cate.terminal.type', { panelId: 'term-1', text: 'x' })).rejects.toThrow(
-      /^cli-control-disabled/,
-    )
-  })
-
-  it('needs the opt-in on top of the control switch', async () => {
+  it('needs the opt-in on top of the CLI switch', async () => {
     const { router, settings, cli } = setup([{ id: 'term-1', type: 'terminal' }])
     const wipe = () => router.call(cli.caller, 'cate.terminal.wipe', { panelId: 'term-1' })
     settings.cliNotifyEnabled = false
     await expect(wipe()).rejects.toThrow(/^notify-disabled/)
     settings.cliNotifyEnabled = true
-    settings.cliControlEnabled = false
-    await expect(wipe()).rejects.toThrow(/^cli-control-disabled/)
-    settings.cliControlEnabled = true
+    settings.cliEnabled = false
+    await expect(wipe()).rejects.toThrow(/^cli-disabled/)
+    settings.cliEnabled = true
     await expect(wipe()).resolves.toEqual({ panelId: 'term-1', method: 'wipe' })
   })
 

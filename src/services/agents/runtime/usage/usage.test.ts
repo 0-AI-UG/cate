@@ -152,14 +152,14 @@ describe('workspace usage', () => {
   }
 
   const service = (options: { fetchRates?: () => Promise<unknown> } = {}) => createAgentUsage({
-    root, dataDir: data, homeDir: home, stores: AGENT_SESSION_STORES, env: () => ({}),
+    dataDir: data, homeDir: home, stores: AGENT_SESSION_STORES, env: () => ({}),
     fetchRates: options.fetchRates ?? (async () => RATES), now: () => Date.parse('2026-10-11T00:00:00Z'),
   })
 
   it('counts every agent CLI\'s sessions that ran in the workspace or its worktrees', async () => {
     await seedStores(Date.parse('2026-10-10T12:00:00Z'))
     const input = { sinceDay: '2026-10-01', untilDay: '2026-10-10', timeZone: 'UTC' }
-    const summary = await service().summary(input)
+    const summary = await service().summary(root, input)
 
     expect(Object.fromEntries(summary.stores.map((a) => [a.agent, [a.status, a.sessions]]))).toEqual({
       'claude-code': ['ok', 2], codex: ['ok', 1], opencode: ['ok', 1], pi: ['missing', 0],
@@ -181,7 +181,7 @@ describe('workspace usage', () => {
     expect(summary.daily[0].byAgent.codex?.costUsd).toBeCloseTo(byAgent.codex.costUsd)
 
     // A later scan reads the cache, and an offline one keeps the saved rates.
-    const warm = await service({ fetchRates: async () => { throw new Error('offline') } }).summary(input)
+    const warm = await service({ fetchRates: async () => { throw new Error('offline') } }).summary(root, input)
     expect(warm.pricing.status).toBe('cached')
     expect(warm.agents).toEqual(summary.agents)
     expect(warm.models).toEqual(summary.models)

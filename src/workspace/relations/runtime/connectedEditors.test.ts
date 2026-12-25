@@ -45,10 +45,8 @@ describe('connected editors', () => {
   it('shares editors that flow to a terminal and stops when disconnected', async () => {
     const e1 = fakeEditor()
     const img = fakeEditor()
-    let enabled = true
     const service = createConnectedEditors({
       document,
-      enabled: () => enabled,
       editor: (id) => (id === 'ed' ? e1.editor : id === 'img' ? img.editor : undefined),
       relationRole,
     })
@@ -66,11 +64,6 @@ describe('connected editors', () => {
     await flushMicrotasks()
     expect(e1.calls).toEqual([true, false])
 
-    document.apply(relate('r3', 'ed', 'term'))
-    await flushMicrotasks()
-    enabled = false
-    service.reconcile()
-    expect(e1.calls).toEqual([true, false, true, false])
     service.dispose()
   })
 
@@ -78,7 +71,6 @@ describe('connected editors', () => {
     const editors = { through: fakeEditor(), other: fakeEditor(), loose: fakeEditor() }
     const service = createConnectedEditors({
       document,
-      enabled: () => true,
       editor: (id) => editors[id as keyof typeof editors]?.editor,
       relationRole,
     })
@@ -99,18 +91,14 @@ describe('connected editors', () => {
     service.dispose()
   })
 
-  it('shares whatever the context delivery of the terminal, and flushes nothing while connections are off', async () => {
+  it('shares whatever the context delivery of the terminal', async () => {
     const editor = fakeEditor(false)
-    let enabled = true
-    const service = createConnectedEditors({ document, enabled: () => enabled, editor: () => editor.editor, relationRole })
+    const service = createConnectedEditors({ document, editor: () => editor.editor, relationRole })
     document.apply(add('term', 'terminal', { [RELATION_CONTEXT_MODE_FIELD]: 'off' }))
     document.apply(add('ed', 'editor'))
     document.apply(relate('r1', 'ed', 'term'))
     await flushMicrotasks()
     expect(editor.calls).toEqual([true])
-    enabled = false
-    await service.flush('term')
-    expect(editor.flushes()).toBe(0)
     service.dispose()
   })
 
@@ -118,7 +106,7 @@ describe('connected editors', () => {
     const good = fakeEditor(true)
     const bad = fakeEditor(false)
     const editors: Record<string, SharedEditor> = { a: good.editor, b: bad.editor }
-    const service = createConnectedEditors({ document, enabled: () => true, editor: (id) => editors[id], relationRole })
+    const service = createConnectedEditors({ document, editor: (id) => editors[id], relationRole })
     document.apply(add('agent', 'terminal'))
     document.apply(add('a', 'editor'))
     document.apply(relate('r1', 'a', 'agent'))

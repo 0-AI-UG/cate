@@ -1,6 +1,8 @@
-// GitHub through the host's `gh` login: connection state, the account's pull
-// requests, device-code sign-in and PR context for a repository.
+// GitHub through the machine's `gh` login: the account (one per daemon, asked
+// in the home folder) with its state, pull requests and device-code sign-in;
+// and a pull request's context for a workspace's repository.
 
+import type { CapabilityImpl } from '@kernel/rpc/runtime'
 import { spawn, type ChildProcess } from 'node:child_process'
 import os from 'node:os'
 import {
@@ -11,18 +13,17 @@ import {
   type GitHubLoginState,
   type PullRequestContext,
   type PullRequestsResult,
+  type githubCapability,
 } from '../contract'
 import { execTool, toolEnv } from './tools'
 
-export interface GithubHost {
+export interface GithubAccount {
   connection(): Promise<GitHubConnection>
   pullRequests(refresh?: boolean): Promise<PullRequestsResult>
   /** Logins are per owner (a client connection). */
   loginState(owner: number): GitHubLoginState
   startLogin(owner: number): GitHubLoginState
   cancelLogin(owner: number): void
-  /** `root` must already be validated against the workspace. */
-  pullRequestContext(root: string, repository: string, number: number): Promise<PullRequestContext | null>
   /** The github.com token `gh` would use, for anonymous-tolerant API calls. */
   token(): Promise<string | undefined>
   dispose(): void
@@ -34,7 +35,7 @@ interface Login {
   timer?: ReturnType<typeof setTimeout>
 }
 
-export function createGithubHost(deps: { env: () => NodeJS.ProcessEnv }): GithubHost {
+export function createGithubAccount(deps: { env: () => NodeJS.ProcessEnv }): GithubAccount {
   const gh = async (args: string[]): Promise<string> =>
     (await execTool('gh', args, { cwd: os.homedir(), env: toolEnv(deps.env()), timeout: 30_000, maxBuffer: 4 * 1024 * 1024 })).stdout
 
@@ -42,7 +43,7 @@ export function createGithubHost(deps: { env: () => NodeJS.ProcessEnv }): Github
   let pending: Promise<PullRequestsResult> | undefined
   const logins = new Map<number, Login>()
 
-  const host: GithubHost = {
+  const host: GithubAccount = {
     async connection() {
       let version: string
       try { version = (await gh(['--version'])).split('\n')[0].trim() }
@@ -132,19 +133,6 @@ export function createGithubHost(deps: { env: () => NodeJS.ProcessEnv }): Github
       return login.state
     },
 
-    async pullRequestContext(root, repository, number) {
-      if (!/^[\w.-]+\/[\w.-]+$/.test(repository) || !Number.isSafeInteger(number) || number < 1) throw new Error('Invalid pull request')
-      const options = { cwd: root, env: toolEnv(deps.env()), timeout: 120_000 }
-      let remote: string
-      try { remote = (await execTool('git', ['remote', 'get-url', 'origin'], options)).stdout }
-      catch { return null }
-      if (githubRepository(remote) !== repository.toLowerCase()) return null
-      const data = JSON.parse((await execTool('gh', ['pr', 'view', String(number), '--repo', repository, '--json', 'headRefName,baseRefOid'], options)).stdout)
-      if (typeof data.headRefName !== 'string' || !/^[a-f0-9]{40,64}$/.test(data.baseRefOid)) throw new Error('GitHub returned invalid pull request details')
-      await execTool('git', ['fetch', 'origin', data.baseRefOid], options)
-      return { headRefName: data.headRefName, baseOid: data.baseRefOid }
-    },
-
     async token() {
       const env = deps.env()
       const token = env.GH_TOKEN || env.GITHUB_TOKEN
@@ -161,4 +149,33 @@ export function createGithubHost(deps: { env: () => NodeJS.ProcessEnv }): Github
     },
   }
   return host
+}
+
+export function githubCapabilityImpl(github: GithubAccount): CapabilityImpl<typeof githubCapability> {
+  return {
+    connection: () => github.connection(),
+    login: ({ operation }, ctx) => {
+      const owner = ctx.connection.id
+      if (operation === 'start') return github.startLogin(owner)
+      if (operation === 'cancel') github.cancelLogin(owner)
+      return github.loginState(owner)
+    },
+    pullRequests: ({ refresh }) => github.pullRequests(refresh === true),
+  }
+}
+
+/** A pull request of the repository checked out at `root`, its base fetched;
+ *  null when `origin` is another one. `root` must already be validated against
+ *  the workspace. */
+export async function pullRequestContext(processEnv: NodeJS.ProcessEnv, root: string, repository: string, number: number): Promise<PullRequestContext | null> {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repository) || !Number.isSafeInteger(number) || number < 1) throw new Error('Invalid pull request')
+  const options = { cwd: root, env: toolEnv(processEnv), timeout: 120_000 }
+  let remote: string
+  try { remote = (await execTool('git', ['remote', 'get-url', 'origin'], options)).stdout }
+  catch { return null }
+  if (githubRepository(remote) !== repository.toLowerCase()) return null
+  const data = JSON.parse((await execTool('gh', ['pr', 'view', String(number), '--repo', repository, '--json', 'headRefName,baseRefOid'], options)).stdout)
+  if (typeof data.headRefName !== 'string' || !/^[a-f0-9]{40,64}$/.test(data.baseRefOid)) throw new Error('GitHub returned invalid pull request details')
+  await execTool('git', ['fetch', 'origin', data.baseRefOid], options)
+  return { headRefName: data.headRefName, baseOid: data.baseRefOid }
 }

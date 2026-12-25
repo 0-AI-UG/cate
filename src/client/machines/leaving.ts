@@ -1,7 +1,6 @@
 // What leaving or stopping workspaces would end. Every machine decides for
 // itself whether a workspace closes once this device leaves it
-// (`workspaces.whenLeft`: its `keepRunningWhile`, other devices, keep-awake
-// requests); the client only collects the answers, so a shell can warn before
+// (`workspaces.whenLeft`: other devices, keep-awake requests, a server); the client only collects the answers, so a shell can warn before
 // work ends.
 
 import { folderName, overlapWords, type Connections, type WorkspaceConnection } from '@client/connections'
@@ -81,17 +80,30 @@ export async function forgetWarning(
   }
 }
 
-/** The question before a workspace is taken off its machine's list: it also
+/** The question before workspaces are taken off their machine's list: it also
  *  ends what runs there. */
-export async function removeWarning(machines: Pick<MachineList, 'get' | 'machine' | 'work'>, workspaceId: string): Promise<{ message: string; detail: string }> {
-  const entry = machines.get(workspaceId)
-  const work = await inTime(machines.work(workspaceId)) ?? entry?.work ?? []
+export async function removeWarning(machines: Pick<MachineList, 'get' | 'machine' | 'work'>, ids: readonly string[]): Promise<{ message: string; detail: string }> {
+  const removing = await Promise.all(ids.map(async (id) => {
+    const entry = machines.get(id)
+    return { id, name: entry?.name ?? 'the workspace', work: await inTime(machines.work(id)) ?? entry?.work ?? [] }
+  }))
+  if (removing.length === 1) {
+    const [{ id, name, work }] = removing
+    return {
+      message: `Remove ${name} from ${machines.machine(machineOf(id))?.name ?? 'its computer'}?`,
+      detail: [
+        ...(work.length > 0 ? [`Still running: ${workSummary(work)}. Removing it ends that.`] : []),
+        'It is removed for every device. Its files stay where they are.',
+      ].join(' '),
+    }
+  }
+  const running = removing.filter(({ work }) => work.length > 0)
   return {
-    message: `Remove ${entry?.name ?? 'the workspace'} from ${machines.machine(machineOf(workspaceId))?.name ?? 'its computer'}?`,
+    message: `Remove ${removing.length} workspaces?`,
     detail: [
-      ...(work.length > 0 ? [`Still running: ${workSummary(work)}. Removing it ends that.`] : []),
-      'It is removed for every device. Its files stay where they are.',
-    ].join(' '),
+      ...(running.length > 0 ? ['Removing them ends what still runs:', ...running.map(({ name, work }) => `${name}: ${workSummary(work)}`), ''] : []),
+      'They are removed for every device. Their files stay where they are.',
+    ].join('\n'),
   }
 }
 
@@ -167,14 +179,14 @@ export function workSummary(work: readonly RunningWork[], max = 3): string {
 }
 
 /** The warning before leaving `stopping`, in words every shell can show:
- *  `verb` is what the person does (close or hide the workspaces, quit the
- *  app, forget the computer). */
-export function stoppingWarning(stopping: readonly StoppingWorkspace[], verb: 'close' | 'hide' | 'quit' | 'forget'): { message: string; detail: string } {
+ *  `verb` is what the person does (close the workspaces, quit the app,
+ *  forget the computer). */
+export function stoppingWarning(stopping: readonly StoppingWorkspace[], verb: 'close' | 'quit' | 'forget'): { message: string; detail: string } {
   const one = stopping.length === 1 ? stopping[0] : null
-  const action = { close: 'Closing', hide: 'Hiding', quit: 'Quitting', forget: 'Forgetting' }[verb]
+  const action = { close: 'Closing', quit: 'Quitting', forget: 'Forgetting' }[verb]
   const lines = one ? [`Still running: ${workSummary(one.work)}.`] : ['Still running:', ...stopping.map((w) => `${w.name}: ${workSummary(w.work)}`)]
   return {
     message: one ? `${action} stops ${one.name}` : `${action} stops ${stopping.length} workspaces`,
-    detail: [...lines, '', 'Keep workspaces running via Availability → After closing.'].join('\n'),
+    detail: [...lines, '', 'To keep it running, turn on “Keep awake” first.'].join('\n'),
   }
 }

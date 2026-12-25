@@ -58,6 +58,7 @@ export class FakeMachine {
     this.server.register(runtimeCapability, {
       info: () => this.answers ? this.info as RuntimeStatus : new Promise<never>(() => {}),
       stop: unused, update: unused, updateProgress: () => null, perf: unused,
+      clients: (_params, sink, _ctx) => { sink.emit(this.info.clients ?? []) },
       lifecycle: (_params, sink, _ctx) => { this.lifecycle.add(sink); return () => { this.lifecycle.delete(sink) } },
     })
     const change = (id: string, patch: Partial<WorkspaceEntry>) => this.setList(this.list.map((w) => (w.id === id ? { ...w, ...patch } : w)))

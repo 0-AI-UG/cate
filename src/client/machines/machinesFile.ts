@@ -25,8 +25,6 @@ export interface MachinesFile {
   machines: StoredMachine[]
   /** Sidebar order by workspace id; the others follow, machine by machine. */
   order: string[]
-  /** Workspaces the sidebar does not show on this device. */
-  hidden: string[]
 }
 
 const isStr = (v: unknown): v is string => typeof v === 'string' && v.length > 0
@@ -64,5 +62,5 @@ export function readMachinesFile(value: unknown): MachinesFile {
         : []),
     })
   }
-  return { machines: [...machines.values()], order: strings(raw.order), hidden: strings(raw.hidden) }
+  return { machines: [...machines.values()], order: strings(raw.order) }
 }

@@ -1,5 +1,5 @@
-// Whether the runtime's machine sleeps on its own, so
-// settings can speak of keeping it awake or not: macOS and Windows do; Linux
+// Whether the runtime's machine sleeps on its own. One that does not is a
+// server, whose workspaces run until someone stops them. macOS and Windows do; Linux
 // does with a battery, a graphical session or under WSL (its Windows host
 // sleeps). A server does not.
 

@@ -1,6 +1,7 @@
 import { RpcError } from '@kernel/rpc/contract'
 import type { CapabilityImpl, ConnectionInfo, RpcServer } from '@kernel/rpc/runtime'
-import { buildVersion, compareSemver, isBuildId, type RuntimeStatus, type RuntimeStopReason, type RuntimeUpdateProgress, type runtimeCapability } from '../contract'
+import type { LifecycleBus } from '@kernel/lifecycle/contract'
+import { buildVersion, compareSemver, isBuildId, type RuntimeClientInfo, type RuntimeStatus, type RuntimeStopReason, type RuntimeUpdateProgress, type runtimeCapability } from '../contract'
 import type { NetworkEndpoint } from '@runtime/transports/contract'
 import type { PerfSampler } from './perf'
 
@@ -9,10 +10,11 @@ export interface RuntimeCapabilityDeps {
   /** The machine's name, shown to paired devices. */
   machineName: string
   /** The machine sleeps on its own. */
-  machineSleeps: boolean
   version: string
   /** The machine's own channels. */
   rpc: RpcServer
+  /** Tells when a client of the machine's channels comes or goes. */
+  presence: Pick<LifecycleBus, 'onClientConnected' | 'onClientGone'>
   /** Every client in a workspace. */
   workspaceClients: () => ConnectionInfo[]
   perf: PerfSampler
@@ -39,15 +41,15 @@ export function runtimeCapabilityImpl(deps: RuntimeCapabilityDeps): CapabilityIm
   // Let the reply leave before the socket closes.
   const later = (fn: () => void) => { setTimeout(fn, 20) }
   let updating: Updating | null = null
+  const clients = (): RuntimeClientInfo[] => deps.rpc.connections().flatMap((c) =>
+    c.client ? [{ clientId: c.client.clientId, device: { ...c.client.device }, features: [...c.client.features] }] : [])
   return {
     info: (): RuntimeStatus => ({
       machineId: deps.machineId,
       machineName: deps.machineName,
-      machineSleeps: deps.machineSleeps,
       version: deps.version,
       pid: process.pid,
-      clients: deps.rpc.connections().flatMap((c) =>
-        c.client ? [{ clientId: c.client.clientId, device: { ...c.client.device }, features: [...c.client.features] }] : []),
+      clients: clients(),
       endpoints: deps.endpoints(),
     }),
     stop: () => later(deps.stop),
@@ -90,6 +92,12 @@ export function runtimeCapabilityImpl(deps: RuntimeCapabilityDeps): CapabilityIm
     },
     updateProgress: () => updating?.progress ?? null,
     perf: () => deps.perf.sample(),
+    clients: (_params, sink) => {
+      const tell = () => sink.emit(clients())
+      const offs = [deps.presence.onClientConnected(tell), deps.presence.onClientGone(tell)]
+      tell()
+      return () => { for (const off of offs) off() }
+    },
     lifecycle: (_params, sink) => deps.onStopping((reason) => sink.emit({ kind: 'stopping', reason })),
   }
 }

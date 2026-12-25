@@ -1,4 +1,4 @@
-// "Connect a Device": a compact list dialog about one machine. How devices
+// Sharing a computer: a compact list dialog about one machine. How devices
 // can reach it (its network access), a one-time code (QR for an iPhone and
 // typed for another computer, shown under its row), and the devices that have
 // connected. Picking wider access, or the code, is the person's consent;
@@ -7,7 +7,7 @@
 
 import { useState } from 'react'
 import { Check } from 'lucide-react'
-import { Button, ListDialog, COMPACT_DIALOG_WIDTH, useDialogHints, useListNavigation } from '../../kernel/interaction'
+import { Button, ListDialog, ListRow, ListSection, MUTED_TEXT, COMPACT_DIALOG_WIDTH, useDialogHints, useListNavigation } from '../../kernel/interaction'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { useMachineSetting } from '../../kernel/settings'
 import type { RuntimeNetwork } from '@runtime/daemon/contract'
@@ -16,36 +16,32 @@ import type { SameNetworkProblem } from '@runtime/transports/contract'
 import { THIS_MACHINE } from '@client/machines'
 import { changeNetwork, NETWORK_ACCESS } from '../../runtime/daemon'
 import { clientApp } from '../app'
-import { WhileConnected } from '../settings/ComputerSettings'
+import { WhileConnected } from '../settings/WhileConnected'
 import { useUIStore } from '../state/uiStore'
-import { DeviceList, PairingCode } from './DevicesPage'
+import { DeviceList, PairingCode } from './devices'
 
 // The rows, in order: the access options, then the code.
 const CODE_ROW = NETWORK_ACCESS.length
 
-export function ConnectDeviceDialog(): JSX.Element | null {
-  const machine = useUIStore((s) => s.connectDevice)
+export function ShareComputerDialog(): JSX.Element | null {
+  const machine = useUIStore((s) => s.shareComputer)
   if (!machine) return null
-  const name = machine === THIS_MACHINE ? undefined : clientApp().machines.machine(machine)?.name
+  const title = `Share ${machine === THIS_MACHINE ? 'this computer' : clientApp().machines.machine(machine)?.name ?? 'the computer'}`
   return (
     <ListDialog
       key={machine}
-      onClose={() => useUIStore.getState().openConnectDevice(null)}
-      ariaLabel="Connect a device"
+      onClose={() => useUIStore.getState().openShareComputer(null)}
+      ariaLabel={title}
       width={COMPACT_DIALOG_WIDTH}
-      title="Connect a device"
-      subtitle={name && `to ${name}`}
+      title={title}
       wrapTitle
     >
-      <WhileConnected machine={machine}><ConnectDevicePanel machine={machine} /></WhileConnected>
+      <WhileConnected machine={machine}><ShareComputerPanel machine={machine} /></WhileConnected>
     </ListDialog>
   )
 }
 
-const ROW_CLASS = 'flex min-h-7 w-full items-center gap-2.5 rounded-md px-2 py-1 text-left text-[13px] text-primary transition-colors'
-const SECTION_CLASS = 'px-2 pb-0.5 pt-1.5 text-[11px] text-muted'
-
-export function ConnectDevicePanel({ machine }: { machine: string }): JSX.Element {
+export function ShareComputerPanel({ machine }: { machine: string }): JSX.Element {
   const network = useMachineSetting(machine, 'runtimeNetwork')
   const [code, setCode] = useState(false)
   // From the shown code: devices could not reach the machine on its network.
@@ -66,27 +62,22 @@ export function ConnectDevicePanel({ machine }: { machine: string }): JSX.Elemen
   })
   useDialogHints(nav.hints)
 
-  const rowState = (index: number, on: boolean) => `${index === nav.active || on ? 'bg-row-selected' : ''} hover:bg-row-selected`
-
   return (
     <div tabIndex={-1} data-autofocus onKeyDown={nav.onKeyDown} className="flex min-h-0 flex-col gap-px overflow-y-auto outline-none">
-      <span className={SECTION_CLASS} id="network-access">Network access</span>
-      <div className="flex flex-col gap-px" role="radiogroup" aria-labelledby="network-access">
+      <ListSection>Who can connect</ListSection>
+      <div className="flex flex-col gap-px" role="radiogroup" aria-label="Who can connect">
         {NETWORK_ACCESS.map((option, index) => {
           const on = network === option.value
           return (
-            <button
+            <ListRow
               key={option.value}
-              type="button"
               {...nav.rowProps(index)}
               role="radio"
               aria-checked={on}
-              className={`${ROW_CLASS} ${rowState(index, false)}`}
-            >
-              <span className="min-w-0 flex-1 truncate">{option.label}</span>
-              {option.detail && <span className="shrink-0 text-[12px] text-muted">{option.detail}</span>}
-              <span className="flex w-3.5 shrink-0 justify-center text-muted">{on && <Check size={13} />}</span>
-            </button>
+              label={option.label}
+              detail={option.detail}
+              trailing={on && <Check size={13} />}
+            />
           )
         })}
       </div>
@@ -97,15 +88,8 @@ export function ConnectDevicePanel({ machine }: { machine: string }): JSX.Elemen
         </div>
       )}
 
-      <button
-        type="button"
-        {...nav.rowProps(CODE_ROW)}
-        role={undefined}
-        aria-expanded={code}
-        className={`${ROW_CLASS} mt-1 ${rowState(CODE_ROW, code)}`}
-      >
-        <span className="min-w-0 flex-1 truncate">Show a code</span>
-      </button>
+      <ListSection>Devices</ListSection>
+      <ListRow {...nav.rowProps(CODE_ROW)} role="button" aria-expanded={code} label="Pair a device" />
       {code && (
         <PairingCode
           machine={machine}
@@ -113,7 +97,7 @@ export function ConnectDevicePanel({ machine }: { machine: string }): JSX.Elemen
           onStale={() => setCode(false)}
         />
       )}
-      <span className="px-2 pb-1 pt-1 text-[11px] text-muted">A connected device can open every workspace on {machine === THIS_MACHINE ? 'this' : 'that'} computer and use it as you.</span>
+      <span className={`px-2.5 pb-1 pt-1 text-[12px] ${MUTED_TEXT}`}>A connected device can open every workspace on {machine === THIS_MACHINE ? 'this' : 'that'} computer and use it as you.</span>
 
       <DeviceList machine={machine} />
     </div>

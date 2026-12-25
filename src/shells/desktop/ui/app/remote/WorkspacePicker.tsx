@@ -5,12 +5,12 @@
 import { useMemo } from 'react'
 import { X } from 'lucide-react'
 import type { ActionId } from '@kernel/interaction/contract'
-import { ActionKeys, useDialogHints, useListNavigation, IconButton } from '../../kernel/interaction'
+import { ActionKeys, ListRow, ListSection, useDialogHints, useListNavigation, IconButton } from '../../kernel/interaction'
 import { clientApp } from '../app'
 import { useDesktopPort } from '../desktop'
 import { useMachineList } from '../../client/machines'
 import { THIS_MACHINE } from '@client/machines'
-import { openFolder, removeWorkspace, selectWorkspace } from '../navigation'
+import { openFolder, removeWorkspaces, selectWorkspace } from '../navigation'
 import { useUIStore } from '../state/uiStore'
 
 interface PickerItem {
@@ -52,7 +52,7 @@ export function WorkspacePicker({ autoFocus = false, onPicked, listClassName = '
       label: entry.name,
       detail: several ? machines.find((machine) => machine.key === entry.machine)?.name : undefined,
       run: () => { onPicked?.(); void selectWorkspace(entry.id) },
-      remove: machines.find((machine) => machine.key === entry.machine)?.live ? () => void removeWorkspace(entry.id) : undefined,
+      remove: machines.find((machine) => machine.key === entry.machine)?.live ? () => void removeWorkspaces([entry.id]) : undefined,
     }))
     for (const machine of machines) {
       const here = machine.key === THIS_MACHINE
@@ -74,7 +74,6 @@ export function WorkspacePicker({ autoFocus = false, onPicked, listClassName = '
 
   const nav = useListNavigation({ count: items.length, onPick: (index) => items[index].run(), pickLabel: 'Open' })
   useDialogHints(nav.hints)
-  const active = nav.active
 
   let lastSection: string | null = null
   return (
@@ -92,18 +91,15 @@ export function WorkspacePicker({ autoFocus = false, onPicked, listClassName = '
           lastSection = item.section
           return (
             <div key={item.key} className="group">
-              {header && <div className="px-2.5 pt-3 pb-1 text-[12px] font-medium text-muted">{header}</div>}
+              {header && <ListSection>{header}</ListSection>}
               <div className="relative">
-                <button
-                  type="button"
+                <ListRow
                   {...nav.rowProps(index)}
-                  className={`w-full min-h-8 flex items-center gap-2.5 rounded-md px-2.5 py-1.5 pr-7 text-left ${item.action ? '[&::after]:!ml-2' : ''} ${index === active ? 'bg-row-selected' : ''}`}
-                >
-                  <span className="min-w-0 break-words text-[13px] text-primary">{item.label}</span>
-                  {item.detail && <span className="min-w-0 text-[12px] text-[color-mix(in_srgb,var(--text-muted)_85%,transparent)] truncate">{item.detail}</span>}
-                  {/* Holds the row number at the right when the action has no key. */}
-                  {item.action && <span className="ml-auto"><ActionKeys action={item.action} /></span>}
-                </button>
+                  label={item.label}
+                  detail={item.detail}
+                  trailing={item.action && <ActionKeys action={item.action} />}
+                  className={`pr-7 ${item.action ? '[&::after]:!ml-2' : ''}`}
+                />
                 {item.remove && (
                   <IconButton
                     label={`Remove ${item.label}`}

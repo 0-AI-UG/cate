@@ -276,12 +276,6 @@ final class CoreHost {
         try? await call("workspaces.stopWarning", ["workspaceId": workspaceId], as: WorkspaceWarning.self)
     }
     func stop(_ workspaceId: String) async -> ActionResult { await action("workspaces.stop", ["workspaceId": workspaceId]) }
-    /// What to ask before hiding it, or nil when that stops no running work.
-    func hideWarning(_ workspaceId: String) async -> WorkspaceWarning? {
-        (try? await call("workspaces.hideWarning", ["workspaceId": workspaceId], as: WorkspaceWarning?.self)) ?? nil
-    }
-    /// Takes it out of this phone's list only.
-    func hide(_ workspaceId: String) async -> ActionResult { await action("workspaces.hide", ["workspaceId": workspaceId]) }
     /// Renames it for everyone.
     func rename(_ workspaceId: String, to name: String) async -> ActionResult { await action("workspaces.rename", ["workspaceId": workspaceId, "name": name]) }
     func removeWarning(_ workspaceId: String) async -> WorkspaceWarning? {

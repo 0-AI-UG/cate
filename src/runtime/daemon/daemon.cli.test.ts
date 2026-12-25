@@ -344,28 +344,13 @@ describe.skipIf(process.platform === 'win32')('cate CLI', () => {
       ['editor', 'open', 'a.txt'], ['browser', 'goto', 'https://example.test'], ['agent', 'start', 'x'],
     ]
 
-    it('without Allow control the CLI looks but does not act', async () => {
-      fs.writeFileSync(file('a.txt'), '')
-      await workspace.shell('worker')
-      const before = { panels: await panels(), screen: await workspace.screen('worker') }
-      await setSetting('cliControlEnabled', false)
-      for (const args of ACTS) expect(await cate(...args), args.join(' ')).toEqual(failed('enable Allow control in Cate Settings → CLI'))
-      // Reading and selecting still work, and nothing changed.
-      await ok('panel', 'set', 'worker')
-      expect(await ok('terminal', 'read')).toBe(before.screen.trim())
-      expect(await panels()).toEqual(before.panels)
-
-      // The switch holds for the next command, without a new terminal.
-      await setSetting('cliControlEnabled', true)
-      await ok('panel', 'close', 'worker')
-    }, 60_000)
-
     it('with the CLI off nothing works but help', async () => {
       await setSetting('cliEnabled', false)
       for (const args of [['panel', 'list'], ['terminal', 'read'], ['version'], ...ACTS]) {
         expect(await cate(...args), args.join(' ')).toEqual(failed('cli-disabled'))
       }
       expect(await ok('panel', '--help')).toContain('cate panel <command>')
+      // The switch holds for the next command, without a new terminal.
       await setSetting('cliEnabled', true)
       expect(await panelIds()).toEqual(['caller'])
     }, 60_000)

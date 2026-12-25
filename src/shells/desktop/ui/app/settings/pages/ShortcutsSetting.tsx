@@ -1,4 +1,4 @@
-// Shortcuts page (kernel/interaction's shortcut slice): record, disable or reset the
+// Shortcuts, in the Input page (kernel/interaction's shortcut slice): record, disable or reset the
 // binding of every declared action. Edits go through the installed shortcut registry, which
 // stores only the overrides in `customShortcuts`. A recorded chord already bound to
 // another action says so and offers to clear the other binding.
@@ -9,7 +9,7 @@ import { isMacKeyboard, matchesQuery, setShortcutRecording, useSettingsSearch, u
 import { actionSpec, shortcutRegistry } from '@kernel/interaction'
 import { displayString, eventShortcut, storedShortcut, type ActionId, type StoredShortcut } from '@kernel/interaction/contract'
 
-export function ShortcutsPage(): JSX.Element {
+export function ShortcutsSetting(): JSX.Element {
   const shortcuts = useResolvedShortcuts()
   const { query, sectionMatched } = useSettingsSearch()
   const visibleActions = useDeclaredActions().filter(

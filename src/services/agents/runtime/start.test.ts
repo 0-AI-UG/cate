@@ -25,12 +25,13 @@ const worktrees: Record<string, string> = { 'wt-lead': '/repo/.cate/worktrees/le
 
 beforeEach(() => {
   root = mkdtempSync(path.join(os.tmpdir(), 'cate-agent-start-'))
-  hookConfig = { codex: 'on' }
+  hookConfig = { 'claude-code': 'off', opencode: 'off' }
   agents = createAgentsCore({
     root,
     agentsDir: path.join(root, '.agents-data'),
     trust: { isTrusted: () => true, requireTrusted: () => {} },
-    settings: { agentHookInjection: () => hookConfig, panelRelationsEnabled: () => true },
+    installed: () => true,
+    settings: { agentHookInjection: () => hookConfig },
     panelContent: async () => null, skills: { automatic: () => [], mark: () => '', reference: async () => ({ description: '', path: null }) }, relationRole: () => undefined,
     hostsAgent: () => false,
     document: {

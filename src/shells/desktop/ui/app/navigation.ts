@@ -1,11 +1,10 @@
 // Moving between workspaces: selecting one opens its connection (and asks for
-// trust the first time), hiding one leaves it (asking first when that stops
-// running work), and stopping or removing one does it for every device. Revealing, renaming, moving and
-// closing panels are client/host's; this module plugs workspace selection and window
-// raising into its reveal hooks.
+// trust the first time), stopping or removing one does it for every device.
+// Revealing, renaming, moving and closing panels are client/host's; this
+// module plugs workspace selection and window raising into its reveal hooks.
 
 import {
-  forgetWarning, groupByMachine, openTrusted, overlapOf, reconcileSelection, removeWarning, stoppingWarning, stoppingWorkspaces,
+  forgetWarning, groupByMachine, openTrusted, overlapOf, reconcileSelection, removeWarning,
   stopWorkspace as stopOnMachine, THIS_MACHINE,
 } from '@client/machines'
 import { connectionStatus, type ConnectionState, type MachineConnection } from '@client/connections'
@@ -102,46 +101,6 @@ export async function browseMachine(machine: string): Promise<void> {
   else useUIStore.getState().openFolderDialog(machine)
 }
 
-/** Asks before leaving workspaces that would stop while work runs there; true
- *  to go ahead. */
-async function confirmHiding(workspaceIds: readonly string[]): Promise<boolean> {
-  const { machines, connections } = clientApp()
-  const stopping = await stoppingWorkspaces(machines, connections, workspaceIds)
-  if (stopping.length === 0) return true
-  const response = await showMessage({ type: 'warning', ...stoppingWarning(stopping, 'hide'), buttons: ['Stop and Hide', 'Cancel'], defaultId: 1, cancelId: 1 })
-  return response === 0
-}
-
-/** Hides workspaces on this device: it leaves them (each machine then follows
- *  `keepRunningWhile`; by default a workspace stops when nobody else uses it,
- *  after asking here when work would end) and takes them out of the sidebar.
- *  They stay on their machine and among the recent ones. When the shown one is
- *  hidden, its nearest neighbour in the list shows next. */
-export async function hideWorkspaces(workspaceIds: readonly string[]): Promise<boolean> {
-  const { machines } = clientApp()
-  const hiding = workspaceIds.map((id) => machines.get(id)).filter((e) => e !== undefined)
-  if (hiding.length === 0) return false
-  if (!(await confirmHiding(hiding.map((e) => e.id)))) return false
-  const ids = new Set(hiding.map((e) => e.id))
-  const entries = groupByMachine(machines.getSnapshot()).flatMap((group) => group.entries)
-  const shown = useUIStore.getState().selectedWorkspaceId
-  const index = entries.findIndex((e) => e.id === shown)
-  const next = shown && ids.has(shown)
-    ? entries.slice(index + 1).find((e) => !ids.has(e.id)) ?? entries.slice(0, index).reverse().find((e) => !ids.has(e.id))
-    : undefined
-  let ok = true
-  for (const entry of hiding) {
-    try {
-      await machines.hide(entry.id)
-    } catch (err) {
-      clientUi().showError(errorMessage(err, `Could not hide ${entry.name}`))
-      ok = false
-    }
-  }
-  if (next) void selectWorkspace(next.id)
-  return ok
-}
-
 /** Stops a workspace for everyone, asking first when work would end. */
 export async function stopWorkspace(workspaceId: string): Promise<void> {
   const { machines } = clientApp()
@@ -153,24 +112,26 @@ export async function stopWorkspace(workspaceId: string): Promise<void> {
   }
 }
 
-/** Takes a workspace off its machine's list, for every device. Always asks:
+/** Takes workspaces off their machine's list, for every device. Always asks:
  *  it also ends what runs there. */
-export async function removeWorkspace(workspaceId: string): Promise<void> {
+export async function removeWorkspaces(workspaceIds: readonly string[]): Promise<void> {
   const { machines } = clientApp()
-  const entry = machines.get(workspaceId)
-  if (!entry) return
+  const removing = workspaceIds.map((id) => machines.get(id)).filter((entry) => entry !== undefined)
+  if (removing.length === 0) return
   const response = await showMessage({
     type: 'warning',
-    ...await removeWarning(machines, workspaceId),
+    ...await removeWarning(machines, removing.map((entry) => entry.id)),
     buttons: ['Remove', 'Cancel'],
     defaultId: 1,
     cancelId: 1,
   })
   if (response !== 0) return
-  try {
-    await machines.remove(workspaceId)
-  } catch (err) {
-    clientUi().showError(errorMessage(err, `Could not remove ${entry.name}`))
+  for (const entry of removing) {
+    try {
+      await machines.remove(entry.id)
+    } catch (err) {
+      clientUi().showError(errorMessage(err, `Could not remove ${entry.name}`))
+    }
   }
 }
 

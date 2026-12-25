@@ -73,7 +73,7 @@ function setup(overrides: Partial<TerminalServiceDeps> = {}) {
     logDir: path.join(dir, 'terminal-logs'),
     trust,
     settings: {
-      getAll: () => ({ defaultShellPath: '', terminalScrollback: 2000 }),
+      getAll: () => ({ defaultShellPath: '' }),
       subscribe: () => () => {},
     },
     log: createLogger('terminal-test'),

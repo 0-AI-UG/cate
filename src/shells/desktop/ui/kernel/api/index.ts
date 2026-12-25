@@ -1,3 +1,3 @@
-// kernel/api ui: the CLI settings page.
+// kernel/api ui: what agents may do with Cate, in the Agents settings.
 
-export { CliSettingsPage } from './CliSettingsPage'
+export { AgentAccessSettings } from './AgentAccessSettings'

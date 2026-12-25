@@ -6,10 +6,8 @@
 // agent's logo while one stands in for it), its title (shimmering while its
 // agent works) and where it is, all drawn at the map's scale so a tile is the
 // same at every zoom. A tile in a checkout while the workspace has parallel
-// worktrees shows its name, outlined in its color, with a faint wash of it
-// where the core gives the panel a tint (the desktop's rule and its
-// `worktreeTint` setting). Tap a tile to zoom into the panel, long-press it to lift
-// and move it, drag its `+` handle onto another to connect them; its `…`
+// worktrees shows its name, outlined in its color. Tap a tile to zoom into the
+// panel, long-press it to lift and move it, drag its `+` handle onto another to connect them; its `…`
 // moves it to another worktree, sets when it sends context, or closes it.
 // Connections are neutral dashed lines with a handle at their middle that
 // removes them. A new panel is placed on the map itself: it zooms out to the
@@ -133,7 +131,6 @@ struct PanelTile<Menu: View>: View {
         let s = scale * min(1, size.width / scale / TileMetrics.composition.width, size.height / scale / TileMetrics.composition.height)
         let shape = RoundedRectangle(cornerRadius: TileMetrics.corner * scale)
         let color = worktree?.tint
-        let wash = panel.wash
         VStack(spacing: TileMetrics.spacing * s) {
             PanelGlyph(icon: panel.icon, logo: agent?.logo)
                 .foregroundStyle(palette.textPrimary)
@@ -170,7 +167,6 @@ struct PanelTile<Menu: View>: View {
         .frame(width: size.width, height: size.height)
         .background(palette.surface, in: shape)
         .overlay {
-            if let wash { shape.fill(wash.opacity(0.07)).allowsHitTesting(false) }
         }
         .overlay {
             if let color {
@@ -227,7 +223,6 @@ private struct MapCard: View {
     let others: [Panel]
     let agent: Agent?
     let actions: CardActions
-    let relationsEnabled: Bool
     let linkable: Bool
     let worktrees: [Worktree]
 
@@ -272,7 +267,7 @@ private struct MapCard: View {
                 Button(other.title, systemImage: PanelIcon.symbol(other.icon)) { actions.open(other) }
             }
             WorktreePicker(panel: panel, worktrees: worktrees).pickerStyle(.menu)
-            if relationsEnabled, panel.execution {
+            if panel.execution {
                 Picker(selection: Binding(get: { panel.contextMode }, set: { mode in actions.contextMode(panel.id, mode) })) {
                     ForEach(core.contextModes, id: \.mode) { Text($0.label).tag($0.mode) }
                 } label: {
@@ -603,7 +598,6 @@ struct CanvasPlace: View {
         let agents = Dictionary((workspace?.agents ?? []).map { ($0.panelId, $0) }, uniquingKeysWith: { first, _ in first })
         // The relations drawn on this canvas.
         let relations = (workspace?.relations ?? []).filter { $0.curve?.canvasId == canvasPanel.canvas?.id }
-        let relationsEnabled = workspace?.relationsEnabled == true
         let worktrees = workspace?.worktrees ?? []
         let nodes = canvasPanel.canvas?.nodes ?? []
         let areas = canvasPanel.canvas?.areas ?? []
@@ -619,7 +613,7 @@ struct CanvasPlace: View {
             ContentUnavailableView("Empty canvas", systemImage: "square.grid.3x3", description: Text("Add a panel with +, or start an agent here."))
         } else {
             let linkable = { (end: RelationEnd) -> Bool in
-                relationsEnabled && (end.kind != "panel" || panels[end.id]?.relatable == true)
+                end.kind != "panel" || panels[end.id]?.relatable == true
             }
             MapScroll(
                 nodes: nodes,
@@ -668,21 +662,19 @@ struct CanvasPlace: View {
                             ) { areaMenu(area, worktrees: worktrees) }
                         }
                         ForEach(notes) { note in
-                            MapNote(note: note, layout: layout, touch: touch, linkable: relationsEnabled, edit: { editingNote = note.id }) {
+                            MapNote(note: note, layout: layout, touch: touch, linkable: true, edit: { editingNote = note.id }) {
                                 noteMenu(note, panels: panels, agents: agents)
                             }
                         }
                         ForEach(skills) { skill in
-                            MapSkill(skill: skill, layout: layout, touch: touch, linkable: relationsEnabled) { skillMenu(skill) }
+                            MapSkill(skill: skill, layout: layout, touch: touch, linkable: true) { skillMenu(skill) }
                         }
                     }
                     .allowsHitTesting(placing == nil)
                     ForEach(relations) { relation in
                         RelationLine(layout: layout, relation: relation, touch: touch)
                     }
-                    if relationsEnabled {
-                        ForEach(areas) { area in AreaPorts(area: area, layout: layout, touch: touch) }
-                    }
+                    ForEach(areas) { area in AreaPorts(area: area, layout: layout, touch: touch) }
                     DraftLine(layout: layout, touch: touch)
                     Group {
                     // Handles sit with the lines, under the cards; their menus
@@ -703,7 +695,6 @@ struct CanvasPlace: View {
                                 others: Array(tabs.dropFirst()),
                                 agent: agents[panel.id],
                                 actions: actions,
-                                relationsEnabled: relationsEnabled,
                                 linkable: linkable(.panel(panel.id)),
                                 worktrees: worktrees
                             )

@@ -7,7 +7,7 @@
 
 import { documentStoreFor } from '@client/document'
 import { bindTerminal, type BindTerminalOptions, type ProcessProxy, type TerminalBinding } from '@services/terminal/client'
-import type { TerminalLink, TerminalLinksParams } from '@services/terminal/contract'
+import { TERMINAL_SCROLLBACK, type TerminalLink, TerminalLinksParams } from '@services/terminal/contract'
 import type { Grid } from './grid'
 import type { TerminalXterm } from './xterm'
 
@@ -21,7 +21,6 @@ type Process = ProcessProxy & { links(params: TerminalLinksParams): Promise<Term
 export interface TerminalSource {
   ptyId: string
   process: Process
-  scrollback: number
 }
 
 export interface LiveTerminal {
@@ -48,7 +47,7 @@ class Live implements LiveTerminal {
   bind(source: TerminalSource | null, onSize: (size: Grid) => void): TerminalBinding | null {
     const now = this.source
     this.onSize = onSize
-    if (this.binding && now && source && now.ptyId === source.ptyId && now.process === source.process && now.scrollback === source.scrollback) {
+    if (this.binding && now && source && now.ptyId === source.ptyId && now.process === source.process) {
       if (this.size) onSize(this.size)
       this.binding.show(true)
       return this.binding
@@ -61,7 +60,7 @@ class Live implements LiveTerminal {
       terminal: this.xterm.terminal,
       process: source.process,
       id: source.ptyId,
-      scrollback: source.scrollback,
+      scrollback: TERMINAL_SCROLLBACK,
       onSize: (size) => {
         this.size = size
         if (this.onSize) this.onSize(size)
