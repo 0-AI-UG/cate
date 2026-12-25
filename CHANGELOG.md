@@ -6,9 +6,54 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [2.2.0-beta.8] - 2026-12-25
+
+With this beta a computer runs one Cate daemon for all its workspaces, and devices connect to the computer instead of to each workspace. Connection compatibility version is now 4; Cate Mobile 0.1.6 (build 29) matches it.
+
+### Before you update
+
+- **Pair your devices again.** Pairing is per computer now, and earlier pairings are not carried over.
+- **Every connected device needs a version with connection compatibility 4.** Update the iPhone app to 0.1.6 (build 29). Cate Mobile 0.1.5 and earlier desktop versions cannot connect to a computer on this beta.
+- **Some settings start from their defaults.** Settings belong to the device or to a computer now, no longer to a workspace, and the affected ones are not carried over.
+
+### Added
+
+- **Sharing a computer** has its own dialog, opened from the sidebar: who can connect, a pairing code and the connected devices. (#904)
+- **Dismiss button** on the cards in Needs attention. (#904)
+
+### Changed
+
+- **Paired devices** can open every workspace on the computer. (#904)
+- **Sidebar**: workspaces are grouped by computer once there is more than one. Every device shows all workspaces of a computer, open or not. Removing one removes it for every device, and hiding one on a single device is gone. (#904)
+- **Settings** show a computer picker when there are several computers. Agent CLIs and accounts are set up per computer, one switch lets agents control Cate, and the Availability setting is gone. (#904)
+- **Saved browser passwords for agents** is one setting per computer, off by default. (#904)
+- **Closing workspaces**: a workspace stops shortly after the last device leaves it, once its agents are done. Cate asks first if a command would end. After a dropped connection it waits 5 minutes, and Keep awake keeps it running. (#904)
+- **Areas bound to a worktree**: binding moves the area's panels there and asks once about those that would lose work. New panels and agents in the area start in that worktree. (#905)
+- **Areas, notes and skills** no longer have a color of their own. A bound area shows its worktree's color. (#905)
+- **Canvas panels** fade in and out with their content. (#905)
+- **Connections** scale with the canvas like everything on it, including the X that removes one and how close you have to point. (#906)
+
 ### Fixed
 
-- **Updates on Windows**: in-app updates to a beta find their installer.
+- **Updates on Windows**: in-app updates to a beta find their installer. (#903)
+- **Workspaces on a computer that cannot be reached** show as not connected instead of not open. (#904)
+
+### Known issues
+
+- A computer you forget while it is offline keeps sending notifications to the iPhone until the phone is removed on that computer.
+
+## [iOS 0.1.6 (29)] - 2026-12-25
+
+This build brings the iPhone app in line with Cate 2.2.0-beta.8. Connection compatibility version is now 4, so it only connects to computers on that beta or later, and you pair each computer again.
+
+### Added
+
+- **Computers with their workspaces**: connect to a computer once and open any workspace on it. Add a folder as a workspace, and rename or remove workspaces from their row.
+
+### Changed
+
+- **Areas, notes and skills** no longer have a color of their own. An area bound to a worktree shows that worktree's color.
+- **Areas bound to a worktree**: new panels and agents in the area start in that worktree.
 
 ## [2.2.0-beta.7] - 2026-12-24
 

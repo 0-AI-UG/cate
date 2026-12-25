@@ -50,12 +50,11 @@ export function pressRelation(event: React.PointerEvent, { workspaceId, relation
 /** The X on a line, at `at` in canvas space, in the color of the line it is
  *  on (the one under the pointer). The line under it takes the
  *  pointer; the keyboard reaches the button itself. */
-export function RelationRemoveMark({ workspaceId, relationId, at, shown, scale }: {
+export function RelationRemoveMark({ workspaceId, relationId, at, shown }: {
   workspaceId: string
   relationId: string
   at: Point
   shown: boolean
-  scale: number
 }) {
   return (
     <button
@@ -63,7 +62,7 @@ export function RelationRemoveMark({ workspaceId, relationId, at, shown, scale }
       data-panel-relation-mark={relationId}
       aria-label="Remove connection"
       className={`pointer-events-none absolute z-[500] grid size-4 place-items-center rounded-full bg-focus-blue text-inverse shadow-md focus-visible:opacity-100 ${shown ? 'opacity-100' : 'opacity-0'}`}
-      style={{ left: at.x, top: at.y, transform: `translate(-50%, -50%) scale(${scale})` }}
+      style={{ left: at.x, top: at.y, transform: 'translate(-50%, -50%)' }}
       onClick={() => removeRelation(workspaceId, relationId)}
     >
       <X size={10} strokeWidth={2.5} />

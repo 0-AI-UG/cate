@@ -101,6 +101,18 @@ describe('PanelConnectionLayer', () => {
     expect(mark()).not.toBeNull()
   })
 
+  it('leaves a line and its mark to scale with the canvas at every zoom', () => {
+    const view = open(standardDocument())
+    connect(WS, panelEnd('agent'), panelEnd('browser'))
+    render(view)
+    const drawn = () => [line().getAttribute('stroke-width'), mark()!.style.transform]
+    const before = drawn()
+    for (const zoomLevel of [0.3, 0.5, 3]) {
+      act(() => view.setState({ zoomLevel }))
+      expect(drawn()).toEqual(before)
+    }
+  })
+
   it('moves connections with the drag ghost and hides them away from the canvas', () => {
     let state: CanvasDragState = { dragging: false, ghosted: {} }
     const listeners = new Set<() => void>()

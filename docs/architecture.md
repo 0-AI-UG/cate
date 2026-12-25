@@ -296,7 +296,7 @@ entry in the panel index files, and a view in each shell.
 **Shells.** `desktop` has `main` (windows and native OS work), `preload`
 (desktop IPC only, no workspace work), `renderer` (starts the core) and `ui`
 (React, mirroring the layers). `mobile` is the iOS app's TypeScript side: the
-core runs headless and the native app draws what it hands over.
+core runs headless; the native app draws. Countering canvas zoom is prohibited.
 
 ## 7. One path per concern
 

@@ -50,7 +50,7 @@ struct ConnectView: View {
                     } header: {
                         Text(QRScanner.isAvailable ? "Or type the code" : "Pairing code")
                     } footer: {
-                        Text("Connects this phone to a computer and all its workspaces. On the computer, choose Share in Cate, then Show a code, or run `cate serve`.")
+                        Text("Connects this phone to a computer and all its workspaces. On the computer, choose Share in Cate, then Pair a device, or run `cate serve`.")
                     }
                 }
                 if let error {
