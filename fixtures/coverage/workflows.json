@@ -57492,12 +57492,8 @@
       ],
       "foundation_tests": [
         {
-          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
-          "test": "pull_request_checkout_requires_inspection_and_retries_the_exact_head"
-        },
-        {
-          "path": "crates/cate-desktop/src/native_ui/repository_worktrees.rs",
-          "test": "pull_request_accepts_only_a_direct_https_github_url"
+          "path": "crates/cate-desktop/tests/e2e/driver/repository.rs",
+          "test": "a_pull_request_opens_in_one_worktree_with_one_terminal"
         }
       ],
       "reason": "The signed fixture verifies the mounted account list and exact fixture PR title and number. Sign-in, external opening, Open in Cate errors, repository filter changes and loading feedback still need scenario-level witnesses."
@@ -57540,7 +57536,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_repository_worktrees.rs",
-          "test": "repository_shows_local_changes_and_limits_pull_request_inspection_to_its_origin"
+          "test": "repository_shows_local_changes_after_its_worktrees"
         },
         {
           "source": {
@@ -58107,16 +58103,8 @@
             "line": 53,
             "column": 3
           },
-          "path": "crates/cate-desktop/src/native_ui/repository_worktrees.rs",
-          "test": "pull_request_accepts_only_a_direct_https_github_url"
-        },
-        {
-          "source": {
-            "line": 53,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/repository_worktrees.rs",
-          "test": "pull_request_intent_rejects_a_mismatched_observation"
+          "path": "crates/cate-desktop/tests/e2e/driver/repository.rs",
+          "test": "a_pull_request_opens_in_one_worktree_with_one_terminal"
         },
         {
           "source": {
@@ -58324,8 +58312,8 @@
       ],
       "foundation_tests": [
         {
-          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
-          "test": "pull_request_checkout_requires_inspection_and_retries_the_exact_head"
+          "path": "crates/cate-desktop/tests/e2e/driver/repository.rs",
+          "test": "a_pull_request_opens_in_one_worktree_with_one_terminal"
         }
       ]
     },
@@ -68867,17 +68855,16 @@
             "line": 27,
             "column": 1
           },
-          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/phase2_repository_client_flows.rs",
-          "test": "a_confirmed_pull_request_checkout_starts_terminal_placement_for_that_checkout",
-          "gap": "repository-pr-checkout-panel-placement"
+          "path": "crates/cate-desktop/tests/e2e/driver/repository.rs",
+          "test": "a_pull_request_opens_in_one_worktree_with_one_terminal"
         },
         {
           "source": {
             "line": 53,
             "column": 1
           },
-          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/phase2_repository_client_flows.rs",
-          "test": "closing_the_inspected_pull_request_does_not_queue_checkout_terminal_or_review"
+          "path": "crates/cate-desktop/tests/e2e/driver/repository.rs",
+          "test": "a_pull_request_opens_in_one_worktree_with_one_terminal"
         },
         {
           "source": {
@@ -68900,8 +68887,8 @@
             "line": 40,
             "column": 1
           },
-          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/phase2_repository_client_flows.rs",
-          "test": "reopening_an_inspected_pull_request_reuses_its_ready_checkout_for_review"
+          "path": "crates/cate-desktop/tests/e2e/driver/repository.rs",
+          "test": "a_pull_request_opens_in_one_worktree_with_one_terminal"
         }
       ],
       "targets": [

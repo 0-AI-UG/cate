@@ -2,18 +2,14 @@ use super::{CheckoutNames, RepositoryAction, RepositoryPane, bind_button_action,
 use cate_protocol::{
     file_rpc::FilePath,
     repository_rpc::{
-        CheckoutPullRequestRequest, InspectPullRequestRequest, LinkedCheckout, LinkedWorktree,
-        PullRequestHead, WorktreeInventory, WorktreeRecord, WorktreeRepositorySelection,
+        LinkedCheckout, LinkedWorktree, WorktreeInventory, WorktreeRecord,
+        WorktreeRepositorySelection,
     },
 };
 use gpui_kit::{
-    Context, Div, Entity, Role,
+    Context, Div, Role,
     base::Disableable,
-    component::{
-        ActiveTheme,
-        button::Button,
-        input::{Input, InputState},
-    },
+    component::{ActiveTheme, button::Button},
     div,
     prelude::*,
 };
@@ -28,68 +24,6 @@ pub(in crate::native_ui) struct WorktreeView {
     pub inventory: Option<Arc<WorktreeInventory>>,
     pub busy: bool,
     pub status: Option<String>,
-    pub pull_request: Option<PullRequestForm>,
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub(in crate::native_ui) enum PullRequestForm {
-    Input,
-    Review(Box<CheckoutPullRequestRequest>),
-}
-
-fn parse_pull_request_url(input: &str) -> Option<InspectPullRequestRequest> {
-    let path = input.trim().strip_prefix("https://github.com/")?;
-    let path = path.strip_suffix('/').unwrap_or(path);
-    let mut components = path.split('/');
-    let [owner, repository, "pull", number] = [
-        components.next()?,
-        components.next()?,
-        components.next()?,
-        components.next()?,
-    ] else {
-        return None;
-    };
-    let valid_component = |value: &str| {
-        (1..=100).contains(&value.len())
-            && !matches!(value, "." | "..")
-            && value
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
-    };
-    if components.next().is_some()
-        || !valid_component(owner)
-        || !valid_component(repository)
-        || !number.bytes().all(|byte| byte.is_ascii_digit())
-    {
-        return None;
-    }
-    let number = number.parse().ok()?;
-    (number != 0).then(|| InspectPullRequestRequest {
-        repository: format!("{owner}/{repository}").to_ascii_lowercase(),
-        number,
-    })
-}
-
-pub(in crate::native_ui) fn pull_request_intent(
-    selected: &InspectPullRequestRequest,
-    observed: PullRequestHead,
-) -> Option<CheckoutPullRequestRequest> {
-    if observed.repository != selected.repository
-        || observed.number != selected.number
-        || observed.head.len() != 40
-        || !observed
-            .head
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-    {
-        return None;
-    }
-    Some(CheckoutPullRequestRequest {
-        name: format!("pr-{}-{}", observed.number, observed.head),
-        repository: observed.repository,
-        number: observed.number,
-        expected_head: observed.head,
-    })
 }
 
 /// A verified linked checkout Cate does not own yet. Showing its Changes
@@ -268,223 +202,20 @@ impl WorktreeView {
             )
     }
 
-    /// The Repository overlay's Pull Requests view: the pull request
-    /// checkout (Open Pull Request, then its form) and its status.
-    pub(super) fn pull_requests(
-        &self,
-        pull_request_url: Option<&Entity<InputState>>,
-        cx: &Context<RepositoryPane>,
-    ) -> Div {
-        let present = self
-            .inventory
-            .as_ref()
-            .is_some_and(|inventory| inventory.repository_present);
-        div()
-            .flex()
-            .flex_col()
-            .min_h_0()
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .px_4()
-                    .py_2()
-                    .when(self.pull_request.is_none(), |bar| {
-                        bar.child(bind_button_action(
-                            Button::new("repository-open-pull-request")
-                                .label("Open Pull Request")
-                                .disabled(self.busy || !present),
-                            cx,
-                            |view, _, cx| {
-                                (view.on_action)(RepositoryAction::PreparePullRequestCheckout);
-                                cx.stop_propagation();
-                            },
-                        ))
-                    })
-                    .when_some(self.status.as_ref(), |bar, status| {
-                        bar.child(
-                            div()
-                                .id("repository-worktree-status")
-                                .role(Role::Label)
-                                .aria_value(status.clone())
-                                .min_w_0()
-                                .text_sm()
-                                .child(status.clone()),
-                        )
-                    }),
-            )
-            .when_some(self.pull_request.as_ref(), |pane, form| {
-                pane.child(self.pull_request_form(form, pull_request_url, cx))
-            })
-    }
-
-    fn pull_request_form(
-        &self,
-        form: &PullRequestForm,
-        input: Option<&Entity<InputState>>,
-        cx: &Context<RepositoryPane>,
-    ) -> Div {
-        let border = cx.theme().border;
-        let dismiss = bind_button_action(
-            Button::new("repository-dismiss-pull-request")
-                .label("Cancel")
-                .disabled(self.busy),
-            cx,
-            |view, _, cx| {
-                (view.on_action)(RepositoryAction::DismissPullRequestCheckout);
-                cx.stop_propagation();
-            },
-        );
-        if let PullRequestForm::Review(request) = form {
-            let request = (**request).clone();
-            let heading = format!("{} #{}", request.repository, request.number);
-            return div()
-                .flex_none()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .px_4()
-                .py_2()
-                .border_b_1()
-                .border_color(border)
-                .child(
-                    div()
-                        .text_sm()
-                        .font_family("Menlo")
-                        .child(format!("Commit {}", request.expected_head)),
-                )
-                .child(div().text_sm().child(heading))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(bind_button_action(
-                            Button::new("repository-checkout-pull-request")
-                                .label("Check Out Pull Request")
-                                .disabled(self.busy),
-                            cx,
-                            move |view, _, cx| {
-                                (view.on_action)(RepositoryAction::CheckoutPullRequest(
-                                    request.clone(),
-                                ));
-                                cx.stop_propagation();
-                            },
-                        ))
-                        .child(dismiss),
-                );
-        }
-        let Some(input) = input.cloned() else {
-            return div();
-        };
-        let invalid = parse_pull_request_url(&input.read(cx).value()).is_none();
+    /// What the Pull Requests view tells about opening one of them.
+    pub(super) fn pull_request_status(&self) -> Div {
         div()
             .flex_none()
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_4()
-            .py_2()
-            .border_b_1()
-            .border_color(border)
-            .child(
-                div().flex_1().min_w_0().child(
-                    Input::new(&input)
-                        .id("repository-pull-request-url")
-                        .disabled(self.busy)
-                        .aria_label("Public GitHub pull request URL"),
-                ),
-            )
-            .child(bind_button_action(
-                Button::new("repository-inspect-pull-request")
-                    .label("Inspect Pull Request")
-                    .disabled(self.busy || invalid),
-                cx,
-                move |view, _, cx| {
-                    if let Some(selected) = parse_pull_request_url(&input.read(cx).value()) {
-                        (view.on_action)(RepositoryAction::InspectPullRequest(selected));
-                    }
-                    cx.stop_propagation();
-                },
-            ))
-            .child(dismiss)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pull_request_accepts_only_a_direct_https_github_url() {
-        assert_eq!(
-            parse_pull_request_url(" https://github.com/Owner/Project-1/pull/42/ "),
-            Some(InspectPullRequestRequest {
-                repository: "owner/project-1".into(),
-                number: 42
-            }),
-        );
-        for invalid in [
-            "http://github.com/a/b/pull/1",
-            "https://github.com.example/a/b/pull/1",
-            "https://user@github.com/a/b/pull/1",
-            "https://github.com/a/../pull/1",
-            "https://github.com/a/b/issues/1",
-            "https://github.com/a/b/pull/0",
-            "https://github.com/a/b/pull/4294967296",
-            "https://github.com/a/b/pull/1/files",
-        ] {
-            assert!(parse_pull_request_url(invalid).is_none(), "{invalid}");
-        }
-    }
-
-    #[test]
-    fn pull_request_intent_rejects_a_mismatched_observation() {
-        let selected = InspectPullRequestRequest {
-            repository: "owner/project".into(),
-            number: 42,
-        };
-        let head = "a".repeat(40);
-        let observed = PullRequestHead {
-            repository: selected.repository.clone(),
-            number: selected.number,
-            head: head.clone(),
-        };
-        let intent = pull_request_intent(&selected, observed.clone()).unwrap();
-        assert_eq!(intent.expected_head, head);
-        assert_eq!(intent.name, format!("pr-42-{head}"));
-        assert!(
-            pull_request_intent(
-                &selected,
-                PullRequestHead {
-                    number: 43,
-                    ..observed.clone()
-                }
-            )
-            .is_none()
-        );
-        assert!(
-            pull_request_intent(
-                &selected,
-                PullRequestHead {
-                    repository: "other/project".into(),
-                    ..observed.clone()
-                }
-            )
-            .is_none()
-        );
-        assert!(
-            pull_request_intent(
-                &selected,
-                PullRequestHead {
-                    head: "HEAD".into(),
-                    ..observed
-                }
-            )
-            .is_none()
-        );
+            .when_some(self.status.as_ref(), |bar, status| {
+                bar.px_4().py_2().child(
+                    div()
+                        .id("repository-worktree-status")
+                        .role(Role::Label)
+                        .aria_value(status.clone())
+                        .min_w_0()
+                        .text_sm()
+                        .child(status.clone()),
+                )
+            })
     }
 }

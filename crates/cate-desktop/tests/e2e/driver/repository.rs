@@ -766,6 +766,8 @@ fn a_pull_request_opens_in_one_worktree_with_one_terminal() {
         app.click("AXButton", "Repository");
         app.click("AXButton", "Pull Requests");
         app.wait_element("AXGroup", "Fixture pull request #42");
+        // A pull request is opened from the list, not by its link.
+        assert!(app.find("AXButton", "Open Pull Request").is_none());
         app.click("AXButton", "Open in Cate");
         app.wait_labelled("theirs.txt");
         assert!(app.elements().iter().all(|row| row.label != "newer.txt"));

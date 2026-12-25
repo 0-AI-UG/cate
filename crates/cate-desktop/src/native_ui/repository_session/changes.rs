@@ -35,10 +35,6 @@ enum Answer {
         rpc::InspectPullRequestRequest,
         Outcome<Box<rpc::OpenedPullRequest>>,
     ),
-    Checkout(
-        rpc::CheckoutPullRequestRequest,
-        Outcome<rpc::LinkedWorktree>,
-    ),
 }
 
 impl Answer {
@@ -47,7 +43,7 @@ impl Answer {
     fn changes_shown(&self) -> bool {
         !matches!(
             self,
-            Self::PrepareDiscard(..) | Self::Adopt(..) | Self::Open(..) | Self::Checkout(..)
+            Self::PrepareDiscard(..) | Self::Adopt(..) | Self::Open(..)
         )
     }
 
@@ -61,9 +57,7 @@ impl Answer {
             }
             Self::IndexAll(result) => result.as_ref().is_err_and(access_withdrawn),
             Self::PrepareDiscard(_, result) => result.as_ref().is_err_and(access_withdrawn),
-            Self::Adopt(_, result) | Self::Checkout(_, result) => {
-                result.as_ref().is_err_and(access_withdrawn)
-            }
+            Self::Adopt(_, result) => result.as_ref().is_err_and(access_withdrawn),
             Self::Open(_, result) => result.as_ref().is_err_and(access_withdrawn),
         }
     }
@@ -211,11 +205,7 @@ impl RepositorySession {
                     .await;
                 Answer::Open(request, result.map(Box::new))
             })),
-            WorktreeRequest::CheckoutPullRequest(request) => Some(Box::pin(async move {
-                let result = requests.call::<rpc::CheckoutPullRequest>(&request).await;
-                Answer::Checkout(request, result)
-            })),
-            WorktreeRequest::List(_) | WorktreeRequest::InspectPullRequest(_) => None,
+            WorktreeRequest::List(_) => None,
         }
     }
 
@@ -246,9 +236,6 @@ impl RepositorySession {
             Answer::Adopt(selected, result) => self.finish_adoption(&selected, result),
             Answer::Open(request, result) => {
                 self.finish_opening_pull_request(&request, result.map(|opened| *opened));
-            }
-            Answer::Checkout(request, result) => {
-                self.finish_pull_request_checkout(&request, result);
             }
         }
     }

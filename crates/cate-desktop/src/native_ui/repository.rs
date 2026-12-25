@@ -10,11 +10,11 @@ use cate_protocol::{
     file_rpc::FilePath,
     repository_rpc::{
         Branch, BranchCleanupReceipt, BranchInventory, BranchPosition, ChangeKind, ChangedFile,
-        CheckoutPullRequestRequest, CleanupBranchesRequest, CombinedFileDiff, CommitPreparation,
-        Comparison, DiffLineCounts, DiffSide, DiscardPlan, DiscardRequest, FileDiff, HistoryPage,
-        IndexEdit, IndexEditPlan, IndexEditRequest, InspectPullRequestRequest, LinkedCheckout,
-        LinkedWorktree, MAX_COMMIT_MESSAGE_BYTES, StashOperation, WorktreeInventory,
-        WorktreeRepositorySelection, WorktreeWatchCursor, valid_branch_name, valid_commit_message,
+        CleanupBranchesRequest, CombinedFileDiff, CommitPreparation, Comparison, DiffLineCounts,
+        DiffSide, DiscardPlan, DiscardRequest, FileDiff, HistoryPage, IndexEdit, IndexEditPlan,
+        IndexEditRequest, InspectPullRequestRequest, LinkedCheckout, LinkedWorktree,
+        MAX_COMMIT_MESSAGE_BYTES, StashOperation, WorktreeInventory, WorktreeRepositorySelection,
+        WorktreeWatchCursor, valid_branch_name, valid_commit_message,
     },
 };
 use gpui_kit::{
@@ -529,14 +529,10 @@ pub(super) enum RepositoryAction {
     Worktrees,
     ReviewWorktree(Box<LinkedWorktree>),
     ReviewPrimary,
-    PreparePullRequestCheckout,
     PullRequests(PullRequestsIntent),
     /// The list's "Open in Cate": checks the pull request out, or shows the
     /// checkout it already has.
     OpenPullRequest(InspectPullRequestRequest),
-    InspectPullRequest(InspectPullRequestRequest),
-    CheckoutPullRequest(CheckoutPullRequestRequest),
-    DismissPullRequestCheckout,
     CompareCommit {
         checkout: Option<WorktreeRepositorySelection>,
         history: Arc<HistoryPage>,
@@ -608,7 +604,6 @@ pub(super) struct RepositoryPane {
     word_diff: bool,
     wrap_diff: bool,
     diff_context: DiffContext,
-    pull_request_url: Option<Entity<InputState>>,
     pull_requests: PullRequestListView,
     /// The remote picked in the header.
     remote: Option<FilePath>,
@@ -687,7 +682,6 @@ impl RepositoryPane {
             word_diff: true,
             wrap_diff: false,
             diff_context: DiffContext::default(),
-            pull_request_url: None,
             pull_requests: PullRequestListView::default(),
             remote: None,
             commit_input: None,
@@ -2601,26 +2595,6 @@ impl Render for RepositoryPane {
         self.sync_commit_input(window, cx);
         self.sync_branch_input(window, cx);
         self.sync_branch_filter(window, cx);
-        let entering_pull_request = matches!(
-            &self.snapshot.sources,
-            Some(RepositorySources::Worktrees(worktrees))
-                if matches!(worktrees.pull_request, Some(worktrees::PullRequestForm::Input))
-        );
-        if entering_pull_request && self.pull_request_url.is_none() {
-            let input = cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder("https://github.com/owner/repository/pull/42")
-            });
-            cx.subscribe(&input, |_, _, event, cx| {
-                if matches!(event, InputEvent::Change) {
-                    cx.notify();
-                }
-            })
-            .detach();
-            self.pull_request_url = Some(input);
-        } else if !entering_pull_request {
-            self.pull_request_url = None;
-        }
         let theme = cx.theme();
         let (border, background, foreground) = (theme.border, theme.background, theme.foreground);
         let choosing_worktrees =
@@ -2722,11 +2696,7 @@ impl Render for RepositoryPane {
                 .flex()
                 .flex_col()
                 .child(header)
-                .children(
-                    worktrees.map(|worktrees| {
-                        worktrees.pull_requests(self.pull_request_url.as_ref(), cx)
-                    }),
-                )
+                .children(worktrees.map(|worktrees| worktrees.pull_request_status()))
                 .child(self.pull_request_list(window, cx))
                 .into_any_element();
         }
