@@ -5,6 +5,7 @@ mod operations;
 mod placement;
 mod relation;
 mod shared_resize;
+mod skills;
 mod suggest;
 mod validation;
 pub use areas::CanvasThings;
@@ -16,7 +17,7 @@ mod placement_history;
 pub use closure_history::{PanelClosure, TerminalCloseReceipt};
 pub use items::{
     AreaPatch, CanvasArea, CanvasItem, CanvasItemId, CanvasItemPatch, CanvasNote, CanvasSkill,
-    MAX_ITEM_NAME, MAX_NOTE_TEXT, NotePatch, SkillPatch,
+    MAX_ITEM_NAME, MAX_NOTE_TEXT, NotePatch, SKILL_HEADER, SKILL_ROW, SkillPatch,
 };
 pub use placement::{PlacementSubject, Placing};
 pub use placement_history::PlacementRootChange;

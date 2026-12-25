@@ -9,6 +9,7 @@ mod edit;
 mod gesture;
 mod menu;
 mod note;
+mod skill;
 
 use super::{WorkspaceCanvas, mix, node_dock::NodeEmphasis};
 use crate::native_ui::{design::ActiveCateTheme, worker::Request};
@@ -177,7 +178,9 @@ impl WorkspaceCanvas {
 
     /// How a selected item stands out.
     fn item_glow(&self, item: &CanvasItemId, cx: &App) -> Vec<BoxShadow> {
-        if self.dock_state.items.selected.contains(item) {
+        if self.skill_drops_on(item) || self.joined_by_item(item) {
+            NodeEmphasis::DropTarget.glow(cx.theme().primary)
+        } else if self.dock_state.items.selected.contains(item) {
             NodeEmphasis::Selected.glow(cx.theme().primary)
         } else {
             Vec::new()
@@ -196,7 +199,7 @@ impl WorkspaceCanvas {
             .collect()
     }
 
-    /// The notes, and the bar of the one selected item.
+    /// The notes and skills, and the bar of the one selected item.
     pub(super) fn render_notes(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(canvas) = self.canvas() else {
             return Vec::new();
@@ -205,6 +208,8 @@ impl WorkspaceCanvas {
         let mut drawn: Vec<_> = notes
             .map(|(id, note)| self.render_note(id, note, cx))
             .collect();
+        let skills = canvas.skills.iter();
+        drawn.extend(skills.map(|(id, skill)| self.render_skill(id, skill, cx)));
         drawn.extend(self.render_item_bar(cx));
         drawn
     }

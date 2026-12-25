@@ -32,6 +32,7 @@ use gpui_kit::{
         Sizable,
         button::Button as StyledButton,
         input::{Input, InputState, Paste},
+        spinner::Spinner,
     },
     deferred, div, img, point,
     prelude::*,
@@ -56,7 +57,6 @@ pub(in crate::native_ui) struct Picked;
 
 type Pick = Rc<dyn Fn(&Picked, &mut Window, &mut App)>;
 
-#[allow(dead_code, reason = "only the sample menus use it so far")]
 enum Does {
     Pick(Pick),
     /// Turns something on or off, which leaves the menu open.
@@ -76,12 +76,14 @@ enum Does {
     Note,
     /// Content with controls of its own, which keep their keys.
     Control(Rc<Draw>),
+    /// Its keys open its own menu under it, which is where it was drawn. A
+    /// click does nothing: the row is there to be dragged.
+    Own(Rc<Cell<Bounds<Pixels>>>),
 }
 
 type Draw = dyn Fn(&mut Window, &mut App) -> AnyElement;
 type Press = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
-#[allow(dead_code, reason = "only the sample menus use it so far")]
 /// What a row turns into (Electron `ActionBarView`). It gets the keyboard
 /// where its focus handle is.
 pub(in crate::native_ui) trait MenuView: Render + Focusable {
@@ -114,6 +116,15 @@ pub(in crate::native_ui) struct MenuRow {
     menu: Option<Rc<Rows>>,
     /// A press may drag it out of the menu.
     drag: Option<Press>,
+    /// Muted text after the label, which gives way first.
+    beside: Option<SharedString>,
+    /// What it says at its end, and whether that is something wrong.
+    state: Option<(SharedString, bool)>,
+    /// Work that runs on it.
+    busy: Option<SharedString>,
+    tip: Option<SharedString>,
+    /// What it draws at its end while the pointer is on it, or in a field.
+    controls: Option<Rc<Draw>>,
     /// Under the rows that scroll.
     stays: bool,
     /// The first of its group, with a line above it.
@@ -177,6 +188,11 @@ impl MenuRow {
             does,
             menu: None,
             drag: None,
+            beside: None,
+            state: None,
+            busy: None,
+            tip: None,
+            controls: None,
             stays: false,
             line: false,
             depth: 0,
@@ -225,8 +241,8 @@ impl MenuRow {
     }
 }
 
-#[allow(dead_code, reason = "only the sample menus use it so far")]
 impl MenuRow {
+    #[allow(dead_code, reason = "only the sample menus use it so far")]
     /// A row that is a switch. `flip` changes what it stands for; the menu
     /// stays open and learns of it through `update_menu`.
     pub fn switch(
@@ -286,6 +302,42 @@ impl MenuRow {
         press: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.drag = Some(Rc::new(press));
+        self
+    }
+
+    /// A row to drag out of the menu, which its keys open the `menu` of.
+    pub fn handle(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+        Self::of(id.into(), label.into(), Does::Own(Rc::default()))
+    }
+
+    pub fn beside(mut self, text: Option<impl Into<SharedString>>) -> Self {
+        self.beside = text.map(Into::into);
+        self
+    }
+
+    pub fn state(mut self, text: impl Into<SharedString>, wrong: bool) -> Self {
+        self.state = Some((text.into(), wrong));
+        self
+    }
+
+    /// Shows that something named `work` runs on it.
+    pub fn busy(mut self, work: Option<impl Into<SharedString>>) -> Self {
+        self.busy = work.map(Into::into);
+        self
+    }
+
+    pub fn tipped(mut self, text: impl Into<SharedString>) -> Self {
+        self.tip = Some(text.into()).filter(|text: &SharedString| !text.is_empty());
+        self
+    }
+
+    /// What `draw` returns at its end: on a field always, on another row
+    /// while the pointer is on it.
+    pub fn controls(
+        mut self,
+        draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
+    ) -> Self {
+        self.controls = Some(Rc::new(draw));
         self
     }
 
@@ -364,6 +416,8 @@ pub(in crate::native_ui) struct MenuButton {
     disabled: bool,
     /// It shows one of its rows, the checked one.
     select: bool,
+    /// It is in a menu, which stays under its own.
+    over: bool,
 }
 
 impl MenuButton {
@@ -383,11 +437,18 @@ impl MenuButton {
             rows: Rc::new(rows),
             disabled: false,
             select: false,
+            over: false,
         }
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Of a button in a menu: its own opens over that one.
+    pub fn over(mut self) -> Self {
+        self.over = true;
         self
     }
 
@@ -437,7 +498,7 @@ impl RenderOnce for MenuButton {
         let open = menu_shows(&self.id, window, cx);
         let place = Rc::new(Cell::new(Bounds::default()));
         let drawn = Rc::clone(&place);
-        let (disabled, select) = (self.disabled, self.select);
+        let (disabled, select, over) = (self.disabled, self.select, self.over);
         let button = self
             .button
             .disabled(disabled)
@@ -453,7 +514,11 @@ impl RenderOnce for MenuButton {
                 groups: (self.rows)(window, cx),
                 at: (self.at)(place.get()),
             };
-            open_menu(menu, None, select, window, cx);
+            if over {
+                show_over(menu, window, cx);
+            } else {
+                open_menu(menu, None, select, window, cx);
+            }
         });
         let down = Rc::clone(&press);
         div()
@@ -477,10 +542,11 @@ impl RenderOnce for MenuButton {
 /// What to do when the pointer comes over a menu or leaves it.
 type Hover = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
-/// The open menu of each window, and the one that slides back into its bar.
+/// The open menus of each window, each opened from a row or a button of the
+/// one before it, and the one that slides back into its bar.
 #[derive(Default)]
 struct OpenMenus {
-    open: BTreeMap<WindowId, Open>,
+    open: BTreeMap<WindowId, Vec<Open>>,
     leaving: BTreeMap<WindowId, Open>,
 }
 
@@ -514,6 +580,17 @@ pub(in crate::native_ui) fn show_menu(menu: Menu, window: &mut Window, cx: &mut 
     open_menu(menu, None, false, window, cx);
 }
 
+/// Opens `menu` over the one it was asked for in, which stays.
+fn show_over(menu: Menu, window: &mut Window, cx: &mut App) {
+    let at = menu.at.clone().in_window(window);
+    let toggled = open_in(window, cx).is_some_and(|open| at.button().is_some() && open.at == at);
+    if toggled {
+        close_menu(window, cx);
+    } else if menu.groups.iter().any(|group| !group.is_empty()) {
+        push_menu(menu, at, None, false, window, cx);
+    }
+}
+
 /// Like `show_menu`, for a list of choices: the checked row is active.
 pub(in crate::native_ui) fn show_choices(menu: Menu, window: &mut Window, cx: &mut App) {
     open_menu(menu, None, true, window, cx);
@@ -533,10 +610,21 @@ pub(in crate::native_ui) fn show_flyout(
 fn open_menu(menu: Menu, hover: Option<Hover>, select: bool, window: &mut Window, cx: &mut App) {
     let at = menu.at.in_window(window);
     let toggled = at.button().is_some() && open_in(window, cx).is_some_and(|open| open.at == at);
-    close_menu(window, cx);
+    while close_menu(window, cx) {}
     if toggled || menu.groups.iter().all(Vec::is_empty) {
         return;
     }
+    push_menu(menu, at, hover, select, window, cx);
+}
+
+fn push_menu(
+    menu: Menu,
+    at: At,
+    hover: Option<Hover>,
+    select: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let before = window.focused(cx);
     let list = cx.new(|cx| {
         let mut list = MenuList::new(menu.id, menu.label, menu.groups, window, cx);
@@ -570,15 +658,17 @@ fn open_menu(menu: Menu, hover: Option<Hover>, select: bool, window: &mut Window
         slide: Slide::opening(),
     };
     let id = window.window_handle().window_id();
-    cx.global_mut::<OpenMenus>().open.insert(id, open);
+    let menus = &mut cx.global_mut::<OpenMenus>().open;
+    menus.entry(id).or_default().push(open);
     window.refresh();
 }
 
-/// Closes this window's menu and gives the keyboard back; false when none
-/// is open.
+/// Closes this window's topmost menu and gives the keyboard back; false when
+/// none is open.
 pub(in crate::native_ui) fn close_menu(window: &mut Window, cx: &mut App) -> bool {
     let id = window.window_handle().window_id();
-    let Some(mut open) = cx.global_mut::<OpenMenus>().open.remove(&id) else {
+    let menus = cx.global_mut::<OpenMenus>().open.get_mut(&id);
+    let Some(mut open) = menus.and_then(Vec::pop) else {
         return false;
     };
     if let Some(before) = open.before.take()
@@ -598,39 +688,54 @@ pub(in crate::native_ui) fn close_menu(window: &mut Window, cx: &mut App) -> boo
     true
 }
 
-/// Closes the menu `list` once its own handler is done, unless another one
-/// opened meanwhile (a right-click elsewhere).
+/// Closes the menu `list`, and those opened from it, once its own handler is
+/// done, unless another one opened meanwhile (a right-click elsewhere).
 fn close_later(list: EntityId, window: &mut Window, cx: &mut App) {
     window.defer(cx, move |window, cx| {
-        if open_in(window, cx).is_some_and(|open| open.list.entity_id() == list) {
-            close_menu(window, cx);
-        }
+        let is = |open: &Open| open.list.entity_id() == list;
+        while all_in(window, cx).iter().any(is) && close_menu(window, cx) {}
     });
 }
 
+/// Closes the menu called `id` with those opened from it.
+pub(in crate::native_ui) fn close_menu_called(id: &str, window: &mut Window, cx: &mut App) {
+    while menu_shows(id, window, cx) && close_menu(window, cx) {}
+}
+
 fn open_in<'a>(window: &Window, cx: &'a App) -> Option<&'a Open> {
-    cx.try_global::<OpenMenus>()?
-        .open
-        .get(&window.window_handle().window_id())
+    all_in(window, cx).last()
+}
+
+fn all_in<'a>(window: &Window, cx: &'a App) -> &'a [Open] {
+    let menus = cx.try_global::<OpenMenus>();
+    let menus = menus.and_then(|menus| menus.open.get(&window.window_handle().window_id()));
+    menus.map_or(&[], Vec::as_slice)
+}
+
+/// Whether a menu lies over another one that it was opened from.
+pub(in crate::native_ui) fn menu_over_menu(window: &Window, cx: &App) -> bool {
+    all_in(window, cx).len() > 1
 }
 
 pub(in crate::native_ui) fn menu_open(window: &Window, cx: &App) -> bool {
     open_in(window, cx).is_some()
 }
 
-/// Whether the menu open in this window is the one called `id`.
+/// Whether the menu called `id` is open in this window.
 pub(in crate::native_ui) fn menu_shows(id: &str, window: &Window, cx: &App) -> bool {
-    open_in(window, cx).is_some_and(|open| open.list.read(cx).id == id)
+    let mut open = all_in(window, cx).iter();
+    open.any(|open| open.list.read(cx).id == id)
 }
 
-/// Whether the open menu is drawn at this point of the window.
+/// Whether an open menu is drawn at this point of the window.
 pub(in crate::native_ui) fn menu_covers(at: Point<Pixels>, window: &Window, cx: &App) -> bool {
-    open_in(window, cx).is_some_and(|open| open.list.read(cx).covers(at, cx))
+    let mut open = all_in(window, cx).iter();
+    open.any(|open| open.list.read(cx).covers(at, cx))
 }
 
 /// The active row of the menu `id`, in whichever window has it open.
 pub(in crate::native_ui) fn active_row(id: &str, cx: &App) -> Option<Option<SharedString>> {
-    let menus = cx.try_global::<OpenMenus>()?.open.values();
+    let menus = cx.try_global::<OpenMenus>()?.open.values().flatten();
     let mut lists = menus.map(|open| open.list.read(cx));
     let list = lists.find(|list| list.id == id)?;
     Some(list.nav.active.map(|index| list.rows[index].id.clone()))
@@ -644,11 +749,24 @@ pub(in crate::native_ui) fn update_menu(
     window: &Window,
     cx: &mut App,
 ) {
-    let list = open_in(window, cx).map(|open| open.list.clone());
-    let Some(list) = list.filter(|list| list.read(cx).id == id) else {
+    let mut open = all_in(window, cx).iter().map(|open| open.list.clone());
+    let Some(list) = open.find(|list| list.read(cx).id == id) else {
         return;
     };
     list.update(cx, |list, cx| list.replace(groups, window, cx));
+}
+
+/// Turns row `row` of the menu `id` into its view.
+pub(in crate::native_ui) fn show_menu_view(
+    id: &str,
+    row: &'static str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let mut open = all_in(window, cx).iter().map(|open| open.list.clone());
+    if let Some(list) = open.find(|list| list.read(cx).id == id) {
+        list.update(cx, |list, cx| list.show_view(Some(row.into()), window, cx));
+    }
 }
 
 /// The open menu and the hover label, drawn by the window's root over
@@ -666,8 +784,10 @@ pub(in crate::native_ui) fn top_layer(window: &mut Window, cx: &mut App) -> AnyE
     let menus = cx.try_global::<OpenMenus>();
     let drawn: Vec<_> = menus
         .into_iter()
-        .flat_map(|menus| [menus.leaving.get(&id), menus.open.get(&id)])
-        .flatten()
+        .flat_map(|menus| {
+            let leaving = menus.leaving.get(&id).into_iter();
+            leaving.chain(menus.open.get(&id).into_iter().flatten())
+        })
         .map(|open| draw(open, cx))
         .collect();
     div()
@@ -823,7 +943,10 @@ impl MenuList {
         let focus = cx.focus_handle();
         // The keyboard went elsewhere, or the window is no longer in front.
         let leaves = cx.on_focus_out(&focus, window, |list, _, window, cx| {
-            if list.parent.is_none() && list.is_menu(window, cx) {
+            // A menu opened from it has the keyboard meanwhile.
+            let covered = window.is_window_active()
+                && open_in(window, cx).is_some_and(|open| open.list.entity_id() != list.root);
+            if list.parent.is_none() && list.is_menu(window, cx) && !covered {
                 close_later(cx.entity_id(), window, cx);
             }
         });
@@ -855,7 +978,6 @@ impl MenuList {
         }
     }
 
-    #[allow(dead_code, reason = "only the sample menus use it so far")]
     /// A list that is no menu of the window but part of a card or a view,
     /// which draws it. A pick leaves closing to its handler, and Escape, Tab
     /// and Left go on to what is around it.
@@ -871,9 +993,10 @@ impl MenuList {
         list
     }
 
-    /// Whether it belongs to the window's open menu.
+    /// Whether it belongs to an open menu of the window.
     fn is_menu(&self, window: &Window, cx: &App) -> bool {
-        open_in(window, cx).is_some_and(|open| open.list.entity_id() == self.root)
+        let mut open = all_in(window, cx).iter();
+        open.any(|open| open.list.entity_id() == self.root)
     }
 
     /// Shows these rows instead; the active row stays the active one.
@@ -885,7 +1008,8 @@ impl MenuList {
                     Does::Switch(on, _) => Some(on),
                     _ => row.checked,
                 };
-                (row.id.clone(), row.label.clone(), row.enabled, on)
+                let says = (row.beside.clone(), row.state.clone(), row.busy.clone());
+                (row.id.clone(), row.label.clone(), row.enabled, on, says)
             })
             .collect::<Vec<_>>()
         };
@@ -1159,12 +1283,23 @@ impl MenuList {
                 self.nav.active = Some(index);
                 self.show_view(Some(row.id.clone()), window, cx);
             }
+            Does::Own(drawn) => {
+                let at = At::ButtonStart(drawn.get());
+                self.nav.active = Some(index);
+                self.open_own(index, at, window, cx);
+                cx.notify();
+            }
             Does::Field(_) | Does::Note | Does::Control(_) => {}
         }
     }
 
-    /// Opens the menu of row `index` at the pointer.
-    fn open_own(&mut self, index: usize, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    /// Shows the rows of group `id` from now on.
+    pub fn open_group(&mut self, id: impl Into<SharedString>) {
+        self.toggled.insert(id.into(), true);
+    }
+
+    /// Opens the menu of row `index`.
+    fn open_own(&mut self, index: usize, at: At, window: &mut Window, cx: &mut App) {
         let row = &self.rows[index];
         let Some(rows) = row.menu.clone() else {
             return;
@@ -1172,8 +1307,7 @@ impl MenuList {
         let (id, label) = own_menu(row);
         window.defer(cx, move |window, cx| {
             let groups = rows(window, cx);
-            let at = At::Pointer(at);
-            show_menu(
+            show_over(
                 Menu {
                     id,
                     label,
@@ -1350,7 +1484,10 @@ impl MenuList {
                     .py_0p5()
                     .text_xs()
                     .font_weight(gpui_kit::FontWeight::MEDIUM)
-                    .text_color(theme.text_muted)
+                    .text_color(match row.state {
+                        Some((_, true)) => theme.danger,
+                        _ => theme.text_muted,
+                    })
                     .child(row.label.clone())
                     .into_any_element();
             }
@@ -1367,6 +1504,12 @@ impl MenuList {
                     .into_any_element();
             }
             Does::Field(input) => {
+                let mark = match &row.busy {
+                    Some(work) => Some(spinner(work, cx)),
+                    None => row.icon.as_ref().map(RowIcon::draw),
+                };
+                let controls = row.controls.clone();
+                let controls = controls.map(|draw| draw(window, cx));
                 return div()
                     .flex_none()
                     .p_1()
@@ -1374,7 +1517,9 @@ impl MenuList {
                         Input::new(input)
                             .small()
                             .id(row.id.clone())
-                            .aria_label(row.label.clone()),
+                            .aria_label(row.label.clone())
+                            .when_some(mark, |input, mark| input.prefix(mark))
+                            .when_some(controls, |input, controls| input.suffix(controls)),
                     )
                     .into_any_element();
             }
@@ -1458,6 +1603,14 @@ impl MenuList {
             }))
             .children(row.icon.as_ref().map(RowIcon::draw))
             .map(|cell| {
+                if let Some(beside) = &row.beside {
+                    // It gives way before the label does.
+                    let mut beside = div().flex_1().truncate().child(beside.clone());
+                    beside.style().flex_shrink = Some(100.0);
+                    return cell
+                        .child(div().min_w_0().truncate().child(row.label.clone()))
+                        .child(beside.text_color(theme.text_muted));
+                }
                 if !self.in_row || row.icon.is_none() {
                     return cell.child(div().flex_1().truncate().child(row.label.clone()));
                 }
@@ -1470,6 +1623,16 @@ impl MenuList {
                 row.child(icon(Glyph::Check).xsmall())
             })
             .children(keys.map(|keys| div().flex_none().text_color(theme.text_muted).child(keys)))
+            .children(row.state.clone().map(|(text, wrong)| {
+                let color = if wrong {
+                    theme.danger
+                } else {
+                    theme.text_muted
+                };
+                div().flex_none().text_color(color).child(text)
+            }))
+            .children(row.busy.as_ref().map(|work| spinner(work, cx)))
+            .when_some(row.tip.clone(), |cell, tip| cell.tip(tip))
             .when(opens, |row| {
                 row.child(div().flex_none().text_color(theme.text_muted).child("›"))
             })
@@ -1506,7 +1669,12 @@ impl MenuList {
                 }))
                 .on_click(cx.listener(move |list, _, window, cx| {
                     cx.stop_propagation();
-                    list.pick(index, window, cx);
+                    if !matches!(
+                        list.rows.get(index).map(|row| &row.does),
+                        Some(Does::Own(_))
+                    ) {
+                        list.pick(index, window, cx);
+                    }
                 }))
             })
             .when_some(row.drag.clone().filter(|_| enabled), |row, press| {
@@ -1518,24 +1686,34 @@ impl MenuList {
                 row.on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |list, event: &MouseDownEvent, window, cx| {
-                        list.open_own(index, event.position, window, cx);
+                        list.open_own(index, At::Pointer(event.position), window, cx);
                     }),
                 )
             })
             .children(sub.map(|sub| self.draw_sub(sub, window)));
-        let more = row.menu.clone().filter(|_| group.is_some());
-        let Some(more) = more else {
-            return cell.into_any_element();
+        let own = match &row.does {
+            Does::Own(drawn) => Some(Rc::clone(drawn)),
+            _ => None,
         };
+        let shows_more = (group.is_some() || own.is_some()) && row.busy.is_none();
+        let more = row.menu.clone().filter(|_| shows_more);
+        let controls = row.controls.clone();
+        if more.is_none() && controls.is_none() && own.is_none() {
+            return cell.into_any_element();
+        }
         // Beside the row, not in it, so that it keeps its own press.
         let (id, label) = own_menu(row);
-        let button = icon_button(
-            SharedString::from(format!("{id}-button")),
-            Glyph::Ellipsis,
-            label.clone(),
-        );
-        let button = MenuButton::new(button.xsmall(), id, label, move |window, cx| {
-            more(window, cx)
+        let controls = controls.map(|draw| draw(window, cx));
+        let button = more.map(|more| {
+            let button = icon_button(
+                SharedString::from(format!("{id}-button")),
+                Glyph::Ellipsis,
+                label.clone(),
+            );
+            let button = MenuButton::new(button.xsmall(), id, label, move |window, cx| {
+                more(window, cx)
+            });
+            button.over()
         });
         let around: SharedString = format!("{hovered}-more").into();
         div()
@@ -1545,6 +1723,11 @@ impl MenuList {
             .flex()
             .flex_col()
             .child(cell)
+            .children(own.map(|drawn| {
+                canvas(move |bounds, _, _| drawn.set(bounds), |_, (), _, _| {})
+                    .absolute()
+                    .inset_0()
+            }))
             .child(
                 div()
                     .absolute()
@@ -1555,7 +1738,11 @@ impl MenuList {
                     .items_center()
                     .opacity(0.0)
                     .group_hover(around, |more| more.opacity(1.0))
-                    .child(button),
+                    // What the row says at its end is under them.
+                    .rounded_md()
+                    .bg(theme.surface[1])
+                    .children(controls)
+                    .children(button),
             )
             .into_any_element()
     }
@@ -1601,6 +1788,17 @@ impl MenuList {
                 .into_any_element(),
         )
     }
+}
+
+fn spinner(work: &SharedString, cx: &App) -> AnyElement {
+    div()
+        .id(work.clone())
+        .role(Role::Status)
+        .aria_label(work.clone())
+        .flex_none()
+        .text_color(cx.cate().app.text_muted)
+        .child(Spinner::new().xsmall())
+        .into_any_element()
 }
 
 /// The id and the name of a row's own menu.
@@ -1693,6 +1891,7 @@ impl Render for MenuList {
             .id("rows")
             .w_full()
             .min_h_0()
+            .when(!self.framed && self.room.is_none(), Styled::flex_grow_1)
             .flex()
             .when(!self.in_row, |list| list.flex_col())
             .when(self.in_row, |list| list.justify_center())
@@ -1733,6 +1932,8 @@ impl Render for MenuList {
             .key_context(KEYBOARD_CONTEXT)
             .on_key_down(cx.listener(Self::key))
             .min_h_0()
+            // Its last rows stay at the end of a card that is higher.
+            .when(!self.framed && self.room.is_none(), Styled::flex_grow_1)
             .when(self.framed || self.room.is_some(), |list| list.max_h(most))
             .when_some(self.max_height, |list, height| list.max_h(ui_px(height)))
             // Part of a card, it leaves the pointer to what is around it too.
@@ -1796,17 +1997,15 @@ impl Render for MenuList {
             })
             .when(self.framed || self.room.is_some(), |list| {
                 list.when(self.parent.is_none(), |list| {
-                    list.on_mouse_down_out(cx.listener(
-                        |list, event: &MouseDownEvent, window, cx| {
-                            // Its own button closes it with the click.
-                            let on_button = open_in(window, cx)
-                                .and_then(|open| open.at.button())
-                                .is_some_and(|button| button.contains(&event.position));
-                            if !on_button && !list.covers(event.position, cx) {
-                                close_later(cx.entity_id(), window, cx);
-                            }
-                        },
-                    ))
+                    list.on_mouse_down_out(cx.listener(|_, event: &MouseDownEvent, window, cx| {
+                        // Its own button closes it with the click.
+                        let on_button = open_in(window, cx)
+                            .and_then(|open| open.at.button())
+                            .is_some_and(|button| button.contains(&event.position));
+                        if !on_button && !menu_covers(event.position, window, cx) {
+                            close_later(cx.entity_id(), window, cx);
+                        }
+                    }))
                 })
             })
             .child(

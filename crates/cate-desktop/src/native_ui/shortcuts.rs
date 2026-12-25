@@ -329,10 +329,10 @@ const SHELL: [Rebindable; 28] = [
         canvas(CanvasCommand::Claimed(PanelClaim::ToggleSearch))
     ),
     rebindable!(
-        "skills",
-        "Skills…",
+        "openSkillsMenu",
+        "Skills",
         "alt-cmd-s",
-        RunCommand(ShellCommand::Skills)
+        canvas(CanvasCommand::OpenSkillsMenu)
     ),
     rebindable!(
         "openRepository",

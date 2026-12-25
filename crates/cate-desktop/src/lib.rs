@@ -137,8 +137,7 @@ pub use document_recovery::DocumentRecoveryError;
 pub use document_session::{
     AgentNotificationSnapshot, BrowserDownloadProgress, BrowserDownloadTransferKind,
     DirectAccessCommand, DirectAccessResponse, DocumentTransportError, DocumentTransportProgress,
-    FilesView, LocalDocumentSession, RepositoryRequests, SkillCatalogCommand, SkillCatalogMutation,
-    SkillCatalogMutationResponse, SkillCatalogResponse, SkillSourceCommand, SkillSourceResponse,
+    FilesView, LocalDocumentSession, RepositoryRequests,
 };
 #[cfg(unix)]
 pub use local_workspace::{open_installed_local_workspace, open_local_workspace};

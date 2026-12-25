@@ -28,6 +28,8 @@ pub(in crate::native_ui) enum CanvasCommand {
     /// Opens the toolbar's worktree list (legacy `openWorktreeMenu`,
     /// Option-Command-W) while two or more checkouts are ready.
     OpenWorktreeMenu,
+    /// Opens the skills in the toolbar's popup of canvas items.
+    OpenSkillsMenu,
     Undo,
     Redo,
     Action(CanvasAction),
@@ -72,6 +74,7 @@ impl CanvasCommand {
             Self::PickRename => PanelAction::Rename.title(),
             Self::Claimed(claim) => claim_title(claim),
             Self::OpenWorktreeMenu => "Parallel Worktrees",
+            Self::OpenSkillsMenu => "Skills",
             Self::Undo => "Undo",
             Self::Redo => "Redo",
             Self::Action(action) => cate_model::interaction::CANVAS_ACTIONS
@@ -111,6 +114,7 @@ impl WorkspaceCanvas {
                 self.toggle_worktree_menu(window, cx);
                 cx.notify();
             }
+            CanvasCommand::OpenSkillsMenu => self.open_skills_menu(window, cx),
             CanvasCommand::Undo | CanvasCommand::Redo => {
                 if self.terminal_focus.is_none() {
                     self.use_layout_history(

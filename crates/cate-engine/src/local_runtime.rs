@@ -24,7 +24,7 @@ pub struct LocalRuntime {
     git_identity: Arc<crate::repository::GitIdentity>,
     browser_data: crate::browser_data_rpc::BrowserData,
     browser_passwords: Option<Arc<crate::browser_passwords::PasswordStore>>,
-    bundled_skills: Arc<crate::skill_catalog::BundledSkills>,
+    skills: Arc<crate::skills::Skills>,
     lifetime: crate::workspace::LifetimeSettings,
     settings: crate::workspace::WorkspaceSettings,
     terminals: Option<crate::terminal_sessions::TerminalOwner>,
@@ -123,9 +123,7 @@ impl EngineConfig {
                 "invalid text buffer limits",
             ));
         }
-        let bundled_skills = Arc::new(
-            crate::skill_catalog::BundledSkills::open(self.bundled_skill_root.clone()).await?,
-        );
+        let bundled_skills = crate::skills::Bundled::open(self.bundled_skill_root.clone()).await?;
         let deadline = Instant::now() + Duration::from_secs(3);
         let endpoint = loop {
             match self.acquire_local_endpoint_for(&crate::OsEpochSource, resume_stop.as_ref()) {
@@ -187,14 +185,21 @@ impl EngineConfig {
                 .handle()
                 .recover_worktree_document(&document.handle)
                 .await;
-            bundled_skills.reconcile(&trust.handle()).await;
+            let skills = crate::skills::Skills::new(
+                document.endpoint.epoch().clone(),
+                trust.handle(),
+                document.handle.clone(),
+                settings.view(),
+                bundled_skills,
+                self.github_stand_in,
+            )?;
             Ok::<_, io::Error>((
-                devices, resources, presence, files, trust, lifetime, settings,
+                devices, resources, presence, files, trust, lifetime, settings, skills,
             ))
         }
         .await;
         match startup {
-            Ok((devices, resources, presence, files, trust, lifetime, settings)) => {
+            Ok((devices, resources, presence, files, trust, lifetime, settings, skills)) => {
                 let (direct, direct_state) = crate::direct_network::DirectNetworkOwner::open(
                     document.endpoint.clone(),
                     devices.clone(),
@@ -218,7 +223,7 @@ impl EngineConfig {
                         document.handle.clone(),
                     ),
                     browser_passwords: self.browser_passwords.clone(),
-                    bundled_skills,
+                    skills,
                     presence,
                     document,
                     devices,
@@ -384,7 +389,7 @@ impl LocalRuntime {
             git_identity,
             browser_data,
             browser_passwords,
-            bundled_skills,
+            skills,
             lifetime,
             settings,
             trust,
@@ -397,8 +402,7 @@ impl LocalRuntime {
         } = self;
         let text_buffers = files.text_buffers();
         let watched_files = files.clone();
-        let watched_skills = bundled_skills.clone();
-        let skill_trust = trust.handle();
+        let driven_skills = skills.clone();
         let mut text_activity = text_buffers.activity();
         let checkout_clients = resources.session_activity().map_err(io::Error::other)?;
         let mut activity = resources.session_activity().map_err(io::Error::other)?;
@@ -428,7 +432,6 @@ impl LocalRuntime {
         let watched_settings = settings.clone();
         let settings_view = settings.view();
         let policy_trust = trust.handle();
-        let policy_skills = bundled_skills.clone();
         let watched_lifetime = lifetime.clone();
         let mut lifetime_state = lifetime.subscribe();
         let power = crate::workspace::PowerOwner::start(
@@ -528,7 +531,7 @@ impl LocalRuntime {
             .serve_resources(
                 devices,
                 resources,
-                Some(crate::caller_rpc::CallerAdmission::new(trust.handle(), handle.clone(), presence.clone(), service_sessions.clone(), Some(browser_data.page_operations()), text_buffers.clone())),
+                Some(crate::caller_rpc::CallerAdmission::new(trust.handle(), handle.clone(), presence.clone(), service_sessions.clone(), Some(browser_data.page_operations()), text_buffers.clone(), skills.clone())),
                 Some(direct),
                 move |client, scope| {
                     let scope = scope.map(Arc::new);
@@ -576,7 +579,7 @@ impl LocalRuntime {
                         passwords: crate::browser_passwords::PasswordService::new(
                             browser_passwords.clone(), client.as_ref(),
                         ),
-                        bundled_skills: bundled_skills.clone(),
+                        skills: skills.clone(),
                         files: crate::file_rpc::FileService::new(
                             files.clone(), scope.clone(), client.as_ref(), service_trust.clone(),
                             service_sessions.clone(),
@@ -594,7 +597,7 @@ impl LocalRuntime {
                         _ = update_requested.changed() => return update_requested.borrow_and_update().clone(),
                         () = text_buffers.drive_disk() => {},
                         () = watched_files.drive_disk_watches() => {},
-                        () = watched_skills.drive_catalog_worktrees(skill_trust) => {},
+                        () = driven_skills.drive() => {},
                         () = async {
                             // Without terminals nothing here could use a checkout.
                             match &continued_sessions {
@@ -604,7 +607,7 @@ impl LocalRuntime {
                                 None => std::future::pending().await,
                             }
                         } => {},
-                        () = follow_settings(settings_view, policy_trust, policy_skills) => {},
+                        () = follow_settings(settings_view, policy_trust) => {},
                         result = watched_lifetime.drive_disk() => { idle_failure = result.err(); },
                         result = watched_settings.drive_disk() => { idle_failure = result.err(); },
                         result = idle => { idle_failure = result.err(); },
@@ -653,14 +656,8 @@ impl LocalRuntime {
 }
 
 /// Act on changed settings: terminals adopt a new scrollback, agents observe
-/// the Cate API policy and the bundled skills follow the skill install
-/// permission. Admission reads the policy on demand, so other policy changes
-/// take no trust worker.
-async fn follow_settings(
-    mut settings: crate::workspace::SettingsView,
-    trust: crate::TrustHandle,
-    skills: Arc<crate::skill_catalog::BundledSkills>,
-) {
+/// the Cate API policy. Admission reads the policy on demand.
+async fn follow_settings(mut settings: crate::workspace::SettingsView, trust: crate::TrustHandle) {
     let mut policy = settings.cli_policy();
     let mut scrollback = settings.terminal_scrollback();
     while settings.changed().await.is_ok() {
@@ -671,12 +668,8 @@ async fn follow_settings(
         }
         let next = settings.cli_policy();
         if next != policy {
-            let skills_changed = next.skills != policy.skills;
             policy = next;
             trust.cli_policy_changed();
-            if skills_changed {
-                skills.reconcile(&trust).await;
-            }
         }
     }
     std::future::pending().await
@@ -707,7 +700,7 @@ struct WorkspaceService {
     notifications: crate::workspace_notifications::NotificationService,
     browser_data: crate::browser_data_rpc::BrowserDataService,
     passwords: crate::browser_passwords::PasswordService,
-    bundled_skills: Arc<crate::skill_catalog::BundledSkills>,
+    skills: Arc<crate::skills::Skills>,
     document: DocumentService,
     presence: crate::presence_rpc::PresenceService,
     files: crate::file_rpc::FileService,
@@ -831,12 +824,7 @@ impl cate_transport::RpcService for WorkspaceService {
             .iter()
             .any(|method| method.name == request.method)
         {
-            let changed = request.method == cate_protocol::trust_rpc::CHANGE;
-            let reply = self.trust.call(request).await;
-            if changed && matches!(reply, cate_protocol::Reply::Ok(_)) {
-                self.bundled_skills.reconcile(&self.project_trust).await;
-            }
-            reply
+            self.trust.call(request).await
         } else if cate_protocol::agent_rpc::METHODS
             .iter()
             .any(|method| method.name == request.method)
@@ -846,7 +834,7 @@ impl cate_transport::RpcService for WorkspaceService {
             .iter()
             .any(|method| method.name == request.method)
         {
-            self.bundled_skills.call(&self.project_trust, request).await
+            self.skills.call(request).await
         } else if cate_protocol::repository_rpc::METHODS
             .iter()
             .any(|method| method.name == request.method)

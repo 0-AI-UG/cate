@@ -72,6 +72,9 @@ mod review_panel;
 mod review_terminal;
 pub(super) mod screenshots;
 mod shortcuts;
+mod skill_drag;
+mod skills_catalog;
+mod skills_menu;
 mod surface_picker;
 mod tab_menu;
 mod terminal_caption;
@@ -1480,6 +1483,7 @@ impl WorkspaceCanvas {
             // Only an empty main window draws no canvas.
             self.cancel_relation_bend(cx);
             self.cancel_relation_drag(cx);
+            self.cancel_skill_drag(cx);
             self.dock_state
                 .node_motion
                 .observe(None, None, &document, std::time::Instant::now());
@@ -1682,7 +1686,9 @@ impl WorkspaceCanvas {
                 let mut shown = Vec::new();
                 self.active_panels(&node.dock, &mut shown);
                 let (outline, recedes) = self.lens_on(&lens, shown.first().copied(), cx);
-                let emphasis = if self.relation_drop_target() == Some(id) {
+                let emphasis = if self.relation_drop_target() == Some(id)
+                    || self.skill_drop_node() == Some(id)
+                {
                     node_dock::NodeEmphasis::DropTarget
                 } else if self.placement_offers(id) {
                     node_dock::NodeEmphasis::Eligible
@@ -1797,11 +1803,13 @@ impl WorkspaceCanvas {
         scene = scene.child(self.relation_bend_capture(cx));
         scene = scene.child(self.relation_port_pointer(cx));
         scene = scene.child(self.relation_drag_capture(cx));
+        scene = scene.children(self.skill_drag_capture(cx));
         scene = scene.children(self.render_tool_layer(cx));
         scene = scene.children(self.render_placement(window, cx));
         scene = scene.children(self.render_canvas_chrome(window, cx));
         scene = scene.children(self.screenshot_preview(cx));
         scene = scene.children(self.render_relation_drag(window, cx));
+        scene = scene.children(self.render_skill_drag(cx));
         self.publish_canvas_demand(demanded, demanded_review, preferred_browser.as_ref());
         let focused = active
             .then(|| {

@@ -251,7 +251,7 @@ reports success, and a gate that is not implemented fails.
 | `terminal_sessions`, `terminal_screen` | One PTY and one screen, for every viewer |
 | `services` | Agent hooks and usage |
 | `browser_data_rpc`, `browser_passwords` | Browser data, page operations, saved passwords |
-| `skill_catalog` | The skills installed in a workspace, and their catalog |
+| `skills` | The skills of a project in `.cate/skills`, their catalog and copies in worktrees |
 | `caller_rpc` | The `cate` API |
 | `devices`, `push`, `direct_access_rpc` | Known devices, sealed notifications, network access |
 | `panels` | What each panel type checks before a document change |

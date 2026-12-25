@@ -51,6 +51,8 @@ pub(super) struct DockState {
     pub background: Option<super::tools::BackgroundDrag>,
     /// The selected, written and moving areas, notes and skills.
     pub items: super::items::Items,
+    /// The workspace's skills, their menu and one being dragged.
+    pub skills: super::skills_menu::Skills,
     /// Where a new-panel button was dropped, in canvas coordinates; the next
     /// created panel lands centred there.
     pub place_at: Option<cate_model::Point>,

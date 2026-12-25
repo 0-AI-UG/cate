@@ -1,10 +1,10 @@
-//! `cate canvas note add|list|edit|remove` and `cate canvas area list`: the
-//! notes and areas of the canvas a terminal is on.
+//! `cate canvas note add|list|edit|remove`, `skill add|list|remove` and `area
+//! list`: the items of the canvas a terminal is on.
 use super::CallerService;
 use cate_model::{
-    Batch, Canvas, CanvasId, CanvasItem, CanvasItemId, CanvasItemPatch, CanvasNote, Document,
-    MAX_ITEM_NAME, NoteId, NotePatch, Operation, PanelId, PanelSize, PlacementSubject, Point,
-    canvas::area_of_rect,
+    Batch, Canvas, CanvasId, CanvasItem, CanvasItemId, CanvasItemPatch, CanvasNote, CanvasSkill,
+    CanvasSkillId, Document, MAX_ITEM_NAME, NoteId, NotePatch, Operation, PanelId, PanelSize,
+    PlacementSubject, Point, Rect, canvas::area_of_rect,
 };
 use cate_protocol::{RpcError, RpcErrorCode as Code, external_api as api};
 
@@ -30,50 +30,116 @@ fn caller_canvas<'a>(
     }
 }
 
-/// A note of `canvas` by its ID or a unique prefix.
-fn note_named(canvas: &Canvas, id: &str) -> Result<NoteId, RpcError> {
-    let mut notes = canvas.notes.keys().filter(|n| n.as_str().starts_with(id));
-    let first = notes
+/// The one of `ids` that is `id` or that alone starts with it.
+fn named<'a, I: Clone + 'a>(
+    ids: impl Iterator<Item = &'a I>,
+    text: impl Fn(&I) -> &str,
+    what: &str,
+    id: &str,
+) -> Result<I, RpcError> {
+    let mut found = ids.filter(|found| text(found).starts_with(id));
+    let first = found
         .next()
-        .ok_or_else(|| refused(Code::Gone, format!("note {id} is gone")))?;
+        .ok_or_else(|| refused(Code::Gone, format!("{what} {id} is gone")))?;
     // The exact ID sorts before the IDs it is a prefix of.
-    if first.as_str() != id && notes.next().is_some() {
-        let message = format!("note id {id} is ambiguous");
+    if text(first) != id && found.next().is_some() {
+        let message = format!("{what} id {id} is ambiguous");
         return Err(refused(Code::Conflict, message));
     }
     Ok(first.clone())
 }
 
-/// A note of the calling panel beside it, with the room a full area makes.
+fn note_named(canvas: &Canvas, id: &str) -> Result<NoteId, RpcError> {
+    named(canvas.notes.keys(), NoteId::as_str, "note", id)
+}
+
+fn skill_named(canvas: &Canvas, id: &str) -> Result<CanvasSkillId, RpcError> {
+    named(canvas.skills.keys(), CanvasSkillId::as_str, "skill", id)
+}
+
+/// An item of the calling panel beside it, with the room a full area makes.
+fn add_item(
+    document: &Document,
+    caller: &PanelId,
+    size: Rect,
+    item: impl FnOnce(Rect) -> CanvasItem,
+) -> Result<Vec<Operation>, RpcError> {
+    let (canvas, _) = caller_canvas(document, caller)?;
+    let size = PanelSize {
+        width: size.width,
+        height: size.height,
+    };
+    let origins = [caller.clone().into()];
+    let spot = document.spot_for(canvas, PlacementSubject::Brief, size, &origins);
+    let mut operations = document.growth_changes(canvas, &spot.grows);
+    operations.push(Operation::AddItem {
+        canvas: canvas.clone(),
+        item: item(spot.rect),
+    });
+    Ok(operations)
+}
+
+/// A note signed by the calling panel.
 fn add_note(
     document: &Document,
     caller: &PanelId,
     id: NoteId,
     text: String,
 ) -> Result<Vec<Operation>, RpcError> {
-    let (canvas, _) = caller_canvas(document, caller)?;
-    let own = CanvasNote::new_rect(Point { x: 0.0, y: 0.0 });
-    let size = PanelSize {
-        width: own.width,
-        height: own.height,
-    };
-    let origins = [caller.clone().into()];
-    let spot = document.spot_for(canvas, PlacementSubject::Brief, size, &origins);
+    let size = CanvasNote::new_rect(Point { x: 0.0, y: 0.0 });
     let title = document.panels.get(caller).map(|panel| &panel.title);
-    let mut operations = document.growth_changes(canvas, &spot.grows);
-    operations.push(Operation::AddItem {
-        canvas: canvas.clone(),
-        item: CanvasItem::Note {
-            id,
-            note: CanvasNote {
-                rect: spot.rect,
-                text,
-                color: None,
-                author: title.map(|title| title.chars().take(MAX_ITEM_NAME).collect()),
-            },
+    let author = title.map(|title| title.chars().take(MAX_ITEM_NAME).collect());
+    add_item(document, caller, size, |rect| CanvasItem::Note {
+        id,
+        note: CanvasNote {
+            rect,
+            text,
+            color: None,
+            author,
         },
-    });
-    Ok(operations)
+    })
+}
+
+/// A skill of the workspace; `installed` are all it has.
+fn add_skill(
+    document: &Document,
+    caller: &PanelId,
+    id: CanvasSkillId,
+    name: String,
+    installed: &[String],
+) -> Result<Vec<Operation>, RpcError> {
+    if !installed.contains(&name) {
+        let mut message = format!("no skill named {name} in this workspace");
+        if !installed.is_empty() {
+            message = format!("{message}; it has {}", installed.join(", "));
+        }
+        return Err(refused(Code::Conflict, message));
+    }
+    let size = CanvasSkill::new_rect(Point { x: 0.0, y: 0.0 });
+    add_item(document, caller, size, |rect| CanvasItem::Skill {
+        id,
+        skill: CanvasSkill {
+            rect,
+            names: vec![name],
+            color: None,
+        },
+    })
+}
+
+fn skill_rows(document: &Document, caller: &PanelId) -> Result<Vec<api::CanvasSkillRow>, RpcError> {
+    let (_, canvas) = caller_canvas(document, caller)?;
+    let row = |(id, skill): (&CanvasSkillId, &CanvasSkill)| api::CanvasSkillRow {
+        id: id.clone(),
+        names: skill.names.clone(),
+        area: area_of_rect(&canvas.areas, skill.rect).map(|id| canvas.areas[id].title.clone()),
+    };
+    Ok(canvas.skills.iter().map(row).collect())
+}
+
+fn new_id(kind: &str) -> Result<String, RpcError> {
+    let mut nonce = [0; 16];
+    cate_foundation::fill_random(&mut nonce).map_err(|_| unavailable(Code::Internal))?;
+    Ok(format!("{kind}-{:032x}", u128::from_le_bytes(nonce)))
 }
 
 fn note_rows(document: &Document, caller: &PanelId) -> Result<Vec<api::NoteRow>, RpcError> {
@@ -128,13 +194,11 @@ impl CallerService {
             return Err(unavailable(Code::InvalidRequest));
         }
         let caller = self.canvas_caller(api::NOTE_ADD).await?;
-        let mut nonce = [0; 16];
-        cate_foundation::fill_random(&mut nonce).map_err(|_| unavailable(Code::Internal))?;
-        let id = NoteId::new(format!("note-{:032x}", u128::from_le_bytes(nonce)));
-        let note = id.map_err(|_| unavailable(Code::Internal))?;
+        let note = NoteId::new(new_id("note")?).map_err(|_| unavailable(Code::Internal))?;
         let snapshot = self.document.snapshot().await.map_err(document_error)?;
         let operations = add_note(&snapshot.document, &caller, note.clone(), request.text)?;
-        self.change_canvas(note, operations).await
+        self.change_canvas(operations).await?;
+        Ok(api::NoteNamed { note })
     }
 
     pub(super) async fn edit_note(
@@ -153,7 +217,8 @@ impl CallerService {
             },
         };
         let edit = Operation::UpdateItem { canvas, patch };
-        self.change_canvas(note, vec![edit]).await
+        self.change_canvas(vec![edit]).await?;
+        Ok(api::NoteNamed { note })
     }
 
     pub(super) async fn remove_note(
@@ -168,7 +233,8 @@ impl CallerService {
             canvas,
             item: CanvasItemId::Note { id: note.clone() },
         };
-        self.change_canvas(note, vec![remove]).await
+        self.change_canvas(vec![remove]).await?;
+        Ok(api::NoteNamed { note })
     }
 
     async fn canvas_note(
@@ -182,20 +248,59 @@ impl CallerService {
         Ok((id_of.clone(), note_named(canvas, id)?))
     }
 
-    async fn change_canvas(
+    pub(super) async fn skill_list(&self) -> Result<Vec<api::CanvasSkillRow>, RpcError> {
+        let caller = self.canvas_caller(api::SKILL_LIST).await?;
+        let snapshot = self.document.snapshot().await.map_err(document_error)?;
+        skill_rows(&snapshot.document, &caller)
+    }
+
+    pub(super) async fn add_skill(
         &self,
-        note: NoteId,
-        operations: Vec<Operation>,
-    ) -> Result<api::NoteNamed, RpcError> {
+        request: api::CanvasSkillAddRequest,
+    ) -> Result<api::CanvasSkillNamed, RpcError> {
+        if !request.valid() {
+            return Err(unavailable(Code::InvalidRequest));
+        }
+        let caller = self.canvas_caller(api::SKILL_ADD).await?;
+        let id = CanvasSkillId::new(new_id("skill")?);
+        let skill = id.map_err(|_| unavailable(Code::Internal))?;
+        // One a person or agent made just now is there too.
+        self.skills.rescan().await;
+        let installed = self.skills.installed_names();
+        let snapshot = self.document.snapshot().await.map_err(document_error)?;
+        let document = &snapshot.document;
+        let operations = add_skill(document, &caller, skill.clone(), request.name, &installed)?;
+        self.change_canvas(operations).await?;
+        Ok(api::CanvasSkillNamed { skill })
+    }
+
+    /// Takes the item off the canvas; its skills stay installed.
+    pub(super) async fn remove_skill(
+        &self,
+        request: api::CanvasSkillRemoveRequest,
+    ) -> Result<api::CanvasSkillNamed, RpcError> {
+        if !request.valid() {
+            return Err(unavailable(Code::InvalidRequest));
+        }
+        let caller = self.canvas_caller(api::SKILL_REMOVE).await?;
+        let snapshot = self.document.snapshot().await.map_err(document_error)?;
+        let (canvas, held) = caller_canvas(&snapshot.document, &caller)?;
+        let skill = skill_named(held, &request.skill)?;
+        let remove = Operation::RemoveItem {
+            canvas: canvas.clone(),
+            item: CanvasItemId::Skill { id: skill.clone() },
+        };
+        self.change_canvas(vec![remove]).await?;
+        Ok(api::CanvasSkillNamed { skill })
+    }
+
+    async fn change_canvas(&self, operations: Vec<Operation>) -> Result<(), RpcError> {
         let batch = Batch {
             operations,
             discard: Default::default(),
         };
-        self.document
-            .apply_as_caller(batch)
-            .await
-            .map_err(document_error)?;
-        Ok(api::NoteNamed { note })
+        let applied = self.document.apply_as_caller(batch).await;
+        applied.map(drop).map_err(document_error)
     }
 }
 
@@ -203,8 +308,7 @@ impl CallerService {
 mod tests {
     use super::*;
     use cate_model::{
-        AreaId, CanvasArea, DockId, NodeId, Panel, PanelKind, Placement, PlacementTarget, Rect,
-        WindowId,
+        AreaId, CanvasArea, DockId, NodeId, Panel, PanelKind, Placement, PlacementTarget, WindowId,
     };
 
     fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
@@ -338,6 +442,36 @@ mod tests {
         assert_eq!(area("note-new").as_deref(), Some("API"));
         assert_eq!(area("note-outer").as_deref(), Some("Feature"));
         assert_eq!(area("note-far"), None);
+    }
+
+    #[test]
+    fn only_an_installed_skill_goes_beside_the_panel_and_lists_with_its_area() {
+        let (mut document, agent) = world();
+        let id = CanvasSkillId::new("skill-1").unwrap();
+        let has = ["pdf".to_owned(), "review".to_owned()];
+        let add = |document: &Document, name: &str, has: &[String]| {
+            add_skill(document, &agent, id.clone(), name.into(), has)
+        };
+        assert_eq!(
+            add(&document, "nope", &has).unwrap_err().message,
+            "no skill named nope in this workspace; it has pdf, review"
+        );
+        assert_eq!(
+            add(&document, "nope", &[]).unwrap_err().message,
+            "no skill named nope in this workspace"
+        );
+        let edits = add(&document, "pdf", &has).unwrap();
+        apply(&mut document, edits);
+        let rows = skill_rows(&document, &agent).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].names, ["pdf"]);
+        assert_eq!(rows[0].area.as_deref(), Some("API"));
+        let canvas = &document.canvases[&CanvasId::new("c").unwrap()];
+        let node = canvas.nodes[&NodeId::new("agent-node").unwrap()].rect;
+        assert!(!canvas.skills[&id].rect.overlaps(node));
+        assert_eq!(skill_named(canvas, "sk").unwrap(), id);
+        let gone = skill_named(canvas, "x").unwrap_err().message;
+        assert_eq!(gone, "skill x is gone");
     }
 
     #[test]

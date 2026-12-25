@@ -17,6 +17,7 @@ mod release;
 #[cfg(unix)]
 mod resources;
 mod security;
+#[cfg(unix)]
 mod skills_index;
 mod testing;
 mod vendor;
@@ -315,9 +316,7 @@ fn help() {
   perf --resources --desktop    Measure the release desktop, runtime and browser host on panel workloads\n\
   assets --check [--require-complete] Verify asset digests/licenses and optional release completeness\n\
   assets --check-pdf <stage>     Verify the pinned offline PDF.js asset stage\n\
-  skills-index --sources <path> --candidates <path> Write a curated JSON index to stdout\n\
-  skills-index --sources <path> --candidates <path> --discover <path> --generated-at <UTC timestamp> Discover public GitHub sources and write the validated index\n\
-  skills-index --sources <path> --checkout <path> --discover <path> --generated-at <UTC timestamp> Discover local first-party and public GitHub skills\n\
+  skills-index --checkout <path> --generated-at <UTC timestamp> [source id]... Rebuild the Skills index from its sources\n\
   inventory [--require-complete] Check legacy test inventory and optional replacement completeness\n\
   Other design tasks are reserved and fail explicitly until implemented."
     );
@@ -421,6 +420,7 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
         "verify-engine-release" => return release::verify(native_args),
         "retire-engine-release" => return release::retire(native_args),
         "prune-engine-releases" => return release::prune(native_args),
+        #[cfg(unix)]
         "skills-index" => return skills_index::run(native_args),
         _ => {}
     }

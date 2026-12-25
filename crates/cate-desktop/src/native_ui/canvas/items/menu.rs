@@ -44,7 +44,10 @@ impl WorkspaceCanvas {
         let (label, edit, remove) = match item {
             CanvasItem::Area { .. } => ("Area menu", Some("Rename"), "Delete Area…"),
             CanvasItem::Note { .. } => ("Note menu", Some("Edit"), "Remove Note"),
-            CanvasItem::Skill { .. } => ("Skill menu", None, "Remove Skill"),
+            CanvasItem::Skill { skill, .. } if skill.names.len() > 1 => {
+                ("Skill list menu", None, "Remove List from Canvas")
+            }
+            CanvasItem::Skill { .. } => ("Skill menu", None, "Remove from Canvas"),
         };
         let id = item.id();
         let edited = id.clone();
@@ -75,7 +78,10 @@ impl WorkspaceCanvas {
                 Some(row.enabled(holds || bound))
             }
             CanvasItem::Note { id, note } => Some(self.send_note_row(id, note, cx)),
-            CanvasItem::Skill { .. } => None,
+            CanvasItem::Skill { skill, .. } => match skill.names.as_slice() {
+                [name] => Some(self.skill_row(name, cx)),
+                _ => None,
+            },
         };
         let colors = self.recolors(item).then(|| {
             let (item, view) = (item.clone(), cx.weak_entity());
@@ -111,11 +117,14 @@ impl WorkspaceCanvas {
         let menu = Menu {
             id: "canvas-item-menu".into(),
             label: label.into(),
-            groups: vec![
+            groups: [
                 edit.into_iter().chain(agents).collect(),
                 colors.into_iter().collect(),
                 vec![remove],
-            ],
+            ]
+            .into_iter()
+            .filter(|group: &Vec<_>| !group.is_empty())
+            .collect(),
             at: At::Pointer(event.position),
         };
         show_menu(menu, window, cx);

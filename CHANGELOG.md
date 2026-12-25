@@ -15,6 +15,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Send to Agent in the menu of a note in the Rust desktop hands its text to an agent as a prompt.
 - New panels, notes and areas in the Rust desktop go to better spots: beside what they belong to, clear of notes, areas and connections, and into the area you work in, which grows when it is full. While you pick a spot, A puts an area around things that belong together.
 - Settings › Canvas in the Rust desktop has Recommended spots, 0 to 6: 1 takes the best spot at once, 0 lets you click where something new goes.
+- Skills lie on the canvas of the Rust desktop, as cards and lists. Drag one from the Skills menu of the toolbar onto the canvas, onto another skill to join its list, or onto a terminal or an area to put it beside that and connect it. A double click opens its SKILL.md. Taking a skill off the canvas leaves it installed.
+- The Skills menu of the canvas toolbar in the Rust desktop shows the skills of the workspace. Add skill searches the catalog by repository, orders and filters it, adds any GitHub repository and removes or brings back those of Cate. Uninstall asks first and takes the skill off every canvas. Option-Command-S opens it. The Skills dialog, its button in the sidebar and its settings page are gone.
+- `cate canvas skill add`, `list` and `remove` in the Rust runtime.
 - `cate canvas note add`, `list`, `edit` and `remove` and `cate canvas area list` in the Rust runtime.
 - A workspace in the Rust desktop can be shared with "Anywhere": a paired device then reaches it from other networks, directly where that works and through Cate Connect otherwise. What passes through the service is encrypted between the two devices. The Share dialog says when the service cannot be reached or is not set up, and the sidebar marks the workspace with a globe.
 - `cate serve` of the Rust version shares a workspace of a machine without a desktop and prints a QR code and a pairing code, or one JSON line with `--json`. `--connect` makes it reachable from other networks.
@@ -56,7 +59,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - A panel's row in the Rust desktop's sidebar has its agent's logo, pulses while that agent works and takes its worktree's color. A middle click closes the panel, a double click on the title renames it.
 - A click on the glyph of an open workspace in the Rust desktop's sidebar folds its panels into a row of up to eight icons, and another one unfolds them.
 - The row of an open workspace in the Rust desktop's sidebar has a Share button, or a mark once others on the network can join, and says why the workspace is not connected. Only a click on the name of the shown workspace renames it; its tooltip has the folder's path.
-- The menu of every open workspace in the Rust desktop's sidebar shares it, opens its skills and settings and closes its panels, and the palette lists the same actions for the shown workspace. Shift-Command-S shares it, and the sidebar has a Skills button.
+- The menu of every open workspace in the Rust desktop's sidebar shares it, opens its settings and closes its panels, and the palette lists the same actions for the shown workspace. Shift-Command-S shares it.
 - The workspace picker in the Rust desktop has the keyboard at once, lists every remembered workspace with those shared with you as a group of their own, and asks before it forgets one. While a pairing code is tried the picker says Joining, and the code stays when it fails.
 - The Rust desktop's Browser opens public websites, with their redirects, web sockets and files from other hosts. `localhost` stays the machine of the workspace. Private addresses of this Mac's network open only in a workspace on this Mac.
 - A site whose certificate has expired, belongs to another site or comes from an unknown authority does not open in the Rust desktop's Browser. The page says which it is.
@@ -112,7 +115,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - Workspaces paired from another computer show that computer's name in the Rust desktop's sidebar and workspace list.
 
-- Settings › CLI in the Rust desktop has Reinstall skill, which replaces the installed copies of the Cate CLI skill in the workspace, edited ones too.
+- Settings › CLI in the Rust desktop has one switch, Tell agents about the cate CLI, on from the start. Every agent then learns of the `cate` command by itself. It replaces the switch that installed the skill, whose value is not carried over, and Reinstall skill.
 
 - A web page in the Rust desktop takes the keyboard when you go to its Browser, open an address or choose its tab, without a click in the page. A page that changes by itself leaves a field you type in alone, and an open dialog or menu keeps the keyboard.
 
@@ -454,7 +457,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - A search result dragged from the Files panel of the Rust desktop onto a terminal pastes its path, and a matching line pastes `path:line`, as in Electron.
 - Find in Folder in the menu of the Rust desktop's file tree goes to the tree's own name filter, as in Electron, and no longer switches to the content search.
 - A folder opened in the Rust desktop's file tree shows its files also when another folder or a menu is opened before they arrived. Before, it could stay empty.
-- Dialogs and questions in the Rust desktop tell macOS that they are modal, so VoiceOver stays inside them. A click beside Settings, Usage, Repository, Skills, Share or What's New closes it, as in Electron.
+- Dialogs and questions in the Rust desktop tell macOS that they are modal, so VoiceOver stays inside them. A click beside Settings, Usage, Repository, Share or What's New closes it, as in Electron.
 - Keyboard shortcuts and menu items such as Settings… work on the Welcome window of the Rust desktop from the start. Before, a new window ignored them until something in it was clicked.
 - A terminal shown from behind another tab in the Rust desktop, such as with Open setup terminal in Settings › Agents, takes the keyboard. Before, typed text went nowhere until the terminal was clicked.
 - VoiceOver reads the totals and models in Usage, the state of each agent in Settings › Agents, why Settings › Power cannot read its settings, and that a settings search found nothing in the Rust desktop.

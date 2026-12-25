@@ -3,7 +3,7 @@
 //! them: its tokens are then shown without a price.
 
 use super::UsageRate;
-use crate::skill_catalog::http::{DownloadError, client, read_body};
+use crate::skills::http::{DownloadError, client, read_body};
 use cate_foundation::JsonStore;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};

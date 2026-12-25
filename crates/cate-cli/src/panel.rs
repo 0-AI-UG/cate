@@ -154,7 +154,7 @@ pub fn table(rows: &[api::PanelRow]) -> String {
 }
 
 /// Rows under a header, each column padded to its widest cell.
-pub fn columns(header: [&str; 4], rows: impl Iterator<Item = [String; 4]>) -> String {
+pub fn columns<const N: usize>(header: [&str; N], rows: impl Iterator<Item = [String; N]>) -> String {
     let printed = |row: [String; 4]| row.map(|cell| cell.replace(char::is_control, " "));
     let mut cells = vec![header.map(str::to_owned)];
     cells.extend(rows.map(printed));

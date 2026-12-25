@@ -507,7 +507,7 @@ const FIND_IN_FILES: super::ShellCommand = super::ShellCommand::Canvas(
 );
 
 #[test]
-fn shell_lists_each_available_workspace_view_and_skills() {
+fn shell_lists_each_available_workspace_view() {
     use super::{ShellCommand, welcome_sections};
 
     let workspace = workspace();
@@ -535,7 +535,6 @@ fn shell_lists_each_available_workspace_view_and_skills() {
                 "{command:?}, {views:?}"
             );
         }
-        assert!(commands.contains(&Entry::Command(ShellCommand::Skills)));
     }
 
     let welcome = welcome_sections(&[], &[]);
@@ -546,10 +545,7 @@ fn shell_lists_each_available_workspace_view_and_skills() {
             .all(|entry| !matches!(
                 entry,
                 Entry::Command(
-                    FIND_IN_FILES
-                        | ShellCommand::OpenRepository
-                        | ShellCommand::OpenPullRequests
-                        | ShellCommand::Skills
+                    FIND_IN_FILES | ShellCommand::OpenRepository | ShellCommand::OpenPullRequests
                 )
             ))
     );

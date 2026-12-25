@@ -215,7 +215,7 @@ fn settings_without_a_workspace_shows_only_the_pages_of_the_device() {
 fn turning_the_cate_cli_off_disables_what_needs_it() {
     const CLI: &str = "Command-line control (cate CLI)";
     const CONTROL: &str = "Allow control";
-    const SKILL: &str = "Install cate CLI skill";
+    const SKILL: &str = "Tell agents about the cate CLI";
     let mut app = App::start("cli-switches", &[], None);
     app.open_settings("Agents settings", "CLI");
     let all_on = [
@@ -228,7 +228,7 @@ fn turning_the_cate_cli_off_disables_what_needs_it() {
     app.wait_switches(&[
         (CLI, false, true),
         (CONTROL, true, false),
-        (SKILL, true, true),
+        (SKILL, false, false),
     ]);
     app.click("AXCheckBox", CLI);
     app.wait_switches(&all_on);

@@ -11,13 +11,13 @@ use gpui_kit::{
     prelude::*, px, relative,
 };
 
-const RADIUS: f32 = 6.0;
+pub(super) const RADIUS: f32 = 6.0;
 /// The size of a note's text and the height of its lines.
 pub(super) const TEXT: f32 = 13.0;
 pub(super) const LINE: f32 = 1.5;
 
 /// The shadow flat paper casts.
-fn card_shadow() -> BoxShadow {
+pub(super) fn card_shadow() -> BoxShadow {
     BoxShadow {
         color: hsla(0.0, 0.0, 0.0, 0.18),
         offset: point(px(0.0), px(1.0)),

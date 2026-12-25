@@ -13,7 +13,7 @@ use crate::native_ui::design::{
     ui_px,
 };
 use cate_desktop::snap_node_origin;
-use cate_model::{Canvas, CanvasItem, CanvasThings, NodeId, Point, Rect};
+use cate_model::{Canvas, CanvasItem, CanvasThings, Point, Rect};
 use gpui_kit::{
     AnyElement, App, Context, CursorStyle, DispatchPhase, FontWeight, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role, Subscription, Window, canvas,

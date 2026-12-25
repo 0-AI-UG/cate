@@ -338,6 +338,7 @@ impl WorkspaceCanvas {
             || self.panel_drag.is_some()
             || self.split_drag.is_some()
             || self.dock_state.items.held()
+            || self.skill_dragged()
     }
 
     /// Cancels whichever drag is running.

@@ -1481,18 +1481,6 @@ fn git_layout(root: &Path, require_reciprocal: bool) -> io::Result<Option<GitLay
     }))
 }
 
-pub(crate) fn open_worktree(
-    workspace: &Path,
-    registration: FilePath,
-) -> Result<ConfinedFileWriter, RpcError> {
-    open_linked_worktree(workspace, registration)?.ok_or_else(|| {
-        error(
-            RpcErrorCode::InvalidRequest,
-            "cannot mirror a skill into its source workspace",
-        )
-    })
-}
-
 /// The registered linked checkout, or `None` when it is the workspace itself.
 pub(crate) fn open_linked_worktree(
     workspace: &Path,

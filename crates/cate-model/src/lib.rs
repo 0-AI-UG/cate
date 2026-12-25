@@ -17,8 +17,9 @@ pub use document::{
     EpochId, MAX_ITEM_NAME, MAX_NOTE_TEXT, NodeId, NoteId, NotePatch, Operation,
     PRIMARY_WORKTREE_COLOR, Panel, PanelClosure, PanelId, PanelKind, Placement,
     PlacementRootChange, PlacementSubject, PlacementTarget, Placing, Point, Rect, Relation,
-    RelationEnd, RelationId, ResizeAnchors, Side, SkillPatch, SplitLayout, TerminalCloseReceipt,
-    WORKTREE_COLORS, Window, WindowId, WindowPlace, Worktree, WorktreeId, WorktreeStatus, discards,
+    RelationEnd, RelationId, ResizeAnchors, SKILL_HEADER, SKILL_ROW, Side, SkillPatch, SplitLayout,
+    TerminalCloseReceipt, WORKTREE_COLORS, Window, WindowId, WindowPlace, Worktree, WorktreeId,
+    WorktreeStatus, discards,
 };
 
 /// Dock geometry and drag-and-drop rules.
@@ -48,6 +49,7 @@ pub mod relations;
 /// Declared settings with scope, defaults and per-key validation.
 pub mod review;
 pub mod settings;
+pub mod skills;
 
 mod text;
 pub use text::{

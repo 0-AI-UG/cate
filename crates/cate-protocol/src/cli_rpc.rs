@@ -24,7 +24,7 @@ pub struct CliPolicy {
     pub enabled: bool,
     pub control: bool,
     pub passwords: bool,
-    /// Whether the bundled CLI skill is installed into the workspace.
+    /// Whether agents are told about the CLI, while it is on.
     pub skills: bool,
 }
 
@@ -60,8 +60,13 @@ impl CliPolicy {
             ("cliEnabled", &mut self.enabled),
             ("cliControlEnabled", &mut self.control),
             ("cliBrowserPasswordsEnabled", &mut self.passwords),
-            ("cliSkillInstallEnabled", &mut self.skills),
+            ("cliSkillEnabled", &mut self.skills),
         ]
+    }
+
+    /// Whether agents get the `cate-cli` skill.
+    pub fn cli_skill(&self) -> bool {
+        self.enabled && self.skills
     }
 
     pub fn allows(&self, access: ApiAccess, opt_in: Option<ApiOptIn>) -> bool {

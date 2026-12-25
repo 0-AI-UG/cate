@@ -69,6 +69,9 @@ enum Input {
     NoteEdit(api::NoteEditRequest),
     NoteRemove(api::NoteRemoveRequest),
     NoteList,
+    CanvasSkillAdd(api::CanvasSkillAddRequest),
+    CanvasSkillRemove(api::CanvasSkillRemoveRequest),
+    CanvasSkillList,
     AreaList,
     BrowserTabs(api::BrowserTabsRequest),
     BrowserEdit(api::BrowserEditRequest),
@@ -116,6 +119,8 @@ enum Output {
     PanelTitled(api::PanelTitled),
     NoteNamed(api::NoteNamed),
     NoteList(Vec<api::NoteRow>),
+    CanvasSkillNamed(api::CanvasSkillNamed),
+    CanvasSkillList(Vec<api::CanvasSkillRow>),
     AreaList(Vec<api::AreaRow>),
     BrowserTabs(api::BrowserTabsReply),
     BrowserEdit(api::BrowserEditReply),
@@ -239,6 +244,12 @@ impl Output {
             Self::NoteNamed(r) => serde_json::to_string(&serde_json::json!({ "noteId": r.note })),
             Self::NoteList(rows) => {
                 serde_json::to_string(&rows.iter().map(canvas::note_json).collect::<Vec<_>>())
+            }
+            Self::CanvasSkillNamed(r) => {
+                serde_json::to_string(&serde_json::json!({ "skillId": r.skill }))
+            }
+            Self::CanvasSkillList(rows) => {
+                serde_json::to_string(&rows.iter().map(canvas::skill_json).collect::<Vec<_>>())
             }
             Self::AreaList(rows) => {
                 serde_json::to_string(&rows.iter().map(canvas::area_json).collect::<Vec<_>>())
@@ -544,6 +555,8 @@ impl Output {
             }
             Self::NoteNamed(r) => println!("noteId  {}", r.note.as_str()),
             Self::NoteList(rows) => println!("{}", canvas::note_table(rows)),
+            Self::CanvasSkillNamed(r) => println!("skillId  {}", r.skill.as_str()),
+            Self::CanvasSkillList(rows) => println!("{}", canvas::skill_table(rows)),
             Self::AreaList(rows) => println!("{}", canvas::area_table(rows)),
             Self::BrowserTabs(r) => match &r.outcome {
                 api::BrowserTabsOutcome::Listed {
@@ -835,6 +848,9 @@ fn commands() -> Command {
             | api::ApiArguments::NoteAdd
             | api::ApiArguments::NoteEdit
             | api::ApiArguments::NoteRemove
+            | api::ApiArguments::CanvasSkillAdd
+            | api::ApiArguments::CanvasSkillList
+            | api::ApiArguments::CanvasSkillRemove
             | api::ApiArguments::AreaList => {
                 command = canvas::arguments(command, spec.arguments);
             }
@@ -1714,6 +1730,9 @@ fn main() -> ExitCode {
         | api::ApiArguments::NoteAdd
         | api::ApiArguments::NoteEdit
         | api::ApiArguments::NoteRemove
+        | api::ApiArguments::CanvasSkillAdd
+        | api::ApiArguments::CanvasSkillList
+        | api::ApiArguments::CanvasSkillRemove
         | api::ApiArguments::AreaList => match canvas::input(args, spec.arguments) {
             Some(input) => input,
             None => {
@@ -2708,6 +2727,25 @@ mod native {
                         let rows =
                             call::<api::ListNotes>(&mut read, &mut write, &mut next, &()).await?;
                         Ok(Output::NoteList(rows))
+                    }
+                    Input::CanvasSkillAdd(request) => {
+                        let reply =
+                            call::<api::AddCanvasSkill>(&mut read, &mut write, &mut next, &request)
+                                .await?;
+                        Ok(Output::CanvasSkillNamed(reply))
+                    }
+                    Input::CanvasSkillRemove(request) => {
+                        let reply = call::<api::RemoveCanvasSkill>(
+                            &mut read, &mut write, &mut next, &request,
+                        )
+                        .await?;
+                        Ok(Output::CanvasSkillNamed(reply))
+                    }
+                    Input::CanvasSkillList => {
+                        let rows =
+                            call::<api::ListCanvasSkills>(&mut read, &mut write, &mut next, &())
+                                .await?;
+                        Ok(Output::CanvasSkillList(rows))
                     }
                     Input::AreaList => {
                         let rows =

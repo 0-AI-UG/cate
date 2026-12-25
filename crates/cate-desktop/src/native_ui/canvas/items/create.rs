@@ -2,11 +2,17 @@
 //! else where the placement picker says, and is written in at once.
 
 use super::super::{
-    MIN_ZOOM, WorkspaceCanvas, camera::center_of, flyouts::Flyout, toolbar::tool_size,
+    MIN_ZOOM, WorkspaceCanvas,
+    camera::center_of,
+    flyouts::{Flyout, NEW_ITEM_MENU},
+    menu_commands::CanvasCommand,
+    toolbar::tool_size,
 };
 use crate::native_ui::{
     bind_button_action,
-    design::{Glyph, MenuRow, Picked, RowIcon, Tip, Tipped, icon, icon_button, ui_px},
+    design::{
+        Glyph, MenuRow, Picked, RowIcon, Tip, Tipped, icon, icon_button, show_menu_view, ui_px,
+    },
     settings::DEVICE_NAME,
 };
 use cate_desktop::snap_node_origin;
@@ -20,6 +26,9 @@ use gpui_kit::{
     component::{Disableable, Selectable},
     prelude::*,
 };
+
+/// The row that turns into the skills.
+const SKILLS: &str = "canvas-skills";
 
 /// Screen points kept free around a new item, for its bar and the toolbar.
 const SHOW_MARGIN: f64 = 96.0;
@@ -121,7 +130,31 @@ impl WorkspaceCanvas {
                 .icon(RowIcon::Glyph(kind.glyph()))
                 .enabled(self.editable_epoch().is_some())
         };
-        vec![rows.into_iter().map(row).collect()]
+        let menu = self.dock_state.skills.menu.as_ref();
+        let skills = menu.map(|menu| {
+            MenuRow::view(SKILLS, "Skills", menu)
+                .icon(RowIcon::Glyph(Glyph::Puzzle))
+                .keys(Some(CanvasCommand::OpenSkillsMenu.action()))
+                .enabled(self.editable_epoch().is_some())
+        });
+        vec![
+            skills
+                .into_iter()
+                .chain(rows.into_iter().map(row))
+                .collect(),
+        ]
+    }
+
+    /// Opens the skills in the toolbar's popup of canvas items.
+    pub(in super::super) fn open_skills_menu(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_flyout(Flyout::NewItem, window, cx);
+        if self.flyout_shows(Flyout::NewItem, window, cx) {
+            show_menu_view(NEW_ITEM_MENU, SKILLS, window, cx);
+        }
     }
 
     /// Whether a new area goes around what is selected: panels, or several

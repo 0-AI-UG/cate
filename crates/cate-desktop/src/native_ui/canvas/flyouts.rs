@@ -16,6 +16,8 @@ use gpui_kit::{
 };
 use std::{cell::Cell, collections::BTreeMap, rc::Rc};
 
+pub(super) const NEW_ITEM_MENU: &str = "canvas-new-item-menu";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Flyout {
     Agents,
@@ -30,7 +32,7 @@ impl Flyout {
     const fn menu(self) -> Option<&'static str> {
         match self {
             Self::Agents => Some("canvas-agent-spawn"),
-            Self::NewItem => Some("canvas-new-item-menu"),
+            Self::NewItem => Some(NEW_ITEM_MENU),
             Self::KeepAwake => Some("canvas-keep-awake-menu"),
             Self::Screenshots | Self::Worktrees => None,
         }
@@ -280,7 +282,8 @@ impl WorkspaceCanvas {
                 self.open_flyout_menu(flyout, "Start an agent", 176.0, window, cx);
             }
             Flyout::NewItem => {
-                self.open_flyout_menu(flyout, "Notes, areas and skills", 176.0, window, cx);
+                self.renew_skills_menu(window, cx);
+                self.open_flyout_menu(flyout, "Notes, areas and skills", 236.0, window, cx);
             }
             Flyout::KeepAwake => {
                 self.open_flyout_menu(flyout, "Keep awake duration", 148.0, window, cx);
@@ -384,6 +387,7 @@ impl WorkspaceCanvas {
         if open.is_some_and(|open| !self.flyout_enabled(open)) {
             self.close_flyout(window, cx);
         }
+        self.refresh_skills_menu(window, cx);
         for flyout in [Flyout::Agents, Flyout::NewItem, Flyout::KeepAwake] {
             if let Some(id) = flyout.menu()
                 && design::menu_shows(id, window, cx)
@@ -401,11 +405,7 @@ impl WorkspaceCanvas {
             return;
         };
         match open.menu() {
-            Some(id) => {
-                if design::menu_shows(id, window, cx) {
-                    design::close_menu(window, cx);
-                }
-            }
+            Some(id) => design::close_menu_called(id, window, cx),
             None => {
                 state.slides.insert(open, Slide::closing());
                 state.escape = None;

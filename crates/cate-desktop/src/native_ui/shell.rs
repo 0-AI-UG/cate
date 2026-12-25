@@ -14,8 +14,6 @@ use super::{
     palette,
     repository::RepositoryTab,
     repository_session::RepositoryScreen,
-    skill_catalog::SkillCatalogIntent,
-    skill_sources::SkillSourcesIntent,
     worker::Request,
     workspace_label,
     workspace_power::PowerIntent,
@@ -40,11 +38,10 @@ use gpui_kit::{
 };
 
 /// A page of the settings overlay. Workspace pages are the worker's
-/// workspace panels (power, scrollback, skills); device pages are local.
+/// workspace panels (power, scrollback); device pages are local.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum SettingsPage {
     Providers,
-    Skills,
     Cli,
     Worktrees,
     GitHub,
@@ -79,7 +76,6 @@ impl SettingsPage {
     /// Legacy order: the workspace's pages first, agents first.
     pub(super) const ALL: [Self; 15] = [
         Self::Providers,
-        Self::Skills,
         Self::Cli,
         Self::Worktrees,
         Self::GitHub,
@@ -98,7 +94,6 @@ impl SettingsPage {
     pub(super) fn title(self) -> &'static str {
         match self {
             Self::Providers => "Agents",
-            Self::Skills => "Skills",
             Self::Cli => "CLI",
             Self::Worktrees => "Worktrees",
             Self::GitHub => "GitHub",
@@ -127,13 +122,12 @@ impl SettingsPage {
                 "cursor",
                 "opencode",
             ],
-            Self::Skills => &["skills", "skill sources", "repositories", "git"],
             Self::Cli => &[
                 "cli",
                 "command-line control",
                 "permissions",
                 "allow control",
-                "install cate cli skill",
+                "tell agents about the cate cli",
             ],
             Self::Worktrees => &["worktrees", "close panels when discarding a worktree"],
             Self::GitHub => &[
@@ -202,7 +196,6 @@ impl SettingsPage {
     fn close_label(self) -> &'static str {
         match self {
             Self::Providers => "Hide Agents",
-            Self::Skills => "Hide Skills",
             Self::Cli => "Hide CLI",
             Self::Worktrees => "Hide Worktrees",
             Self::GitHub => "Hide GitHub",
@@ -222,7 +215,7 @@ impl SettingsPage {
     /// The icon of this page's group (legacy `GROUP_ICONS`).
     fn group_glyph(self) -> Glyph {
         match self {
-            Self::Providers | Self::Skills | Self::Cli => Glyph::Sparkles,
+            Self::Providers | Self::Cli => Glyph::Sparkles,
             Self::Worktrees | Self::GitHub => Glyph::GitBranch,
             Self::Terminal
             | Self::WorkspaceCanvas
@@ -258,7 +251,6 @@ impl SettingsPage {
     fn scope(self) -> Scope {
         match self {
             Self::Providers
-            | Self::Skills
             | Self::Cli
             | Self::Worktrees
             | Self::GitHub
@@ -271,7 +263,7 @@ impl SettingsPage {
 
     fn group(self) -> &'static str {
         match self {
-            Self::Providers | Self::Skills | Self::Cli => "Agents",
+            Self::Providers | Self::Cli => "Agents",
             Self::Worktrees | Self::GitHub => "Source control",
             Self::Terminal
             | Self::WorkspaceCanvas
@@ -325,8 +317,6 @@ fn navigation_rows(page: SettingsPage, query: &str, scope: Scope) -> Vec<NavRow>
 /// Which workspace pages the worker currently has open.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct OpenPages {
-    /// The Skills page: this workspace's skill sources.
-    pub skills: bool,
     pub cli: bool,
     pub worktrees: bool,
     pub terminal: bool,
@@ -339,7 +329,6 @@ impl OpenPages {
     /// `None` for device pages, which the worker does not track.
     fn get(self, page: SettingsPage) -> Option<bool> {
         match page {
-            SettingsPage::Skills => Some(self.skills),
             SettingsPage::Cli => Some(self.cli),
             SettingsPage::Worktrees => Some(self.worktrees),
             SettingsPage::Terminal => Some(self.terminal),
@@ -396,7 +385,6 @@ pub(super) fn drag_window(event: &MouseDownEvent, window: &mut Window) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum EmptyOverlay {
     Usage,
-    Skills,
 }
 
 impl EmptyOverlay {
@@ -409,12 +397,6 @@ impl EmptyOverlay {
                 "Hide Usage",
                 "Open a workspace to see usage.",
             ],
-            Self::Skills => [
-                "skills-overlay",
-                "Skills",
-                "Hide Skills",
-                "Open a workspace to browse skills.",
-            ],
         }
     }
 }
@@ -425,10 +407,8 @@ impl WorkspacesView {
             super::Screen::Workspace {
                 power,
                 workspace_settings,
-                skills,
                 ..
             } => OpenPages {
-                skills: skills.sources.open,
                 cli: workspace_settings.viewing(SettingsViewer::Cli),
                 worktrees: workspace_settings.viewing(SettingsViewer::Worktrees),
                 terminal: workspace_settings.viewing(SettingsViewer::Terminal),
@@ -494,10 +474,6 @@ impl WorkspacesView {
             let folder = folder.clone();
             self.request(
                 match page {
-                    SettingsPage::Skills => Request::SkillSources {
-                        folder,
-                        intent: SkillSourcesIntent::Toggle,
-                    },
                     SettingsPage::Cli => Request::WorkspaceSettings {
                         folder,
                         intent: WorkspaceSettingsIntent::Toggle(SettingsViewer::Cli),
@@ -532,25 +508,6 @@ impl WorkspacesView {
         }
         self.settings_page = target;
         cx.notify();
-    }
-
-    /// Toggles the Skills overlay (legacy `skills` overlay, Option-Command-S).
-    /// It replaces the settings overlay.
-    pub(super) fn toggle_skill_catalog(
-        &mut self,
-        folder: &DesktopWorkspace,
-        cx: &mut Context<Self>,
-    ) {
-        if self.settings_page.is_some() || shown_page(None, self.open_pages()).is_some() {
-            self.show_settings(folder, None, cx);
-        }
-        self.request(
-            Request::SkillCatalog {
-                folder: folder.clone(),
-                intent: SkillCatalogIntent::Toggle,
-            },
-            cx,
-        );
     }
 
     /// The draggable top strip of a main column without a canvas.
@@ -721,7 +678,6 @@ impl WorkspacesView {
             SettingsPage::Shortcuts => self.shortcuts_page(cx),
             SettingsPage::Canvas => self.canvas_page(cx),
             SettingsPage::Providers
-            | SettingsPage::Skills
             | SettingsPage::Cli
             | SettingsPage::Worktrees
             | SettingsPage::GitHub
@@ -984,11 +940,6 @@ impl WorkspacesView {
                 }
                 _ => self.show_settings_in(folder.as_ref(), None, cx),
             }
-        } else if let super::Screen::Workspace { folder, skills, .. } = &self.snapshot.screen
-            && skills.catalog.open
-        {
-            let folder = folder.clone();
-            self.toggle_skill_catalog(&folder, cx);
         } else if let super::Screen::Workspace { folder, share, .. } = &self.snapshot.screen
             && share.open
         {
@@ -1045,9 +996,6 @@ impl WorkspacesView {
                     self.empty_overlay = Some(EmptyOverlay::Usage);
                     cx.notify();
                 }
-                Entry::Command(ShellCommand::Skills) => {
-                    self.toggle_empty_overlay(EmptyOverlay::Skills, cx)
-                }
                 Entry::Command(ShellCommand::ToggleSidebar) => self.toggle_sidebar(cx),
                 Entry::Workspace { workspace, .. } => self.switch_workspace(workspace, cx),
                 _ => {}
@@ -1082,7 +1030,6 @@ impl WorkspacesView {
                 ShellCommand::Settings => {
                     self.show_settings(&folder, Some(SettingsPage::Appearance), cx)
                 }
-                ShellCommand::Skills => self.toggle_skill_catalog(&folder, cx),
                 ShellCommand::ToggleSidebar => self.toggle_sidebar(cx),
                 ShellCommand::OpenWorkspace => self.toggle_workspace_picker(window, cx),
                 ShellCommand::ReconnectWorkspace => {
@@ -1554,7 +1501,6 @@ mod tests {
     use super::*;
 
     const NONE: OpenPages = OpenPages {
-        skills: false,
         cli: false,
         worktrees: false,
         terminal: false,
@@ -1582,38 +1528,27 @@ mod tests {
     }
 
     #[test]
-    fn the_skills_page_shows_open_skill_sources() {
-        let sources = OpenPages {
-            skills: true,
-            ..NONE
-        };
-        assert_eq!(shown_page(None, sources), Some(SettingsPage::Skills));
-        assert_eq!(page_toggles(sources, None), [SettingsPage::Skills]);
-        assert_eq!(shown_page(None, NONE), None);
-    }
-
-    #[test]
     fn switching_pages_closes_others_before_opening_the_target() {
         let open = OpenPages {
-            skills: true,
+            cli: true,
             availability: true,
             ..NONE
         };
         assert_eq!(
             page_toggles(open, Some(SettingsPage::Terminal)),
             [
-                SettingsPage::Skills,
+                SettingsPage::Cli,
                 SettingsPage::Availability,
                 SettingsPage::Terminal
             ]
         );
         assert_eq!(
-            page_toggles(open, Some(SettingsPage::Skills)),
+            page_toggles(open, Some(SettingsPage::Cli)),
             [SettingsPage::Availability]
         );
         assert_eq!(
             page_toggles(open, None),
-            [SettingsPage::Skills, SettingsPage::Availability]
+            [SettingsPage::Cli, SettingsPage::Availability]
         );
         assert!(page_toggles(NONE, Some(SettingsPage::Appearance)).is_empty());
         // Settings → Browser opens the workspace settings observation.
@@ -1634,7 +1569,6 @@ mod tests {
             names,
             [
                 ("Agents", "Hide Agents"),
-                ("Skills", "Hide Skills"),
                 ("CLI", "Hide CLI"),
                 ("Worktrees", "Hide Worktrees"),
                 ("GitHub", "Hide GitHub"),

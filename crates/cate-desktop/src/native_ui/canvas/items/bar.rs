@@ -26,7 +26,7 @@ impl WorkspaceCanvas {
         let (label, remove) = match &item {
             CanvasItem::Area { .. } => ("Area", "Delete area"),
             CanvasItem::Note { .. } => ("Note", "Delete note"),
-            CanvasItem::Skill { .. } => ("Skill", "Remove skill"),
+            CanvasItem::Skill { .. } => ("Skill", "Remove from canvas"),
         };
         let view = cx.weak_entity();
         let colored = id.clone();

@@ -7,12 +7,7 @@
 //! through the optimistic client owner and roll back when the runtime refuses
 //! them.
 
-use super::{
-    WorkspacesView, bind_button_action,
-    cli_settings::{SkillReinstall, SkillReinstallScreen},
-    design,
-    worker::Request,
-};
+use super::{WorkspacesView, bind_button_action, design, worker::Request};
 use crate::native_ui::design::ui_px;
 use cate_client::{
     ReconnectState, WorkspaceSettingEdit, WorkspaceSettings, WorkspaceSettingsUpdate,
@@ -70,7 +65,6 @@ pub(super) struct WorkspaceSettingsScreen {
     values: Option<Map<String, Value>>,
     saving: bool,
     error: Option<&'static str>,
-    pub(super) reinstall: SkillReinstallScreen,
 }
 
 impl WorkspaceSettingsScreen {
@@ -111,7 +105,6 @@ pub(super) struct WorkspaceSettingsOwner {
     settings: WorkspaceSettings,
     pending: Option<WorkspaceSettingEdit>,
     retry: Option<Instant>,
-    reinstall: SkillReinstall,
 }
 
 impl Default for WorkspaceSettingsOwner {
@@ -121,7 +114,6 @@ impl Default for WorkspaceSettingsOwner {
             settings: WorkspaceSettings::new(SettingsTable::workspace_service()),
             pending: None,
             retry: None,
-            reinstall: SkillReinstall::default(),
         }
     }
 }
@@ -135,20 +127,6 @@ impl WorkspaceSettingsOwner {
         self.retry
     }
 
-    /// Reinstall skill on Settings → CLI.
-    pub(super) fn reinstall_skill(
-        &mut self,
-        client: Option<&LocalReconnectSession>,
-        ended: &Arc<Notify>,
-    ) {
-        if let Some(client) =
-            client.filter(|client| matches!(client.state(), ReconnectState::Live { .. }))
-        {
-            self.reinstall.start(client, ended);
-            self.publish();
-        }
-    }
-
     pub(super) fn act(
         &mut self,
         client: Option<&mut LocalReconnectSession>,
@@ -158,9 +136,6 @@ impl WorkspaceSettingsOwner {
             WorkspaceSettingsIntent::Toggle(viewer) => {
                 if !self.screen.viewers.remove(&viewer) {
                     self.screen.viewers.insert(viewer);
-                }
-                if viewer == SettingsViewer::Cli {
-                    self.reinstall.clear_outcome();
                 }
                 self.screen.error = None;
                 self.retry = None;
@@ -194,7 +169,6 @@ impl WorkspaceSettingsOwner {
     }
 
     pub(super) fn reconcile(&mut self, client: Option<&mut LocalReconnectSession>) {
-        self.reinstall.update();
         let Some(client) =
             client.filter(|client| matches!(client.state(), ReconnectState::Live { .. }))
         else {
@@ -257,7 +231,6 @@ impl WorkspaceSettingsOwner {
     fn publish(&mut self) {
         self.screen.values = self.settings.is_ready().then(|| self.settings.values());
         self.screen.saving = self.pending.is_some();
-        self.screen.reinstall = self.reinstall.screen();
     }
 }
 

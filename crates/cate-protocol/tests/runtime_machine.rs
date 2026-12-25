@@ -1,7 +1,6 @@
 use cate_protocol::{
     MethodScope, RpcMethod,
     runtime_rpc::{MAX_MACHINE_NAME, Machine, RuntimeMachine},
-    skill_rpc::{ReinstallBundled, ReinstallBundledSkill, ReinstalledBundledSkill},
 };
 use serde_json::json;
 
@@ -33,21 +32,4 @@ fn a_machine_is_named_by_its_host_without_the_local_domain() {
     assert_eq!(name("vps-1.example").as_deref(), Some("vps-1.example"));
     assert_eq!(name(".local"), None);
     assert_eq!(name(""), None);
-}
-
-#[test]
-fn a_bundled_reinstall_names_one_skill_and_counts_its_agents() {
-    let request = |id: &str| ReinstallBundledSkill { id: id.into() };
-    assert!(request("cate/cate-cli").valid());
-    for id in ["cate-cli", "owner/cate-cli", "cate/../cate-cli", "cate/"] {
-        assert!(!request(id).valid(), "{id}");
-    }
-    assert_eq!(
-        serde_json::to_value(ReinstalledBundledSkill {
-            installed_targets: 2
-        })
-        .unwrap(),
-        json!({ "installedTargets": 2 })
-    );
-    assert_eq!(ReinstallBundled::SPEC.scope, MethodScope::Workspace);
 }

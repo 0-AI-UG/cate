@@ -1,23 +1,56 @@
-//! The Skills dialog and the skill pages of Settings, without a network.
+//! Skills of the canvas: the toolbar's Skills menu with its catalog, and the
+//! cards and lists on the canvas. GitHub is a stand-in on this machine.
 
-use super::{App, Command, Element, fs};
-use cate_foundation::{
-    ENGINE_SKILL_CATALOG, package_engine_skills,
-    paths::{DataPaths, WorkspacePaths},
+use super::{App, DriverRequest, Element, MouseButton, MousePhase, fs, zoom::empty_canvas};
+use cate_foundation::{ENGINE_SKILL_CATALOG, package_engine_skills};
+use cate_model::{
+    Canvas, CanvasItem, CanvasSkill, CanvasSkillId, Operation, PanelKind, RelationEnd,
 };
+use cate_test_support::GitHubStandIn;
+use serde_json::json;
 use std::path::Path;
 
-const OFFLINE: &str = r#"
-(version 1)
-(allow default)
-(deny network-outbound)
-(allow network-outbound (remote unix-socket (literal (param "socket"))))
-"#;
-const SEARCH: (&str, &str) = ("AXTextField", "Search skills");
+const SKILLS: &str = "Notes, areas and skills";
+const OWN: &str =
+    "---\nname: release-notes\ndescription: How we write release notes.\n---\nShort and plain.\n";
 
-/// The engine carries the skills of this checkout and reaches no network.
-fn start(name: &'static str) -> App {
-    App::start_prepared(name, None, |root, serve| {
+struct Skills {
+    app: App,
+    github: GitHubStandIn,
+}
+
+fn skill(name: &str) -> String {
+    format!("---\nname: {name}\ndescription: What {name} is for.\n---\n# {name}\n")
+}
+
+/// The project has a skill made by hand; GitHub has two repositories, of which
+/// the published index knows the first.
+fn start(name: &'static str, listed: Option<serde_json::Value>) -> Skills {
+    let github = GitHubStandIn::start().unwrap();
+    let texts = ["pdf", "charts", "maps"].map(skill);
+    let file = |name| (format!("skills/{name}/SKILL.md"));
+    let files = [file("pdf"), file("charts")];
+    let known = [
+        (files[0].as_str(), texts[0].as_str()),
+        (files[1].as_str(), texts[1].as_str()),
+    ];
+    github.commit("acme/office", 20_000, &known).unwrap();
+    github
+        .commit("acme/other", 3, &[("maps/SKILL.md", &texts[2])])
+        .unwrap();
+    let entry = |name: &str| {
+        json!({
+            "id": format!("office/{name}"), "name": name,
+            "description": format!("What {name} is for."),
+            "source": {"repo": "acme/office", "ref": "main", "path": format!("skills/{name}")},
+            "stars": 20_000, "updatedAt": "2026-12-01T00:00:00Z",
+        })
+    };
+    github.publish_index(&json!({
+        "generatedAt": "2026-12-01T00:00:00Z", "skills": [entry("charts"), entry("pdf")],
+    }));
+    let port = github.port();
+    let mut app = App::start_prepared(name, Some("exec /bin/cat"), |root, serve| {
         let bundled = root.join("bundled");
         let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let bundle = package_engine_skills(&checkout).unwrap();
@@ -28,236 +61,308 @@ fn start(name: &'static str) -> App {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, bytes).unwrap();
         }
-        let profile = root.join("offline.sb");
-        fs::write(&profile, OFFLINE).unwrap();
-        let data = DataPaths::new(root).unwrap();
-        let socket = WorkspacePaths::new(&root.join("project"), &data)
-            .unwrap()
-            .socket();
-        let mut offline = Command::new("/usr/bin/sandbox-exec");
-        offline
-            .env_clear()
-            .current_dir(root)
-            .arg("-D")
-            .arg(format!("socket={}", socket.display()))
-            .arg("-f")
-            .arg(profile)
-            .arg(serve.get_program())
-            .args(serve.get_args())
+        let own = root.join("project/.cate/skills/release-notes");
+        fs::create_dir_all(&own).unwrap();
+        fs::write(own.join("SKILL.md"), OWN).unwrap();
+        if let Some(listed) = listed {
+            fs::write(root.join("project/.cate/skills.json"), listed.to_string()).unwrap();
+        }
+        serve
             .arg("--bundled-skills")
-            .arg(bundled);
-        *serve = offline;
-    })
+            .arg(bundled)
+            .arg("--github-stand-in")
+            .arg(port.to_string());
+    });
+    empty_canvas(&mut app);
+    Skills { app, github }
+}
+
+/// What the items of a canvas hold, in no order.
+fn names(canvas: &Canvas) -> Vec<String> {
+    let mut names: Vec<_> = canvas.skills.values().map(|s| s.names.join("+")).collect();
+    names.sort();
+    names
 }
 
 impl App {
-    fn open_skills(&mut self) {
-        self.key("alt-cmd-s");
-        self.wait_element("AXWindow", "Skills");
+    fn skills_menu(&mut self) {
+        self.key("escape");
+        self.point_at((640.0, 60.0));
+        let button = self.wait_element("AXButton", SKILLS).center();
+        self.point_at(button);
+        let row = self.wait_element("AXMenuItem", "Skills").center();
+        self.point_at(row);
+        self.wait_element("AXMenuItem", "Add skill\u{2026}");
+        self.standing_still("AXMenuItem", "Add skill\u{2026}");
     }
 
-    fn type_into(&mut self, field: &str, text: &str) {
-        self.click("AXTextField", field);
-        self.wait_active("AXTextField", field);
-        self.key("cmd-a");
-        self.text(text);
-        self.wait_for(&format!("{text:?} in {field}"), |app| {
-            app.find("AXTextField", field)
-                .filter(|field| field.value == text)
+    fn wait_items(&mut self, expected: &[&str]) {
+        self.wait_for(&format!("the skills {expected:?}"), |app| {
+            let document = app.document();
+            let canvas = document.canvases.values().next()?;
+            (names(canvas) == expected).then_some(())
         });
     }
 
-    fn add_source(&mut self, repo: &str, reference: &str, path: &str) {
-        self.type_into("GitHub repository", repo);
-        for (field, text) in [("Git ref", reference), ("Skill subdirectory", path)] {
-            if !text.is_empty() {
-                self.type_into(field, text);
-            }
+    fn put_skill(&self, id: &str, names: &[&str], at: (f64, f64)) {
+        let document = self.document();
+        let canvas = document.canvases.into_keys().next().unwrap();
+        let point = cate_model::Point { x: at.0, y: at.1 };
+        let skill = CanvasSkill {
+            rect: CanvasSkill::new_rect(point),
+            names: names.iter().map(|name| (*name).to_owned()).collect(),
+            color: None,
+        };
+        let id = CanvasSkillId::new(id).unwrap();
+        let item = CanvasItem::Skill { id, skill };
+        self.edit_document(vec![Operation::AddItem { canvas, item }]);
+    }
+
+    fn grab(&mut self, from: (f64, f64), to: (f64, f64)) {
+        self.mouse(MousePhase::Move, MouseButton::Left, from, 0);
+        self.mouse(MousePhase::Down, MouseButton::Left, from, 1);
+        for step in 1..=6 {
+            let part = f64::from(step) / 6.0;
+            let at = (
+                from.0 + (to.0 - from.0) * part,
+                from.1 + (to.1 - from.1) * part,
+            );
+            self.mouse(MousePhase::Drag, MouseButton::Left, at, 1);
         }
-        self.click("AXButton", "Add Source");
+    }
+
+    fn drop_at(&mut self, at: (f64, f64)) {
+        self.mouse(MousePhase::Up, MouseButton::Left, at, 1);
+    }
+
+    fn row(&mut self, name: &str) -> Element {
+        self.standing_still("AXMenuItem", name);
+        self.wait_element("AXMenuItem", name)
     }
 }
 
-fn agents(app: &mut App) -> Vec<(String, bool)> {
-    let elements = app.elements();
-    let items = elements.iter().filter(|row| row.role == "AXMenuItem");
-    items
-        .map(|row| (row.label.clone(), row.value == "1"))
-        .collect()
-}
-
 #[test]
-fn a_skill_is_installed_for_agents_and_reinstalled_beside_a_file_of_the_person() {
-    let mut app = start("skill-install");
-    app.open_skills();
-    app.type_into(SEARCH.1, "cate-cli");
-    // The result stands in the dialog.
-    app.wait_in_dialog("Skills", "AXButton", "Install cate-cli");
-    let shown = |claude, codex| {
-        [
-            ("Claude Code", claude),
-            ("Codex", codex),
-            ("OpenCode", false),
-            ("Pi", false),
-        ]
-        .map(|(agent, installed)| (agent.to_owned(), installed))
-    };
-    app.click("AXButton", "Install cate-cli");
-    for (agent, folder, expected) in [
-        ("Codex", ".codex", shown(false, true)),
-        ("Claude Code", ".claude", shown(true, true)),
-    ] {
-        app.click("AXMenuItem", agent);
-        let entry = app.project().join(folder).join("skills/cate-cli/SKILL.md");
-        app.wait_for(&format!("the skill of {agent}"), |_| {
-            entry.is_file().then_some(())
-        });
-        app.click("AXButton", "Agents for cate-cli");
-        app.wait_for(&format!("the installation for {agent}"), |app| {
-            (agents(app) == expected).then_some(())
-        });
-    }
-    app.key("escape");
-    app.wait_gone("AXMenu", "Install for");
-    app.key("escape");
-    app.wait_gone("AXWindow", "Skills");
-
-    let folder = app.project().join(".codex/skills/cate-cli");
-    let skill = folder.join("SKILL.md");
-    let original = fs::read(&skill).unwrap();
-    fs::write(&skill, "changed by hand").unwrap();
-    fs::write(folder.join("notes.txt"), "mine").unwrap();
-    app.open_settings("Agents settings", "CLI");
-    app.click("AXButton", "Reinstall skill");
-    app.wait_text_shown("Reinstalled for 2 agent targets.");
-    assert_eq!(fs::read(&skill).unwrap(), original);
-    assert_eq!(fs::read(folder.join("notes.txt")).unwrap(), b"mine");
-}
-
-#[test]
-fn skill_sources_are_checked_added_and_removed_only_after_a_question() {
-    let mut app = start("skill-sources");
-    app.open_settings("Agents settings", "Skills");
-    app.wait_text_shown("No skill sources registered.");
-    let details = |app: &mut App, text: &str| app.wait_text_shown(text);
-    app.add_source("not a repository", "", "");
-    details(
-        &mut app,
-        "Enter a GitHub repository and a valid optional ref and subdirectory.",
-    );
-    app.add_source("fixture-owner/one", "", "");
-    details(&mut app, "Source registered.");
-    details(&mut app, "fixture-owner/one");
-    // Written another way, it is the same repository in lower case.
-    app.add_source(
-        "HTTPS://WWW.GITHUB.COM/Fixture/Workspace-Skills.git/",
-        "release/Stable",
-        "skills/example",
-    );
-    details(&mut app, "fixture/workspace-skills");
-    details(&mut app, "release/Stable · skills/example");
-
-    // The first source is asked about, and stays until the answer.
-    let remove = |app: &mut App| {
-        let first = app.wait_for("the Remove button of the first source", |app| {
-            let shown = app.elements();
-            let row = |text: &str| {
-                let mut rows = shown.iter();
-                rows.find(|row| row.label.contains(text) || row.value.contains(text))
-                    .map(|row| row.y)
-            };
-            let (one, other) = (row("fixture-owner/one")?, row("fixture/workspace-skills")?);
-            let mut buttons = shown.iter().filter(|button| {
-                button.role == "AXButton" && button.label == "Remove Source" && button.enabled
-            });
-            let near = |button: &&Element| {
-                (button.center().1 - one).abs() < (button.center().1 - other).abs()
-            };
-            buttons.find(near).cloned()
-        });
-        app.press_at(super::MouseButton::Left, first.center());
-        app.wait_text_shown("Remove fixture-owner/one from skill sources?");
-    };
-    remove(&mut app);
-    app.click("AXButton", "Cancel Removal");
-    app.wait_gone("AXButton", "Cancel Removal");
-    app.click("AXButton", "Reload Sources");
-    details(&mut app, "fixture-owner/one");
-    remove(&mut app);
-    app.click("AXButton", "Confirm Removal");
-    details(&mut app, "Source removed.");
-    app.wait_for("the source to go", |app| {
-        app.texts("fixture-owner/one").is_empty().then_some(())
+fn a_skill_dropped_on_a_terminal_lands_beside_it_connected() {
+    let Skills {
+        mut app,
+        github: _g,
+    } = start("skills-terminal", None);
+    app.click("AXButton", "Add Terminal");
+    app.wait_for("the terminal", |app| {
+        let document = app.document();
+        let mut panels = document.panels.values();
+        panels
+            .any(|panel| panel.kind == PanelKind::Terminal)
+            .then_some(())
     });
-    details(&mut app, "fixture/workspace-skills");
-}
-
-#[test]
-fn the_skills_dialog_owns_its_actions_and_gives_way_to_its_settings() {
-    let mut app = start("skills-dialog");
-    app.open_skills();
-    for action in [
-        "Refresh catalog",
-        "Skill sources & settings",
-        "Add a skill source",
-        "Close Skills",
-    ] {
-        app.wait_in_dialog("Skills", "AXButton", action);
-    }
-    app.click("AXButton", "Close Skills");
-    app.wait_gone("AXWindow", "Skills");
-    app.open_skills();
+    app.zoom_to(100);
+    app.key("cmd-1");
+    app.skills_menu();
+    app.picture("skills-menu.png");
+    let from = app.row("release-notes").center();
+    let node = app.standing_still("AXGroup", "Terminal");
+    app.grab(from, node);
+    app.wait_element("AXStaticText", "Dragging release-notes");
+    app.picture("skills-drag-onto.png");
+    app.drop_at(node);
+    app.wait_items(&["release-notes"]);
+    let document = app.document();
+    let canvas = document.canvases.values().next().unwrap();
+    let (id, item) = canvas.skills.iter().next().unwrap();
+    let terminal = canvas.nodes.values().next().unwrap();
+    assert!(!item.rect.overlaps(terminal.rect));
+    let relation = document.relations.values().next().expect("a line");
+    assert_eq!(relation.from, RelationEnd::Skill { id: id.clone() });
+    assert!(matches!(relation.to, RelationEnd::Panel { .. }));
+    app.wait_gone("AXStaticText", "Dragging release-notes");
+    app.wait_element("AXGroup", "Skill release-notes");
+    app.picture("skills-connected.png");
+    // Both came with one step.
+    app.key("cmd-z");
+    app.wait_items(&[]);
+    assert!(app.document().relations.is_empty());
+    // Escape takes a drag back.
+    app.skills_menu();
+    let from = app.row("release-notes").center();
+    app.grab(from, (300.0, 200.0));
+    app.wait_element("AXStaticText", "Dragging release-notes");
     app.key("escape");
-    app.wait_gone("AXWindow", "Skills");
-    app.open_skills();
-    app.click("AXButton", "Skill sources & settings");
-    app.wait_gone("AXWindow", "Skills");
-    app.wait_element("AXWindow", "Settings");
-    app.wait_element("AXButton", "Hide Skills");
+    app.drop_at((300.0, 200.0));
+    app.wait_gone("AXStaticText", "Dragging release-notes");
+    app.wait_items(&[]);
+}
+
+#[test]
+fn a_skill_is_added_from_the_catalog_and_goes_in_and_out_of_a_list() {
+    let Skills {
+        mut app,
+        github: _g,
+    } = start("skills-catalog", None);
+    app.skills_menu();
+    app.click("AXMenuItem", "Add skill\u{2026}");
+    app.wait_element("AXMenuItem", "acme/office");
+    app.picture("skills-add.png");
+    // Typing goes to the field, whatever has the keys.
+    app.text("pdf");
+    app.wait_active("AXTextField", "Find a skill");
+    app.click_at_rest("AXMenuItem", "pdf");
+    app.wait_text_shown("Added");
+    let copy = app.project().join(".cate/skills/pdf/SKILL.md");
+    assert_eq!(fs::read_to_string(copy).unwrap(), skill("pdf"));
+    app.wait_items(&[]);
+
+    // Dragged out, it closes the menu and lands under the pointer.
+    let from = app.row("pdf").center();
+    app.grab(from, (300.0, 200.0));
+    app.wait_gone("AXTextField", "Find a skill");
+    app.drop_at((300.0, 200.0));
+    app.wait_items(&["pdf"]);
+    app.put_skill("own", &["release-notes"], (520.0, 420.0));
+    let onto = app.standing_still("AXGroup", "Skill release-notes");
+    let from = app.standing_still("AXGroup", "Skill pdf");
+    app.grab(from, onto);
+    app.picture("skills-join.png");
+    app.drop_at(onto);
+    app.wait_items(&["release-notes+pdf"]);
+    app.wait_element("AXGroup", "2 skills");
+    app.picture("skills-list.png");
+    // Let go in its own list it stays there.
+    let row = app.standing_still("AXRow", "pdf");
+    app.grab(row, (row.0 + 30.0, row.1 + 4.0));
+    app.drop_at((row.0 + 30.0, row.1 + 4.0));
+    app.wait_items(&["release-notes+pdf"]);
+    app.grab(row, (300.0, 200.0));
+    app.drop_at((300.0, 200.0));
+    app.wait_items(&["pdf", "release-notes"]);
+    app.key("cmd-z");
+    app.wait_items(&["release-notes+pdf"]);
+    // One of a list is removed by its menu; it stays installed.
+    let row = app.standing_still("AXRow", "release-notes");
+    app.press_at(MouseButton::Right, row);
+    app.wait_element("AXMenu", "Skill menu");
+    app.click("AXMenuItem", "Remove from Canvas");
+    app.wait_items(&["pdf"]);
+    assert!(app.project().join(".cate/skills/release-notes").is_dir());
+}
+
+#[test]
+fn repositories_are_added_and_removed_in_the_menu() {
+    let Skills { mut app, github } = start("skills-repositories", None);
+    app.skills_menu();
+    app.click("AXMenuItem", "Add skill\u{2026}");
+    app.wait_element("AXMenuItem", "acme/office");
+    app.click("AXMenuItem", "Add repository\u{2026}");
+    app.wait_text_shown("Type or paste a repository");
+    // A paste goes to the field too.
+    let clipboard = DriverRequest::SetClipboard("nonsense".into());
+    app.driver.send(&clipboard).unwrap();
+    app.key("cmd-v");
+    app.wait_active("AXTextField", "Repository");
+    app.key("enter");
+    app.wait_text_shown("Enter owner/repo or a GitHub address.");
+    app.key("cmd-a");
+    app.text("https://github.com/acme/other");
+    app.wait_element("AXMenuItem", "Look up acme/other");
+    app.key("enter");
+    app.wait_element("AXMenuItem", "Add acme/other");
+    app.wait_text_shown("1 skill");
+    app.picture("skills-add-repository.png");
+    app.click_at_rest("AXMenuItem", "Add acme/other");
+    // It is open where it was added.
+    app.wait_element("AXMenuItem", "maps");
+    let row = app.row("acme/other").center();
+    app.press_at(MouseButton::Right, row);
+    app.click("AXMenuItem", "Remove\u{2026}");
+    app.wait_text_shown("Skills installed from it stay.");
+    app.click("AXButton", "Remove");
+    app.wait_gone("AXMenuItem", "acme/other");
+    // Escape goes back one list after the other.
+    app.click("AXMenuItem", "Add repository\u{2026}");
+    app.wait_text_shown("Type or paste a repository");
     app.key("escape");
-    app.wait_gone("AXWindow", "Settings");
+    app.wait_element("AXMenuItem", "acme/office");
+    app.key("escape");
+    app.wait_element("AXMenuItem", "release-notes");
+    drop(github);
 }
 
-/// Electron opens Skills on Welcome too and asks for a workspace there.
 #[test]
-fn the_skills_dialog_asks_for_a_workspace_on_welcome() {
-    let mut app = App::start("skills-welcome", &[], None);
-    app.open_second_window();
-    app.wait_element("AXList", "Open a workspace");
-    app.open_skills();
-    app.wait_text_shown("Open a workspace to browse skills.");
-    let shown = app.elements();
-    assert!(shown.iter().all(|row| !row.label.starts_with("Install ")));
-}
-
-/// Electron draws the results as rows or as cards and keeps the search.
-#[test]
-#[ignore = "gap: native-skills-catalog-layout-toggle"]
-fn the_skills_dialog_switches_between_rows_and_cards() {
-    let mut app = start("skills-layout");
-    app.open_skills();
-    app.type_into(SEARCH.1, "academic-paper");
-    for (button, next) in [("Card view", "List view"), ("List view", "Card view")] {
-        app.click("AXButton", button);
-        app.wait_element("AXButton", next);
-        assert!(app.find("AXButton", button).is_none());
-        let field = app.wait_element(SEARCH.0, SEARCH.1);
-        assert_eq!(field.value, "academic-paper");
+fn uninstalling_asks_and_takes_the_skill_off_the_canvas() {
+    let Skills {
+        mut app,
+        github: _g,
+    } = start("skills-uninstall", None);
+    app.put_skill("own", &["release-notes"], (300.0, 200.0));
+    app.wait_element("AXGroup", "Skill release-notes");
+    let folder = app.project().join(".cate/skills/release-notes");
+    for answer in ["Cancel", "Uninstall"] {
+        app.skills_menu();
+        let row = app.row("release-notes").center();
+        app.point_at(row);
+        app.click("AXButton", "release-notes actions");
+        app.click_at_rest("AXMenuItem", "Uninstall\u{2026}");
+        app.wait_text_shown("removes it from the canvas");
+        app.picture("skills-uninstall.png");
+        app.click("AXButton", answer);
+        app.wait_gone("AXButton", answer);
+        assert!(answer == "Uninstall" || folder.is_dir());
     }
+    app.wait_items(&[]);
+    app.wait_for("the files to go", |_| (!folder.exists()).then_some(()));
 }
 
-/// Electron groups the results by repository and leads into one and back.
 #[test]
-#[ignore = "gap: native-skills-catalog-repository-drilldown"]
-fn the_skills_dialog_groups_repositories_and_returns_to_them() {
-    let mut app = start("skills-repositories");
-    app.open_skills();
-    app.type_into(SEARCH.1, "paper");
-    app.click("AXButton", "Repositories");
-    let repository = "Browse imbad0202/academic-research-skills";
-    app.click("AXButton", repository);
-    app.wait_element("AXButton", "Install academic-paper");
-    app.click("AXButton", "All repositories");
-    app.wait_element("AXButton", repository);
-    assert_eq!(app.wait_element(SEARCH.0, SEARCH.1).value, "paper");
+fn a_listed_skill_without_files_says_so_and_is_installed_again() {
+    let listed = json!({
+        "skills": [{
+            "name": "gone", "description": "", "id": "acme/gone",
+            "source": {"repo": "acme/gone", "ref": "main", "path": ""},
+        }],
+    });
+    let Skills { mut app, github } = start("skills-missing", Some(listed));
+    app.put_skill("gone", &["gone"], (300.0, 200.0));
+    app.wait_text_shown("Failed");
+    app.picture("skills-failed.png");
+    github
+        .commit("acme/gone", 1, &[("SKILL.md", &skill("gone"))])
+        .unwrap();
+    app.click("AXButton", "Install again");
+    app.wait_for("the state to go", |app| {
+        app.texts("Failed").is_empty().then_some(())
+    });
+    assert!(app.project().join(".cate/skills/gone/SKILL.md").is_file());
+    // Its item opens the file.
+    let at = app.standing_still("AXGroup", "Skill gone");
+    app.mouse(MousePhase::Down, MouseButton::Left, at, 1);
+    app.mouse(MousePhase::Up, MouseButton::Left, at, 1);
+    app.mouse(MousePhase::Down, MouseButton::Left, at, 2);
+    app.mouse(MousePhase::Up, MouseButton::Left, at, 2);
+    app.wait_for("the file in a Files panel", |app| {
+        let picked = "Create new files at position 1";
+        if app.find("AXButton", picked).is_some() {
+            app.key("enter");
+        }
+        let document = app.document();
+        let mut panels = document.panels.values();
+        panels
+            .any(|panel| panel.kind == PanelKind::Editor)
+            .then_some(())
+    });
+    app.wait_text_shown("What gone is for.");
+}
+
+#[test]
+fn skills_scale_as_a_whole_and_the_shortcut_opens_their_menu() {
+    let Skills {
+        mut app,
+        github: _g,
+    } = start("skills-zoom", None);
+    let chrome = app.shown();
+    app.put_skill("list", &["release-notes", "pdf"], (100.0, 100.0));
+    app.put_skill("one", &["release-notes"], (100.0, 260.0));
+    app.wait_text_shown("Not installed");
+    app.scales_as_a_whole(("AXGroup", "2 skills"), &chrome);
+    app.key("alt-cmd-s");
+    app.wait_element("AXMenuItem", "Add skill\u{2026}");
+    app.wait_element("AXMenuItem", "release-notes");
 }
