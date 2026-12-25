@@ -598,7 +598,8 @@ fn an_open_diff_shows_what_was_recorded() {
     app.press_review_row(1);
     let unified = app.wait_for("the diff", |app| {
         let height = height(app);
-        (height > closed + 20.0).then_some(height)
+        // While it loads there is one line, 35 high.
+        (height > closed + 50.0).then_some(height)
     });
 
     // Neither the working copy nor a later edit of another file changes it.
