@@ -126,10 +126,9 @@ export type MobileBridge = <M extends MobileBridgeMethod>(
 ) => Promise<MobileBridgeMethods[M]['result']>
 
 /** What the app offers for a connection state: update the computer
- *  (`machines.update`), try again (`machines.retry`, `workspaces.retry`),
- *  pair again (the connect sheet), or forget the computer
- *  (`machines.forget`), which only a computer's own state offers. */
-export type MobileConnectionAction = 'updateRuntime' | 'retry' | 'pair' | 'forget'
+ *  (`machines.update`), try again (`machines.retry`, `workspaces.retry`) or
+ *  pair again (the connect sheet). */
+export type MobileConnectionAction = 'updateRuntime' | 'retry' | 'pair'
 
 /** How a computer or a workspace is, as the app shows it. A workspace shows
  *  its computer's state while that is not connected. */

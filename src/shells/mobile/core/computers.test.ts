@@ -169,7 +169,7 @@ it('joins what is open on the computer, also later, but asks nothing', async () 
 it('shows the workspaces an offline computer had, also after the app starts again', async () => {
   let phone = await connected(STUDIO)
   studio.goAway()
-  await vi.waitFor(() => expect(phone.computer('studio').connection).toMatchObject({ kind: 'offline', title: 'Offline', actions: ['retry', 'forget'] }))
+  await vi.waitFor(() => expect(phone.computer('studio').connection).toMatchObject({ kind: 'offline', title: 'Offline', actions: ['retry'] }))
   expect(phone.shown()).toEqual(['studio app: closed', 'studio site: closed'])
   expect(phone.computer('studio')).toMatchObject({ power: null, push: null, whenClosed: null })
 
@@ -188,8 +188,6 @@ it('does not open a workspace again that closed on the computer while the phone 
 
   studio.goAway()
   await vi.waitFor(() => expect(phone.shown()).toEqual(['studio app: closed', 'studio site: offline']))
-  // A workspace offers what can be done about it, not to forget its computer.
-  expect(phone.state().workspaces[1].connection.actions).toEqual(['retry'])
   studio.open('a', false)
   studio.opened.length = 0
   studio.down = false

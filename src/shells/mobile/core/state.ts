@@ -27,7 +27,6 @@ const MOBILE_ACTIONS: Partial<Record<ConnectionRemedy, MobileConnectionAction>> 
   retry: 'retry',
   start: 'retry',
   pair: 'pair',
-  close: 'forget',
 }
 
 interface Update {
@@ -67,9 +66,7 @@ export function connectionOf(state: ConnectionState, version: string, update = N
 function workspaceConnectionOf(client: MobileClient, connection: WorkspaceConnection | undefined): MobileConnection {
   if (!connection) return { kind: 'closed', title: 'Not open', text: 'This workspace is not open on this phone.', actions: [], updating: false, usable: false }
   const { machine } = connection
-  const shown = connectionOf(connection.getState(), client.version, updateOf(client, machine), machine.getState().kind === 'connected')
-  // Only a computer is forgotten; a workspace is its computer's.
-  return { ...shown, actions: shown.actions.filter((action) => action !== 'forget') }
+  return connectionOf(connection.getState(), client.version, updateOf(client, machine), machine.getState().kind === 'connected')
 }
 
 function canvasOfDoc(doc: WorkspaceDocument, canvasId: string | undefined, theme: Theme): MobileCanvas | null {
