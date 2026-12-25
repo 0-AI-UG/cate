@@ -492,10 +492,7 @@ pub(crate) fn unrecorded(
                 verified_identity(root, &entry).is_ok_and(|identity| identity == record.identity)
             });
         let settled = match adopted {
-            Some(record) => {
-                record.provenance.is_none()
-                    || document.worktrees.values().any(|known| known.path == *path)
-            }
+            Some(record) => record.provenance.is_none() || records(document, path),
             None => publication::registered(storage, &entry.registration)?,
         };
         if !settled {
@@ -506,6 +503,14 @@ pub(crate) fn unrecorded(
         }
     }
     Ok(found)
+}
+
+/// Whether `document` has a record of the checkout at `path`, as Git names it.
+/// The record can name the folder through a link.
+fn records(document: &cate_model::Document, path: &str) -> bool {
+    let mut known = document.worktrees.values().map(|known| &known.path);
+    known.clone().any(|known| known == path)
+        || known.any(|known| std::fs::canonicalize(known).is_ok_and(|real| real == Path::new(path)))
 }
 
 /// The document record an adoption publishes, so the adopted checkout is a
@@ -523,7 +528,7 @@ pub(crate) fn adoption_record(
     else {
         return Ok(None);
     };
-    if document.worktrees.values().any(|known| known.path == *path) {
+    if records(document, path) {
         return Ok(None);
     }
     let (_, state) = load(storage)?;

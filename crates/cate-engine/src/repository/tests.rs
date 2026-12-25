@@ -11,7 +11,7 @@ use cate_protocol::{
 use cate_test_support::TestRun;
 use std::{
     fs,
-    os::unix::fs::symlink,
+    os::unix::fs::{DirBuilderExt, symlink},
     path::{Path, PathBuf},
     process::Command,
     sync::atomic::AtomicBool,
@@ -991,4 +991,48 @@ fn rejects_external_git_storage_and_accepts_reciprocal_linked_worktrees() {
         );
         fs::remove_file(alias).unwrap();
     }
+}
+
+#[test]
+fn a_checkout_recorded_through_a_linked_folder_gets_no_second_record() {
+    use super::worktrees::{adopt, adoption_record, unrecorded};
+    use cate_model::{Document, Worktree, WorktreeId, WorktreeStatus};
+
+    let (fixture, root) = fixture();
+    git(&root, &["init", "-b", "main"]);
+    git(&root, &["commit", "--allow-empty", "-m", "first"]);
+    let folder = root.parent().unwrap().join("made-outside");
+    git(&root, &["worktree", "add", folder.to_str().unwrap()]);
+    let storage = root.parent().unwrap().join("storage");
+    fs::DirBuilder::new().mode(0o700).create(&storage).unwrap();
+    let link = fixture.root().join("link");
+    symlink(root.parent().unwrap(), &link).unwrap();
+
+    let mut document = Document::default();
+    let [found] = unrecorded(&root, &storage, &document)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let linked = adopt(&root, &storage, found).unwrap();
+    assert!(
+        adoption_record(&storage, &linked, &document)
+            .unwrap()
+            .is_some()
+    );
+    document.worktrees.insert(
+        WorktreeId::new("through-the-link").unwrap(),
+        Worktree {
+            path: link.join("made-outside").to_str().unwrap().into(),
+            color: "green".into(),
+            label: None,
+            pr_number: Some(42),
+            status: WorktreeStatus::Ready,
+        },
+    );
+    assert!(
+        adoption_record(&storage, &linked, &document)
+            .unwrap()
+            .is_none()
+    );
+    assert!(unrecorded(&root, &storage, &document).unwrap().is_empty());
 }
