@@ -152,6 +152,19 @@ it('dismisses a thread until its agent works again', async () => {
   expect(rows()).toHaveLength(1)
 })
 
+it('dismisses a thread with the button on its card, without opening its panel', () => {
+  vi.mocked(revealPanel).mockClear()
+  agent('ready', 'waitingForInput', true); agent('question', 'waitingForInput'); render()
+  // A question stays until it is answered: no button.
+  expect(host.querySelector('[aria-label="Dismiss question"]')).toBeNull()
+  act(() => host.querySelector<HTMLButtonElement>('[aria-label="Dismiss ready"]')!.click())
+  expect([...rows()].map((row) => row.getAttribute('data-thread'))).toEqual([expect.stringContaining('question')])
+  expect(revealPanel).not.toHaveBeenCalled()
+  agent('ready', 'running'); render()
+  agent('ready', 'waitingForInput', true); render()
+  expect(rows()).toHaveLength(2)
+})
+
 it('shows a dismissed thread again when its agent asks something, which cannot be dismissed', async () => {
   agent('ready', 'waitingForInput', true); render()
   await openMenu(rows()[0])
