@@ -132,10 +132,10 @@ the sync comes with it.
 | **Device** | one device | client settings, machine list, sidebar order, window layouts, viewports, cookies | never |
 | **Client** | one client, in memory | focus, selection, active tab, undo, view options | never |
 
-- **State has one owner.** What is true of the project belongs to the
-  workspace, of the computer to the machine, of a person's screen or keyboard
-  to the device. Code that only copies state between processes or
-  windows means the state is in the wrong place.
+- **State has one owner:** the workspace for what is true of the project, the
+  machine for the computer, the device for a person's screen. Code that only
+  copies state between processes or windows means the state is in the wrong
+  place.
 - **Records are state, never commands.** A document change never starts,
   kills or restarts anything. Work on a resource is an explicit operation.
 - **What is shared is what things are and where they are.** Which window or
