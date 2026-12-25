@@ -5,7 +5,8 @@ export interface Quarantined {
   backup: string
 }
 
-/** Takes an entry that is its business; false leaves it for another. */
+/** Takes an entry that is its business; false leaves it for another. The
+ *  first one that takes it is the only one. */
 type Taker = (entry: Quarantined) => boolean
 
 const untaken: Quarantined[] = []
@@ -24,9 +25,7 @@ export function quarantineCorruptFile(file: string): string | null {
     return null
   }
   const entry = { file, backup }
-  let taken = false
-  for (const take of [...takers]) taken = tries(take, entry) || taken
-  if (!taken) untaken.push(entry)
+  if (![...takers].some((take) => tries(take, entry))) untaken.push(entry)
   return backup
 }
 

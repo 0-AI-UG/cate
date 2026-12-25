@@ -13,7 +13,13 @@ export interface GitHubSettingsProps {
   onShowPullRequests?: () => void
 }
 
-export function GitHubSettings({ machine, onShowPullRequests }: GitHubSettingsProps) {
+/** Each computer's account on its own: what one said, or still answers, never
+ *  shows as another's. */
+export function GitHubSettings(props: GitHubSettingsProps) {
+  return <GitHubAccountSettings key={props.machine} {...props} />
+}
+
+function GitHubAccountSettings({ machine, onShowPullRequests }: GitHubSettingsProps) {
   const github = useMachine(machine)?.github ?? null
   const [connection, setConnection] = useState<GitHubConnection | null>(null)
   const [login, setLogin] = useState<GitHubLoginState>({ status: 'idle' })

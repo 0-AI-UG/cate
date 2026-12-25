@@ -1,7 +1,7 @@
-// `npm run dev`: runs `electron-vite dev` with a Cate home of its own
-// (~/.cate-dev, or CATE_HOME), so it never shares a daemon with the installed
-// app, and stops the daemon it started when it exits (dev-daemon.mjs). It also
-// opens a local CDP port (default 9222, see below).
+// `npm run dev` and every `dev:*` script: runs `electron-vite dev` with a Cate
+// home of its own (~/.cate-dev, or CATE_HOME), so it never shares a daemon with
+// the installed app, and stops the daemon it started when it exits
+// (dev-daemon.mjs). It also opens a local CDP port (default 9222, see below).
 
 import { spawn } from 'node:child_process'
 import os from 'node:os'

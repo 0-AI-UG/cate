@@ -30,8 +30,15 @@ const FILTER_OPTIONS = [
 ]
 const FIELD_SELECT = 'inline-flex h-8 w-full min-w-0 items-center gap-2 rounded-md border border-subtle bg-surface-2 px-2 text-left text-xs text-primary'
 
-export function PullRequestsOverview({ workspaceId, initialRepository = '', onOpenPullRequest }: PullRequestsOverviewProps) {
-  const github = useMachine(machineOf(workspaceId))?.github ?? null
+/** Each computer's account on its own: what one listed, or still answers,
+ *  never shows as another's. */
+export function PullRequestsOverview(props: PullRequestsOverviewProps) {
+  const machine = machineOf(props.workspaceId)
+  return <AccountPullRequests key={machine} machine={machine} {...props} />
+}
+
+function AccountPullRequests({ machine, initialRepository = '', onOpenPullRequest }: PullRequestsOverviewProps & { machine: string }) {
+  const github = useMachine(machine)?.github ?? null
   const [result, setResult] = useState<PullRequestsResult | null>(null)
   const [loading, setLoading] = useState(false)
   const [opening, setOpening] = useState<string | null>(null)

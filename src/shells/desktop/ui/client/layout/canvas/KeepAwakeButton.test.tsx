@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest'
 import type { KeepAwakeDuration, LidState, PowerState } from '@runtime/power/contract/capability'
 
 const h = vi.hoisted(() => ({ power: null as unknown, screenOn: false, setSetting: vi.fn(async () => {}), here: true }))
-vi.mock('../../../kernel/rpc', () => ({ useMachine: () => ({ power: h.power }) }))
+vi.mock('../../../kernel/rpc', async (original) => ({ ...await original<object>(), useMachine: () => ({ power: h.power }) }))
 vi.mock('../../../kernel/settings', () => ({ useMachineSetting: () => h.screenOn, setMachineSetting: h.setSetting }))
 vi.mock('../../../app/app', () => ({ tryClientApp: () => ({ connections: { machine: () => ({ reachesClientNetwork: h.here }) } }) }))
 

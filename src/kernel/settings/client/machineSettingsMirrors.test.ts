@@ -1,3 +1,5 @@
+import { connectRefusingMachine } from '../../../test/refusingMachine'
+import { settingsCapability } from '@kernel/settings/contract/capability'
 import { afterEach, expect, it, vi } from 'vitest'
 import { setMachineResolver } from '@kernel/rpc/client'
 import type { MachineProxy } from '@kernel/rpc/contract'
@@ -47,4 +49,26 @@ it('mirrors a machine on first use and drops it when the machine goes', async ()
   setMachineResolver((id) => machines.get(id) ?? null)
   expect(mirrors.of('mac')).toBeNull()
   expect(mirrors.values('mac')).toBe(machineSettingsTable.defaults)
+})
+
+it('follows the settings again once a machine that refused this client accepts it', async () => {
+  const computer = connectRefusingMachine()
+  const mirrors = createMachineSettingsMirrors(machineSettingsTable)
+  let runtimeNetwork = 'off'
+  computer.machine.server.register(settingsCapability, {
+    getAll: () => ({}),
+    set: () => {},
+    subscribe: (_params, sink, _ctx) => { sink.emit({ kind: 'snapshot', rev: 0, snapshot: { ...machineSettingsTable.defaults, runtimeNetwork } }) },
+  })
+  try {
+    mirrors.subscribe(() => {}, 'm')
+    await mirrors.of('m')!.ready
+    await computer.refuse()
+    runtimeNetwork = 'sameNetwork'
+    await computer.acceptAgain()
+    await vi.waitFor(() => expect(mirrors.values('m').runtimeNetwork).toBe('sameNetwork'))
+  } finally {
+    mirrors.dispose()
+    computer.dispose()
+  }
 })

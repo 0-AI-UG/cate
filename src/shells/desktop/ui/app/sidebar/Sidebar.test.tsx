@@ -142,6 +142,16 @@ describe('Sidebar', () => {
     expect(app.machines.reorder).toHaveBeenCalledWith(['this/docs', 'this/cate', 'this/site'])
   })
 
+  it('reorders a dragged workspace also when the list was refreshed meanwhile', () => {
+    act(() => root.render(<Sidebar />))
+    drag(rowOf('docs').closest<HTMLElement>('[draggable]')!, 'dragstart')
+    act(() => app.set({ entries: [cate, site, docs].map((entry) => ({ ...entry })) }))
+    const target = rowOf('cate').closest<HTMLElement>('[draggable]')!
+    drag(target, 'dragover')
+    drag(target, 'drop')
+    expect(app.machines.reorder).toHaveBeenCalledWith(['this/docs', 'this/cate', 'this/site'])
+  })
+
   it('opens and selects a workspace on click', async () => {
     act(() => root.render(<Sidebar />))
     await act(async () => { rowOf('site').click() })

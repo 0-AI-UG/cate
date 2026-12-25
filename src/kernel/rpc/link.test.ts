@@ -72,6 +72,16 @@ describe('link', () => {
     await expect(machine).resolves.toEqual(['quit', {}])
   })
 
+  it('leaves on purpose also over a pipe that says it closed before its close returns', async () => {
+    const [pipe, other] = duplexPair()
+    let pipeClosed: (reason?: string) => void = () => {}
+    const runtime = linkOver({ ...pipe, onClose: (listener) => { pipeClosed = listener }, close: (reason) => { pipeClosed(reason) } }, 'message')
+    const client = linkOver(other, 'message')
+    const machine = closing(runtime.machine)
+    client.machine.close('quit')
+    await expect(machine).resolves.toEqual(['quit', {}])
+  })
+
   it('answers a workspace it cannot serve with the error, and the link stays', async () => {
     const { client, opened, runtime } = setup((workspaceId, channel) => {
       if (workspaceId === 'nope') channel.close(undefined, new RpcError('gone', 'no such workspace'))

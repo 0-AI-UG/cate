@@ -89,7 +89,7 @@ describe('worktree lifecycle', () => {
   })
 
   afterEach(async () => {
-    repo.dispose()
+    await repo.dispose()
     await fs.rm(root, { recursive: true, force: true, maxRetries: 10 })
   })
 
@@ -116,6 +116,13 @@ describe('worktree lifecycle', () => {
     expect(document.get().worktrees['wt-1'].status).toBe('ready')
     expect((await simpleGit(target).branchLocal()).current).toBe('fix-the-bug')
     expect(checkouts.has(target)).toBe(true)
+  })
+
+  test('closing waits for a worktree that is being made, so it is not left half made', async () => {
+    const making = repo.createWorktree({ branch: 'late' })
+    await repo.dispose()
+    expect(statuses()).toEqual(['wt-1:creating', 'wt-1:ready'])
+    await making
   })
 
   test('a create or remove a crash interrupted is finished at start', async () => {
@@ -429,7 +436,7 @@ describe('worktree lifecycle', () => {
       expect(await gitCalls()).toBe(before)
       if (typeof stop === 'function') stop()
     } finally {
-      spied.dispose()
+      await spied.dispose()
       await fs.rm(bin, { recursive: true, force: true })
     }
   })

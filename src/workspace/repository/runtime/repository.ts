@@ -111,7 +111,8 @@ export interface RepositoryRuntime {
    *  checkout, ones made with the git CLI). Never removes. */
   reconcileWorktrees(): Promise<void>
   snapshot(cwd: string): Promise<RepoStatus>
-  dispose(): void
+  /** Waits for the changes and worktree work still running. */
+  dispose(): Promise<void>
 }
 
 export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): RepositoryRuntime {
@@ -350,7 +351,7 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
 
   /** Creates and removals run in the write queue, so a record still
    *  `creating` or `removing` seen from inside it was left by a daemon that
-   *  stopped midway: a checkout git lists becomes ready, a missing one is
+   *  ended midway: a checkout git lists becomes ready, a missing one is
    *  dropped, and a removal is finished (its branch is kept). */
   async function finishInterrupted(live: { path: string }[]): Promise<void> {
     for (const meta of worktrees()) {
@@ -399,7 +400,11 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
     pruneWorktrees,
     reconcileWorktrees,
     snapshot,
-    dispose: () => monitors.dispose(),
+    async dispose() {
+      monitors.dispose()
+      await write(async () => {})
+      await Promise.allSettled(inFlight.values())
+    },
   }
 }
 

@@ -66,6 +66,19 @@ describe('jsonStateFile', () => {
     expect(heard).toEqual([at('d.json')])
   })
 
+  test('one corrupt file is told of once, however many could take it', () => {
+    fs.writeFileSync(at('m.json'), '{ not json')
+    const heard: string[] = []
+    const offs = ['first', 'second'].map((name) => onQuarantine(({ file }) => {
+      if (file !== at('m.json')) return false
+      heard.push(name)
+      return true
+    }))
+    createJsonStateFile({ file: at('m.json'), defaults, normalize }).load()
+    for (const off of offs) off()
+    expect(heard).toEqual(['first'])
+  })
+
   test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a file that cannot be read is never written over', () => {
     fs.writeFileSync(at('u.json'), JSON.stringify({ items: ['keep'] }))
     fs.chmodSync(at('u.json'), 0o000)

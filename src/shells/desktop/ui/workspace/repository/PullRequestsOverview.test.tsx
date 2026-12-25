@@ -1,8 +1,11 @@
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { installMockClientUi } from '../../../../../test/clientUi'
+import { setMachineResolver } from '@kernel/rpc/client'
+import type { MachineProxy } from '@kernel/rpc/contract'
+import type { PullRequestsResult } from '@workspace/repository/contract'
 import { PullRequestsOverview } from './PullRequestsOverview'
-import { installFakeRuntime, mount, type Mounted } from './testing'
+import { fakeGithub, installFakeRuntime, mount, type Mounted } from './testing'
 
 let m: Mounted
 let rt: ReturnType<typeof installFakeRuntime>
@@ -58,4 +61,25 @@ it('shows loading feedback while pull requests are pending', async () => {
   await m.render(<PullRequestsOverview workspaceId="ws" onOpenPullRequest={vi.fn()} />)
   expect(m.host.querySelector('[role="status"][aria-busy="true"]')?.textContent).toContain('Loading pull requests')
   expect(m.host.querySelector('[aria-label="Refresh pull requests"]')!.getAttribute('aria-busy')).toBe('true')
+})
+
+it('never lists the pull requests of one computer for a workspace of another', async () => {
+  const mine = fakeGithub()
+  const theirs = fakeGithub()
+  const ready: PullRequestsResult = { status: 'ready', account: 'alice', truncated: false, items: [item] }
+  let late!: (result: PullRequestsResult) => void
+  mine.pullRequests.mockResolvedValueOnce(ready).mockReturnValue(new Promise((resolve) => { late = resolve }))
+  theirs.pullRequests.mockReturnValue(new Promise(() => {}))
+  const stop = setMachineResolver((key) => ({ github: key === 'this' ? mine : theirs }) as unknown as MachineProxy)
+  try {
+    await m.render(<PullRequestsOverview workspaceId="this/a" onOpenPullRequest={vi.fn()} />)
+    expect(m.host.textContent).toContain('Fix startup')
+    await act(async () => m.host.querySelector<HTMLButtonElement>('[aria-label="Refresh pull requests"]')!.click())
+    await m.render(<PullRequestsOverview workspaceId="paired:b/a" onOpenPullRequest={vi.fn()} />)
+    expect(m.host.textContent).toContain('Loading pull requests')
+    expect(m.host.textContent).not.toContain('Fix startup')
+    // The answer of the computer shown before arrives late.
+    await act(async () => late(ready))
+    expect(m.host.textContent).not.toContain('Fix startup')
+  } finally { stop() }
 })

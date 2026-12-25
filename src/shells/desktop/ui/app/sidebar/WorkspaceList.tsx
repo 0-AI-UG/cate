@@ -208,7 +208,8 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
               onDrop={(e) => {
                 if (!takesDrop()) return
                 e.preventDefault()
-                const from = entries.indexOf(dragged.current!)
+                // By id: a refreshed list has new entries.
+                const from = entries.findIndex((w) => w.id === dragged.current!.id)
                 const to = inLowerHalf(e) ? index + 1 : index
                 setInsertAt(null)
                 void list.reorder(moveId(entries.map((w) => w.id), from, to))

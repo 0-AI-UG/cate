@@ -70,7 +70,7 @@ bun run build        # production build
 bun run package      # package for distribution (:mac, :win, :linux)
 ```
 
-Packaged binaries land in `release/`. One runtime daemon, a detached process that outlives the app, serves every workspace of the machine; development builds keep theirs, and its data, in `~/.cate-dev/` (or `CATE_HOME`). The app installs the runtime tarball of its version into `~/.cate/runtime/<version>/` once (`bun run runtime:tarball` builds it into `dist-runtime/`). To iterate on runtime-side code (any module's `runtime/` or `node/` side, `src/cli/`), start the app with `CATE_RUNTIME_BUNDLE=dist-runtime/runtime.cjs`, rebuild with `bun run build:runtime`, and stop the running daemon so the next start uses the new build.
+Packaged binaries land in `release/`. One runtime daemon, a detached process that outlives the app, serves every workspace of the machine; development builds keep theirs, and its data, in `~/.cate-dev/` (or `CATE_HOME`). The app installs the runtime tarball of its version into `runtime/<version>/` there (`~/.cate/` for a packaged app) once (`bun run runtime:tarball` builds it into `dist-runtime/`). To iterate on runtime-side code (any module's `runtime/` or `node/` side, `src/cli/`), start the app with `CATE_RUNTIME_BUNDLE=dist-runtime/runtime.cjs`, rebuild with `bun run build:runtime`, and stop the running daemon so the next start uses the new build.
 
 ## Making Changes
 

@@ -276,7 +276,8 @@ function composeWorkspace(deps: WorkspaceDeps, listed: () => ListedWorkspace, pa
   const notifications = createNotifications()
   // A state file that could not be read was reset; the person hears of it,
   // with where the old one went, even when no client was there yet. One of
-  // another workspace is that one's to tell.
+  // another workspace is that one's to tell; one of the machine is told of by
+  // the first open workspace only.
   offs.push(onQuarantine(({ file, backup }) => {
     if (isInside(workspacesDir(deps.cateHome), file) && !isInside(paths.dir, file)) return false
     notifications.keep({

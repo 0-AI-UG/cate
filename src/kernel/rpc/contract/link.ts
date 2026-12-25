@@ -92,8 +92,10 @@ export function linkOver(
     } else if (msg?.t === 'close') {
       const end: PortEnd = msg.error ? { error: fromWireError(msg.error) } : {}
       if (id === MACHINE) {
-        duplex.close(msg.reason)
+        // First: some pipes say they closed before `close` returns, and that
+        // end would count as a dropped connection.
         finish(msg.reason, end)
+        duplex.close(msg.reason)
       } else if (channel) {
         channels.delete(id)
         channel.finish(msg.reason, end)

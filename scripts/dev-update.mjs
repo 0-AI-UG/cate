@@ -118,7 +118,7 @@ server.listen(PORT, '127.0.0.1', () => {
     return
   }
 
-  const child = spawn('npx', ['electron-vite', 'dev'], {
+  const child = spawn(process.execPath, [path.join(__dirname, 'dev.mjs')], {
     cwd: ROOT,
     stdio: 'inherit',
     env: { ...process.env, CATE_DEV_UPDATE: '1', CATE_DEV_UPDATE_PORT: String(PORT) },
