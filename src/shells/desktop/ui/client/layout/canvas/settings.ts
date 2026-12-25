@@ -2,7 +2,7 @@
 // those of the machine a workspace is on. The client shell installs its
 // stores; until then defaults apply.
 
-import { machineSettingsTable, type MachineSettingKey, type MachineSettings } from '@panels/settings'
+import type { MachineSettings } from '@panels/settings'
 import { clientSettingsTable, type ClientSettingKey, type ClientSettings } from '../../../../settings'
 import type { ClientSettingsStore, MachineSettingsMirror } from '@kernel/settings/client'
 
@@ -35,11 +35,6 @@ export function canvasSetting<K extends ClientSettingKey>(key: K): ClientSetting
 
 export function setCanvasSetting<K extends ClientSettingKey>(key: K, value: ClientSettings[K]): void {
   sources?.client.set?.(key, value)
-}
-
-export function workspaceSetting<K extends MachineSettingKey>(workspaceId: string, key: K): MachineSettings[K] {
-  const source = sources?.workspace?.(workspaceId)
-  return source ? source.get(key) : machineSettingsTable.defaults[key]
 }
 
 /** Fires on any client settings change or a new install. */
