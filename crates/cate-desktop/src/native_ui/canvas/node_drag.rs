@@ -1,5 +1,6 @@
 use super::{WorkspaceCanvas, panel_drag::PanelDrop};
 use crate::native_ui::{
+    design::in_window,
     layout_session::{CanvasArrangementRequest, CanvasGeometryChange, CanvasSharedResize},
     worker::Request,
 };
@@ -267,7 +268,7 @@ impl WorkspaceCanvas {
         let resize = edge.map(|edge| ResizeDrag {
             edge,
             minimum: node_minimum(&self.document.panels, &state.dock),
-            anchor: event.position,
+            anchor: in_window(event.position, window),
         });
         let activation = cx.observe_window_activation(window, |view, window, cx| {
             if !window.is_window_active() {
@@ -280,7 +281,7 @@ impl WorkspaceCanvas {
             epoch,
             expected,
             viewport,
-            start: event.position,
+            start: in_window(event.position, window),
             resize,
             shared,
             snap_to_grid: self.snap_to_grid,
@@ -572,14 +573,14 @@ impl WorkspaceCanvas {
     pub(super) fn node_resize_handles(
         &self,
         id: &NodeId,
-        screen: Rect,
+        rect: Rect,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         if self.editable_epoch().is_none() || self.node_locked(id) {
             return Vec::new();
         }
         use ResizeEdge::*;
-        let corner_side = (screen.width.min(screen.height) as f32 / 3.0).min(13.0);
+        let corner_side = (rect.width.min(rect.height) as f32 / 3.0).min(13.0);
         let border = px(corner_side.min(5.0));
         let corner = px(corner_side);
         [

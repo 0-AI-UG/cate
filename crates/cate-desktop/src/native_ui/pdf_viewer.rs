@@ -629,7 +629,10 @@ impl Render for PdfViewer {
                                 if !visual.measuring {
                                     return None;
                                 }
-                                visual.measure(&snapshot, viewport(bounds, window.scale_factor()));
+                                visual.measure(
+                                    &snapshot,
+                                    viewport(bounds, window.layout_scale_factor()),
+                                );
                                 demands.send_if_modified(|current| {
                                     if current
                                         .folder

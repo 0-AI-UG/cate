@@ -3,9 +3,9 @@
 //! changes. The last fit of any client decides the grid; the others draw it
 //! scaled down into their panels.
 
-use super::{WorkspaceCanvas, node_dock::NODE_TAB_BAR};
-use crate::native_ui::{design, terminal::Room, worker::Request};
-use cate_model::{EpochId, NodeId, PanelId};
+use super::WorkspaceCanvas;
+use crate::native_ui::worker::Request;
+use cate_model::{EpochId, PanelId};
 use cate_protocol::terminal_screen::{Cursor, Size};
 use gpui_kit::{App, Bounds, Context, IntoElement, Pixels, Styled, Task, canvas};
 use std::{
@@ -42,51 +42,6 @@ pub(super) fn measure(into: &Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement + use
 }
 
 impl WorkspaceCanvas {
-    /// Where `panel` draws its terminal: on a canvas at the node's own size,
-    /// so neither the zoom nor the scene's edge changes the fitted grid.
-    /// `area` is the painted space of the screen and the agent status line,
-    /// `find` that of an open Find bar.
-    pub(super) fn terminal_room(
-        &self,
-        panel: &PanelId,
-        node: Option<&NodeId>,
-        area: Rc<Cell<Bounds<Pixels>>>,
-        find: Rc<Cell<Bounds<Pixels>>>,
-        cx: &App,
-    ) -> Room {
-        let body = node.and_then(|id| {
-            let state = self.canvas()?.nodes.get(id)?;
-            let rect = self
-                .preview_node_rects()
-                .get(id)
-                .copied()
-                .unwrap_or(state.rect);
-            let at = |zoom: f64| {
-                let frames = self.node_frames(state, rect.width * zoom, rect.height * zoom);
-                let stack = frames
-                    .stacks
-                    .iter()
-                    .find(|stack| stack.panels.contains(panel))?;
-                let bar = NODE_TAB_BAR * f64::from(design::ui_scale(cx));
-                Some((
-                    stack.rect.width as f32,
-                    (stack.rect.height - bar).max(0.0) as f32,
-                ))
-            };
-            Some((at(1.0)?, at(self.zoom)?))
-        });
-        Room {
-            body,
-            zoom: if node.is_some() {
-                self.zoom as f32
-            } else {
-                1.0
-            },
-            area,
-            find,
-        }
-    }
-
     /// What the painted terminal calls with the grid its panel holds.
     pub(super) fn terminal_fit_observer(
         &self,

@@ -202,6 +202,17 @@ pub(in crate::native_ui) struct Bar {
 }
 
 impl At {
+    /// Menus are drawn by the window's root, whatever scale opened them.
+    fn in_window(self, window: &Window) -> Self {
+        match self {
+            Self::Pointer(at) => Self::Pointer(super::in_window(at, window)),
+            Self::Button(button) => Self::Button(super::area_in_window(button, window)),
+            Self::ButtonStart(button) => Self::ButtonStart(super::area_in_window(button, window)),
+            Self::Left(button, width) => Self::Left(super::area_in_window(button, window), width),
+            Self::Bar(bar) => Self::Bar(bar),
+        }
+    }
+
     fn button(&self) -> Option<&Bounds<Pixels>> {
         match self {
             Self::Pointer(_) => None,
@@ -388,14 +399,13 @@ pub(in crate::native_ui) fn show_flyout(
 }
 
 fn open_menu(menu: Menu, hover: Option<Hover>, select: bool, window: &mut Window, cx: &mut App) {
-    let toggled =
-        menu.at.button().is_some() && open_in(window, cx).is_some_and(|open| open.at == menu.at);
+    let at = menu.at.in_window(window);
+    let toggled = at.button().is_some() && open_in(window, cx).is_some_and(|open| open.at == at);
     close_menu(window, cx);
     if toggled || menu.groups.iter().all(Vec::is_empty) {
         return;
     }
     let before = window.focused(cx);
-    let at = menu.at;
     let list = cx.new(|cx| {
         let mut list = MenuList::new(menu.id, menu.label, menu.groups, window, cx);
         list.hover = hover;

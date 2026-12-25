@@ -536,7 +536,6 @@ impl Render for WorkspaceCanvas {
             terminals: &terminals,
             browsers: &browsers,
             window,
-            clip: (0.0, 0.0),
         };
         let editable = self.editable_epoch().is_some();
         if let Some(frames) = self.window_frames(window) {

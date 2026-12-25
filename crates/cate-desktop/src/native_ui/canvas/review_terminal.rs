@@ -9,7 +9,7 @@ use super::{
     tab_menu::collect_panels,
 };
 use crate::native_ui::{
-    design::{At, Menu, MenuRow, Picked, show_menu},
+    design::{At, Menu, MenuRow, Picked, in_window, show_menu},
     worker::Request,
 };
 use cate_model::{
@@ -278,7 +278,7 @@ impl WorkspaceCanvas {
             id: "review-terminal-menu".into(),
             label: "Review in".into(),
             groups: vec![rows],
-            at: At::Pointer(window.mouse_position()),
+            at: At::Pointer(in_window(window.mouse_position(), window)),
         };
         // The agent menu closes after its click and hands the keyboard back.
         window.defer(cx, move |window, cx| show_menu(menu, window, cx));

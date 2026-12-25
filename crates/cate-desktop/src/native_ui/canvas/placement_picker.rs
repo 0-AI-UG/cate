@@ -359,16 +359,13 @@ impl WorkspaceCanvas {
     }
 
     /// The ghosts, the free placement surface and the hint pill.
-    pub(super) fn render_placement(&self, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn render_placement(&self, cx: &Context<Self>) -> Vec<AnyElement> {
         let Some(pending) = self
             .dock_state
             .placement
             .as_ref()
             .filter(|pending| self.canvas.as_ref() == Some(&pending.canvas))
         else {
-            return Vec::new();
-        };
-        let Some(viewport) = self.viewport(window) else {
             return Vec::new();
         };
         let theme = cx.theme();
@@ -378,7 +375,7 @@ impl WorkspaceCanvas {
             theme.border,
             theme.muted_foreground,
         );
-        let mut out = Vec::new();
+        let (mut out, mut ghosts) = (Vec::new(), Vec::new());
         let existing: &[_] = pending
             .existing
             .as_ref()
@@ -412,8 +409,8 @@ impl WorkspaceCanvas {
                     )
                     .into_any_element(),
             );
-            if let Some(rect) = ghost.and_then(|ghost| screen_rect(viewport, ghost)) {
-                out.push(
+            if let Some(rect) = ghost {
+                ghosts.push(
                     frame(rect)
                         .id("canvas-placement-free-ghost")
                         .border_1()
@@ -427,12 +424,9 @@ impl WorkspaceCanvas {
         } else {
             let label = pending.definition.label.to_lowercase();
             for (index, candidate) in pending.candidates.iter().enumerate() {
-                let Some(rect) = screen_rect(viewport, *candidate) else {
-                    continue;
-                };
                 let best = index == 0;
-                out.push(
-                    frame(rect)
+                ghosts.push(
+                    frame(*candidate)
                         .id(("canvas-placement", index))
                         .role(Role::Button)
                         .aria_label(format!("Create new {label} at position {}", index + 1))
@@ -459,7 +453,8 @@ impl WorkspaceCanvas {
                 );
             }
         }
-        out.extend(self.render_existing(existing, pending.candidates.len(), viewport, accent, cx));
+        ghosts.extend(self.render_existing(existing, pending.candidates.len(), accent, cx));
+        out.push(self.in_world(ghosts));
         let count = (pending.candidates.len() + existing.len()).min(9);
         let hint = match pending.free {
             None if pending.existing.is_some() => {
@@ -514,7 +509,6 @@ impl WorkspaceCanvas {
         &self,
         existing: &[(NodeId, PanelId)],
         spots: usize,
-        viewport: CanvasViewport,
         accent: Hsla,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
@@ -562,7 +556,7 @@ impl WorkspaceCanvas {
         nodes
             .into_iter()
             .filter_map(|(node, buttons)| {
-                let rect = screen_rect(viewport, board.nodes.get(node)?.rect)?;
+                let rect = board.nodes.get(node)?.rect;
                 Some(
                     frame(rect)
                         .bg(accent.opacity(0.1))
@@ -583,7 +577,7 @@ impl WorkspaceCanvas {
     }
 }
 
-/// A div at `rect` in scene coordinates.
+/// A div at `rect` in the canvas world.
 fn frame(rect: Rect) -> gpui_kit::Div {
     div()
         .absolute()
@@ -617,23 +611,6 @@ fn badge(label: &'static str, number: Option<usize>) -> AnyElement {
         }))
         .child(div().text_size(px(11.0)).child(label))
         .into_any_element()
-}
-
-fn screen_rect(viewport: CanvasViewport, rect: Rect) -> Option<Rect> {
-    let from = viewport.canvas_to_screen(Point {
-        x: rect.x,
-        y: rect.y,
-    })?;
-    let to = viewport.canvas_to_screen(Point {
-        x: rect.x + rect.width,
-        y: rect.y + rect.height,
-    })?;
-    Some(Rect {
-        x: from.x,
-        y: from.y,
-        width: to.x - from.x,
-        height: to.y - from.y,
-    })
 }
 
 pub(super) fn bounding(rects: &[Rect]) -> Option<Rect> {

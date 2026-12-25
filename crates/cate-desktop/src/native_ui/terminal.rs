@@ -15,8 +15,8 @@ use cate_protocol::terminal_screen::{
 };
 use gpui_kit::{
     App, Bounds, ContentMask, FocusHandle, Font, FontStyle, FontWeight, Hsla, IntoElement, Pixels,
-    Point, Size as PixelSize, StrikethroughStyle, Styled, TextAlign, TextRun, UnderlineStyle,
-    Window, canvas, fill, font, point, px, rgb, size,
+    Point, StrikethroughStyle, Styled, TextAlign, TextRun, UnderlineStyle, Window, canvas, fill,
+    font, point, px, rgb, size,
 };
 use std::{cell::Cell as LocalCell, ops::Range, rc::Rc, sync::Arc};
 
@@ -24,34 +24,6 @@ const FOREGROUND: u16 = 256;
 const BACKGROUND: usize = 257;
 const CURSOR: usize = 258;
 const PADDING: f32 = 6.0;
-
-/// The space a terminal has in its panel.
-pub(super) struct Room {
-    /// On a canvas, its space below the tab bar at 100% and at `zoom`.
-    pub body: Option<((f32, f32), (f32, f32))>,
-    pub zoom: f32,
-    /// The painted space of the screen with the agent status line.
-    pub area: Rc<LocalCell<Bounds<Pixels>>>,
-    /// The painted Find bar, empty while it is closed.
-    pub find: Rc<LocalCell<Bounds<Pixels>>>,
-}
-
-impl Room {
-    /// The space the grid is fitted to, with the status line, and the space
-    /// it is drawn in, for a screen painted at `bounds`.
-    fn resolve(&self, bounds: Bounds<Pixels>) -> (PixelSize<Pixels>, PixelSize<Pixels>) {
-        let area = self.area.get();
-        let Some((fitted, drawn)) = self.body else {
-            return (area.size, bounds.size);
-        };
-        let find = self.find.get().size.height;
-        let status = area.size.height - bounds.size.height;
-        (
-            size(px(fitted.0), px(fitted.1) - find),
-            size(px(drawn.0), px(drawn.1) - find - status),
-        )
-    }
-}
 
 /// Render a frame from the client's validated terminal screen projection.
 #[expect(
@@ -64,7 +36,8 @@ pub(super) fn screen(
     selection: Option<TerminalSelection>,
     link_hover: Option<Range<usize>>,
     geometry: Rc<LocalCell<Option<Grid>>>,
-    room: Room,
+    // The painted space of the screen with the agent status line.
+    area: Rc<LocalCell<Bounds<Pixels>>>,
     fitted: impl Fn(Size, &mut App) + 'static,
     // The canvas focus while this is its focused terminal.
     focus: Option<FocusHandle>,
@@ -108,24 +81,22 @@ pub(super) fn screen(
             }
         },
         move |bounds, mut glyphs, window, cx| {
-            let (panel, drawn) = room.resolve(bounds);
             let fit = terminal_fit::fit_size(
-                panel,
+                area.get().size,
                 glyphs.advance,
                 px(glyphs.row_height),
                 px(PADDING),
-                window.scale_factor(),
+                window.layout_scale_factor(),
             );
             if let Some(fit) = fit {
                 fitted(fit, cx);
             }
-            // The canvas zoom scales the grid. One larger than the panel
-            // (another client's size) shrinks to fit it, as the legacy view did.
+            // A grid larger than the panel (another client's size) shrinks to
+            // fit it, as the legacy view did.
             let (across, down) = grid_scale(
-                (drawn.width.as_f32(), drawn.height.as_f32()),
+                (bounds.size.width.as_f32(), bounds.size.height.as_f32()),
                 (usize::from(frame.size.cols), usize::from(frame.size.rows)),
                 (glyphs.advance.as_f32(), glyphs.row_height),
-                room.zoom,
                 fit.is_some_and(|fit| (fit.cols, fit.rows) == (frame.size.cols, frame.size.rows)),
             );
             glyphs.advance *= across;
@@ -413,22 +384,21 @@ fn paint_caret(bounds: Bounds<Pixels>, shape: Shape, color: Hsla, window: &mut W
 mod phase2_desktop_panels_grid;
 
 /// The factors that fit a `columns` by `rows` grid of `advance` by
-/// `row_height` cells inside `panel` (with its padding), never above `zoom`.
+/// `row_height` cells inside `panel` (with its padding), never enlarged.
 /// They are equal, except that an agent status line only takes height from a
 /// grid `fitted` to this panel.
 fn grid_scale(
     (width, height): (f32, f32),
     (columns, rows): (usize, usize),
     (advance, row_height): (f32, f32),
-    zoom: f32,
     fitted: bool,
 ) -> (f32, f32) {
     let natural = (columns as f32 * advance, rows as f32 * row_height);
     let room = (width - 2.0 * PADDING, height - 2.0 * PADDING);
     if natural.0 <= 0.0 || natural.1 <= 0.0 || room.0 <= 0.0 || room.1 <= 0.0 {
-        return (zoom, zoom);
+        return (1.0, 1.0);
     }
-    let across = (room.0 / natural.0).min(zoom);
+    let across = (room.0 / natural.0).min(1.0);
     let down = (room.1 / natural.1).min(across);
     (if fitted { across } else { down }, down)
 }
