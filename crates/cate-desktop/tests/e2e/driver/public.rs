@@ -368,11 +368,6 @@ fn a_site_sees_an_ordinary_browser_and_gets_no_device() {
         ("usb", ""),
     ] {
         let said = public.hear(&format!("device {device} "));
-        // Chromium leaves a page that asks for the microphone without any
-        // answer, where Electron refuses. It gets none either way.
-        if device == "microphone" && said.ends_with("no answer") {
-            continue;
-        }
         assert!(
             said.contains(refusal) && !said.contains("allowed") && !said.ends_with("no answer"),
             "{said}"

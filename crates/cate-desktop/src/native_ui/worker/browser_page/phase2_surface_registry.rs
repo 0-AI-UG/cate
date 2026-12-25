@@ -7,7 +7,7 @@ use cate_test_support::TestRun;
 use std::{fs, path::Path};
 
 #[tokio::test]
-async fn eight_browser_surfaces_share_one_workspace_and_retire_only_the_replaced_demand() {
+async fn browser_surfaces_share_one_workspace_and_retire_only_the_replaced_demand() {
     timeout(Duration::from_secs(30), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let worktree = fixture.root().join("w");

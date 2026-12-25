@@ -152,8 +152,9 @@ pub const MAX_PDF_COPY_BYTES: usize = 64 * 1024;
 pub const PAGE_FAVICON_SIDE: u32 = 32;
 pub const PAGE_FAVICON_BYTES: usize = PAGE_FAVICON_SIDE as usize * PAGE_FAVICON_SIDE as usize * 4;
 pub const PAGE_SLOT_BYTES: usize = 8;
-/// Maximum retained web views admitted by one host connection.
-pub const MAX_RETAINED_PAGE_SLOTS: usize = 8;
+/// The pages one host keeps, also those of tabs behind others. As many tabs as
+/// four full Browser panels have.
+pub const MAX_RETAINED_PAGE_SLOTS: usize = 128;
 pub const PAGE_SCROLL_BYTES: usize = 20;
 pub const PAGE_CLICK_BYTES: usize = 12;
 pub const PAGE_KEY_HEADER_BYTES: usize = 11;

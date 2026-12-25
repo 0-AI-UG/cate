@@ -482,6 +482,7 @@ pub(crate) struct BrowserHosts {
 
 impl BrowserHosts {
     /// Lease the profile's shared page connector for one window.
+    #[cfg_attr(not(all(target_os = "macos", feature = "native-ui")), allow(dead_code))]
     pub(crate) async fn lease_connector(
         &self,
         profile: &Path,

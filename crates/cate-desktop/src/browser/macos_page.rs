@@ -193,11 +193,6 @@ impl RetainedPages {
         self.0.iter().find(|page| page.owns(launch, demand))
     }
 
-    /// Whether a window other than `launch`'s still shows a slot here.
-    fn shared_with_another(&self, launch: &PageLaunch) -> bool {
-        self.0.iter().any(|page| page.shared_with_another(launch))
-    }
-
     fn by_id_mut(&mut self, id: NonZeroU64) -> &mut RetainedPage {
         self.0
             .iter_mut()
@@ -319,23 +314,8 @@ impl RetainedPages {
         Ok(())
     }
 
-    async fn select_pdf(
-        &mut self,
-        control: &mut BrowserControl,
-        launch: &PageLaunch,
-    ) -> io::Result<SlotRoute> {
-        // The pinned host keeps PDF rendering exclusive within the profile,
-        // so it waits while another window shows a page.
-        if self.shared_with_another(launch) {
-            return Ok(SlotRoute::Rejected(PageScrollOutcome::Busy));
-        }
-        while let Some(page) = self.0.last() {
-            let retired = control.retire_page_slot(page.id).await?;
-            if retired != PageScrollOutcome::Applied {
-                return Ok(SlotRoute::Rejected(retired));
-            }
-            self.0.pop();
-        }
+    /// The PDF has a page of its own beside those of the tabs, which stay.
+    async fn select_pdf(control: &mut BrowserControl) -> io::Result<SlotRoute> {
         Ok(slot_route(None, control.select_page_slot(None).await?))
     }
 }
@@ -785,7 +765,7 @@ impl BrowserHost {
         }
         let slot = if renderer.supports_page_slots() {
             let route = if pdf.is_some() {
-                process.retained.select_pdf(&mut control, launch).await
+                RetainedPages::select_pdf(&mut control).await
             } else {
                 process
                     .retained
@@ -1743,7 +1723,7 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex, split};
 
     #[tokio::test]
-    async fn retained_panel_switch_preserves_its_navigation_and_pdf_retires_web_slots() {
+    async fn retained_panel_switch_preserves_its_navigation_and_a_pdf_leaves_the_pages_alone() {
         let (client, host) = duplex(64);
         let (reader, writer) = split(client);
         let mut control = BrowserControl::accepted(Box::new(writer), Box::new(reader));
@@ -1755,8 +1735,6 @@ mod tests {
                 (OPEN_PAGE_SLOT, None, Some(2)),
                 (SELECT_PAGE_SLOT, Some(2), None),
                 (SELECT_PAGE_SLOT, Some(1), None),
-                (RETIRE_PAGE_SLOT, Some(1), None),
-                (RETIRE_PAGE_SLOT, Some(2), None),
                 (SELECT_PAGE_SLOT, Some(0), None),
             ] {
                 assert_eq!(reader.read_u8().await.unwrap(), opcode);
@@ -1818,17 +1796,17 @@ mod tests {
             );
             assert!(!retained.matching(&launch, &second).unwrap().displayed);
             assert_eq!(
-                retained.select_pdf(&mut control, &launch).await.unwrap(),
+                RetainedPages::select_pdf(&mut control).await.unwrap(),
                 SlotRoute::Selected(None)
             );
-            assert!(retained.0.is_empty());
+            assert_eq!(retained.0.len(), 2);
         };
         tokio::join!(fake_host, desktop);
     }
 
     /// Two windows showing one workspace share its host. Each keeps its own
-    /// page slots: the other window can neither select, reclaim, retire nor
-    /// displace them with a PDF, and its close retires only its own slots.
+    /// page slots: the other window can neither select, reclaim nor retire
+    /// them, and its close retires only its own slots.
     #[tokio::test]
     async fn windows_sharing_a_host_cannot_take_or_close_each_others_pages() {
         const OK: u8 = 0;
@@ -1930,11 +1908,6 @@ mod tests {
                     .await
                     .unwrap(),
                 id(4)
-            );
-            // A PDF would retire every web slot, including the other window's.
-            assert_eq!(
-                retained.select_pdf(&mut control, &first).await.unwrap(),
-                SlotRoute::Rejected(PageScrollOutcome::Busy)
             );
             retained.retire_window(&mut control, &second).await.unwrap();
             assert!(retained.matching(&second, &other_tab).is_none());

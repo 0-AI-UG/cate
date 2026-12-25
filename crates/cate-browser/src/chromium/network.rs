@@ -87,7 +87,7 @@ pub(super) fn started() -> bool {
     prefer("webrtc.ip_handling_policy", &mut policy)
 }
 
-fn prefer(name: &str, value: &mut Value) -> bool {
+pub(super) fn prefer(name: &str, value: &mut Value) -> bool {
     // Chromium refuses to set anything without a place for its reason.
     let mut error = cef::CefString::from(" ");
     let set = cef::request_context_get_global_context().is_some_and(|context| {

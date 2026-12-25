@@ -74,11 +74,13 @@ struct Policy {
     /// Pages use this device's network themselves, while every connection to
     /// the runtime is on this machine. A host that started so ends when this
     /// does.
+    #[cfg_attr(not(all(target_os = "macos", feature = "native-ui")), allow(dead_code))]
     direct: bool,
     /// The device's proxy setting, which can hold a login.
     proxy: Arc<Zeroizing<String>>,
 }
 
+#[cfg_attr(not(all(target_os = "macos", feature = "native-ui")), allow(dead_code))]
 fn narrow(policy: &watch::Sender<Policy>, reaches_client_network: bool) {
     policy.send_if_modified(|policy| {
         let narrower = policy.direct && !reaches_client_network;
@@ -289,6 +291,7 @@ impl PageConnectors {
 
     /// Lease the profile's live connector, or bind one with `nonce`. A
     /// workspace on another machine takes this device's private network away.
+    #[cfg_attr(not(all(target_os = "macos", feature = "native-ui")), allow(dead_code))]
     pub(crate) async fn lease(
         &self,
         profile: &std::path::Path,

@@ -4,7 +4,7 @@
 mod site;
 
 use super::{App, MouseButton, artifact};
-use cate_desktop::e2e_channel::driver::{DrawnPicture, MousePhase};
+use cate_desktop::e2e_channel::driver::{DrawnPicture, DriverRequest, MousePhase};
 use site::Site;
 use std::{
     process::Command,
@@ -137,6 +137,29 @@ impl Pages {
         self.app
             .wait_for(&format!("no {role} named {label}"), |app| {
                 app.find(role, label).is_none().then_some(())
+            });
+    }
+
+    /// Scrolls the tabs to their end, or back to the first with a positive way.
+    fn scroll_tabs(&mut self, way: i32) {
+        let (x, y) = self.app.wait_element("AXGroup", "Browser tabs").center();
+        let window = self.app.window().unwrap().id;
+        self.app
+            .driver
+            .send(&DriverRequest::Scroll {
+                window,
+                x,
+                y,
+                dx: way,
+                dy: 0,
+            })
+            .unwrap();
+        let button = if way < 0 { "Open New Tab" } else { "First" };
+        self.app
+            .wait_for(&format!("{button} to be in view"), |app| {
+                let strip = app.find("AXGroup", "Browser tabs")?;
+                let at = app.find("AXButton", button)?.center().0;
+                (at > strip.x && at < strip.x + strip.width).then_some(())
             });
     }
 
@@ -665,7 +688,113 @@ const MOVING_PAGE: &str = "<style>body { margin: 0; background: #1d67bb } #bar {
     });
 </script>";
 
-/// How many pictures of a moving page reach the window each second.
+#[test]
+fn a_tab_keeps_its_page_behind_ten_others() {
+    let mut pages = Pages::open(
+        "page-keeps",
+        &[
+            (
+                "/",
+                "<title>First</title><style>body { background: #1d67bb }</style>
+                <button id=button>Press</button><script>
+                button.onclick = () => { document.body.style.background = '#f1a92b'; say('pressed'); };
+                onload = () => place('button');
+                </script>",
+            ),
+            (
+                "/other",
+                "<title>Other</title><style>body { background: #2f9e44 }</style>
+                <script>onload = () => say('other');</script>",
+            ),
+        ],
+    );
+    pages.click("button");
+    pages.hear("pressed");
+    for _ in 0..10 {
+        pages.scroll_tabs(-4000);
+        pages.app.click("AXButton", "Open New Tab");
+        pages.app.wait_for("the address field to be empty", |app| {
+            app.find("AXTextField", "Web address")
+                .filter(|field| field.focused && field.value.is_empty())
+        });
+        pages.go_to("/other");
+        pages.hear("other");
+        pages.shows("#2f9e44");
+    }
+    pages.scroll_tabs(4000);
+    pages.app.click("AXButton", "First");
+    pages.shows("#f1a92b");
+    pages.heard.extend(pages.site.heard());
+    let loads = pages.heard.iter().filter(|line| *line == "get /");
+    assert_eq!(loads.count(), 1);
+}
+
+#[test]
+fn a_crashed_page_says_so_while_the_others_go_on() {
+    let mut pages = Pages::open(
+        "page-crash",
+        &[
+            (
+                "/",
+                "<title>Steady</title><style>body { background: #1d67bb }</style>
+                <button id=button>Press</button><script>
+                let count = 0;
+                button.onclick = () => { document.body.style.background = '#f1a92b'; say('pressed ' + ++count); };
+                onload = () => place('button');
+                </script>",
+            ),
+            (
+                "/large",
+                "<title>Large</title><style>body { background: #2f9e44 }</style><script>
+                const kept = new Uint8Array(4e8).fill(1);
+                onload = () => say('large ' + kept.length);
+                </script>",
+            ),
+        ],
+    );
+    pages.click("button");
+    pages.hear_exactly("pressed 1");
+    pages.app.click("AXButton", "Open New Tab");
+    pages.app.wait_for("the address field to be empty", |app| {
+        app.find("AXTextField", "Web address")
+            .filter(|field| field.focused && field.value.is_empty())
+    });
+    // Another site, so it gets a process of its own.
+    let url = pages.site.url("/large").replace("127.0.0.1", "localhost");
+    pages.app.text(&url);
+    pages.app.key("enter");
+    pages.hear("large ");
+    pages.shows("#2f9e44");
+
+    let largest = helpers(&pages.app)
+        .into_iter()
+        .filter(|(_, kind)| kind == "renderer")
+        .max_by_key(|(process, _)| {
+            let size = Command::new("/bin/ps")
+                .args(["-o", "rss=", "-p", &process.to_string()])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&size.stdout)
+                .trim()
+                .parse::<u64>()
+                .unwrap_or_default()
+        })
+        .unwrap();
+    let killed = Command::new("/bin/kill")
+        .args(["-9", &largest.0.to_string()])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    pages.app.wait_element("AXStaticText", "This page crashed");
+
+    pages.app.click("AXButton", "Steady");
+    pages.shows("#f1a92b");
+    pages.app.click("AXButton", "Large");
+    pages.app.click("AXButton", "Reload Page");
+    pages.hear("large ");
+    pages.shows("#2f9e44");
+}
+
 /// The processes Chromium runs for the page host of the app under test, with
 /// what each is for.
 fn helpers(app: &App) -> Vec<(i32, String)> {
@@ -736,6 +865,7 @@ fn pages_run_in_sandboxed_processes_that_end_with_the_app() {
     }
 }
 
+/// How many pictures of a moving page reach the window each second.
 #[test]
 #[ignore = "a measurement, for an optimized build"]
 fn moving_page_speed() {

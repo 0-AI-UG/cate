@@ -8,7 +8,9 @@ use cate_desktop::{
     PageScrollOutcome,
 };
 use cate_protocol::{
-    browser_data_rpc::{DrivenPage, DrivenPages, PageAction, PageOperationOutcome},
+    browser_data_rpc::{
+        DrivenPage, DrivenPages, MAX_DRIVEN_PAGES, PageAction, PageOperationOutcome,
+    },
     browser_host::{MAX_PAGE_KEY_TEXT_BYTES, PageHistoryDirection, PageKey},
 };
 use std::{io, sync::Arc, time::Duration};
@@ -33,7 +35,7 @@ struct PreparedUpload {
 
 impl BrowserPages {
     /// Declare the shown web pages and take the operations routed to them.
-    /// A PDF preview owns the host's only page, so it declares none.
+    /// While a PDF preview is open there are none.
     pub(super) async fn route_operations(
         &mut self,
         connection: &mut DesktopWorkspaceConnection,
@@ -47,6 +49,7 @@ impl BrowserPages {
         client.declare_driven_browser_pages(DrivenPages {
             pages: shown
                 .iter()
+                .take(MAX_DRIVEN_PAGES)
                 .map(|(demand, _)| driven_page(demand))
                 .collect(),
         });

@@ -84,6 +84,22 @@ fn announce(slot: u64) {
     }
 }
 
+/// Pages get no microphone and no camera. Without this Chromium asks macOS
+/// before it asks Cate, and the page never hears an answer.
+fn refuse_recording() -> bool {
+    use cef::ImplValue as _;
+    const BLOCK: i32 = 2;
+    ["media_stream_mic", "media_stream_camera"]
+        .iter()
+        .all(|device| {
+            let name = format!("profile.default_content_setting_values.{device}");
+            cef::value_create().is_some_and(|mut value| {
+                value.set_int(BLOCK);
+                network::prefer(&name, &mut value)
+            })
+        })
+}
+
 wrap_app! {
     struct CateApp {}
 
@@ -130,7 +146,7 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
-            let ready = network::started();
+            let ready = network::started() && refuse_recording();
             if let Some(waits) = READY.lock().unwrap_or_else(PoisonError::into_inner).take() {
                 let _ = waits.send(ready);
             }
