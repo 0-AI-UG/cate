@@ -313,7 +313,9 @@ async fn hook_sender_child() {
         .unwrap();
     let (mut read, mut write) = hook_peer().await;
     fs::write(folder.join("ready"), "").unwrap();
-    for number in 1.. {
+    let mut number = 0;
+    loop {
+        number += 1;
         let hook = folder.join(number.to_string());
         wait_for_file(&hook.with_extension("json")).await;
         let payload = fs::read(hook.with_extension("json")).unwrap();
