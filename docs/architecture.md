@@ -17,9 +17,8 @@ browsers and reviews on a shared canvas. Three ideas shape everything:
 2. **One path.** Every concern has one home and one code path. A person, an
    agent and the CLI doing the same thing run the same code. Generic code
    never branches on a panel type, a platform, or local versus remote.
-3. **A machine runs Cate, workspaces are open on it, clients connect to
-   machines.** Several people and devices work in one live workspace; that is
-   only another client connecting.
+3. **A machine runs Cate, workspaces are open on it, clients connect to it.**
+   Another person or device in a live workspace is only another client.
 
 **Decisions**
 
@@ -158,10 +157,11 @@ the sync comes with it.
 
 **On disk.** Machine state is in `~/.cate/machine/`, workspace state in
 `~/.cate/workspaces/<workspaceId>/`, outside the repository, because a cloned
-repository must not ship trust, credentials or commands that run. The project's own `.cate/` holds only skills, temporary
-files and worktree checkouts. Device state goes through the `DeviceStore` each
-shell implements. State files are written through `kernel/state`, each by one
-process; secrets have a file of their own.
+repository must not ship trust, credentials or commands that run. The project's
+own `.cate/` holds only skills, temporary files and worktree checkouts. Device
+state goes through the `DeviceStore` each shell implements. State files are
+written through `kernel/state`, each by one process; secrets have a file of
+their own.
 
 **Settings.** A module declares its settings in its contract. What is about a
 person's screen or keyboard is a client setting; what the runtime needs is a
