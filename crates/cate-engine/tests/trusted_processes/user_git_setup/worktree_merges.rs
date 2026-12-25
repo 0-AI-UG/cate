@@ -72,7 +72,7 @@ impl Topic {
     pub(super) fn update(&self, workspace: &Workspace) -> UpdateWorktreeRequest {
         UpdateWorktreeRequest {
             checkout: self.selection.clone(),
-            primary: branch(workspace, "main"),
+            base: branch(workspace, "main"),
             linked: branch(workspace, TOPIC),
         }
     }
@@ -258,6 +258,42 @@ fn a_base_only_origin_has_becomes_a_local_branch_with_the_switch() {
     });
 }
 
+/// Legacy "updates from the base branch of origin".
+#[test]
+fn an_update_takes_the_base_of_origin_whatever_the_primary_shows() {
+    run(async {
+        let mut workspace = Workspace::start("", true).await;
+        let topic = Topic::start(&mut workspace).await;
+        topic.commit(&workspace, "topic.txt", "topic\n");
+        let newer = workspace.git(&["commit-tree", "-p", "main", "-m", "Newer", "main^{tree}"]);
+        workspace.git(&["update-ref", "refs/remotes/origin/main", newer.trim()]);
+        workspace.git(&["checkout", "--quiet", "-b", "rootwork"]);
+        // The primary checkout is in the middle of something else.
+        fs::write(workspace.root.join(NOTES), "unsaved work\n").unwrap();
+        let before = primary_state(&workspace);
+        let request = UpdateWorktreeRequest {
+            base: Branch {
+                name: FilePath::Utf8("refs/remotes/origin/main".into()),
+                commit: newer.trim().into(),
+                remote: true,
+            },
+            ..topic.update(&workspace)
+        };
+        assert_eq!(
+            call::<UpdateWorktree>(&mut workspace.peer, &request).await,
+            UpdateWorktreeOutcome::Updated
+        );
+        let parents = workspace.git(&["rev-parse", "topic^1", "topic^2"]);
+        assert_eq!(parents, format!("{}\n{newer}", request.linked.commit));
+        assert_eq!(
+            workspace.git(&["log", "-1", "--format=%s", "topic"]),
+            "Merge remote-tracking branch 'origin/main' into topic\n"
+        );
+        assert_eq!(primary_state(&workspace), before);
+        workspace.stop().await;
+    });
+}
+
 #[test]
 fn a_merge_driver_of_the_user_settles_both_directions() {
     run(async {
@@ -408,7 +444,7 @@ fn an_update_leaves_conflicts_and_refused_commits_in_the_worktree() {
         assert!(error.message.contains("No ticket"), "{error:?}");
         assert_eq!(
             topic.git(&workspace, &["rev-parse", "HEAD", "MERGE_HEAD"]),
-            format!("{}\n{}\n", request.linked.commit, request.primary.commit)
+            format!("{}\n{}\n", request.linked.commit, request.base.commit)
         );
         assert_eq!(primary_state(&workspace), before);
         workspace.stop().await;

@@ -57,7 +57,6 @@ pub(super) fn fetch(
     }
     let deadline = Instant::now() + FETCH_TIMEOUT;
     check_ready(deadline, cancelled)?;
-    let remote = request.remote.as_deref().unwrap_or(DEFAULT_REMOTE);
     if let Some(git) = git {
         return Transfer {
             git,
@@ -65,8 +64,9 @@ pub(super) fn fetch(
             patience: git.patience(),
             cancelled,
         }
-        .fetch(root, remote);
+        .fetch(root, request.remote.as_deref());
     }
+    let remote = request.remote.as_deref().unwrap_or(DEFAULT_REMOTE);
     let read = RepositoryRead::open(root)?
         .ok_or_else(|| error(RpcErrorCode::Gone, "Git repository is unavailable"))?;
     FetchPlan::prepare(&read, root, remote)?.run(&read, credential, deadline, cancelled)

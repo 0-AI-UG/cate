@@ -1,6 +1,6 @@
 //! Fetch, Pull and Push with the user's own Git, which knows their remotes,
 //! SSH setup, credential helpers and hooks. Fetch and Pull use the remote named
-//! `origin`, Push the upstream of the branch.
+//! `origin`, Fetch without one the remote Git would take, Push the upstream of the branch.
 
 use super::{
     RepositoryRead,
@@ -23,6 +23,7 @@ use std::{
 };
 
 const MAX_URL_BYTES: usize = 4096;
+const MAX_REMOTES_BYTES: usize = 64 * 1024;
 const ORIGIN: &str = "origin";
 const BRANCHES: &str = "refs/heads";
 
@@ -34,10 +35,41 @@ pub(super) struct Transfer<'a> {
 }
 
 impl Transfer<'_> {
-    pub(super) fn fetch(&self, root: &Path, remote: &str) -> Result<(), RpcError> {
+    /// From `remote`, else from `origin`, else from the remote Git takes by
+    /// itself. Without any remote there is nothing to do.
+    pub(super) fn fetch(&self, root: &Path, remote: Option<&str>) -> Result<(), RpcError> {
         let read = open(root)?;
-        let mut command = self.command(&read, remote.as_ref(), false)?;
-        command.args(["fetch", "--prune", remote]);
+        let mut names = Vec::new();
+        if remote.is_none() {
+            let mut command = self.git.command(&read);
+            command.arg("remote");
+            let listed = UserGit::output(
+                command,
+                MAX_REMOTES_BYTES,
+                self.patience.clone(),
+                self.cancelled,
+                "Git could not read the remotes.",
+            )?;
+            names = listed
+                .split(|byte| *byte == b'\n')
+                .filter(|name| !name.is_empty())
+                .map(|name| OsStr::from_bytes(name).to_owned())
+                .collect();
+            if names.is_empty() {
+                return Ok(());
+            }
+        }
+        let origin = names.iter().any(|name| name == ORIGIN).then_some(ORIGIN);
+        let remote = remote.or(origin).map(OsStr::new);
+        let known = remote.or(match names.as_slice() {
+            [only] if !only.as_bytes().starts_with(b"-") => Some(only.as_os_str()),
+            _ => None,
+        });
+        let mut command = match known {
+            Some(remote) => self.command(&read, remote, false)?,
+            None => self.git.command(&read),
+        };
+        command.args(["fetch", "--prune"]).args(remote);
         read.verify()?;
         self.run(command, "Git could not fetch.")
     }
@@ -99,6 +131,13 @@ impl Transfer<'_> {
         let Some(upstream) = upstream else {
             return self.publish(root, storage, displayed);
         };
+        // Git would read it as an option.
+        if upstream.remote.as_bytes().starts_with(b"-") {
+            return Err(error(
+                RpcErrorCode::Conflict,
+                "The remote configured for this branch has an invalid name.",
+            ));
+        }
         if !Path::new(&upstream.reference).starts_with(BRANCHES) {
             return Err(error(
                 RpcErrorCode::Conflict,

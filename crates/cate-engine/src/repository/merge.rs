@@ -35,6 +35,7 @@ use std::{
 };
 
 const LOCAL_PREFIX: &[u8] = b"refs/heads/";
+const REMOTE_PREFIX: &[u8] = b"refs/remotes/";
 
 /// How long taking back a stopped merge may last, after the merge itself.
 const ABORT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -269,7 +270,11 @@ pub(super) fn update_worktree(
     let patience = Patience::new(git.as_deref(), GIT_MUTATION_TIMEOUT);
     let deadline = patience.deadline;
     check_ready(deadline, cancelled)?;
-    let source = local_reference(&request.primary.name)?;
+    let source = if request.base.remote {
+        remote_reference(&request.base.name)?
+    } else {
+        local_reference(&request.base.name)?
+    };
     let destination = local_reference(&request.linked.name)?;
     if source == destination {
         return Err(invalid());
@@ -281,23 +286,23 @@ pub(super) fn update_worktree(
     };
     let primary = RepositoryRead::open(root)?
         .ok_or_else(|| error(RpcErrorCode::Gone, "Git repository is unavailable"))?;
-    if primary.layout.admin != primary.layout.common {
+    if git.is_none() && (request.base.remote || primary.layout.admin != primary.layout.common) {
         return Err(error(
             RpcErrorCode::Conflict,
             "Open the primary checkout before updating a worktree from it",
         ));
     }
     let expected = commit_id(&linked.repo, &request.linked.commit)?;
-    let target = commit_id(&primary.repo, &request.primary.commit)?;
+    let target = commit_id(&primary.repo, &request.base.commit)?;
     let destination_short = &destination.as_os_str().as_bytes()[LOCAL_PREFIX.len()..];
     let verify = |read: &RepositoryRead<'_>, preview: Option<(gix::ObjectId, bool)>| {
         check_ready(deadline, cancelled)?;
         selected.verify()?;
         primary.verify()?;
         read.verify()?;
-        verify_no_operation(&primary)?;
         verify_no_operation(read)?;
         if git.is_none() {
+            verify_no_operation(&primary)?;
             let _ = merge_configs(read, destination_short)?;
         }
         verify_merge_metadata(read, &destination)?;
@@ -320,7 +325,7 @@ pub(super) fn update_worktree(
             preview.map(|(tree, _)| tree),
             checkouts.keys().map(PathBuf::as_path).chain(primary_path),
         )?;
-        verify_attached_tip(&primary, &request.primary, &source, target)?;
+        verify_branch_tip(&primary, &source, request.base.remote, target)?;
         verify_attached_tip(read, &request.linked, &destination, expected)
     };
     verify(&linked, None)?;
@@ -446,7 +451,10 @@ impl Merge {
         cancelled: &AtomicBool,
     ) -> Result<Result<(), Ended>, RpcError> {
         let full = branch.as_os_str();
-        let short = OsStr::from_bytes(&full.as_bytes()[LOCAL_PREFIX.len()..]);
+        let raw = full.as_bytes();
+        let short = raw.strip_prefix(LOCAL_PREFIX);
+        let short = short.or_else(|| raw.strip_prefix(REMOTE_PREFIX));
+        let short = OsStr::from_bytes(short.unwrap_or(raw));
         // Git names the branch in its message and conflict markers as given
         // here. A tag of the same name would win, so the full name must do then.
         let found = std::str::from_utf8(short.as_bytes())
@@ -823,6 +831,15 @@ fn local_reference(path: &FilePath) -> Result<PathBuf, RpcError> {
     let path = crate::workspace::native_path(path.clone()).map_err(|_| invalid_request())?;
     let raw = path.as_os_str().as_bytes();
     if !raw.starts_with(LOCAL_PREFIX) || !safe_reference(raw) {
+        return Err(invalid_request());
+    }
+    Ok(path)
+}
+
+fn remote_reference(path: &FilePath) -> Result<PathBuf, RpcError> {
+    let path = crate::workspace::native_path(path.clone()).map_err(|_| invalid_request())?;
+    let raw = path.as_os_str().as_bytes();
+    if !raw.starts_with(REMOTE_PREFIX) || !safe_reference(raw) {
         return Err(invalid_request());
     }
     Ok(path)
