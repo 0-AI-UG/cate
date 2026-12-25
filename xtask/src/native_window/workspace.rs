@@ -19,7 +19,6 @@ pub(super) enum FixtureKind {
     EmptyDock,
     RemotePicker,
     LiveAgent,
-    Repository,
     WorktreeIntegration,
     Files,
     Warnings,
@@ -79,9 +78,7 @@ fn pinned_fixture(kind: FixtureKind) -> Result<Option<(PathBuf, PathBuf)>> {
             | FixtureKind::WorktreeIntegration
             | FixtureKind::BrowserDrag
     );
-    let has_installable_runtime_fixture = kind == FixtureKind::Repository
-        && std::env::var_os("CATE_NATIVE_FIXTURE_RUNTIME_SEED").is_some();
-    if !supports_pinned_engine && !has_installable_runtime_fixture {
+    if !supports_pinned_engine {
         return Err("this native fixture requires its own engine build".into());
     }
     let executable = |path| -> Result<PathBuf> {
@@ -119,8 +116,7 @@ impl Fixture {
         } else {
             let mut build = cargo();
             build.arg("build");
-            let build_id = matches!(kind, FixtureKind::RemotePicker | FixtureKind::Repository)
-                .then_some(RUNTIME_LIFECYCLE_BUILD);
+            let build_id = (kind == FixtureKind::RemotePicker).then_some(RUNTIME_LIFECYCLE_BUILD);
             building::binaries(build, build_id, &["cate-engine"], &["cate-engine"])?
                 .remove("cate-engine")
                 .ok_or("Cargo did not report the desktop fixture engine")?
@@ -207,7 +203,6 @@ impl Fixture {
         match kind {
             FixtureKind::Review => fixture.seed_review(report)?,
             FixtureKind::LiveAgent => fixture.seed_live_agent(report)?,
-            FixtureKind::Repository => fixture.seed_repository()?,
             FixtureKind::WorktreeIntegration => fixture.seed_worktree_integration()?,
             FixtureKind::Files => {
                 fs::create_dir(fixture.folder.join("fixture-folder"))?;
@@ -620,77 +615,6 @@ exit 7
         {
             return Err("Markdown preview published the unsaved source draft".into());
         }
-        Ok(())
-    }
-
-    fn seed_repository(&self) -> Result {
-        let git = |args: &[&str]| fixture_git(&self.folder, args);
-        git(&["init", "--quiet", "--template=", "-b", "fixture-main"])?;
-        let staged = self.folder.join("staged-notes.txt");
-        let working = self.folder.join("working-notes.txt");
-        let whitespace = self.folder.join("whitespace-only.txt");
-        let history = self.folder.join("history-notes.txt");
-        let branch = self.folder.join("branch-notes.txt");
-        fs::write(&staged, "STAGEDBASE\n")?;
-        fs::write(&working, "CONTEXTMARKER\nWORKTREEBASE\n")?;
-        fs::write(&whitespace, "WHITESPACEMARKER\n")?;
-        fs::write(&history, "HISTORYBASE\n")?;
-        fs::write(&branch, "BRANCHBASE\n")?;
-        let commit = |root: &Path, title: &str| {
-            fixture_git(
-                root,
-                &[
-                    "-c",
-                    "user.name=Cate Fixture",
-                    "-c",
-                    "user.email=fixture@example.invalid",
-                    "commit",
-                    "--quiet",
-                    "--no-gpg-sign",
-                    "-m",
-                    title,
-                ],
-            )
-        };
-        git(&[
-            "add",
-            "--",
-            "staged-notes.txt",
-            "working-notes.txt",
-            "whitespace-only.txt",
-            "history-notes.txt",
-            "branch-notes.txt",
-        ])?;
-        commit(&self.folder, "Fixture baseline")?;
-        git(&["branch", "fixture-branch"])?;
-        fs::write(&history, "HISTORYCOMMIT\n")?;
-        git(&["add", "--", "history-notes.txt"])?;
-        commit(&self.folder, "Fixture history")?;
-        git(&["switch", "--quiet", "fixture-branch"])?;
-        fs::write(&branch, "BRANCHCHECK\n")?;
-        git(&["add", "--", "branch-notes.txt"])?;
-        commit(&self.folder, "Fixture branch")?;
-        git(&["switch", "--quiet", "fixture-main"])?;
-        let external = self.root.join("fixture-adoptable");
-        git(&[
-            "worktree",
-            "add",
-            "--quiet",
-            "--detach",
-            external.to_str().ok_or("non-UTF-8 fixture path")?,
-            "HEAD",
-        ])?;
-        fs::write(external.join("linked-history.txt"), "LINKEDHISTORYMARKER\n")?;
-        fixture_git(&external, &["add", "--", "linked-history.txt"])?;
-        commit(&external, "Fixture linked history")?;
-        fs::write(
-            external.join("working-notes.txt"),
-            "CONTEXTMARKER\nLINKEDCHECK\n",
-        )?;
-        fs::write(&staged, "STAGEDCHECK\n")?;
-        git(&["add", "--", "staged-notes.txt"])?;
-        fs::write(&working, "CONTEXTMARKER\nWORKINGCHECK\n")?;
-        fs::write(&whitespace, "  WHITESPACEMARKER\t\n")?;
         Ok(())
     }
 

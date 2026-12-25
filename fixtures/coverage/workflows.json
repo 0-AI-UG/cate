@@ -57278,6 +57278,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/repository_session/tests/phase2_desktop_workspace_source_control.rs",
           "test": "collapse_all_retires_each_expanded_file_and_keeps_comparison_summaries"
+        },
+        {
+          "source": {
+            "line": 70,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/repository.rs",
+          "test": "a_commit_tells_its_counts_and_opens_the_working_file"
         }
       ],
       "targets": [
@@ -57407,9 +57415,8 @@
             "line": 7,
             "column": 1
           },
-          "path": "crates/cate-desktop/tests/phase2_desktop_github_repository.rs",
-          "test": "native_settings_exposes_github_account_check_before_enrollment",
-          "gap": "native-github-account-check"
+          "path": "crates/cate-desktop/src/native_ui/github_account_tests.rs",
+          "test": "the_account_is_checked_when_the_page_shows_and_on_recheck"
         }
       ],
       "targets": [
@@ -57433,7 +57440,16 @@
       "status": "pending",
       "owner": "cate-desktop repository UI and cate-engine GitHub",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 37,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/repository.rs",
+          "test": "a_pull_request_opens_in_one_worktree_with_one_terminal"
+        }
+      ],
       "targets": [
         "macOS"
       ],
