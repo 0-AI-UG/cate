@@ -1039,9 +1039,11 @@ fn checkpoints_reject_wrong_identity_corruption_unknown_schema_and_invalid_journ
     assert!(original.checkpoint("").is_err());
     let value: serde_json::Value = serde_json::from_slice(&saved).unwrap();
     let mut cases = Vec::new();
-    let mut bad = value.clone();
-    bad["version"] = 2.into();
-    cases.push(bad);
+    for other in [1, 3] {
+        let mut bad = value.clone();
+        bad["version"] = other.into();
+        cases.push(bad);
+    }
     let mut bad = value.clone();
     bad["extra"] = true.into();
     cases.push(bad);
