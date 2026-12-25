@@ -1,19 +1,24 @@
-// The sidebar's flat, manually ordered workspace list from client/workspaces. Click selects (and
-// opens), Cmd/Ctrl and Shift build a multi-selection that Delete closes, rows
-// drag to reorder, and "+" (or, with no workspaces, a button) opens the Open
-// picker.
+// The sidebar's workspaces, in the order the person gave them: with only this
+// computer known, those in use and those not open; with several machines, each
+// machine's under its heading. Click selects (and opens), Cmd/Ctrl and Shift
+// build a multi-selection that Delete hides, rows drag to reorder within their
+// machine, and "+" opens the Open picker.
 
-import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Globe, Plus } from 'lucide-react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Plus } from 'lucide-react'
 import { SearchField, SidebarHeaderButton, SidebarSectionHeader, showContextMenu } from '../../kernel/interaction'
-import { useWorkspaceList } from '../../client/workspaces'
+import { useMachineList } from '../../client/machines'
+import type { WorkspaceEntry } from '@client/machines'
 import { clientApp } from '../app'
-import { closeWorkspaces, selectWorkspace } from '../navigation'
+import { browseMachine, hideWorkspaces, selectWorkspace } from '../navigation'
 import { useUIStore } from '../state/uiStore'
 import { WorkspaceRow } from './WorkspaceRow'
 import { BackgroundWorkspaces } from './BackgroundWorkspaces'
 import { ThreadList } from './ThreadList'
-import { SidebarGroupHeader, useSectionCollapsed } from './SidebarGroupHeader'
+import { MachineHeading } from './MachineHeading'
+import { machineGroups } from './machineGroups'
+import { SidebarGroupHeader } from './SidebarGroupHeader'
+import { useUiState } from '../../kernel/state'
 import { useWorkspacePlacements } from './placement'
 import { matchesSearch } from '@kernel/interaction/contract'
 
@@ -35,8 +40,13 @@ interface WorkspaceListProps {
 }
 
 export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction, headerTrailingAction }: WorkspaceListProps): JSX.Element {
-  const list = clientApp().workspaces
-  const { entries, open } = useWorkspaceList(list)
+  const list = clientApp().machines
+  const snapshot = useMachineList(list)
+  const { open } = snapshot
+  const byMachine = useMemo(() => machineGroups(snapshot), [snapshot])
+  const several = byMachine.length > 1
+  const entries = useMemo(() => byMachine.flatMap((group) => group.entries), [byMachine])
+  const { sidebarSectionsCollapsed } = useUiState()
   const selectedId = useUIStore((s) => s.selectedWorkspaceId)
   const pickerOpen = useUIStore((s) => s.openDialogOpen)
   const toggleOpenPicker = () => {
@@ -48,10 +58,11 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
   const [multiSelected, setMultiSelected] = useState<Set<string>>(new Set())
   // Workspaces show their panels unless collapsed here.
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
-  const [insertIndex, setInsertIndex] = useState<number | null>(null)
+  /** Where a dragged row would land: before or after this one. */
+  const [insertAt, setInsertAt] = useState<{ id: string; after: boolean } | null>(null)
   const anchorRef = useRef<number | null>(null)
-  /** The workspace row being dragged. */
-  const draggingFrom = useRef<string | null>(null)
+  /** The workspace being dragged; it stays on its machine. */
+  const dragged = useRef<WorkspaceEntry | null>(null)
 
   useEffect(() => {
     setMultiSelected((prev) => {
@@ -84,8 +95,8 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
     void selectWorkspace(id)
   }, [entries])
 
-  const closeSelected = useCallback(() => {
-    void closeWorkspaces([...multiSelected])
+  const hideSelected = useCallback(() => {
+    void hideWorkspaces([...multiSelected])
     setMultiSelected(new Set())
     anchorRef.current = null
   }, [multiSelected])
@@ -93,7 +104,7 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if ((e.key === 'Delete' || e.key === 'Backspace') && multiSelected.size > 0) {
       e.preventDefault()
-      closeSelected()
+      hideSelected()
     }
     if (e.key === 'Escape' && multiSelected.size > 0) {
       e.preventDefault()
@@ -105,8 +116,8 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
     if (multiSelected.size < 2 || !multiSelected.has(id)) return false
     e.preventDefault()
     e.stopPropagation()
-    const choice = await showContextMenu([{ id: 'close-selected', label: `Close ${multiSelected.size} Workspaces` }])
-    if (choice === 'close-selected') closeSelected()
+    const choice = await showContextMenu([{ id: 'hide-selected', label: `Hide ${multiSelected.size} Workspaces on This Device` }])
+    if (choice === 'hide-selected') hideSelected()
     return true
   }
 
@@ -117,23 +128,24 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
     return next
   })
 
-  // In use (connected, connecting, briefly reconnecting) or not open;
-  // the machine's other running workspaces are BackgroundWorkspaces.
+  // In use (connected, connecting, briefly reconnecting) or not open; those
+  // that run although this device hides them are BackgroundWorkspaces.
   const placements = useWorkspacePlacements(entries)
   // The search narrows them by name, like the threads.
   // Reordering a filtered list is ambiguous, so rows don't drag meanwhile.
   const searching = query.trim() !== ''
-  const shown = entries.filter((e) => matchesSearch(query, e.name))
-  const inUse = shown.filter((e) => placements.get(e.id) === 'inUse')
-  const groups = [
-    { id: 'workspaces', title: 'Workspaces', shared: false, collapsed: useSectionCollapsed('workspaces'), entries: inUse.filter((e) => e.kind !== 'paired') },
-    { id: 'shared', title: 'Shared with you', shared: true, collapsed: useSectionCollapsed('shared'), entries: inUse.filter((e) => e.kind === 'paired') },
-    { id: 'notOpen', title: 'Not open', shared: false, collapsed: useSectionCollapsed('notOpen'), entries: shown.filter((e) => placements.get(e.id) === 'notOpen') },
-  ]
+  const isShown = (e: WorkspaceEntry) => matchesSearch(query, e.name)
+  const groups = several
+    ? byMachine.map((group) => ({ id: `machine:${group.machine.key}`, title: group.machine.name, machine: group.machine, empty: group.entries.length === 0, entries: group.entries.filter(isShown) }))
+      .filter((group) => !searching || group.entries.length > 0)
+    : [
+      { id: 'workspaces', title: 'Workspaces', machine: null, empty: false, entries: entries.filter((e) => isShown(e) && placements.get(e.id) === 'inUse') },
+      { id: 'notOpen', title: 'Not open', machine: null, empty: false, entries: entries.filter((e) => isShown(e) && placements.get(e.id) === 'notOpen') },
+    ].filter((group) => group.entries.length > 0)
 
-  const slotFor = (e: React.DragEvent, index: number): number => {
+  const inLowerHalf = (e: React.DragEvent): boolean => {
     const rect = e.currentTarget.getBoundingClientRect()
-    return e.clientY > rect.top + rect.height / 2 ? index + 1 : index
+    return e.clientY > rect.top + rect.height / 2
   }
 
   return (
@@ -156,7 +168,7 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
             containerClassName="!h-7 !px-1 !border-transparent !bg-transparent hover:!bg-[color-mix(in_srgb,var(--text-primary)_5%,transparent)] focus-within:!bg-[color-mix(in_srgb,var(--text-primary)_7%,transparent)]" />
         </div>
       )}
-      {entries.length === 0 ? (
+      {entries.length === 0 && !several ? (
         <div className="flex-1 overflow-y-auto pb-20" role="tree" aria-label="Workspaces">
           <p className="px-4 py-8 text-center text-xs text-muted">No workspaces yet</p>
           <BackgroundWorkspaces />
@@ -164,47 +176,55 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
       ) : (
         <ThreadList entries={entries} open={open} query={query} footer={<BackgroundWorkspaces query={query} />}>
           <div className="pb-1" role="tree" aria-label="Workspaces">
-            {groups.map((group) => group.entries.length > 0 && (
-              <div key={group.title} className={group.shared ? 'mt-3 mx-2 rounded-lg border border-subtle bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)] pb-1' : ''} role="group" aria-label={group.title}>
-                <SidebarGroupHeader id={group.id} collapsed={group.collapsed} className={`gap-1.5 pt-4 pb-1 text-xs ${group.shared ? 'px-2.5 pt-2 text-primary' : 'px-3 text-muted'}`}>
-                  {group.shared && <Globe size={12} className="shrink-0" />}
-                  {group.title}
-                </SidebarGroupHeader>
-        {!group.collapsed && group.entries.map((entry) => {
+            {groups.map((group) => {
+              const collapsedGroup = sidebarSectionsCollapsed.includes(group.id)
+              return (
+              <div key={group.id} role="group" aria-label={group.title}>
+                {group.machine
+                  ? <MachineHeading machine={group.machine} sectionId={group.id} collapsed={collapsedGroup} />
+                  : <SidebarGroupHeader id={group.id} collapsed={collapsedGroup} className="gap-1.5 px-3 pt-4 pb-1 text-xs text-muted">{group.title}</SidebarGroupHeader>}
+                {!collapsedGroup && group.machine && group.empty && (
+                  <button type="button" onClick={() => void browseMachine(group.machine!.key)}
+                    className="mx-2 my-1 flex h-8 w-[calc(100%-16px)] items-center rounded-md px-2 text-left text-[13px] text-muted hover:bg-hover hover:text-primary focus:outline-none focus-visible:ring-1 focus-visible:ring-strong">
+                    Open a folder…
+                  </button>
+                )}
+        {!collapsedGroup && group.entries.map((entry) => {
           const index = entries.indexOf(entry)
-          const isLast = entry === entries[entries.length - 1]
+          const takesDrop = () => !searching && dragged.current?.machine === entry.machine
           return (
             <div
               key={entry.id}
               className="relative"
               draggable={multiSelected.size === 0 && !searching}
               onDragStart={(e) => {
-                draggingFrom.current = entry.id
+                dragged.current = entry
                 e.dataTransfer.setData('text/plain', String(index))
                 e.dataTransfer.effectAllowed = 'move'
               }}
               onDragOver={(e) => {
-                if (!draggingFrom.current || searching) return
+                if (!takesDrop()) return
                 e.preventDefault()
                 e.dataTransfer.dropEffect = 'move'
-                setInsertIndex(slotFor(e, index))
+                setInsertAt({ id: entry.id, after: inLowerHalf(e) })
               }}
               onDrop={(e) => {
-                if (searching) return
+                if (!takesDrop()) return
                 e.preventDefault()
-                const from = parseInt(e.dataTransfer.getData('text/plain'), 10)
-                const to = slotFor(e, index)
-                setInsertIndex(null)
-                if (!isNaN(from)) void list.reorder(moveId(entries.map((w) => w.id), from, to))
+                const from = entries.indexOf(dragged.current!)
+                const to = inLowerHalf(e) ? index + 1 : index
+                setInsertAt(null)
+                void list.reorder(moveId(entries.map((w) => w.id), from, to))
               }}
-              onDragEnd={() => { draggingFrom.current = null; setInsertIndex(null) }}
+              onDragEnd={() => { dragged.current = null; setInsertAt(null) }}
             >
-              {insertIndex === index && <div className="absolute left-0 right-0 top-0 h-0.5 bg-drop-line z-10 pointer-events-none" />}
-              {isLast && insertIndex === index + 1 && <div className="absolute left-0 right-0 bottom-0 h-0.5 bg-drop-line z-10 pointer-events-none" />}
+              {insertAt?.id === entry.id && !insertAt.after && <div className="absolute left-0 right-0 top-0 h-0.5 bg-drop-line z-10 pointer-events-none" />}
+              {insertAt?.id === entry.id && insertAt.after && <div className="absolute left-0 right-0 bottom-0 h-0.5 bg-drop-line z-10 pointer-events-none" />}
               <WorkspaceRow
                 entry={entry}
                 isOpen={open.includes(entry.id)}
                 available={placements.get(entry.id) === 'inUse'}
+                underMachine={several}
                 isSelected={entry.id === selectedId}
                 isMultiSelected={multiSelected.has(entry.id)}
                 isExpanded={!collapsed.has(entry.id)}
@@ -216,7 +236,8 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
           )
         })}
               </div>
-            ))}
+              )
+            })}
           </div>
         </ThreadList>
       )}

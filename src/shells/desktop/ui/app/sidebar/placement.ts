@@ -2,7 +2,7 @@
 // current as connections come and go, change state, or run out of grace.
 
 import { useEffect, useState } from 'react'
-import { placementChangesAt, workspacePlacement, type WorkspaceEntry, type WorkspacePlacement } from '@client/workspaces'
+import { placementChangesAt, workspacePlacement, type WorkspaceEntry, type WorkspacePlacement } from '@client/machines'
 import { tryClientApp } from '../app'
 
 export function useWorkspacePlacements(entries: readonly WorkspaceEntry[]): ReadonlyMap<string, WorkspacePlacement> {

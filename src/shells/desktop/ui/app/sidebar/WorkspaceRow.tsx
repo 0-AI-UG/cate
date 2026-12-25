@@ -3,14 +3,14 @@
 // panels, top-level panels and the panels of its other windows.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronRight as CaretRight, Folder, Globe, Server } from 'lucide-react'
+import { ChevronRight as CaretRight, Folder } from 'lucide-react'
 import { MoreButton, showContextMenu, Tooltip, useSweep, InlineEditInput } from '../../kernel/interaction'
-import { declaredActions } from '@kernel/interaction'
+import { clientUi, declaredActions, errorMessage } from '@kernel/interaction'
 import type { ContextMenuItem, MenuAnchor } from '@kernel/interaction/contract'
 import { useConnectionState, useWorkspaceRoot } from '../../client/connections'
 import { useDocument } from '../../client/document'
 import { actionSupported, canRunAction, closePanels, panelRowLabel, runAction } from '@client/host'
-import { machineOf, type WorkspaceEntry } from '@client/workspaces'
+import type { WorkspaceEntry } from '@client/machines'
 import type { PanelRecord } from '@workspace/document/contract'
 import { canvasKey, toggleCollapsed, useTreeCollapseStore } from '../../workspace/files'
 import { PanelIcon, PanelTitle, panelTitleLabel, showPanelMenu, usePanelTitles, type PanelDecoration } from '../../client/host'
@@ -20,7 +20,7 @@ import { useUIStore } from '../state/uiStore'
 import { useWindowId } from '../state/windowContext'
 import { WorkspaceStatus } from './connectionStatus'
 import { PanelRenameInput } from './PanelRenameInput'
-import { ShareSlot } from './ShareSlot'
+import { WorkspaceVisitors } from './WorkspaceVisitors'
 import { workspacePanelTree, type WindowTree } from './panelTree'
 
 const isMiddleClick = (e: React.MouseEvent): boolean => e.button === 1
@@ -30,6 +30,8 @@ interface WorkspaceRowProps {
   isOpen: boolean
   /** In use (`workspacePlacement`); false: listed under Not open. */
   available?: boolean
+  /** Its machine has a heading above it, which shows the machine's state. */
+  underMachine?: boolean
   isSelected: boolean
   isMultiSelected?: boolean
   isExpanded: boolean
@@ -39,17 +41,13 @@ interface WorkspaceRowProps {
   onBulkContextMenu?: (e: React.MouseEvent) => Promise<boolean>
 }
 
-/** A folder for this computer's workspaces, a server for another computer's and a link for shared ones. */
-function WorkspaceGlyph({ kind }: { kind: string }): JSX.Element {
-  if (kind === 'paired') return <span aria-hidden="true" className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[color-mix(in_srgb,var(--text-primary)_10%,transparent)] text-primary"><Globe size={13} /></span>
-  if (kind === 'local') return <span aria-hidden="true" className="flex h-5 w-5 shrink-0 items-center justify-center text-muted"><Folder size={15} /></span>
-  return <span aria-hidden="true" className="flex h-5 w-5 shrink-0 items-center justify-center text-muted"><Server size={15} /></span>
-}
+const WorkspaceGlyph = () => <span aria-hidden="true" className="flex h-5 w-5 shrink-0 items-center justify-center text-muted"><Folder size={15} /></span>
 
 export function WorkspaceRow({
   entry,
   isOpen,
   available = true,
+  underMachine = false,
   isSelected,
   isMultiSelected = false,
   isExpanded,
@@ -84,7 +82,7 @@ export function WorkspaceRow({
 
   const submitWorkspaceRename = () => {
     const name = renamingWorkspace?.trim()
-    if (name && name !== entry.name) void app.workspaces.rename(workspaceId, name)
+    if (name && name !== entry.name) app.machines.rename(workspaceId, name).catch((err: unknown) => clientUi().showError(errorMessage(err, `Could not rename ${entry.name}`)))
     setRenamingWorkspace(null)
   }
 
@@ -170,7 +168,6 @@ export function WorkspaceRow({
     </React.Fragment>
   )
 
-  const location = machineOf(entry)
   const displayTitle = entry.name
   // Only a connected workspace shows its tree: the document mirror outlives a
   // dropped connection (it resumes from it), the sidebar does not show it.
@@ -186,7 +183,7 @@ export function WorkspaceRow({
       onContextMenu={(e) => void handleContextMenu(e)}
       data-workspace-id={workspaceId}
       // One card per workspace, like a thread: its header and its panels.
-      className={`mx-2 my-1 rounded-md pb-1 transition-colors ${entry.kind !== 'local' ? 'border-l-2 border-[color-mix(in_srgb,var(--text-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)]' : ''} ${
+      className={`mx-2 my-1 rounded-md pb-1 transition-colors ${
         isMultiSelected || menuOpen
           ? 'bg-[color-mix(in_srgb,var(--surface-2)_50%,transparent)]'
           : 'hover:bg-[color-mix(in_srgb,var(--surface-2)_50%,transparent)]'
@@ -206,10 +203,10 @@ export function WorkspaceRow({
             <button type="button" aria-label={isExpanded ? 'Collapse workspace' : 'Expand workspace'}
               onClick={(e) => { e.stopPropagation(); onToggleExpand() }}
               className="flex-shrink-0 rounded p-0.5 -m-0.5 hover:text-primary focus:outline-none focus-visible:ring-1 focus-visible:ring-strong">
-              <WorkspaceGlyph kind={entry.kind} />
+              <WorkspaceGlyph />
             </button>
           )
-          : <WorkspaceGlyph kind={entry.kind} />}
+          : <WorkspaceGlyph />}
         {renamingWorkspace !== null ? (
           <InlineEditInput
             ref={renameInputRef}
@@ -233,19 +230,13 @@ export function WorkspaceRow({
             {displayTitle}
           </span>
         )}
-        <WorkspaceStatus connection={isOpen ? connection : undefined} />
-        {entry.kind !== 'local' && (
-          <span className="flex max-w-28 shrink-0 items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--text-primary)_8%,transparent)] px-1.5 py-0.5 text-[10px] text-secondary" title={entry.kind === 'paired' ? 'Shared workspace, running on another computer' : 'Workspace on another computer'}>
-            {entry.kind === 'paired' ? <Globe size={10} className="shrink-0" /> : <Server size={10} className="shrink-0" />}
-            <span className="truncate">{'label' in location ? location.label ?? 'Remote computer' : ''}</span>
-          </span>
-        )}
-        <ShareSlot workspaceId={workspaceId} isOpen={isOpen} onShare={() => void runAction('shareWorkspace', { workspaceId })} />
+        <WorkspaceStatus connection={isOpen ? connection : undefined} underMachine={underMachine} />
+        <WorkspaceVisitors entry={entry} />
         <MoreButton
           label="Workspace actions"
           open={menuOpen}
           onOpen={(anchor) => void openWorkspaceMenu(anchor)}
-          // Always takes its width, so hovering never moves the share slot.
+          // Always takes its width, so hovering never moves what is beside it.
           className={`flex-shrink-0 w-5 h-5 flex items-center justify-center text-secondary hover:text-primary transition-opacity focus:outline-none focus-visible:opacity-100 hover:!opacity-100 ${menuOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-80'}`}
         />
       </div>

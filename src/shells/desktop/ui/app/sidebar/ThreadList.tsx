@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { AlertTriangle, X } from 'lucide-react'
-import { machineName, machineOf, type WorkspaceEntry } from '@client/workspaces'
+import type { WorkspaceEntry } from '@client/machines'
 import { matchesSearch, type ContextMenuItem } from '@kernel/interaction/contract'
 import { agentPhase, type PanelAgentState } from '@services/agents/contract'
 import { mergeThreads, threadKey, workspaceThreads, type Thread, type UnreportedAgents, type WorkspaceThreads as Reported } from '@services/agents/client'
@@ -52,11 +52,12 @@ function WorkspaceThreads({ entry, report, onActive }: { entry: WorkspaceEntry; 
   const agents = useAgentPanels(entry.id, (states) => states)
   const connected = useConnectionState(clientApp().connections.get(entry.id)).kind === 'connected'
   const titles = usePanelTitles(entry.id)
+  const machineName = clientApp().machines.machine(entry.machine)?.name ?? ''
   const read = useMemo((): Reported<SidebarThread> => {
     if (!connected) return { workspaceId: entry.id, threads: [], unreported: 0 }
-    const { threads, unreported } = workspaceThreads({ workspaceId: entry.id, workspaceName: entry.name, machineName: machineName(machineOf(entry)), panels, agents })
+    const { threads, unreported } = workspaceThreads({ workspaceId: entry.id, workspaceName: entry.name, machineName, panels, agents })
     return { workspaceId: entry.id, unreported, threads: threads.map((thread) => ({ ...thread, agent: agents[thread.panel.id], focused: focusedId === thread.panel.id, titleProps: titles.props(thread.panel) })) }
-  }, [connected, panels, agents, entry, focusedId, titles])
+  }, [connected, panels, agents, entry, machineName, focusedId, titles])
   useEffect(() => { report(read) }, [read, report])
   useEffect(() => () => report({ workspaceId: entry.id, threads: [], unreported: 0 }), [entry.id, report])
   useEffect(() => {

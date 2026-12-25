@@ -1,59 +1,27 @@
-// "Running in background": workspaces running on this machine that the
-// sidebar does not show (client/workspaces `BackgroundRuntimes`), closed here
-// while their work goes on or started elsewhere. Each can be opened again or
-// stopped, so nothing keeps running unseen.
+// "Running in background": workspaces that run although this device hides
+// them, because work there goes on or another device uses them. Each can be
+// opened again or stopped, so nothing keeps running unseen.
 
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useState } from 'react'
 import { Folder, Square } from 'lucide-react'
-import { isClientAttentive, onClientAttention } from '@client/document'
-import type { BackgroundRuntimes, BackgroundWorkspace } from '@client/workspaces'
-import { clientUi, errorMessage } from '@kernel/interaction'
-import { showContextMenu, Tooltip, IconButton } from '../../kernel/interaction'
-import { tryClientApp } from '../app'
-import { openLocalFolder } from '../navigation'
-import { confirmStop } from '../workspace/stopWorkspace'
-import { SidebarGroupHeader, useSectionCollapsed } from './SidebarGroupHeader'
+import { backgroundWorkspaces, workspaceLocation, type WorkspaceEntry } from '@client/machines'
 import { matchesSearch } from '@kernel/interaction/contract'
-
-/** How often the list is read again while the app has attention. */
-const REFRESH_MS = 15_000
-
-const none: readonly BackgroundWorkspace[] = []
-const noop = () => () => {}
-
-function useBackground(background: BackgroundRuntimes | undefined): readonly BackgroundWorkspace[] {
-  const list = useSyncExternalStore(background?.subscribe ?? noop, background?.getSnapshot ?? (() => none))
-  useEffect(() => {
-    if (!background) return
-    void background.refresh()
-    const refresh = () => { if (isClientAttentive()) void background.refresh() }
-    const timer = setInterval(refresh, REFRESH_MS)
-    const stopAttention = onClientAttention(refresh)
-    return () => {
-      clearInterval(timer)
-      stopAttention()
-    }
-  }, [background])
-  return list
-}
+import { showContextMenu, Tooltip, IconButton } from '../../kernel/interaction'
+import { useMachineList } from '../../client/machines'
+import { clientApp } from '../app'
+import { selectWorkspace, stopWorkspace } from '../navigation'
+import { SidebarGroupHeader, useSectionCollapsed } from './SidebarGroupHeader'
 
 export function BackgroundWorkspaces({ query = '' }: { query?: string }): JSX.Element | null {
-  const background = tryClientApp()?.background
-  const list = useBackground(background).filter((workspace) => matchesSearch(query, workspace.name))
+  const list = backgroundWorkspaces(useMachineList(clientApp().machines)).filter((workspace) => matchesSearch(query, workspace.name))
   const collapsed = useSectionCollapsed('background')
-  if (!background || list.length === 0) return null
-
-  const stop = (workspace: BackgroundWorkspace) => {
-    void background.stop(workspace.root, confirmStop(workspace.name))
-      .catch((err: unknown) => clientUi().showError(errorMessage(err, `Could not stop ${workspace.name}`)))
-  }
-
+  if (list.length === 0) return null
   return (
     <div className="pb-1" role="group" aria-label="Running in background" data-background-workspaces>
-      <SidebarGroupHeader id="background" collapsed={collapsed} className="px-3 pt-4 pb-1 text-xs text-muted" tooltip="These workspaces still run on this computer, but are not open here. Open one to use it, or stop it.">
+      <SidebarGroupHeader id="background" collapsed={collapsed} className="px-3 pt-4 pb-1 text-xs text-muted" tooltip="These workspaces still run, but are hidden on this device. Open one to use it, or stop it.">
         Running in background
       </SidebarGroupHeader>
-      {!collapsed && list.map((workspace) => <BackgroundRow key={workspace.root} workspace={workspace} onStop={() => stop(workspace)} />)}
+      {!collapsed && list.map((workspace) => <BackgroundRow key={workspace.id} workspace={workspace} />)}
     </div>
   )
 }
@@ -61,9 +29,10 @@ export function BackgroundWorkspaces({ query = '' }: { query?: string }): JSX.El
 /** Like a "Not open" workspace row: the whole row opens it, the name dimmed
  *  (it is not open here); hovering offers Stop where the others offer their
  *  menu, and a right click opens its menu. */
-function BackgroundRow({ workspace, onStop }: { workspace: BackgroundWorkspace; onStop(): void }): JSX.Element {
+function BackgroundRow({ workspace }: { workspace: WorkspaceEntry }): JSX.Element {
   const [menuOpen, setMenuOpen] = useState(false)
-  const open = () => void openLocalFolder(workspace.root)
+  const open = () => void selectWorkspace(workspace.id)
+  const stop = () => void stopWorkspace(workspace.id)
   const openMenu = async (e: React.MouseEvent) => {
     e.preventDefault()
     e.stopPropagation()
@@ -75,7 +44,7 @@ function BackgroundRow({ workspace, onStop }: { workspace: BackgroundWorkspace; 
     ])
     setMenuOpen(false)
     if (id === 'open') open()
-    else if (id === 'stop') onStop()
+    else if (id === 'stop') stop()
   }
   return (
     <div onClick={open} onContextMenu={(e) => void openMenu(e)} data-background-workspace={workspace.root}
@@ -83,7 +52,7 @@ function BackgroundRow({ workspace, onStop }: { workspace: BackgroundWorkspace; 
         menuOpen ? 'bg-[color-mix(in_srgb,var(--surface-2)_50%,transparent)]' : 'hover:bg-[color-mix(in_srgb,var(--surface-2)_50%,transparent)]'
       }`}>
       <span className="flex h-5 w-5 shrink-0 items-center justify-center text-muted" aria-hidden="true"><Folder size={15} /></span>
-      <Tooltip label={workspace.root}>
+      <Tooltip label={workspaceLocation(workspace, clientApp().machines.machine(workspace.machine))}>
         <button type="button" className="min-w-0 flex-1 truncate text-left text-[13px] text-secondary opacity-70 focus:outline-none" aria-label={`Open ${workspace.name}`}>
           {workspace.name}
         </button>
@@ -92,7 +61,7 @@ function BackgroundRow({ workspace, onStop }: { workspace: BackgroundWorkspace; 
         label={`Stop ${workspace.name}`}
         tooltip="Stop"
         size={20}
-        onClick={(e) => { e.stopPropagation(); onStop() }}
+        onClick={(e) => { e.stopPropagation(); stop() }}
         className="opacity-0 transition-opacity hover:!opacity-100 focus-visible:opacity-100 group-hover:opacity-80"
       >
         <Square size={11} />

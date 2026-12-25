@@ -8,6 +8,7 @@ import { revealPanel, selectWorkspace } from '../navigation'
 import { showAgentChanges } from '../../services/agents'
 import { ContextMenuHost } from '../../kernel/interaction'
 import { runPanelMenuItem } from '@client/host'
+import { workspaceEntry } from '../../../../../test/fakeClientApp'
 import { INITIAL_UI_STATE, useUIStore } from '../state/uiStore'
 
 const data = vi.hoisted(() => ({
@@ -16,7 +17,7 @@ const data = vi.hoisted(() => ({
 vi.mock('../../client/document', () => ({ useClientState: () => null, useDocument: (_id: string, select: (d: unknown) => unknown) => select({ panels: data.panels }) }))
 vi.mock('../../client/connections', () => ({ useConnectionState: () => ({ kind: data.connected ? 'connected' : 'offline' }) }))
 vi.mock('../../services/agents', () => ({ useAgentPanels: (_id: string, select: (s: unknown) => unknown) => select(data.agents), AgentMark: () => null, showAgentChanges: vi.fn(async () => {}) }))
-vi.mock('../app', () => ({ clientApp: () => ({ connections: { get: () => undefined } }) }))
+vi.mock('../app', () => ({ clientApp: () => ({ connections: { get: () => undefined }, machines: { machine: () => undefined } }) }))
 const titles = vi.hoisted(() => ({ props: (record: { title: string }) => ({ record }) }))
 vi.mock('../../client/host', () => ({
   usePanelTitles: () => titles,
@@ -27,7 +28,7 @@ vi.mock('../navigation', () => ({ revealPanel: vi.fn(async () => true), selectWo
 
 let host: HTMLDivElement
 let root: Root
-const entries = [{ id: 'ws', kind: 'local' as const, name: 'Cate', root: '/cate', lastOpenedAt: 1 }]
+const entries = [workspaceEntry('ws', { name: 'Cate' })]
 const render = () => act(() => root.render(<><ThreadList entries={entries} open={['ws']} /><ContextMenuHost /></>))
 const panel = (id: string) => { data.panels[id] = { id, type: 'terminal', title: id, fields: {} } }
 const agent = (id: string, status: PanelAgentState['status'], canReceivePrompt = false) => {
