@@ -20,7 +20,7 @@ export interface Thread {
   title: string
   agentId: AgentId | null
   agentName: string | null
-  /** Where the workspace runs, in words (`machineName` in client/workspaces). */
+  /** Where the workspace runs, in words (`ClientMachine.name` in client/machines). */
   machineName: string
 }
 

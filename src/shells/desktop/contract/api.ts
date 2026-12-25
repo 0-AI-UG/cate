@@ -33,7 +33,7 @@ export interface DesktopAppInfo {
 export interface Bounds { x: number; y: number; width: number; height: number }
 
 /** A workspace quitting would stop, with the work that ends
- *  (client/workspaces `StoppingWorkspace`). */
+ *  (`StoppingWorkspace` of client/machines). */
 export interface QuitStopping {
   workspaceId: string
   name: string
