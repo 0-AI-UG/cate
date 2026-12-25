@@ -31,14 +31,22 @@ pub(super) fn drawn(
 
 /// What `read` finds in GPUI's side of this native window.
 pub(super) fn read<T>(window: &NSWindow, read: impl Fn(&Window) -> T) -> Result<T, String> {
+    update(window, |window, _| read(window))
+}
+
+/// Does `update` in GPUI's side of this native window.
+pub(super) fn update<T>(
+    window: &NSWindow,
+    update: impl Fn(&mut Window, &mut App) -> T,
+) -> Result<T, String> {
     let app = APP
         .with(|app| app.get().cloned())
         .ok_or("the app has not started")?;
     let number = window.windowNumber();
     app.update(|cx| {
         for handle in cx.windows() {
-            let found = handle.update(cx, |_, window, _| {
-                (native_number(window) == Some(number)).then(|| read(window))
+            let found = handle.update(cx, |_, window, cx| {
+                (native_number(window) == Some(number)).then(|| update(window, cx))
             });
             if let Ok(Some(found)) = found {
                 return Ok(found);

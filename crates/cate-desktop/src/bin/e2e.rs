@@ -8,6 +8,14 @@ use std::process::ExitCode;
 macro_rules! terminal_ime_probe_module {
     ($location:ident) => {};
 }
+// Menus made of the parts that no menu of the app uses yet.
+#[cfg(all(target_os = "macos", feature = "native-ui"))]
+macro_rules! menu_sample_module {
+    () => {
+        #[path = "../e2e_driver/menu_sample.rs"]
+        pub(crate) mod menu_sample;
+    };
+}
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 #[path = "../e2e_driver/mod.rs"]
 mod e2e_driver;

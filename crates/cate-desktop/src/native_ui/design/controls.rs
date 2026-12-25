@@ -11,11 +11,12 @@ use super::{
     tip::{Tip, Tipped},
 };
 use gpui_kit::{
-    App, Div, ElementId, Hsla, IntoElement, ParentElement, Role, SharedString, Stateful, Styled,
-    Svg,
+    App, Div, ElementId, Entity, Hsla, IntoElement, ParentElement, Role, SharedString, Stateful,
+    Styled, Svg,
     component::{
         Icon, Sizable,
-        button::{Button, ButtonVariants},
+        button::{Button, ButtonCustomVariant, ButtonVariants},
+        slider::{Slider, SliderState},
     },
     div,
     prelude::*,
@@ -52,6 +53,32 @@ pub(in crate::native_ui) fn icon_button(
         .icon(icon(glyph))
         .accessibility_label(tip.text())
         .tip(tip)
+}
+
+/// How an icon button looks beside what it belongs to (Electron
+/// `IconButtonTone`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::native_ui) enum Tone {
+    /// Closes or dismisses something, or is only at hand.
+    Muted,
+    /// Takes something away.
+    Danger,
+}
+
+impl Tone {
+    pub fn of(self, button: Button, cx: &App) -> Button {
+        let theme = &cx.cate().app;
+        let hover = match self {
+            Self::Muted => theme.hover,
+            Self::Danger => theme.git_deleted.opacity(0.15),
+        };
+        button.custom(
+            ButtonCustomVariant::new(cx)
+                .foreground(theme.text_muted)
+                .hover(hover)
+                .active(hover),
+        )
+    }
 }
 
 /// A bordered secondary button (legacy `Button` default variant).
@@ -91,6 +118,47 @@ pub(in crate::native_ui) fn read_text(
         .role(Role::Label)
         .aria_value(text.clone())
         .child(text)
+}
+
+/// A slider named `name`, like its row, with its value in words before the
+/// track (Electron `Slider`).
+#[allow(
+    dead_code,
+    reason = "the settings that Electron shows with a slider are still to come"
+)]
+pub(in crate::native_ui) fn slider(
+    state: &Entity<SliderState>,
+    name: impl Into<SharedString>,
+    shown: impl Into<SharedString>,
+    cx: &App,
+) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .child(
+            read_text(("slider-value", state.entity_id()), shown)
+                .min_w(ui_px(56.0))
+                .text_right()
+                .text_size(ui_px(TEXT_XS))
+                .text_color(cx.cate().app.text_secondary),
+        )
+        .child(
+            Slider::new(state)
+                .accessibility_label(name)
+                .w(ui_px(144.0))
+                .flex_none(),
+        )
+}
+
+/// What was typed into a field for whole numbers, rounded (Electron
+/// `NumberInput`).
+pub(in crate::native_ui) fn whole_number(typed: &str) -> Option<u64> {
+    let number = typed.trim().parse::<f64>().ok()?.round();
+    // Everything these fields count is far smaller.
+    (0.0..=f64::from(u32::MAX))
+        .contains(&number)
+        .then_some(number as u64)
 }
 
 /// A small muted heading above a group of rows.
