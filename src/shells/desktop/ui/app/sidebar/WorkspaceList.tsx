@@ -8,7 +8,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { SearchField, SidebarHeaderButton, SidebarSectionHeader, showContextMenu } from '../../kernel/interaction'
 import { useMachineList } from '../../client/machines'
-import type { WorkspaceEntry } from '@client/machines'
+import { groupByMachine, type WorkspaceEntry } from '@client/machines'
 import { clientApp } from '../app'
 import { browseMachine, hideWorkspaces, selectWorkspace } from '../navigation'
 import { useUIStore } from '../state/uiStore'
@@ -16,7 +16,6 @@ import { WorkspaceRow } from './WorkspaceRow'
 import { BackgroundWorkspaces } from './BackgroundWorkspaces'
 import { ThreadList } from './ThreadList'
 import { MachineHeading } from './MachineHeading'
-import { machineGroups } from './machineGroups'
 import { SidebarGroupHeader } from './SidebarGroupHeader'
 import { useUiState } from '../../kernel/state'
 import { useWorkspacePlacements } from './placement'
@@ -43,7 +42,7 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
   const list = clientApp().machines
   const snapshot = useMachineList(list)
   const { open } = snapshot
-  const byMachine = useMemo(() => machineGroups(snapshot), [snapshot])
+  const byMachine = useMemo(() => groupByMachine(snapshot), [snapshot])
   const several = byMachine.length > 1
   const entries = useMemo(() => byMachine.flatMap((group) => group.entries), [byMachine])
   const { sidebarSectionsCollapsed } = useUiState()

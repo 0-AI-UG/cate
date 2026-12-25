@@ -4,23 +4,13 @@
 import { useState, useSyncExternalStore } from 'react'
 import type { ClientMachine } from '@client/machines'
 import type { MenuAnchor } from '@kernel/interaction/contract'
-import { clientUi, errorMessage } from '@kernel/interaction'
 import { MoreButton, showContextMenu, Spinner, Tooltip } from '../../kernel/interaction'
 import { useConnectionState } from '../../client/connections'
 import { clientApp } from '../app'
+import { forgetMachine } from '../navigation'
 import { useUIStore } from '../state/uiStore'
-import { connectionActions, useMachineStatus } from './connectionStatus'
+import { machineActions, useMachineStatus } from './connectionStatus'
 import { SidebarGroupHeader } from './SidebarGroupHeader'
-
-async function forgetMachine(machine: ClientMachine): Promise<void> {
-  const again = machine.kind === 'paired' ? ' Connecting to it again needs a new code from it.' : ''
-  if (!await clientUi().confirm(`Forget ${machine.name}? Its workspaces stay on it.${again}`)) return
-  try {
-    await clientApp().machines.forgetMachine(machine.key)
-  } catch (err) {
-    clientUi().showError(errorMessage(err, `Could not forget ${machine.name}`))
-  }
-}
 
 /** The connection to a machine, if this client has one. */
 export function useMachineConnection(machine: string) {
@@ -36,23 +26,19 @@ export function MachineHeading({ machine, sectionId, collapsed }: { machine: Cli
 
   const openMenu = async (anchor?: MenuAnchor) => {
     const ui = useUIStore.getState()
-    const { machines } = clientApp()
-    const connected = state.kind === 'connected'
-    const remedies = connectionActions(connection, state).filter((action) => action.label !== 'Try again')
+    const actions = machineActions(machine.key, connection, state)
     setMenuOpen(true)
     const id = await showContextMenu([
-      ...remedies.map((action) => ({ id: action.label, label: action.label })),
-      { id: 'connectDevice', label: 'Connect a Device…', enabled: connected },
+      ...actions.map((action) => ({ id: action.label, label: action.label })),
+      { id: 'connectDevice', label: 'Connect a Device…', enabled: state.kind === 'connected' },
       { id: 'settings', label: 'Settings…' },
-      { id: 'reconnect', label: 'Reconnect', enabled: !connected && state.kind !== 'connecting' },
       ...(machine.kind === 'this' ? [] : [{ type: 'separator' as const }, { id: 'forget', label: 'Forget…' }]),
     ], { anchor })
     setMenuOpen(false)
     if (id === 'connectDevice') ui.openConnectDevice(machine.key)
     else if (id === 'settings') ui.openSettings('availability', machine.key)
-    else if (id === 'reconnect') machines.connect(machine.key)
-    else if (id === 'forget') await forgetMachine(machine)
-    else remedies.find((action) => action.label === id)?.run()
+    else if (id === 'forget') await forgetMachine(machine.key)
+    else actions.find((action) => action.label === id)?.run()
   }
 
   return (

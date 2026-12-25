@@ -229,6 +229,39 @@ describe('MachineList', () => {
     expect(list.getSnapshot().machines).toHaveLength(2)
   })
 
+  it('pairing again with a connected machine keeps its connection and what is open on it', async () => {
+    const server = new FakeMachine({ info: { machineId: 'M2' } })
+    server.list = [fakeEntry('a', '/srv/a')]
+    server.workspaces.set('a', fakeWorkspace('/srv/a'))
+    const { list, store } = await connected(computer(), undefined, { dialNetwork: () => server.dial('message') })
+    const key = await list.addPaired(studio)
+    await vi.waitFor(() => expect(list.machine(key)?.live).toBe(true))
+    await list.open(`${key}/a`)
+    const moved = [{ kind: 'lan' as const, address: '10.0.0.9', port: 4000 }]
+    await list.addPaired({ ...studio, endpoints: moved })
+    expect(list.getSnapshot().open).toEqual([`${key}/a`])
+    expect(server.dials).toBe(1)
+    expect((await store.get(MACHINES_DOCUMENT) as MachinesFile).machines[1].target).toMatchObject({ endpoints: moved })
+  })
+
+  it('renames and removes only while the machine is connected, and keeps an open workspace whose removal failed', async () => {
+    const machine = computer()
+    const { list } = await connected(machine)
+    await list.open('this/a')
+    machine.list = machine.list.map((w) => ({ ...w, open: true }))
+    const failing = vi.spyOn(machine, 'close').mockImplementationOnce(() => { throw new RpcError('rejected', 'busy') })
+    await expect(list.remove('this/a')).rejects.toThrow('busy')
+    expect(failing).toHaveBeenCalledOnce()
+    expect(list.getSnapshot().open).toEqual(['this/a'])
+
+    machine.down = true
+    machine.dropAll()
+    await vi.waitFor(() => expect(list.machine('this')?.live).toBe(false))
+    await expect(list.rename('this/a', 'x')).rejects.toThrow('The computer is not connected.')
+    await expect(list.remove('this/a')).rejects.toThrow('The computer is not connected.')
+    expect(list.getSnapshot().open).toEqual(['this/a'])
+  })
+
   it('forgetting a machine leaves it and drops its key and what was kept about it', async () => {
     const server = new FakeMachine()
     server.list = [fakeEntry('a', '/srv/a'), fakeEntry('b', '/srv/b')]

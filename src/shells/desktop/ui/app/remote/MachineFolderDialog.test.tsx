@@ -2,7 +2,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react'
 import type { ConnectionState } from '@client/connections'
+import { RpcError } from '@kernel/rpc/contract'
 import type { ClientMachine } from '@client/machines'
+import { showMessage } from '../../kernel/interaction'
 import { installClientApp } from '../app'
 import { INITIAL_UI_STATE, useUIStore } from '../state/uiStore'
 import { installFakeApp, pairedComputer, thisComputer, workspaceEntry } from '../../../../../test/fakeClientApp'
@@ -11,7 +13,8 @@ import { MachineFolderDialog } from './MachineFolderDialog'
 // A Mac keyboard: `command` keys are Cmd.
 Object.defineProperty(navigator, 'platform', { value: 'MacIntel', configurable: true })
 
-vi.mock('../navigation', () => ({ selectWorkspace: vi.fn(async () => true) }))
+vi.mock('../../kernel/interaction', async (original) => ({ ...await original<object>(), showMessage: vi.fn(async () => 2) }))
+vi.mock('../navigation', async (original) => ({ ...await original<object>(), selectWorkspace: vi.fn(async () => true) }))
 
 const KEY = 'paired:m'
 let host: HTMLDivElement
@@ -135,4 +138,14 @@ it('makes a new folder and goes into it', async () => {
   await act(async () => name.form!.requestSubmit())
   expect(createFolder).toHaveBeenCalledExactlyOnceWith({ path: '/home/u/fresh' })
   expect(option('Open this folder').textContent).toContain('/home/u/fresh')
+})
+
+it('stays open when the person keeps the open workspace a folder overlaps', async () => {
+  const app = await show()
+  app.machines.addFolder.mockRejectedValueOnce(new RpcError('rejected', 'nested', { nested: { id: 'u', root: '/home', inside: true } }))
+  await act(async () => option('Open this folder').click())
+  expect(showMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ buttons: ['Stop home', 'Open home', 'Cancel'] }))
+  expect(useUIStore.getState().folderMachine).toBe(KEY)
+  expect(option('Open this folder')).toBeDefined()
+  expect(document.querySelector('[role="alert"]')).toBeNull()
 })

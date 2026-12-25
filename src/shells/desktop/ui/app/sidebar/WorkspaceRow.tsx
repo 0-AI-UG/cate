@@ -78,7 +78,9 @@ export function WorkspaceRow({
     renameInputRef.current?.select()
   }, [renamingOpen])
 
-  const beginRename = useCallback(() => setRenamingWorkspace(entry.name), [entry.name])
+  // Its computer renames it, so that has to be connected.
+  const canRename = !!app.machines.machine(entry.machine)?.live
+  const beginRename = useCallback(() => { if (canRename) setRenamingWorkspace(entry.name) }, [canRename, entry.name])
 
   const submitWorkspaceRename = () => {
     const name = renamingWorkspace?.trim()
@@ -218,8 +220,8 @@ export function WorkspaceRow({
           />
         ) : (
           <span
-            className={`flex-1 min-w-0 text-[13px] text-secondary truncate ${available ? '' : 'opacity-70'} ${isSelected ? 'cursor-text' : ''}`}
-            title={isSelected ? 'Rename workspace' : rootPath ?? displayTitle}
+            className={`flex-1 min-w-0 text-[13px] text-secondary truncate ${available ? '' : 'opacity-70'} ${isSelected && canRename ? 'cursor-text' : ''}`}
+            title={isSelected && canRename ? 'Rename workspace' : rootPath ?? displayTitle}
             onClick={(e) => {
               if (e.shiftKey || e.metaKey || e.ctrlKey || !isSelected) return
               e.stopPropagation()

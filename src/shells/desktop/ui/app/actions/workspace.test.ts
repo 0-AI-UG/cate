@@ -8,6 +8,7 @@ import type { TerminalStatus } from '@services/terminal/contract'
 import { MAIN_WINDOW } from '@workspace/document/contract'
 import { installMockClientUi } from '../../../../../test/clientUi'
 import { add, attachTestWorkspace, buildDocument } from '../../../../../test/clientWorkspace'
+import { installFakeApp, pairedComputer, thisComputer } from '../../../../../test/fakeClientApp'
 import { installClientApp, type ClientApp } from '../app'
 import { useUIStore } from '../state/uiStore'
 import { registerWorkspaceActions } from './workspace'
@@ -16,6 +17,7 @@ let stop: (() => void) | null = null
 afterEach(() => {
   stop?.()
   stop = null
+  installClientApp(null)
   useUIStore.setState({ renamingWorkspaceId: null, sidebarHidden: false })
 })
 
@@ -28,10 +30,21 @@ describe('workspace actions', () => {
   })
 
   it('rename asks the named workspace row to edit its name, showing the sidebar', async () => {
+    installFakeApp()
     stop = registerWorkspaceActions()
     useUIStore.setState({ sidebarHidden: true })
-    await runAction('renameWorkspace', { workspaceId: 'ws-2' })
-    expect(useUIStore.getState()).toMatchObject({ renamingWorkspaceId: 'ws-2', sidebarHidden: false })
+    await runAction('renameWorkspace', { workspaceId: 'this/ws' })
+    expect(useUIStore.getState()).toMatchObject({ renamingWorkspaceId: 'this/ws', sidebarHidden: false })
+  })
+
+  it('rename and remove only while the computer is connected', () => {
+    installFakeApp({ machines: [thisComputer, pairedComputer('m', 'Studio', { kind: 'offline', lastSeen: 1, retrying: true })] })
+    stop = registerWorkspaceActions()
+    for (const action of ['renameWorkspace', 'removeWorkspace']) {
+      expect(canRunAction(action, { workspaceId: 'this/a' })).toBe(true)
+      expect(canRunAction(action, { workspaceId: 'paired:m/a' })).toBe(false)
+    }
+    expect(canRunAction('hideWorkspace', { workspaceId: 'paired:m/a' })).toBe(true)
   })
 
   it('copies the focused terminal directory on first use with no status snapshot', async () => {

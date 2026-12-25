@@ -105,6 +105,14 @@ export function connectionActions(connection: WorkspaceConnection | MachineConne
     .filter((a): a is ConnectionAction => a !== null)
 }
 
+/** What the person can do about a machine now, in its menu and its settings:
+ *  the actions of its state, and dialing it again while that can help. */
+export function machineActions(machine: string, connection: MachineConnection | undefined, state: ConnectionState): ConnectionAction[] {
+  const actions = connectionActions(connection, state).filter((action) => action.label !== 'Try again')
+  const down = state.kind === 'offline' || state.kind === 'stopped' || state.kind === 'refused' || state.kind === 'closed'
+  return down ? [...actions, { label: 'Reconnect', run: () => { clientApp().machines.connect(machine) } }] : actions
+}
+
 /** A machine's state in one or two words, null while all is well. `detail`
  *  says more on hover. */
 export function useMachineStatus(connection: MachineConnection | undefined): { label: string; detail?: string; busy?: boolean } | null {

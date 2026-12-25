@@ -31,6 +31,12 @@ export function folderName(root: string): string {
   return root.split(/[\\/]/).filter(Boolean).pop() ?? root
 }
 
+/** What to say about a folder that overlaps an open workspace. */
+export function overlapWords({ root, inside }: { root: string; inside: boolean }): { title: string; message: string } {
+  const other = folderName(root)
+  return { title: `${other} is still running`, message: `This folder ${inside ? 'is inside' : 'contains'} ${other}. It opens when ${other} stops.` }
+}
+
 export interface ConnectionStatus {
   /** A short heading. */
   title: string
@@ -93,10 +99,11 @@ export function connectionStatus(state: ConnectionState, context: StatusContext)
         : { title: 'Update ready', message: `The computer runs Cate ${state.runtimeVersion}. Update it to ${version} to use it; that ends the terminals and running agents of every workspace on it.`, remedies: ['updateRuntime'] }
     case 'refused': {
       if (state.overlaps) {
-        const other = folderName(state.overlaps.root)
-        return state.overlaps.inside
-          ? { title: `${other} is still running`, message: `This folder is inside ${other}. It opens when ${other} stops.`, details: state.message, remedies: ['stopOverlapping', 'openOverlapping', 'close'] }
-          : { title: `${other} is still running`, message: `This folder contains ${other}. It opens when ${other} stops.`, details: state.message, remedies: ['stopOverlapping', 'close'] }
+        return {
+          ...overlapWords(state.overlaps),
+          details: state.message,
+          remedies: state.overlaps.inside ? ['stopOverlapping', 'openOverlapping', 'close'] : ['stopOverlapping', 'close'],
+        }
       }
       const missing = /^The folder (.+) does not exist\.$/.exec(state.message)?.[1]
       if (missing) {

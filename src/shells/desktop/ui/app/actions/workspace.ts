@@ -7,6 +7,7 @@ import { defineActions } from '@kernel/interaction/contract'
 import { tryRuntimeFor } from '@kernel/rpc/client'
 import { readWorkspaceRoot } from '@client/connections'
 import { documentStoreFor } from '@client/document'
+import { machineOf } from '@client/machines'
 import { closePanels, focusedLeafPanelId, registerActions } from '@client/host'
 import { isWorkspaceOpen, tryClientApp } from '../app'
 import { hideWorkspaces, removeWorkspace, stopWorkspace } from '../navigation'
@@ -21,6 +22,9 @@ export const WORKSPACE_ACTIONS = defineActions({
   removeWorkspace: { title: 'Remove Workspace…', contextMenus: ['workspace'], danger: true },
 })
 
+/** Its computer is connected: a rename or removal happens there, now. */
+const isLive = (workspaceId: string): boolean => !!tryClientApp()?.machines.machine(machineOf(workspaceId))?.live
+
 const panelIds = (workspaceId: string): string[] => Object.keys(documentStoreFor(workspaceId)?.getSnapshot().panels ?? {})
 
 export function registerWorkspaceActions(): () => void {
@@ -31,7 +35,7 @@ export function registerWorkspaceActions(): () => void {
         useUIStore.getState().setSidebarHidden(false)
         useUIStore.getState().renameWorkspace(id)
       },
-      enabled: ({ workspaceId: id }) => !!id,
+      enabled: ({ workspaceId: id }) => !!id && isLive(id),
     },
     copyWorkingDirectory: {
       async run({ workspaceId: id }) {
@@ -70,7 +74,7 @@ export function registerWorkspaceActions(): () => void {
       async run({ workspaceId: id }) {
         if (id) await removeWorkspace(id)
       },
-      enabled: ({ workspaceId: id }) => !!id,
+      enabled: ({ workspaceId: id }) => !!id && isLive(id),
     },
   })
 }

@@ -4,9 +4,9 @@
 // requests); the client only collects the answers, so a shell can warn before
 // work ends.
 
-import type { Connections, WorkspaceConnection } from '@client/connections'
-import type { RunningWork } from '@runtime/workspaces/contract'
-import { workspaceIdOn } from './address'
+import { folderName, overlapWords, type Connections, type WorkspaceConnection } from '@client/connections'
+import { nestedRefusalOf, type RunningWork } from '@runtime/workspaces/contract'
+import { machineOf, workspaceIdOn } from './address'
 import type { MachineList } from './machineList'
 
 /** A workspace that closes once this device leaves it, with work that ends. */
@@ -61,6 +61,40 @@ export async function closeWarning(
   return stopping.length > 0 ? stoppingWarning(stopping, 'close') : null
 }
 
+/** The question before this device forgets a machine, with the work that ends
+ *  because this device leaves the workspaces it has open there. */
+export async function forgetWarning(
+  machines: Pick<MachineList, 'get' | 'machine'>,
+  connections: Pick<Connections, 'get' | 'getSnapshot'>,
+  machine: string,
+): Promise<{ message: string; detail: string }> {
+  const open = connections.getSnapshot().map((c) => c.workspaceId).filter((id) => machineOf(id) === machine)
+  const stopping = await stoppingWorkspaces(machines, connections, open)
+  const known = machines.machine(machine)
+  const ends = stopping.length > 0 ? stoppingWarning(stopping, 'forget') : null
+  return {
+    message: `Forget ${known?.name ?? 'the computer'}?`,
+    detail: [
+      ...(ends ? [`${ends.message}.`, ends.detail, ''] : []),
+      `Its workspaces stay on it.${known?.kind === 'paired' ? ' Connecting to it again needs a new code from it.' : ''}`,
+    ].join('\n'),
+  }
+}
+
+/** The question before a workspace is taken off its machine's list: it also
+ *  ends what runs there. */
+export async function removeWarning(machines: Pick<MachineList, 'get' | 'machine' | 'work'>, workspaceId: string): Promise<{ message: string; detail: string }> {
+  const entry = machines.get(workspaceId)
+  const work = await inTime(machines.work(workspaceId)) ?? entry?.work ?? []
+  return {
+    message: `Remove ${entry?.name ?? 'the workspace'} from ${machines.machine(machineOf(workspaceId))?.name ?? 'its computer'}?`,
+    detail: [
+      ...(work.length > 0 ? [`Still running: ${workSummary(work)}. Removing it ends that.`] : []),
+      'It is removed for every device. Its files stay where they are.',
+    ].join(' '),
+  }
+}
+
 /** Closes a workspace for everyone, open in this client or not, asking
  *  `confirm` first when work would end. Resolves once it is closed; false when
  *  the person kept it. */
@@ -76,6 +110,25 @@ export async function stopWorkspace(machines: Pick<MachineList, 'work' | 'stop'>
 export function overlappedWorkspace(connection: Pick<WorkspaceConnection, 'state' | 'machine'>): string | null {
   const { state } = connection
   return state.kind === 'refused' && state.overlaps ? workspaceIdOn(connection.machine.key, state.overlaps.id) : null
+}
+
+/** The open workspace a folder could not be added for, because they overlap,
+ *  with what to say about it. */
+export interface Overlap {
+  workspaceId: string
+  name: string
+  /** The folder lies inside it, so opening that one instead helps. */
+  inside: boolean
+  title: string
+  message: string
+}
+
+/** The overlap `MachineList.addFolder` on `machine` failed for, or null when
+ *  it failed for another reason. */
+export function overlapOf(error: unknown, machine: string): Overlap | null {
+  const nested = nestedRefusalOf((error as { data?: unknown } | null | undefined)?.data)
+  if (!nested) return null
+  return { workspaceId: workspaceIdOn(machine, nested.id), name: folderName(nested.root), inside: nested.inside, ...overlapWords(nested) }
 }
 
 /** Stops the workspace a refused one overlaps (`stopWorkspace`), then opens
@@ -115,10 +168,10 @@ export function workSummary(work: readonly RunningWork[], max = 3): string {
 
 /** The warning before leaving `stopping`, in words every shell can show:
  *  `verb` is what the person does (close or hide the workspaces, quit the
- *  app). */
-export function stoppingWarning(stopping: readonly StoppingWorkspace[], verb: 'close' | 'hide' | 'quit'): { message: string; detail: string } {
+ *  app, forget the computer). */
+export function stoppingWarning(stopping: readonly StoppingWorkspace[], verb: 'close' | 'hide' | 'quit' | 'forget'): { message: string; detail: string } {
   const one = stopping.length === 1 ? stopping[0] : null
-  const action = { close: 'Closing', hide: 'Hiding', quit: 'Quitting' }[verb]
+  const action = { close: 'Closing', hide: 'Hiding', quit: 'Quitting', forget: 'Forgetting' }[verb]
   const lines = one ? [`Still running: ${workSummary(one.work)}.`] : ['Still running:', ...stopping.map((w) => `${w.name}: ${workSummary(w.work)}`)]
   return {
     message: one ? `${action} stops ${one.name}` : `${action} stops ${stopping.length} workspaces`,

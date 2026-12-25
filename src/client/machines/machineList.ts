@@ -139,8 +139,9 @@ export class MachineList {
   async addPaired(paired: NetworkTarget): Promise<string> {
     const target: MachineTarget = { kind: 'paired', ...paired }
     const key = keyOf(target)
-    // Paired again: a connection refused before starts over.
-    await this.connections.leave(key)
+    // Paired again: a connection refused before starts over; one that works
+    // stays, with the workspaces open on it.
+    if (this.connections.machine(key)?.state.kind !== 'connected') await this.connections.leave(key)
     const known = this.stored(key)
     await this.save({ machines: known
       ? this.file.machines.map((m) => (m === known ? { ...m, target } : m))
@@ -196,8 +197,10 @@ export class MachineList {
     await this.save({ hidden: [...new Set([...this.file.hidden, id])], order: this.file.order.filter((other) => other !== id) })
   }
 
-  /** Renames it for everyone. */
+  /** Renames it for everyone. Like a removal, only while its machine is
+   *  connected: neither waits to happen later. */
   async rename(id: string, name: string): Promise<void> {
+    this.requireLive(id)
     await this.workspacesOf(id).rename({ id: idOnMachine(id), name })
   }
 
@@ -214,9 +217,9 @@ export class MachineList {
   /** Closes it for everyone and takes it off its machine's list. Its data
    *  stays on that machine's disk. */
   async remove(id: string): Promise<void> {
-    const workspaces = this.workspacesOf(id)
+    this.requireLive(id)
+    await this.workspacesOf(id).remove({ id: idOnMachine(id), stop: true })
     this.connections.close(id)
-    await workspaces.remove({ id: idOnMachine(id), stop: true })
   }
 
   /** Sets the sidebar order. */
@@ -233,6 +236,10 @@ export class MachineList {
 
   private stored(key: string): StoredMachine | undefined {
     return this.file.machines.find((m) => keyOf(m.target) === key)
+  }
+
+  private requireLive(id: string): void {
+    if (!this.live.has(machineOf(id))) throw new Error('The computer is not connected.')
   }
 
   private workspacesOf(id: string) {
@@ -356,10 +363,7 @@ export interface MachineGroup {
   entries: WorkspaceEntry[]
 }
 
-/** The shown workspaces grouped by machine; groups in the order their first
- *  one appears. */
+/** Every machine with its shown workspaces, this computer first. */
 export function groupByMachine({ machines, entries }: Pick<MachineListSnapshot, 'machines' | 'entries'>): MachineGroup[] {
-  const groups = new Map<string, WorkspaceEntry[]>()
-  for (const entry of entries) groups.set(entry.machine, [...(groups.get(entry.machine) ?? []), entry])
-  return [...groups].map(([key, own]) => ({ machine: machines.find((m) => m.key === key)!, entries: own }))
+  return machines.map((machine) => ({ machine, entries: entries.filter((entry) => entry.machine === machine.key) }))
 }

@@ -5,8 +5,10 @@
 // raising into its reveal hooks.
 
 import {
-  openTrusted, reconcileSelection, stoppingWarning, stoppingWorkspaces, stopWorkspace as stopOnMachine, THIS_MACHINE, workSummary,
+  forgetWarning, groupByMachine, openTrusted, overlapOf, reconcileSelection, removeWarning, stoppingWarning, stoppingWorkspaces,
+  stopWorkspace as stopOnMachine, THIS_MACHINE,
 } from '@client/machines'
+import { connectionStatus, type ConnectionState, type MachineConnection } from '@client/connections'
 import { installRevealHooks, newPanelNear, openLink, panelTypeOpening, revealPanel as revealHostPanel } from '@client/host'
 import { MAIN_WINDOW, type PanelId } from '@workspace/document/contract'
 import { isLoopbackUrl } from '@runtime/tunnel/contract'
@@ -16,7 +18,6 @@ import { showMessage } from '../kernel/interaction'
 import { clientApp, tryClientApp } from './app'
 import { desktopPort } from './desktop'
 import { useUIStore } from './state/uiStore'
-import { machineGroups } from './sidebar/machineGroups'
 import { openFile } from './workspace/fileActions'
 import { confirmStop } from './workspace/stopWorkspace'
 
@@ -38,9 +39,54 @@ export async function selectWorkspace(workspaceId: string): Promise<boolean> {
   }
 }
 
-/** Makes a folder of a machine a workspace there and opens it. */
+/** How dialing the machine went. */
+function dialed(connection: MachineConnection): Promise<ConnectionState> {
+  return new Promise((resolve) => {
+    const check = () => {
+      if (connection.state.kind === 'connecting') return
+      off()
+      resolve(connection.state)
+    }
+    const off = connection.subscribe(check)
+    check()
+  })
+}
+
+/** Makes a folder of a machine a workspace there. When it overlaps an open
+ *  workspace the person may stop that one or open it instead. Returns the id
+ *  of the workspace to open, null when they did neither. Fails, instead of
+ *  waiting, while the machine does not answer. */
+export async function addFolder(machine: string, root: string): Promise<string | null> {
+  const { machines, version } = clientApp()
+  const connection = machines.connect(machine)
+  const state = await dialed(connection)
+  const status = state.kind === 'connected' ? null : connectionStatus(state, { startsRuntime: connection.startsRuntime, version })
+  if (status) throw new Error(`${status.title}. ${status.message}`)
+  try {
+    return await machines.addFolder(machine, root)
+  } catch (err) {
+    const overlap = overlapOf(err, machine)
+    if (!overlap) throw err
+    const { name, inside, title, message } = overlap
+    const buttons = [`Stop ${name}`, ...(inside ? [`Open ${name}`] : []), 'Cancel']
+    const cancelId = buttons.length - 1
+    const response = await showMessage({ type: 'warning', message: title, detail: message, buttons, defaultId: cancelId, cancelId })
+    if (response === cancelId) return null
+    if (response === 1) return overlap.workspaceId
+    return await stopOnMachine(machines, overlap.workspaceId, confirmStop(name)) ? addFolder(machine, root) : null
+  }
+}
+
+/** Makes a folder of a machine a workspace there and opens it; says why when
+ *  that fails. */
 export async function openFolder(machine: string, root: string): Promise<boolean> {
-  return selectWorkspace(await clientApp().machines.addFolder(machine, root))
+  try {
+    const id = await addFolder(machine, root)
+    return id !== null && await selectWorkspace(id)
+  } catch (err) {
+    clientUi().showError(errorMessage(err, 'Could not open the folder.'))
+    return false
+  }
 }
 
 /** Asks the shell for a folder of this computer and opens it. */
@@ -77,7 +123,7 @@ export async function hideWorkspaces(workspaceIds: readonly string[]): Promise<b
   if (hiding.length === 0) return false
   if (!(await confirmHiding(hiding.map((e) => e.id)))) return false
   const ids = new Set(hiding.map((e) => e.id))
-  const entries = machineGroups(machines.getSnapshot()).flatMap((group) => group.entries)
+  const entries = groupByMachine(machines.getSnapshot()).flatMap((group) => group.entries)
   const shown = useUIStore.getState().selectedWorkspaceId
   const index = entries.findIndex((e) => e.id === shown)
   const next = shown && ids.has(shown)
@@ -113,15 +159,9 @@ export async function removeWorkspace(workspaceId: string): Promise<void> {
   const { machines } = clientApp()
   const entry = machines.get(workspaceId)
   if (!entry) return
-  const computer = machines.machine(entry.machine)?.name ?? 'its computer'
-  const work = await machines.work(workspaceId).catch(() => entry.work)
   const response = await showMessage({
     type: 'warning',
-    message: `Remove ${entry.name} from ${computer}?`,
-    detail: [
-      ...(work.length > 0 ? [`Still running: ${workSummary(work)}. Removing it ends that.`] : []),
-      'It is removed for every device. Its files stay where they are.',
-    ].join(' '),
+    ...await removeWarning(machines, workspaceId),
     buttons: ['Remove', 'Cancel'],
     defaultId: 1,
     cancelId: 1,
@@ -131,6 +171,20 @@ export async function removeWorkspace(workspaceId: string): Promise<void> {
     await machines.remove(workspaceId)
   } catch (err) {
     clientUi().showError(errorMessage(err, `Could not remove ${entry.name}`))
+  }
+}
+
+/** Drops a machine from this device, asking first: leaving its workspaces may
+ *  end what runs there. */
+export async function forgetMachine(machine: string): Promise<void> {
+  const { machines, connections } = clientApp()
+  const name = machines.machine(machine)?.name ?? 'the computer'
+  const warning = await forgetWarning(machines, connections, machine)
+  if (await showMessage({ type: 'warning', ...warning, buttons: ['Forget', 'Cancel'], defaultId: 1, cancelId: 1 }) !== 0) return
+  try {
+    await machines.forgetMachine(machine)
+  } catch (err) {
+    clientUi().showError(errorMessage(err, `Could not forget ${name}`))
   }
 }
 
@@ -146,7 +200,7 @@ export async function reconnectWorkspaces(ids: readonly string[]): Promise<void>
 /** The next or previous workspace in sidebar order (machine by machine),
  *  wrapping. */
 export function cycleWorkspace(step: 1 | -1): void {
-  const entries = machineGroups(clientApp().machines.getSnapshot()).flatMap((group) => group.entries)
+  const entries = groupByMachine(clientApp().machines.getSnapshot()).flatMap((group) => group.entries)
   if (entries.length === 0) return
   const current = entries.findIndex((e) => e.id === useUIStore.getState().selectedWorkspaceId)
   const next = entries[(current + step + entries.length) % entries.length]

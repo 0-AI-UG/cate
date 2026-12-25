@@ -4,7 +4,6 @@
 
 import { useMemo } from 'react'
 import { X } from 'lucide-react'
-import { clientUi, errorMessage } from '@kernel/interaction'
 import type { ActionId } from '@kernel/interaction/contract'
 import { ActionKeys, useDialogHints, useListNavigation, IconButton } from '../../kernel/interaction'
 import { clientApp } from '../app'
@@ -22,7 +21,7 @@ interface PickerItem {
   /** The action it does: its key is shown. */
   action?: ActionId
   run(): void
-  /** Takes it off its computer's list. */
+  /** Takes it off its computer's list, while that is connected. */
   remove?: () => void
 }
 
@@ -45,7 +44,7 @@ export function WorkspacePicker({ autoFocus = false, onPicked, listClassName = '
       const root = await port?.pickFolder()
       if (!root) return
       onPicked?.()
-      await openFolder(THIS_MACHINE, root).catch((err: unknown) => clientUi().showError(errorMessage(err, 'Could not open the folder.')))
+      await openFolder(THIS_MACHINE, root)
     }
     const out: PickerItem[] = recent.map((entry) => ({
       key: entry.id,
@@ -53,7 +52,7 @@ export function WorkspacePicker({ autoFocus = false, onPicked, listClassName = '
       label: entry.name,
       detail: several ? machines.find((machine) => machine.key === entry.machine)?.name : undefined,
       run: () => { onPicked?.(); void selectWorkspace(entry.id) },
-      remove: () => void removeWorkspace(entry.id),
+      remove: machines.find((machine) => machine.key === entry.machine)?.live ? () => void removeWorkspace(entry.id) : undefined,
     }))
     for (const machine of machines) {
       const here = machine.key === THIS_MACHINE

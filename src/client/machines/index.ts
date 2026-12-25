@@ -17,7 +17,10 @@ export { createTrustStore, trustStore, type TrustApi, type TrustPrompt, type Tru
 export { joinRunning, openTrusted, subscribeWorkspacePhase, workspacePhase, workspacePhaseOf, type OpeningDeps, type WorkspacePhase } from './opening'
 export {
   closeWarning,
+  forgetWarning,
+  overlapOf,
   overlappedWorkspace,
+  removeWarning,
   stopOverlapping,
   stopWarning,
   stopWorkspace,
@@ -26,6 +29,7 @@ export {
   stoppingWorkspaces,
   workSummary,
   type ConfirmStop,
+  type Overlap,
   type StoppingWorkspace,
 } from './leaving'
 export { RECONNECT_GRACE_MS, isReconnecting, placementChangesAt, workspacePlacement, type WorkspacePlacement } from './placement'

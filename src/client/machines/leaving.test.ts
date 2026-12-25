@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import type { Connections, WorkspaceConnection } from '@client/connections'
 import type { LeaveOutcome, RunningWork } from '@runtime/workspaces/contract'
-import { closeWarning, stopOverlapping, stopWorkspace, stoppingWarning, stoppingWorkspaces } from './leaving'
+import { closeWarning, forgetWarning, stopOverlapping, stopWorkspace, stoppingWarning, stoppingWorkspaces } from './leaving'
 import type { MachineList } from './machineList'
 
 const claude: RunningWork = { kind: 'agents', label: 'Claude' }
@@ -69,4 +69,18 @@ it('warns only about connected workspaces that close while work runs, on every m
   expect(await closeWarning(machines, connections, ['idle', 'kept', 'offline', 'unknown'])).toBeNull()
   expect((await closeWarning(machines, connections, ['idle', 'kept', 'offline', 'busy']))?.message).toBe('Closing stops busy')
   expect((await stoppingWorkspaces(machines, connections)).map((w) => w.workspaceId)).toEqual(['busy', 'elsewhere'])
+})
+
+it('forgetting a machine asks about the work in the workspaces open on it, not on others', async () => {
+  const open = ['paired:m/busy', 'this/other'].map((workspaceId) => ({
+    workspaceId, idOnMachine: 'x', state: { kind: 'connected' },
+    machine: { api: { workspaces: { whenLeft: async () => ({ stops: true, otherDevices: [], work: [claude] }) } } },
+  }))
+  const connections = { get: (id: string) => open.find((c) => c.workspaceId === id), getSnapshot: () => open } as unknown as Connections
+  const machines = { get: (id: string) => ({ name: id }), machine: (key: string) => ({ name: key, kind: key === 'ssh:x' ? 'ssh' : 'paired' }) } as unknown as MachineList
+  const busy = await forgetWarning(machines, connections, 'paired:m')
+  expect(busy.message).toBe('Forget paired:m?')
+  expect(busy.detail).toContain('Forgetting stops paired:m/busy.\nStill running: Claude.')
+  expect(busy.detail).not.toContain('other')
+  expect(await forgetWarning(machines, connections, 'ssh:x')).toEqual({ message: 'Forget ssh:x?', detail: 'Its workspaces stay on it.' })
 })

@@ -6,12 +6,12 @@ const machines = [machine('this', 'this', 'This computer'), machine('ssh:ssh box
 const entry = (on: string, id: string, open = false): WorkspaceEntry => ({ id: `${on}/${id}`, machine: on, root: `/${id}`, name: id, lastOpenedAt: 0, open, work: [], devices: [] })
 
 describe('groupByMachine', () => {
-  it('groups by machine in the order each first appears', () => {
-    const entries = [entry('ssh:ssh box', 'a'), entry('this', 'x'), entry('paired:M1', 'r'), entry('ssh:ssh box', 'b'), entry('this', 'y')]
+  it('lists every machine in its order with its shown workspaces, also one without any', () => {
+    const entries = [entry('ssh:ssh box', 'a'), entry('this', 'x'), entry('ssh:ssh box', 'b'), entry('this', 'y')]
     expect(groupByMachine({ machines, entries }).map((g) => [g.machine.name, g.entries.map((e) => e.name)])).toEqual([
-      ['box', ['a', 'b']],
       ['This computer', ['x', 'y']],
-      ['studio', ['r']],
+      ['box', ['a', 'b']],
+      ['studio', []],
     ])
   })
 })

@@ -9,7 +9,7 @@ import { errorMessage } from '@kernel/interaction'
 import type { FolderListing } from '@runtime/workspaces/contract'
 import { useConnectionState } from '../../client/connections'
 import { clientApp } from '../app'
-import { selectWorkspace } from '../navigation'
+import { addFolder, selectWorkspace } from '../navigation'
 import { connectionActions, statusOf } from '../sidebar/connectionStatus'
 import { useMachineConnection } from '../sidebar/MachineHeading'
 import { useUIStore } from '../state/uiStore'
@@ -97,7 +97,11 @@ function FolderDialog({ machine }: { machine: string }): JSX.Element {
     if (!listing || opening || loading) return
     setOpening(true)
     try {
-      const id = await machines.addFolder(machine, listing.path)
+      const id = await addFolder(machine, listing.path)
+      if (!id) {
+        if (mounted.current) setOpening(false)
+        return
+      }
       onClose()
       useUIStore.getState().closeOverlay()
       useUIStore.getState().closeWorkspacePicker()

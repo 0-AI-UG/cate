@@ -1,9 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { installClientApp } from './app'
 import { installFakeApp, pairedComputer, thisComputer, workspaceEntry } from '../../../../test/fakeClientApp'
-import { cycleWorkspace, hideWorkspaces, installNavigationHooks, openFolder, openUrl, removeWorkspace } from './navigation'
+import { cycleWorkspace, forgetMachine, hideWorkspaces, installNavigationHooks, openFolder, openUrl, removeWorkspace } from './navigation'
 import { showMessage } from '../kernel/interaction'
 import { INITIAL_UI_STATE, useUIStore } from './state/uiStore'
+import { RpcError } from '@kernel/rpc/contract'
 import { registerPanelDefinitions } from '@client/host'
 import { attachTestWorkspace, testPanelDefinitions } from '../../../../test/clientWorkspace'
 import { installMockClientUi } from '../../../../test/clientUi'
@@ -80,6 +81,25 @@ it('removing a workspace always asks, saying for whom and what stays', async () 
   expect(app.machines.remove).toHaveBeenCalledExactlyOnceWith('this/a')
 })
 
+it('forgetting a computer that holds work says what ends, and Cancel keeps it', async () => {
+  const work = [{ kind: 'agents' as const, label: 'Claude' }]
+  const app = installFakeApp({
+    machines: [thisComputer, pairedComputer('m', 'Studio')],
+    entries: [workspaceEntry('this/a'), workspaceEntry('paired:m/b', { work })],
+    open: ['this/a', 'paired:m/b'],
+    api: Object.fromEntries(['this', 'paired:m'].map((key) => [key, { workspaces: { whenLeft: async () => ({ stops: true, otherDevices: [], work }) } }])),
+  })
+  vi.mocked(showMessage).mockResolvedValueOnce(1)
+  await forgetMachine('paired:m')
+  const { message, detail } = vi.mocked(showMessage).mock.calls[0][0]
+  expect(message).toBe('Forget Studio?')
+  expect(detail).toContain('Forgetting stops b.\nStill running: Claude.')
+  expect(app.machines.forgetMachine).not.toHaveBeenCalled()
+  vi.mocked(showMessage).mockResolvedValueOnce(0)
+  await forgetMachine('paired:m')
+  expect(app.machines.forgetMachine).toHaveBeenCalledExactlyOnceWith('paired:m')
+})
+
 const answering = { workspace: { getTrust: async () => ({ trusted: true }) } }
 
 it('opens a folder on the machine it is on', async () => {
@@ -87,6 +107,49 @@ it('opens a folder on the machine it is on', async () => {
   expect(await openFolder('paired:m', '/srv/site')).toBe(true)
   expect(app.machines.addFolder).toHaveBeenCalledExactlyOnceWith('paired:m', '/srv/site')
   expect(useUIStore.getState().selectedWorkspaceId).toBe('paired:m/site')
+})
+
+it('says once why a folder could not be opened', async () => {
+  const ui = installMockClientUi()
+  const app = installFakeApp()
+  app.machines.addFolder.mockRejectedValueOnce(new Error('The folder /gone does not exist.'))
+  expect(await openFolder('this', '/gone')).toBe(false)
+  expect(ui.showError).toHaveBeenCalledExactlyOnceWith('The folder /gone does not exist.')
+})
+
+it('says that Cate did not start instead of waiting for it to open a folder', async () => {
+  const ui = installMockClientUi()
+  const app = installFakeApp({ machines: [{ ...thisComputer, live: false, state: { kind: 'connecting' } }] })
+  const opened = openFolder('this', '/p/a')
+  app.set({ machines: [{ ...thisComputer, live: false, state: { kind: 'offline', lastSeen: null, retrying: true, error: 'no program' } }] })
+  expect(await opened).toBe(false)
+  expect(ui.showError).toHaveBeenCalledExactlyOnceWith('Could not start. Cate did not start: no program.')
+  expect(app.machines.addFolder).not.toHaveBeenCalled()
+})
+
+it('a folder inside an open workspace offers to stop that one or open it', async () => {
+  const outer = workspaceEntry('this/outer', { open: true })
+  const nested = new RpcError('rejected', 'nested', { nested: { id: 'outer', root: '/p/outer', inside: true } })
+  const app = installFakeApp({ entries: [outer], runtime: { 'this/outer': answering, 'this/in': answering } })
+
+  app.machines.addFolder.mockRejectedValueOnce(nested)
+  vi.mocked(showMessage).mockResolvedValueOnce(2)
+  expect(await openFolder('this', '/p/outer/in')).toBe(false)
+  expect(showMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    message: 'outer is still running', detail: 'This folder is inside outer. It opens when outer stops.', buttons: ['Stop outer', 'Open outer', 'Cancel'],
+  }))
+
+  app.machines.addFolder.mockRejectedValueOnce(nested)
+  vi.mocked(showMessage).mockResolvedValueOnce(1)
+  expect(await openFolder('this', '/p/outer/in')).toBe(true)
+  expect(useUIStore.getState().selectedWorkspaceId).toBe('this/outer')
+  expect(app.machines.stop).not.toHaveBeenCalled()
+
+  app.machines.addFolder.mockRejectedValueOnce(nested)
+  vi.mocked(showMessage).mockResolvedValueOnce(0)
+  expect(await openFolder('this', '/p/outer/in')).toBe(true)
+  expect(app.machines.stop).toHaveBeenCalledExactlyOnceWith('this/outer')
+  expect(useUIStore.getState().selectedWorkspaceId).toBe('this/in')
 })
 
 it('the next workspace is the next one in the sidebar, machine by machine', () => {

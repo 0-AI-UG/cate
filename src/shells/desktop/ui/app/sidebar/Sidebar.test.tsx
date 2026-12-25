@@ -7,9 +7,10 @@ import { registerOverlay } from '../overlays'
 import { INITIAL_UI_STATE, useUIStore } from '../state/uiStore'
 import { Sidebar } from './Sidebar'
 import { createMemoryDeviceStore } from '@kernel/state/contract'
-import { ContextMenuHost } from '../../kernel/interaction'
+import { ContextMenuHost, showMessage } from '../../kernel/interaction'
 import { createUiStateStore, installUiState } from '../../kernel/state'
-import { installMockClientUi } from '../../../../../test/clientUi'
+
+vi.mock('../../kernel/interaction', async (original) => ({ ...await original<object>(), showMessage: vi.fn(async () => 0) }))
 
 let host: HTMLDivElement
 let root: Root
@@ -188,7 +189,7 @@ describe('Sidebar', () => {
 
 describe('Sidebar with several machines', () => {
   const render = (state = studio.state!) => {
-    app = installFakeApp({ machines: [thisComputer, { ...studio, state }], entries: [cate, site, api], open: ['this/cate', 'paired:abc/api'] })
+    app = installFakeApp({ machines: [thisComputer, { ...studio, state, live: state.kind === 'connected' }], entries: [cate, site, api], open: ['this/cate', 'paired:abc/api'] })
     act(() => root.render(<><Sidebar /><ContextMenuHost /></>))
   }
 
@@ -209,6 +210,18 @@ describe('Sidebar with several machines', () => {
     expect(host.querySelector('[data-connection-status]')).toBeNull()
   })
 
+  it('edits a workspace name only while its machine is connected', () => {
+    const rename = () => {
+      const row = rowOf('api')
+      act(() => { row.querySelector('span[title]')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })) })
+      return host.querySelector('[role="treeitem"] input')
+    }
+    render({ kind: 'offline', lastSeen: null, retrying: false })
+    expect(rename()).toBeNull()
+    render()
+    expect(rename()).not.toBeNull()
+  })
+
   it('opens the folders of a machine without workspaces', () => {
     installFakeApp({ machines: [thisComputer, studio], entries: [cate] })
     act(() => root.render(<Sidebar />))
@@ -226,7 +239,6 @@ describe('Sidebar with several machines', () => {
 
   it('its menu connects a device, opens its settings, reconnects and forgets it', async () => {
     render({ kind: 'offline', lastSeen: null, retrying: false })
-    const ui = installMockClientUi({ confirm: vi.fn(async () => true) })
     const pick = async (key: string, label: string) => {
       await act(async () => { heading(key).querySelector<HTMLButtonElement>('[aria-label^="Actions for"]')!.click() })
       const rows = [...document.querySelectorAll<HTMLButtonElement>('[data-context-menu] [role^=menuitem]')]
@@ -241,7 +253,7 @@ describe('Sidebar with several machines', () => {
     await pick('paired:abc', 'Reconnect')
     expect(app.machines.connect).toHaveBeenCalledExactlyOnceWith('paired:abc')
     await pick('paired:abc', 'Forget…')
-    expect(ui.confirm).toHaveBeenCalledWith(expect.stringContaining('Its workspaces stay on it.'))
+    expect(showMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: 'Forget Studio?', detail: expect.stringContaining('Its workspaces stay on it.') }))
     expect(app.machines.forgetMachine).toHaveBeenCalledExactlyOnceWith('paired:abc')
     expect(host.querySelector('[data-machine]')).toBeNull()
   })

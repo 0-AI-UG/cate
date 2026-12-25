@@ -25,6 +25,7 @@ export {
 export {
   connectionStatus,
   folderName,
+  overlapWords,
   relativeTime,
   type ConnectionRemedy,
   type ConnectionStatus,
