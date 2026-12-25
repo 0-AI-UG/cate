@@ -1,7 +1,7 @@
 //! Held keys, the middle button, the clipboard, the size and place of a
 //! window and what macOS is told about an element.
 
-use super::{App, DriverRequest, Element, MouseButton, MousePhase, fs, git};
+use super::{App, DriverRequest, Element, MouseButton, MousePhase, fs};
 use std::time::Duration;
 
 #[test]

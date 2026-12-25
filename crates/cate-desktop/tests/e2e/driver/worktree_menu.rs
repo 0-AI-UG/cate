@@ -476,6 +476,88 @@ fn work_that_came_after_the_question_stops_a_discard() {
     app.wait_element("AXGroup", "topic");
 }
 
+/// A branch name below an existing one cannot be made.
+#[test]
+fn a_worktree_that_cannot_be_made_keeps_what_was_typed() {
+    let mut app = App::start("wt-refused", &[("a.txt", "a\n")], None);
+    let project = app.project();
+    git(&project, &["branch", "topic"]);
+    let before = git(&project, &["for-each-ref"]);
+    open_worktrees_menu(&mut app);
+    app.click("AXMenuItem", NEW);
+    app.wait_element("AXTextField", NAME);
+    app.text("topic/more");
+    app.wait_for("the branches to be known", |app| {
+        app.find("AXMenuItem", "Create topic/more")
+            .filter(|row| row.enabled)
+    });
+    app.key("enter");
+    app.wait_for("the reason", |app| {
+        let parts = app.elements().into_iter();
+        parts
+            .filter(|part| part.label.contains("topic/more"))
+            .find(|part| part.role == "AXStaticText")
+    });
+    let field = app.wait_element("AXTextField", NAME);
+    assert_eq!(field.value, "topic/more");
+    assert_eq!(git(&project, &["for-each-ref"]), before);
+    assert_eq!(checkouts(&project).len(), 1);
+}
+
+/// The question about unsaved text names the file; Cancel keeps the text, the
+/// worktree and its branch.
+#[test]
+fn discarding_a_worktree_asks_about_unsaved_text_first() {
+    const QUESTION: &str = "Save changes to shared.txt?";
+    let mut app = App::start("wt-draft", &[("shared.txt", "PRIMARY\n")], None);
+    let project = app.project();
+    // An Editor shows only files below the workspace folder.
+    let topic = project.join("inside");
+    let path = topic.to_str().unwrap();
+    git(
+        &project,
+        &["worktree", "add", "--quiet", "-b", "topic", path],
+    );
+    let refs = git(&project, &["for-each-ref"]);
+    app.wait_checkout("topic");
+    app.click("AXButton", "Add Files Panel");
+    app.click("AXButton", "shared.txt");
+    app.click("AXButton", "Worktree");
+    app.click("AXMenuItem", "topic");
+    app.wait_tab_checkout("topic");
+    app.click("AXTextArea", "File contents");
+    app.text("draft ");
+    let drafted = |app: &mut App| {
+        app.find("AXTextArea", "File contents")
+            .filter(|editor| editor.value.contains("draft "))
+    };
+    app.wait_for("the draft", drafted);
+    for agreed in [false, true] {
+        app.key("alt-cmd-w");
+        app.open_row_menu("topic");
+        app.click("AXMenuItem", DISCARD);
+        app.click("AXButton", "Discard");
+        app.wait_element("AXWindow", QUESTION);
+        if agreed {
+            app.click("AXButton", "Don't Save");
+            app.wait_gone("AXGroup", "topic");
+            app.wait_for("the checkout to go", |_| (!topic.exists()).then_some(()));
+        } else {
+            app.click("AXButton", "Cancel");
+            app.wait_gone("AXWindow", QUESTION);
+            app.key("escape");
+            app.wait_gone("AXMenu", "Worktrees");
+            app.wait_for("the draft to stay", drafted);
+            assert!(topic.exists());
+            assert_eq!(git(&project, &["for-each-ref"]), refs);
+        }
+    }
+    assert_eq!(
+        fs::read_to_string(project.join("shared.txt")).unwrap(),
+        "PRIMARY\n"
+    );
+}
+
 /// Cancel keeps the worktree and its program; agreeing takes both.
 #[test]
 fn discarding_a_worktree_closes_its_terminal() {

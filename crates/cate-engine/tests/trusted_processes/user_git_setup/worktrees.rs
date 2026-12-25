@@ -296,8 +296,13 @@ fn a_checkout_that_changed_after_the_question_is_kept() {
             &home,
             &["commit", "--quiet", "-m", "Only here"],
         );
+        let refs = workspace.git(&["for-each-ref", "--format=%(objectname) %(refname)"]);
         refused::<DiscardWorktree>(&mut workspace.peer, &asked).await;
         assert!(checkout.path.join("new.txt").exists());
+        assert_eq!(
+            workspace.git(&["for-each-ref", "--format=%(objectname) %(refname)"]),
+            refs
+        );
 
         // The new summary says what would be lost: a commit no other
         // reference has, until a tag keeps it.

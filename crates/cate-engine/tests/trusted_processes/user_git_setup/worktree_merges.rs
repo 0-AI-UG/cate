@@ -111,6 +111,12 @@ pub(super) fn primary_state(workspace: &Workspace) -> (String, String, Vec<u8>, 
     )
 }
 
+/// Every branch, tag and remote branch with its commit: a refused operation
+/// moves and loses none.
+pub(super) fn references(workspace: &Workspace) -> String {
+    workspace.git(&["for-each-ref", "--format=%(objectname) %(refname)"])
+}
+
 #[test]
 fn a_merge_into_primary_follows_the_users_configuration_and_hooks() {
     run(async {
@@ -205,6 +211,7 @@ fn the_main_checkout_switches_to_the_base_only_when_the_person_agreed() {
         workspace.git(&["checkout", "--quiet", "-b", "rootwork"]);
         let before = primary_state(&workspace);
         let request = topic.merge(&workspace);
+        let refs = references(&workspace);
         let error = refused::<MergeWorktree>(&mut workspace.peer, &request).await;
         assert!(
             error.message.contains("No checkout is on main"),
@@ -223,6 +230,7 @@ fn the_main_checkout_switches_to_the_base_only_when_the_person_agreed() {
             "Commit or stash changes in the main checkout before it switches to main."
         );
         assert_eq!(workspace.git(&["branch", "--show-current"]), "rootwork\n");
+        assert_eq!(references(&workspace), refs);
         workspace.git(&["restore", "--", NOTES]);
         call::<MergeWorktree>(&mut workspace.peer, &agreed).await;
         assert_eq!(workspace.git(&["branch", "--show-current"]), "main\n");
@@ -369,6 +377,7 @@ fn a_merge_whose_hook_refuses_it_is_aborted_with_the_hooks_reason() {
             "echo 'Run the checks first' >&2; exit 1",
         );
         let before = primary_state(&workspace);
+        let refs = references(&workspace);
         let request = topic.merge(&workspace);
         let error = refused::<MergeWorktree>(&mut workspace.peer, &request).await;
         assert_eq!(
@@ -376,6 +385,7 @@ fn a_merge_whose_hook_refuses_it_is_aborted_with_the_hooks_reason() {
             "The merge could not be committed and was aborted. Run the checks first"
         );
         assert_eq!(primary_state(&workspace), before);
+        assert_eq!(references(&workspace), refs);
         assert!(!workspace.root.join("topic.txt").exists());
         workspace.stop().await;
     });
@@ -476,6 +486,7 @@ fn a_merge_that_git_refuses_to_start_gives_its_reason() {
         commit(&workspace, "primary.txt", "primary\n");
         topic.commit(&workspace, "topic.txt", "topic\n");
         let before = primary_state(&workspace);
+        let refs = references(&workspace);
         let merge = topic.merge(&workspace);
         let error = refused::<MergeWorktree>(&mut workspace.peer, &merge).await;
         assert!(error.message.contains("fast-forward"), "{error:?}");
@@ -483,6 +494,7 @@ fn a_merge_that_git_refuses_to_start_gives_its_reason() {
         let error = refused::<UpdateWorktree>(&mut workspace.peer, &update).await;
         assert!(error.message.contains("fast-forward"), "{error:?}");
         assert_eq!(primary_state(&workspace), before);
+        assert_eq!(references(&workspace), refs);
         assert_eq!(
             topic.git(&workspace, &["rev-parse", "HEAD"]).trim(),
             update.linked.commit
@@ -500,9 +512,11 @@ fn a_merge_leaves_uncommitted_files_and_other_checkouts_alone() {
         let request = topic.merge(&workspace);
         fs::write(workspace.root.join(NOTES), "unsaved work\n").unwrap();
         let before = primary_state(&workspace);
+        let refs = references(&workspace);
         let error = refused::<MergeWorktree>(&mut workspace.peer, &request).await;
         assert!(error.message.contains("Commit or stash"), "{error:?}");
         assert_eq!(primary_state(&workspace), before);
+        assert_eq!(references(&workspace), refs);
         workspace.git(&["restore", "--", NOTES]);
 
         // The branch tracks a file where its own worktree lies.
@@ -520,6 +534,7 @@ fn a_merge_leaves_uncommitted_files_and_other_checkouts_alone() {
             "{error:?}"
         );
         assert_eq!(primary_state(&workspace), before);
+        assert_eq!(references(&workspace), refs);
         assert!(!workspace.root.join(&overlap).exists());
         workspace.stop().await;
     });

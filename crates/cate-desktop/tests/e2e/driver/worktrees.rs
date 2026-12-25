@@ -26,7 +26,7 @@ fn commit(folder: &Path, file: &str, text: &str) {
 
 impl App {
     /// Waits until Cate has the checkout, which its menu then lists.
-    fn wait_checkout(&mut self, name: &str) {
+    pub(super) fn wait_checkout(&mut self, name: &str) {
         open_worktrees_menu(self);
         self.wait_element("AXGroup", name);
         self.key("escape");

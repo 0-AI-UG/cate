@@ -2,7 +2,7 @@
 //! `gh` may take a while, so answers are collected when they arrive.
 
 use cate_protocol::{
-    Message, Reply, RpcError, RpcErrorCode, RpcMethod,
+    Message, Reply, RpcErrorCode, RpcMethod,
     github_rpc::{
         Connection, GitHubConnection, GitHubLoginOperation, GitHubLoginRequest, GitHubLoginState,
         Login, PullRequests, PullRequestsRequest, PullRequestsResult,

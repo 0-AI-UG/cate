@@ -201,7 +201,7 @@ fn branches_and_pull_requests_arrive_apart() {
 #[test]
 fn opening_the_menu_fetches_at_most_once_a_minute() {
     let mut session = WorktreeLifecycle::default();
-    let mut wants = |session: &mut WorktreeLifecycle, fetch| {
+    let wants = |session: &mut WorktreeLifecycle, fetch| {
         let ask = WorktreePullRequestsRequest::default();
         session.act(WorktreeIntent::LoadReports(ask, fetch));
         std::mem::take(&mut session.fetch_wanted)

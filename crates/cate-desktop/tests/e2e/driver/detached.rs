@@ -1,7 +1,7 @@
 //! Questions a detached window asks itself. `find` reads the key window, and
 //! the question must not show in the workspace window.
 
-use super::{App, DriverRequest, MouseButton, fs, questions::runs};
+use super::{App, DriverRequest, fs, questions::runs};
 
 pub(super) const CLOSE: &str = "Close this window and its 1 panel?";
 

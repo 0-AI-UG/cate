@@ -153,15 +153,13 @@ fn a_worktree_starts_while_a_fetch_waits_for_the_server() {
         let fetch = workspace.peer.send::<FetchRemote>(&origin).await;
         hook_waits(&workspace).await;
 
+        let request = StartWorktreeRequest {
+            name: "topic".into(),
+            from: WorktreeBase::Head,
+        };
         let started = timeout(
             Duration::from_secs(6),
-            call::<StartWorktree>(
-                &mut workspace.peer,
-                &StartWorktreeRequest {
-                    name: "topic".into(),
-                    from: WorktreeBase::Head,
-                },
-            ),
+            call::<StartWorktree>(&mut workspace.peer, &request),
         );
         started.await.expect("nothing waits for the fetch");
         fs::write(workspace.home.join("go"), "").unwrap();
