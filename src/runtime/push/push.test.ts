@@ -42,9 +42,12 @@ describe('push', () => {
     await service.notify(workspace, { kind: 'agent.needsInput', panelId: 'claude', title: 'Claude Code needs input', body: 'Claude Code is waiting for your response.' })
     await service.notify(workspace, { kind: 'runtime.warning', title: 'Build done', body: 'All green' })
     expect(sent.map((push) => [push.target, push.collapseId])).toEqual([
-      [`apns:production:${'cd'.repeat(32)}`, 'aaaaaaaaaaaaaaaa.claude'],
-      [`apns:production:${'cd'.repeat(32)}`, 'aaaaaaaaaaaaaaaa.notice.5'],
+      [`apns:production:${'cd'.repeat(32)}`, 'aaaaaaaaaaaaaaaa.wwwwwwwwwwwwwwww.claude'],
+      [`apns:production:${'cd'.repeat(32)}`, 'aaaaaaaaaaaaaaaa.wwwwwwwwwwwwwwww.notice.5'],
     ])
+    // A copied document has the same panel ids in another workspace.
+    await service.notify({ id: 'vvvvvvvvvvvvvvvv', name: 'copy' }, { kind: 'agent.needsInput', panelId: 'claude', title: 't', body: 'b' })
+    expect(sent[2].collapseId).toBe('aaaaaaaaaaaaaaaa.vvvvvvvvvvvvvvvv.claude')
     expect(openPushMessage(key, sent[0].sealed)).toEqual({
       machineId: 'aaaaaaaaaaaaaaaa', workspace, kind: 'agent.needsInput', panelId: 'claude',
       title: 'Claude Code needs input', body: 'Claude Code is waiting for your response.',

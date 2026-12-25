@@ -110,7 +110,7 @@ export function createPushService(deps: PushDeps): PushService {
         title: event.title.slice(0, TITLE_MAX),
         body: event.body.slice(0, BODY_MAX),
       }
-      const collapseId = pushCollapseId(deps.machineId, event.panelId, now())
+      const collapseId = pushCollapseId(`${deps.machineId}.${workspace.id}`, event.panelId, now())
       await Promise.all(targets.map(async (entry) => {
         const result = await sender.push({
           target: entry.target,

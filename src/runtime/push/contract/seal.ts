@@ -23,9 +23,11 @@ export interface PushMessage {
 }
 
 /** The id a device files the notification under: a newer one about the same
- *  panel replaces the older. Clients file their own banners under it too. */
-export function pushCollapseId(machineId: string, panelId: string | undefined, now: number): string {
-  return panelId ? `${machineId}.${panelId}`.slice(0, 64) : `${machineId}.notice.${now}`
+ *  panel replaces the older. Clients file their own banners under it too.
+ *  `workspace` is `<machine id>.<workspace id>`: two workspaces may have
+ *  panels of the same id. */
+export function pushCollapseId(workspace: string, panelId: string | undefined, now: number): string {
+  return panelId ? `${workspace}.${panelId}`.slice(0, 64) : `${workspace}.notice.${now}`
 }
 
 export function sealPushMessage(key: Uint8Array, message: PushMessage, nonce: Uint8Array = randomBytes(NONCE_BYTES)): string {
