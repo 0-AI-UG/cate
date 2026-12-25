@@ -621,7 +621,8 @@ const TAKING_PAGE: &str = "<title>Takes</title><style>
     ondragleave = event => { if (!event.relatedTarget) { document.body.className = ''; say('left'); } };
     zone.ondragover = event => event.preventDefault();
     zone.ondrop = event => { event.preventDefault(); read('dropped', event.dataTransfer.files); };
-    onpaste = event => read('pasted', event.clipboardData.files);
+    // Chromium calls no `onpaste` set on the window itself.
+    addEventListener('paste', event => read('pasted', event.clipboardData.files));
     onkeydown = event => { if (event.key == 'b') say('typed'); };
 </script>";
 

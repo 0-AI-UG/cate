@@ -3,8 +3,8 @@
 use super::{Page, host};
 use cate_protocol::browser_host::{PageFilesUse, ProbeFrameStatus};
 use cef::{
-    DragOperationsMask, ImplBrowser, ImplBrowserHost, ImplDragData, MouseEvent, drag_data_create,
-    sys::cef_drag_operations_mask_t as Operations,
+    DragOperationsMask, ImplBrowser, ImplBrowserHost, ImplDragData, ImplFrame, MouseEvent,
+    drag_data_create, sys::cef_drag_operations_mask_t as Operations,
 };
 use std::{
     path::{Path, PathBuf},
@@ -25,6 +25,23 @@ pub(super) struct Dropping {
 
 /// How long the page has to say whether it takes what was let go.
 const TAKES_WITHIN_MILLIS: i64 = 100;
+
+/// As Electron and unlike Chromium by itself, a page is not asked to open a
+/// file it did not take: it hears the drag leave it. The listener joins while
+/// the event is on its way, so it runs after every one of the page. A file
+/// field takes files without a listener.
+const REFUSES_WHAT_NOBODY_TAKES: &str = "(() => {
+    const refuse = (event) => {
+        const to = event.composedPath()[0];
+        if (event.defaultPrevented || !event.dataTransfer.types.includes('Files')) return;
+        if (to instanceof HTMLInputElement && to.type === 'file') return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'none';
+    };
+    if (window.cateRefusesFiles) return;
+    Object.defineProperty(window, 'cateRefusesFiles', { value: true });
+    addEventListener('dragover', () => addEventListener('dragover', refuse, { once: true }), true);
+})()";
 
 fn copy() -> DragOperationsMask {
     Operations::DRAG_OPERATION_COPY.into()
@@ -77,6 +94,9 @@ impl Page {
                 paths,
                 offered: Operations::DRAG_OPERATION_NONE.into(),
             });
+            if let Some(frame) = browser.main_frame() {
+                frame.execute_java_script(Some(&REFUSES_WHAT_NOBODY_TAKES.into()), None, 0);
+            }
             host.drag_target_drag_enter(Some(&mut data), Some(&at), copy());
         }
         host.drag_target_drag_over(Some(&at), copy());
