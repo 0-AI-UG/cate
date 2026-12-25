@@ -4,7 +4,8 @@ use crate::{
 };
 use cate_protocol::{
     ClientDeclaration, Compatibility, MethodSpec, Reply, RpcError, RpcErrorCode, VersionInfo,
-    rendezvous::WorkspaceScope, runtime_rpc::RuntimeStopped,
+    rendezvous::{ConnectService, WorkspaceScope},
+    runtime_rpc::{ConnectState, RuntimeStopped},
 };
 use cate_transport::{
     Admission, BulkChannel, BulkTransferLimits, DirectConnection, DirectIdentity, DirectListener,
@@ -31,6 +32,7 @@ mod approvals;
 mod link;
 mod pairing;
 mod same_network;
+use advertisement::{PendingPairing, Published};
 use approvals::ApprovalRegistry;
 use link::LinkScope;
 pub(crate) use link::supports_bind as supports_managed_direct_bind;
@@ -137,6 +139,29 @@ impl DirectRuntimeAccess {
         )
     }
 
+    /// Let devices join from anywhere through `service`. `advertised` names one
+    /// address instead of the machine's own. Blocking.
+    pub(crate) fn advertise_connect(
+        &self,
+        service: &ConnectService,
+        advertised: Option<IpAddr>,
+    ) -> io::Result<()> {
+        let policy = self.policy.upgrade().ok_or_else(stopped_approval)?;
+        let scope = policy.portable_scope()?;
+        self.publish(
+            &policy,
+            advertisement::Config::connect(service, scope, self.address.port(), advertised),
+        )
+    }
+
+    /// How this listener stands with the service it is advertised at.
+    pub(crate) fn connect_state(&self) -> ConnectState {
+        self.policy
+            .upgrade()
+            .map(|policy| policy.published.borrow().state)
+            .unwrap_or_default()
+    }
+
     fn configure_advertisement(
         &self,
         service_address: SocketAddr,
@@ -146,9 +171,6 @@ impl DirectRuntimeAccess {
         relay: Option<advertisement::RelayConfig>,
     ) -> io::Result<()> {
         let policy = self.policy.upgrade().ok_or_else(stopped_approval)?;
-        if policy.link.is_some() {
-            return Err(managed_relay());
-        }
         if !*policy.accepting.borrow() {
             return Err(stopped_approval());
         }
@@ -157,6 +179,16 @@ impl DirectRuntimeAccess {
             .unwrap_or(self.address);
         let config =
             advertisement::Config::new(service_address, service_pin, scope, endpoint, relay)?;
+        self.publish(&policy, config)
+    }
+
+    fn publish(&self, policy: &DirectPolicy, config: advertisement::Config) -> io::Result<()> {
+        if policy.link.is_some() {
+            return Err(managed_relay());
+        }
+        if !*policy.accepting.borrow() {
+            return Err(stopped_approval());
+        }
         if !policy.advertisement.send_if_modified(|current| {
             if current.is_some() {
                 return false;
@@ -267,10 +299,13 @@ fn managed_relay() -> io::Error {
 }
 
 struct DirectPolicy {
+    identity: DirectIdentity,
     listener: DirectListener,
     link: Option<LinkScope>,
     relay: mpsc::Sender<RelayAttachment>,
     advertisement: watch::Sender<Option<advertisement::Config>>,
+    pairing: watch::Sender<Option<PendingPairing>>,
+    published: watch::Sender<Published>,
     approved: watch::Sender<ApprovedDevices>,
     registry: Mutex<ApprovalRegistry>,
     edits: Arc<Semaphore>,
@@ -398,10 +433,13 @@ impl DirectEndpoint {
             watch::channel(keys.into_iter().map(|key| (key, Arc::new(()))).collect());
         let (submissions, relay) = mpsc::channel(RELAY_QUEUE);
         let policy = Arc::new(DirectPolicy {
+            identity: identity.clone(),
             listener,
             link,
             relay: submissions,
             advertisement: watch::Sender::new(None),
+            pairing: watch::Sender::new(None),
+            published: watch::Sender::default(),
             approved,
             registry: Mutex::new(registry),
             edits: Arc::new(Semaphore::new(1)),
@@ -448,10 +486,14 @@ impl DirectEndpoint {
         let mut relayed = JoinSet::new();
         let mut advertiser = Box::pin(advertisement::serve(
             self.identity.clone(),
-            self.policy.advertisement.subscribe(),
-            self.policy.accepting.subscribe(),
-            self.policy.approved.subscribe(),
-            self.policy.relay.clone(),
+            advertisement::Link {
+                config: self.policy.advertisement.subscribe(),
+                accepting: self.policy.accepting.subscribe(),
+                approved: self.policy.approved.subscribe(),
+                pairing: self.policy.pairing.subscribe(),
+                published: self.policy.published.clone(),
+                attachments: self.policy.relay.clone(),
+            },
         ));
         let mut advertising = true;
         let link = self.policy.link;
@@ -551,7 +593,6 @@ impl DirectEndpoint {
                 link,
             ));
         }
-        drop(advertiser);
         drop(lan);
         self.policy.accepting.send_replace(false);
         // A network-only stop closes the private stop channel without a
@@ -559,6 +600,9 @@ impl DirectEndpoint {
         if stopped.borrow().is_none() {
             self.policy.listener.close();
             self.policy.approved.send_replace(BTreeMap::new());
+        }
+        if advertising {
+            advertiser.await;
         }
         self.relay.close();
         while self.relay.try_recv().is_ok() {}

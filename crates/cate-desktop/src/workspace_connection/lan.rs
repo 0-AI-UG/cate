@@ -1,4 +1,4 @@
-use super::{DirectRoute, HANDSHAKE, NetworkRoute};
+use super::{DirectRoute, NetworkRoute};
 use cate_protocol::{ClientDeclaration, VersionInfo};
 use cate_transport::{
     DirectConnection, DirectDialer, DirectStream, NegotiatedConnection, local_discovery::Candidate,
@@ -28,6 +28,7 @@ pub(super) async fn connect(
     route: &NetworkRoute,
     version: &VersionInfo,
     declaration: &ClientDeclaration,
+    budget: Duration,
 ) -> io::Result<Option<DiscoveredSession>> {
     let Some((bonjour, interface)) = &direct.bonjour else {
         return Ok(None);
@@ -35,7 +36,7 @@ pub(super) async fn connect(
     let Ok(mut discovery) = bonjour.browse(*interface, &route.runtime) else {
         return Ok(None);
     };
-    let deadline = Instant::now() + HANDSHAKE;
+    let deadline = Instant::now() + budget;
     let mut candidates = Candidates {
         tried: saved.into_iter().collect(),
         ..Default::default()

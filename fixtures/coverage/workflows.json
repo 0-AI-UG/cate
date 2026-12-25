@@ -8163,6 +8163,14 @@
           },
           "path": "crates/cate-cli/tests/legacy_serve.rs",
           "test": "native_serve_reaches_the_runtime_installed_beside_it"
+        },
+        {
+          "source": {
+            "line": 107,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_serve.rs",
+          "test": "legacy_serve_trusts_the_workspace_and_prints_a_json_pairing"
         }
       ],
       "targets": [

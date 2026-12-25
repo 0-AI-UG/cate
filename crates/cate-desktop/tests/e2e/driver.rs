@@ -5,6 +5,7 @@ mod agent_setup;
 mod availability;
 mod browser_focus;
 mod canvas;
+mod connect;
 mod connections;
 mod detached;
 mod editor;
@@ -497,6 +498,9 @@ fn start_desktop(root: &Path, trusted: bool) -> (DriverClient, Child) {
         .stdout(Stdio::null())
         .stderr(fs::File::create(root.join("desktop.log")).unwrap())
         .process_group(0);
+    if let Ok(service) = fs::read_to_string(root.join("connect-service")) {
+        launch.env("CATE_CONNECT_SERVICE", service);
+    }
     if trusted {
         launch.env("CATE_DESKTOP_DEV_TRUST", "1");
     }
