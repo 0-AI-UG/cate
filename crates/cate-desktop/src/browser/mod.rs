@@ -6,6 +6,11 @@ mod diagram;
 pub(crate) mod download_save;
 mod download_source;
 mod frame_admission;
+// Without the window only the tests of the protocol use it.
+#[cfg_attr(
+    not(all(target_os = "macos", feature = "native-ui")),
+    allow(dead_code, unused_imports)
+)]
 mod host_frames;
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 mod macos_broker;
