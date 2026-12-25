@@ -224,44 +224,52 @@ fn browser_menu_has_submenus_a_zoom_row_and_size_fields() {
     app.key("right");
     app.wait_active("AXMenuItem", "Fit panel");
     assert_eq!(app.wait_element("AXMenuItem", "Fit panel").value, "1");
-    assert!(app.find("AXTextField", "Width").is_none());
-    app.key("down");
-    app.key("enter");
-    app.wait_gone("AXMenu", "Browser menu");
-
-    app.click("AXButton", "Browser menu");
-    let width = app.wait_element("AXTextField", "Width").center();
+    let side = |app: &mut App, side: &str, points: &str| {
+        app.wait_for(&format!("a viewport {side} of {points}"), |app| {
+            app.find("AXTextField", &format!("Viewport {side}"))
+                .filter(|field| field.value == points)
+        })
+    };
+    let width = side(&mut app, "width", "1280").center();
+    side(&mut app, "height", "800");
     app.press_at(MouseButton::Left, width);
-    app.wait_active("AXTextField", "Width");
+    app.wait_active("AXTextField", "Viewport width");
     app.key("cmd-a");
     // Digits are typed here, not picked.
     app.text("7");
     app.text("2");
     app.text("1");
-    app.wait_for("the typed width", |app| {
-        app.find("AXTextField", "Width")
-            .filter(|field| field.value == "721")
-    });
+    side(&mut app, "width", "721");
     app.key("enter");
+    // On the way to the next field the pointer crosses another row.
+    let history = app.wait_element("AXMenuItem", "History").center();
+    app.mouse(MousePhase::Move, MouseButton::Left, history, 0);
+    let height = side(&mut app, "height", "800").center();
+    app.press_at(MouseButton::Left, height);
+    app.wait_active("AXTextField", "Viewport height");
+    app.key("cmd-a");
+    app.text("5");
+    app.text("0");
+    app.text("0");
+    side(&mut app, "height", "500");
+    // A menu that closes keeps what was typed.
     app.key("escape");
     app.wait_gone("AXMenu", "Browser menu");
     app.click("AXButton", "Browser menu");
-    app.wait_for("the applied width", |app| {
-        app.find("AXTextField", "Width")
-            .filter(|field| field.value == "721")
-    });
+    app.click("AXMenuItem", "Viewport");
+    side(&mut app, "width", "721");
+    side(&mut app, "height", "500");
+    assert_eq!(app.wait_element("AXMenuItem", "Custom").value, "1");
     // A press elsewhere saves the field too, rounded.
-    app.click("AXTextField", "Width");
-    app.wait_active("AXTextField", "Width");
+    app.click("AXTextField", "Viewport width");
+    app.wait_active("AXTextField", "Viewport width");
     app.key("cmd-a");
     app.text("640.6");
     app.press_at(MouseButton::Left, (760.0, 600.0));
     app.wait_gone("AXMenu", "Browser menu");
     app.click("AXButton", "Browser menu");
-    app.wait_for("the saved width", |app| {
-        app.find("AXTextField", "Width")
-            .filter(|field| field.value == "641")
-    });
+    app.click("AXMenuItem", "Viewport");
+    side(&mut app, "width", "641");
     app.click("AXMenuItem", "Browser settings…");
     app.wait_element("AXButton", "Open links");
 }

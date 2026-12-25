@@ -1,6 +1,6 @@
 //! Relay multiplexing after its own application protocol has been negotiated.
-//! A connection has stream zero for control and two concurrently live resource
-//! streams. The client alone opens resource streams in ID order, starting at 1.
+//! A connection has stream zero for control and as many concurrently live
+//! resource streams as the direct network route. The client alone opens resource streams in ID order, starting at 1.
 //! Each direction on each stream starts with WINDOW_BYTES credit. A receiver
 //! returns credit only for bytes consumed or released by its stream owner.
 //! Finish ends one sending direction. Reset ends both directions, and ResetAck
@@ -30,7 +30,7 @@ pub use wire::{read_frame, write_frame};
 
 pub const DATA_BYTES: usize = 8 * 1024;
 pub const WINDOW_BYTES: u32 = 32 * 1024;
-pub const RESOURCE_STREAMS: usize = 2;
+pub const RESOURCE_STREAMS: usize = crate::DirectConnection::MAX_RESOURCE_STREAMS;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {

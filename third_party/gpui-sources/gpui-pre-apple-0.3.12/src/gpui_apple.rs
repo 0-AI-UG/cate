@@ -10,8 +10,6 @@ pub mod display_link;
 pub mod keychain;
 mod metal_atlas;
 pub mod metal_renderer;
-#[cfg(target_os = "macos")]
-pub mod metal_surface_copy;
 pub mod process_info;
 
 #[cfg(feature = "font-kit")]

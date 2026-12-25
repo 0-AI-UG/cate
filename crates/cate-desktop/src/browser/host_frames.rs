@@ -20,14 +20,17 @@ use cate_protocol::browser_host::{
     PageKeyUse, PageMouse, PageState, SET_PAGE_ZOOM, SHOW_PAGE, STOP_PAGE, TAKE_OPENED_PAGE,
     decode_copied_len,
 };
+#[cfg(all(target_os = "macos", feature = "native-ui"))]
+use cate_protocol::browser_host::{
+    CANCEL_PAGE_DOWNLOAD, GIVE_PAGE_FILES, MAX_PAGE_PROXY_BYTES, PAGE_DOWNLOADS, PAGE_TITLE,
+    PageDownload, PageFilesUse, PageProxy, SAVE_DOWNLOADS_IN, SET_PAGE_PROXY,
+};
 #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
 use cate_protocol::browser_host::{
     GET_PAGE_FAVICON, GET_PAGE_HISTORY, MAX_PAGE_URL_BYTES, OPEN_PAGE_SLOT, PAGE_FAVICON_BYTES,
     PAGE_SLOT_BYTES, PageHistoryDirection, PageHistoryState, RELOAD_PAGE, RETIRE_PAGE_SLOT,
     SELECT_PAGE_SLOT, TRAVERSE_PAGE_HISTORY,
 };
-#[cfg(all(target_os = "macos", feature = "native-ui"))]
-use cate_protocol::browser_host::{MAX_PAGE_PROXY_BYTES, PageProxy, SET_PAGE_PROXY};
 #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
 use std::num::NonZeroU64;
 use std::{io, time::Duration};
@@ -136,6 +139,9 @@ pub struct BrowserFrameProbe<R, W, T> {
     frames: FrameAdmission<T>,
     pending: Option<FrameImport>,
     last_sequence: u64,
+    /// The slot the host selected last.
+    #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+    selected: Option<u64>,
 }
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, T> BrowserFrameProbe<R, W, T> {
@@ -153,6 +159,8 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, T> BrowserFrameProbe<R, W, T> 
             frames: FrameAdmission::default(),
             pending: None,
             last_sequence: 0,
+            #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+            selected: None,
         }
     }
 
@@ -166,13 +174,6 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, T> BrowserFrameProbe<R, W, T> 
 
     pub(super) fn pipes(&mut self) -> io::Result<(&mut W, &mut R)> {
         Ok((self.input.as_mut().ok_or_else(closed)?, &mut self.output))
-    }
-
-    #[cfg(all(target_os = "macos", feature = "native-ui"))]
-    pub(super) fn owns_frame(&self, frame: &ProbeFrame) -> bool {
-        self.pending
-            .as_ref()
-            .is_some_and(|pending| pending.matches(&frame.import))
     }
 
     pub fn set_demand(&mut self, demand: Option<FrameDemand>) -> bool {
@@ -409,28 +410,29 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, T> BrowserFrameProbe<R, W, T> 
         navigation: u64,
         files: &[(String, Vec<u8>)],
     ) -> io::Result<PageScrollOutcome> {
-        use cate_protocol::browser_host::{
-            ANSWER_PAGE_FILES, MAX_PAGE_FILE_NAME_BYTES, MAX_PAGE_FILES, MAX_PAGE_FILES_BYTES,
-        };
-        let total: usize = files.iter().map(|(_, bytes)| bytes.len()).sum();
-        if files.len() > MAX_PAGE_FILES
-            || total > MAX_PAGE_FILES_BYTES
-            || files
-                .iter()
-                .any(|(name, _)| !(1..=MAX_PAGE_FILE_NAME_BYTES).contains(&name.len()))
-        {
-            return Err(invalid("invalid browser file chooser answer"));
-        }
-        let mut record = vec![ANSWER_PAGE_FILES];
+        let mut record = vec![cate_protocol::browser_host::ANSWER_PAGE_FILES];
         record.extend_from_slice(&navigation.to_be_bytes());
-        record.push(files.len() as u8);
-        for (name, bytes) in files {
-            record.extend_from_slice(&(name.len() as u16).to_be_bytes());
-            record.extend_from_slice(name.as_bytes());
-            record.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
-            record.extend_from_slice(bytes);
-        }
+        push_files(&mut record, files)?;
         self.page_action(&record, "browser file chooser deadline")
+            .await
+    }
+
+    /// Files the person drags over the page, drops there or pastes.
+    #[cfg(all(target_os = "macos", feature = "native-ui"))]
+    pub(crate) async fn give_page_files(
+        &mut self,
+        navigation: u64,
+        used: PageFilesUse,
+        (x, y): (u16, u16),
+        files: &[(String, Vec<u8>)],
+    ) -> io::Result<PageScrollOutcome> {
+        let mut record = vec![GIVE_PAGE_FILES];
+        record.extend_from_slice(&navigation.to_be_bytes());
+        record.push(used as u8);
+        record.extend_from_slice(&x.to_be_bytes());
+        record.extend_from_slice(&y.to_be_bytes());
+        push_files(&mut record, files)?;
+        self.page_action(&record, "browser page files deadline")
             .await
     }
 
@@ -498,6 +500,54 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, T> BrowserFrameProbe<R, W, T> 
         record[9] = visible.into();
         self.page_action(&record, "browser page visibility deadline")
             .await
+    }
+
+    /// The title of a page in the back, once it is loaded.
+    #[cfg(all(target_os = "macos", feature = "native-ui"))]
+    pub(crate) async fn page_title(&mut self, slot: u64) -> io::Result<Option<String>> {
+        let mut record = [PAGE_TITLE; 9];
+        record[1..].copy_from_slice(&slot.to_be_bytes());
+        match self.page_json(&record, MAX_PAGE_STATE_BYTES).await? {
+            Ok(json) => {
+                serde_json::from_str(&json).map_err(|_| invalid("invalid browser page title"))
+            }
+            Err(_) => Ok(None),
+        }
+    }
+
+    /// Pages save their files in this folder.
+    #[cfg(all(target_os = "macos", feature = "native-ui"))]
+    pub(crate) async fn save_downloads_in(
+        &mut self,
+        folder: &std::path::Path,
+    ) -> io::Result<PageScrollOutcome> {
+        let folder = folder.to_str().ok_or(io::ErrorKind::InvalidFilename)?;
+        let length = u16::try_from(folder.len()).map_err(io::Error::other)?;
+        let mut record = vec![SAVE_DOWNLOADS_IN];
+        record.extend(length.to_be_bytes());
+        record.extend(folder.as_bytes());
+        self.page_action(&record, "browser download folder deadline")
+            .await
+    }
+
+    #[cfg(all(target_os = "macos", feature = "native-ui"))]
+    pub(crate) async fn page_downloads(&mut self) -> io::Result<Vec<PageDownload>> {
+        match self
+            .page_json(&[PAGE_DOWNLOADS], MAX_PAGE_STATE_BYTES)
+            .await?
+        {
+            Ok(json) => {
+                serde_json::from_str(&json).map_err(|_| invalid("invalid browser downloads"))
+            }
+            Err(_) => Ok(Vec::new()),
+        }
+    }
+
+    #[cfg(all(target_os = "macos", feature = "native-ui"))]
+    pub(crate) async fn cancel_page_download(&mut self, id: u64) -> io::Result<PageScrollOutcome> {
+        let mut record = [CANCEL_PAGE_DOWNLOAD; 9];
+        record[1..].copy_from_slice(&id.to_be_bytes());
+        self.page_action(&record, "browser download deadline").await
     }
 
     /// Puts a page that another one opened into the selected slot.
@@ -1005,14 +1055,22 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, T> BrowserFrameProbe<R, W, T> 
         &mut self,
         slot: Option<NonZeroU64>,
     ) -> io::Result<PageScrollOutcome> {
-        self.page_slot_action(SELECT_PAGE_SLOT, slot.map_or(0, NonZeroU64::get))
-            .await
+        let slot = slot.map_or(0, NonZeroU64::get);
+        if self.selected == Some(slot) {
+            return Ok(PageScrollOutcome::Applied);
+        }
+        let outcome = self.page_slot_action(SELECT_PAGE_SLOT, slot).await?;
+        if outcome == PageScrollOutcome::Applied {
+            self.selected = Some(slot);
+        }
+        Ok(outcome)
     }
 
     pub(super) async fn retire_page_slot(
         &mut self,
         slot: NonZeroU64,
     ) -> io::Result<PageScrollOutcome> {
+        self.selected.take_if(|selected| *selected == slot.get());
         self.page_slot_action(RETIRE_PAGE_SLOT, slot.get()).await
     }
 
@@ -1034,6 +1092,31 @@ fn invalid(message: &'static str) -> io::Error {
 
 fn closed() -> io::Error {
     io::Error::new(io::ErrorKind::NotConnected, "browser frame control closed")
+}
+
+/// Names and contents, as `ANSWER_PAGE_FILES` ends.
+#[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+fn push_files(record: &mut Vec<u8>, files: &[(String, Vec<u8>)]) -> io::Result<()> {
+    use cate_protocol::browser_host::{
+        MAX_PAGE_FILE_NAME_BYTES, MAX_PAGE_FILES, MAX_PAGE_FILES_BYTES,
+    };
+    let total: usize = files.iter().map(|(_, bytes)| bytes.len()).sum();
+    if files.len() > MAX_PAGE_FILES
+        || total > MAX_PAGE_FILES_BYTES
+        || files
+            .iter()
+            .any(|(name, _)| !(1..=MAX_PAGE_FILE_NAME_BYTES).contains(&name.len()))
+    {
+        return Err(invalid("invalid files for a browser page"));
+    }
+    record.push(files.len() as u8);
+    for (name, bytes) in files {
+        record.extend_from_slice(&(name.len() as u16).to_be_bytes());
+        record.extend_from_slice(name.as_bytes());
+        record.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+        record.extend_from_slice(bytes);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

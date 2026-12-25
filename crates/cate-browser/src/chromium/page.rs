@@ -2,10 +2,12 @@
 //! the desktop has seen. Everything here runs on the main thread.
 use super::{announce, host, native, native::Pictures};
 use cate_protocol::browser_host::{
-    PageHistoryDirection, PageHistoryState, PageLoad, PageState, ProbeFrameStatus,
+    PAGE_STATE_NEWS, PageHistoryDirection, PageHistoryState, PageLoad, PageState, ProbeFrameStatus,
     valid_page_navigation_url, valid_page_title,
 };
-use cef::{Browser, BrowserHost, BrowserSettings, ImplBrowser, ImplBrowserHost, WindowInfo};
+use cef::{
+    Browser, BrowserHost, BrowserSettings, ImplBrowser, ImplBrowserHost, ImplFrame, WindowInfo,
+};
 use std::{
     cell::{Cell, RefCell, RefMut},
     collections::HashMap,
@@ -14,6 +16,8 @@ use std::{
 };
 
 mod devtools;
+mod downloads;
+mod files;
 mod handlers;
 mod input;
 mod load;
@@ -23,6 +27,7 @@ mod popup;
 mod requests;
 
 pub(super) use devtools::{Evaluated, pixels};
+pub(super) use downloads::{cancel as cancel_download, list as downloads, save_in};
 pub(super) use input::Pressed;
 pub(super) use load::Icon;
 pub(super) use opened::take as take_opened;
@@ -75,6 +80,7 @@ pub(super) struct Page {
     devtools: RefCell<devtools::DevTools>,
     keys: RefCell<input::Keys>,
     popup: RefCell<popup::Popup>,
+    lent: RefCell<Option<files::Lent>>,
 }
 
 struct State {
@@ -82,8 +88,10 @@ struct State {
     slot: Option<u64>,
     /// It shows the PDF of this address and goes nowhere else.
     pdf: Option<String>,
-    /// The desktop was told and has not looked since.
+    /// The desktop was told of a picture and has not looked since.
     announced: bool,
+    /// The same for everything `report` and the other questions tell.
+    told: bool,
     wanted: Option<Wanted>,
     /// In pixels of the display.
     size: (u16, u16),
@@ -131,6 +139,7 @@ impl Default for State {
             slot: None,
             pdf: None,
             announced: false,
+            told: false,
             wanted: None,
             size: (800, 600),
             scale: 1.0,
@@ -179,6 +188,7 @@ pub(super) fn page(key: u64) -> Rc<Page> {
                     devtools: RefCell::default(),
                     keys: RefCell::default(),
                     popup: RefCell::default(),
+                    lent: RefCell::default(),
                 })
             })
             .clone()
@@ -191,9 +201,17 @@ pub(super) fn close(key: u64) {
     let opened = std::mem::take(&mut page.state().opened);
     page.state().slot = None;
     page.requests.borrow_mut().clear();
-    match page.host() {
-        Some(host) => host.close_browser(1),
-        None => gone(key),
+    if !CLOSING.get() && downloads::running(key) {
+        // A download goes on when its tab is closed, but the page does not.
+        page.set_hidden(true);
+        if let Some(frame) = page.browser().and_then(|browser| browser.main_frame()) {
+            frame.load_url(Some(&"about:blank".into()));
+        }
+    } else {
+        match page.host() {
+            Some(host) => host.close_browser(1),
+            None => gone(key),
+        }
     }
     for opened in opened {
         close(opened.key);
@@ -233,8 +251,23 @@ impl Page {
         self.browser()?.host()
     }
 
-    /// Something of this page changed.
+    /// More of this page changed than its picture.
     fn changed(&self) {
+        let mut state = self.state();
+        let Some(slot) = state.slot else {
+            drop(state);
+            // A page that waits for its tab is told of by the one that opened it.
+            if let Some(opener) = opened::opener(self.key) {
+                opener.changed();
+            }
+            return;
+        };
+        if !std::mem::replace(&mut state.told, true) {
+            announce(slot | PAGE_STATE_NEWS);
+        }
+    }
+
+    fn painted(&self) {
         let mut state = self.state();
         if let Some(slot) = state.slot
             && !std::mem::replace(&mut state.announced, true)
@@ -320,18 +353,18 @@ impl Page {
         state.painted = true;
         state.pictures += 1;
         drop(state);
-        self.changed();
-    }
-
-    pub(super) fn release_picture(&self) {
-        if let Some(pictures) = self.pictures.borrow_mut().as_mut() {
-            pictures.release();
-        }
+        self.painted();
     }
 
     pub(super) fn frame(self: &Rc<Self>, wanted: Wanted, mode: Mode, sequence: u64) -> Frame {
-        self.state().announced = false;
-        let current = self.state().wanted.clone();
+        let mut state = self.state();
+        state.announced = false;
+        if state.pdf.is_some() {
+            // Nobody asks a PDF for more than its picture.
+            state.told = false;
+        }
+        let current = state.wanted.clone();
+        drop(state);
         if let Some(current) = &current {
             let next = mode == Mode::Adopt;
             if next && current.navigation.checked_add(1) != Some(wanted.navigation)
@@ -405,11 +438,7 @@ impl Page {
         if state.halted.is_some() && mode != Mode::Adopt || state.awaiting || !state.painted {
             return Frame::Unchanged;
         }
-        let loaded = !state.loading
-            && state.halted.is_none()
-            // A PDF is no document of the history.
-            && state.pdf.is_none()
-            && state.address == wanted.url;
+        let loaded = Self::loaded(&state, &wanted.url);
         let title = state.title.clone().filter(|_| loaded);
         let report = loaded.then(|| title.clone());
         if mode == Mode::Changed
@@ -426,13 +455,35 @@ impl Page {
         if !published {
             return Frame::Failed;
         }
-        state.published = Some(state.pictures);
+        let shown = state.pictures;
+        let first = state.published.replace(shown).is_none();
         state.reported = report;
         if mode == Mode::Adopt {
             state.offered = None;
         }
         state.wanted = Some(wanted);
+        drop(state);
+        if first {
+            // Before it there was nothing to tell.
+            self.changed();
+        }
         Frame::Published { loaded, title }
+    }
+
+    fn loaded(state: &State, wanted: &str) -> bool {
+        !state.loading
+            && state.halted.is_none()
+            // A PDF is no document of the history.
+            && state.pdf.is_none()
+            && state.address == wanted
+    }
+
+    /// The title of a page the desktop does not look at. The next one is news.
+    pub(super) fn title(&self) -> Option<String> {
+        let mut state = self.state();
+        state.told = false;
+        let wanted = &state.wanted.as_ref()?.url;
+        state.title.clone().filter(|_| Self::loaded(&state, wanted))
     }
 
     fn resize(&self, size: (u16, u16)) {
@@ -466,12 +517,19 @@ impl Page {
         Ok(())
     }
 
-    /// A hidden page draws nothing.
+    /// A hidden page draws nothing and keeps no picture, which take several
+    /// megabytes each.
     pub(super) fn set_hidden(&self, hidden: bool) {
         let before = std::mem::replace(&mut self.state().hidden, hidden);
-        if before != hidden
-            && let Some(host) = self.host()
-        {
+        if before == hidden {
+            return;
+        }
+        if hidden {
+            self.state().painted = false;
+            self.pictures.borrow_mut().take();
+            self.popup.borrow_mut().forget_pictures();
+        }
+        if let Some(host) = self.host() {
             host.was_hidden(hidden.into());
             if !hidden {
                 host.invalidate(cef::PaintElementType::VIEW);
@@ -487,8 +545,13 @@ impl Page {
         if let Some(host) = self.host() {
             if closes || CLOSING.get() {
                 host.close_browser(1);
-            } else if hidden {
-                host.was_hidden(1);
+            } else {
+                // A page another one opened was made before it could ask for
+                // its size, which its scripts read while it loads.
+                host.was_resized();
+                if hidden {
+                    host.was_hidden(1);
+                }
             }
         }
     }
@@ -498,6 +561,7 @@ impl Page {
         self.hang_up();
         self.keys.borrow_mut().page_left();
         self.browser.borrow_mut().take();
+        downloads::page_ended(self.key);
         if self.state().slot.is_none() || CLOSING.get() {
             if let Some(opener) = opened::opener(self.key) {
                 opener
@@ -557,7 +621,8 @@ impl Page {
 
     pub(super) fn report(&self, navigation: u64) -> Result<PageState, ProbeFrameStatus> {
         self.wanted(navigation)?;
-        let state = self.state();
+        let mut state = self.state();
+        state.told = false;
         Ok(PageState {
             cursor: state.cursor.into(),
             request: self.requests.borrow().request(),
@@ -600,4 +665,32 @@ fn page_title(title: &str, address: &str) -> Option<String> {
         title == address || title == rest || title == rest.trim_end_matches('/')
     });
     (!address_again && !title.is_empty() && valid_page_title(title)).then(|| title.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_that_waits_for_its_tab_is_told_of_by_its_opener() {
+        let opener = page(u64::MAX - 1);
+        opener.show_in(1);
+        let waiting = opener.opens().expect("room for a page");
+        page(waiting).went_to("http://example.test/".into());
+        assert!(opener.state().told);
+    }
+
+    #[test]
+    fn a_hidden_page_keeps_no_pictures() {
+        let page = page(u64::MAX);
+        *page.pictures.borrow_mut() = Some(Pictures::empty());
+        page.state().painted = true;
+        page.state().published = Some(1);
+        page.set_hidden(true);
+        assert!(page.pictures.borrow().is_none());
+        // Shown again, the desktop waits for a new one.
+        page.set_hidden(false);
+        assert!(!page.state().painted);
+        assert!(page.state().published.is_some());
+    }
 }

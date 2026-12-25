@@ -13,6 +13,13 @@ pub(super) struct Popup {
     shown: bool,
 }
 
+impl Popup {
+    pub(super) fn forget_pictures(&mut self) {
+        self.pictures = None;
+        self.painted = false;
+    }
+}
+
 impl Page {
     pub(super) fn popup_at(&self, x: i32, y: i32) {
         let scale = self.state().scale;

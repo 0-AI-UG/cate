@@ -7,6 +7,7 @@ use super::{
     slots::{FrameLease, PageSlots, SlotError},
 };
 use cate_protocol::browser_host::{self as wire, *};
+use serde_json::json;
 use std::{
     io::{self, Read, Write},
     num::NonZeroU64,
@@ -108,6 +109,16 @@ impl crate::Pages for Pages {
                 }
                 status(output, key.map(drop).ok_or(ProbeFrameStatus::Stale))
             }
+            PAGE_TITLE => {
+                let page = NonZeroU64::new(number(input)?)
+                    .and_then(|id| self.slots.get(id).copied())
+                    .ok_or(ProbeFrameStatus::Stale);
+                let title = match page {
+                    Ok(key) => ask(move || Ok(page::page(key).title()))?,
+                    Err(refused) => Err(refused),
+                };
+                reply_long(output, title.map(|title| json!(title).to_string().into()))
+            }
             SET_PAGE_PROXY => {
                 let length = usize::from(short(input)?);
                 if length > MAX_PAGE_PROXY_BYTES {
@@ -121,6 +132,23 @@ impl crate::Pages for Pages {
                     followed.then_some(()).ok_or(ProbeFrameStatus::Unavailable),
                 )
             }
+            SAVE_DOWNLOADS_IN => {
+                let length = usize::from(short(input)?);
+                let folder = PathBuf::from(text(payload(input, length)?)?);
+                if !folder.is_absolute() || !folder.is_dir() {
+                    return status(output, Err(ProbeFrameStatus::Unavailable));
+                }
+                ask(move || page::save_in(folder))?;
+                status(output, Ok(()))
+            }
+            PAGE_DOWNLOADS => {
+                let downloads = ask(page::downloads)?;
+                reply_long(output, Ok(serde_json::to_vec(&downloads)?))
+            }
+            CANCEL_PAGE_DOWNLOAD => {
+                let id = number(input)?;
+                status(output, ask(move || page::cancel_download(id))?)
+            }
             TAKE_OPENED_PAGE => {
                 let id = number(input)?;
                 let taken = self.take_opened(id)?;
@@ -128,13 +156,6 @@ impl crate::Pages for Pages {
             }
             RELEASE_PROBE_FRAME => {
                 let released = self.lease.release(number(input)?);
-                if released && let Ok(key) = self.selected() {
-                    post(move || {
-                        if let Some(page) = page::get(key) {
-                            page.release_picture();
-                        }
-                    });
-                }
                 status(
                     output,
                     released.then_some(()).ok_or(ProbeFrameStatus::Stale),
@@ -285,6 +306,17 @@ impl crate::Pages for Pages {
                     page.answer_files(navigation, &folder, files)
                 })
             }
+            GIVE_PAGE_FILES => {
+                let navigation = number(input)?;
+                let used = PageFilesUse::decode(byte(input)?)
+                    .ok_or_else(|| invalid("use of page files"))?;
+                let at = (short(input)?, short(input)?);
+                let files = read_files(input)?;
+                let folder = self.profile.join("page-files");
+                self.reply(output, move |page| {
+                    page.give_files(navigation, used, at, &folder, files)
+                })
+            }
             GET_PAGE_HISTORY => {
                 let navigation = number(input)?;
                 match self.on_page(move |page| page.history(navigation))? {
@@ -367,7 +399,7 @@ impl crate::Pages for Pages {
                 | COPY_PDF_TEXT
                 | CLICK_PDF_LINK
                 | OPEN_PAGE_SLOT..=RELOAD_PAGE
-                | GET_PAGE_FAVICON..=SET_PAGE_PROXY
+                | GET_PAGE_FAVICON..=PAGE_TITLE
         )
     }
 }
