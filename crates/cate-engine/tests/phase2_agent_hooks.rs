@@ -10,6 +10,8 @@ mod agent_status;
 mod claude_interrupt;
 #[path = "phase2_agent_hooks/conversation_feed.rs"]
 mod conversation_feed;
+#[path = "phase2_agent_hooks/edit_capture.rs"]
+mod edit_capture;
 #[path = "phase2_agent_hooks/edit_store.rs"]
 mod edit_store;
 #[path = "phase2_agent_hooks/edit_turn.rs"]
@@ -61,7 +63,7 @@ use cate_protocol::{
     terminal_screen::Size,
     trust_rpc::TrustChange,
 };
-use cate_test_support::TestRun;
+use cate_test_support::{TestRun, commit_all};
 use cate_transport::{Frame, FrameReader, FrameWriter, NegotiatedConnection, connect_local};
 use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
 use tokio::{

@@ -1,4 +1,8 @@
 //! Dev-only isolated fixtures. Does not link engine, browser or desktop implementations.
+#[cfg(unix)]
+mod git;
+#[cfg(unix)]
+pub use git::commit_all;
 mod process;
 pub use process::FixtureProcess;
 #[cfg(unix)]
