@@ -280,8 +280,7 @@ turns the client core into snapshots that the app in `ios/` draws.
 profile. It draws pages, PDFs and diagrams, and routes loopback addresses to
 the runtime's machine.
 
-**Panels.** The types are terminal, editor, browser, review, canvas and
-surface. Each has:
+**Panels.** Terminal, editor, browser, review, canvas, surface. Each has:
 
 - a definition in `cate-model/src/panels.rs`: what the type is, and the hooks
   generic code asks instead of naming it;
