@@ -28,9 +28,9 @@ fn a_worktree_made_in_a_terminal_comes_and_goes_where_worktrees_are_listed() {
     app.click("AXButton", "Repository");
     app.wait_element("AXGroup", "Changed files");
     git(&project, &["worktree", "add", "--quiet", path, "topic"]);
-    app.wait_element("AXButton", "Changes worktree: made-outside");
+    app.wait_element("AXButton", "Changes worktree: topic");
     git(&project, &["worktree", "remove", path]);
-    app.wait_gone("AXButton", "Changes worktree: made-outside");
+    app.wait_gone("AXButton", "Changes worktree: topic");
 }
 
 /// Makes `name` on a commit of its own, `day` days into 2026.
@@ -108,7 +108,7 @@ fn the_branch_list_filters_checks_out_and_deletes_with_one_click() {
 
 impl App {
     /// Waits for an element whose label contains `part`.
-    fn wait_labelled_part(&mut self, part: &str) {
+    pub(super) fn wait_labelled_part(&mut self, part: &str) {
         self.wait_for(&format!("something named {part:?}"), |app| {
             app.elements()
                 .iter()

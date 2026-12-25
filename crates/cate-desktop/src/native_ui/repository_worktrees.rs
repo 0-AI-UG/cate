@@ -1,4 +1,4 @@
-use super::{RepositoryAction, RepositoryPane, bind_button_action, file_path_label};
+use super::{CheckoutNames, RepositoryAction, RepositoryPane, bind_button_action, file_path_label};
 use cate_protocol::{
     file_rpc::FilePath,
     repository_rpc::{
@@ -135,6 +135,8 @@ impl WorktreeView {
     pub(super) fn render(
         &self,
         current: Option<&WorktreeRepositorySelection>,
+        names: &CheckoutNames,
+        folder: &str,
         cx: &Context<RepositoryPane>,
     ) -> Div {
         let mut list = div()
@@ -146,7 +148,7 @@ impl WorktreeView {
             if inventory.repository_present {
                 list = list.child(self.row(
                     "repository-worktree-primary",
-                    "Primary checkout".into(),
+                    names.primary(folder),
                     None,
                     Some(if current.is_none() {
                         "changes"
@@ -172,7 +174,7 @@ impl WorktreeView {
                     let target = checkout.clone();
                     list = list.child(self.row(
                         format!("repository-worktree-{:?}", checkout.registration),
-                        file_path_label(&checkout.registration),
+                        names.linked(checkout),
                         Some(path),
                         selected.then_some("changes"),
                         move || RepositoryAction::ReviewWorktree(Box::new(target.clone())),

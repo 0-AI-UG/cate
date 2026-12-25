@@ -1,5 +1,6 @@
 use super::{
     bind_button_action,
+    checkout_names::CheckoutNames,
     design::{self, Glyph, MenuButton, MenuRow, Tipped},
     pull_requests::{PullRequestsIntent, PullRequestsScreen},
     repository_diff::{self, InlineDiff},
@@ -615,6 +616,7 @@ pub(super) struct RepositoryPane {
     branch_input: Option<RepositoryBranchInput>,
     branch_filter: Option<Entity<InputState>>,
     folder: (String, String),
+    names: CheckoutNames,
     /// The commit area stands beside the files.
     wide: bool,
 }
@@ -692,6 +694,7 @@ impl RepositoryPane {
             branch_input: None,
             branch_filter: None,
             folder: (String::new(), String::new()),
+            names: CheckoutNames::default(),
             wide: false,
         }
     }
@@ -700,6 +703,13 @@ impl RepositoryPane {
     pub fn with_folder(mut self, name: String, path: String) -> Self {
         self.folder = (name, path);
         self
+    }
+
+    pub fn update_names(&mut self, names: CheckoutNames, cx: &mut Context<Self>) {
+        if self.names != names {
+            self.names = names;
+            cx.notify();
+        }
     }
 
     pub fn opened_pull_request(&self) -> Option<&Arc<OpenedPullRequestView>> {
@@ -2341,7 +2351,7 @@ impl RepositoryPane {
         let primary = bind_button_action(
             chip(
                 "repository-chip-primary".into(),
-                "Primary checkout".into(),
+                self.names.primary(&self.folder.0),
                 self.folder.1.clone(),
                 current.is_none(),
             ),
@@ -2362,7 +2372,7 @@ impl RepositoryPane {
             bind_button_action(
                 chip(
                     format!("repository-chip-{:?}", checkout.registration),
-                    file_path_label(&checkout.registration),
+                    self.names.linked(checkout),
                     path,
                     current.is_some_and(|current| current.registration == checkout.registration),
                 ),
@@ -2722,7 +2732,12 @@ impl Render for RepositoryPane {
         }
         let body = if let Some(RepositorySources::Worktrees(worktrees)) = &self.snapshot.sources {
             worktrees
-                .render(self.snapshot.checkout.as_ref(), cx)
+                .render(
+                    self.snapshot.checkout.as_ref(),
+                    &self.names,
+                    &self.folder.0,
+                    cx,
+                )
                 .into_any_element()
         } else {
             let form = self.commit_form(cx);

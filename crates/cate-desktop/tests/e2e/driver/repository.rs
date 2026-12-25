@@ -357,7 +357,7 @@ fn the_dialog_names_the_repository_and_its_checkouts() {
     app.click("AXButton", "Changes worktree: topic");
     app.wait_element("AXButton", "there.txt");
     assert!(app.find("AXButton", "here.txt").is_none());
-    app.click("AXButton", "Changes worktree: Primary checkout");
+    app.click("AXButton", "Changes worktree: main");
     app.wait_element("AXButton", "here.txt");
 
     // The pull request list has its way to the GitHub settings, too.

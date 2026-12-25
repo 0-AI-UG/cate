@@ -384,6 +384,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Changed
 
+- Everything in the Rust desktop that names a checkout uses its label, else its branch, else its folder, also in the Repository view and in paired workspaces.
 - A connection starts at a port in the Rust desktop: the focused canvas panel shows one round dot outside the middle of the edge nearest to the pointer, as Electron does. A click on it, or Return with the keyboard on it, lists the panels to connect to, also those in tabs and on other canvases. The icon in every tab bar is gone.
 
 - Dragging from that port in the Rust desktop draws a curve to the pointer, outlines the panel it would connect to and ends at the side facing the source. Dropping on a panel that is already connected moves the line to the sides that face each other now. Escape cancels.

@@ -11,8 +11,8 @@
 //! the confirmation and the last error.
 
 use super::{
-    background::Background, repository::attached_branch, terminal_file_link::worktree_selection,
-    worker::admitted_epoch,
+    background::Background, checkout_names::folder_name, repository::attached_branch,
+    terminal_file_link::worktree_selection, worker::admitted_epoch,
 };
 use cate_client::TrustState;
 use cate_desktop::{DocumentTransportError, LocalReconnectSession, RepositoryRequests};
@@ -252,25 +252,17 @@ fn short_name(name: &FilePath) -> String {
     name.strip_prefix("refs/heads/").unwrap_or(name).to_owned()
 }
 
-fn worktree_label(document: &Document, id: &WorktreeId) -> String {
-    document.worktrees.get(id).map_or_else(
-        || id.as_str().to_owned(),
-        |worktree| {
-            worktree
-                .label
-                .clone()
-                .filter(|label| !label.is_empty())
-                .unwrap_or_else(|| {
-                    worktree
-                        .path
-                        .trim_end_matches('/')
-                        .rsplit('/')
-                        .next()
-                        .unwrap_or(&worktree.path)
-                        .to_owned()
-                })
-        },
-    )
+/// Its label, else `branch`, else its folder (Electron `worktreeLabel`).
+fn worktree_label(document: &Document, id: &WorktreeId, branch: Option<String>) -> String {
+    let Some(worktree) = document.worktrees.get(id) else {
+        return id.as_str().to_owned();
+    };
+    worktree
+        .label
+        .clone()
+        .filter(|label| !label.is_empty())
+        .or(branch)
+        .unwrap_or_else(|| folder_name(&worktree.path))
 }
 
 fn plural(count: usize, one: &str, many: &str) -> String {
@@ -311,7 +303,7 @@ fn merge_confirmation(
         ),
         detail: format!(
             "Merges the work in “{}” into the primary checkout.",
-            worktree_label(document, id)
+            worktree_label(document, id, Some(short_branch(source)))
         ),
         confirm: "Merge",
         action: Confirmed::Merge {
@@ -416,12 +408,13 @@ fn discard_confirmation(
             Checkout::Known(summary) => Some(summary),
             Checkout::Missing | Checkout::Unknown => None,
         };
+        let branch = shown
+            .as_ref()
+            .and_then(|summary| summary.branch.as_ref())
+            .map(short_name);
         entries.push(Discard {
-            label: worktree_label(document, id),
-            branch: shown
-                .as_ref()
-                .and_then(|summary| summary.branch.as_ref())
-                .map(short_name),
+            label: worktree_label(document, id, branch.clone()),
+            branch,
             request: DiscardWorktreeRequest {
                 worktree: id.clone(),
                 shown,
@@ -849,8 +842,12 @@ async fn selection(
         .call::<rpc::Worktrees>(&())
         .await
         .map_err(|error| failed("Reading the worktrees", &error))?;
-    worktree_selection(document, &inventory, id)
-        .ok_or_else(|| format!("Cate could not verify “{}”.", worktree_label(document, id)))
+    worktree_selection(document, &inventory, id).ok_or_else(|| {
+        format!(
+            "Cate could not verify “{}”.",
+            worktree_label(document, id, None)
+        )
+    })
 }
 
 fn busy_checkout(id: &Option<WorktreeId>) -> WorktreeBusy {
