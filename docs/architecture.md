@@ -262,8 +262,8 @@ reports success, and a gate that is not implemented fails.
   runtime owns it and its outcome is state.
 - A panel's context is compiled when its prompt goes, from what flows to it
   through relations. Position connects nothing.
-- What an agent edited comes from what its tools reported. What Cate cannot
-  know is marked as such, never guessed.
+- What an agent edited comes from snapshots of its checkout during its tool
+  calls. What Cate cannot know is marked as such, never guessed.
 
 **Client core** (`cate-client`) is everything a client needs that is not
 drawing: the document projection and undo, reconnecting, one connection type
