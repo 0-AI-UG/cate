@@ -114,8 +114,6 @@ struct Computer: Decodable, Equatable, Identifiable {
     let connection: Connection
     /// Keep-awake there; nil while not connected.
     let power: PowerState?
-    /// What happens to its workspaces when the person closes Cate; nil while
-    /// not connected.
     /// This phone's pushes from it; nil until registered.
     let push: PushStatus?
 }

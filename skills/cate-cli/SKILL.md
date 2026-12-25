@@ -5,8 +5,8 @@ description: Read this skill before the first `cate` command, the CLI on PATH in
 
 # Cate CLI
 
-`cate` talks to the workspace's runtime over the local socket named by
-`CATE_SOCKET`, authenticated by `CATE_TOKEN`, a per-terminal token that also
+`cate` talks to the Cate of the workspace's computer over the local socket
+named by `CATE_SOCKET`, authenticated by `CATE_TOKEN`, a per-terminal token that also
 names the calling panel. It works the same when the workspace lives on
 another machine. If either variable is missing, `cate` exits 3 and says so:
 you are not in a Cate terminal, so this skill does not apply.

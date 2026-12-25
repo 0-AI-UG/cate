@@ -51,11 +51,6 @@ export function otherClientsOf(workspaceId: string): readonly PresenceClient[] {
 
 const NO_CLIENTS: readonly PresenceClient[] = []
 
-/** The workspaces with a document store, in attach order. */
-export function documentWorkspaceIds(): string[] {
-  return [...open.keys()]
-}
-
 export function subscribeDocumentStores(listener: () => void): () => void {
   listeners.add(listener)
   return () => { listeners.delete(listener) }

@@ -17,7 +17,7 @@ final class LoopbackPorts {
     weak var core: CoreHost?
     private var forwards: [Int: Forward] = [:]
 
-    /// Forwards `port` to the workspace's runtime; resolves once this phone
+    /// Forwards `port` to the workspace's computer; resolves once this phone
     /// listens there (or could not: something else holds the port).
     func forward(_ port: Int, to workspaceId: String) async {
         guard let core, let nwPort = NWEndpoint.Port(rawValue: UInt16(clamping: port)), port > 0 else { return }

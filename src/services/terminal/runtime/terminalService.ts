@@ -159,7 +159,7 @@ export interface TerminalService {
   onExit(observer: ExitObserver): () => void
   onActivity(observer: ActivityObserver): () => void
 
-  /** Daemon shutdown: saves every screen, hangs up every shell (its jobs
+  /** The workspace closes: saves every screen, hangs up every shell (its jobs
    *  too), then kills what is left. */
   shutdown(): Promise<void>
 }

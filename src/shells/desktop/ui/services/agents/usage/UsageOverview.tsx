@@ -1,5 +1,5 @@
-// The usage overview: the agent CLIs' tokens, API-equivalent cost and
-// subscription limits of the shown workspace, as its runtime totals them.
+// The usage overview: the agent CLIs' tokens and API-equivalent cost in
+// the shown workspace, and the subscription limits of its computer's accounts.
 
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { ChevronDown, CircleAlert, CircleDashed, RotateCw } from 'lucide-react'

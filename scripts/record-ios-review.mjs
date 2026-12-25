@@ -108,7 +108,7 @@ const initial = await controls()
 const pairingCode = values['pairing-code-file'] ? (await readFile(values['pairing-code-file'], 'utf8')).trim() : undefined
 if (pairingCode !== undefined) {
   if (!/^[A-Z2-7]{4}(?:-[A-Z2-7]{4}){8}$/.test(pairingCode)) throw new Error('Invalid pairing code format')
-  if (!initial.some(a => a.name === 'Join a workspace')) throw new Error('Open the Join a workspace sheet before running the pairing plan')
+  if (!initial.some(a => a.name === 'Connect a computer')) throw new Error('Open the Connect a computer sheet before running the pairing plan')
 } else if (!initial.some(a => a.name === 'cate-review-demo') || !initial.some(a => a.name === 'Canvas')) {
   throw new Error('Open the cate-review-demo workspace canvas before running a plan')
 }

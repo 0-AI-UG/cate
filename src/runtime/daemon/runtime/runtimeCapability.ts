@@ -9,7 +9,6 @@ export interface RuntimeCapabilityDeps {
   machineId: string
   /** The machine's name, shown to paired devices. */
   machineName: string
-  /** The machine sleeps on its own. */
   version: string
   /** The machine's own channels. */
   rpc: RpcServer

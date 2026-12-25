@@ -2,9 +2,9 @@
 //
 // - `local`: two Electron instances with their own userData on one HOME, so
 //   both dial the same runtime socket.
-// - `network`: B has its own HOME, pairs through the link A's "Connect a
-//   device" made (`pairing.createSecret`) and connects over the LAN WebSocket inside
-//   the Noise layer.
+// - `network`: B has its own HOME, pairs with the code A's Share dialog shows
+//   (`pairing.createSecret`) and connects over the LAN WebSocket inside the
+//   Noise layer.
 //
 // Every spec runs over both. A is the machine that holds the workspace; the
 // runtime runs from `fullRuntimeInstall` (ripgrep, the `cate` CLI).

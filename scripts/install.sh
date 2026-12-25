@@ -127,4 +127,4 @@ case ":$PATH:" in
   *":$bin_dir:"*) ;;
   *) echo "Add $bin_dir to your PATH, for example: echo 'export PATH=\"$bin_dir:\$PATH\"' >> ~/.profile" ;;
 esac
-echo "Serve a workspace with: cate serve [path] [--connect]"
+echo "Share this computer with: cate serve [folder...] [--connect]"

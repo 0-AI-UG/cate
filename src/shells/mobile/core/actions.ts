@@ -10,6 +10,7 @@ import { openAgentChanges } from '@panels/review/client'
 import { fsClient } from '@workspace/files/client'
 import { base64ToBytes } from '@workspace/files/contract'
 import type { MobileActionResult, MobileCoreMethods } from '../contract'
+import { attempt } from './attempt'
 import type { MobileConversations } from './conversations'
 import { placementOptions } from './placement'
 
@@ -20,17 +21,6 @@ type Handlers<M extends keyof MobileCoreMethods> = {
 export type ActionMethod =
   | 'agents.watch' | 'agents.unwatch' | 'agents.more' | 'agents.send' | 'agents.withdraw' | 'agents.attach' | 'agents.interrupt'
   | 'agents.choices' | 'agents.start' | 'agents.review'
-
-const ok: MobileActionResult = { ok: true }
-
-async function attempt(work: () => Promise<unknown>): Promise<MobileActionResult> {
-  try {
-    await work()
-    return ok
-  } catch (error) {
-    return { ok: false, message: errorMessage(error) }
-  }
-}
 
 /** A worktree name for a new agent: its prompt's first words, and a suffix
  *  so two agents with the same start do not collide. */

@@ -191,8 +191,7 @@ export interface MobileWorktree {
   /** `worktreeLabel`: its label, else its folder's name. */
   label: string
   /** Its color in the active theme (`worktreeColor`), as `#rrggbbaa`: the
-   *  outline of its panels' tiles (their wash is `MobilePanel.tint`). Null
-   *  when its color names nothing in the theme. */
+   *  outline of its panels' tiles. Null when its color names nothing in the theme. */
   color: string | null
   isPrimary: boolean
 }

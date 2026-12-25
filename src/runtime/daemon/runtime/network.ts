@@ -1,7 +1,8 @@
-// Network access of the machine, driven by the `runtimeNetwork` setting: `sameNetwork` listens on a LAN port and advertises over
-// mDNS; `cateConnect` does that too and keeps a registration with Cate
-// Connect, so a device on the same network still connects directly. `off`
-// closes the listeners and drops every network connection.
+// Network access of the machine, driven by the `runtimeNetwork` setting:
+// `sameNetwork` listens on a LAN port and advertises over mDNS; `cateConnect`
+// does that too and keeps a registration with Cate Connect, so a device on the
+// same network still connects directly. `off` closes the listeners and drops
+// every network connection.
 
 import type { Logger } from '@kernel/log/contract'
 import type { RuntimeEndpoints } from '@runtime/data/contract'

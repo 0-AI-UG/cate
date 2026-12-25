@@ -60,7 +60,7 @@ function openingTags(text: string, tag: RegExp): { line: number; attrs: string; 
  *  chrome, a tab that is only its favicon, and the marks inside a row. */
 const OWN_FIELDS = ['panels/browser/BrowserView.tsx']
 const OWN_ICON_BUTTONS = [
-  'app/onboarding/OnboardingTour.tsx', 'app/sidebar/ShareSlot.tsx', 'app/sidebar/WorkspaceRow.tsx',
+  'app/onboarding/OnboardingTour.tsx', 'app/sidebar/WorkspaceRow.tsx',
   'client/layout/canvas/CanvasToolbar.tsx', 'client/layout/canvas/ScreenshotDrawing.tsx', 'client/layout/canvas/ScreenshotsButton.tsx',
   'panels/browser/parts/BrowserTabStrip.tsx', 'panels/terminal/AgentStatusLine.tsx', 'services/agents/AgentFlyout.tsx',
   'workspace/relations/RelationRemoveMark.tsx', 'renderer/WindowChrome.tsx',

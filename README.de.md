@@ -61,9 +61,9 @@ Alles andere findest du unter `Cmd+K`. Tastenkürzel lassen sich in den Einstell
 
 ## Geräte verbinden
 
-Cate läuft auf jedem Computer im Hintergrund und stellt alle Workspaces darauf bereit. Mit **Connect a Device** koppelst du ein weiteres Gerät, im selben Netzwerk oder von überall über Cate Connect. Ein verbundenes Gerät kann jeden Workspace auf diesem Computer öffnen und ihn in deinem Namen nutzen; entfernst du es, wird es sofort getrennt.
+Cate läuft auf jedem Computer im Hintergrund und stellt alle Workspaces darauf bereit. Mit **Share** koppelst du ein weiteres Gerät, im selben Netzwerk oder von überall über Cate Connect. Ein verbundenes Gerät kann jeden Workspace auf diesem Computer öffnen und ihn in deinem Namen nutzen; entfernst du es, wird es sofort getrennt.
 
-Settings → Availability legt fest, was beim Beenden von Cate passiert: laufende Arbeit abschließen und stoppen, verfügbar bleiben oder sofort stoppen. Cate hält deine Computer für dich auf derselben Version.
+Wenn du Cate beendest, machen Agents ihre Arbeit fertig, danach stoppt der Workspace. Cate fragt vorher, wenn dabei ein Befehl enden würde. Mit Keep awake läuft alles weiter, und auf einem Server laufen Workspaces einfach weiter. Cate hält deine Computer für dich auf derselben Version.
 
 ## Mitmachen
 

@@ -22,8 +22,6 @@ import { createMobileClientUi } from './clientUi'
 import { createMobileLinks } from './links'
 import { installMobileCloseWork } from './close'
 import { noteClientActivity } from '@client/document'
-import { createMachineSettingsMirrors } from '@kernel/settings/client'
-import { machineSettingsTable } from '@panels/settings'
 
 declare global {
   interface Window {
@@ -39,8 +37,7 @@ async function start(): Promise<void> {
   const client = await bootMobileClient(bridge)
   const views = createMobileViews(bridge)
   const agents = createMobileAgents(client, bridge)
-  const machineSettings = createMachineSettingsMirrors(machineSettingsTable)
-  const computers = createMobileComputers(client, machineSettings)
+  const computers = createMobileComputers(client)
   const threads = createMobileThreads(client)
   const appearance = createMobileAppearance(client)
   const api = createCoreApi(client, {

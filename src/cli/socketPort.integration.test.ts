@@ -97,6 +97,6 @@ describe('cate CLI over the local socket', () => {
   it('reports an unreachable socket', async () => {
     const result = await cli(['version'], { CATE_SOCKET: path.join(os.tmpdir(), 'no-such-cate.sock'), CATE_TOKEN: `${WORKSPACE}.t` })
     expect(result.code).toBe(3)
-    expect(result.err[0]).toMatch(/cannot reach the workspace runtime/)
+    expect(result.err[0]).toMatch(/cannot reach Cate at/)
   })
 })

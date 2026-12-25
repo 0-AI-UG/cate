@@ -1,7 +1,7 @@
 // What leaving or stopping workspaces would end. Every machine decides for
 // itself whether a workspace closes once this device leaves it
-// (`workspaces.whenLeft`: other devices, keep-awake requests, a server); the client only collects the answers, so a shell can warn before
-// work ends.
+// (`workspaces.whenLeft`: other devices, keep-awake requests, a server); the
+// client only collects the answers, so a shell can warn before work ends.
 
 import { folderName, overlapWords, type Connections, type WorkspaceConnection } from '@client/connections'
 import { nestedRefusalOf, type RunningWork } from '@runtime/workspaces/contract'

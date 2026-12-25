@@ -66,14 +66,6 @@ export { registerWorkspaceViews } from './workspace/views'
 
 // Settings.
 export { SettingsWindow, type SettingsWindowProps } from './settings/SettingsWindow'
-export {
-  registerSettingsPage,
-  settingsPages,
-  useSettingsPages,
-  type SettingsPage,
-  type SettingsPageProps,
-} from './settings/registry'
-export { DEFAULT_SETTINGS_PAGES, registerDefaultSettingsPages } from './settings/defaultPages'
 
 // Notifications (display of runtime notification events).
 export * from './notifications'

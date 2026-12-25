@@ -1,8 +1,8 @@
-// The client core's one entry: every shell starts it
-// once with its transports, device and features, and gets the connections
-// and the list of machines with their workspaces. It fills the client layer's slots itself (the
-// session source, page operations, documents), so a shell installs none of
-// them. The panel index and capability list come in from the shell, which
+// The client core's one entry: every shell starts it once with its
+// transports, device and features, and gets the connections and the list of
+// machines with their workspaces. It fills the client layer's slots itself
+// (the session source, page operations, documents), so a shell installs none
+// of them. The panel index and capability list come in from the shell, which
 // may import the panels layer.
 
 import type { AnyCapability, ClientFeature, DeviceInfo } from '@kernel/rpc/contract'

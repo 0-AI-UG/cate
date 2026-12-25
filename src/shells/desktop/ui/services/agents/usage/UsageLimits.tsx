@@ -1,5 +1,5 @@
 // The overview's Limits view: the subscription quota of every account the
-// workspace's agent CLIs are signed in to, as its runtime reports it.
+// computer's agent CLIs are signed in to.
 // Countdowns anchor to the render time instead of ticking.
 
 import { useState, type ReactNode } from 'react'

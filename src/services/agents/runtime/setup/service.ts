@@ -45,15 +45,14 @@ export interface AgentSetupService {
   watch(listener: (state: AgentAvailability) => void): () => void
   inspect(refresh?: boolean): Promise<AgentSetupSnapshot>
   begin(input: { agentId: AgentId; action: 'login' | 'install' }): Promise<AgentSetupOperation>
-  operation(id: string): AgentSetupOperation | null
   cancel(id: string): { ok: true }
   dispose(): void
 }
 export function createAgentSetup(deps: AgentSetupDeps): AgentSetupService {
   const state = createJsonStateFile<SetupState>({ file: path.join(deps.agentsDir, 'setup.json'), defaults: empty, normalize, mode: 0o600 })
   state.load()
-  // A daemon restart cannot claim to still own a previous installation/login.
-  state.update((s) => ({ ...s, operations: Object.fromEntries(Object.entries(s.operations).map(([id, op]) => [id, op.status === 'running' ? { ...op, status: 'failed', message: 'Cate restarted. Refresh account status before trying again.' } : op])) }))
+  // An install or sign-in still running when the workspace last closed ended with it.
+  state.update((s) => ({ ...s, operations: Object.fromEntries(Object.entries(s.operations).map(([id, op]) => [id, op.status === 'running' ? { ...op, status: 'failed', message: 'The workspace closed before this finished. Refresh account status before trying again.' } : op])) }))
   const { platform } = deps.clis
   const terminalIds = new Map<string, string>()
   const requireAgent = (agentId: AgentId) => { if (!isAgentId(agentId)) throw new RpcError('rejected', 'Unsupported agent.') }
@@ -167,7 +166,6 @@ export function createAgentSetup(deps: AgentSetupDeps): AgentSetupService {
       } catch { finish(op.id, 'failed', 'The setup terminal could not be started.') }
       return { ...state.get().operations[op.id] }
     },
-    operation(id) { deps.trust.requireTrusted(); const op = state.get().operations[id]; return op ? { ...op } : null },
     cancel(id) { deps.trust.requireTrusted(); const terminalId = terminalIds.get(id); finish(id, 'cancelled'); if (terminalId) { if (deps.terminal.kill) deps.terminal.kill(terminalId); else deps.terminal.write(terminalId, '\x03') } return { ok: true } },
     dispose() { disposed = true; offClis?.(); listeners.clear(); offEnv(); offExit(); offLaunch(); state.dispose() },
   }

@@ -61,9 +61,9 @@ Ouvrez un dossier et il devient un espace de travail. Rien à configurer.
 
 ## Associer des appareils
 
-Cate tourne en arrière-plan sur chaque ordinateur et en sert tous les espaces de travail. Choisissez **Connect a Device** pour associer un autre appareil, sur le même réseau ou depuis n’importe où via Cate Connect. Un appareil associé peut ouvrir tous les espaces de cet ordinateur et l’utiliser en votre nom, et le retirer le déconnecte immédiatement.
+Cate tourne en arrière-plan sur chaque ordinateur et en sert tous les espaces de travail. Choisissez **Share** pour associer un autre appareil, sur le même réseau ou depuis n’importe où via Cate Connect. Un appareil associé peut ouvrir tous les espaces de cet ordinateur et l’utiliser en votre nom, et le retirer le déconnecte immédiatement.
 
-Settings → Availability définit ce qui se passe quand vous quittez Cate : terminer le travail en cours puis s’arrêter, rester disponible, ou s’arrêter tout de suite. Cate garde vos ordinateurs à la même version pour vous.
+Quand vous quittez Cate, les agents terminent leur travail, puis l’espace de travail s’arrête. Cate demande d’abord si une commande devait être interrompue. Keep awake garde tout en marche, et sur un serveur les espaces de travail continuent simplement de tourner. Cate garde vos ordinateurs à la même version pour vous.
 
 ## Contribuer
 

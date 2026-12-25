@@ -1,17 +1,15 @@
 // The computers this phone is connected with: what each says about itself
-// (keep-awake, what happens when the person closes Cate) and this phone's one
-// push registration there, with the core API that connects, changes and
-// forgets them.
+// (keep-awake) and this phone's one push registration there, with the core API
+// that connects, changes and forgets them.
 
 import type { MachineConnection } from '@client/connections'
 import { forgetWarning, overlapOf, pairErrorMessage, pairMachine, stopWorkspaceWarning } from '@client/machines'
 import { errorMessage } from '@kernel/interaction'
 import { mirrorChannel, type ChannelMirror } from '@kernel/rpc/client'
-import type { MachineSettingsMirrors } from '@kernel/settings/client'
-import type { MachineSettings } from '@panels/settings'
 import type { PowerState } from '@runtime/power/contract'
 import type { PushStatus } from '@runtime/push/contract'
-import type { MobileActionResult, MobileCoreMethods, MobileMachine } from '../contract'
+import type { MobileCoreMethods, MobileMachine } from '../contract'
+import { attempt } from './attempt'
 import type { MobileClient } from './boot'
 
 export interface PushDevice {
@@ -42,7 +40,7 @@ interface Live {
  *  Connect registers a moment after network access changes. */
 const PUSH_RETRY_MS = 15_000
 
-export function createMobileComputers(client: Pick<MobileClient, 'connections'>, settings: MachineSettingsMirrors<MachineSettings>): MobileComputers {
+export function createMobileComputers(client: Pick<MobileClient, 'connections'>): MobileComputers {
   const live = new Map<MachineConnection, Live>()
   const listeners = new Set<() => void>()
   let device: PushDevice | null = null
@@ -116,8 +114,7 @@ export function createMobileComputers(client: Pick<MobileClient, 'connections'>,
   return {
     facts(key) {
       const [machine, entry] = find(key) ?? []
-      const mirror = settings.of(key)
-      if (!entry || !mirror?.known() || machine?.getState().kind !== 'connected') return { power: null, push: null }
+      if (!entry || machine?.getState().kind !== 'connected') return { power: null, push: null }
       return {
         power: entry.power,
         push: entry.push,
@@ -130,11 +127,7 @@ export function createMobileComputers(client: Pick<MobileClient, 'connections'>,
     refreshPush: (key) => find(key)?.[1].refreshPush(),
     subscribe(listener) {
       listeners.add(listener)
-      const offSettings = settings.subscribe(listener)
-      return () => {
-        listeners.delete(listener)
-        offSettings()
-      }
+      return () => { listeners.delete(listener) }
     },
   }
 }
@@ -146,15 +139,6 @@ type ComputerMethod =
 
 type Handlers = {
   [K in ComputerMethod]: (params: MobileCoreMethods[K]['params']) => Promise<MobileCoreMethods[K]['result']>
-}
-
-export async function attempt(work: () => Promise<unknown>, words = errorMessage): Promise<MobileActionResult> {
-  try {
-    await work()
-    return { ok: true }
-  } catch (error) {
-    return { ok: false, message: words(error) }
-  }
 }
 
 export function createComputerHandlers(client: MobileClient, computers: MobileComputers): Handlers {

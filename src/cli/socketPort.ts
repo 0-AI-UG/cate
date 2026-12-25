@@ -24,7 +24,7 @@ export function connectSocket(socketPath: string, token: string, version: string
       try {
         await ready
       } catch (err) {
-        throw new EnvError(`cannot reach the workspace runtime at ${socketPath}: ${err instanceof Error ? err.message : String(err)}`)
+        throw new EnvError(`cannot reach Cate at ${socketPath}: ${err instanceof Error ? err.message : String(err)}`)
       }
       if (client.state === 'incompatible') {
         throw new EnvError(new IncompatibleVersionError(version, client.remote?.version ?? 'unknown').message)

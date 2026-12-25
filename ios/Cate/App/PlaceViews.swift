@@ -167,8 +167,6 @@ struct PanelTile<Menu: View>: View {
         .frame(width: size.width, height: size.height)
         .background(palette.surface, in: shape)
         .overlay {
-        }
-        .overlay {
             if let color {
                 shape.strokeBorder(color.opacity(0.28), lineWidth: 1.5)
             } else {

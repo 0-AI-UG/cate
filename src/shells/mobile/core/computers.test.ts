@@ -5,7 +5,6 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { startClientCore, type ClientCore } from '@client/core'
 import { MACHINES_DOCUMENT } from '@client/machines'
 import { BUILT_IN_BY_ID, DEFAULT_DARK_THEME_ID } from '@kernel/interaction/contract'
-import { createMachineSettingsMirrors } from '@kernel/settings/client'
 import { RpcError } from '@kernel/rpc/contract'
 import { settingsCapability } from '@kernel/settings/contract/capability'
 import { createMemoryDeviceStore } from '@kernel/state/contract'
@@ -85,8 +84,7 @@ async function start() {
     capabilities: { machine: MACHINE_CAPABILITIES, workspace: WORKSPACE_CAPABILITIES },
   })
   const client = { ...core, version: '9.0.0', pair, settings: { get: () => null } } as unknown as MobileClient
-  const machineSettings = createMachineSettingsMirrors(machineSettingsTable)
-  const facts = createMobileComputers(client, machineSettings)
+  const facts = createMobileComputers(client)
   const api = createCoreApi(client, { opening: createMobileOpening(client), computers: facts } as unknown as CoreParts)
   const parts = {
     agents: { agents: () => [] },
@@ -99,7 +97,6 @@ async function start() {
   const state = () => snapshotOf(client, parts)
   return {
     api,
-    settings: machineSettings,
     state,
     computer: (name: string) => state().machines.find((machine) => machine.name === name)!,
     /** The workspaces as `computer name: kind`. */
@@ -220,18 +217,16 @@ it('stays out of a workspace the person closed here, until it is opened here or 
   await vi.waitFor(() => expect(phone.shown()[0]).toBe('studio app: connected'))
 })
 
-it('knows the settings of a computer that refused this phone at first', async () => {
+it('knows the keep-awake state of a computer that refused this phone at first', async () => {
   let paired = false
   studio = new Computer(STUDIO, 'studio', () => (paired ? null : new RpcError('rejected', 'no', { unpaired: true })))
   const phone = await start()
   await phone.api['machines.pair']({ input: codeOf(STUDIO) })
   const [{ id: machine }] = phone.state().machines
   await vi.waitFor(() => expect(phone.state().machines[0].connection.kind).toBe('refused'))
-  const ready = phone.settings.of(machine)!.ready
   paired = true
   await phone.api['machines.retry']({ machine })
-  await ready
-  expect(phone.settings.of(machine)!.get('runtimeNetwork')).toBe('off')
+  await vi.waitFor(() => expect(phone.computer('studio').power).toMatchObject({ requested: false }))
 })
 
 it('says that an offline computer cannot be told that this phone forgets it', async () => {

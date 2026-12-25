@@ -223,7 +223,7 @@ private struct AwaySection: View {
             } else if computer.push?.blocked == "serviceUnavailable" {
                 Text("Cate Connect is not sending alerts right now. Agents still show here while the app is open.")
             } else if computer.power?.busy == true {
-                Text("Kept awake by what happens when you close Cate.")
+                Text("Kept awake while its workspaces are in use.")
             }
         }
         .alert(item: $failure) { Alert(title: Text($0.message)) }
