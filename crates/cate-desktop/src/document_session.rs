@@ -1531,12 +1531,12 @@ impl LocalDocumentSession {
     ) -> Result<FileReadId, FileConnectionIssue> {
         self.files.read_handoff_owned(proof, max_bytes)
     }
-    pub(crate) fn read_repository_images_owned(
+    pub(crate) fn read_repository_sides_owned(
         &mut self,
         checkout: Option<cate_protocol::repository_rpc::WorktreeRepositorySelection>,
         diff: cate_protocol::repository_rpc::DiffRequest,
     ) -> Result<FileReadId, FileConnectionIssue> {
-        self.files.read_repository_images_owned(checkout, diff)
+        self.files.read_repository_sides_owned(checkout, diff)
     }
     pub(crate) fn read_file_owned_with_source(
         &mut self,
@@ -2005,9 +2005,10 @@ impl LocalDocumentSession {
     ) -> Result<bool, DocumentTransportError> {
         use cate_client::{RepositoryReviewRequest, ReviewRequestId};
         use cate_protocol::repository_rpc::{
-            ChangeArea, ChangedFile, ChangedFiles, Comparison, Diff, FilteredChangedFiles,
-            WorktreeChangedFiles, WorktreeCommitChanges, WorktreeCommitRequest,
-            WorktreeComparisonRequest, WorktreeDiff, WorktreeDiffRequest, WorktreeStatus,
+            ChangeArea, ChangedFile, ChangedFileList, ChangedFiles, Comparison, Diff,
+            FilteredChangedFiles, WorktreeChangedFiles, WorktreeCommitChanges,
+            WorktreeCommitRequest, WorktreeComparisonRequest, WorktreeDiff, WorktreeDiffRequest,
+            WorktreeStatus,
         };
 
         struct Pending<'a> {
@@ -2059,8 +2060,9 @@ impl LocalDocumentSession {
                                     )
                                     .await?
                                 } else {
-                                    self.runtime_request::<WorktreeStatus>(checkout)
-                                        .await?
+                                    let status =
+                                        self.runtime_request::<WorktreeStatus>(checkout).await?;
+                                    let files = status
                                         .changes
                                         .into_iter()
                                         .filter(|row| row.area == area)
@@ -2069,7 +2071,12 @@ impl LocalDocumentSession {
                                             previous_path: row.previous_path,
                                             kind: row.kind,
                                         })
-                                        .collect()
+                                        .collect();
+                                    ChangedFileList {
+                                        files,
+                                        truncated: status.truncated,
+                                        counts: Vec::new(),
+                                    }
                                 }
                             }
                             Comparison::Commits { old, new } => {

@@ -343,6 +343,7 @@ fn desktop_combined_review_reads_both_patches_and_applies_each_exact_plan() {
         let inventory = repo::CombinedStatusRequest {
             checkout: None,
             ignore_whitespace: false,
+            after: None,
         };
         let text = |value: &str| repo::DiffSide::Text { text: value.into() };
 

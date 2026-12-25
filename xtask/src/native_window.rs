@@ -23,21 +23,14 @@ enum BrowserPanelMode {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum RepositoryMode {
-    Review,
-    History,
-    /// The worktree-integration fixture, driven from the canvas.
-    CanvasWorktrees,
-}
-
-#[derive(Clone, Copy)]
 enum WindowMode {
     Desktop,
     DesktopWorkspace,
     DesktopRemotePicker,
     DesktopWarnings,
     DesktopLiveAgent,
-    DesktopRepository(RepositoryMode),
+    /// The worktree-integration fixture, driven from the canvas.
+    DesktopCanvasWorktrees,
     DesktopFiles,
     DesktopPdf,
     /// A native file drop onto a Files directory row, or onto the canvas.
@@ -64,8 +57,8 @@ pub(crate) fn verify_workspace(bundle: &Path) -> Result {
     verify_bundle(bundle, WindowMode::DesktopWorkspace)
 }
 
-pub(crate) fn verify_repository(bundle: &Path, mode: RepositoryMode) -> Result {
-    verify_bundle(bundle, WindowMode::DesktopRepository(mode))
+pub(crate) fn verify_canvas_worktrees(bundle: &Path) -> Result {
+    verify_bundle(bundle, WindowMode::DesktopCanvasWorktrees)
 }
 
 pub(crate) fn verify_remote_picker(bundle: &Path) -> Result {
@@ -460,10 +453,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
         WindowMode::DesktopBrowserLibrary => Some(workspace::FixtureKind::BrowserLibrary),
         WindowMode::DesktopRemotePicker => Some(workspace::FixtureKind::RemotePicker),
         WindowMode::DesktopLiveAgent => Some(workspace::FixtureKind::LiveAgent),
-        WindowMode::DesktopRepository(RepositoryMode::CanvasWorktrees) => {
-            Some(workspace::FixtureKind::WorktreeIntegration)
-        }
-        WindowMode::DesktopRepository(_) => Some(workspace::FixtureKind::Repository),
+        WindowMode::DesktopCanvasWorktrees => Some(workspace::FixtureKind::WorktreeIntegration),
         WindowMode::DesktopFiles
         | WindowMode::DesktopPdf
         | WindowMode::DesktopFileDrop { .. }
@@ -524,7 +514,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
             preflight.arg(match mode {
                 WindowMode::DesktopRemotePicker
                 | WindowMode::DesktopLiveAgent
-                | WindowMode::DesktopRepository(_)
+                | WindowMode::DesktopCanvasWorktrees
                 | WindowMode::DesktopFiles
                 | WindowMode::DesktopPdf
                 | WindowMode::DesktopFileDrop { .. }
@@ -572,12 +562,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
             fs::write(&key, signer.public_key())?;
             // Opening a file from an external checkout launches that
             // checkout's runtime from the selected engine installation.
-            if let (
-                WindowMode::DesktopRemotePicker
-                | WindowMode::DesktopRepository(RepositoryMode::Review),
-                Some(fixture),
-            ) = (mode, &workspace)
-            {
+            if let (WindowMode::DesktopRemotePicker, Some(fixture)) = (mode, &workspace) {
                 fixture.seed_runtime_lifecycle(report, &engines, &secret)?;
             }
             launch
@@ -637,13 +622,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 WindowMode::DesktopRemotePicker => "desktop-remote-picker",
                 WindowMode::DesktopWarnings => "desktop-warnings",
                 WindowMode::DesktopLiveAgent => "desktop-live-agent",
-                WindowMode::DesktopRepository(RepositoryMode::Review) => "desktop-repository",
-                WindowMode::DesktopRepository(RepositoryMode::History) => {
-                    "desktop-repository-history"
-                }
-                WindowMode::DesktopRepository(RepositoryMode::CanvasWorktrees) => {
-                    "desktop-canvas-worktrees"
-                }
+                WindowMode::DesktopCanvasWorktrees => "desktop-canvas-worktrees",
                 WindowMode::DesktopFiles => "desktop-files",
                 WindowMode::DesktopPdf => "desktop-pdf",
                 WindowMode::DesktopFileDrop { canvas: false } => "desktop-file-drop",
@@ -681,7 +660,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 mode,
                     WindowMode::DesktopRemotePicker
                     | WindowMode::DesktopLiveAgent
-                    | WindowMode::DesktopRepository(_)
+                    | WindowMode::DesktopCanvasWorktrees
                     | WindowMode::DesktopFiles
                     | WindowMode::DesktopPdf
                     | WindowMode::DesktopFileDrop { .. }
@@ -707,7 +686,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                     | WindowMode::DesktopEditorClients
                     | WindowMode::DesktopBrowserLibrary
                     | WindowMode::DesktopBrowserPanel(_)
-                    | WindowMode::DesktopRepository(_)
+                    | WindowMode::DesktopCanvasWorktrees
                     | WindowMode::DesktopRemotePicker
                     | WindowMode::DesktopShell
                     | WindowMode::DesktopAppShell
@@ -759,17 +738,13 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                     .arg(bind);
             }
             let deadline = match mode {
-                WindowMode::DesktopRepository(RepositoryMode::Review) => Duration::from_secs(105),
-                WindowMode::DesktopRepository(RepositoryMode::History) => Duration::from_secs(40),
-                WindowMode::DesktopRepository(RepositoryMode::CanvasWorktrees)
+                WindowMode::DesktopCanvasWorktrees
                     if std::env::var("CATE_NATIVE_WORKTREE_TOOLBAR_CASE").as_deref()
                         == Ok("repository-worktree-discard-work") =>
                 {
                     Duration::from_secs(110)
                 }
-                WindowMode::DesktopRepository(
-                    RepositoryMode::CanvasWorktrees,
-                ) => Duration::from_secs(60),
+                WindowMode::DesktopCanvasWorktrees => Duration::from_secs(60),
                 // Covers Markdown, editor actions, and the final native drop, including diagnostics.
                 WindowMode::DesktopFiles => Duration::from_secs(210),
                 WindowMode::DesktopPdf => Duration::from_secs(45),
@@ -839,16 +814,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
             let still_owned = exited.is_none();
             if still_owned {
                 child.kill().await?;
-            }
-            if matches!(mode, WindowMode::DesktopRepository(RepositoryMode::Review)) {
-                // The external checkout's runtime was launched from the private
-                // engine root and outlives the desktop by design.
-                let engines = scratch.join("desktop-engines");
-                let _ = tokio::process::Command::new("/usr/bin/pkill")
-                    .arg("-f")
-                    .arg(format!("{}/", engines.display()))
-                    .status()
-                    .await;
             }
             let mut engine_matched = true;
             if let Some(engine) = &mut engine {

@@ -3,8 +3,8 @@ use cate_model::EpochId;
 use cate_protocol::{
     file_rpc::FilePath,
     repository_rpc::{
-        ChangeKind, ChangedFile, Comparison, DiffRequest, DiffSide, FileDiff, MAX_DIFF_SIDE_BYTES,
-        RepositoryRevision,
+        ChangeKind, ChangedFile, ChangedFileList, Comparison, DiffLineCounts, DiffRequest,
+        DiffSide, FileDiff, MAX_DIFF_SIDE_BYTES, RepositoryRevision,
     },
 };
 
@@ -267,4 +267,43 @@ fn bounds_cached_and_pending_diffs_and_recovers_from_failed_requests() {
     assert!(review.expand(&path(&names[1])));
     assert!(!review.is_expanded(&first));
     assert_eq!(diff_request(&mut review).1.path, path(&names[1]));
+}
+
+#[test]
+fn a_row_opens_while_the_first_revision_lists_the_files_again() {
+    let mut review = RepositoryReview::default();
+    open_comparison(&mut review, Comparison::Working, vec![changed("a.txt")]);
+    assert!(review.observe_revision(revision("a", 1, 1)));
+    assert!(review.expand(&path("a.txt")));
+    let id = inventory_request(&mut review, &Comparison::Working);
+    assert!(review.complete_changed_files(id, vec![changed("a.txt")]));
+    assert!(review.is_expanded(&path("a.txt")));
+}
+
+#[test]
+fn counts_belong_to_the_files_they_came_with() {
+    let counts = |additions| {
+        Some(DiffLineCounts {
+            additions,
+            deletions: 0,
+        })
+    };
+    let list = |counts| ChangedFileList {
+        files: vec![changed("a"), changed("b")],
+        truncated: false,
+        counts,
+    };
+    let comparison = Comparison::Commit { id: "2".repeat(40) };
+    let mut review = RepositoryReview::default();
+    assert!(review.set_comparison(comparison.clone()));
+    let id = inventory_request(&mut review, &comparison);
+    assert!(review.complete_changed_files(id, list(vec![None, counts(3)])));
+    assert_eq!(review.counts().len(), 1);
+    assert_eq!(review.counts()[&path("b")], counts(3).unwrap());
+
+    // Counts of other files count for none.
+    assert!(review.set_comparison(Comparison::Staged));
+    assert!(review.counts().is_empty());
+    let id = inventory_request(&mut review, &Comparison::Staged);
+    assert!(!review.complete_changed_files(id, list(vec![counts(3)])));
 }

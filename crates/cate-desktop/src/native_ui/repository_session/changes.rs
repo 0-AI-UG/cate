@@ -28,6 +28,7 @@ enum Answer {
     Index(Outcome<()>),
     /// The file that changed or that Git refused, and why.
     IndexAll(Outcome<Option<String>>),
+    PrepareDiscard(rpc::DiscardRequest, Outcome<rpc::DiscardPlan>),
     Discard(Outcome<()>),
     Adopt(Box<rpc::LinkedWorktree>, Outcome<rpc::LinkedWorktree>),
     Open(
@@ -41,9 +42,13 @@ enum Answer {
 }
 
 impl Answer {
-    /// The others show another checkout or the list of worktrees next.
+    /// The others only read, or show another checkout or the list of
+    /// worktrees next.
     fn changes_shown(&self) -> bool {
-        !matches!(self, Self::Adopt(..) | Self::Open(..) | Self::Checkout(..))
+        !matches!(
+            self,
+            Self::PrepareDiscard(..) | Self::Adopt(..) | Self::Open(..) | Self::Checkout(..)
+        )
     }
 
     fn withdrawn(&self) -> bool {
@@ -55,6 +60,7 @@ impl Answer {
                 result.as_ref().is_err_and(access_withdrawn)
             }
             Self::IndexAll(result) => result.as_ref().is_err_and(access_withdrawn),
+            Self::PrepareDiscard(_, result) => result.as_ref().is_err_and(access_withdrawn),
             Self::Adopt(_, result) | Self::Checkout(_, result) => {
                 result.as_ref().is_err_and(access_withdrawn)
             }
@@ -87,10 +93,14 @@ impl RepositorySession {
     /// `ended` wakes the worker for the next call.
     pub fn drive(&mut self, client: &mut LocalReconnectSession, other: bool, ended: &Arc<Notify>) {
         self.change.other = other;
+        self.read_checkouts(client, ended);
         if let Some(answer) = self.change.work.take() {
             self.settle(client, answer);
         }
-        if !self.change.running() && (self.mutating_repository_file() || self.mutating_worktree()) {
+        let discard = matches!(self.discard_state(), Some(RepositoryDiscard::Preparing(_)));
+        if !self.change.running()
+            && (discard || self.mutating_repository_file() || self.mutating_worktree())
+        {
             if self.current_connection(client) {
                 if let Some(work) = self.begin(client.repository_requests()) {
                     self.change.work.start(ended, work);
@@ -98,6 +108,28 @@ impl RepositorySession {
             } else {
                 self.reconcile(Some(client));
             }
+        }
+    }
+
+    /// Reads which checkouts there are, beside everything else. Without an
+    /// answer only the one that is shown is known.
+    fn read_checkouts(&mut self, client: &mut LocalReconnectSession, ended: &Arc<Notify>) {
+        if let Some(result) = self.checkouts.take() {
+            if !self.current_connection(client) {
+                self.checkouts_due = true;
+            } else if let (Ok(inventory), RepositoryScreen::Open(snapshot)) =
+                (result, &mut self.screen)
+            {
+                Arc::make_mut(snapshot).checkouts = Some(Arc::new(inventory));
+            }
+        }
+        if self.checkouts_due && !self.checkouts.running() && self.current_connection(client) {
+            self.checkouts_due = false;
+            let requests = client.repository_requests();
+            self.checkouts.start(
+                ended,
+                async move { requests.call::<rpc::Worktrees>(&()).await },
+            );
         }
     }
 
@@ -124,11 +156,10 @@ impl RepositorySession {
             }));
         }
         if let Some(plan) = self.index_apply.take() {
-            if self.index_request_for(plan.request.edit).as_ref() != Some(&plan.request)
-                || self.displayed_index_diff(&plan.request) != Some(&plan.diff)
+            if self.index_request().as_ref() != Some(&plan.request)
+                || self.review.diff(&plan.request.path) != Some(&plan.diff)
             {
                 self.set_index_state(None);
-                self.invalidate_combined();
                 return None;
             }
             return Some(Box::pin(async move {
@@ -142,11 +173,14 @@ impl RepositorySession {
         }
         if let Some(RepositoryDiscard::Applying(plan)) = self.discard_state().cloned() {
             self.set_discard_state(None);
-            if !self.discard_matches(&plan.request, &plan.diff) {
-                return None;
-            }
             return Some(Box::pin(async move {
                 Answer::Discard(requests.call::<rpc::ApplyDiscard>(&plan).await)
+            }));
+        }
+        if let Some(RepositoryDiscard::Preparing(request)) = self.discard_state().cloned() {
+            return Some(Box::pin(async move {
+                let result = requests.call::<rpc::PrepareDiscard>(&request).await;
+                Answer::PrepareDiscard(request, result)
             }));
         }
         match self.worktree_request.clone()? {
@@ -202,6 +236,7 @@ impl RepositorySession {
             Answer::IndexAll(Err(error)) => {
                 self.finish_index_all(Some(format!("Could not update the index. {error}")));
             }
+            Answer::PrepareDiscard(request, result) => self.accept_discard_plan(&request, result),
             Answer::Discard(result) => self.finish_discard(result),
             Answer::Adopt(selected, result) => self.finish_adoption(&selected, result),
             Answer::Open(request, result) => {
@@ -269,7 +304,9 @@ impl RepositorySession {
             self.set_index_state(None);
         }
         if let Err(error) = result {
-            self.fail(format!("The runtime did not confirm the discard. {error}"));
+            self.set_change_error(Some(format!(
+                "The runtime did not confirm the discard. {error}"
+            )));
         }
     }
 

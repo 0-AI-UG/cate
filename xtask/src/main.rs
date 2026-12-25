@@ -275,8 +275,6 @@ fn help() {
   test-native --desktop-app-shell <app> Open File > New Window, replay Help > Show Tutorial and change Settings › Sidebar in signed Cate\n\
   test-native --desktop-terminal-ime Verify AppKit marked-text callbacks on a terminal canvas\n\
   test-native --desktop-live-agent <app> Observe a running Codex fixture in signed Cate\n\
-  test-native --desktop-repository <app> Verify staged and working diffs in signed Cate\n\
-  test-native --desktop-repository-history <app> Verify primary commit diffs with primary and linked Changes scopes\n\
   test-native --desktop-canvas-worktrees <app> Open a terminal in an adopted worktree from the canvas toolbar\n\
   test-native --desktop-files <app> Edit, save, and drop fixture files in signed Cate\n\
   test-native --desktop-pdf <app> Verify native PDF pixels, wheel scrolling, and the Files sidebar toggle in Cate\n\
@@ -333,8 +331,6 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
             || flag == "--desktop-warnings"
             || flag == "--desktop-remote-picker"
             || flag == "--desktop-live-agent"
-            || flag == "--desktop-repository"
-            || flag == "--desktop-repository-history"
             || flag == "--desktop-canvas-worktrees"
             || flag == "--desktop-files"
             || flag == "--desktop-pdf"
@@ -366,19 +362,8 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
             native_window::verify_remote_picker(Path::new(bundle))
         } else if flag == "--desktop-live-agent" {
             native_window::verify_live_agent(Path::new(bundle))
-        } else if flag == "--desktop-repository"
-            || flag == "--desktop-repository-history"
-            || flag == "--desktop-canvas-worktrees"
-        {
-            use native_window::RepositoryMode;
-            let mode = if flag == "--desktop-repository-history" {
-                RepositoryMode::History
-            } else if flag == "--desktop-canvas-worktrees" {
-                RepositoryMode::CanvasWorktrees
-            } else {
-                RepositoryMode::Review
-            };
-            native_window::verify_repository(Path::new(bundle), mode)
+        } else if flag == "--desktop-canvas-worktrees" {
+            native_window::verify_canvas_worktrees(Path::new(bundle))
         } else if flag == "--desktop-files" {
             native_window::verify_files(Path::new(bundle))
         } else if flag == "--desktop-file-drop" || flag == "--desktop-canvas-drop" {

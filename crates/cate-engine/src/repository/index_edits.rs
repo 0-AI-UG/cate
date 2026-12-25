@@ -49,7 +49,7 @@ pub(super) fn prepare(
 ) -> Result<IndexEditPlan, RpcError> {
     let (observation, diff) = {
         let checkout = Checkout::open(root, storage, request.checkout.as_ref())?;
-        let prepared = observe(&checkout, authority, git, &request, cancelled)?;
+        let prepared = observe(&checkout, authority, git, &request, None, cancelled)?;
         (prepared.observation, prepared.diff)
     };
     Ok(IndexEditPlan {
@@ -68,10 +68,24 @@ pub(super) fn apply(
     cancelled: &AtomicBool,
 ) -> Result<(), RpcError> {
     let checkout = Checkout::open(root, storage, plan.request.checkout.as_ref())?;
-    let initial = observe(&checkout, authority, git, &plan.request, cancelled)?;
+    let look = |stored| observe(&checkout, authority, git, &plan.request, stored, cancelled);
+    let mut initial = look(None)?;
     if initial.observation != plan.observation || initial.diff != plan.diff {
         return Err(stale());
     }
+    let stored = match (initial.native, git) {
+        (true, Some(git)) => {
+            let path = index_path(&plan.request.path)?;
+            let index = initial.bytes.as_deref();
+            let entry = shadow::store(git, &initial.read, index, path, cancelled)?;
+            initial = look(Some(entry))?;
+            if initial.observation != plan.observation || initial.diff != plan.diff {
+                return Err(stale());
+            }
+            Some(entry)
+        }
+        _ => None,
+    };
     if matches_edits(&initial.state, &initial.edits) {
         return Ok(());
     }
@@ -92,8 +106,7 @@ pub(super) fn apply(
     initial
         .directory
         .publish(initial.bytes.as_deref(), &replacement, || {
-            let fresh = observe(&checkout, authority, git, &plan.request, cancelled)
-                .map_err(|_| io::Error::from(io::ErrorKind::WouldBlock))?;
+            let fresh = look(stored).map_err(|_| io::Error::from(io::ErrorKind::WouldBlock))?;
             if fresh.observation != plan.observation || fresh.edits != initial.edits {
                 return Err(io::ErrorKind::WouldBlock.into());
             }
@@ -177,6 +190,8 @@ struct Observation<'a> {
     state: State,
     edits: Vec<Edit<'a>>,
     blob: Option<(ObjectId, Vec<u8>)>,
+    /// Only Git can store the working file. Until it did, its edit names none.
+    native: bool,
     observation: [u8; 32],
     diff: FileDiff,
 }
@@ -186,6 +201,7 @@ fn observe<'a>(
     authority: &TrustCursor,
     git: &HostedGit,
     request: &'a IndexEditRequest,
+    stored: Option<Entry>,
     cancelled: &AtomicBool,
 ) -> Result<Observation<'a>, RpcError> {
     if cancelled.load(Ordering::Relaxed) {
@@ -252,6 +268,11 @@ fn observe<'a>(
 
     let (area, comparison) = match request.edit {
         IndexEdit::Stage => (ChangeArea::Working, Comparison::Working),
+        // Like `git reset`, this takes the version of HEAD and leaves the
+        // working file. The view shows a conflict as a working change.
+        IndexEdit::Unstage if conflicted(&state, path) => {
+            (ChangeArea::Working, Comparison::Working)
+        }
         IndexEdit::Unstage => (ChangeArea::Staged, Comparison::Staged),
     };
     if let Some(source) = previous {
@@ -269,15 +290,9 @@ fn observe<'a>(
         }
     }
     let mut blob = None;
+    let mut native = false;
     let mut edits = Vec::with_capacity(1 + usize::from(previous.is_some()));
     match request.edit {
-        // Git would reset it to the current branch's version.
-        IndexEdit::Unstage if conflicted(&state, path) => {
-            return Err(error(
-                RpcErrorCode::Conflict,
-                "This file has a merge conflict. Resolve and stage it first.",
-            ));
-        }
         IndexEdit::Unstage => {
             for path in std::iter::once(path).chain(previous) {
                 edits.push((path, head_entry(&read, commit, path)?));
@@ -295,12 +310,7 @@ fn observe<'a>(
                 }
                 edits.push((source, None));
             }
-            if let Some(working) = working::capture(&read, path, conversion.as_ref())? {
-                if let Some(source) = previous
-                    && selected(&state, source) != Some((working.raw_id, working.mode))
-                {
-                    return Err(stale());
-                }
+            let shown = |path| -> Result<(), RpcError> {
                 if previous.is_none()
                     && selected(&state, path).is_none()
                     && !super::status::read_opened(&read, cancelled)?
@@ -316,6 +326,26 @@ fn observe<'a>(
                         "path is not an observed working change",
                     ));
                 }
+                Ok(())
+            };
+            let by_git = match &conversion {
+                Some(_) => working::capture_native(&read, path)?,
+                None => None,
+            };
+            if let Some(observation) = by_git {
+                shown(path)?;
+                native = true;
+                digest.update([2]);
+                digest.update(observation);
+                let unknown = (ObjectId::null(hash), entry::Mode::FILE);
+                edits.push((path, Some(stored.unwrap_or(unknown))));
+            } else if let Some(working) = working::capture(&read, path, conversion.as_ref())? {
+                if let Some(source) = previous
+                    && selected(&state, source) != Some((working.raw_id, working.mode))
+                {
+                    return Err(stale());
+                }
+                shown(path)?;
                 digest.update([1]);
                 digest.update(working.observation);
                 let id = objs::compute_hash(hash, objs::Kind::Blob, &working.bytes)
@@ -353,6 +383,7 @@ fn observe<'a>(
         state,
         edits,
         blob,
+        native,
         observation: digest.finalize().into(),
         diff,
     })

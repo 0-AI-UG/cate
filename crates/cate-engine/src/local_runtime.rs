@@ -576,6 +576,7 @@ impl LocalRuntime {
                         bundled_skills: bundled_skills.clone(),
                         files: crate::file_rpc::FileService::new(
                             files.clone(), scope.clone(), client.as_ref(), service_trust.clone(),
+                            service_sessions.clone(),
                         ),
                         presence: crate::presence_rpc::PresenceService::new(
                             &service_presence,

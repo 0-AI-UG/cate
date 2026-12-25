@@ -11,6 +11,7 @@ use super::{
     },
     RepositoryAction, RepositoryPane, RepositorySources, bind_button_action,
     design::{self, Glyph, MenuButton, MenuRow},
+    remote::github_settings_button,
 };
 use crate::native_ui::design::{ActiveCateTheme, ui_px};
 use cate_protocol::{
@@ -229,6 +230,10 @@ impl RepositoryPane {
                     (view.on_action)(RepositoryAction::PullRequests(PullRequestsIntent::Refresh));
                     cx.stop_propagation();
                 },
+            ))
+            .child(github_settings_button(
+                "repository-pull-request-settings",
+                cx,
             ))
     }
 

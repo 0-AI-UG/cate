@@ -2664,6 +2664,7 @@ impl Owner {
                 .await;
                 files.show_clipboard(&folder, file_clipboard);
                 files.show_root(&folder);
+                files.show_changes(client, &git_ended);
                 if let Some(export) = files
                     .sessions_mut()
                     .find_map(|session| session.take_export(client))

@@ -623,7 +623,7 @@ fn staged_files(
     repo.tree_index_status(&tree, state, None, TrackRenames::Disabled, |_, _, _| {
         count += 1;
         Ok(
-            if count > MAX_STATUS_CHANGES || cancelled.load(Ordering::Relaxed) {
+            if count == MAX_STATUS_CHANGES || cancelled.load(Ordering::Relaxed) {
                 ControlFlow::Break(())
             } else {
                 ControlFlow::Continue(())
@@ -631,9 +631,6 @@ fn staged_files(
         )
     })
     .map_err(|_| unverifiable())?;
-    if count > MAX_STATUS_CHANGES {
-        return Err(metadata_limit());
-    }
     check_cancelled(cancelled)?;
     Ok(count as u32)
 }

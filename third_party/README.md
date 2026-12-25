@@ -75,6 +75,9 @@ editor and apply its own edits as one undo step, which Cate uses to toggle
 comments.
 `gpui-input-context-menu.patch` removes the native menu a right click opened in
 every input. An input opens a menu only when the application gives it one.
+`gpui-diff-outer-scroll.patch` lets a diff stand at its full height in a list of
+the application, which scrolls it. Cate lists changed files this way. Upstream
+always scrolls a diff in a box of its own.
 `gpui-incremental-syntect.patch` colors an editor's text in the background and
 resumes at the edited lines. Upstream parses up to 64 KB again on the thread
 that draws, for every key. It also colors the keys of JSON apart from its

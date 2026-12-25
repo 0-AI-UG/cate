@@ -234,11 +234,11 @@ fn detached_head_preserves_commit_identity_and_filters_whitespace_only_changes()
     git(&root, &["checkout", "--detach", &head]);
     fs::write(root.join("note.txt"), "base   \n").unwrap();
 
-    let raw = combined::read_primary_status(&root, None, false, &cancelled).unwrap();
+    let raw = combined::read_primary_status(&root, None, false, None, &cancelled).unwrap();
     assert_eq!(raw.head.as_deref(), Some(head.as_str()));
     assert_eq!(raw.rows.len(), 1);
     assert!(
-        combined::read_primary_status(&root, None, true, &cancelled)
+        combined::read_primary_status(&root, None, true, None, &cancelled)
             .unwrap()
             .rows
             .is_empty()

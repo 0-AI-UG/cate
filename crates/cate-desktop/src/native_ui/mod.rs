@@ -27,6 +27,7 @@ mod errors;
 mod file_drop;
 mod file_export;
 mod files;
+mod files_changes;
 mod files_panels;
 mod files_session;
 mod files_views;
@@ -1177,6 +1178,7 @@ impl WorkspacesView {
                     intent: RepositoryIntent::Action(action),
                 });
             })
+            .with_folder(workspace_name(folder), workspace_label(folder))
         });
         self.repository = Some((folder.clone(), pane));
     }

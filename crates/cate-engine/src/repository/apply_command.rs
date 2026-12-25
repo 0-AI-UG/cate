@@ -1,11 +1,11 @@
 //! The shell command that applies a whole comparison elsewhere (legacy
 //! `vcs.applyCommand`). Patches are rendered from the sides the comparison
 //! views read, so no Git program, filter or text conversion configured by the
-//! repository runs. A file without a complete text patch refuses the command.
+//! repository runs. A file without a complete patch refuses the command.
 
 use super::{
     RepositoryRead, combined,
-    comparison::{self, PatchSide},
+    comparison::{self, CapturedSide, PatchSide},
     error, status, unverifiable,
     user_git::HostedGit,
 };
@@ -13,10 +13,12 @@ use cate_foundation::ConfinedDirectory;
 use cate_protocol::{
     MAX_CONTROL_BYTES, RpcError, RpcErrorCode,
     file_rpc::FilePath,
-    repository_rpc::{Comparison, DiffHunk, DiffSide},
+    repository_rpc::{ApplyCommandCursor, ApplyCommandPart, Comparison, DiffHunk, DiffSide},
 };
+use sha2::{Digest, Sha256};
 use std::{
     fmt::Write as _,
+    io::{self, Write as _},
     ops::Range,
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
@@ -27,8 +29,10 @@ use std::{
 mod tests;
 
 const CONTEXT_LINES: usize = 3;
-/// The command and its JSON escapes fit in one reply.
-const MAX_COMMAND_BYTES: usize = MAX_CONTROL_BYTES - 1024;
+/// Electron copies this much.
+const MAX_PATCH_BYTES: usize = 2 * 1024 * 1024;
+/// One reply holds this much of the command, with its JSON escapes.
+const PART_BYTES: usize = MAX_CONTROL_BYTES / 2;
 
 pub(super) fn read_primary(
     root: &Path,
@@ -58,13 +62,14 @@ pub(super) fn read(
         )
     })?;
     let mut patch = String::new();
+    let hash = read.repo.object_hash();
     for (old_path, path) in files(read, directory, comparison, ignore_whitespace, cancelled)? {
         if cancelled.load(Ordering::Relaxed) {
             return Err(status::cancelled_error());
         }
         let (old, new) = comparison::patch_sides(read, directory, comparison, &old_path, &path)?;
-        patch.push_str(&file_patch(&old_path, &path, &old, &new)?);
-        if patch.len() > MAX_COMMAND_BYTES {
+        patch.push_str(&file_patch(&old_path, &path, &old, &new, hash)?);
+        if patch.len() > MAX_PATCH_BYTES {
             return Err(too_large());
         }
     }
@@ -74,11 +79,47 @@ pub(super) fn read(
             "The comparison has no changes to copy",
         ));
     }
-    let command = command(root, &patch);
-    if serde_json::to_string(&command).map_or(true, |json| json.len() > MAX_COMMAND_BYTES) {
-        return Err(too_large());
-    }
-    Ok(command)
+    Ok(command(root, &patch))
+}
+
+/// The part of `command` that `after` asks for.
+pub(super) fn part(
+    command: &str,
+    after: Option<&ApplyCommandCursor>,
+) -> Result<ApplyCommandPart, RpcError> {
+    let digest = Sha256::digest(command);
+    let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    let start = after.map_or(0, |after| after.offset as usize);
+    let rest = command
+        .get(start..)
+        .filter(|_| after.is_none_or(|after| after.digest == digest))
+        .ok_or_else(|| {
+            error(
+                RpcErrorCode::Conflict,
+                "The comparison changed. Copy the command again.",
+            )
+        })?;
+    let mut bytes = 0;
+    let end = rest
+        .char_indices()
+        .find_map(|(at, char)| {
+            // JSON writes a control character as `\u001b`.
+            bytes += if char.is_ascii_control() {
+                6
+            } else {
+                char.len_utf8().max(2)
+            };
+            (bytes > PART_BYTES).then_some(at)
+        })
+        .unwrap_or(rest.len());
+    let next = start + end;
+    Ok(ApplyCommandPart {
+        text: rest[..end].to_owned(),
+        next: (next < command.len()).then(|| ApplyCommandCursor {
+            offset: next.try_into().unwrap_or(u32::MAX),
+            digest,
+        }),
+    })
 }
 
 /// The old and new path of every compared file.
@@ -93,8 +134,26 @@ fn files(
         Ok((comparison::file_path(old)?, comparison::file_path(new)?))
     };
     let Some(comparison) = comparison else {
-        return combined::read_status(read, directory, ignore_whitespace, cancelled)?
-            .rows
+        let mut rows = Vec::new();
+        let mut after = None;
+        loop {
+            let page = combined::read_status(
+                read,
+                directory,
+                ignore_whitespace,
+                after.as_ref(),
+                cancelled,
+            )?;
+            if page.truncated {
+                return Err(too_large());
+            }
+            rows.extend(page.rows);
+            after = page.next;
+            if after.is_none() {
+                break;
+            }
+        }
+        return rows
             .into_iter()
             .map(|row| {
                 let old = row.staged.and_then(|staged| staged.previous_path);
@@ -106,21 +165,25 @@ fn files(
             })
             .collect();
     };
-    status::opened_changed_files(
+    let list = status::opened_changed_files(
         read,
         directory,
         comparison.clone(),
         ignore_whitespace,
         cancelled,
-    )?
-    .into_iter()
-    .map(|file| {
-        pair(
-            file.previous_path.unwrap_or_else(|| file.path.clone()),
-            file.path,
-        )
-    })
-    .collect()
+    )?;
+    if list.truncated {
+        return Err(too_large());
+    }
+    list.files
+        .into_iter()
+        .map(|file| {
+            pair(
+                file.previous_path.unwrap_or_else(|| file.path.clone()),
+                file.path,
+            )
+        })
+        .collect()
 }
 
 fn too_large() -> RpcError {
@@ -146,6 +209,7 @@ fn file_patch(
     path: &Path,
     old: &PatchSide,
     new: &PatchSide,
+    hash: gix::hash::Kind,
 ) -> Result<String, RpcError> {
     let incomplete = || {
         error(
@@ -153,25 +217,36 @@ fn file_patch(
             &format!("A complete patch cannot be exported for {}", path.display()),
         )
     };
-    let side = |side: &PatchSide| match &side.content {
-        DiffSide::Missing => Ok(None),
-        DiffSide::Text { text } => Ok(Some(text.clone())),
-        DiffSide::Binary | DiffSide::TooLarge | DiffSide::Unsupported => Err(incomplete()),
+    let bytes = |side: &PatchSide| match &side.content {
+        CapturedSide::Missing => Ok(None),
+        CapturedSide::Bytes(bytes) => Ok(Some(bytes.clone())),
+        CapturedSide::TooLarge | CapturedSide::Unsupported => Err(incomplete()),
     };
-    let (old_text, new_text) = (side(old)?, side(new)?);
-    if old_text.is_none() && new_text.is_none() {
+    let (old_bytes, new_bytes) = (bytes(old)?, bytes(new)?);
+    let (created, deleted) = (old_bytes.is_none(), new_bytes.is_none());
+    if created && deleted {
         return Ok(String::new());
     }
-    let hunks = comparison::hunks(&old.content, &new.content).ok_or_else(incomplete)?;
-    let renamed = old_path != path && old_text.is_some() && new_text.is_some();
-    let mode_changed = old_text.is_some() && new_text.is_some() && old.executable != new.executable;
-    if old_text == new_text && !renamed && !mode_changed {
+    let text = |bytes: Option<&Vec<u8>>| match bytes {
+        None => DiffSide::Missing,
+        Some(bytes) => comparison::text_or_binary(bytes.clone()),
+    };
+    let sides = [text(old_bytes.as_ref()), text(new_bytes.as_ref())];
+    let binary = sides.contains(&DiffSide::Binary);
+    let hunks = if binary {
+        Vec::new()
+    } else {
+        comparison::hunks(&sides[0], &sides[1]).ok_or_else(incomplete)?
+    };
+    let renamed = old_path != path && !created && !deleted;
+    let mode_changed = !created && !deleted && old.executable != new.executable;
+    if old_bytes == new_bytes && !renamed && !mode_changed {
         return Ok(String::new());
     }
 
     // A created or deleted file has one path, which Git names on both sides.
-    let old_name = if old_text.is_some() { old_path } else { path };
-    let new_name = if new_text.is_some() { path } else { old_name };
+    let old_name = if created { path } else { old_path };
+    let new_name = if deleted { old_name } else { path };
     let mut out = format!(
         "diff --git {} {}\n",
         quoted("a/", old_name),
@@ -182,9 +257,9 @@ fn file_patch(
         out.push_str(&text);
         out.push('\n');
     };
-    if old_text.is_none() {
+    if created {
         line(format!("new file mode {}", mode(new)));
-    } else if new_text.is_none() {
+    } else if deleted {
         line(format!("deleted file mode {}", mode(old)));
     } else if mode_changed {
         line(format!("old mode {}", mode(old)));
@@ -194,23 +269,68 @@ fn file_patch(
         line(format!("rename from {}", quoted("", old_path)));
         line(format!("rename to {}", quoted("", path)));
     }
-    if !hunks.is_empty() {
-        line(match old_text {
-            Some(_) => format!("--- {}", header_name("a/", old_path)),
-            None => "--- /dev/null".into(),
+    if binary && old_bytes != new_bytes {
+        let id = |bytes: Option<&Vec<u8>>| match bytes {
+            None => Ok(hash.null()),
+            Some(bytes) => gix::objs::compute_hash(hash, gix::objs::Kind::Blob, bytes)
+                .map_err(|_| unverifiable()),
+        };
+        // Git applies a binary patch only between the named contents.
+        line(format!(
+            "index {}..{}",
+            id(old_bytes.as_ref())?,
+            id(new_bytes.as_ref())?
+        ));
+        line("GIT binary patch".into());
+        for bytes in [new_bytes, old_bytes] {
+            write_literal(&mut out, &bytes.unwrap_or_default()).map_err(|_| incomplete())?;
+        }
+    } else if !hunks.is_empty() {
+        line(match created {
+            false => format!("--- {}", header_name("a/", old_path)),
+            true => "--- /dev/null".into(),
         });
-        line(match new_text {
-            Some(_) => format!("+++ {}", header_name("b/", path)),
-            None => "+++ /dev/null".into(),
+        line(match deleted {
+            false => format!("+++ {}", header_name("b/", path)),
+            true => "+++ /dev/null".into(),
         });
-        write_hunks(
-            &mut out,
-            old_text.as_deref().unwrap_or_default(),
-            new_text.as_deref().unwrap_or_default(),
-            &hunks,
-        );
+        let text = |side: &DiffSide| match side {
+            DiffSide::Text { text } => text.clone(),
+            _ => String::new(),
+        };
+        write_hunks(&mut out, &text(&sides[0]), &text(&sides[1]), &hunks);
     }
     Ok(out)
+}
+
+/// One whole content in Git's binary patch format: compressed, in lines of 52
+/// bytes that name their length and are written in base 85.
+fn write_literal(out: &mut String, bytes: &[u8]) -> io::Result<()> {
+    const DIGITS: &[u8; 85] =
+        b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&()*+-;<=>?@^_`{|}~";
+    let mut writer =
+        gix::zlib::stream::deflate::Write::new(Vec::new(), gix::zlib::Compression::DEFAULT);
+    writer.write_all(bytes)?;
+    writer.flush()?;
+    let _ = writeln!(out, "literal {}", bytes.len());
+    for line in writer.into_inner().chunks(52) {
+        let length = line.len() as u8;
+        out.push(char::from(match length {
+            ..=26 => b'A' + length - 1,
+            _ => b'a' + length - 27,
+        }));
+        for word in line.chunks(4) {
+            let mut padded = [0; 4];
+            padded[..word.len()].copy_from_slice(word);
+            let value = u32::from_be_bytes(padded);
+            for power in [85_u32.pow(4), 85_u32.pow(3), 85_u32.pow(2), 85, 1] {
+                out.push(char::from(DIGITS[(value / power % 85) as usize]));
+            }
+        }
+        out.push('\n');
+    }
+    out.push('\n');
+    Ok(())
 }
 
 /// `hunks` in unified form with three context lines.
