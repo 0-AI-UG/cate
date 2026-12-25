@@ -12,30 +12,35 @@
 
 use super::{
     background::Background, repository::attached_branch, terminal_file_link::worktree_selection,
+    worker::admitted_epoch,
 };
 use cate_client::TrustState;
 use cate_desktop::{DocumentTransportError, LocalReconnectSession, RepositoryRequests};
-use cate_model::{Document, PanelId, WorktreeId};
+use cate_model::{Document, EpochId, PanelId, WorktreeId};
 use cate_protocol::{
     RpcError,
     file_rpc::FilePath,
     repository_rpc::{
-        self as rpc, Branch, BranchInventory, CheckoutSummary, DiscardWorktreeRequest,
-        ForgetMissingWorktreesRequest, LinkedCheckout, MergeWorktreeRequest, MoveEditorOutcome,
-        MoveEditorRequest, PushBranchRequest, StartWorktreeRequest, UpdateWorktreeOutcome,
-        UpdateWorktreeRequest, WorktreeBases, WorktreeInventory, WorktreePullRequest,
-        WorktreePullRequestsRequest, WorktreeReports, WorktreeRepositorySelection,
+        self as rpc, Branch, BranchInventory, CheckoutSummary, Checkouts, CheckoutsState,
+        CheckoutsWatch, DiscardWorktreeRequest, ForgetMissingWorktreesRequest, LinkedCheckout,
+        MergeWorktreeRequest, MoveEditorOutcome, MoveEditorRequest, PushBranchRequest,
+        StartWorktreeRequest, UpdateWorktreeOutcome, UpdateWorktreeRequest, WorktreeBases,
+        WorktreeInventory, WorktreePullRequest, WorktreePullRequestsRequest, WorktreeReports,
+        WorktreeRepositorySelection,
     },
     runtime_rpc::{WorkspaceSettings, WorkspaceSettingsFeed},
 };
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeMap, VecDeque},
     sync::Arc,
+    time::Duration,
 };
 use tokio::sync::Notify;
 
 #[cfg(test)]
 mod tests;
+
+const RETRY_INTERVAL: Duration = Duration::from_secs(5);
 
 /// What the person answered for the panels of one worktree before it goes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -97,6 +102,8 @@ pub(super) struct WorktreeLifecycleScreen {
     /// How many worktrees were created, so that the form knows it is done.
     pub created: u64,
     pub reports: Arc<Reports>,
+    /// The checkouts Git lists now, also those made outside Cate.
+    pub checkouts: Arc<Checkouts>,
     /// The page of the last pull request created, and how many there were.
     pub pull_request: Option<(u64, String)>,
     /// The last Editor that did not move, and how many there were.
@@ -115,15 +122,12 @@ pub(super) struct KeptEditor {
 pub(super) struct Reports {
     pub summaries: BTreeMap<Option<String>, CheckoutSummary>,
     pub pull_requests: BTreeMap<String, WorktreePullRequest>,
-    /// Worktrees whose checkout Git no longer lists.
-    pub missing: BTreeSet<WorktreeId>,
     /// The folder is known not to be a Git repository.
     pub plain_folder: bool,
 }
 
 impl Reports {
     fn summarize(&mut self, reports: WorktreeReports) {
-        self.missing = reports.missing;
         self.plain_folder = !reports.repository_present;
         self.summaries = reports
             .checkouts
@@ -225,6 +229,14 @@ pub(super) struct WorktreeLifecycle {
     editor_moves: VecDeque<MoveEditorRequest>,
     running: Background<Done>,
     running_job: bool,
+    watch: CheckoutWatch,
+}
+
+#[derive(Default)]
+struct CheckoutWatch {
+    epoch: Option<EpochId>,
+    cursor: Option<String>,
+    work: Background<Option<CheckoutsState>>,
 }
 
 /// The short name of a full branch ref (`refs/heads/main` is `main`).
@@ -696,6 +708,43 @@ impl WorktreeLifecycle {
                 Some(document) => run(&requests, &document, job).await,
             })
         });
+        changed
+    }
+
+    /// Follows the checkouts Git lists. Answers whether they changed.
+    pub fn watch(&mut self, client: &LocalReconnectSession, ended: &Arc<Notify>) -> bool {
+        let epoch = admitted_epoch(client);
+        if self.watch.epoch.as_ref() != epoch {
+            self.watch = CheckoutWatch {
+                epoch: epoch.cloned(),
+                ..CheckoutWatch::default()
+            };
+        }
+        if self.watch.epoch.is_none() {
+            return false;
+        }
+        let mut changed = false;
+        if let Some(Some(state)) = self.watch.work.take() {
+            self.watch.cursor = Some(state.cursor);
+            if *self.screen.checkouts != state.checkouts {
+                self.screen.checkouts = Arc::new(state.checkouts);
+                changed = true;
+            }
+        }
+        if !self.watch.work.running() {
+            let requests = client.repository_requests();
+            let after = self.watch.cursor.clone();
+            self.watch.work.start(ended, async move {
+                let request = CheckoutsWatch { after };
+                match requests.call::<rpc::WatchCheckouts>(&request).await {
+                    Ok(state) => Some(state),
+                    Err(_) => {
+                        tokio::time::sleep(RETRY_INTERVAL).await;
+                        None
+                    }
+                }
+            });
+        }
         changed
     }
 

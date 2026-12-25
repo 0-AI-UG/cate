@@ -2639,6 +2639,9 @@ impl Owner {
                 if worktree_lifecycle.drive(client, &git_ended) {
                     repository.refresh_after_git();
                 }
+                if worktree_lifecycle.watch(client, &git_ended) {
+                    repository.refresh_checkouts();
+                }
                 repository.drive(client, worktree_lifecycle.working(), &git_ended);
                 if admitted_epoch(client).is_some()
                     && client.session().files().attachment().is_some()

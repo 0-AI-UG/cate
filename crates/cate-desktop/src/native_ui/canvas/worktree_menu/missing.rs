@@ -44,8 +44,8 @@ pub(super) fn missing_title(count: usize) -> String {
 
 impl WorkspaceCanvas {
     pub(super) fn missing_worktrees(&self) -> Vec<(WorktreeId, String)> {
-        let reports = &self.dock_state.worktree_menu.lifecycle.reports;
-        missing_records(&self.document, &reports.missing)
+        let checkouts = &self.dock_state.worktree_menu.lifecycle.checkouts;
+        missing_records(&self.document, &checkouts.missing)
     }
 
     pub(super) fn missing_worktree_list(

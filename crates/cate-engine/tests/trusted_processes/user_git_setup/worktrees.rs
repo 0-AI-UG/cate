@@ -3,7 +3,7 @@ use super::super::{
     ScreenPeer, caption_snapshot, panel_change, session_catalog, terminal_catalog,
     terminal_command, terminal_options,
 };
-use super::{Workspace, call, refused};
+use super::{Workspace, call, outside_worktrees::checkouts, refused};
 use cate_model::{
     Batch, Discard, DockId, Document, Operation, Panel, PanelId, PanelKind, PlacementTarget,
     WindowId, WorktreeId, WorktreeStatus,
@@ -466,11 +466,6 @@ fn an_untrusted_workspace_discards_no_worktree() {
     });
 }
 
-async fn missing(workspace: &mut Workspace) -> Vec<WorktreeId> {
-    let reports = call::<WorktreeSummaries>(&mut workspace.peer, &()).await;
-    reports.missing.into_iter().collect()
-}
-
 #[test]
 fn records_git_lists_no_checkout_for_are_cleaned_up_with_their_panels() {
     run_with(async |workspace| {
@@ -481,9 +476,13 @@ fn records_git_lists_no_checkout_for_are_cleaned_up_with_their_panels() {
 
         // Git still lists a checkout whose folder is gone.
         fs::remove_dir_all(&gone.path).unwrap();
-        assert!(missing(workspace).await.is_empty());
+        let shown = checkouts(&mut workspace.peer, |found| found.linked.len() == 2).await;
+        assert!(shown.checkouts.missing.is_empty());
         workspace.git(&["worktree", "prune"]);
-        assert_eq!(missing(workspace).await, std::slice::from_ref(&gone.id));
+        checkouts(&mut workspace.peer, |found| {
+            found.missing == [gone.id.clone()].into()
+        })
+        .await;
 
         let only = |worktree: &Checkout| ForgetMissingWorktreesRequest {
             worktree: Some(worktree.id.clone()),
@@ -769,7 +768,7 @@ fn a_plain_folder_becomes_a_repository_with_the_users_settings() {
         assert_eq!(branches(&workspace), "main\n");
         fs::remove_dir_all(workspace.root.join(".git")).unwrap();
         let plain = call::<WorktreeSummaries>(&mut workspace.peer, &()).await;
-        assert!(!plain.repository_present && plain.missing.is_empty());
+        assert!(!plain.repository_present);
         call::<InitializeRepository>(&mut workspace.peer, &()).await;
         let head = workspace.git(&["symbolic-ref", "HEAD"]);
         assert_eq!(head.trim(), "refs/heads/trunk");

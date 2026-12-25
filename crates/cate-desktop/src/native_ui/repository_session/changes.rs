@@ -111,6 +111,11 @@ impl RepositorySession {
         }
     }
 
+    /// A worktree came or went, here or in a terminal.
+    pub fn refresh_checkouts(&mut self) {
+        self.checkouts_due |= self.active();
+    }
+
     /// Reads which checkouts there are, beside everything else. Without an
     /// answer only the one that is shown is known.
     fn read_checkouts(&mut self, client: &mut LocalReconnectSession, ended: &Arc<Notify>) {
