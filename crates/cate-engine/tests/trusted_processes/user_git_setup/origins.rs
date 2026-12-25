@@ -3,7 +3,8 @@
 //! bare repositories beside the workspace.
 use super::*;
 use cate_protocol::repository_rpc::{
-    BaseStanding, CheckoutSummary, PublishBranch, PushBranch, PushBranchRequest, WorktreeSummaries,
+    BaseStanding, CheckoutSummary, PublishBranch, PushBranch, PushBranchRequest, ReadWorktreeBases,
+    StartWorktree, StartWorktreeRequest, WorktreeBase, WorktreeBasesRequest, WorktreeSummaries,
 };
 
 /// A workspace on `main`, which `origin` has too.
@@ -98,6 +99,43 @@ fn base(name: &str, ahead: u32, behind: u32) -> Option<BaseStanding> {
         ahead,
         behind,
     })
+}
+
+/// Legacy "a new branch starts from the default branch of origin" and "is not
+/// set to follow it".
+#[test]
+fn a_new_branch_starts_at_the_default_branch_of_origin_and_does_not_follow_it() {
+    run(async {
+        let mut origin = Origin::start().await;
+        origin.advance_main();
+        origin.git(&["fetch", "--quiet"]);
+        origin.git(&["checkout", "--quiet", "-b", "rootwork"]);
+        origin.commit("rootwork.txt");
+        // The person's own Git would let every new branch follow its base.
+        origin.git(&["config", "branch.autoSetupMerge", "always"]);
+        let request = WorktreeBasesRequest { fetch: false };
+        let bases = call::<ReadWorktreeBases>(&mut origin.workspace.peer, &request).await;
+        let base = FilePath::Utf8("refs/remotes/origin/main".into());
+        assert_eq!(bases.default, Some(base.clone()));
+        for (name, from) in [
+            ("fresh", WorktreeBase::Default),
+            ("picked", WorktreeBase::Branch(base)),
+        ] {
+            let request = StartWorktreeRequest {
+                name: name.into(),
+                from,
+            };
+            call::<StartWorktree>(&mut origin.workspace.peer, &request).await;
+            assert_eq!(
+                origin.git(&["rev-parse", name]),
+                origin.git(&["rev-parse", "origin/main"])
+            );
+            let format = "--format=%(upstream)";
+            let reference = format!("refs/heads/{name}");
+            assert_eq!(origin.git(&["for-each-ref", format, &reference]), "\n");
+        }
+        origin.workspace.stop().await;
+    });
 }
 
 #[test]

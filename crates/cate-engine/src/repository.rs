@@ -245,12 +245,14 @@ pub(crate) async fn call(
                     fetch::fetch(root, &git, origin, credential.as_deref(), &cancelled)?;
                 }
                 let branches = worktrees::start::bases(root, &cancelled)?;
-                Ok((root.to_owned(), branches))
+                let default = worktrees::start::default_base(root, &git, &cancelled)?;
+                Ok((root.to_owned(), branches, default))
             });
             let bases = match read.await {
                 // Branches are enough when GitHub has no answer.
-                Ok((root, branches)) => Ok(rpc::WorktreeBases {
+                Ok((root, branches, default)) => Ok(rpc::WorktreeBases {
                     branches,
+                    default,
                     pull_requests: match github_cli(sessions).await {
                         Some(github) => github.open_pull_requests(&root).await,
                         None => None,

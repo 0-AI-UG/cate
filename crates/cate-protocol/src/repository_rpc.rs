@@ -531,6 +531,9 @@ pub struct StartWorktreeRequest {
     pub name: String,
     pub from: WorktreeBase,
 }
+    /// What `WorktreeBase::Default` starts from; absent when that is the
+    /// primary checkout's commit.
+    pub default: Option<FilePath>,
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -547,7 +550,7 @@ impl StartWorktreeRequest {
     pub fn valid(&self) -> bool {
         self.name.len() <= MAX_WORKTREE_NAME_BYTES
             && match &self.from {
-                WorktreeBase::Head => true,
+                WorktreeBase::Head | WorktreeBase::Default => true,
                 WorktreeBase::Branch(name) => name.within_limit(),
                 WorktreeBase::PullRequest(number) => *number > 0,
             }
@@ -561,6 +564,9 @@ pub struct StartedWorktree {
     /// What a hook reported after the worktree was finished.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+    /// The branch new work starts from: `origin`'s default branch, else the
+    /// local main branch. Without either, as `Head`.
+    Default,
 }
 
 /// A pull request in its own worktree, new or already there.

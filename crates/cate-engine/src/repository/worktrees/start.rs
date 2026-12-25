@@ -1,11 +1,13 @@
 //! Starting a worktree with the user's Git (legacy `addWorktree` and
-//! `addWorktreeFromPr`): a new branch from HEAD or another branch, or a pull
+//! `addWorktreeFromPr`): a new branch from
+//! the default branch, HEAD or another branch, or a pull
 //! request that their `gh` checks out.
 
 use super::{discard::listed, *};
 use crate::repository::{
     branches,
     github::GitHubCli,
+    upstream::{self, PULL_REQUEST_PREFIX},
     user_git::{HostedGit, Patience, UserGit},
 };
 use cate_foundation::ConfinedFileWriter;
@@ -70,6 +72,23 @@ pub(crate) fn bases(root: &Path, cancelled: &AtomicBool) -> Result<BranchInvento
                 .is_ok_and(|name| name.ends_with("HEAD"))
     });
     Ok(inventory)
+}
+
+/// The branch new work starts from, without one for a folder that is no
+/// repository or a host without the user's Git.
+pub(crate) fn default_base(
+    root: &Path,
+    git: &HostedGit,
+    cancelled: &AtomicBool,
+) -> Result<Option<FilePath>, RpcError> {
+    let (Some(hosted), Some(read)) = (
+        git.as_deref(),
+        RepositoryRead::open_with(root, git.clone())?,
+    ) else {
+        return Ok(None);
+    };
+    let base = upstream::default_base(hosted, &read, &hosted.patience(), cancelled)?;
+    Ok(base.and_then(|base| native(&base)))
 }
 
 /// `.cate` stays out of version control. A person's own file is kept.
@@ -202,11 +221,16 @@ impl Checkout<'_> {
                 }
                 name
             }
+            WorktreeBase::Default => {
+                upstream::default_base(self.git, self.read, &self.patience, self.cancelled)?
+                    .map_or_else(|| "HEAD".into(), PathBuf::from)
+            }
             _ => "HEAD".into(),
         };
+        // Following the base would send a plain `git push` there.
         let mut command = self.git.command(self.read);
         command
-            .args(["worktree", "add", "--quiet", "-b", branch])
+            .args(["worktree", "add", "--quiet", "--no-track", "-b", branch])
             .arg(self.path)
             .arg(base);
         match UserGit::mutate(command, self.patience.clone(), self.cancelled) {
@@ -270,7 +294,7 @@ impl Checkout<'_> {
             .filter(|branch| !branch.remote)
             .filter_map(|branch| crate::workspace::native_path(branch.name).ok())
             .collect();
-        let base = format!("cate-pr-{number}");
+        let base = format!("{PULL_REQUEST_PREFIX}{number}");
         let free = |name: &String| {
             let reference = Path::new("refs/heads").join(name);
             !names.iter().any(|known| known.starts_with(&reference))

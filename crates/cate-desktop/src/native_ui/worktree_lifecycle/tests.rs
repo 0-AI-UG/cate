@@ -172,6 +172,7 @@ fn a_refresh_keeps_the_bases_it_replaces_until_the_answer() {
         branches: inventory("main", PRIMARY_TIP),
         pull_requests: Vec::new(),
     };
+        default: None,
     session.accept_bases(Ok(list.clone()));
     let shown = session.screen().bases.clone();
     assert_eq!(shown.list.as_deref(), Some(&list));
