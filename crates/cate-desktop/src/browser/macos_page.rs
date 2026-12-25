@@ -1,10 +1,9 @@
 use super::{
     BrowserControl, BrowserFrameProbe, BrowserHost, BrowserHosts, BrowserInput, BrowserOutput,
-    DEADLINE, FrameDemand, HostLaunch, HostProcess, PageLaunch, PageScrollOutcome, ProbeFrame,
-    ProbePull, ResourceStages, WorkspaceHost, close_host,
+    DEADLINE, FrameDemand, HostLaunch, HostProcess, PageLaunch, PageScrollOutcome, ProbePull,
+    ResourceStages, WorkspaceHost, close_host,
     host_frames::{PageFavicon, PageSlotOpen, PdfInteractionOutcome},
     macos_broker::{BrokerFrame, MacOsBrowserBroker},
-    macos_frame::MacosFrameCopy,
     no_host,
     page_connector::PageConnector,
     page_news::{PageNews, PageNewsDesk},
@@ -14,13 +13,14 @@ use super::{
 use cate_model::PanelId;
 use cate_protocol::browser_host::{
     ADOPT_PAGE_FRAME, OpenedPage, PULL_CHANGED_PAGE_FRAME, PULL_CHANGED_PDF_FRAME, PULL_PAGE_FRAME,
-    PULL_PDF_FRAME, PageClickRequest, PageHistoryDirection, PageHistoryState, PageKey,
-    PageKeyPress, PageKeyUse, PageMouse, PageScrollRequest, PageState, PdfInteractionRequest,
-    PdfInteractionTarget, RendererStatus,
+    PULL_PDF_FRAME, PageClickRequest, PageDownload, PageDownloadState, PageFilesUse,
+    PageHistoryDirection, PageHistoryState, PageKey, PageKeyPress, PageKeyUse, PageMouse,
+    PageScrollRequest, PageState, PdfInteractionRequest, PdfInteractionTarget, RendererStatus,
 };
 use objc2_core_foundation::CFRetained;
 use objc2_core_video::CVPixelBuffer;
 use std::{
+    collections::BTreeSet,
     fmt, io,
     num::NonZeroU64,
     path::{Path, PathBuf},
@@ -43,6 +43,10 @@ pub(super) struct PageProcess {
     /// told last.
     direct: bool,
     proxy: Option<Arc<Zeroizing<String>>>,
+    /// It knows where pages save files.
+    saves: bool,
+    /// Finished downloads that a window took over.
+    taken_downloads: BTreeSet<u64>,
     navigation: Option<(FrameDemand, u64)>,
     pdf_navigation: Option<PdfOrigin>,
     /// Of the page of slot zero, which keeps it from one PDF to the next.
@@ -118,6 +122,8 @@ struct RetainedPage {
     history_observed: Option<(FrameDemand, PageHistoryState)>,
     favicon_observed: Option<(u64, u64)>,
     state_observed: Option<(FrameDemand, PageState)>,
+    /// The view and the news of the last questions about more than the picture.
+    observed: Option<(FrameDemand, u64)>,
     /// Device pixels per CSS pixel in thousandths, as the host last got it.
     scale: Option<u16>,
     /// The last page this one opened that the desktop knows.
@@ -272,6 +278,7 @@ impl RetainedPages {
                 history_observed: None,
                 favicon_observed: None,
                 state_observed: None,
+                observed: None,
                 scale: None,
                 opened: 0,
                 closed: false,
@@ -406,6 +413,12 @@ pub(crate) enum PageInput {
     },
     /// Give the pending file chooser these files (none dismisses it).
     Files(Vec<(String, Vec<u8>)>),
+    /// Files the person drags over the page, drops there or pastes.
+    Given {
+        used: PageFilesUse,
+        at: (u16, u16),
+        files: Vec<(String, Vec<u8>)>,
+    },
     Mouse(Vec<PageMouse>),
     /// What the person chose for a request of the page.
     Answer(cate_protocol::browser_host::PageAnswer),
@@ -456,6 +469,21 @@ pub struct PageObservations {
     pub closed: bool,
 }
 
+/// A file a page saves on this device.
+pub struct SavedByPage {
+    pub panel: Option<PanelId>,
+    pub download: PageDownload,
+    /// It is complete, and this window is the one that hands it on.
+    pub ends_here: bool,
+}
+
+/// Where the Electron app saves them: the person's Downloads.
+fn downloads_folder() -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    let folder = home.join("Downloads");
+    (home.is_absolute() && std::fs::create_dir_all(&folder).is_ok()).then_some(folder)
+}
+
 /// How a page starts in its slot.
 #[derive(Clone, Copy)]
 pub struct PageSetup {
@@ -482,10 +510,9 @@ enum PageTarget<'a> {
 /// An authenticated browser surface and its exact outstanding control grant.
 pub struct MacosPageImport {
     native: BrokerFrame,
-    frame: ProbeFrame,
+    document_loaded: bool,
+    document_title: Option<String>,
     renderer: RendererStatus,
-    slot: Option<NonZeroU64>,
-    demand: FrameDemand,
 }
 
 impl MacosPageImport {
@@ -511,65 +538,17 @@ impl MacosPageImport {
     }
 
     pub fn document_loaded(&self) -> bool {
-        self.renderer.supports_document_outcomes() && self.frame.document_loaded()
+        self.renderer.supports_document_outcomes() && self.document_loaded
     }
 
     pub fn document_title(&self) -> Option<&str> {
-        self.frame.document_title()
+        self.document_title.as_deref()
     }
 
-    /// Release an import that was never handed to the GPU.
-    pub fn discard(self) -> MacosPageRelease {
-        MacosPageRelease {
-            frame: self.frame,
-            copied: false,
-            slot: self.slot,
-            demand: self.demand,
-        }
-    }
-}
-
-/// A completed copy or discarded import that can release the producer's frame.
-pub struct MacosPageRelease {
-    frame: ProbeFrame,
-    copied: bool,
-    slot: Option<NonZeroU64>,
-    demand: FrameDemand,
-}
-
-impl MacosPageRelease {
-    /// The GPU copy drained after the view retired its frame demand.
-    pub fn discard_copy(mut self) -> Self {
-        self.copied = false;
-        self
-    }
-}
-
-/// The GPUI-lane Metal copier. Its pixel buffers stay on the GPUI thread.
-pub struct MacosPageFrameCopy(MacosFrameCopy);
-
-impl MacosPageFrameCopy {
-    pub fn new() -> io::Result<Self> {
-        Ok(Self(MacosFrameCopy::new()?))
-    }
-
-    /// On failure or cancellation, the worker must retire the producer.
-    pub async fn copy(
-        &mut self,
-        import: MacosPageImport,
-    ) -> io::Result<(CFRetained<CVPixelBuffer>, MacosPageRelease)> {
-        let source = import.native.into_pixel_buffer()?;
-        self.0.start(&source)?;
-        let owned = self.0.complete().await?;
-        Ok((
-            owned,
-            MacosPageRelease {
-                frame: import.frame,
-                copied: true,
-                slot: import.slot,
-                demand: import.demand,
-            },
-        ))
+    /// The picture itself, which the host leaves alone while this buffer or a
+    /// frame drawn with it lives. The buffer stays on its thread.
+    pub fn into_buffer(self) -> io::Result<CFRetained<CVPixelBuffer>> {
+        self.native.into_pixel_buffer()
     }
 }
 
@@ -640,10 +619,6 @@ impl MacosPageHost {
         )
     }
 
-    pub async fn release(&mut self, copied: MacosPageRelease) -> io::Result<bool> {
-        self.0.release_page(copied).await
-    }
-
     pub async fn shutdown(self) -> io::Result<()> {
         self.0.shutdown().await
     }
@@ -676,6 +651,8 @@ impl BrowserHost {
             launch,
             direct,
             proxy: None,
+            saves: false,
+            taken_downloads: BTreeSet::new(),
             navigation: None,
             pdf_navigation: None,
             pdf_scale: None,
@@ -762,6 +739,15 @@ impl BrowserHost {
                 return Err(page_error("page-proxy", io::ErrorKind::InvalidInput.into()));
             }
             process.proxy = Some(proxy);
+        }
+        if renderer.supports_page_events() && !std::mem::replace(&mut process.saves, true) {
+            // Without the folder there are no downloads.
+            if let Some(folder) = downloads_folder() {
+                control
+                    .save_downloads_in(&folder)
+                    .await
+                    .map_err(|error| page_error("page-control", error))?;
+            }
         }
         let slot = if renderer.supports_page_slots() {
             let route = if pdf.is_some() {
@@ -949,16 +935,23 @@ impl BrowserHost {
         if adopt {
             *current = Some((demand.clone(), navigation));
         }
+        let document_loaded = frame.document_loaded();
+        let document_title = frame.document_title().map(str::to_owned);
+        control
+            .finish(frame, Some(()))
+            .await
+            .map_err(|error| page_error("page-control", error))?;
         if let Some(id) = slot {
-            process.retained.by_id_mut(id).taken_by = Some((launch.clone(), demand.host));
+            let page = process.retained.by_id_mut(id);
+            page.taken_by = Some((launch.clone(), demand.host));
+            page.displayed = true;
         }
         self.control = Some(control);
         Ok(BrowserPagePull::Frame(MacosPageImport {
             native,
-            frame,
+            document_loaded,
+            document_title,
             renderer,
-            slot,
-            demand: demand.clone(),
         }))
     }
 
@@ -1098,6 +1091,9 @@ impl BrowserHost {
             PageInput::Files(files) if renderer.supports_page_controls() => {
                 control.answer_page_files(navigation, &files).await
             }
+            PageInput::Given { used, at, files } if renderer.supports_page_events() => {
+                control.give_page_files(navigation, used, at, &files).await
+            }
             _ => Ok(PageScrollOutcome::Unavailable),
         }
     }
@@ -1183,38 +1179,6 @@ impl BrowserHost {
         };
         process.retained.retire_window(control, launch).await
     }
-
-    /// Returns whether the copied frame still belongs to the current demand.
-    async fn release_page(&mut self, copied: MacosPageRelease) -> io::Result<bool> {
-        if !self
-            .control
-            .as_ref()
-            .is_some_and(|control| control.owns_frame(&copied.frame))
-        {
-            return Ok(false);
-        }
-        self.drain_query().await?;
-        let admitted = self
-            .control
-            .as_mut()
-            .ok_or_else(no_host)?
-            .finish(copied.frame, copied.copied.then_some(()))
-            .await?;
-        if admitted
-            && let Some(id) = copied.slot
-            && let HostProcess::Page(process) = &mut self.process
-        {
-            let page = process.retained.by_id_mut(id);
-            if page
-                .navigation
-                .as_ref()
-                .is_some_and(|(demand, _)| demand == &copied.demand)
-            {
-                page.displayed = true;
-            }
-        }
-        Ok(admitted)
-    }
 }
 
 impl BrowserHosts {
@@ -1261,6 +1225,85 @@ impl BrowserHosts {
             },
             _ => None,
         })
+    }
+
+    /// The files pages of this host save, after `cancel` ended these.
+    pub(crate) async fn page_downloads(
+        &self,
+        directory: &Path,
+        launch: &PageLaunch,
+        cancel: &[u64],
+    ) -> io::Result<Vec<SavedByPage>> {
+        let Some(slot) = self.hosts.lock().await.get(directory).cloned() else {
+            return Ok(Vec::new());
+        };
+        let mut entry = timeout(DEADLINE, slot.lock())
+            .await
+            .map_err(io::Error::other)?;
+        let Some(WorkspaceHost::Running(host)) = entry.as_mut() else {
+            return Ok(Vec::new());
+        };
+        if !matches!(&host.process, HostProcess::Page(process) if process.serves(launch)) {
+            return Ok(Vec::new());
+        }
+        host.drain_query().await?;
+        let (HostProcess::Page(process), Some(control)) =
+            (&mut host.process, host.control.as_mut())
+        else {
+            return Err(no_host());
+        };
+        for id in cancel {
+            // It may have ended by itself.
+            control.cancel_page_download(*id).await?;
+        }
+        let downloads = control.page_downloads().await?;
+        Ok(downloads
+            .into_iter()
+            .map(|download| SavedByPage {
+                panel: process
+                    .retained
+                    .0
+                    .iter()
+                    .find(|page| page.id.get() == download.slot)
+                    .map(|page| page.panel.clone()),
+                ends_here: download.state == PageDownloadState::Completed
+                    && process.taken_downloads.insert(download.id),
+                download,
+            })
+            .collect())
+    }
+
+    /// The title of a tab in the back that this window showed.
+    pub(crate) async fn page_title(
+        &self,
+        directory: &Path,
+        launch: &PageLaunch,
+        panel: &PanelId,
+        tab: u64,
+    ) -> io::Result<Option<String>> {
+        let Some(slot) = self.hosts.lock().await.get(directory).cloned() else {
+            return Ok(None);
+        };
+        let mut entry = timeout(DEADLINE, slot.lock())
+            .await
+            .map_err(io::Error::other)?;
+        let Some(WorkspaceHost::Running(host)) = entry.as_mut() else {
+            return Ok(None);
+        };
+        host.drain_query().await?;
+        let (HostProcess::Page(process), Some(control)) =
+            (&mut host.process, host.control.as_mut())
+        else {
+            return Ok(None);
+        };
+        let page =
+            process.retained.0.iter().find(|page| {
+                process.launch.matches(launch) && page.panel == *panel && page.tab == tab
+            });
+        match page {
+            Some(page) => control.page_title(page.id.get()).await,
+            None => Ok(None),
+        }
     }
 
     /// This window no longer shows that tab.
@@ -1453,31 +1496,6 @@ impl BrowserHosts {
         host.pull_frame(launch, demand, width, height, target).await
     }
 
-    pub(crate) async fn release_page(
-        &self,
-        directory: &Path,
-        launch: &PageLaunch,
-        copied: MacosPageRelease,
-    ) -> io::Result<bool> {
-        let Some(slot) = self.hosts.lock().await.get(directory).cloned() else {
-            return Ok(false);
-        };
-        let mut entry = timeout(DEADLINE, slot.lock()).await.map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::TimedOut,
-                "browser control admission deadline",
-            )
-        })?;
-        let Some(WorkspaceHost::Running(host)) = entry.as_mut() else {
-            return Ok(false);
-        };
-        if matches!(&host.process, HostProcess::Page(process) if process.serves(launch)) {
-            host.release_page(copied).await
-        } else {
-            Ok(false)
-        }
-    }
-
     pub(crate) async fn page_input(
         &self,
         directory: &Path,
@@ -1563,12 +1581,23 @@ impl BrowserHosts {
         let HostProcess::Page(process) = &mut host.process else {
             unreachable!()
         };
+        let news = process.news.state_revision(&demand.panel, demand.tab);
         let page = process.retained.by_id_mut(id);
+        let asked = Some((demand.clone(), news));
+        if page.observed == asked {
+            return Ok(PageObservations::default());
+        }
         let revision = page
             .favicon_observed
             .filter(|(nav, _)| *nav == navigation)
             .map_or(0, |(_, revision)| revision);
         let control = host.control.as_mut().ok_or_else(no_host)?;
+        // First, as the host tells of every change after this answer.
+        let mut state = if renderer.supports_page_events() {
+            control.page_state(navigation).await?
+        } else {
+            None
+        };
         let history = control.page_history(navigation).await?.filter(|history| {
             page.history_observed
                 .as_ref()
@@ -1584,11 +1613,6 @@ impl BrowserHosts {
                 page.favicon_observed = Some((navigation, revision));
                 icon
             });
-        let mut state = if renderer.supports_page_events() {
-            control.page_state(navigation).await?
-        } else {
-            None
-        };
         let mut opened = Vec::new();
         let mut closed = false;
         if let Some(state) = &mut state {
@@ -1599,6 +1623,7 @@ impl BrowserHosts {
             closed = state.closed && !page.closed;
             page.closed = state.closed;
         }
+        page.observed = asked;
         let state = state.filter(|state| {
             page.state_observed
                 .as_ref()
@@ -1927,13 +1952,11 @@ mod tests {
             assert_eq!(reader.read_u8().await.unwrap(), OPEN_PAGE_SLOT);
             writer.write_u8(0).await.unwrap();
             writer.write_u64(1).await.unwrap();
-            // Both views, including the surviving view after close, select
-            // the original slot without opening or retiring a WebView.
-            for _ in 0..3 {
-                assert_eq!(reader.read_u8().await.unwrap(), SELECT_PAGE_SLOT);
-                assert_eq!(reader.read_u64().await.unwrap(), 1);
-                writer.write_u8(0).await.unwrap();
-            }
+            // Both views, including the surviving view after close, use the
+            // original slot. The host hears once which one it is.
+            assert_eq!(reader.read_u8().await.unwrap(), SELECT_PAGE_SLOT);
+            assert_eq!(reader.read_u64().await.unwrap(), 1);
+            writer.write_u8(0).await.unwrap();
             assert_eq!(reader.read_u8().await.unwrap(), OPEN_PAGE_SLOT);
             writer.write_u8(0).await.unwrap();
             writer.write_u64(2).await.unwrap();

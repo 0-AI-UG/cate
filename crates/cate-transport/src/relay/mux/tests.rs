@@ -83,6 +83,9 @@ async fn relay_mux_wire_is_bounded_and_handles_fragmented_frames() {
     assert!(written.is_empty());
 }
 
+/// The stream after all that may be live.
+const NEXT: u32 = RESOURCE_STREAMS as u32 + 1;
+
 #[test]
 fn relay_mux_stream_credits_and_half_closes_account_for_all_bytes_before_retirement() {
     let mut client = State::new(Role::Client);
@@ -100,7 +103,10 @@ fn relay_mux_stream_credits_and_half_closes_account_for_all_bytes_before_retirem
     assert_eq!(runtime.streams.len(), 1 + RESOURCE_STREAMS);
     assert_eq!(client.open().unwrap_err().kind(), io::ErrorKind::WouldBlock);
     assert_eq!(
-        runtime.receive(&frame(3, Kind::Open)).unwrap_err().kind(),
+        runtime
+            .receive(&frame(NEXT, Kind::Open))
+            .unwrap_err()
+            .kind(),
         io::ErrorKind::InvalidData
     );
     assert_eq!(
@@ -108,12 +114,12 @@ fn relay_mux_stream_credits_and_half_closes_account_for_all_bytes_before_retirem
         io::ErrorKind::InvalidData
     );
     assert_eq!(
-        client.receive(&frame(3, Kind::Open)).unwrap_err().kind(),
+        client.receive(&frame(NEXT, Kind::Open)).unwrap_err().kind(),
         io::ErrorKind::InvalidData
     );
     assert_eq!(
         runtime
-            .receive(&frame(9, Kind::Data(Bytes::from_static(b"x"))))
+            .receive(&frame(NEXT + 6, Kind::Data(Bytes::from_static(b"x"))))
             .unwrap_err()
             .kind(),
         io::ErrorKind::InvalidData
@@ -153,9 +159,9 @@ fn relay_mux_stream_credits_and_half_closes_account_for_all_bytes_before_retirem
     assert_eq!(runtime.streams.len(), RESOURCE_STREAMS);
     assert!(!client.is_live(1));
     assert!(!runtime.is_live(1));
-    assert_eq!(client.open().unwrap(), frame(3, Kind::Open));
+    assert_eq!(client.open().unwrap(), frame(NEXT, Kind::Open));
     assert_eq!(
-        runtime.receive(&frame(3, Kind::Open)).unwrap(),
+        runtime.receive(&frame(NEXT, Kind::Open)).unwrap(),
         Received::Deliver
     );
     assert_eq!(
@@ -169,8 +175,9 @@ fn relay_mux_stream_credits_and_half_closes_account_for_all_bytes_before_retirem
 fn relay_mux_simultaneous_resets_wait_for_ack_without_reusing_ids() {
     let mut client = State::new(Role::Client);
     let mut runtime = State::new(Role::Runtime);
-    runtime.receive(&client.open().unwrap()).unwrap();
-    runtime.receive(&client.open().unwrap()).unwrap();
+    for _ in 0..RESOURCE_STREAMS {
+        runtime.receive(&client.open().unwrap()).unwrap();
+    }
     let client_reset = client.reset(1).unwrap();
     let runtime_reset = runtime.reset(1).unwrap();
     assert_eq!(client.open().unwrap_err().kind(), io::ErrorKind::WouldBlock);
@@ -197,7 +204,7 @@ fn relay_mux_simultaneous_resets_wait_for_ack_without_reusing_ids() {
     assert_eq!(runtime.receive(&from_client).unwrap(), Received::Discard);
     assert_eq!(client.streams.len(), RESOURCE_STREAMS);
     assert_eq!(runtime.streams.len(), RESOURCE_STREAMS);
-    assert_eq!(client.open().unwrap(), frame(3, Kind::Open));
+    assert_eq!(client.open().unwrap(), frame(NEXT, Kind::Open));
 }
 
 #[test]
@@ -318,7 +325,7 @@ async fn relay_mux_tls_stalled_resource_leaves_sibling_and_control_responsive() 
             exchange(&mut runtime_io, &mut client_io, &mut client, ack).await,
             Received::Discard
         );
-        assert_eq!(client.open().unwrap(), frame(3, Kind::Open));
+        assert_eq!(client.open().unwrap(), frame(NEXT, Kind::Open));
         drop((client_io, runtime_io));
         forwarding.await.unwrap().unwrap();
     })

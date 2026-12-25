@@ -23,9 +23,8 @@ pub use browser::{
 };
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 pub use browser::{
-    BrowserPagePull, MacosPageFrameCopy, MacosPageHost, MacosPageImport, MacosPageRelease,
-    PageNews, PageObservations, PageSetup, PdfInteractionOutcome, PdfPageAction,
-    browser_page_error_context,
+    BrowserPagePull, MacosPageHost, MacosPageImport, PageNews, PageObservations, PageSetup,
+    PdfInteractionOutcome, PdfPageAction, SavedByPage, browser_page_error_context,
 };
 #[cfg(unix)]
 mod app;

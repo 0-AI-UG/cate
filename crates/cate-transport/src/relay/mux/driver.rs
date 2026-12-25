@@ -24,7 +24,7 @@ pub struct Connection {
 }
 
 impl Connection {
-    /// Open a client-initiated resource, waiting for room if both are live.
+    /// Open a client-initiated resource, waiting for room if all are live.
     pub async fn open(&mut self) -> io::Result<Substream> {
         poll_fn(|cx| {
             let mut inner = self.shared.lock();

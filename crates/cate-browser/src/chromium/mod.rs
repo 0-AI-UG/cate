@@ -77,7 +77,8 @@ fn ask<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> io::Resul
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "Chromium gave no answer"))
 }
 
-/// Tells the desktop that this slot has something new.
+/// Tells the desktop that this slot has a new picture, and with
+/// `PAGE_STATE_NEWS` that more of it is new.
 fn announce(slot: u64) {
     if let Some(mut events) = EVENTS.get() {
         let _ = events.write_all(&slot.to_be_bytes());
@@ -100,6 +101,13 @@ fn refuse_recording() -> bool {
         })
 }
 
+/// Where the key of the cookies lies: an item of Cate's own in the person's
+/// Keychain. Builds nobody signed have none, as macOS would ask the person for
+/// each of them. Their cookies last too, with a key everybody knows.
+fn keychain() -> Option<[&'static str; 2]> {
+    native::signed_by_a_team().then_some(["Cate Browser Safe Storage", "Cate Browser"])
+}
+
 wrap_app! {
     struct CateApp {}
 
@@ -115,9 +123,6 @@ wrap_app! {
                 return;
             };
             for switch in [
-                // The key of the cookies does not come from the person's
-                // Keychain, which would ask for permission.
-                "use-mock-keychain",
                 // A proxy that asks for a login gets it from Cate, not from a
                 // window of Chrome.
                 "disable-chrome-login-prompt",
@@ -126,8 +131,13 @@ wrap_app! {
                 "disable-component-update",
                 "disable-domain-reliability",
                 "no-first-run",
+                // Chrome's own video call service, in a process of its own.
+                "disable-component-extensions-with-background-pages",
             ] {
                 command_line.append_switch(Some(&switch.into()));
+            }
+            if keychain().is_none() {
+                command_line.append_switch(Some(&"use-mock-keychain".into()));
             }
             network::configure(command_line);
         }
@@ -222,6 +232,22 @@ pub(crate) fn run(
         .unwrap_or_else(|_| Err(io::Error::other("the browser control stream failed")))
 }
 
+/// What pages are told of the person's languages, as other browsers do: the
+/// first one of the Mac, and English for pages that do not have it.
+fn languages(first: Option<&str>) -> String {
+    let mut told: Vec<&str> = Vec::new();
+    let base = first.and_then(|first| first.split('-').next());
+    for language in [first, base, Some("en-US"), Some("en")]
+        .into_iter()
+        .flatten()
+    {
+        if !told.contains(&language) {
+            told.push(language);
+        }
+    }
+    told.join(",")
+}
+
 fn initialize(profile: &std::path::Path) -> bool {
     let Some(cache) = profile.join("chromium").to_str().map(cef::CefString::from) else {
         return false;
@@ -235,7 +261,11 @@ fn initialize(profile: &std::path::Path) -> bool {
         return false;
     };
     let path = |path: PathBuf| path.to_str().map(cef::CefString::from).unwrap_or_default();
+    let [service, account] = keychain().unwrap_or_default().map(cef::CefString::from);
     let settings = Settings {
+        accept_language_list: languages(native::language().as_deref()).as_str().into(),
+        keychain_service_name: service,
+        keychain_account_name: account,
         framework_dir_path: path(
             bundle.join("Contents/Frameworks/Chromium Embedded Framework.framework"),
         ),
@@ -257,4 +287,26 @@ fn initialize(profile: &std::path::Path) -> bool {
         Some(&mut CateApp::new()),
         ptr::null_mut(),
     ) == 1
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn pages_hear_the_language_of_the_mac_first() {
+        for (first, told) in [
+            (Some("de-DE"), "de-DE,de,en-US,en"),
+            (Some("en-GB"), "en-GB,en,en-US"),
+            (Some("en-US"), "en-US,en"),
+            (Some("fr"), "fr,en-US,en"),
+            (None, "en-US,en"),
+        ] {
+            assert_eq!(super::languages(first), told);
+        }
+        assert!(super::native::language().is_some());
+    }
+
+    #[test]
+    fn a_build_nobody_signed_leaves_the_keychain_alone() {
+        assert_eq!(super::keychain(), None);
+    }
 }

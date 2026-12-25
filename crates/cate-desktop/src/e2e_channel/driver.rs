@@ -90,10 +90,24 @@ pub enum DriverRequest {
         width: f64,
         height: f64,
     },
+    /// Tells the app that its windows are covered or minimized, or seen again.
+    Unseen(bool),
     /// The text on the app's own pasteboard, never the person's.
     Clipboard,
     /// Puts text on the app's own pasteboard, as if another app had copied it.
     SetClipboard(String),
+    /// Puts these files there, or the PNG picture in a file.
+    CopyFiles(Vec<String>),
+    CopyPicture(String),
+    /// Files from another app over the window. `Down` brings them in, `Up`
+    /// drops them.
+    DragFiles {
+        window: isize,
+        phase: MousePhase,
+        x: f64,
+        y: f64,
+        paths: Vec<String>,
+    },
     /// What the app asked of the rest of the Mac since the last time, such as
     /// `open <url>` or `open panel <button>`. None of it happened.
     Outside,

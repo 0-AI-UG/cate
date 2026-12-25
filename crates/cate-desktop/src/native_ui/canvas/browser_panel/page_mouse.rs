@@ -1,19 +1,23 @@
 //! The mouse in a page: hover, every button with its modifiers, and drags
 //! that go on outside the page until the button is released.
 
-use super::{BrowserSurface, BrowserVisual, PageGeometry, PaintedPage, WorkspaceCanvas};
-use crate::native_ui::worker::{BrowserCanvasDemand, Request};
+use super::{
+    BrowserSurface, BrowserVisual, PageGeometry, PaintedPage, WorkspaceCanvas,
+    page_requests::{page_takes, say_too_much},
+};
+use crate::native_ui::worker::{BrowserCanvasDemand, GivenFiles, PagePicked, Request};
 use cate_model::{NodeId, PanelId};
 use cate_protocol::browser_host::{
-    PageKeyModifiers, PageMouse, PageMouseAction, PageMouseButton, PageState,
+    PageFilesUse, PageKeyModifiers, PageMouse, PageMouseAction, PageMouseButton, PageState,
 };
 use gpui_kit::{
-    ClickEvent, Context, CursorStyle, DispatchPhase, Div, FocusHandle, Modifiers, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, Point, Stateful,
-    WeakEntity, Window, prelude::*,
+    App, ClickEvent, Context, CursorStyle, DispatchPhase, Div, DragMoveEvent, ExternalPaths,
+    FocusHandle, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    NavigationDirection, Pixels, Point, Stateful, WeakEntity, Window, prelude::*,
 };
 use std::{
     cell::{Cell, RefCell},
+    path::PathBuf,
     rc::Rc,
 };
 
@@ -127,6 +131,7 @@ impl MousePage {
         cx: &Context<WorkspaceCanvas>,
     ) -> Stateful<Div> {
         let (down, moved, left) = (self.clone(), self.clone(), self.clone());
+        let (over, dropped) = (self.clone(), self.clone());
         let shape = {
             let visual = surface.visual.borrow();
             pointer(&visual.state.cursor)
@@ -165,8 +170,26 @@ impl MousePage {
                     view.send_page_mouse(&left, page, PageMouseAction::Leave, none, (0, 0), window);
                 }
             }))
+            .on_drag_move(cx.listener(
+                move |view, drag: &DragMoveEvent<ExternalPaths>, window, cx| {
+                    let paths = drag.drag(cx).paths().to_vec();
+                    view.drag_files_over_page(&over, &paths, drag.event.position, window);
+                },
+            ))
+            .on_drop(cx.listener(move |view, drop: &ExternalPaths, window, cx| {
+                view.drop_files_on_page(&dropped, drop.paths(), window, cx);
+                cx.stop_propagation();
+            }))
             // The click belongs to the page, not to what holds the panel.
             .on_click(|_: &ClickEvent, _, cx| cx.stop_propagation())
+    }
+
+    /// Files dragged over the page that are gone again, with their drag.
+    pub(super) fn files_left(&self, view: &WorkspaceCanvas, window: &Window, cx: &App) {
+        if !cx.has_active_drag() && self.visual.borrow_mut().files_over.take().is_some() {
+            let none = GivenFiles::Paths(Vec::new());
+            view.give_page_files(self, PageFilesUse::Leave, (0, 0), none, window);
+        }
     }
 
     /// Follows a drag from the page wherever it goes. Call it while painting.
@@ -274,6 +297,71 @@ impl WorkspaceCanvas {
         }
         cx.stop_propagation();
         cx.notify();
+    }
+
+    fn drag_files_over_page(
+        &mut self,
+        on: &MousePage,
+        paths: &[PathBuf],
+        position: Point<Pixels>,
+        window: &Window,
+    ) {
+        let at = on
+            .painted
+            .get()
+            .and_then(|page| page.geometry.position(position));
+        let before = std::mem::replace(&mut on.visual.borrow_mut().files_over, at);
+        let (used, at, paths) = match at {
+            Some(at) if before != Some(at) => (PageFilesUse::Over, at, paths.to_vec()),
+            None if before.is_some() => (PageFilesUse::Leave, (0, 0), Vec::new()),
+            _ => return,
+        };
+        self.give_page_files(on, used, at, GivenFiles::Paths(paths), window);
+    }
+
+    fn drop_files_on_page(
+        &mut self,
+        on: &MousePage,
+        paths: &[PathBuf],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        on.visual.borrow_mut().files_over = None;
+        let at = on
+            .painted
+            .get()
+            .and_then(|page| page.geometry.position(window.mouse_position()));
+        let Some(at) = at else { return };
+        let paths = GivenFiles::Paths(paths.to_vec());
+        if let GivenFiles::Paths(files) = &paths
+            && !page_takes(files)
+        {
+            let none = GivenFiles::Paths(Vec::new());
+            self.give_page_files(on, PageFilesUse::Leave, (0, 0), none, window);
+            return say_too_much(window, cx);
+        }
+        self.give_page_files(on, PageFilesUse::Drop, at, paths, window);
+    }
+
+    fn give_page_files(
+        &self,
+        on: &MousePage,
+        used: PageFilesUse,
+        at: (u16, u16),
+        files: GivenFiles,
+        window: &Window,
+    ) {
+        if let Some(page) = on.painted.get()
+            && page.mouse
+            && let Some(demand) = self.visible_browser_demand(&on.panel, page.generation, window)
+        {
+            let _ = self.requests.try_send(Request::BrowserPageAnswer {
+                folder: self.folder.clone(),
+                demand,
+                id: 0,
+                picked: PagePicked::Given(used, at, files),
+            });
+        }
     }
 
     fn send_page_mouse(

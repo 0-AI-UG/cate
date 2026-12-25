@@ -64,7 +64,7 @@ fn main() {
         .args(&objects));
     println!("cargo:rustc-link-search=native={}", output.display());
     println!("cargo:rustc-link-lib=static=cate_browser_host_native");
-    for framework in ["AppKit", "CoreVideo", "IOSurface", "Metal"] {
+    for framework in ["AppKit", "CoreVideo", "IOSurface", "Metal", "Security"] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
     println!("cargo:rustc-link-lib=c++");

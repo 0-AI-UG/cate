@@ -19,6 +19,11 @@ pub(super) fn waiting(opened: &[Opened]) -> Vec<OpenedPage> {
 }
 
 impl Page {
+    /// Whether another page opened this one and still holds it.
+    pub(super) fn is_opened(&self) -> bool {
+        opener(self.key).is_some()
+    }
+
     /// Makes room for one more page, if this one may open it.
     fn opens(&self) -> Option<u64> {
         if CLOSING.get()

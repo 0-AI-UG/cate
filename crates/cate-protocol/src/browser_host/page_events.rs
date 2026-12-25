@@ -29,6 +29,53 @@ pub const SHOW_PAGE: u8 = 43;
 /// use this device's network themselves. What is open ends. Replies with one
 /// frame status byte. Part of the page events level.
 pub const SET_PAGE_PROXY: u8 = 44;
+/// A big-endian slot ID. Ok is followed by a big-endian u32 length and the title
+/// of its loaded page as a JSON string, or `null`; no picture is needed. Part of
+/// the page events level.
+pub const PAGE_TITLE: u8 = 49;
+/// Files the person drags over a page, drops there or pastes: the big-endian
+/// u64 navigation, a `PageFilesUse` byte, big-endian u16 x and y, and the files
+/// as in `ANSWER_PAGE_FILES`. While they are over the page they are empty.
+/// Replies with one frame status byte. Part of the page events level.
+pub const GIVE_PAGE_FILES: u8 = 48;
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageFilesUse {
+    Over = 0,
+    Leave = 1,
+    Drop = 2,
+    /// For the next press that pastes.
+    Paste = 3,
+    /// One picture without a file, for the next press that pastes.
+    PastePicture = 4,
+}
+
+impl PageFilesUse {
+    #[must_use]
+    pub const fn decode(value: u8) -> Option<Self> {
+        Some(match value {
+            0 => Self::Over,
+            1 => Self::Leave,
+            2 => Self::Drop,
+            3 => Self::Paste,
+            4 => Self::PastePicture,
+            _ => return None,
+        })
+    }
+}
+
+/// A big-endian u16 length and the UTF-8 path of an existing folder: pages save
+/// their files there from now on, and nowhere before. Replies with one frame
+/// status byte. Part of the page events level.
+pub const SAVE_DOWNLOADS_IN: u8 = 45;
+/// Ok is followed by a big-endian u32 length and the `PageDownload`s of all
+/// pages as JSON, oldest first. Part of the page events level.
+pub const PAGE_DOWNLOADS: u8 = 46;
+/// The big-endian u64 number of a download that shall end. Replies with one
+/// frame status byte; `Stale` when it is not on its way. Part of the page
+/// events level.
+pub const CANCEL_PAGE_DOWNLOAD: u8 = 47;
 pub const MAX_PAGE_PROXY_BYTES: usize = 16 * 1024;
 /// How many pages of one page may wait for a slot.
 pub const MAX_OPENED_PAGES: usize = 8;
@@ -149,6 +196,30 @@ pub struct PageState {
     pub opened: Vec<OpenedPage>,
     /// It closed itself.
     pub closed: bool,
+}
+
+/// A file a page gives to the person.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageDownload {
+    pub id: u64,
+    /// The slot of the page it came from.
+    pub slot: u64,
+    pub url: String,
+    pub filename: String,
+    pub path: String,
+    pub received: u64,
+    /// Zero while the site does not say.
+    pub total: u64,
+    pub state: PageDownloadState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageDownloadState {
+    Progressing,
+    Completed,
+    Cancelled,
+    Interrupted,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

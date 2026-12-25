@@ -679,6 +679,11 @@ impl MenuList {
                 .is_some_and(|(_, sub)| sub.read(cx).has_focus(window, cx))
     }
 
+    /// Whether a field in one of its rows has the keyboard.
+    fn types(&self, window: &Window, cx: &App) -> bool {
+        self.focus.contains_focused(window, cx) && !self.focus.is_focused(window)
+    }
+
     /// Scrolls the active row into view. The list's children are its bounds,
     /// then the rows with a line before each group.
     fn show_active(&self) {
@@ -936,7 +941,12 @@ impl Render for MenuList {
                     .when(enabled, |row| {
                         row.cursor_pointer()
                             .on_mouse_move(cx.listener(move |list, _, window, cx| {
-                                if list.nav.active == Some(index) {
+                                if list.nav.active == Some(index)
+                                    || list
+                                        .sub
+                                        .as_ref()
+                                        .is_some_and(|(_, sub)| sub.read(cx).types(window, cx))
+                                {
                                     return;
                                 }
                                 list.nav.active = Some(index);

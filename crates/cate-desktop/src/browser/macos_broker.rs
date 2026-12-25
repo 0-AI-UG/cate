@@ -76,6 +76,7 @@ unsafe extern "C" {
         context: *mut c_void,
     );
     fn CFRelease(object: *const c_void);
+    fn IOSurfaceDecrementUseCount(surface: *mut c_void);
     fn CVPixelBufferCreateWithIOSurface(
         allocator: *const c_void,
         surface: *mut c_void,
@@ -113,14 +114,17 @@ impl Drop for NativeClient {
 
 struct Surface(NonNull<c_void>);
 
-// SAFETY: This owns one IOSurface retain. Custody moves between threads
+// SAFETY: This owns one IOSurface retain and one use of it. Custody moves between threads
 // without exposing the pointer or mutating the shared pixels.
 unsafe impl Send for Surface {}
 
 impl Drop for Surface {
     fn drop(&mut self) {
-        // SAFETY: The native frame callback transferred this owned retain.
-        unsafe { CFRelease(self.0.as_ptr()) };
+        // SAFETY: The native frame callback transferred this use and retain.
+        unsafe {
+            IOSurfaceDecrementUseCount(self.0.as_ptr());
+            CFRelease(self.0.as_ptr());
+        }
     }
 }
 
@@ -151,7 +155,7 @@ impl BrokerFrame {
             .map(NonNull::cast::<CVPixelBuffer>)
             .ok_or_else(|| invalid("CoreVideo did not return a browser pixel buffer"))?;
         // SAFETY: A successful Create call transfers an owned CVPixelBuffer.
-        // The buffer retains the IOSurface even after this frame is dropped.
+        // The buffer retains and uses the IOSurface after this frame is dropped.
         Ok(unsafe { CFRetained::from_raw(buffer) })
     }
 }
