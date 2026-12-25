@@ -2,6 +2,7 @@
 
 use super::{App, DriverRequest, Element, MouseButton, MousePhase};
 use cate_desktop::e2e_channel::driver::{DrawnShape, ShapeKind};
+use cate_model::{Operation, Rect};
 use std::{fs, path::Path};
 
 type At = (f64, f64);
@@ -25,9 +26,34 @@ impl App {
         app.wait_element("AXButton", "Create new browser at position 1");
         app.key("enter");
         app.wait_active("AXTextField", "Web address");
+        app.put_newest_above();
+        app.wait_for("the Browser above the Terminal", |app| {
+            let browser = app.find("AXRadioButton", "Browser")?;
+            let terminal = app.find("AXRadioButton", "Terminal")?;
+            (browser.y < terminal.y).then_some(())
+        });
         app.key("cmd-1");
         app.settled("Browser");
         app
+    }
+
+    /// Another client puts the newest panel above the first one.
+    fn put_newest_above(&mut self) {
+        let document = self.document();
+        let (canvas, board) = document.canvases.iter().next().expect("a canvas");
+        let nodes = board.nodes_by_creation();
+        let [(_, first), .., (newest, moved)] = nodes.as_slice() else {
+            panic!("two panels");
+        };
+        self.edit_document(vec![Operation::SetNodeRect {
+            canvas: canvas.clone(),
+            node: (*newest).clone(),
+            rect: Rect {
+                x: first.rect.x,
+                y: first.rect.y - moved.rect.height - 40.0,
+                ..moved.rect
+            },
+        }]);
     }
 
     /// Where the tab `name` is once the canvas has stood still for a while: a

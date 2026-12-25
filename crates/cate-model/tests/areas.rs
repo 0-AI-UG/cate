@@ -291,15 +291,20 @@ fn a_review_of_an_area_shows_its_terminals_or_its_whole_checkout() {
     // Clearing its source, or picking another one, lets go of the area.
     for source in [None, Some(PanelId::new("t2").unwrap())] {
         let id = PanelId::new("review").unwrap();
-        let mut document = document.clone();
-        document.panels.insert(id.clone(), review("free", None));
         let document = ok(
-            document,
-            vec![Operation::SetReviewSource {
-                id: id.clone(),
-                worktree: None,
-                source,
-            }],
+            document.clone(),
+            vec![
+                Operation::CreatePanel {
+                    id: id.clone(),
+                    panel: review("free", None),
+                    target: PlacementTarget::window(cate_model::WindowId::new("main").unwrap()),
+                },
+                Operation::SetReviewSource {
+                    id: id.clone(),
+                    worktree: None,
+                    source,
+                },
+            ],
         );
         assert_eq!(document.reviewed_panels(&document.panels[&id]), None);
     }

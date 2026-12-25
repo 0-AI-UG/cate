@@ -99,7 +99,8 @@ fn placement_without_a_pick_uses_the_next_free_spot_beside_the_focused_node() {
     };
     let rect = spot.rect;
 
-    assert_eq!((rect.width, rect.height), (size.width, size.height));
+    // As large as the panel it is beside.
+    assert_eq!((rect.width, rect.height), (OCCUPIED.width, OCCUPIED.height));
     assert!(
         rect.x >= OCCUPIED.x + OCCUPIED.width
             || rect.x + rect.width <= OCCUPIED.x

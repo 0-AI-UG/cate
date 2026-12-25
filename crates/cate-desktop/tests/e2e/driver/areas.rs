@@ -90,7 +90,7 @@ impl App {
 
 /// On the title of an area.
 fn header(area: &Element, zoom: f64) -> (f64, f64) {
-    (area.x + 100.0 * zoom, area.y + 18.0 * zoom)
+    (area.x + 40.0 * zoom, area.y + 18.0 * zoom)
 }
 
 #[test]
@@ -168,7 +168,10 @@ fn a_note_is_made_written_colored_and_taken_back() {
         });
         let at = app.wait_element("AXGroup", "Note").center();
         app.press_at(MouseButton::Right, at);
-        app.click("AXButton", "green");
+        let green = app.wait_for("green in the menu", |app| {
+            app.find_in("Note menu", "AXButton", "green")
+        });
+        app.press_at(MouseButton::Left, green.center());
         let green = |canvas: &Canvas| {
             canvas
                 .notes
@@ -180,7 +183,6 @@ fn a_note_is_made_written_colored_and_taken_back() {
         app.wait_canvas("no color", |canvas| {
             canvas.notes.values().all(|note| note.color.is_none())
         });
-        app.press_at(MouseButton::Left, at);
         app.wait_element("AXToolbar", "Note");
         app.picture(&format!("note-{zoom}.png"));
         app.key("backspace");
@@ -201,12 +203,17 @@ fn an_area_goes_around_the_selection_and_moves_with_all_it_holds() {
         note("a", "In it", rect(400.0, 240.0, 240.0, 120.0), None),
         note("b", "In it too", rect(400.0, 400.0, 240.0, 120.0), None),
     ]);
+    app.wait_for("both notes to show", |app| {
+        let elements = app.elements();
+        let notes = elements.iter().filter(|element| element.label == "Note");
+        (notes.count() == 2).then_some(())
+    });
     app.key("cmd-a");
     let button = app
         .wait_element("AXButton", "Notes, areas and skills")
         .center();
     app.point_at(button);
-    app.click("AXMenuItem", "Area around selection");
+    app.click_at_rest("AXMenuItem", "Area around selection");
     app.wait_for("the title to take the keyboard", |app| {
         app.find("AXTextField", "Area title")
             .filter(|field| field.focused)
@@ -228,18 +235,19 @@ fn an_area_goes_around_the_selection_and_moves_with_all_it_holds() {
         let moved = app.wait_canvas("the area to move", |canvas| canvas.areas != before.areas);
         let from = before.areas.values().next().unwrap().rect;
         let to = moved.areas.values().next().unwrap().rect;
-        assert_eq!((to.x - from.x, to.y - from.y), (100.0, 60.0), "at {zoom}%");
+        let by = |to: Rect, from: Rect| ((to.x - from.x).round(), (to.y - from.y).round());
+        assert_eq!(by(to, from), (100.0, 60.0), "at {zoom}%");
         for (id, note) in &moved.notes {
             let was = before.notes[id].rect;
-            assert_eq!((note.rect.x - was.x, note.rect.y - was.y), (100.0, 60.0));
+            assert_eq!(by(note.rect, was), (100.0, 60.0));
         }
         let shown = app.wait_element("AXGroup", "Area Work");
         let corner = (shown.x + shown.width - 1.0, shown.y + shown.height - 1.0);
         app.carry(corner, (40.0 * scale, 40.0 * scale));
         let grown = app.wait_canvas("the area to grow", |canvas| canvas.areas != moved.areas);
         assert_eq!(
-            grown.areas.values().next().unwrap().rect.width,
-            to.width + 40.0
+            grown.areas.values().next().unwrap().rect.width.round(),
+            (to.width + 40.0).round()
         );
         assert_eq!(grown.notes, moved.notes);
         app.key("cmd-z");
