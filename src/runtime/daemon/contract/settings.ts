@@ -1,13 +1,13 @@
 import { defineSettings, everyItem, oneOf, setting } from '@kernel/settings/contract/define'
 
-/** What keeps the workspace available: each picked
- *  trigger keeps the runtime running and its machine awake while it holds. */
+/** What keeps a workspace available: each picked trigger keeps the workspace
+ *  open and its machine awake while it holds for that workspace. */
 export const KEEP_RUNNING_TRIGGERS = ['agents', 'commands', 'clients', 'always'] as const
 export type KeepRunningTrigger = (typeof KEEP_RUNNING_TRIGGERS)[number]
 export type RuntimeNetwork = 'off' | 'sameNetwork' | 'cateConnect'
 
 export const runtimeSettings = defineSettings({
-  scope: 'workspace',
+  scope: 'machine',
   keys: {
     // By default a workspace stops once nobody uses it: closing it or
     // quitting stops it (after a warning when work would end).

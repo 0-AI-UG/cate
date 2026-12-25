@@ -3,30 +3,34 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { isRpcError } from '@kernel/rpc/contract'
-import { createSettingsHandlers, createWorkspaceSettingsStore } from './workspaceSettingsStore'
-import { workspaceSettingsTable } from '@panels/settings'
+import { createSettingsHandlers, createMachineSettingsStore } from './machineSettingsStore'
+import { machineSettingsTable } from '@panels/settings'
 
 vi.mock('chokidar', () => ({ watch: () => ({ on: vi.fn(), close: vi.fn() }) }))
 
 let dataDir: string
-beforeEach(() => { dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cate-ws-settings-')) })
+let file: string
+beforeEach(() => {
+  dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cate-settings-'))
+  file = path.join(dataDir, 'settings.json')
+})
 afterEach(() => fs.rmSync(dataDir, { recursive: true, force: true }))
 
-const readFile = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'settings.json'), 'utf-8'))
+const readFile = () => JSON.parse(fs.readFileSync(file, 'utf-8'))
 
 it('seeds defaults, sets one key and persists it', async () => {
-  const store = createWorkspaceSettingsStore({ dataDir, table: workspaceSettingsTable })
-  expect(readFile()).toEqual(workspaceSettingsTable.defaults)
+  const store = createMachineSettingsStore({ file, table: machineSettingsTable })
+  expect(readFile()).toEqual(machineSettingsTable.defaults)
   store.set('runtimeNetwork', 'sameNetwork')
   expect(store.get('runtimeNetwork')).toBe('sameNetwork')
   await store.flushDurable()
   expect(readFile().runtimeNetwork).toBe('sameNetwork')
   store.dispose()
-  expect(createWorkspaceSettingsStore({ dataDir, table: workspaceSettingsTable }).getAll().runtimeNetwork).toBe('sameNetwork')
+  expect(createMachineSettingsStore({ file, table: machineSettingsTable }).getAll().runtimeNetwork).toBe('sameNetwork')
 })
 
 it('refuses unknown keys and invalid values with rejected', () => {
-  const store = createWorkspaceSettingsStore({ dataDir, table: workspaceSettingsTable })
+  const store = createMachineSettingsStore({ file, table: machineSettingsTable })
   const attempt = (fn: () => void) => { try { fn(); return null } catch (e) { return e } }
   // @ts-expect-error unknown key
   expect(isRpcError(attempt(() => store.set('nope', 1)), 'rejected')).toBe(true)
@@ -37,15 +41,15 @@ it('refuses unknown keys and invalid values with rejected', () => {
 })
 
 it('drops invalid keys from a hand-edited file', () => {
-  fs.writeFileSync(path.join(dataDir, 'settings.json'), JSON.stringify({ terminalScrollback: 5, defaultShellPath: '/bin/x', junk: 1 }))
-  const store = createWorkspaceSettingsStore({ dataDir, table: workspaceSettingsTable })
+  fs.writeFileSync(file, JSON.stringify({ terminalScrollback: 5, defaultShellPath: '/bin/x', junk: 1 }))
+  const store = createMachineSettingsStore({ file, table: machineSettingsTable })
   expect(store.get('terminalScrollback')).toBe(2000)
   expect(store.get('defaultShellPath')).toBe('/bin/x')
   store.dispose()
 })
 
 it('handlers emit a snapshot, then each edit as a patch', () => {
-  const store = createWorkspaceSettingsStore({ dataDir, table: workspaceSettingsTable })
+  const store = createMachineSettingsStore({ file, table: machineSettingsTable })
   const handlers = createSettingsHandlers(store)
   const events: unknown[] = []
   const stop = handlers.subscribe((e) => events.push(e))

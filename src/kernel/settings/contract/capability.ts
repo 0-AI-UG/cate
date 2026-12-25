@@ -8,7 +8,7 @@ export interface SetSettingParams {
   value: unknown
 }
 
-/** Workspace settings: read all, edit one key at a time (last write wins),
+/** The machine's settings, for every workspace on it: read all, edit one key at a time (last write wins),
  *  subscribe to a snapshot and then each change as a partial patch. An invalid
  *  key or value is refused with `rejected`. */
 export const settingsCapability = defineCapability('settings', {
@@ -22,7 +22,7 @@ export const settingsCapability = defineCapability('settings', {
 })
 
 declare module '@kernel/rpc/contract' {
-  interface CapabilityRegistry {
+  interface MachineCapabilityRegistry {
     settings: typeof settingsCapability
   }
 }

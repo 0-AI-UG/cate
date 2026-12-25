@@ -1,8 +1,7 @@
 export {
-  createWorkspaceSettingsStore,
+  createMachineSettingsStore,
   createSettingsHandlers,
   settingsCapabilityImpl,
-  WORKSPACE_SETTINGS_FILE,
-  type WorkspaceSettingsStore,
+  type MachineSettingsStore,
   type SettingsHandlers,
-} from './workspaceSettingsStore'
+} from './machineSettingsStore'

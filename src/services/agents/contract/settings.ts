@@ -3,7 +3,7 @@ import type { AgentHookMode } from './hookModes'
 import type { AgentId } from './registry'
 
 export const agentSettings = defineSettings({
-  scope: 'workspace',
+  scope: 'machine',
   keys: {
     /** Per-agent override of repo-local hook injection. A missing agent is
      *  'auto': inject only when its config folder already exists. */

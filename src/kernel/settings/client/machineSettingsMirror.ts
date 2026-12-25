@@ -1,4 +1,4 @@
-// A client's mirror of one workspace's settings. Edits apply optimistically and
+// A client's mirror of one machine's settings. Edits apply optimistically and
 // stay overlaid until the runtime answers; a refused edit falls back to the
 // runtime's value. The runtime emits the change before it answers `set`, so by
 // the time an edit resolves the mirrored value already holds it.
@@ -11,7 +11,7 @@ const RESTART_MS = 1_000
 type SettingsEvent = ChannelEvent<SettingsValues, Partial<SettingsValues>>
 
 /** The part of the `settings` proxy the mirror uses. */
-export interface WorkspaceSettingsRemote {
+export interface MachineSettingsRemote {
   set(params: SetSettingParams): Promise<void>
   subscribe(params: undefined, options: { resume: true }): {
     onEvent(listener: (event: SettingsEvent) => void): () => void
@@ -20,7 +20,7 @@ export interface WorkspaceSettingsRemote {
   }
 }
 
-export interface WorkspaceSettingsMirror<S extends object = SettingsValues> {
+export interface MachineSettingsMirror<S extends object = SettingsValues> {
   /** Resolves with the first snapshot. */
   readonly ready: Promise<void>
   /** Runtime values with pending local edits on top; defaults before the
@@ -35,10 +35,10 @@ export interface WorkspaceSettingsMirror<S extends object = SettingsValues> {
 }
 
 /** The mirror of a composed table (the composition is the caller's). */
-export function createWorkspaceSettingsMirror<S extends object>(
-  remote: WorkspaceSettingsRemote,
+export function createMachineSettingsMirror<S extends object>(
+  remote: MachineSettingsRemote,
   table: SettingsTable<S>,
-): WorkspaceSettingsMirror<S> {
+): MachineSettingsMirror<S> {
   let confirmed: ChannelState<SettingsValues> | null = null
   const pending = new Map<string, { seq: number; value: unknown }>()
   const listeners = new Set<(values: S) => void>()
@@ -62,7 +62,7 @@ export function createWorkspaceSettingsMirror<S extends object>(
     }
   }
 
-  let subscription: ReturnType<WorkspaceSettingsRemote['subscribe']>
+  let subscription: ReturnType<MachineSettingsRemote['subscribe']>
   let offEvent: () => void = () => {}
 
   const open = (): void => {

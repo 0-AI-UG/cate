@@ -13,7 +13,7 @@ export const terminalClientSettings = defineSettings({
 })
 
 export const terminalSettings = defineSettings({
-  scope: 'workspace',
+  scope: 'machine',
   keys: {
     /** Empty resolves from $SHELL and the platform at spawn time. */
     defaultShellPath: setting(''),

@@ -9,7 +9,7 @@ export const repositoryClientSettings = defineSettings({
 })
 
 export const repositorySettings = defineSettings({
-  scope: 'workspace',
+  scope: 'machine',
   keys: {
     /** Discarding a worktree also closes its terminal and agent panels. */
     closeWorktreePanelsOnDelete: setting(true),

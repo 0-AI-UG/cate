@@ -1,7 +1,7 @@
 import { defineSettings, setting } from '@kernel/settings/contract/define'
 
 export const relationSettings = defineSettings({
-  scope: 'workspace',
+  scope: 'machine',
   keys: {
     panelRelationsEnabled: setting(true),
   },

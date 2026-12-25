@@ -1,9 +1,9 @@
-// Every capability declaration a client builds its typed runtime proxy from,
-// handed to each connection by the shell's boot. The one list: a module that
-// registers a capability adds it here, and the check below fails to compile
+// Every capability declaration a client builds its typed proxies from, handed
+// to each connection by the shell's boot. The one place: a module that
+// registers a capability adds it here, and the checks below fail to compile
 // until it does.
 
-import type { CapabilityRegistry } from '@kernel/rpc/contract'
+import type { CapabilityRegistry, MachineCapabilityRegistry } from '@kernel/rpc/contract'
 import { apiCapability } from '@kernel/api/contract/capability'
 import { settingsCapability } from '@kernel/settings/contract/capability'
 import { runtimeCapability } from '@runtime/daemon/contract/capability'
@@ -11,6 +11,7 @@ import { pairingCapability } from '@runtime/pairing/contract/capability'
 import { powerCapability } from '@runtime/power/contract/capability'
 import { pushCapability } from '@runtime/push/contract/capability'
 import { tunnelCapability } from '@runtime/tunnel/contract/capability'
+import { workspacesCapability } from '@runtime/workspaces/contract/capability'
 import { documentCapability, presenceCapability } from '@workspace/document/contract/capability'
 import { workspaceCapability } from '@workspace/lifecycle/contract/capability'
 import { fileCapability, searchCapability } from '@workspace/files/contract/capability'
@@ -22,14 +23,20 @@ import { browserDataCapability } from '@services/browser/contract/capability'
 import { processCapability } from '@services/terminal/contract/capability'
 import { sessionCapability, surfaceCapability } from '@panels/framework/contract/capability'
 
-export const RUNTIME_CAPABILITIES = [
-  apiCapability,
-  settingsCapability,
+/** What the machine's channel serves. */
+export const MACHINE_CAPABILITIES = [
   runtimeCapability,
+  workspacesCapability,
+  settingsCapability,
   pairingCapability,
-  powerCapability,
   pushCapability,
+  powerCapability,
   tunnelCapability,
+] as const
+
+/** What a workspace's channel serves. */
+export const WORKSPACE_CAPABILITIES = [
+  apiCapability,
   documentCapability,
   presenceCapability,
   workspaceCapability,
@@ -45,9 +52,10 @@ export const RUNTIME_CAPABILITIES = [
   surfaceCapability,
 ] as const
 
-type Listed = (typeof RUNTIME_CAPABILITIES)[number]['name']
-type Unlisted = Exclude<keyof CapabilityRegistry, Listed>
+type Unlisted =
+  | Exclude<keyof MachineCapabilityRegistry, (typeof MACHINE_CAPABILITIES)[number]['name']>
+  | Exclude<keyof CapabilityRegistry, (typeof WORKSPACE_CAPABILITIES)[number]['name']>
 
-// A registered capability missing from the list names itself in this error.
+// A registered capability missing from its list names itself in this error.
 const complete: [Unlisted] extends [never] ? true : { missing: Unlisted } = true
 void complete

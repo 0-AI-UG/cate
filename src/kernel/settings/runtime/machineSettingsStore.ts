@@ -1,19 +1,16 @@
-// Workspace settings on the runtime: `<data>/settings.json`, hand-editable, one
-// writer (this daemon). Edits arrive one key at a time; last write wins.
+// The machine's settings: `machine/settings.json`, hand-editable, one writer
+// (this daemon), read by every open workspace. Edits arrive one key at a time; last write wins.
 
 import fs from 'node:fs'
-import path from 'node:path'
 import { RpcError, type ChannelEvent } from '@kernel/rpc/contract'
 import type { CapabilityImpl } from '@kernel/rpc/runtime'
 import { jsonEqual } from '@kernel/state/contract'
 import { createJsonStateFile } from '@kernel/state/node'
 import { type SetSettingParams, type SettingsTable, type SettingsValues, type settingsCapability } from '../contract'
 
-export const WORKSPACE_SETTINGS_FILE = 'settings.json'
-
-/** The workspace settings store of a composed table (the composition is the
+/** The machine settings store of a composed table (the composition is the
  *  caller's: the kernel knows no slice). */
-export interface WorkspaceSettingsStore<S extends object = SettingsValues> {
+export interface MachineSettingsStore<S extends object = SettingsValues> {
   readonly path: string
   getAll(): S
   get<K extends keyof S & string>(key: K): S[K]
@@ -26,13 +23,13 @@ export interface WorkspaceSettingsStore<S extends object = SettingsValues> {
   dispose(): void
 }
 
-export function createWorkspaceSettingsStore<S extends object>(options: {
-  dataDir: string
+export function createMachineSettingsStore<S extends object>(options: {
+  file: string
   table: SettingsTable<S>
-}): WorkspaceSettingsStore<S> {
+}): MachineSettingsStore<S> {
   const table = options.table
   const file = createJsonStateFile<S>({
-    file: path.join(options.dataDir, WORKSPACE_SETTINGS_FILE),
+    file: options.file,
     defaults: { ...table.defaults },
     normalize: (parsed) => table.normalize(parsed),
   })
@@ -109,7 +106,7 @@ export interface SettingsHandlers {
   subscribe(emit: (event: ChannelEvent<SettingsValues, Partial<SettingsValues>>) => void): () => void
 }
 
-export function createSettingsHandlers<S extends object>(store: WorkspaceSettingsStore<S>): SettingsHandlers {
+export function createSettingsHandlers<S extends object>(store: MachineSettingsStore<S>): SettingsHandlers {
   return {
     getAll: () => store.getAll() as SettingsValues,
     set: ({ key, value }) => store.set(key as keyof S & string, value as S[keyof S & string]),

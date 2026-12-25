@@ -18,7 +18,7 @@ export const browserClientSettings = defineSettings({
 })
 
 export const browserSettings = defineSettings({
-  scope: 'workspace',
+  scope: 'machine',
   keys: {
     browserSearchEngine: setting<BrowserSearchEngine>('google', oneOf('google', 'duckDuckGo', 'bing', 'brave')),
   },

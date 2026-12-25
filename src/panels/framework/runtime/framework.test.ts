@@ -599,7 +599,7 @@ describe('createPanel', () => {
 describe('panel and canvas API handlers', () => {
   function apiWorld() {
     const w = world()
-    const tokens = new ApiTokenRegistry(() => `tok-${Math.random()}`)
+    const tokens = new ApiTokenRegistry('ws', () => `tok-${Math.random()}`)
     const router = new ApiRouter({
       namespaces: [panelApi, canvasApi, fakeTerminalApi],
       document: {

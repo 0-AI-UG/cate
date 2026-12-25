@@ -1,5 +1,5 @@
 // The settings slices every client and the runtime share, composed into the
-// workspace settings and the shared client settings. A new slice
+// machine settings and the shared client settings. A new slice
 // is one line here. Each shell adds its own client slices (the desktop's in
 // `shells/desktop/settings.ts`); the kernel composes nothing.
 
@@ -36,11 +36,12 @@ export const SHARED_SETTINGS_SLICES = [
 
 type Slice = (typeof SHARED_SETTINGS_SLICES)[number]
 
-/** Settings of one workspace, shared by every client of it. */
-export type WorkspaceSettings = ComposedSettings<Slice, 'workspace'>
-export type WorkspaceSettingKey = keyof WorkspaceSettings & string
+/** Settings of one machine, for every workspace on it and shared by every
+ *  client. */
+export type MachineSettings = ComposedSettings<Slice, 'machine'>
+export type MachineSettingKey = keyof MachineSettings & string
 /** The client settings every shell has (a shell adds its own slices). */
 export type SharedClientSettings = ComposedSettings<Slice, 'client'>
 
-export const workspaceSettingsTable: SettingsTable<WorkspaceSettings> = composeSettings<WorkspaceSettings>('workspace', SHARED_SETTINGS_SLICES)
+export const machineSettingsTable: SettingsTable<MachineSettings> = composeSettings<MachineSettings>('machine', SHARED_SETTINGS_SLICES)
 export const sharedClientSettingsTable: SettingsTable<SharedClientSettings> = composeSettings<SharedClientSettings>('client', SHARED_SETTINGS_SLICES)

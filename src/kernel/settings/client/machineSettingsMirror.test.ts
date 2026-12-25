@@ -1,18 +1,18 @@
 import { describe, expect, it, vi } from 'vitest'
 import { RpcError, type ChannelEvent } from '@kernel/rpc/contract'
 import { type SetSettingParams } from '../contract'
-import { createWorkspaceSettingsMirror, type WorkspaceSettingsRemote } from './workspaceSettingsMirror'
-import { workspaceSettingsTable, type WorkspaceSettings } from '@panels/settings'
+import { createMachineSettingsMirror, type MachineSettingsRemote } from './machineSettingsMirror'
+import { machineSettingsTable, type MachineSettings } from '@panels/settings'
 
-type Event = ChannelEvent<WorkspaceSettings, Partial<WorkspaceSettings>>
+type Event = ChannelEvent<MachineSettings, Partial<MachineSettings>>
 
 function fakeRemote() {
   let listener: ((e: Event) => void) | null = null
-  let values: WorkspaceSettings = { ...workspaceSettingsTable.defaults }
+  let values: MachineSettings = { ...machineSettingsTable.defaults }
   let rev = 0
   const calls: Array<{ params: SetSettingParams; resolve: () => void; reject: (e: unknown) => void }> = []
   const subscribes = vi.fn()
-  const remote: WorkspaceSettingsRemote = {
+  const remote: MachineSettingsRemote = {
     set: (params) => new Promise<void>((resolve, reject) => { calls.push({ params, resolve, reject }) }),
     subscribe: () => {
       subscribes()
@@ -27,7 +27,7 @@ function fakeRemote() {
       }
     },
   }
-  const change = (patch: Partial<WorkspaceSettings>, skip = false) => {
+  const change = (patch: Partial<MachineSettings>, skip = false) => {
     values = { ...values, ...patch }
     rev += skip ? 2 : 1
     listener?.({ kind: 'change', rev, change: patch })
@@ -35,10 +35,10 @@ function fakeRemote() {
   return { remote, calls, change, subscribes }
 }
 
-describe('workspace settings mirror', () => {
+describe('machine settings mirror', () => {
   it('shows an edit at once and keeps it when the runtime confirms', async () => {
     const { remote, calls, change } = fakeRemote()
-    const mirror = createWorkspaceSettingsMirror(remote, workspaceSettingsTable)
+    const mirror = createMachineSettingsMirror(remote, machineSettingsTable)
     await mirror.ready
     const seen = vi.fn()
     mirror.subscribe((v) => seen(v.runtimeNetwork))
@@ -57,7 +57,7 @@ describe('workspace settings mirror', () => {
 
   it('reverts a refused edit', async () => {
     const { remote, calls } = fakeRemote()
-    const mirror = createWorkspaceSettingsMirror(remote, workspaceSettingsTable)
+    const mirror = createMachineSettingsMirror(remote, machineSettingsTable)
     await mirror.ready
     const done = mirror.set('cliEnabled', false)
     expect(mirror.get('cliEnabled')).toBe(false)
@@ -68,7 +68,7 @@ describe('workspace settings mirror', () => {
 
   it('rejects invalid values locally without calling the runtime', async () => {
     const { remote, calls } = fakeRemote()
-    const mirror = createWorkspaceSettingsMirror(remote, workspaceSettingsTable)
+    const mirror = createMachineSettingsMirror(remote, machineSettingsTable)
     // @ts-expect-error invalid value
     await expect(mirror.set('runtimeNetwork', 'lan')).rejects.toThrow(/Invalid/)
     expect(calls).toHaveLength(0)
@@ -76,7 +76,7 @@ describe('workspace settings mirror', () => {
 
   it('applies remote changes and resubscribes after a gap', async () => {
     const { remote, change, subscribes } = fakeRemote()
-    const mirror = createWorkspaceSettingsMirror(remote, workspaceSettingsTable)
+    const mirror = createMachineSettingsMirror(remote, machineSettingsTable)
     await mirror.ready
     change({ defaultShellPath: '/bin/a' })
     expect(mirror.get('defaultShellPath')).toBe('/bin/a')
