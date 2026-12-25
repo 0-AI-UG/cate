@@ -686,3 +686,22 @@ fn an_edit_that_two_agents_could_have_made_says_so() {
             .then_some(())
     });
 }
+
+#[test]
+fn the_scope_of_a_closed_terminal_keeps_its_agents_logo() {
+    let mut app = App::start_for_review("review-scope-logo", &[("a.txt", "one\n")]);
+    let mut agent = app.start_agent(1);
+    agent.edit(&mut app, "a.txt", "one\n", "1\n");
+    app.click_at_rest("AXButton", "Open agent changes");
+    app.wait_element("AXButton", "Create new review at position 1");
+    app.key("enter");
+    app.wait_review_rows(&[("Expand a.txt", "Uncommitted +1 −1")]);
+    // The label goes to the terminal, and is gone with it.
+    app.click_at_rest("AXButton", "Go to Claude Code");
+    app.key("cmd-w");
+    app.wait_element("AXStaticText", "This stops the running process.");
+    app.click("AXButton", "Close");
+    app.wait_gone("AXButton", "Go to Claude Code");
+    app.wait_element("AXImage", "Claude Code");
+    app.wait_element("AXButton", "Clear review scope: Claude Code");
+}

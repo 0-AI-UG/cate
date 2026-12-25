@@ -417,6 +417,19 @@ fn scope_chip(
         .source
         .clone()
         .filter(|target| view.terminals.contains_key(target));
+    // An open terminal shows its agent itself.
+    let closed_logo = screen
+        .shown()
+        .next()
+        .and_then(|edit| edit.provider.supported())
+        .map(|provider| {
+            img(agent_logo(provider))
+                .id("review-scope-agent")
+                .role(Role::Image)
+                .aria_label(provider.definition().display_name)
+                .size(ui_px(13.0))
+                .flex_none()
+        });
     let title = match live {
         Some(target) => {
             let canvas = cx.entity().downgrade();
@@ -437,8 +450,11 @@ fn scope_chip(
             .aria_value(label.clone())
             .min_w_0()
             .px_1p5()
-            .truncate()
-            .child(label.clone())
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .children(closed_logo)
+            .child(div().min_w_0().truncate().child(label.clone()))
             .into_any_element(),
     };
     div()
