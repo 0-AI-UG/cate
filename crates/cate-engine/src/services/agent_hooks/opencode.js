@@ -7,53 +7,6 @@ function loopbackOrigin(serverUrl) {
   if (["127.0.0.1", "localhost", "[::1]"].includes(serverUrl.hostname)) return serverUrl.origin;
 }
 
-// One report holds at most 1 MiB. Longer text is left out, and Review then
-// names the file and its counted lines.
-const fits = (state) => Buffer.byteLength(JSON.stringify(state)) <= 900 * 1024;
-
-function lineCounts(diff) {
-  if (!Number.isSafeInteger(diff?.additions) || !Number.isSafeInteger(diff.deletions)) return {};
-  return { additions: diff.additions, deletions: diff.deletions };
-}
-
-// What a finished edit, write or apply_patch changed, for Review (cate-engine
-// agent_edits capture). Undefined when the part does not say.
-function editState({ tool, state }) {
-  const { status, input = {}, output, metadata = {} } = state;
-  const { filePath } = input;
-  if (tool === "edit") {
-    const { oldString, newString } = input;
-    if (![filePath, oldString, newString].every(value => typeof value === "string")) return;
-    const diff = metadata.filediff;
-    const filediff = { file: diff?.file, ...lineCounts(diff) };
-    const edit = { status, input: { filePath, oldString, newString }, metadata: { filediff } };
-    if (oldString === "") {
-      const success = "Edit applied successfully.";
-      if (typeof diff?.file !== "string" || filediff.additions === undefined
-          || typeof output !== "string"
-          || (output !== success && !output.startsWith(success + "\n"))) return;
-      edit.output = success;
-    }
-    return fits(edit) ? edit : { ...edit, input: { filePath } };
-  }
-  if (tool === "write") {
-    if (typeof filePath !== "string" || typeof metadata.filepath !== "string") return;
-    return { status, input: { filePath }, metadata: {
-      filepath: metadata.filepath, exists: metadata.exists,
-    } };
-  }
-  if (tool === "apply_patch" && Array.isArray(metadata.files)) {
-    const files = metadata.files.map((file) => ({
-      filePath: file.filePath, movePath: file.movePath, type: file.type, ...lineCounts(file),
-      patch: file.type === "delete" ? file.patch ?? file.diff : undefined,
-    }));
-    const edit = { status, input: { patchText: input.patchText }, metadata: { files } };
-    return fits(edit) ? edit : { status, input: {}, metadata: {
-      files: files.map(file => ({ ...file, patch: undefined })),
-    } };
-  }
-}
-
 export const CateHookBridge = async ({ client, serverUrl, directory }) => {
   if (!enabled) return {};
   // A sub-agent's session and the one the person sees.
@@ -153,21 +106,12 @@ export const CateHookBridge = async ({ client, serverUrl, directory }) => {
         const status = part?.state?.status;
         if (part?.sessionID !== sessionID || part.type !== "tool" || typeof part.tool !== "string"
             || (status !== "completed" && status !== "error") || typeof part.callID !== "string") return;
-        if (parentSessionID && status === "error") return;
-        const edit = status === "completed" && typeof directory === "string"
-          ? editState(part) : undefined;
-        if (!edit) {
-          // Any other finished tool, and a failed edit, is a chat step: its
-          // name, what it worked on and whether it failed.
-          await post({ type, sessionID, parentSessionID, directory, part: {
-            type: part.type, tool: part.tool.slice(0, 64), callID: part.callID, sessionID: part.sessionID,
-            state: { status: part.state.status, input: stepInput(part.state.input) },
-          } });
-          return;
-        }
+        // A chat step: its name, what it worked on and whether it failed. It
+        // also asks the runtime to look at what changed (cate-engine
+        // agent_edits capture), which a failed call can have done too.
         await post({ type, sessionID, parentSessionID, directory, part: {
-          type: part.type, tool: part.tool, callID: part.callID, sessionID: part.sessionID,
-          state: edit,
+          type: part.type, tool: part.tool.slice(0, 64), callID: part.callID, sessionID: part.sessionID,
+          state: { status, input: stepInput(part.state.input) },
         } });
         return;
       }

@@ -7,6 +7,7 @@ mod availability;
 mod branches;
 mod browser_focus;
 mod canvas;
+mod closing;
 mod connect;
 mod connections;
 mod detached;
@@ -27,6 +28,7 @@ mod hover_cards;
 mod inputs;
 mod layouts;
 mod markdown;
+mod menu_parts;
 mod menus;
 mod outside;
 mod overlays;
@@ -51,6 +53,7 @@ mod terminal_program;
 mod terminal_selection;
 mod terminal_web_links;
 mod text_menu;
+mod toolbar;
 mod usage;
 mod wallpaper;
 mod windows;
@@ -927,7 +930,7 @@ fn a_detached_window_asks_about_its_unsaved_file_itself() {
     app.wait_element("AXTextArea", "File contents");
 
     // The key window is the detached one throughout, so `find` reads it.
-    for answer in ["Cancel", "OK"] {
+    for answer in ["Cancel", "Close Without Saving"] {
         app.driver.send(&DriverRequest::Close { window }).unwrap();
         app.wait_for("the question in the detached window", |app| {
             app.find("AXStaticText", CLOSE)
@@ -939,7 +942,6 @@ fn a_detached_window_asks_about_its_unsaved_file_itself() {
             app.find("AXStaticText", CLOSE).is_none().then_some(())
         });
     }
-    app.click("AXButton", "Don't Save");
     app.wait_for("the detached window to close", |app| {
         let windows = app.driver.windows().unwrap();
         (windows.len() == 1 && windows[0].id == main && windows[0].key).then_some(())

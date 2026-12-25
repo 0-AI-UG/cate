@@ -67,6 +67,32 @@ fn selected_repository_read_rechecks_checkout_identity_before_reply() {
     );
 }
 
+/// Every `git add` makes an `index.lock` beside the index, and any program
+/// may add a file while Cate reads.
+#[test]
+fn a_read_of_a_linked_checkout_survives_git_and_others_writing_there() {
+    let (_fixture, root, storage, path) = repo();
+    let adoption = request(&root);
+    let selection = WorktreeRepositorySelection {
+        registration: adoption.registration.clone(),
+        observation: adoption.observation.clone(),
+    };
+    adopt(&root, &storage, adoption).unwrap();
+    let read = read_selected(&root, &storage, &selection, |repository, _| {
+        for folder in [&repository.layout.admin, &repository.layout.common] {
+            fs::write(folder.join("index.lock"), "").unwrap();
+            fs::remove_file(folder.join("index.lock")).unwrap();
+        }
+        Ok("staged meanwhile")
+    });
+    assert_eq!(read.unwrap(), "staged meanwhile");
+    let read = read_selected(&root, &storage, &selection, |_, _| {
+        fs::write(path.join("new.txt"), "").unwrap();
+        Ok("a new file")
+    });
+    assert_eq!(read.unwrap(), "a new file");
+}
+
 #[test]
 fn selected_index_checkout_keeps_its_identity_through_git_index_writes() {
     let (_fixture, root, storage, path) = repo();

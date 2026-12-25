@@ -263,8 +263,8 @@ reports success, and a gate that is not implemented fails.
 - A panel's context is compiled when its prompt goes, from what flows to it
   through relations. Position connects nothing.
 - The canvas world is laid out as at 100% and scaled as a whole (`in_world`).
-- What an agent edited comes from what its tools reported. What Cate cannot
-  know is marked as such, never guessed.
+- What an agent edited comes from snapshots of its checkout during its tool
+  calls. What Cate cannot know is marked as such, never guessed.
 
 **Client core** (`cate-client`) is everything a client needs that is not
 drawing: the document projection and undo, reconnecting, one connection type
@@ -280,8 +280,7 @@ turns the client core into snapshots that the app in `ios/` draws.
 profile. It draws pages, PDFs and diagrams, and routes loopback addresses to
 the runtime's machine.
 
-**Panels.** The types are terminal, editor, browser, review, canvas and
-surface. Each has:
+**Panels.** Terminal, editor, browser, review, canvas, surface. Each has:
 
 - a definition in `cate-model/src/panels.rs`: what the type is, and the hooks
   generic code asks instead of naming it;
@@ -327,6 +326,7 @@ or option Cate does not need goes, and dead code goes with it.
 | Sending an agent a prompt | the prompt queue (`cate-engine/workspace/trust/processes/prompts`) |
 | What an agent is doing | `AgentActivity::status` (`cate-model/agents`) |
 | Whether to notify, and when | `NotificationGate` (`cate-client/notification`) |
+| Where a branch starts and is pushed, and what its worktree's state is | `default_base`, `Upstream` (`cate-engine/repository/upstream`), `CheckoutSummary` (`cate-protocol/repository_rpc`) |
 | Which worktrees a panel can use | `worktree_choices` (desktop `canvas/worktree_tint`) |
 | Where a drag lands | `resolve_dock_drop`, `drop_placement` (`cate-model/canvas/drop`) |
 | Moving the canvas camera | `canvas/camera` (desktop) |

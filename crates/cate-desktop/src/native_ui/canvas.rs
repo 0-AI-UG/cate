@@ -46,6 +46,7 @@ mod canvas_close;
 mod closing;
 pub(super) use browser_panel::{KEYBOARD_CONTEXT, bind_browser_keys, key_code, page_key};
 mod detached;
+pub(super) use closing::Losses;
 pub(super) use detached::{Covered, DetachedWindow};
 mod dropped_files;
 mod editor_close;
@@ -453,7 +454,7 @@ impl WorkspaceCanvas {
         }
         self.terminal_keys
             .observe(self.terminal_focus.as_ref().and_then(|panel| {
-                let (frame, target) = terminal_input_view(self.terminals.get(panel)?)?;
+                let (frame, target) = terminal_key_view(self.terminals.get(panel)?)?;
                 Some((target, frame.metadata.modes))
             }));
         self.reconcile_selection();
@@ -760,10 +761,13 @@ impl WorkspaceCanvas {
         }
         self.report_terminal_focus(self.focus.is_focused(window) && window.is_window_active());
         if let Some(panel) = self.terminal_focus.as_ref()
-            && let Some(pane) = self.terminals.get(panel).filter(|pane| pane.writable)
+            && let Some(pane) = self
+                .terminals
+                .get(panel)
+                .filter(|pane| pane.writable || pane.scrolling)
             && pane.frame.is_some()
         {
-            let Some((frame, target)) = terminal_input_view(pane)
+            let Some((frame, target)) = terminal_key_view(pane)
                 .filter(|_| self.focus.is_focused(window) && window.is_window_active())
             else {
                 self.terminal_keys.observe(None);
@@ -819,7 +823,7 @@ impl WorkspaceCanvas {
             self.terminal_keys.observe(None);
             return;
         };
-        let Some((frame, target)) = self.terminals.get(panel).and_then(terminal_input_view) else {
+        let Some((frame, target)) = self.terminals.get(panel).and_then(terminal_key_view) else {
             self.terminal_keys.observe(None);
             return;
         };
@@ -1368,12 +1372,18 @@ impl WorkspaceCanvas {
 }
 
 fn terminal_input_view(pane: &TerminalPane) -> Option<(&Frame, TerminalResource)> {
+    // A settled history viewport can still send keys to the same PTY.
+    terminal_key_view(pane).filter(|_| !pane.scrolling)
+}
+
+/// The terminal that takes keys. Also while it moves through its history,
+/// as on the way back to the live screen that the first typed key starts:
+/// the worker keeps keys until the screen is there.
+fn terminal_key_view(pane: &TerminalPane) -> Option<(&Frame, TerminalResource)> {
     let frame = pane.frame.as_deref()?;
     let target = pane.resource()?;
-    // A settled history viewport can still send keys to the same PTY.
-    (pane.writable
+    ((pane.writable || pane.scrolling)
         && !pane.failed
-        && !pane.scrolling
         && frame.cursor.epoch == target.session.epoch
         && frame.cursor.terminal == target.terminal)
         .then_some((frame, target))

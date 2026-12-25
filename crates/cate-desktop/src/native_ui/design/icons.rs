@@ -495,6 +495,7 @@ glyphs! {
     GitFork => "git-fork",
     GitPullRequest => "git-pull-request",
     Globe => "globe",
+    GripVertical => "grip-vertical",
     House => "house",
     Inbox => "inbox",
     Crosshair => "crosshair",

@@ -470,8 +470,8 @@ extension MacOSProbeInput {
                     throw ProbeError("the selected Canvas tab offered no Close panel button")
                 }
                 try press(close, until: deadline, name: "Close Canvas containing the running terminal")
-                try await answerDockDialog("Delete All Panels", in: window, pid: pid, titled: "Close this canvas?",
-                                           offering: ["Move to Another Canvas", "Delete All Panels", "Cancel"], until: deadline)
+                try await answerDockDialog("Close All Panels", in: window, pid: pid, titled: "Close this canvas?",
+                                           offering: ["Move to Another Canvas", "Close All Panels", "Cancel"], until: deadline)
             }
             let directory = workspace.appendingPathComponent("dockcwd", isDirectory: true)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
@@ -1664,7 +1664,9 @@ extension MacOSProbeInput {
             return
         }
         if mode == "nested-legacy-group" {
-            try await pressDesktopControl("Select Tool", app: app, pid: pid, until: deadline)
+            // The toolbar has one button for both tools; this key takes Select.
+            try await pressShortcut(try layoutKeyCode(for: "1"), flags: [.maskCommand, .maskAlternate],
+                                    app: app, pid: pid, until: deadline)
             guard let bounds = screenBounds(window) else { throw ProbeError("the group Canvas had no frame") }
             let top = mounted.map(\.frame.minY).min()!
             let blank = CGPoint(x: mounted[0].frame.midX, y: top - 24)

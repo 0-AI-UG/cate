@@ -19,6 +19,7 @@ fn review_panels_keep_independent_diff_pages_and_collapse_state_without_republis
             kind: ChangeKind::Added,
         },
         coverage: EditCoverage::Unavailable,
+        ambiguous: false,
         additions: None,
         deletions: None,
         commit: Some(cate_protocol::agent_rpc::EditCommit {
@@ -38,6 +39,7 @@ fn review_panels_keep_independent_diff_pages_and_collapse_state_without_republis
         provider: AgentProvider::Codex.into(),
         conversation: "fixture".into(),
         turn: None,
+        tool: None,
         pull_request: Some(19),
         source_title: None,
         created_at: None,

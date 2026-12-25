@@ -886,17 +886,18 @@ impl RepositorySession {
                 && let Some(RepositorySources::Branches(current)) = &snapshot.sources
                 && Arc::ptr_eq(current, &inventory)
                 && current.repository_present
-                && let Some(base) = &current.head
+                && let Some(head) = &current.head
                 && let Some(branch) =
                     current.branches.iter().find(|branch| branch.name == name)
-                && branch.commit != *base =>
+                && branch.commit != *head =>
             {
                 let request = BranchComparisonRequest {
-                    base: base.clone(),
-                    target: branch.commit.clone(),
+                    base: branch.commit.clone(),
+                    target: head.clone(),
                 };
-                let base = current.current.as_ref().map_or("HEAD".into(), branch_label);
-                self.branch_title = Some(format!("{base} → {}", branch_label(&name)));
+                // What the current branch would bring into the picked one.
+                let current = current.current.as_ref().map_or("HEAD".into(), branch_label);
+                self.branch_title = Some(format!("{} → {current}", branch_label(&name)));
                 self.request_source(SourceRequest::CompareBranch(request));
             }
             RepositoryAction::SetIgnoreWhitespace(ignore)
@@ -3687,7 +3688,7 @@ mod tests {
         session.source_request = None;
         session.act(action());
         assert!(
-            matches!(&session.source_request, Some(SourceRequest::CompareBranch(request)) if request.base == new_head && request.target == new_target)
+            matches!(&session.source_request, Some(SourceRequest::CompareBranch(request)) if request.base == new_target && request.target == new_head)
         );
 
         session.select_checkout(Some(checkout.clone()));

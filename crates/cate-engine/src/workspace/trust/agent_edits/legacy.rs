@@ -119,7 +119,7 @@ impl Record {
                     checkout: checkout.clone(),
                     base: base.clone(),
                     commit: commit.clone(),
-                    ..StoredFile::new(file.file.changed, EditCoverage::Fragment, patch, None)
+                    ..StoredFile::new(file.file.changed, EditCoverage::Fragment, patch)
                 }
             })
             .collect();
@@ -130,6 +130,7 @@ impl Record {
             conversation: self.conversation,
             turn: self.turn,
             tool: self.tool,
+            tool_name: None,
             created_at: None,
             files,
             pull_request: self.pull_request,

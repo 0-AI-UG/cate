@@ -1,4 +1,5 @@
 use super::*;
+use crate::native_ui::canvas::Losses;
 use crate::native_ui::design::palette;
 use cate_model::{Panel, PanelId, PanelKind};
 
@@ -293,4 +294,38 @@ fn missing_worktrees_are_named_until_their_record_is_gone() {
     assert_eq!(missing::missing_records(&document, &missing).len(), 1);
     assert_eq!(missing::missing_title(1), "Couldn’t find 1 branch");
     assert_eq!(missing::missing_title(2), "Couldn’t find 2 branches");
+}
+
+/// Electron `agreeToLose`: entries of missing checkouts go without a question
+/// unless their panels lose work.
+#[test]
+fn removing_missing_entries_asks_only_about_lost_work() {
+    let (_, feature, hotfix) = fixture();
+    let quiet = (feature.clone(), Losses::default());
+    let busy = |id: &WorktreeId, lost: &str| {
+        let lost = Some(lost.to_owned());
+        (
+            id.clone(),
+            Losses {
+                lost,
+                discard: Default::default(),
+            },
+        )
+    };
+    assert_eq!(
+        missing::forget_question(true, std::slice::from_ref(&quiet)),
+        None
+    );
+    let program = busy(&hotfix, "1 running program");
+    assert_eq!(
+        missing::forget_question(false, &[quiet, program.clone()]),
+        Some((
+            "Remove the saved entries of 2 missing worktrees?".into(),
+            "1 running program will be lost.".into()
+        ))
+    );
+    assert_eq!(
+        missing::forget_question(true, &[program]).unwrap().0,
+        "Remove this saved entry?"
+    );
 }

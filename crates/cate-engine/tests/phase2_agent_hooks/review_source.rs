@@ -39,6 +39,7 @@ async fn review_conditional_history_observes_source_title_renames() {
         fs::create_dir(&workspace).unwrap();
         fs::create_dir(&home).unwrap();
         fs::write(workspace.join("a.txt"), b"old\n").unwrap();
+        commit_all(&workspace, &["*pi-*"]);
         let transcript = pi_home.join("sessions/project/date_pi-session.jsonl");
         fs::create_dir_all(transcript.parent().unwrap()).unwrap();
         fs::write(

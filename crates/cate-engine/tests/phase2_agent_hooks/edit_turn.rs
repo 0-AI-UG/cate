@@ -11,7 +11,7 @@ async fn reused_edit_id_child() {
         let mut request = 1;
         for (index, before, after) in [(1, "old", "first"), (2, "first", "second")] {
             wait_for_file(Path::new(&format!("run-edit-{index}"))).await;
-            for event in ["UserPromptSubmit", "PostToolUse", "Stop"] {
+            for event in ["UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"] {
                 let mut payload = serde_json::json!({
                     "hook_event_name": event,
                     "session_id": "11111111-2222-4333-8444-555555555555",
@@ -19,6 +19,8 @@ async fn reused_edit_id_child() {
                 });
                 if event == "PostToolUse" {
                     fs::write("same.txt", after).unwrap();
+                }
+                if event.ends_with("ToolUse") {
                     payload["tool_name"] = serde_json::json!("Edit");
                     payload["tool_use_id"] = serde_json::json!("same-call-id");
                     payload["tool_input"] = serde_json::json!({
@@ -56,6 +58,7 @@ async fn claude_edits_without_explicit_turn_ids_keep_reused_call_ids_in_separate
         fs::create_dir(&workspace).unwrap();
         fs::create_dir(&home).unwrap();
         fs::write(workspace.join("same.txt"), b"old").unwrap();
+        commit_all(&workspace, &["*-edit*"]);
         let executable = root.join(AgentProvider::ClaudeCode.definition().executable);
         script(
             &executable,

@@ -1,6 +1,6 @@
 use super::*;
 use cate_model::{Panel, PanelId, PanelKind, Worktree, WorktreeStatus};
-use cate_protocol::repository_rpc::{LinkedWorktree, WorktreeReport};
+use cate_protocol::repository_rpc::{CheckoutPlace, LinkedWorktree, WorktreeReport};
 
 const PRIMARY_TIP: &str = "1111111111111111111111111111111111111111";
 const LINKED_TIP: &str = "2222222222222222222222222222222222222222";
@@ -93,6 +93,8 @@ fn reports_fill_in_by_path_and_publishing_runs_on_one_row() {
         state: cate_protocol::repository_rpc::PullRequestState::Open,
         draft: false,
         url: "https://github.com/o/r/pull/7".into(),
+        checks: None,
+        ahead: None,
     };
     reports.find_pull_requests(vec![pull]);
     assert_eq!(reports.summaries[&Some("/w/topic".to_owned())].ahead, 2);
@@ -132,34 +134,6 @@ fn cleaning_up_runs_alone() {
     assert!(matches!(&session.job, Some(Job::ForgetMissing(request)) if *request == all));
 }
 
-/// Saving an Editor while its worktree closes changes the checkout. That file
-/// goes with it, as in legacy `discardWorktrees`; a new commit does not.
-#[test]
-fn a_file_saved_while_closing_goes_with_the_worktree() {
-    let shown = CheckoutSummary {
-        head: Some(LINKED_TIP.into()),
-        unshared: 1,
-        ..CheckoutSummary::default()
-    };
-    let saved = CheckoutSummary {
-        unstaged: 1,
-        ..shown.clone()
-    };
-    assert_eq!(after_asking(shown.clone(), saved.clone()), saved);
-    for moved in [
-        CheckoutSummary {
-            head: Some(PRIMARY_TIP.into()),
-            ..saved.clone()
-        },
-        CheckoutSummary {
-            unshared: 2,
-            ..saved.clone()
-        },
-    ] {
-        assert_eq!(after_asking(shown.clone(), moved), shown);
-    }
-}
-
 /// The form shows the bases as they arrive, next to whatever else runs.
 #[test]
 fn a_refresh_keeps_the_bases_it_replaces_until_the_answer() {
@@ -170,6 +144,7 @@ fn a_refresh_keeps_the_bases_it_replaces_until_the_answer() {
     assert!(session.screen().bases.loading);
     let list = WorktreeBases {
         branches: inventory("main", PRIMARY_TIP),
+        default: None,
         pull_requests: Vec::new(),
     };
     session.accept_bases(Ok(list.clone()));
@@ -211,61 +186,99 @@ fn a_refresh_keeps_the_bases_it_replaces_until_the_answer() {
     assert_eq!(session.screen().bases.error, None);
 }
 
+fn on(primary: &str, linked: &str) -> Checkouts {
+    let place = |path: &str, branch: &str| CheckoutPlace {
+        path: path.into(),
+        branch: Some(branch.into()),
+    };
+    Checkouts {
+        primary: Some(place("/work", primary)),
+        linked: vec![place("/work/.cate/worktrees/feature", linked)],
+        ..Checkouts::default()
+    }
+}
+
 /// Legacy "merges the worktree's branch into base after asking": the
 /// confirmation names both short branches and carries the exact observed
 /// branch tips and checkout the runtime checks.
 #[test]
 fn a_merge_confirmation_carries_the_observed_branches() {
     let (document, id, _) = fixture();
-    let confirmation = merge_confirmation(
-        &document,
-        &id,
-        selection(),
-        &inventory("main", PRIMARY_TIP),
-        &inventory("feature", LINKED_TIP),
-    )
-    .unwrap();
-    assert_eq!(confirmation.message, "Merge feature into main?");
-    assert_eq!(confirmation.confirm, "Merge");
-    assert_eq!(
-        confirmation.action,
-        Confirmed::Merge {
-            id,
-            request: MergeWorktreeRequest {
-                source_checkout: selection(),
-                source: branch("feature", LINKED_TIP),
-                destination: branch("main", PRIMARY_TIP),
-            },
-        }
+    let base = FilePath::Utf8("refs/remotes/origin/main".into());
+    let confirm = |checkouts: &Checkouts, primary: &BranchInventory| {
+        let linked = inventory("feature", LINKED_TIP);
+        let base = Some(&base);
+        merge_confirmation(
+            &document,
+            &id,
+            selection(),
+            base,
+            checkouts,
+            primary,
+            &linked,
+        )
+        .unwrap()
+    };
+    let request = |switch| Confirmed::Merge {
+        id: id.clone(),
+        request: MergeWorktreeRequest {
+            source_checkout: selection(),
+            source: branch("feature", LINKED_TIP),
+            destination: branch("main", PRIMARY_TIP),
+            switch,
+        },
+    };
+    let here = confirm(&on("main", "feature"), &inventory("main", PRIMARY_TIP));
+    assert_eq!(here.message, "Merge feature into main?");
+    assert_eq!(here.detail, "Merges the work in “Feature A” into main.");
+    assert_eq!(here.confirm, "Merge");
+    assert_eq!(here.action, request(false));
+
+    // The main checkout is on other work.
+    let mut other = inventory("rootwork", LINKED_TIP);
+    other.branches.push(branch("main", PRIMARY_TIP));
+    let switches = confirm(&on("rootwork", "feature"), &other);
+    assert!(
+        switches.detail.ends_with(
+            "No checkout is on main, so the main checkout will switch to it from rootwork."
+        ),
+        "{}",
+        switches.detail
     );
+    assert_eq!(switches.action, request(true));
+    // Another checkout is on main, and only origin has main yet.
+    let mut held = on("rootwork", "feature");
+    held.linked.push(CheckoutPlace {
+        path: "/elsewhere".into(),
+        branch: Some("main".into()),
+    });
+    assert_eq!(confirm(&held, &other).action, request(false));
+    let last = other.branches.last_mut().unwrap();
+    last.name = base.clone();
+    last.remote = true;
+    let remote = confirm(&on("rootwork", "feature"), &other);
+    assert_eq!(remote.action, request(true));
 }
 
 #[test]
-fn a_merge_needs_two_attached_distinct_branches() {
+fn a_merge_needs_a_base_and_another_branch() {
     let (document, id, _) = fixture();
+    let main = FilePath::Utf8("refs/heads/main".into());
+    let refused = |base, linked: &BranchInventory| {
+        let (places, primary) = (on("main", "feature"), inventory("main", PRIMARY_TIP));
+        merge_confirmation(&document, &id, selection(), base, &places, &primary, linked)
+            .unwrap_err()
+    };
     let mut detached = inventory("feature", LINKED_TIP);
     detached.current = None;
-    assert!(
-        merge_confirmation(
-            &document,
-            &id,
-            selection(),
-            &inventory("main", PRIMARY_TIP),
-            &detached
-        )
-        .unwrap_err()
-        .starts_with("Could not resolve the base branch")
-    );
-    assert!(
-        merge_confirmation(
-            &document,
-            &id,
-            selection(),
-            &inventory("main", PRIMARY_TIP),
-            &inventory("main", PRIMARY_TIP),
-        )
-        .is_err()
-    );
+    for error in [
+        refused(Some(&main), &detached),
+        refused(None, &inventory("feature", LINKED_TIP)),
+    ] {
+        assert!(error.starts_with("Could not resolve the base branch"));
+    }
+    let same = refused(Some(&main), &inventory("main", PRIMARY_TIP));
+    assert_eq!(same, "Could not merge main: it is the base branch.");
 }
 
 /// Legacy `discardWorktrees`: the confirmation names what is lost, and the
@@ -278,12 +291,14 @@ fn one_confirmation_names_everything_a_discard_loses() {
         ..CheckoutSummary::default()
     };
     let confirm = |document: &Document, worktrees: &[WorktreeId], checkout, close| {
+        let lost = |id: &WorktreeId| (id.clone(), Losses::default());
+        let worktrees = worktrees.iter().map(lost).collect();
         discard_confirmation(document, worktrees, vec![checkout], close).unwrap()
     };
     let shown = confirm(
         &document,
         std::slice::from_ref(&id),
-        Checkout::Known(clean.clone()),
+        Checkout::Known(clean.clone(), 0),
         true,
     );
     assert_eq!(shown.message, "Discard “Feature A”?");
@@ -321,11 +336,22 @@ fn one_confirmation_names_everything_a_discard_loses() {
     add("terminal", PanelKind::Terminal, Some(&id));
     add("editor", PanelKind::Editor, Some(&id));
     add("elsewhere", PanelKind::Terminal, None);
-    let dirty = Checkout::Known(CheckoutSummary {
+    let summary = CheckoutSummary {
         untracked: 1,
-        unshared: 2,
+        unshared: 3,
         ..clean
-    });
+    };
+    // The merged pull request has one of them.
+    let lost = summary.commits_lost(Some(&WorktreePullRequest {
+        path: FilePath::Utf8("/work/.cate/worktrees/feature".into()),
+        number: 7,
+        state: cate_protocol::repository_rpc::PullRequestState::Merged,
+        draft: false,
+        url: "https://github.com/o/r/pull/7".into(),
+        checks: None,
+        ahead: Some(2),
+    }));
+    let dirty = Checkout::Known(summary, lost);
     assert_eq!(
         confirm(&document, std::slice::from_ref(&id), dirty.clone(), true).detail,
         "This deletes the parallel branch and everything in it.\n\
@@ -334,10 +360,34 @@ fn one_confirmation_names_everything_a_discard_loses() {
          WARNING: 2 unpublished commits will be lost."
     );
     assert!(
-        confirm(&document, std::slice::from_ref(&id), dirty, false)
+        confirm(&document, std::slice::from_ref(&id), dirty.clone(), false)
             .detail
             .contains("Its 2 open panels will move to the primary checkout.")
     );
+
+    // The one question covers the work in its panels, which goes along.
+    let agreed: BTreeMap<_, _> = [(
+        PanelId::new("terminal").unwrap(),
+        cate_model::Discard::Work("vim".into()),
+    )]
+    .into();
+    let losses = Losses {
+        lost: Some("1 running program".into()),
+        discard: agreed.clone(),
+    };
+    let shown = discard_confirmation(&document, vec![(id, losses)], vec![dirty], true).unwrap();
+    assert!(
+        shown.detail.contains(
+            "WARNING: uncommitted changes here will be lost.\n\
+             WARNING: 1 running program will be lost."
+        ),
+        "{}",
+        shown.detail
+    );
+    let Confirmed::Discard(entries) = shown.action else {
+        panic!("a discard");
+    };
+    assert_eq!(entries[0].request.discard, agreed);
 }
 
 #[test]
@@ -350,7 +400,7 @@ fn a_missing_or_unreadable_checkout_says_so() {
     document.worktrees.insert(other.clone(), record);
     let shown = discard_confirmation(
         &document,
-        &[id.clone(), other],
+        [id, other].map(|id| (id, Losses::default())).into(),
         vec![Checkout::Missing, Checkout::Unknown],
         true,
     )
@@ -369,7 +419,7 @@ fn a_missing_or_unreadable_checkout_says_so() {
         panic!("{shown:?}");
     };
     assert!(entries.iter().all(|entry| entry.request.shown.is_none()));
-    assert!(discard_confirmation(&document, &[], Vec::new(), true).is_err());
+    assert!(discard_confirmation(&document, Vec::new(), Vec::new(), true).is_err());
 }
 
 /// One operation at a time: a request while another runs or while a
@@ -381,11 +431,20 @@ fn requests_wait_for_the_running_operation_and_the_open_confirmation() {
     let confirmation = || {
         let checkouts = vec![Checkout::Missing];
         Arc::new(
-            discard_confirmation(&document, std::slice::from_ref(&id), checkouts, true).unwrap(),
+            discard_confirmation(
+                &document,
+                vec![(id.clone(), Losses::default())],
+                checkouts,
+                true,
+            )
+            .unwrap(),
         )
     };
     let mut session = WorktreeLifecycle::default();
-    session.act(WorktreeIntent::PrepareDiscard(vec![id.clone()]));
+    session.act(WorktreeIntent::PrepareDiscard(vec![(
+        id.clone(),
+        Losses::default(),
+    )]));
     assert!(session.working());
     assert_eq!(
         session.screen().busy,
@@ -405,19 +464,13 @@ fn requests_wait_for_the_running_operation_and_the_open_confirmation() {
     assert!(!session.working());
 
     let stale = confirmation();
-    session.act(WorktreeIntent::Confirm(
-        Arc::clone(&stale),
-        CloseAnswers::new(),
-    ));
+    session.act(WorktreeIntent::Confirm(Arc::clone(&stale)));
     assert!(
         !session.working(),
         "only the shown confirmation is answered"
     );
-    session.act(WorktreeIntent::Confirm(
-        Arc::clone(&shown),
-        CloseAnswers::new(),
-    ));
-    assert!(matches!(&session.job, Some(Job::Apply(applied, _)) if Arc::ptr_eq(applied, &shown)));
+    session.act(WorktreeIntent::Confirm(Arc::clone(&shown)));
+    assert!(matches!(&session.job, Some(Job::Apply(applied)) if Arc::ptr_eq(applied, &shown)));
     assert!(session.screen().confirmation.is_none());
 
     session.job = None;

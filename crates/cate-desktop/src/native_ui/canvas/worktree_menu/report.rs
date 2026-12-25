@@ -4,11 +4,13 @@
 use super::{super::WorkspaceCanvas, MenuRow, launch::launch_icon};
 use crate::native_ui::{
     design::{self, ActiveCateTheme, Glyph, ui_px},
+    repository::file_path_label,
     worktree_lifecycle::WorktreeIntent,
 };
 use cate_model::{Document, WorktreeId};
 use cate_protocol::repository_rpc::{
-    CheckoutSummary, PullRequestState, WorktreePullRequest, WorktreePullRequestsRequest,
+    BaseStanding, CheckoutSummary, PullRequestState, WorktreePullRequest,
+    WorktreePullRequestsRequest,
 };
 use gpui_kit::{AnyElement, App, Context, Hsla, Role, component::Icon, div, prelude::*};
 
@@ -35,6 +37,30 @@ pub(super) fn status_line(summary: &CheckoutSummary, primary: &str) -> (String, 
         (_, _, 1..) => (format!("{behind} behind {primary}"), Tone::Behind),
         _ => ("in sync".into(), Tone::Quiet),
     }
+}
+
+/// "Update from origin/main · 12 behind" and "Merge into main".
+fn base_labels(base: Option<&BaseStanding>, primary: &str) -> (String, String) {
+    let Some(base) = base else {
+        return (
+            format!("Update from {primary}"),
+            format!("Merge into {primary}"),
+        );
+    };
+    let full = file_path_label(&base.name);
+    let from = full
+        .strip_prefix("refs/heads/")
+        .or_else(|| full.strip_prefix("refs/remotes/"))
+        .unwrap_or(&full);
+    let behind = match base.behind {
+        0 => String::new(),
+        behind => format!(" · {behind} behind"),
+    };
+    let into = from.strip_prefix("origin/").unwrap_or(from);
+    (
+        format!("Update from {from}{behind}"),
+        format!("Merge into {into}"),
+    )
 }
 
 /// `#7 draft`, or the pull request's state.
@@ -90,6 +116,7 @@ pub(super) fn report_request(document: &Document) -> WorktreePullRequestsRequest
             .values()
             .filter_map(|worktree| Some((worktree.path.clone(), worktree.pr_number?)))
             .collect(),
+        only: None,
     }
 }
 
@@ -103,6 +130,13 @@ impl WorkspaceCanvas {
     fn row_path(&self, row: &MenuRow) -> Option<String> {
         let worktree = self.document.worktrees.get(row.key.as_ref()?)?;
         Some(worktree.path.clone())
+    }
+
+    /// What Update and Merge of a linked row act on, once its status is known.
+    pub(super) fn base_labels(&self, row: &MenuRow, primary: &str) -> (String, String) {
+        let reports = &self.dock_state.worktree_menu.lifecycle.reports;
+        let summary = reports.summaries.get(&self.row_path(row));
+        base_labels(summary.and_then(|summary| summary.base.as_ref()), primary)
     }
 
     pub(super) fn row_pull_request(&self, row: &MenuRow) -> Option<&WorktreePullRequest> {
@@ -212,6 +246,28 @@ mod tests {
 
     /// Legacy `worktreeStatuses.test.ts`.
     #[test]
+    fn update_and_merge_name_the_base_and_not_what_the_primary_shows() {
+        let base = |name: &str, behind| BaseStanding {
+            name: FilePath::Utf8(name.into()),
+            ahead: 1,
+            behind,
+        };
+        let labels = |update: &str, merge: &str| (update.to_owned(), merge.to_owned());
+        assert_eq!(
+            base_labels(Some(&base("refs/remotes/origin/main", 12)), "rootwork"),
+            labels("Update from origin/main · 12 behind", "Merge into main")
+        );
+        assert_eq!(
+            base_labels(Some(&base("refs/heads/master", 0)), "rootwork"),
+            labels("Update from master", "Merge into master")
+        );
+        assert_eq!(
+            base_labels(None, "main"),
+            labels("Update from main", "Merge into main")
+        );
+    }
+
+    #[test]
     fn a_status_names_the_most_pressing_thing_first() {
         let line = |files: [u32; 3], ahead, behind| {
             let [staged, unstaged, untracked] = files;
@@ -277,6 +333,8 @@ mod tests {
             state: PullRequestState::Merged,
             draft: false,
             url: "https://github.com/o/r/pull/7".into(),
+            checks: None,
+            ahead: None,
         };
         assert_eq!(pull_request_label(&pull), "#7 merged");
         assert_eq!(

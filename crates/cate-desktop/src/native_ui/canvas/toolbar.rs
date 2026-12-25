@@ -263,30 +263,21 @@ impl WorkspaceCanvas {
         };
         let editable = self.editable_epoch().is_some();
         let tool = self.dock_state.tool;
-        let select = bind_button_action(
+        // It shows the tool in use; a press takes the other one.
+        let (picture, name, text) = match tool {
+            CanvasTool::Select => ("icons/mouse-pointer-2.svg", "Select Tool", "Select tool"),
+            CanvasTool::Hand => ("icons/hand.svg", "Hand Tool", "Hand tool"),
+        };
+        let switch = bind_button_action(
             tool_button(
-                "canvas-select-tool",
-                "icons/mouse-pointer-2.svg",
-                "Select Tool",
-                tip(
-                    "Select tool",
-                    CanvasCommand::Action(CanvasAction::SelectTool),
-                ),
-            )
-            .selected(tool == CanvasTool::Select),
-            cx,
-            |view, _, cx| view.set_tool(CanvasTool::Select, cx),
-        );
-        let hand = bind_button_action(
-            tool_button(
-                "canvas-hand-tool",
-                "icons/hand.svg",
-                "Hand Tool",
-                tip("Hand tool", CanvasCommand::Action(CanvasAction::HandTool)),
+                "canvas-tool",
+                picture,
+                name,
+                tip(text, CanvasCommand::Action(CanvasAction::ToggleTool)),
             )
             .selected(tool == CanvasTool::Hand),
             cx,
-            |view, _, cx| view.set_tool(CanvasTool::Hand, cx),
+            |view, _, cx| view.set_tool(view.dock_state.tool.toggled(), cx),
         );
         let spawn_buttons = toolbar_spawns().map(|kind| match kind {
             SpawnKind::Files => self.spawn_button(
@@ -328,8 +319,7 @@ impl WorkspaceCanvas {
         // Keep Awake ends the horizontal bar and starts the compact column.
         let keep_awake = self.keep_awake_button(horizontal, window, cx);
         let screenshots = self.screenshot_button(horizontal, window, cx);
-        let mut items = [select.into_any_element(), hand.into_any_element()]
-            .into_iter()
+        let mut items = std::iter::once(switch.into_any_element())
             .chain(worktrees)
             .chain([self.new_item_button(horizontal, window, cx)])
             .chain([divider().into_any_element()])
@@ -348,6 +338,7 @@ impl WorkspaceCanvas {
             .aria_label("Canvas Toolbar")
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(self.dock_state.flyouts.track_card())
             .flex()
             .flex_none()
             .items_center();
@@ -389,9 +380,9 @@ impl WorkspaceCanvas {
         } else {
             CARD_INSET
         };
-        // The worktrees keep it expanded until they close.
+        // An open popup keeps it expanded until it closes.
         let pinned = self.dock_state.toolbar_pinned;
-        let expanded = pinned || self.worktrees_open();
+        let expanded = pinned || self.popup_open(window, cx);
         let toggle = bind_button_action(
             Button::new("canvas-toolbar-toggle")
                 .ghost()
