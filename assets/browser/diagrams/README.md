@@ -24,7 +24,7 @@ remain available for packaging review. Source maps and notices have no
 resource route.
 
 Release review of notices and applicable source obligations, the native origin
-adapter, navigation, and Servo rendering remain production gates.
+adapter, navigation, and rendering remain production gates.
 
 ## Desktop packaging candidate
 

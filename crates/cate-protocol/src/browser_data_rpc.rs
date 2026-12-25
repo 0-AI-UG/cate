@@ -337,8 +337,8 @@ fn valid_download_metadata(url: &str, filename: &str) -> bool {
             .any(|c| c.is_control() || matches!(c, '/' | '\\'))
 }
 
-/// At most this many pages per driving connection (the host's page slots).
-pub const MAX_DRIVEN_PAGES: usize = crate::browser_host::MAX_RETAINED_PAGE_SLOTS;
+/// At most this many pages per driving connection.
+pub const MAX_DRIVEN_PAGES: usize = 8;
 /// `cate browser type` text bound. The desktop sends it in host-sized chunks.
 pub const MAX_PAGE_TYPE_BYTES: usize = 4096;
 /// How long the runtime holds `browserData.nextPageOperation` open.

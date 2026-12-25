@@ -114,9 +114,11 @@ static inline NSString *cate_development_peer(NSURL *application, NSString *brok
     NSString *app = [root stringByAppendingPathComponent:@"Contents/MacOS/cate-desktop"];
     NSString *service = [root stringByAppendingPathComponent:@"Contents/XPCServices/CateBrowserBroker.xpc"];
     NSString *broker = [service stringByAppendingPathComponent:@"Contents/MacOS/cate-browser-broker"];
-    NSString *host = [root stringByAppendingPathComponent:@"Contents/MacOS/cate-browser-host"];
+    NSString *pages = [root stringByAppendingPathComponent:@"Contents/Helpers/CateBrowser.app"];
+    NSString *host = [pages stringByAppendingPathComponent:@"Contents/MacOS/cate-browser-host"];
     if (!cate_private_code_path(app, S_IFREG, false) || !cate_private_code_path(service, S_IFDIR, false)
-        || !cate_private_code_path(broker, S_IFREG, false) || !cate_private_code_path(host, S_IFREG, false)) {
+        || !cate_private_code_path(broker, S_IFREG, false) || !cate_private_code_path(pages, S_IFDIR, false)
+        || !cate_private_code_path(host, S_IFREG, false)) {
         return nil;
     }
     NSDictionary *appCode = cate_verified_adhoc_code(root, app, identifier, kSecCSCheckNestedCode);
@@ -125,7 +127,7 @@ static inline NSString *cate_development_peer(NSURL *application, NSString *brok
     if (!marker || CFGetTypeID((__bridge CFTypeRef)marker) != CFBooleanGetTypeID()
         || ![marker boolValue]) return nil;
     NSDictionary *brokerCode = cate_verified_adhoc_code(service, broker, brokerIdentifier, kSecCSDefaultFlags);
-    if (!brokerCode || !cate_verified_adhoc_code(host, host, nil, kSecCSDefaultFlags)) return nil;
+    if (!brokerCode || !cate_verified_adhoc_code(pages, host, @"com.cate.app.browser", kSecCSDefaultFlags)) return nil;
     NSString *appRule = cate_adhoc_requirement(appCode, identifier);
     NSString *brokerRule = cate_adhoc_requirement(brokerCode, brokerIdentifier);
     if (!appRule || !brokerRule) return nil;

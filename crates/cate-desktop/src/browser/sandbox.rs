@@ -4,8 +4,8 @@
 //! documents into its private profile. Its policy denies by default and adds
 //! the system baseline, the host executable, read access to the pinned stages
 //! and read/write access to the profile. It has no network, process launch or
-//! service lookup beyond that baseline. Servo page hosts use the broker and
-//! remain unconfined until their Servo requirements are verified.
+//! service lookup beyond that baseline. Page hosts are confined by
+//! the broker that starts them.
 
 use std::{
     fs::File,

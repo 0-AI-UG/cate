@@ -119,7 +119,7 @@ pub(crate) fn run() -> Result {
     let desktop = built
         .remove("cate-desktop")
         .ok_or("Cargo did not report the release desktop")?;
-    let browser_stage = native::browser_stage()?;
+    let browser = crate::desktop_bundle::browser_host::build(true)?;
     let pdf_stage = native::pdf_stage()?;
     let mut nonce = [0; 8];
     cate_foundation::fill_random(&mut nonce)?;
@@ -137,7 +137,7 @@ pub(crate) fn run() -> Result {
             &app,
             &nonce[..8],
             &desktop,
-            browser_stage.as_deref(),
+            Some(&browser),
             pdf_stage.as_deref(),
         )?);
         let page = PageServer::start()?;
@@ -175,7 +175,6 @@ pub(crate) fn run() -> Result {
         &mut file,
         &serde_json::json!({
             "profile": "release (optimized, development overrides, ad-hoc signed bundle)",
-            "browser_host": browser_stage.as_ref().map(|path| path.display().to_string()),
             "host_arch": std::env::consts::ARCH,
             "host_os": std::env::consts::OS,
             "load_seconds": LOAD.as_secs(),

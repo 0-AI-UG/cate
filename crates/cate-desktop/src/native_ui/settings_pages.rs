@@ -577,21 +577,6 @@ fn shortcuts(menus: Vec<Menu>, keymap: &Keymap) -> Vec<(SharedString, String)> {
 }
 
 impl WorkspacesView {
-    /// The Browser page (legacy device `BrowserPage`): where links open.
-    pub(super) fn browser_page(&self, cx: &Context<Self>) -> AnyElement {
-        let preferences = super::terminal_settings::current(cx);
-        design::setting_row(
-            "Open links",
-            Some(
-                "Where a web link opens when you ⌘-click it in a terminal. ⇧⌘-click always uses the system browser."
-                    .into(),
-            ),
-            Self::link_open_select(preferences.link_open_target, cx),
-            cx,
-        )
-        .into_any_element()
-    }
-
     /// The Shortcuts page (legacy `ShortcutsPage`), folded behind "Show
     /// all" like legacy: each rebindable action records a new chord
     /// (Escape cancels), disables or resets it, and one recorded over

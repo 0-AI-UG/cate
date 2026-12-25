@@ -422,7 +422,9 @@ pub struct DirectConnection {
 }
 
 impl DirectConnection {
-    pub const MAX_RESOURCE_STREAMS: usize = 2;
+    /// Two file transfers and the sixteen connections that the runtime grants
+    /// the pages of one session.
+    pub const MAX_RESOURCE_STREAMS: usize = 2 + 16;
 
     /// Open a client-initiated resource stream on this workspace connection.
     pub async fn connect_bulk(

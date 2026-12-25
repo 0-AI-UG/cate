@@ -8,6 +8,7 @@ mod background;
 mod browser_downloads;
 mod browser_favicons;
 mod browser_session;
+mod browser_settings;
 mod browser_tabs;
 mod browser_traversal;
 mod canvas;
@@ -190,6 +191,9 @@ pub(super) fn run_helper() -> Option<std::process::ExitCode> {
 
 /// Runs the app. `started` gets it before any window opens.
 pub(super) fn run(started: impl FnOnce(&mut gpui_kit::App) + 'static) -> io::Result<()> {
+    if let Err(error) = cate_foundation::raise_open_files() {
+        eprintln!("cate-desktop: the open file limit stays low: {error}");
+    }
     let executable = std::env::current_exe()?;
     let app_lease = cate_foundation::managed_app_launch(&executable)?;
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
@@ -569,6 +573,7 @@ struct WorkspacesView {
     sidebar_search: Option<Entity<InputState>>,
     workspace_settings_inputs: workspace_settings::WorkspaceSettingsInputs,
     terminal_settings_inputs: Option<terminal_settings::TerminalSettingsInputs>,
+    browser_settings_input: Option<browser_settings::ProxyInput>,
     editor_settings_inputs: Option<editor_settings::EditorSettingsInputs>,
     /// Whether this window is translucent behind a tinted sidebar.
     /// Settings › Shortcuts lists every shortcut (legacy "Show all").
@@ -678,6 +683,27 @@ impl WorkspacesView {
                             if let Some((_, canvas)) = &view.canvas {
                                 canvas.update(cx, |canvas, cx| {
                                     canvas.browser_history_state(demand, history, cx)
+                                });
+                            }
+                        }
+                        worker::BrowserUpdate::State { demand, state } => {
+                            if let Some((_, canvas)) = &view.canvas {
+                                canvas.update(cx, |canvas, cx| {
+                                    canvas.browser_page_state(&demand, state, window, cx)
+                                });
+                            }
+                        }
+                        worker::BrowserUpdate::Opened { demand, page } => {
+                            if let Some((_, canvas)) = &view.canvas {
+                                canvas.update(cx, |canvas, cx| {
+                                    canvas.browser_page_opened(&demand, page, cx);
+                                });
+                            }
+                        }
+                        worker::BrowserUpdate::Closed { demand } => {
+                            if let Some((_, canvas)) = &view.canvas {
+                                canvas.update(cx, |canvas, cx| {
+                                    canvas.browser_page_closed(&demand, cx);
                                 });
                             }
                         }
@@ -865,6 +891,7 @@ impl WorkspacesView {
             sidebar_search: None,
             workspace_settings_inputs: Default::default(),
             terminal_settings_inputs: None,
+            browser_settings_input: None,
             editor_settings_inputs: None,
             shortcuts_expanded: false,
             recording_shortcut: None,
@@ -1288,7 +1315,14 @@ impl WorkspacesView {
             if let Some((previous, canvas)) = &self.canvas
                 && previous == folder
             {
+                let engine = workspace_settings
+                    .value("browserSearchEngine")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default();
                 canvas.update(cx, |canvas, cx| {
+                    if canvas.search_engine != engine {
+                        canvas.search_engine = engine.to_owned();
+                    }
                     canvas.update_keep_awake(power.keep_awake(), cx);
                     canvas.update_worktree_lifecycle(worktree_lifecycle, cx);
                     canvas.update_browser_data(browser, saved_passwords, cx);

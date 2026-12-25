@@ -11,7 +11,7 @@ pub(crate) mod icon;
 mod pdf;
 pub(crate) use pdf::check_pdf;
 #[cfg(target_os = "macos")]
-pub(crate) use pdf::{PdfAssetBundle, check_pdf_for_host, copy_pdf_for_host};
+pub(crate) use pdf::copy_pdf;
 
 #[derive(Deserialize)]
 pub(crate) struct Manifest {

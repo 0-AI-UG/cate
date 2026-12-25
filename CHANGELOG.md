@@ -11,7 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - A workspace in the Rust desktop can be shared with "Anywhere": a paired device then reaches it from other networks, directly where that works and through Cate Connect otherwise. What passes through the service is encrypted between the two devices. The Share dialog says when the service cannot be reached or is not set up, and the sidebar marks the workspace with a globe.
 - `cate serve` of the Rust version shares a workspace of a machine without a desktop and prints a QR code and a pairing code, or one JSON line with `--json`. `--connect` makes it reachable from other networks.
 - Joining a workspace in the Rust desktop says why it did not work, such as a code that was refused or expired, or a machine that is asleep or off.
-- The Cate Connect service of the Rust version can be run on your own server. Its page says how.
+- The Cate Connect service of the Rust version can be run on your own server.
 - **Workspaces start empty.** The Rust runtime saves workspaces in a new format and does not carry older ones over: panels, layouts and connections have to be set up again. The old file is set aside, not deleted. Your project files are not touched.
 - Window layouts in the Rust desktop belong to each device. Splitting or arranging a window no longer changes it for everyone else in the workspace, and it is still split after a restart. A panel you close and bring back with Undo returns to its pane.
 - A new panel in the Rust desktop opens right after the panel you are in, when it goes into a window.
@@ -50,6 +50,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - The row of an open workspace in the Rust desktop's sidebar has a Share button, or a mark once others on the network can join, and says why the workspace is not connected. Only a click on the name of the shown workspace renames it; its tooltip has the folder's path.
 - The menu of every open workspace in the Rust desktop's sidebar shares it, opens its skills and settings and closes its panels, and the palette lists the same actions for the shown workspace. Shift-Command-S shares it, and the sidebar has a Skills button.
 - The workspace picker in the Rust desktop has the keyboard at once, lists every remembered workspace with those shared with you as a group of their own, and asks before it forgets one. While a pairing code is tried the picker says Joining, and the code stays when it fails.
+- The Rust desktop's Browser opens public websites, with their redirects, web sockets and files from other hosts. `localhost` stays the machine of the workspace. Private addresses of this Mac's network open only in a workspace on this Mac.
+- A site whose certificate has expired, belongs to another site or comes from an unknown authority does not open in the Rust desktop's Browser. The page says which it is.
+- Websites in the Rust desktop's Browser cannot lead a page to files of this Mac, and get no camera, microphone, location, clipboard or notifications.
+- `cate browser snapshot` in the Rust desktop reads pages with unnamed sections. Before, it failed with too much recursion.
+- The Rust desktop's Browser and its PDF preview draw with Chromium, the engine of the Electron app. Pages run in Chromium's own sandbox, in processes that end with the app. In a workspace on another machine all their connections go through Cate.
+- Settings > Browser in the Rust desktop has the proxy setting: HTTP and HTTPS proxies with or without a login, SOCKS proxies, proxy scripts and a bypass list. Without one the Browser follows the proxy of the system. Workspaces on other machines take HTTP proxies only.
+- The address field of the Rust desktop's Browser searches with the chosen search engine and opens addresses such as `myhost:8080`. It says so when it cannot open an address. While a page loads, its button stops the load and the page shows what has arrived. A failed page names the reason, and a page that hangs or crashed loads again.
+- Links with a target, `window.open`, Command-click and middle click open a tab in the same Browser of the Rust desktop. The opened page keeps its opener and can close itself. A page opens one only right after a click or key in it.
+- Pages in the Rust desktop's Browser can ask: alert, confirm and prompt appear over the page, dropdowns, colors and dates as a menu, and files with the Mac's file panel. Only the page waits. A page opens a menu or the file panel only right after a click or key in it.
+- Pages in the Rust desktop's Browser get the whole mouse: hover, right and middle click, clicks with Command, Shift, Option and Control, double and triple click, and dragging to select text or move a slider. The pointer takes the shape the page asks for.
 - A right click in the Rust desktop's Editor opens Cate's own menu with Cut, Copy, Paste and Select All. Plain text fields no longer open the native macOS menu.
 - The cards under Needs attention in the Rust desktop have their own menu: Review Changes, Dismiss, Rename and Close Agent. A dismissed agent comes back once it has worked and waits again; a question stays until it is answered. The menu closes when its card goes.
 - The Rust desktop shows a wallpaper behind the canvas: choose Headland, Mesa, Delta, Tarn, Hillside or an own image in Settings > Appearance. Of an own image Cate keeps a private copy. The picture stays still while the canvas pans and zooms, and all windows share one decoded copy.
@@ -424,6 +434,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Changes of a linked worktree in the Rust desktop no longer says at times that "Git repository data could not be verified" while a file is staged or another program adds one.
 - Merging a worktree in the Rust desktop goes to the base branch, in the checkout that is on it. Before, it went to whatever branch the main checkout showed. If no checkout is on the base, the question says that the main checkout will switch.
 - Push and Publish in the Rust desktop send a branch to its own branch on the remote. For a worktree made from a pull request that is the pull request's branch, also in a fork. A branch that only started from another one, such as main, is never pushed there, and a fork that takes no pushes says so.
+- A page with an alert or an invalid form field no longer ends the page host of the Rust desktop's Browser, and page text cannot reach the host's private stream. A page that loads slowly no longer holds up the other pages.
+- Pages in the Rust desktop's Browser are laid out in the size Electron gives them and drawn at the display's full resolution. Before, text was tiny on a Retina display, and the Mobile and Desktop sizes were blurred. They keep their layout while the canvas zooms, and their picture while a panel is resized.
+- Animations in the Rust desktop's Browser are drawn as fast as the page draws them, instead of 15 times a second.
+- A quick drag in a page of the Rust desktop's Browser starts where the button went down.
+- The Rust desktop's Browser no longer crashes now and then when it opens the first page.
+- A page that changes its own address while it loads, as the checks before many public sites do, no longer loads again and again in the Rust desktop's Browser.
+- Browser tabs in the Rust desktop keep their page while others are shown, also while a PDF preview is open. Before, the ninth tab made the first one load again.
+- A page of a workspace on another machine in the Rust desktop's Browser can hold 16 connections to that machine over the network instead of 2, so a dev server with live reload no longer waits.
 - Markdown previews and pictures fill their pane in the Rust desktop's Files panel again. Before, a Markdown file opened to an empty pane.
 - Typing in a detached Editor of the Rust desktop keeps every letter while the main window is empty. Before, the main window's "Open a surface" list took its shortcut letters and opened panels.
 - Copy code in a Markdown preview of the Rust desktop says Copied for a moment.
