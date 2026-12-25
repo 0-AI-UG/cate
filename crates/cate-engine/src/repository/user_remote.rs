@@ -1,6 +1,6 @@
 //! Fetch, Pull and Push with the user's own Git, which knows their remotes,
-//! SSH setup, credential helpers and hooks. Like Electron, all three use the
-//! remote named `origin` and leave the rest to Git's configuration.
+//! SSH setup, credential helpers and hooks. Fetch and Pull use the remote named
+//! `origin`, Push the upstream of the branch.
 
 use super::{
     RepositoryRead,
@@ -9,6 +9,7 @@ use super::{
     error,
     pull::verify_head,
     pull_request::GitHubCredential,
+    upstream::Upstream,
     user_git::{GitCommand, Patience, UserGit},
     worktrees::SelectedIndexCheckout,
 };
@@ -16,11 +17,14 @@ use cate_protocol::{RpcError, RpcErrorCode, repository_rpc::PullFastForwardReque
 use reqwest::Url;
 use std::{
     ffi::OsStr,
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
 };
 
 const MAX_URL_BYTES: usize = 4096;
+const ORIGIN: &str = "origin";
+const BRANCHES: &str = "refs/heads";
 
 pub(super) struct Transfer<'a> {
     pub(super) git: &'a UserGit,
@@ -32,7 +36,7 @@ pub(super) struct Transfer<'a> {
 impl Transfer<'_> {
     pub(super) fn fetch(&self, root: &Path, remote: &str) -> Result<(), RpcError> {
         let read = open(root)?;
-        let mut command = self.command(&read, &["get-url", remote])?;
+        let mut command = self.command(&read, remote.as_ref(), false)?;
         command.args(["fetch", "--prune", remote]);
         read.verify()?;
         self.run(command, "Git could not fetch.")
@@ -46,7 +50,7 @@ impl Transfer<'_> {
         commit: &str,
     ) -> Result<(), RpcError> {
         let read = open(root)?;
-        let mut command = self.command(&read, &["get-url", remote])?;
+        let mut command = self.command(&read, remote.as_ref(), false)?;
         command.args(["fetch", remote, commit]);
         read.verify()?;
         self.run(command, "Git could not fetch.")
@@ -58,44 +62,98 @@ impl Transfer<'_> {
         storage: &Path,
         displayed: &PullFastForwardRequest,
     ) -> Result<(), RpcError> {
-        let arguments = ["pull", "origin"].map(OsStr::new);
-        self.in_checkout(root, storage, displayed, &arguments, "Git could not pull.")
-            .map(drop)
+        let arguments = ["pull", ORIGIN].map(OsStr::new);
+        let refusal = "Git could not pull.";
+        self.in_checkout(
+            root,
+            storage,
+            displayed,
+            ORIGIN.as_ref(),
+            &arguments,
+            refusal,
+        )
+        .map(drop)
     }
 
+    /// Push the displayed branch to its own upstream, which for a checkout made
+    /// from a pull request is the pull request's branch. One without an
+    /// upstream goes to `origin` under its own name. Answers where its checkout
+    /// is.
     pub(super) fn push(
         &self,
         root: &Path,
         storage: &Path,
         displayed: &PullFastForwardRequest,
-    ) -> Result<(), RpcError> {
-        let arguments = ["push", "origin"].map(OsStr::new);
-        self.in_checkout(root, storage, displayed, &arguments, "Git could not push.")
-            .map(drop)
+    ) -> Result<PathBuf, RpcError> {
+        let branch = branch(displayed)?;
+        let short = branch.strip_prefix(BRANCHES).expect("a local branch");
+        let upstream = {
+            let selected = self.selected(root, storage, displayed)?;
+            let read = match &selected {
+                Some(selected) => selected.repository()?,
+                None => open(root)?,
+            };
+            let short = short.as_os_str();
+            Upstream::of(self.git, &read, short, &self.patience, self.cancelled)?
+        };
+        let Some(upstream) = upstream else {
+            return self.publish(root, storage, displayed);
+        };
+        if !Path::new(&upstream.reference).starts_with(BRANCHES) {
+            return Err(error(
+                RpcErrorCode::Conflict,
+                "This pull request comes from a fork that does not accept pushes from here.",
+            ));
+        }
+        let mut refspec = branch.into_os_string();
+        refspec.push(":");
+        refspec.push(&upstream.reference);
+        let remote = &upstream.remote;
+        let arguments = [OsStr::new("push"), remote, &refspec];
+        let refusal = "Git could not push.";
+        self.in_checkout(root, storage, displayed, remote, &arguments, refusal)
     }
 
-    /// Push the displayed branch to `origin` under its own name, also one that
-    /// has no upstream yet. Answers where its checkout is.
+    /// Push the displayed branch to `origin` under its own name and follow it
+    /// there.
     pub(super) fn publish(
         &self,
         root: &Path,
         storage: &Path,
         displayed: &PullFastForwardRequest,
-        set_upstream: bool,
     ) -> Result<PathBuf, RpcError> {
-        let branch = crate::workspace::native_path(displayed.expected_branch.clone())
-            .ok()
-            .filter(|branch| branch.starts_with("refs/heads"))
-            .ok_or_else(|| error(RpcErrorCode::InvalidRequest, "invalid Git branch"))?;
+        let branch = branch(displayed)?;
         let mut refspec = branch.clone().into_os_string();
         refspec.push(":");
         refspec.push(&branch);
-        let mut arguments = vec![OsStr::new("push")];
-        if set_upstream {
-            arguments.push(OsStr::new("--set-upstream"));
-        }
-        arguments.extend([OsStr::new("origin"), &refspec]);
-        self.in_checkout(root, storage, displayed, &arguments, "Git could not push.")
+        let arguments = [
+            OsStr::new("push"),
+            OsStr::new("--set-upstream"),
+            OsStr::new(ORIGIN),
+            &refspec,
+        ];
+        let refusal = "Git could not push.";
+        self.in_checkout(
+            root,
+            storage,
+            displayed,
+            ORIGIN.as_ref(),
+            &arguments,
+            refusal,
+        )
+    }
+
+    fn selected<'b>(
+        &self,
+        root: &'b Path,
+        storage: &'b Path,
+        displayed: &'b PullFastForwardRequest,
+    ) -> Result<Option<SelectedIndexCheckout<'b>>, RpcError> {
+        displayed
+            .checkout
+            .as_ref()
+            .map(|selection| SelectedIndexCheckout::open(root, storage, selection))
+            .transpose()
     }
 
     /// Start only while the checkout still shows the displayed branch and commit.
@@ -104,24 +162,17 @@ impl Transfer<'_> {
         root: &Path,
         storage: &Path,
         displayed: &PullFastForwardRequest,
+        remote: &OsStr,
         arguments: &[&OsStr],
         refusal: &str,
     ) -> Result<PathBuf, RpcError> {
         check_ready(self.patience.deadline, self.cancelled)?;
-        let selected = displayed
-            .checkout
-            .as_ref()
-            .map(|selection| SelectedIndexCheckout::open(root, storage, selection))
-            .transpose()?;
+        let selected = self.selected(root, storage, displayed)?;
         let read = match &selected {
             Some(selected) => selected.repository()?,
             None => open(root)?,
         };
-        let address: &[&str] = match arguments.first() {
-            Some(operation) if *operation == "push" => &["get-url", "--push", "origin"],
-            _ => &["get-url", "origin"],
-        };
-        let mut command = self.command(&read, address)?;
+        let mut command = self.command(&read, remote, arguments[0] == "push")?;
         command.args(arguments);
         if let Some(selected) = &selected {
             selected.verify()?;
@@ -142,19 +193,32 @@ impl Transfer<'_> {
 
     /// Git, with the runtime's own GitHub credential when it was given one for
     /// this remote. It then replaces the user's helpers, which would store it.
-    fn command(&self, read: &RepositoryRead<'_>, address: &[&str]) -> Result<GitCommand, RpcError> {
+    fn command(
+        &self,
+        read: &RepositoryRead<'_>,
+        remote: &OsStr,
+        push: bool,
+    ) -> Result<GitCommand, RpcError> {
         let Some(credential) = self.credential else {
             return Ok(self.git.command(read));
         };
         let mut command = self.git.command(read);
-        command.arg("remote").args(address);
-        let url = UserGit::output(
+        command.args(["remote", "get-url"]);
+        if push {
+            command.arg("--push");
+        }
+        command.arg(remote);
+        let url = match UserGit::output(
             command,
             MAX_URL_BYTES,
             self.patience.clone(),
             self.cancelled,
             "Git could not read the remote's address.",
-        )?;
+        ) {
+            // The upstream of a fork's branch is an address itself.
+            Err(cause) if cause.code == RpcErrorCode::Conflict => remote.as_bytes().to_vec(),
+            read => read?,
+        };
         let url = std::str::from_utf8(&url).ok().map(str::trim).filter(|url| {
             Url::parse(url).is_ok_and(|url| credential.https_remote_for(&url).is_some())
         });
@@ -171,6 +235,13 @@ impl Transfer<'_> {
         UserGit::transfer(command, self.patience.clone(), self.cancelled)?
             .map_err(|failed| failed.everything(refusal))
     }
+}
+
+fn branch(displayed: &PullFastForwardRequest) -> Result<PathBuf, RpcError> {
+    crate::workspace::native_path(displayed.expected_branch.clone())
+        .ok()
+        .filter(|branch| branch.starts_with(BRANCHES) && branch != Path::new(BRANCHES))
+        .ok_or_else(|| error(RpcErrorCode::InvalidRequest, "invalid Git branch"))
 }
 
 fn open(root: &Path) -> Result<RepositoryRead<'_>, RpcError> {

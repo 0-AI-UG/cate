@@ -16,7 +16,7 @@ use cate_protocol::{
         AdoptWorktree, AdoptWorktreeRequest, CheckoutSummary, CreateWorktree,
         CreateWorktreeRequest, DiscardWorktree, DiscardWorktreeRequest, ForgetMissingWorktrees,
         ForgetMissingWorktreesRequest, InitializeRepository, WorktreeRepositorySelection,
-        WorktreeSummaries, WorktreeSummary, Worktrees,
+        WorktreeSummaries, WorktreeSummary, WorktreeSummaryRequest, Worktrees,
     },
     runtime_rpc::{SetWorkspaceSetting, WorkspaceSettingChange},
     terminal_rpc as terminal,
@@ -83,7 +83,11 @@ pub(super) async fn checkout(workspace: &mut Workspace, name: &str) -> Checkout 
 }
 
 pub(super) async fn summary(workspace: &mut Workspace, checkout: &Checkout) -> CheckoutSummary {
-    call::<WorktreeSummary>(&mut workspace.peer, &checkout.selection).await
+    let request = WorktreeSummaryRequest {
+        checkout: checkout.selection.clone(),
+        discarding: Vec::new(),
+    };
+    call::<WorktreeSummary>(&mut workspace.peer, &request).await
 }
 
 pub(super) fn request(
@@ -308,6 +312,42 @@ fn a_checkout_that_changed_after_the_question_is_kept() {
             workspace.git(&["log", "-1", "--format=%s", "keep"]),
             "Only here\n"
         );
+    });
+}
+
+/// Legacy "counts what is lost when several branches are deleted together".
+#[test]
+fn a_commit_on_two_branches_is_lost_only_when_both_go() {
+    run_with(async |workspace| {
+        let one = checkout(workspace, "one").await;
+        let two = checkout(workspace, "two").await;
+        let (folder, second) = (one.path.to_str().unwrap(), two.path.to_str().unwrap());
+        workspace.git(&[
+            "-C",
+            folder,
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            "Shared",
+        ]);
+        workspace.git(&["-C", second, "reset", "--quiet", "--hard", "one"]);
+        let branch = |name: &str| FilePath::Utf8(format!("refs/heads/{name}"));
+        for checkout in [&one, &two] {
+            assert_eq!(summary(workspace, checkout).await.unshared, 0);
+            let request = WorktreeSummaryRequest {
+                checkout: checkout.selection.clone(),
+                discarding: vec![branch("one"), branch("two")],
+            };
+            let together = call::<WorktreeSummary>(&mut workspace.peer, &request).await;
+            assert_eq!(together.unshared, 1);
+        }
+        // Who was told that nothing is lost keeps the last branch with it.
+        let shown = summary(workspace, &two).await;
+        let alone = summary(workspace, &one).await;
+        call::<DiscardWorktree>(&mut workspace.peer, &request(&one, Some(alone))).await;
+        refused::<DiscardWorktree>(&mut workspace.peer, &request(&two, Some(shown))).await;
+        assert!(two.path.exists());
     });
 }
 

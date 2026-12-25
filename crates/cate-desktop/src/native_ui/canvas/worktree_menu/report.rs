@@ -90,6 +90,7 @@ pub(super) fn report_request(document: &Document) -> WorktreePullRequestsRequest
             .values()
             .filter_map(|worktree| Some((worktree.path.clone(), worktree.pr_number?)))
             .collect(),
+        only: None,
     }
 }
 
@@ -277,6 +278,8 @@ mod tests {
             state: PullRequestState::Merged,
             draft: false,
             url: "https://github.com/o/r/pull/7".into(),
+            checks: None,
+            ahead: None,
         };
         assert_eq!(pull_request_label(&pull), "#7 merged");
         assert_eq!(

@@ -9,6 +9,7 @@ use super::{
     pull::{configured_upstream, upstream_configs, verify_head},
     pull_request::GitHubCredential,
     unverifiable,
+    upstream::is_own,
     user_git::HostedGit,
     user_remote::Transfer,
     worktrees::SelectedIndexCheckout,
@@ -50,7 +51,8 @@ pub(super) fn push(
             patience: git.patience(),
             cancelled,
         }
-        .push(root, storage, &request);
+        .push(root, storage, &request)
+        .map(drop);
     }
     let selected = request
         .checkout
@@ -76,7 +78,8 @@ pub(super) fn push(
     let (common, worktree) = upstream_configs(&read, &["credential", "http", "url", "protocol"])?;
     let configs = std::iter::once(&common).chain(worktree.as_ref());
     let upstream = configured_upstream(configs.clone(), branch, invalid_upstream)?;
-    if !safe_reference(&upstream.source) {
+    // A branch that follows the one it started from never goes there.
+    if !is_own(branch, &upstream.source) || !safe_reference(&upstream.source) {
         return Err(invalid_upstream());
     }
     verify_push_signing(configs.clone())?;

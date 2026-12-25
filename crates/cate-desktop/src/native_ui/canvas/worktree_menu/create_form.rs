@@ -41,7 +41,7 @@ pub(super) struct CreateForm {
     _events: [Subscription; 2],
 }
 
-/// What the person picked; without one, the primary checkout's HEAD.
+/// What the person picked; without one, the branch new work starts from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Choice {
     Branch(FilePath),
@@ -71,6 +71,11 @@ fn branch_label(name: &FilePath) -> String {
         .map_or_else(|| label.clone(), str::to_owned)
 }
 
+/// The branch a new one starts from without a pick.
+fn default_branch(bases: &WorktreeBases) -> Option<&FilePath> {
+    bases.default.as_ref().or(bases.branches.current.as_ref())
+}
+
 fn picker_rows(
     bases: &WorktreeBases,
     filter: &str,
@@ -87,7 +92,7 @@ fn picker_rows(
     let current = match choice {
         Some(Choice::Branch(name)) => Some(name),
         Some(Choice::PullRequest(_)) => None,
-        None => bases.branches.current.as_ref(),
+        None => default_branch(bases),
     };
     let branches = |remote: bool| -> Vec<Row> {
         let branches = bases.branches.branches.iter();
@@ -152,7 +157,7 @@ fn request(name: &str, choice: Option<&Choice>) -> Option<StartWorktreeRequest> 
             (pull.branch.as_str(), WorktreeBase::PullRequest(pull.number))
         }
         Some(Choice::Branch(branch)) => (name.trim(), WorktreeBase::Branch(branch.clone())),
-        None => (name.trim(), WorktreeBase::Head),
+        None => (name.trim(), WorktreeBase::Default),
     };
     (!name.is_empty()).then(|| StartWorktreeRequest {
         name: name.to_owned(),
@@ -384,7 +389,7 @@ impl WorkspaceCanvas {
             Some(Choice::Branch(name)) => format!("based on {}", branch_label(name)),
             None => {
                 let list = menu.lifecycle.bases.list.as_ref();
-                let current = list.and_then(|list| list.branches.current.as_ref());
+                let current = list.and_then(|list| default_branch(list));
                 format!(
                     "based on {}",
                     current.map_or_else(|| "HEAD".into(), branch_label)
@@ -615,6 +620,7 @@ mod tests {
                     branch("refs/remotes/origin/topic"),
                 ],
             },
+            default: None,
             pull_requests: vec![pull(7, "Fix it", true), pull(8, "Add topic", false)],
         }
     }
@@ -646,6 +652,12 @@ mod tests {
             ]
         );
         assert_eq!(checked(&rows), ["main"]);
+        let from_origin = WorktreeBases {
+            default: Some(name("refs/remotes/origin/main")),
+            ..bases()
+        };
+        let rows = picker_rows(&from_origin, "", true, None);
+        assert_eq!(checked(&rows), ["remotes/origin/main"]);
         let shown = picker_rows(&bases(), "", true, None);
         assert!(labels(&shown).contains(&"remotes/origin/main"));
         assert_eq!(
@@ -687,7 +699,7 @@ mod tests {
         };
         assert_eq!(
             request(" fix it ", None),
-            asked("fix it", WorktreeBase::Head)
+            asked("fix it", WorktreeBase::Default)
         );
         assert_eq!(
             request("fix", Some(&branch)),

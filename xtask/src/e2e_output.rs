@@ -1,4 +1,5 @@
 use crate::{Result, root};
+use cate_foundation::{FileLockMode, PrivateFileLock, prepare_private_directory};
 use std::{
     collections::VecDeque,
     fs,
@@ -47,8 +48,74 @@ impl Transcript {
     }
 }
 
-pub(crate) fn run(mut command: Command, scenario: Option<&str>) -> Result {
-    eprintln!("+ {command:?}");
+/// How many scenarios run at a time, over all checkouts of this user. Each has
+/// an app, a home and a runtime of its own and takes no input focus.
+const SLOTS: usize = 3;
+
+/// Runs the scenarios in up to [`SLOTS`] processes, each once it has a slot.
+pub(crate) fn run_shared(harness: impl Fn() -> Command, cases: &[&str]) -> Result {
+    let shards = SLOTS.min(cases.len()).max(1);
+    let results: Vec<_> = std::thread::scope(|scope| {
+        let running: Vec<_> = (0..shards)
+            .map(|shard| {
+                let cases: Vec<_> = cases.iter().skip(shard).step_by(shards).collect();
+                let mut test = harness();
+                test.arg("--exact").args(&cases);
+                let scenario = match cases[..] {
+                    [only] => Some(*only),
+                    _ => None,
+                };
+                scope.spawn(move || {
+                    let _slot = slot().map_err(|error| error.to_string())?;
+                    run(test, scenario, shards == 1).map_err(|error| error.to_string())
+                })
+            })
+            .collect();
+        running
+            .into_iter()
+            .map(|shard| {
+                shard
+                    .join()
+                    .unwrap_or_else(|_| Err("a runner stopped".into()))
+            })
+            .collect()
+    });
+    let failed: Vec<_> = results
+        .into_iter()
+        .filter_map(std::result::Result::err)
+        .collect();
+    if failed.is_empty() {
+        println!("{} native E2E scenarios finished", cases.len());
+        return Ok(());
+    }
+    Err(failed.join("\n").into())
+}
+
+/// Waits for a slot in the per-user temporary directory, which every checkout
+/// shares.
+fn slot() -> Result<PrivateFileLock> {
+    let directory = std::env::temp_dir().canonicalize()?.join("cate-e2e-slots");
+    prepare_private_directory(&directory)?;
+    loop {
+        for number in 0..SLOTS {
+            let path = directory.join(format!("{number}.lock"));
+            match PrivateFileLock::try_acquire(&path, FileLockMode::Exclusive) {
+                Ok(slot) => return Ok(slot),
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+/// Runs one harness. One that is not `alone` prints when it is done, so that
+/// lines of several do not mix.
+fn run(mut command: Command, scenario: Option<&str>, alone: bool) -> Result {
+    if alone {
+        eprintln!("+ {command:?}");
+    }
+    let console = |stream: Box<dyn Write>| if alone { stream } else { Box::new(io::sink()) };
     command
         .current_dir(root())
         .stdout(Stdio::piped())
@@ -67,8 +134,8 @@ pub(crate) fn run(mut command: Command, scenario: Option<&str>) -> Result {
                 let stderr_pipe = child.stderr.take().expect("configured harness stderr pipe");
                 let drain = async {
                     let (out, err) = tokio::join!(
-                        stdout.read(stdout_pipe, io::stdout()),
-                        stderr.read(stderr_pipe, io::stderr()),
+                        stdout.read(stdout_pipe, console(Box::new(io::stdout()))),
+                        stderr.read(stderr_pipe, console(Box::new(io::stderr()))),
                     );
                     out.and(err)
                 };
@@ -85,6 +152,10 @@ pub(crate) fn run(mut command: Command, scenario: Option<&str>) -> Result {
                     }
                 }
             };
+            if !alone {
+                io::stdout().write_all(stdout.bytes.make_contiguous())?;
+                io::stderr().write_all(stderr.bytes.make_contiguous())?;
+            }
             if status.success() && output.is_ok() {
                 return Ok(());
             }

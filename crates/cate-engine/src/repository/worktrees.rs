@@ -643,8 +643,10 @@ pub(crate) fn read_selected<T>(
     let layout = selected_layout(root, selection, &path, &identity)?;
     let admin = pin_directory(&layout.admin, layout.admin_identity)?;
     let common = pin_directory(&layout.common, layout.common_identity)?;
-    let pins = [&directory, &admin, &common];
-    let before = pins.map(directory_change);
+    // Held, so that their identities are not used again meanwhile. Git and
+    // other programs add and remove files in them at any time.
+    let _pins = (admin, common);
+    let before = directory.metadata().map_err(|_| unverifiable())?;
     let confined = ConfinedDirectory::open(&path).map_err(|_| unverifiable())?;
     if confined.durable_identity().map_err(|_| unverifiable())?.0 != identity.checkout {
         return Err(unverifiable());
@@ -655,10 +657,9 @@ pub(crate) fn read_selected<T>(
     if current != identity
         || current_path != path
         || current_owner != owner
-        || pins
-            .into_iter()
-            .zip(before)
-            .any(|(pin, change)| change.is_none() || directory_change(pin) != change)
+        || directory
+            .metadata()
+            .map_or(true, |now| moved(&before, &now))
     {
         return Err(unverifiable());
     }
@@ -960,6 +961,14 @@ fn pin_directory(path: &Path, expected: (u64, u64)) -> Result<File, RpcError> {
     ((metadata.dev(), metadata.ino()) == expected)
         .then_some(file)
         .ok_or_else(unverifiable)
+}
+
+/// Whether the folder itself was renamed or changed its rights in between. A
+/// new or removed entry sets both times.
+fn moved(before: &std::fs::Metadata, now: &std::fs::Metadata) -> bool {
+    let changed = |of: &std::fs::Metadata| (of.ctime(), of.ctime_nsec());
+    let entries = |of: &std::fs::Metadata| (of.mtime(), of.mtime_nsec());
+    changed(before) != changed(now) && entries(before) == entries(now)
 }
 
 fn directory_change(file: &File) -> Option<(i64, i64)> {
