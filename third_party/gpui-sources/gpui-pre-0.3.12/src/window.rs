@@ -841,6 +841,8 @@ pub struct Hitbox {
     pub content_mask: ContentMask<Pixels>,
     /// Flags that specify hitbox behavior.
     pub behavior: HitboxBehavior,
+    /// The scale the bounds and content mask are drawn at, see [`crate::scaled`].
+    pub scale: f32,
 }
 
 impl Hitbox {
@@ -867,7 +869,7 @@ impl Hitbox {
     /// Checks whether this hitbox would be hovered at `position`, regardless of the current input
     /// modality or mouse position.
     pub fn is_hovered_at(&self, position: Point<Pixels>, window: &Window) -> bool {
-        let hit_test = window.rendered_frame.hit_test(position);
+        let hit_test = window.rendered_frame.hit_test(position * window.element_scale);
         hit_test
             .ids
             .iter()
@@ -957,7 +959,7 @@ impl TooltipId {
             .as_ref()
             .is_some_and(|tooltip_bounds| {
                 tooltip_bounds.id == *self
-                    && tooltip_bounds.bounds.contains(&window.mouse_position())
+                    && tooltip_bounds.bounds.contains(&window.mouse_position)
             })
     }
 }
@@ -1029,6 +1031,7 @@ pub(crate) struct DeferredDraw {
     text_style_stack: Vec<TextStyleRefinement>,
     content_mask: Option<ContentMask<Pixels>>,
     rem_size: Pixels,
+    element_scale: f32,
     element: Option<AnyElement>,
     absolute_offset: Point<Pixels>,
     prepaint_range: Range<PrepaintStateIndex>,
@@ -1171,7 +1174,7 @@ impl Frame {
         let mut hit_test = HitTest::default();
         for hitbox in self.hitboxes.iter().rev() {
             let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
-            if bounds.contains(&position) {
+            if bounds.contains(&(position / hitbox.scale)) {
                 hit_test.ids.push(hitbox.id);
                 if !set_hover_hitbox_count
                     && hitbox.behavior == HitboxBehavior::BlockMouseExceptScroll
@@ -1267,6 +1270,8 @@ pub struct Window {
     modifiers: Modifiers,
     capslock: Capslock,
     scale_factor: f32,
+    /// How much larger than at a scale of 1 the current elements are drawn.
+    element_scale: f32,
     pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
     appearance: WindowAppearance,
     pub(crate) appearance_observers: SingleSubscriberSet<AnyObserver>,
@@ -2390,6 +2395,7 @@ impl Window {
             modifiers,
             capslock,
             scale_factor,
+            element_scale: 1.,
             bounds_observers: SingleSubscriberSet::new(),
             appearance,
             appearance_observers: SingleSubscriberSet::new(),
@@ -3156,7 +3162,7 @@ impl Window {
 
     /// Returns the size of the drawable area within the window.
     pub fn viewport_size(&self) -> Size<Pixels> {
-        self.viewport_size
+        self.viewport_size.map(|value| value / self.element_scale)
     }
 
     /// Returns the platform's visible viewport in window-local logical pixels.
@@ -3322,9 +3328,41 @@ impl Window {
 
     /// The scale factor of the display associated with the window. For example, it could
     /// return 2.0 for a "retina" display, indicating that each logical pixel should actually
-    /// be rendered as two pixels on screen.
+    /// be rendered as two pixels on screen. Inside [`crate::scaled`] content it includes the
+    /// scale of that content.
     pub fn scale_factor(&self) -> f32 {
+        self.scale_factor * self.element_scale
+    }
+
+    /// The scale factor of the display alone. Layout rounds with it, so that it comes out the
+    /// same at every scale of the content.
+    pub fn layout_scale_factor(&self) -> f32 {
         self.scale_factor
+    }
+
+    /// How much larger the current content is drawn, see [`crate::scaled`]. A position in this
+    /// content times the scale is the position in the window.
+    pub fn element_scale(&self) -> f32 {
+        self.element_scale
+    }
+
+    /// Calls `f` as part of content drawn at `scale`, as [`Self::element_scale`] gave it.
+    pub fn with_element_scale<R>(&mut self, scale: f32, f: impl FnOnce(&mut Self) -> R) -> R {
+        let outer = mem::replace(&mut self.element_scale, scale);
+        let result = f(self);
+        self.element_scale = outer;
+        result
+    }
+
+    /// Draws content at `scale` within the current content.
+    pub(crate) fn draw_scaled<R>(&mut self, scale: f32, f: impl FnOnce(&mut Self) -> R) -> R {
+        let content_mask = ContentMask {
+            bounds: self.content_mask().bounds.map(|value| value / scale),
+        };
+        self.content_mask_stack.push(content_mask);
+        let result = self.with_element_scale(self.element_scale * scale, f);
+        self.content_mask_stack.pop();
+        result
     }
 
     /// Overrides the display scale factor for tests.
@@ -3407,6 +3445,12 @@ impl Window {
     #[inline]
     pub fn pixel_snap(&self, value: Pixels) -> Pixels {
         px(round_to_device_pixel(value.0, self.scale_factor()) / self.scale_factor())
+    }
+
+    /// Rounds a length as layout does, the same at every scale of the content.
+    #[inline]
+    pub(crate) fn layout_snap(&self, value: Pixels) -> Pixels {
+        px(round_to_device_pixel(value.0, self.scale_factor) / self.scale_factor)
     }
 
     /// f64 variant of [`Self::pixel_snap`].
@@ -3593,9 +3637,9 @@ impl Window {
             .is_action_available(action, node_id)
     }
 
-    /// The position of the mouse relative to the window.
+    /// The position of the mouse relative to the window, in the pixels of the current content.
     pub fn mouse_position(&self) -> Point<Pixels> {
-        self.mouse_position
+        self.mouse_position / self.element_scale
     }
 
     /// Captures the pointer for the given hitbox. While captured, all mouse move and mouse up
@@ -4129,7 +4173,15 @@ impl Window {
             traversal_order.sort_by_key(|ix| self.next_frame.deferred_draws[*ix].priority);
 
             for deferred_draw_ix in traversal_order {
-                let (element, parent_node, current_view, rem_size, absolute_offset, prepaint_range) = {
+                let (
+                    element,
+                    parent_node,
+                    current_view,
+                    rem_size,
+                    element_scale,
+                    absolute_offset,
+                    prepaint_range,
+                ) = {
                     let deferred_draw = &mut self.next_frame.deferred_draws[deferred_draw_ix];
                     self.element_id_stack
                         .clone_from(&deferred_draw.element_id_stack);
@@ -4140,6 +4192,7 @@ impl Window {
                         deferred_draw.parent_node,
                         deferred_draw.current_view,
                         deferred_draw.rem_size,
+                        deferred_draw.element_scale,
                         deferred_draw.absolute_offset,
                         deferred_draw.prepaint_range.clone(),
                     )
@@ -4150,9 +4203,12 @@ impl Window {
                 if let Some(mut element) = element {
                     let ((), accessed_entities) = cx.detect_accessed_entities(|cx| {
                         self.with_rendered_view(current_view, |window| {
-                            window.with_rem_size(Some(rem_size), |window| {
-                                window.with_absolute_element_offset(absolute_offset, |window| {
-                                    element.prepaint(window, cx);
+                            window.with_element_scale(element_scale, |window| {
+                                window.with_rem_size(Some(rem_size), |window| {
+                                    window.with_absolute_element_offset(
+                                        absolute_offset,
+                                        |window| element.prepaint(window, cx),
+                                    );
                                 });
                             });
                         });
@@ -4204,10 +4260,12 @@ impl Window {
             if let Some(element) = deferred_draw.element.as_mut() {
                 let ((), accessed_entities) = cx.detect_accessed_entities(|cx| {
                     self.with_rendered_view(deferred_draw.current_view, |window| {
-                        window.with_content_mask(content_mask, |window| {
-                            window.with_rem_size(Some(deferred_draw.rem_size), |window| {
-                                element.paint(window, cx);
-                            });
+                        window.with_element_scale(deferred_draw.element_scale, |window| {
+                            window.with_content_mask(content_mask, |window| {
+                                window.with_rem_size(Some(deferred_draw.rem_size), |window| {
+                                    element.paint(window, cx);
+                                });
+                            })
                         })
                     })
                 });
@@ -4282,6 +4340,7 @@ impl Window {
                     text_style_stack: deferred_draw.text_style_stack.clone(),
                     content_mask: deferred_draw.content_mask,
                     rem_size: deferred_draw.rem_size,
+                    element_scale: deferred_draw.element_scale,
                     priority: deferred_draw.priority,
                     element: None,
                     absolute_offset: deferred_draw.absolute_offset,
@@ -4394,8 +4453,19 @@ impl Window {
 
     /// Sets a tooltip to be rendered for the upcoming frame. This method should only be called
     /// during the paint phase of element drawing.
-    pub fn set_tooltip(&mut self, tooltip: AnyTooltip) -> TooltipId {
+    pub fn set_tooltip(&mut self, mut tooltip: AnyTooltip) -> TooltipId {
         self.invalidator.debug_assert_prepaint();
+        if self.element_scale != 1. {
+            // A tooltip of scaled content is drawn in the window at its normal size.
+            let scale = self.element_scale;
+            let check = tooltip.check_visible_and_update;
+            tooltip.mouse_position = tooltip.mouse_position * scale;
+            tooltip.check_visible_and_update = Rc::new(move |bounds, window, cx| {
+                window.with_element_scale(scale, |window| {
+                    check(bounds.map(|value| value / scale), window, cx)
+                })
+            });
+        }
         let id = TooltipId(post_inc(&mut self.next_tooltip_id.0));
         self.next_frame
             .tooltip_requests
@@ -4564,7 +4634,7 @@ impl Window {
             .unwrap_or_else(|| ContentMask {
                 bounds: Bounds {
                     origin: Point::default(),
-                    size: self.viewport_size,
+                    size: self.viewport_size(),
                 },
             })
     }
@@ -4765,6 +4835,7 @@ impl Window {
             text_style_stack: self.text_style_stack.clone(),
             content_mask,
             rem_size: self.rem_size(),
+            element_scale: self.element_scale,
             priority,
             element: Some(element),
             absolute_offset,
@@ -5466,7 +5537,7 @@ impl Window {
         cx.layout_id_buffer.clear();
         cx.layout_id_buffer.extend(children);
         let rem_size = self.rem_size();
-        let scale_factor = self.scale_factor();
+        let scale_factor = self.layout_scale_factor();
 
         self.layout_engine.as_mut().unwrap().request_layout(
             style,
@@ -5492,7 +5563,7 @@ impl Window {
         self.invalidator.debug_assert_prepaint();
 
         let rem_size = self.rem_size();
-        let scale_factor = self.scale_factor();
+        let scale_factor = self.layout_scale_factor();
         self.layout_engine
             .as_mut()
             .unwrap()
@@ -5524,7 +5595,7 @@ impl Window {
     pub fn layout_bounds(&mut self, layout_id: LayoutId) -> Bounds<Pixels> {
         self.invalidator.debug_assert_prepaint();
 
-        let scale_factor = self.scale_factor();
+        let scale_factor = self.layout_scale_factor();
         let mut bounds = self
             .layout_engine
             .as_mut()
@@ -5552,6 +5623,7 @@ impl Window {
             bounds,
             content_mask,
             behavior,
+            scale: self.element_scale,
         };
         self.next_frame.hitboxes.push(hitbox.clone());
         hitbox
@@ -5648,7 +5720,9 @@ impl Window {
         if focus_handle.is_focused(self) {
             let cx = self.to_async(cx);
             self.next_frame.input_handlers.push(Some(
-                PlatformInputHandler::new(cx, Box::new(input_handler)).with_focus(focus_handle.id),
+                PlatformInputHandler::new(cx, Box::new(input_handler))
+                    .with_focus(focus_handle.id)
+                    .with_element_scale(self.element_scale),
             ));
         }
     }
@@ -5706,10 +5780,18 @@ impl Window {
     ) {
         self.invalidator.debug_assert_paint();
 
+        let scale = self.element_scale;
         self.next_frame.mouse_listeners.push(Some(Box::new(
             move |event: &dyn Any, phase: DispatchPhase, window: &mut Window, cx: &mut App| {
-                if let Some(event) = event.downcast_ref() {
-                    listener(event, phase, window, cx)
+                if let Some(event) = event.downcast_ref::<Event>() {
+                    if scale == 1. {
+                        listener(event, phase, window, cx)
+                    } else {
+                        let event = event.in_element_scale(scale);
+                        window.with_element_scale(scale, |window| {
+                            listener(&event, phase, window, cx)
+                        })
+                    }
                 }
             },
         )));
@@ -5729,10 +5811,11 @@ impl Window {
     ) {
         self.invalidator.debug_assert_paint();
 
+        let scale = self.element_scale;
         self.next_frame.dispatch_tree.on_key_event(Rc::new(
             move |event: &dyn Any, phase, window: &mut Window, cx: &mut App| {
                 if let Some(event) = event.downcast_ref::<Event>() {
-                    listener(event, phase, window, cx)
+                    window.with_element_scale(scale, |window| listener(event, phase, window, cx))
                 }
             },
         ));
@@ -5750,9 +5833,10 @@ impl Window {
     ) {
         self.invalidator.debug_assert_paint();
 
+        let scale = self.element_scale;
         self.next_frame.dispatch_tree.on_modifiers_changed(Rc::new(
             move |event: &ModifiersChangedEvent, window: &mut Window, cx: &mut App| {
-                listener(event, window, cx)
+                window.with_element_scale(scale, |window| listener(event, window, cx))
             },
         ));
     }
@@ -7189,11 +7273,7 @@ impl Window {
         action_type: TypeId,
         listener: impl Fn(&dyn Any, DispatchPhase, &mut Window, &mut App) + 'static,
     ) {
-        self.invalidator.debug_assert_paint();
-
-        self.next_frame
-            .dispatch_tree
-            .on_action(action_type, Rc::new(listener));
+        self.on_action_when(true, action_type, listener);
     }
 
     /// Register a capturing action listener on this node for the next frame if the condition is true.
@@ -7213,9 +7293,13 @@ impl Window {
         self.invalidator.debug_assert_paint();
 
         if condition {
-            self.next_frame
-                .dispatch_tree
-                .on_action(action_type, Rc::new(listener));
+            let scale = self.element_scale;
+            self.next_frame.dispatch_tree.on_action(
+                action_type,
+                Rc::new(move |action, phase, window: &mut Window, cx: &mut App| {
+                    window.with_element_scale(scale, |window| listener(action, phase, window, cx))
+                }),
+            );
         }
     }
 
@@ -7319,13 +7403,15 @@ impl Window {
         &mut self,
         node_id: accesskit::NodeId,
         action: accesskit::Action,
-        listener: impl FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static,
+        mut listener: impl FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static,
     ) {
-        self.a11y
-            .action_listeners
-            .entry(node_id)
-            .or_default()
-            .push((action, Box::new(listener)));
+        let scale = self.element_scale;
+        self.a11y.action_listeners.entry(node_id).or_default().push((
+            action,
+            Box::new(move |data, window: &mut Window, cx: &mut App| {
+                window.with_element_scale(scale, |window| listener(data, window, cx))
+            }),
+        ));
     }
 
     #[cfg(not(target_family = "wasm"))]
