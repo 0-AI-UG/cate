@@ -58,7 +58,7 @@ describe('MachineList', () => {
       { id: 'this/a', machine: 'this', root: '/home/me/alpha', name: 'alpha', lastOpenedAt: 1, open: false, work: [], devices: [] },
       { id: 'this/b', machine: 'this', root: '/home/me/beta', name: 'beta', lastOpenedAt: 2, open: true, work: [{ kind: 'agents', label: 'Claude' }], devices: [] },
     ])
-    expect(list.getSnapshot().machines).toMatchObject([{ key: 'this', name: 'This device', state: { kind: 'connected' } }])
+    expect(list.getSnapshot().machines).toMatchObject([{ key: 'this', name: 'This computer', state: { kind: 'connected' } }])
     expect(list.getSnapshot().recent.map((entry) => entry.id)).toEqual(['this/b', 'this/a'])
     expect(connections.getSnapshot()).toEqual([])
     expect(machine.opened).toEqual([])
@@ -268,7 +268,7 @@ describe('MachineList', () => {
       },
     })
     const { list, ids } = await client(computer(), store)
-    expect(list.getSnapshot().machines.map((m) => [m.key, m.name])).toEqual([['this', 'This device'], ['paired:M2', 'Remote device']])
+    expect(list.getSnapshot().machines.map((m) => [m.key, m.name])).toEqual([['this', 'This computer'], ['paired:M2', 'Remote computer']])
     expect(ids()).toEqual(['paired:M2/x'])
     list.connect('paired:M2')
     expect(list.get('paired:M2/x')).toMatchObject({ root: '/x', open: false })

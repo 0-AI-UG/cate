@@ -159,13 +159,13 @@ describe('network dialer when the same network fails', () => {
     const error = await host.dialNetwork({ machineId: MACHINE_ID, publicKey: PUBLIC_KEY, endpoints: [] }).catch((e: unknown) => e)
     expect(error).toBeInstanceOf(NetworkUnreachableError)
     expect((error as NetworkUnreachableError).failure).toEqual({ sameNetwork: 'noAnswer', connect: 'offline' })
-    expect((error as Error).message).toBe('Its machine is asleep or off, or shares on its own network only.')
+    expect((error as Error).message).toBe('The computer is asleep or off, or can be reached on its own network only.')
   })
 
   it('points a same-network code at "Anywhere" when the network keeps devices apart', async () => {
     const { host } = shell({ sameNetwork: async () => { throw new SameNetworkUnreachableError('notFound', 'not found') } })
     const error = await host.pair({ link: pairing.createSecret('sameNetwork').uri }).catch((e: unknown) => e)
     expect((error as NetworkUnreachableError).failure).toEqual({ sameNetwork: 'notFound' })
-    expect((error as Error).message).toContain('share it "Anywhere" on its machine')
+    expect((error as Error).message).toContain('set its network access to "Anywhere"')
   })
 })

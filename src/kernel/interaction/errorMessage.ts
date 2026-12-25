@@ -26,7 +26,7 @@ const FRIENDLY: ReadonlyArray<{ match: RegExp; message: string }> = [
   { match: /not a valid object name|unknown revision|invalid reference|not a commit/i, message: 'The selected base branch no longer exists.' },
   { match: /authentication failed|not authenticated|could not read Username|permission denied.*publickey|HTTP 401|HTTP 403/i, message: 'GitHub rejected the operation. Check your authentication and repository access.' },
   { match: /does not appear to be a git repository|no configured push destination|no such remote/i, message: 'This repository doesn’t have a usable remote.' },
-  { match: /No runtime registered for id/i, message: 'The runtime isn’t connected on this host yet. Install it and try again.' },
+  { match: /No runtime registered for id/i, message: 'The workspace isn’t connected yet. Try again in a moment.' },
   { match: /ENOENT|no such file or directory/i, message: 'That file or folder no longer exists.' },
   { match: /EACCES|permission denied/i, message: 'Permission denied.' },
   { match: /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|network|socket hang up/i, message: 'Couldn’t reach the host. Check your connection and try again.' },

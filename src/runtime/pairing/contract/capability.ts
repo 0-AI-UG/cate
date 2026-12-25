@@ -39,7 +39,7 @@ export interface CreatedSecret {
 export function sameNetworkProblemMessage(problem: SameNetworkProblem): string {
   return problem === 'publicNetwork'
     ? 'This network keeps devices apart.'
-    : 'This machine has no local network address.'
+    : 'This computer has no local network address.'
 }
 
 export const pairingCapability = defineCapability('pairing', {

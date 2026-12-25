@@ -10,7 +10,7 @@ export {
   type WorkspaceEntry,
 } from './machineList'
 export { MACHINES_DOCUMENT } from './machinesFile'
-export { THIS_MACHINE, machineOf, pairedWorkspaceId } from './address'
+export { THIS_MACHINE, idOnMachine, machineOf, pairedWorkspaceId, workspaceIdOn } from './address'
 export { reconcileSelection, selectionAfter, windowContent, type WindowContent } from './windowContent'
 export { pairMachine, pairErrorMessage, pairingMachineId, type PairDeps } from './pairing'
 export { createTrustStore, trustStore, type TrustApi, type TrustPrompt, type TrustStore } from './trust'

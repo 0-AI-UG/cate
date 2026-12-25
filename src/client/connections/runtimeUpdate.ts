@@ -118,7 +118,7 @@ export function createRuntimeUpdates(deps: RuntimeUpdatesDeps): RuntimeUpdates {
     try {
       await api.update({ ...target, ...(ifIdle ? { ifIdle } : {}) })
     } catch (err) {
-      return finish(err instanceof Error && err.message ? err.message : 'The runtime did not answer.')
+      return finish(err instanceof Error && err.message ? err.message : 'Cate did not answer.')
     } finally {
       clearInterval(poll)
     }
@@ -126,16 +126,16 @@ export function createRuntimeUpdates(deps: RuntimeUpdatesDeps): RuntimeUpdates {
     if (!await waitFor(machine, () => machine.state !== beforeRestart, RESTART_TIMEOUT_MS)) {
       const pid = await api.info().then((info) => info.pid, () => null)
       return finish(pid
-        ? `The runtime did not restart. Stop it (process ${pid}) and open the workspace again.`
-        : 'The runtime did not restart. Stop it and open the workspace again.')
+        ? `Cate did not restart there. Stop it (process ${pid}) and try again.`
+        : 'Cate did not restart there. Stop it and try again.')
     }
     const settled = (kind: ConnectionState['kind']) => (kind === 'connected' || kind === 'incompatible')
       ? machine.rpc.remote?.epoch !== beforeEpoch
       : kind === 'refused' || kind === 'stopped' || kind === 'closed'
     const reconnected = await waitFor(machine, settled, RECONNECT_TIMEOUT_MS)
-    if (!reconnected || machine.state.kind !== 'connected') return finish('The workspace did not reconnect after updating.')
-    if (machine.state.runtimeVersion && compareSemver(machine.state.runtimeVersion, deps.version) < 0) return finish('The runtime restarted but still does not run this version.')
-    if (machine.state.runtimeVersion === deps.version && deps.build && machine.rpc.remote?.build !== deps.build) return finish('The runtime restarted but still does not run this build.')
+    if (!reconnected || machine.state.kind !== 'connected') return finish('The computer did not reconnect after updating.')
+    if (machine.state.runtimeVersion && compareSemver(machine.state.runtimeVersion, deps.version) < 0) return finish('Cate restarted there but still does not run this version.')
+    if (machine.state.runtimeVersion === deps.version && deps.build && machine.rpc.remote?.build !== deps.build) return finish('Cate restarted there but still does not run this build.')
     setRequired(machine, null)
     return finish(null)
   }

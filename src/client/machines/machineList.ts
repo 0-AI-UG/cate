@@ -15,7 +15,7 @@ import { MACHINES_DOCUMENT, readMachinesFile, type MachinesFile, type StoredMach
 export interface ClientMachine {
   key: string
   kind: MachineTarget['kind']
-  /** As lists name it: this device, else its label or the name it reported. */
+  /** As lists name it: this computer, else its label or the name it reported. */
   name: string
   /** Null while this client is not connected to it and does not try. */
   state: ConnectionState | null
@@ -334,8 +334,8 @@ export class MachineList {
 }
 
 function nameOf({ target, name }: StoredMachine): string {
-  if (target.kind === 'this') return 'This device'
-  return target.kind === 'paired' ? name ?? 'Remote device' : machineLabel(target)
+  if (target.kind === 'this') return 'This computer'
+  return target.kind === 'paired' ? name ?? 'Remote computer' : machineLabel(target)
 }
 
 /** Where a workspace is, to show next to its name: its folder, with the

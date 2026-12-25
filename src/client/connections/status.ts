@@ -66,31 +66,31 @@ export function connectionStatus(state: ConnectionState, context: StatusContext)
   const unreachable: ConnectionRemedy[] = ['retry', 'close']
   switch (state.kind) {
     case 'connecting':
-      return { title: 'Connecting', message: startsRuntime ? 'Starting the workspace runtime.' : 'Connecting to the workspace.', remedies: [] }
+      return { title: 'Connecting', message: startsRuntime ? 'Starting Cate.' : 'Connecting to the computer.', remedies: [] }
     case 'offline': {
       if (/runtime tarball[\s\S]*is build[\s\S]*not /i.test(state.error ?? '')) {
-        return { title: 'Runtime builds don’t match', message: 'Cate couldn’t install the runtime needed to open this workspace. Restart Cate with a matching runtime, then try again.', details: state.error, remedies: unreachable }
+        return { title: 'Couldn’t install Cate', message: 'What there is to install does not match this app. Restart Cate, then try again.', details: state.error, remedies: unreachable }
       }
       if ((state.error?.length ?? 0) > 240) {
-        return { title: 'Couldn’t open workspace', message: 'See technical details for the cause.', details: state.error, remedies: unreachable }
+        return { title: 'Couldn’t connect', message: 'See technical details for the cause.', details: state.error, remedies: unreachable }
       }
       const reason = readableError(state.error)
       if (state.lastSeen) {
         return { title: 'Offline', message: `Last connected ${relativeTime(state.lastSeen, now)}.${reason ? ` ${reason}.` : ''}`, remedies: unreachable }
       }
       return startsRuntime
-        ? { title: 'Could not start', message: `The runtime did not start${reason ? `: ${reason}` : ''}.`, remedies: unreachable }
+        ? { title: 'Could not start', message: `Cate did not start${reason ? `: ${reason}` : ''}.`, remedies: unreachable }
         // A network dial explains itself (why each way failed, what to change).
-        : { title: 'Not reachable', message: reason ? `${reason}.` : 'Its machine may be off or offline.', remedies: unreachable }
+        : { title: 'Not reachable', message: reason ? `${reason}.` : 'The computer may be off or offline.', remedies: unreachable }
     }
     case 'connected':
       return context.requiredUpdate
-        ? { title: 'Workspace update ready', message: `The workspace runs Cate ${state.runtimeVersion}. Update it to ${version} for this app's runtime fixes and features; that ends its terminals and running agents for everyone.`, remedies: ['updateRuntime'] }
+        ? { title: 'Update ready', message: `The computer runs Cate ${state.runtimeVersion}. Update it to ${version} for this app's fixes and features; that ends the terminals and running agents of every workspace on it, for everyone.`, remedies: ['updateRuntime'] }
         : null
     case 'incompatible':
       return runtimeMismatch(state, version)?.update === 'app'
-        ? { title: 'Update Cate', message: `The workspace runs Cate ${state.runtimeVersion}, newer than this app (${version}). Update Cate to use it.`, remedies: ['updateApp'] }
-        : { title: 'Workspace update ready', message: `The workspace runs Cate ${state.runtimeVersion}. Update it to ${version} to use it; that ends its terminals and running agents.`, remedies: ['updateRuntime'] }
+        ? { title: 'Update Cate', message: `The computer runs Cate ${state.runtimeVersion}, newer than this app (${version}). Update Cate to use it.`, remedies: ['updateApp'] }
+        : { title: 'Update ready', message: `The computer runs Cate ${state.runtimeVersion}. Update it to ${version} to use it; that ends the terminals and running agents of every workspace on it.`, remedies: ['updateRuntime'] }
     case 'refused': {
       if (state.overlaps) {
         const other = folderName(state.overlaps.root)
@@ -110,7 +110,7 @@ export function connectionStatus(state: ConnectionState, context: StatusContext)
     case 'stopped':
       return startsRuntime
         ? { title: 'Workspace stopped', message: 'Its terminals and agents have ended.', remedies: ['start'] }
-        : { title: 'Workspace stopped', message: 'It runs again when opened on its machine.', remedies: ['retry', 'close'] }
+        : { title: 'Workspace stopped', message: 'It runs again when opened on its computer.', remedies: ['retry', 'close'] }
     default:
       return null
   }

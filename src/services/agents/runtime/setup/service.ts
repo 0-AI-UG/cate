@@ -57,7 +57,7 @@ export function createAgentSetup(deps: AgentSetupDeps): AgentSetupService {
   const state = createJsonStateFile<SetupState>({ file: path.join(deps.agentsDir, 'setup.json'), defaults: empty, normalize, mode: 0o600 })
   state.load()
   // A daemon restart cannot claim to still own a previous installation/login.
-  state.update((s) => ({ ...s, operations: Object.fromEntries(Object.entries(s.operations).map(([id, op]) => [id, op.status === 'running' ? { ...op, status: 'failed', message: 'Runtime restarted. Refresh account status before trying again.' } : op])) }))
+  state.update((s) => ({ ...s, operations: Object.fromEntries(Object.entries(s.operations).map(([id, op]) => [id, op.status === 'running' ? { ...op, status: 'failed', message: 'Cate restarted. Refresh account status before trying again.' } : op])) }))
   const platform = deps.platform ?? process.platform
   const terminalIds = new Map<string, string>()
   const cache = new Map<AgentId, { at: number; info: AgentSetupInfo }>()
@@ -199,7 +199,7 @@ export function createAgentSetup(deps: AgentSetupDeps): AgentSetupService {
             return snapshot
           }
         } catch (error) {
-          publish({ ...availability, refreshing: false, error: 'Could not inspect agents on this runtime. Try refreshing.' })
+          publish({ ...availability, refreshing: false, error: 'Could not inspect the agents on this computer. Try refreshing.' })
           throw error
         } finally { inspection = null }
       })()

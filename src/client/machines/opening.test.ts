@@ -73,7 +73,7 @@ function setup() {
   const deps = {
     machines: {
       get: (id: string) => entry(id),
-      machine: () => ({ key: 'this', kind: 'this', name: 'This device', state: null, live: machine.live }),
+      machine: () => ({ key: 'this', kind: 'this', name: 'This computer', state: null, live: machine.live }),
       getSnapshot: () => ({ entries: machine.entries }),
       subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
       open: async (id: string) => {

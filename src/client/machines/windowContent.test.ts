@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { reconcileWindow, selectionAfter, windowContent } from './windowContent'
+import { reconcileSelection, selectionAfter, windowContent } from './windowContent'
 import type { WorkspaceEntry } from './machineList'
 
 const entry = (id: string): WorkspaceEntry => ({ id, machine: 'this', root: `/${id}`, name: id, lastOpenedAt: 0, open: false, work: [], devices: [] })
@@ -26,16 +26,14 @@ describe('selectionAfter', () => {
   })
 })
 
-describe('reconcileWindow', () => {
-  it('keeps a state that names only listed workspaces, as it is', () => {
-    const state = { selected: 'a', share: 'a' }
-    expect(reconcileWindow(state, { entries: [entry('a')], open: ['a'] })).toBe(state)
-    const none = { selected: null, share: null }
-    expect(reconcileWindow(none, { entries: [], open: [] })).toBe(none)
+describe('reconcileSelection', () => {
+  it('keeps a listed selection, and none', () => {
+    expect(reconcileSelection('a', { entries: [entry('a')], open: ['b'] })).toBe('a')
+    expect(reconcileSelection(null, { entries: [entry('a')], open: ['a'] })).toBeNull()
   })
 
-  it('moves off a removed selection and closes a dialog about a removed workspace', () => {
-    expect(reconcileWindow({ selected: 'a', share: 'a' }, { entries: [entry('b')], open: ['b'] })).toEqual({ selected: 'b', share: null })
-    expect(reconcileWindow({ selected: 'a', share: null }, { entries: [], open: [] })).toEqual({ selected: null, share: null })
+  it('moves off a removed selection', () => {
+    expect(reconcileSelection('a', { entries: [entry('b')], open: ['b'] })).toBe('b')
+    expect(reconcileSelection('a', { entries: [], open: [] })).toBeNull()
   })
 })

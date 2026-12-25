@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { backgroundWorkspaces, groupByMachine, workspaceLocation, type ClientMachine, type WorkspaceEntry } from './machineList'
 
 const machine = (key: string, kind: ClientMachine['kind'], name: string): ClientMachine => ({ key, kind, name, state: null, live: false })
-const machines = [machine('this', 'this', 'This device'), machine('ssh:ssh box', 'ssh', 'box'), machine('paired:M1', 'paired', 'studio')]
+const machines = [machine('this', 'this', 'This computer'), machine('ssh:ssh box', 'ssh', 'box'), machine('paired:M1', 'paired', 'studio')]
 const entry = (on: string, id: string, open = false): WorkspaceEntry => ({ id: `${on}/${id}`, machine: on, root: `/${id}`, name: id, lastOpenedAt: 0, open, work: [], devices: [] })
 
 describe('groupByMachine', () => {
@@ -10,7 +10,7 @@ describe('groupByMachine', () => {
     const entries = [entry('ssh:ssh box', 'a'), entry('this', 'x'), entry('paired:M1', 'r'), entry('ssh:ssh box', 'b'), entry('this', 'y')]
     expect(groupByMachine({ machines, entries }).map((g) => [g.machine.name, g.entries.map((e) => e.name)])).toEqual([
       ['box', ['a', 'b']],
-      ['This device', ['x', 'y']],
+      ['This computer', ['x', 'y']],
       ['studio', ['r']],
     ])
   })

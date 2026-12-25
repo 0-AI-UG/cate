@@ -70,9 +70,9 @@ export function createTrustStore(api: (workspaceId: string) => TrustApi | null):
         // Opening on a trust the runtime does not hold would leave every
         // terminal and git call failing with `untrusted`.
         const trust = api(head.workspaceId)
-        if (!trust) throw new Error('The workspace runtime is not connected.')
+        if (!trust) throw new Error('The workspace is not connected.')
         try {
-          if (!(await trust.setTrust({ trusted: true })).trusted) throw new Error('The workspace runtime did not store the trust.')
+          if (!(await trust.setTrust({ trusted: true })).trusted) throw new Error('The answer could not be saved.')
         } catch (err) {
           log.warn('could not store trust for %s: %s', head.label, err)
           throw err

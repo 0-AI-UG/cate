@@ -8,7 +8,7 @@ describe('connection status', () => {
   it('summarizes a runtime build mismatch and preserves the complete diagnostic separately', () => {
     const error = 'The Cate runtime could not be installed: runtime tarball /tmp/download.tgz is build 2.1.0+new, not 2.1.0+old. Rebuild it with npm run runtime:tarball.'
     const status = connectionStatus({ kind: 'offline', lastSeen: null, retrying: false, error }, starts)!
-    expect(status.title).toBe('Runtime builds don’t match')
+    expect(status.title).toBe('Couldn’t install Cate')
     expect(status.message).not.toContain('/tmp')
     expect(status.message).not.toContain('npm')
     expect(status.details).toBe(error)
@@ -26,9 +26,9 @@ describe('connection status', () => {
 
   it('keeps socket paths, errno codes and timings out of the message', () => {
     const status = connectionStatus({ kind: 'offline', lastSeen: null, retrying: true, error: 'runtime did not answer at /h/.cate/workspaces/x/runtime.sock within 10000 ms: connect ENOENT' }, starts)
-    expect(status).toEqual({ title: 'Could not start', message: 'The runtime did not start.', remedies: ['retry', 'close'] })
+    expect(status).toEqual({ title: 'Could not start', message: 'Cate did not start.', remedies: ['retry', 'close'] })
     expect(connectionStatus({ kind: 'offline', lastSeen: null, retrying: true, error: 'u@box refused the login.' }, starts)?.message)
-      .toBe('The runtime did not start: u@box refused the login.')
+      .toBe('Cate did not start: u@box refused the login.')
   })
 
   it('lets a network dial explain itself', () => {

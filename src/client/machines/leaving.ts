@@ -114,10 +114,11 @@ export function workSummary(work: readonly RunningWork[], max = 3): string {
 }
 
 /** The warning before leaving `stopping`, in words every shell can show:
- *  `verb` is what the person does (close the workspaces, quit the app). */
-export function stoppingWarning(stopping: readonly StoppingWorkspace[], verb: 'close' | 'quit'): { message: string; detail: string } {
+ *  `verb` is what the person does (close or hide the workspaces, quit the
+ *  app). */
+export function stoppingWarning(stopping: readonly StoppingWorkspace[], verb: 'close' | 'hide' | 'quit'): { message: string; detail: string } {
   const one = stopping.length === 1 ? stopping[0] : null
-  const action = verb === 'quit' ? 'Quitting' : 'Closing'
+  const action = { close: 'Closing', hide: 'Hiding', quit: 'Quitting' }[verb]
   const lines = one ? [`Still running: ${workSummary(one.work)}.`] : ['Still running:', ...stopping.map((w) => `${w.name}: ${workSummary(w.work)}`)]
   return {
     message: one ? `${action} stops ${one.name}` : `${action} stops ${stopping.length} workspaces`,

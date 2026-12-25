@@ -52,14 +52,14 @@ export function pairingErrorMessage(err: unknown): string {
   if (err instanceof PairingError) {
     switch (err.reason) {
       case 'fingerprint-mismatch':
-      case 'id-mismatch': return 'The machine that answered is not the one in the code.'
-      case 'timeout': return 'The machine did not answer in time.'
-      case 'closed': return 'The machine closed the connection.'
-      case 'bad-runtime-proof': return 'The machine could not prove it knows the code.'
+      case 'id-mismatch': return 'The computer that answered is not the one in the code.'
+      case 'timeout': return 'The computer did not answer in time.'
+      case 'closed': return 'The computer closed the connection.'
+      case 'bad-runtime-proof': return 'The computer could not prove it knows the code.'
       default: return 'The code was refused or expired. Ask for a new one.'
     }
   }
-  return 'Could not reach the machine.'
+  return 'Could not reach the computer.'
 }
 
 /** Pairs and returns the runtime's key, for the caller to pin; the connection

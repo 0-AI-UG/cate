@@ -178,7 +178,7 @@ async function refuse(channel: SecureChannel): Promise<void> {
       t: 'hello',
       version: '',
       compatibilityVersion: 0,
-      error: toWireError(new RpcError('rejected', 'This device is not paired with this machine.', { unpaired: true } satisfies UnpairedRefusal)),
+      error: toWireError(new RpcError('rejected', 'This device is not paired with this computer.', { unpaired: true } satisfies UnpairedRefusal)),
     },
   })
 }

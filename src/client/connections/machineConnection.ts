@@ -217,7 +217,7 @@ export class MachineConnection {
         const { refusal } = this.rpc
         this.setState({
           kind: 'refused',
-          message: refusal?.message ?? 'The machine refused the connection',
+          message: refusal?.message ?? 'The computer refused the connection',
           ...(isUnpairedRefusal((refusal as { data?: unknown } | null)?.data) ? { unpaired: true } : {}),
         })
         return

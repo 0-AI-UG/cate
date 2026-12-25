@@ -3,7 +3,7 @@
 // a workspace only while it is in the list; otherwise it shows the welcome
 // screen (no workspace at all, or none of the listed ones selected: never
 // chosen, closed, or removed from the list, here or in another window).
-// `reconcileWindow` brings the window's state back to what the rule can show
+// `reconcileSelection` brings the selection back to what the rule can show
 // whenever the list changes; views render `windowContent`.
 
 import type { MachineListSnapshot, WorkspaceEntry } from './machineList'
@@ -22,21 +22,9 @@ export function selectionAfter(removedId: string, open: readonly string[], entri
   return open.find((id) => id !== removedId && entries.some((e) => e.id === id)) ?? null
 }
 
-/** The workspaces a window's state names: the one it shows, and the one a
- *  dialog of it is about (Share). */
-export interface WindowState {
-  selected: string | null
-  share: string | null
-}
-
-/** `state` with every workspace it names still listed: a selected one that
- *  left gives way to the next open one (or none), a dialog about one that
- *  left closes. Returns `state` itself when nothing changes. */
-export function reconcileWindow(state: WindowState, list: Pick<MachineListSnapshot, 'entries' | 'open'>): WindowState {
-  const listed = (id: string | null) => id === null || list.entries.some((e) => e.id === id)
-  if (listed(state.selected) && listed(state.share)) return state
-  return {
-    selected: listed(state.selected) ? state.selected : selectionAfter(state.selected!, list.open, list.entries),
-    share: listed(state.share) ? state.share : null,
-  }
+/** The workspace a window keeps selected: the same while it is listed, else
+ *  the next open one (or none). */
+export function reconcileSelection(selected: string | null, list: Pick<MachineListSnapshot, 'entries' | 'open'>): string | null {
+  if (selected === null || list.entries.some((e) => e.id === selected)) return selected
+  return selectionAfter(selected, list.open, list.entries)
 }
