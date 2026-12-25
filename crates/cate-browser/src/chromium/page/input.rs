@@ -10,7 +10,6 @@ use cef::{
 };
 use serde_json::json;
 use std::{
-    path::PathBuf,
     rc::Rc,
     sync::mpsc::SyncSender,
     time::{Duration, Instant},

@@ -25,7 +25,7 @@ impl Page {
     }
 
     /// Makes room for one more page, if this one may open it.
-    fn opens(&self) -> Option<u64> {
+    pub(super) fn opens(&self) -> Option<u64> {
         if CLOSING.get()
             || self.state().pdf.is_some()
             || self.state().opened.len() >= MAX_OPENED_PAGES
