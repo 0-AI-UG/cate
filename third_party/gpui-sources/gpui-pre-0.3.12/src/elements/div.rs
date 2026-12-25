@@ -2516,7 +2516,7 @@ impl Interactivity {
             let padding = style
                 .padding
                 .to_pixels(bounds.size.into(), rem_size)
-                .map(|edge| window.pixel_snap(*edge));
+                .map(|edge| window.layout_snap(*edge));
             let padding_size = size(padding.left + padding.right, padding.top + padding.bottom);
             // The floating point values produced by Taffy and ours often vary
             // slightly after ~5 decimal places. This can lead to cases where after
@@ -2542,6 +2542,7 @@ impl Interactivity {
             if let Some(mut scroll_handle_state) = tracked_scroll_handle {
                 scroll_handle_state.max_offset = scroll_max;
                 scroll_handle_state.bounds = bounds;
+                scroll_handle_state.element_scale = window.element_scale();
             }
 
             *scroll_offset
@@ -2579,6 +2580,7 @@ impl Interactivity {
 
                 #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
                 if let Some(debug_selector) = &self.debug_selector {
+                    let bounds = bounds.map(|value| value * window.element_scale());
                     window
                         .next_frame
                         .record_debug_bounds(debug_selector.clone(), bounds);
@@ -3063,7 +3065,7 @@ impl Interactivity {
                             cx.active_drag = Some(AnyDrag {
                                 view: drag,
                                 value: listener.value,
-                                cursor_offset,
+                                cursor_offset: cursor_offset * window.element_scale(),
                                 cursor_style: drag_cursor_style,
                                 external_payload_source,
                             });
@@ -3940,6 +3942,7 @@ fn handle_tooltip_mouse_move(
             active_tooltip.borrow_mut().take();
         }
         Action::ScheduleShow => {
+            let scale = window.element_scale();
             let delayed_show_task = window.spawn(cx, {
                 let weak_active_tooltip = Rc::downgrade(active_tooltip);
                 let build_tooltip = build_tooltip.clone();
@@ -3950,14 +3953,16 @@ fn handle_tooltip_mouse_move(
                         return;
                     };
                     cx.update(|window, cx| {
-                        show_tooltip(
-                            &active_tooltip,
-                            &build_tooltip,
-                            &check_is_hovered_during_prepaint,
-                            None,
-                            window,
-                            cx,
-                        );
+                        window.with_element_scale(scale, |window| {
+                            show_tooltip(
+                                &active_tooltip,
+                                &build_tooltip,
+                                &check_is_hovered_during_prepaint,
+                                None,
+                                window,
+                                cx,
+                            );
+                        });
                     })
                     .ok();
                 }
@@ -4283,6 +4288,7 @@ struct ScrollHandleState {
     offset: Rc<RefCell<Point<Pixels>>>,
     ongoing_scroll: Rc<RefCell<OngoingScroll>>,
     bounds: Bounds<Pixels>,
+    element_scale: f32,
     max_offset: Point<Pixels>,
     child_bounds: Vec<Bounds<Pixels>>,
     scroll_to_bottom: bool,
@@ -4372,6 +4378,12 @@ impl ScrollHandle {
     /// Return the bounds into which this child is painted
     pub fn bounds(&self) -> Bounds<Pixels> {
         self.0.borrow().bounds
+    }
+
+    /// The bounds in the window's own pixels, also inside [`crate::scaled`] content.
+    pub fn window_bounds(&self) -> Bounds<Pixels> {
+        let state = self.0.borrow();
+        state.bounds.map(|value| value * state.element_scale)
     }
 
     /// Get the bounds for a specific child.

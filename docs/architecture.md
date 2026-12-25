@@ -262,6 +262,8 @@ reports success, and a gate that is not implemented fails.
   runtime owns it and its outcome is state.
 - A panel's context is compiled when its prompt goes, from what flows to it
   through relations. Position connects nothing.
+- Nothing in the canvas world reads the zoom for its look. Everything in it is
+  laid out as at 100% and scaled as a whole (`WorkspaceCanvas::in_world`).
 - What an agent edited comes from what its tools reported. What Cate cannot
   know is marked as such, never guessed.
 

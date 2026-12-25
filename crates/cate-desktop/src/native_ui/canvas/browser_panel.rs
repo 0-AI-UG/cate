@@ -3,8 +3,8 @@ use crate::native_ui::{
     app_menu::OpenDetachedBrowserSettings,
     bind_button_action, browser_tabs,
     design::{
-        ActiveCateTheme, Glyph, MenuButton, MenuRow, RowIcon, Tipped, button, dialog_has_keyboard,
-        icon, menu_open, metrics,
+        ActiveCateTheme, Glyph, MenuButton, MenuRow, RowIcon, Tipped, area_in_window, button,
+        dialog_has_keyboard, icon, menu_open, metrics,
     },
     editor::MarkdownWebLink,
     layout_session::PageZoom,
@@ -528,15 +528,8 @@ fn physical_viewport(
     width: f32,
     height: f32,
     backing: f32,
-    layout_delta: (f64, f64),
 ) -> Option<PageSize> {
-    if width <= 0.0 || height <= 0.0 {
-        return None;
-    }
-    // The tab strip and viewport controls are laid out in window points.
-    // Remove only the outer panel's canvas scaling, not the chrome's height.
-    let width = f64::from(width) + layout_delta.0;
-    let height = f64::from(height) + layout_delta.1;
+    let (width, height) = (f64::from(width), f64::from(height));
     if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
         return None;
     }
@@ -556,11 +549,7 @@ fn physical_viewport(
 
 /// Where a page of this viewport lies in its panel: a fixed one starts at the
 /// top left and is drawn at its own size unless the panel is smaller.
-fn page_area(
-    viewport: BrowserViewport,
-    bounds: Bounds<Pixels>,
-    layout_delta: (f64, f64),
-) -> Bounds<Pixels> {
+fn page_area(viewport: BrowserViewport, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
     let Some((width, height)) = viewport.dimensions() else {
         return bounds;
     };
@@ -569,8 +558,7 @@ fn page_area(
         f64::from(bounds.size.width.as_f32()),
         f64::from(bounds.size.height.as_f32()),
     );
-    let zoom = shown.0 / (shown.0 + layout_delta.0);
-    let fit = zoom.min(shown.0 / width).min(shown.1 / height);
+    let fit = (shown.0 / width).min(shown.1 / height).min(1.0);
     Bounds::new(
         bounds.origin,
         size(px((width * fit) as f32), px((height * fit) as f32)),
@@ -1206,7 +1194,6 @@ impl WorkspaceCanvas {
         target: BrowserTarget,
         surface: &BrowserSurface,
         node: Option<NodeId>,
-        layout_delta: (f64, f64),
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -1478,8 +1465,9 @@ impl WorkspaceCanvas {
                             target.viewport,
                             bounds.size.width.into(),
                             bounds.size.height.into(),
-                            window.scale_factor(),
-                            layout_delta,
+                            // Of the display: the canvas zoom does not
+                            // change the page.
+                            window.layout_scale_factor(),
                         );
                         let mut visual = measuring.borrow_mut();
                         if visual.target.as_ref() != Some(&target) {
@@ -1487,7 +1475,7 @@ impl WorkspaceCanvas {
                         }
                         let demand = visual.measure(&target, dimensions);
                         visual.page_bounds = dimensions.map(|page| {
-                            let area = page_area(target.viewport, bounds, layout_delta);
+                            let area = page_area(target.viewport, bounds);
                             let page =
                                 PageGeometry::fitted(area, size(page.width, page.height)).bounds;
                             Bounds::new(
@@ -1535,7 +1523,7 @@ impl WorkspaceCanvas {
                             return;
                         };
                         let key = &frame.demand;
-                        let area = page_area(viewport, bounds, layout_delta);
+                        let area = page_area(viewport, bounds);
                         let geometry = PageGeometry::fitted(area, size(now.width, now.height));
                         if key != now {
                             // Content keeps its size and its place while the
@@ -1556,7 +1544,10 @@ impl WorkspaceCanvas {
                             return;
                         }
                         window.paint_surface(geometry.bounds, frame.buffer.clone());
-                        visual.drawn.set(Some(geometry));
+                        visual.drawn.set(Some(PageGeometry {
+                            bounds: area_in_window(geometry.bounds, window),
+                            ..geometry
+                        }));
                         if !frame.paint_traced.replace(true) {
                             #[cfg(feature = "e2e")]
                             cate_desktop::e2e_channel::driver::PAGES_DRAWN
@@ -1800,7 +1791,6 @@ impl WorkspaceCanvas {
         panel: &PanelId,
         node: Option<NodeId>,
         live: bool,
-        layout_delta: (f64, f64),
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -1879,14 +1869,7 @@ impl WorkspaceCanvas {
                             .then(|| {
                                 let surface = self.browser_surface.in_window(panel, window)?;
                                 let target = self.browser_target(panel)?;
-                                Some(self.browser_page(
-                                    target,
-                                    surface,
-                                    node,
-                                    layout_delta,
-                                    window,
-                                    cx,
-                                ))
+                                Some(self.browser_page(target, surface, node, window, cx))
                             })
                             .flatten(),
                     },
@@ -2839,46 +2822,33 @@ mod browser_tests {
     }
 
     #[test]
-    fn measurement_keeps_canvas_zoom_separate_from_the_page_viewport() {
-        let measured = |width, height, delta| {
-            physical_viewport(BrowserViewport::Compact, width, height, 2.0, delta)
-        };
+    fn a_page_has_the_size_of_its_panel_in_the_displays_pixels() {
+        let measured =
+            |width, height| physical_viewport(BrowserViewport::Compact, width, height, 2.0);
         let page = |width, height, scale| PageSize {
             width,
             height,
             scale,
         };
+        assert_eq!(measured(798.0, 500.0), Some(page(1596, 1000, 1500)));
+        assert_eq!(measured(5000.0, 2500.0), Some(page(4096, 2048, 614)));
+        assert_eq!(measured(800.0, 0.0), None);
         assert_eq!(
-            measured(798.0, 500.0, (0.0, 0.0)),
-            Some(page(1596, 1000, 1500))
-        );
-        assert_eq!(
-            measured(398.0, 200.0, (400.0, 300.0)),
-            Some(page(1596, 1000, 1500))
-        );
-        assert_eq!(
-            measured(5000.0, 2500.0, (0.0, 0.0)),
-            Some(page(4096, 2048, 614))
-        );
-        assert_eq!(measured(800.0, 0.0, (0.0, 300.0)), None);
-        assert_eq!(
-            physical_viewport(BrowserViewport::Mobile, 300.0, 400.0, 2.0, (0.0, 0.0)),
+            physical_viewport(BrowserViewport::Mobile, 300.0, 400.0, 2.0),
             Some(page(780, 1688, 2000)),
         );
     }
 
     #[test]
     fn a_fixed_page_is_drawn_at_its_size_unless_its_panel_is_smaller() {
-        let area = |width, height, delta| {
+        let area = |width, height| {
             let bounds = Bounds::new(Point::new(px(7.0), px(9.0)), size(px(width), px(height)));
-            let area = page_area(BrowserViewport::Mobile, bounds, delta);
+            let area = page_area(BrowserViewport::Mobile, bounds);
             assert_eq!(area.origin, bounds.origin);
             (area.size.width.as_f32(), area.size.height.as_f32())
         };
-        assert_eq!(area(1000.0, 900.0, (0.0, 0.0)), (390.0, 844.0));
-        // The canvas at half its size draws all of it at half its size.
-        assert_eq!(area(500.0, 450.0, (500.0, 450.0)), (195.0, 422.0));
-        assert_eq!(area(195.0, 900.0, (0.0, 0.0)), (195.0, 422.0));
+        assert_eq!(area(1000.0, 900.0), (390.0, 844.0));
+        assert_eq!(area(195.0, 900.0), (195.0, 422.0));
     }
 
     #[test]

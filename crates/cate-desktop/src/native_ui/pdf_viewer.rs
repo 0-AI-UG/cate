@@ -631,7 +631,7 @@ impl Render for PdfViewer {
                                 if !visual.measuring {
                                     return None;
                                 }
-                                let page = viewport(bounds, window.scale_factor());
+                                let page = viewport(bounds, window.layout_scale_factor());
                                 visual.scale = page.map(|(width, _)| {
                                     (f32::from(width) / bounds.size.width.as_f32() * 1000.0).round()
                                         as u16

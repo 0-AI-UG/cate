@@ -162,7 +162,8 @@ impl<K: Copy + Ord + 'static> HoverIntent<K> {
     pub fn track(&self, key: K, part: HoverPart) -> impl IntoElement + use<K> {
         let areas = Rc::clone(&self.areas);
         canvas(
-            move |bounds, _, _| {
+            move |bounds, window, _| {
+                let bounds = super::area_in_window(bounds, window);
                 areas.borrow_mut().insert((key, part), bounds);
             },
             |_, (), _, _| {},

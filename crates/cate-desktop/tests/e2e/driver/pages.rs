@@ -689,6 +689,66 @@ const MOVING_PAGE: &str = "<style>body { margin: 0; background: #1d67bb } #bar {
 </script>";
 
 #[test]
+fn a_page_fills_its_panel_and_is_hit_where_it_is_drawn_at_every_zoom() {
+    let mut pages = Pages::on_canvas(
+        "page-zoom",
+        &[(
+            "/",
+            "<style>body { margin: 0; background: #1d67bb } body * { position: fixed }</style>
+            <button id=first style='left: 30%; top: 35%'>A</button>
+            <button id=last style='left: 65%; top: 60%'>B</button>
+            <select id=pick style='left: 45%; top: 45%'><option>One<option>Two</select><script>
+            first.onclick = () => say('first');
+            last.onclick = () => say('last');
+            pick.onchange = () => say('picked ' + pick.value);
+            onload = () => ['first', 'last', 'pick'].forEach(place);
+            onresize = () => say('resized');
+            </script>",
+        )],
+    );
+    let (full, _) = pages.picture();
+    let parts = ["first", "last", "pick"].map(|name| {
+        let at = pages.place(name);
+        ((at.0 - full.x) / full.width, (at.1 - full.y) / full.height)
+    });
+    for percent in [50, 200] {
+        pages.app.zoom_on(percent, PAGE);
+        let zoom = f64::from(percent) / 100.0;
+        let (page, _) = pages.picture();
+        let panel = pages.app.find(PAGE.0, PAGE.1).unwrap();
+        for (drawn, wanted) in [
+            (page.x, panel.x),
+            (page.y, panel.y),
+            (page.width, panel.width),
+            (page.height, panel.height),
+            (page.width, full.width * zoom),
+            (page.height, full.height * zoom),
+        ] {
+            assert!((drawn - wanted).abs() <= 1.0, "{page:?} {panel:?} {full:?}");
+        }
+        assert_eq!(page.pixels, full.pixels);
+        let [first, last, pick] =
+            parts.map(|(x, y)| (page.x + x * page.width, page.y + y * page.height));
+        pages.app.press_at(MouseButton::Left, first);
+        pages.hear_exactly("first");
+        pages.app.press_at(MouseButton::Left, last);
+        pages.hear_exactly("last");
+        // Its menu opens beside it, in the size of the window.
+        pages.app.press_at(MouseButton::Left, pick);
+        let other = if percent == 50 { "Two" } else { "One" };
+        let item = pages.app.wait_element("AXMenuItem", other);
+        assert!(
+            (item.x - pick.0).abs() < 90.0 && (item.y - pick.1).abs() < 90.0,
+            "{item:?} {pick:?}"
+        );
+        pages.app.click("AXMenuItem", other);
+        pages.hear_exactly(&format!("picked {other}"));
+    }
+    pages.heard.extend(pages.site.heard());
+    assert!(!pages.heard.iter().any(|line| line == "resized"));
+}
+
+#[test]
 fn a_tab_keeps_its_page_behind_ten_others() {
     let mut pages = Pages::open(
         "page-keeps",

@@ -7,20 +7,20 @@
 
 use super::WorkspaceCanvas;
 use crate::native_ui::{
-    design::{ActiveCateTheme, At, Glyph, Menu, MenuRow, Picked, Tipped, show_menu},
+    design::{ActiveCateTheme, At, Glyph, Menu, MenuRow, Picked, Tipped, in_window, show_menu},
     relation_session::RelationChange,
     worker::Request,
 };
-use cate_desktop::{CanvasRelation, CanvasViewport, ConnectionCurve};
+use cate_desktop::{CanvasRelation, ConnectionCurve};
 use cate_model::{
     Canvas, CanvasId, Dock, DockId, EpochId, NodeId, PanelId, Point, Rect, Relation, RelationEnd,
     RelationId,
 };
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, Bounds, BoxShadow, ClickEvent, Context,
-    CursorStyle, DispatchPhase, HitboxBehavior, Hsla, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Role, Subscription, Window, canvas,
-    component::Icon, div, hsla, point, prelude::*, px,
+    Animation, AnimationExt as _, AnyElement, App, BoxShadow, ClickEvent, Context, CursorStyle,
+    DispatchPhase, HitboxBehavior, Hsla, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PathBuilder, Pixels, Role, Subscription, Window, canvas, component::Icon, div,
+    hsla, point, prelude::*, px,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -107,7 +107,7 @@ fn shown_panels<'a>(
 const LINE_REACH: f64 = 7.0;
 const MIDPOINT_REACH: f64 = 24.0;
 const CONTROL: f64 = 18.0;
-const CONTROL_ICON: f64 = 12.0;
+const CONTROL_ICON: f32 = 12.0;
 const CONTROL_FADE: Duration = Duration::from_millis(150);
 
 /// The lines the canvas drew last and what the pointer is on.
@@ -125,7 +125,10 @@ pub(super) struct RelationLines {
 /// nothing while relations are off.
 #[derive(Default)]
 pub(super) struct RelationLayer {
+    /// Drawn in the canvas world, as the controls are.
     pub lines: Option<AnyElement>,
+    /// Over the whole scene, below the world.
+    pub pointer: Option<AnyElement>,
     pub controls: Vec<AnyElement>,
     pub connected: BTreeSet<NodeId>,
 }
@@ -136,7 +139,6 @@ impl WorkspaceCanvas {
     /// and the two panels it joins.
     pub(super) fn render_relations(
         &mut self,
-        viewport: CanvasViewport,
         canvas_shown: &Canvas,
         previews: &BTreeMap<NodeId, Rect>,
         window: &Window,
@@ -146,6 +148,9 @@ impl WorkspaceCanvas {
             self.dock_state.relation_lines = RelationLines::default();
             return RelationLayer::default();
         }
+        let Some(world) = self.world(window) else {
+            return RelationLayer::default();
+        };
         let document = Arc::clone(&self.document);
         let shown = |stack: &DockId| self.active_tabs.get(stack);
         let lit = highlighted(&document, canvas_shown, &self.selection, shown);
@@ -170,7 +175,7 @@ impl WorkspaceCanvas {
             nodes,
             mut curve,
             ..
-        } in viewport.projected_relations(
+        } in world.projected_relations(
             canvas_shown,
             &document,
             |id| previews.get(id).copied(),
@@ -179,9 +184,9 @@ impl WorkspaceCanvas {
             if let Some(waypoint) = bend
                 .filter(|bend| &bend.id == id)
                 .and_then(|bend| bend.waypoint)
-                .and_then(|waypoint| viewport.canvas_to_screen(waypoint))
+                .and_then(|waypoint| world.canvas_to_screen(waypoint))
             {
-                curve.move_midpoint(viewport.drawable(waypoint));
+                curve.move_midpoint(world.drawable(waypoint));
             }
             let is_hovered = hovered.as_ref() == Some(id);
             if is_hovered {
@@ -196,11 +201,15 @@ impl WorkspaceCanvas {
         }
         let mut controls = Vec::new();
         if self.editable_epoch().is_some() {
-            let (width, height) = self.scene_dimensions(window);
+            let shown = world.canvas_bounds();
             for (id, curve) in &drawn {
-                let Point { x, y } = curve.midpoint;
-                if (0.0..width).contains(&x) && (0.0..height).contains(&y) {
-                    controls.push(self.midpoint_control(id, curve.midpoint, bent.as_ref(), cx));
+                let Some(midpoint) = world.screen_to_canvas(curve.midpoint) else {
+                    continue;
+                };
+                if (shown.x..shown.x + shown.width).contains(&midpoint.x)
+                    && (shown.y..shown.y + shown.height).contains(&midpoint.y)
+                {
+                    controls.push(self.midpoint_control(id, midpoint, bent.as_ref(), cx));
                 }
             }
         }
@@ -215,20 +224,26 @@ impl WorkspaceCanvas {
                 (idle, theme.text_muted, 1.25),
                 (emphasized, theme.accent, 1.75),
             ];
-            let zoom = self.zoom;
+            let camera = self.origin;
             let follow = cx.listener(Self::follow_line_pointer);
-            canvas(
-                |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-                move |bounds, hitbox, window, _| {
+            let lines = canvas(
+                |_, _, _| (),
+                move |world, (), window, _| {
                     // GPUI's stroked path uses a 16-bit vertex buffer. Batch
                     // nearby work without making one dense canvas exhaust the
                     // shared path.
                     for (curves, color, stroke) in &groups {
                         for batch in curves.chunks(8) {
-                            let stroke = px((stroke * zoom) as f32);
-                            paint_curves(bounds, batch, stroke, *color, window);
+                            paint_curves(world.origin, camera, batch, px(*stroke), *color, window);
                         }
                     }
+                },
+            )
+            .absolute()
+            .size_0();
+            let pointer = canvas(
+                |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                move |_, hitbox, window, _| {
                     window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                         if phase == DispatchPhase::Capture {
                             // The toolbar and other cover takes the pointer.
@@ -240,11 +255,13 @@ impl WorkspaceCanvas {
                 },
             )
             .absolute()
-            .inset_0()
-            .into_any_element()
+            .inset_0();
+            (lines.into_any_element(), pointer.into_any_element())
         });
+        let (lines, pointer) = layer.unzip();
         RelationLayer {
-            lines: layer,
+            lines,
+            pointer,
             controls,
             connected,
         }
@@ -259,10 +276,9 @@ impl WorkspaceCanvas {
         cx: &mut Context<Self>,
     ) {
         let at = at
-            .map(|at| self.scene_point(at))
+            .map(|at| self.world_point(at))
             .filter(|_| self.dock_state.relation_drag.is_none())
             .filter(|at| !self.on_a_node(*at, window));
-        let zoom = self.zoom;
         let lines = &self.dock_state.relation_lines;
         // The last one drawn is on top.
         let find = |on: &dyn Fn(Point, &ConnectionCurve) -> bool| {
@@ -271,11 +287,11 @@ impl WorkspaceCanvas {
             Some(id.clone())
         };
         let midpoint = find(&|at, curve| {
-            (at.x - curve.midpoint.x).hypot(at.y - curve.midpoint.y) <= MIDPOINT_REACH * zoom
+            (at.x - curve.midpoint.x).hypot(at.y - curve.midpoint.y) <= MIDPOINT_REACH
         });
         let hovered = midpoint
             .is_none()
-            .then(|| find(&|at, curve| curve.distance_to(at) <= LINE_REACH * zoom))
+            .then(|| find(&|at, curve| curve.distance_to(at) <= LINE_REACH))
             .flatten();
         if lines.hovered == hovered && lines.midpoint == midpoint {
             return;
@@ -290,8 +306,8 @@ impl WorkspaceCanvas {
 
     fn on_a_node(&self, at: Point, window: &Window) -> bool {
         let at = self
-            .viewport(window)
-            .and_then(|viewport| viewport.screen_to_canvas(at));
+            .world(window)
+            .and_then(|world| world.screen_to_canvas(at));
         self.canvas().zip(at).is_some_and(|(canvas, at)| {
             canvas.nodes.values().any(|node| {
                 let Rect {
@@ -330,10 +346,9 @@ impl WorkspaceCanvas {
             color: hsla(0.0, 0.0, 1.0, 0.06),
             offset: point(px(0.0), px(0.0)),
             blur_radius: px(0.0),
-            spread_radius: px(self.zoom as f32),
+            spread_radius: px(1.0),
             inset: false,
         };
-        let size = CONTROL * self.zoom;
         let (primary, pressed, removed) = (theme.text_primary, id.clone(), id.clone());
         let control = div()
             .id(format!("canvas-relation-{}", id.as_str()))
@@ -342,13 +357,13 @@ impl WorkspaceCanvas {
             .aria_description(HINT)
             .tab_index(0)
             .absolute()
-            .left(px((midpoint.x - size / 2.0) as f32))
-            .top(px((midpoint.y - size / 2.0) as f32))
-            .size(px(size as f32))
+            .left(px((midpoint.x - CONTROL / 2.0) as f32))
+            .top(px((midpoint.y - CONTROL / 2.0) as f32))
+            .size(px(CONTROL as f32))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px((6.0 * self.zoom) as f32))
+            .rounded(px(6.0))
             .bg(theme.surface[1].opacity(0.8))
             .shadow(vec![ring])
             .text_color(theme.text_secondary)
@@ -379,7 +394,7 @@ impl WorkspaceCanvas {
             .child(
                 Icon::default()
                     .path(Glyph::Close.path())
-                    .size(px((CONTROL_ICON * self.zoom) as f32)),
+                    .size(px(CONTROL_ICON)),
             );
         if !faded {
             return control.opacity(0.0).into_any_element();
@@ -402,12 +417,10 @@ impl WorkspaceCanvas {
         cx: &mut Context<Self>,
     ) {
         cx.stop_propagation();
-        let (Some(epoch), Some(canvas), Some(expected), Some(origin)) = (
+        let (Some(epoch), Some(canvas), Some(expected)) = (
             self.editable_epoch().cloned(),
             self.canvas.clone(),
             self.document.relations.get(id).cloned(),
-            self.viewport(window)
-                .and_then(|viewport| viewport.screen_to_canvas(midpoint)),
         ) else {
             return;
         };
@@ -421,8 +434,8 @@ impl WorkspaceCanvas {
             canvas,
             id: id.clone(),
             expected,
-            start: event.position,
-            origin,
+            start: in_window(event.position, window),
+            origin: midpoint,
             waypoint: None,
             _activation: activation,
         });
@@ -670,19 +683,21 @@ pub(super) fn new_relation_id() -> Option<RelationId> {
 }
 
 fn paint_curves(
-    bounds: Bounds<Pixels>,
+    world: gpui_kit::Point<Pixels>,
+    camera: Point,
     curves: &[ConnectionCurve],
     stroke: Pixels,
     color: Hsla,
     window: &mut Window,
 ) {
     // A neutral curve with an arrowhead at its target.
-    let screen = |at: Point| bounds.origin + point(px(at.x as f32), px(at.y as f32));
+    let place =
+        |at: Point| world + point(px((camera.x + at.x) as f32), px((camera.y + at.y) as f32));
     let mut path = PathBuilder::stroke(stroke);
     for curve in curves {
-        path.move_to(screen(curve.start));
+        path.move_to(place(curve.start));
         for [a, b, end] in curve.segments {
-            path.cubic_bezier_to(screen(end), screen(a), screen(b));
+            path.cubic_bezier_to(place(end), place(a), place(b));
         }
     }
     if let Ok(path) = path.build() {
@@ -691,9 +706,9 @@ fn paint_curves(
     let mut arrows = PathBuilder::fill();
     for curve in curves {
         let [tip, left, right] = curve.arrow;
-        arrows.move_to(screen(tip));
-        arrows.line_to(screen(left));
-        arrows.line_to(screen(right));
+        arrows.move_to(place(tip));
+        arrows.line_to(place(left));
+        arrows.line_to(place(right));
         arrows.close();
     }
     if let Ok(arrows) = arrows.build() {
