@@ -8,7 +8,7 @@ use cate_protocol::{
 };
 use std::fmt::Write as _;
 
-const INTRODUCTION: &str = "Review only the recorded agent edits below. These are historical reported edits, not the current working-tree diff. Other agents may have changed the checkout since capture. Do not attribute unrelated Git changes to this review. Report findings without editing files. Fragments and unavailable patches are incomplete evidence; do not invent missing context.";
+const INTRODUCTION: &str = "Review only the recorded agent edits below. These are historical recorded edits, not the current working-tree diff. Other agents may have changed the checkout since capture. Do not attribute unrelated Git changes to this review. Report findings without editing files. Fragments and unavailable patches (binary files) are incomplete evidence; do not invent missing context.";
 const CLOSING: &str = "Report actionable findings in your response with file paths, line references where reliable, severity, and a concise explanation.";
 /// Legacy `MAX_REVIEW_CHARACTERS`: UTF-16 units of patch text, without the
 /// headings.

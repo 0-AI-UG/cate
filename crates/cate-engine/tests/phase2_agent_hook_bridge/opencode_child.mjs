@@ -14,11 +14,11 @@ await send("session.status", { sessionID: parent, status: { type: "busy" } });
 await send("session.created", { info: { id: child, parentID: parent } });
 await writeFile("parent.txt", "new");
 await tool(parent, "edit", "parent-edit", {
-  status: "completed", input: { filePath: "parent.txt", oldString: "old", newString: "new" },
+  status: "completed", input: { filePath: "parent.txt" },
 });
 await writeFile("child.txt", "after");
 await tool(child, "edit", "child-edit", {
-  status: "completed", input: { filePath: "child.txt", oldString: "before", newString: "after" },
+  status: "completed", input: { filePath: "child.txt" },
 });
 await tool(child, "bash", "running", {
   status: "running", input: { command: "running fixture marker" },
@@ -26,25 +26,14 @@ await tool(child, "bash", "running", {
 await tool(child, "bash", "refused", {
   status: "error", input: { command: "refused fixture marker" }, error: "The user rejected permission to use this specific tool call.",
 });
-await writeFile("written.txt", "text\n");
-await tool(parent, "write", "parent-write", {
-  status: "completed", input: { filePath: "written.txt", content: "text\n" }, output: "Wrote file successfully.",
-  metadata: { diagnostics: {}, filepath: `${process.cwd()}/written.txt`, exists: false },
-});
-await writeFile("patched.txt", "after\n");
-await tool(parent, "apply_patch", "parent-patch", {
-  status: "completed",
-  input: { patchText: "*** Begin Patch\n*** Update File: patched.txt\n@@\n-before\n+after\n*** End Patch" },
-  metadata: { diagnostics: {}, diff: "", files: [{
-    filePath: `${process.cwd()}/patched.txt`, relativePath: "patched.txt", type: "update",
-    patch: "", additions: 1, deletions: 1,
-  }] },
-});
-await writeFile("long.txt", "x".repeat(1024 * 1024));
-await tool(parent, "edit", "parent-long", {
-  status: "completed", input: { filePath: "long.txt", oldString: "y", newString: "x".repeat(1024 * 1024) },
-  metadata: { filediff: { file: `${process.cwd()}/long.txt`, patch: "", additions: 1, deletions: 1 } },
-});
+for (const [name, path, text] of [
+  ["write", "written.txt", "text\n"],
+  ["apply_patch", "patched.txt", "after\n"],
+  ["edit", "long.txt", "x".repeat(1024 * 1024)],
+]) {
+  await writeFile(path, text);
+  await tool(parent, name, `parent-${name}`, { status: "completed", input: { filePath: path } });
+}
 await send("session.status", { sessionID: parent, status: { type: "idle" } });
 await plugin.dispose();
 await writeFile("opencode-plugin-finished", "");

@@ -695,7 +695,10 @@ fn render_file(
         None => path.clone(),
     };
     let label = match &file.changed.previous_path {
-        _ if index.is_some() => edit_state(file),
+        _ if index.is_some() => match &edit.record.tool {
+            Some(tool) => format!("{tool} · {}", edit_state(file)),
+            None => edit_state(file),
+        },
         Some(from) if shown => format!("{} → {path}", file_path_label(from)),
         _ => path,
     };
@@ -746,6 +749,13 @@ fn render_file(
             .child(design::icon(Glyph::Info).size(ui_px(12.0)))
             .tip("Reported edit fragment; full-file context and line numbers are unavailable.")
     });
+    let ambiguous = (shown && file.ambiguous).then(|| {
+        div()
+            .id(format!("review-ambiguous-{}", row.key.id()))
+            .flex_none()
+            .child(design::icon(Glyph::Info).size(ui_px(12.0)))
+            .tip("Another agent was also running a tool when this was written; it is listed for both.")
+    });
     let line = div()
         .size_full()
         .min_w_0()
@@ -773,7 +783,8 @@ fn render_file(
                 .into_iter()
                 .filter_map(|(lines, color)| lines.map(|lines| small(lines).text_color(color))),
         )
-        .children(fragment);
+        .children(fragment)
+        .children(ambiguous);
     let indent = match (index.is_some(), scoped) {
         (true, true) => 28.0,
         (true, false) => 40.0,
@@ -1490,6 +1501,7 @@ mod tests {
                 kind: ChangeKind::Renamed,
             },
             coverage: EditCoverage::Fragment,
+            ambiguous: false,
             additions: None,
             deletions: None,
             commit: None,
@@ -1515,6 +1527,7 @@ mod tests {
             provider: AgentProvider::Codex.into(),
             conversation: "Implement authentication".into(),
             turn: None,
+            tool: None,
             pull_request: None,
             source_title: title.map(str::to_owned),
             created_at: None,
