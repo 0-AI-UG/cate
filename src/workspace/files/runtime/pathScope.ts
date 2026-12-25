@@ -1,24 +1,20 @@
-// The path scope of one workspace runtime: every path a
-// capability touches must lie in the workspace root, one of its worktree
+// The path scope of one workspace: every path a capability touches must lie in the workspace root, one of its worktree
 // checkouts, a granted path, or the two folders of the workspace data clients
 // read (`screenshots/`, `browser/downloads/`). Those are read-only through the
 // scope: the runtime writes its own files there directly, and the rest of the
 // workspace data (secrets, pairings, ...) is outside it. Files brought in
 // (drops, uploads, copies, moves) land only in a checkout (`destination`).
-// There are no scope ids: the connection is the scope, and the daemon serves
-// one workspace.
+// There are no scope ids: a channel serves one workspace, whose scope it is.
 
 import fs from 'node:fs/promises'
 import fsSync from 'node:fs'
 import path from 'node:path'
 import { RpcError } from '@kernel/rpc/contract'
 import { createJsonStateFile, type JsonStateFile } from '@kernel/state/node'
-import { machineDir } from '@runtime/data/node'
 import { dataPaths } from '@runtime/data/runtime'
 
 export interface PathScope {
   readonly root: string
-  readonly dataDir: string
   /** Lexical check (no filesystem access). Returns the resolved path. */
   resolve(p: string): string
   /** A working directory for a process; lexical like `resolve`. */
@@ -28,10 +24,10 @@ export interface PathScope {
   strict(p: string): Promise<string>
   /** For creating or writing `p`: the parent chain is resolved, the final
    *  segment must not be an existing symlink. Returns realParent + basename.
-   *  Never in the workspace data. */
+   *  Never in Cate's own data. */
   forCreation(p: string): Promise<string>
   /** For operating on the entry itself (remove, rename source) without
-   *  following a final symlink. Never in the workspace data. */
+   *  following a final symlink. Never in Cate's own data. */
   entry(p: string): Promise<string>
   /** For a folder files are brought into (drops, uploads, copies, moves):
    *  `strict`, and inside a checkout. The workspace data and granted paths
@@ -42,6 +38,8 @@ export interface PathScope {
   checkoutOf(p: string): string | null
   /** True when `p` (already resolved) is inside the scope. */
   contains(p: string): boolean
+  /** True when `p` (already resolved) is Cate's own data. */
+  isCateData(p: string): boolean
   /** Hook for the repository module: a worktree checkout outside the root. */
   addCheckout(p: string): void
   removeCheckout(p: string): void
@@ -59,6 +57,9 @@ export interface PathScopeOptions {
   root: string
   /** The workspace data directory. */
   dataDir: string
+  /** The folders holding Cate's own data, the machine's and every workspace's:
+   *  never written through the scope, also when the root contains them. */
+  cateDirs: readonly string[]
   platform?: NodeJS.Platform
 }
 
@@ -164,9 +165,7 @@ export function createPathScope(options: PathScopeOptions): PathScope {
   const platform = options.platform ?? process.platform
   const root = path.resolve(options.root)
   const dataDir = path.resolve(options.dataDir)
-  // Beside the workspaces' data lies the machine's (its key and settings).
-  const machineData = machineDir(path.dirname(path.dirname(dataDir)))
-  const dataForms = [...canonicalForms(dataDir, platform), ...canonicalForms(machineData, platform)]
+  const cateForms = options.cateDirs.flatMap((dir) => canonicalForms(path.resolve(dir), platform))
   const rootForms = canonicalForms(root, platform)
   const data = dataPaths(dataDir)
   const fixedForms = [
@@ -210,10 +209,13 @@ export function createPathScope(options: PathScopeOptions): PathScope {
     return normalized
   }
 
-  /** Refuses a resolved path in the workspace data: the runtime's own files. */
+  const isCateData = (p: string): boolean => {
+    const keys = [pathCompareKey(p, platform), pathCompareKey(normalizeForComparison(p, platform), platform)]
+    return keys.some((key) => cateForms.some((f) => keyUnder(key, f, platform)))
+  }
+
   const outsideData = (resolved: string, p: string): string => {
-    const keys = [pathCompareKey(resolved, platform), pathCompareKey(normalizeForComparison(resolved, platform), platform)]
-    if (keys.some((key) => dataForms.some((f) => keyUnder(key, f, platform)))) throw denied(`"${p}" is in Cate's data, which is read-only`)
+    if (isCateData(resolved)) throw denied(`"${p}" is in Cate's data, which is read-only`)
     return resolved
   }
 
@@ -240,10 +242,10 @@ export function createPathScope(options: PathScopeOptions): PathScope {
 
   return {
     root,
-    dataDir,
     resolve,
     cwd: resolve,
     contains: within,
+    isCateData,
 
     strict,
 

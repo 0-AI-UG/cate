@@ -15,7 +15,7 @@ import {
   openSecretsFile,
   writeRuntimeInfo,
 } from './runtime'
-import { cateHome, ensureLocalEndpoint, readRuntimeInfo, localEndpoint, shortSocketDir, workspaceDataDir, workspaceIdFor } from './node'
+import { canonicalRoot, cateHome, ensureLocalEndpoint, readRuntimeInfo, localEndpoint, shortSocketDir, workspaceDataDir } from './node'
 
 let tmp: string
 const servers: net.Server[] = []
@@ -43,10 +43,9 @@ describe('workspaceId', () => {
     const root = path.join(tmp, 'project')
     await fs.mkdir(root)
     await fs.symlink(root, path.join(tmp, 'link'))
-    const id = await workspaceIdFor(root)
-    expect(await workspaceIdFor(path.join(tmp, 'link'))).toBe(id)
-    expect(await workspaceIdFor(path.join(root, '..', 'project'))).toBe(id)
-    expect(id).toBe(workspaceIdFromRoot(root))
+    const id = workspaceIdFromRoot(root)
+    expect(workspaceIdFromRoot(await canonicalRoot(path.join(tmp, 'link')))).toBe(id)
+    expect(workspaceIdFromRoot(await canonicalRoot(path.join(root, '..', 'project')))).toBe(id)
   })
 })
 

@@ -17,7 +17,6 @@ import {
   bytesToBase64,
   cateTempDir,
   contentHash,
-  pathHasPrefix,
   pathKey,
   type FileEntry,
   type FileSearchResult,
@@ -45,6 +44,8 @@ export interface FilesRuntimeDeps {
   /** Canonical workspace root. */
   root: string
   dataPaths: DataPaths
+  /** `PathScopeOptions.cateDirs`. */
+  cateDirs: readonly string[]
   log?: Logger
   /** Names hidden from listings, search and the watcher. */
   exclusions?: readonly string[]
@@ -113,7 +114,7 @@ function conflict(hash: string | null): RpcError {
 
 export function createFilesRuntime(deps: FilesRuntimeDeps): FilesRuntime {
   const exclusions = new Set(deps.exclusions ?? FILE_EXCLUSIONS)
-  const paths = createPathScope({ root: deps.root, dataDir: deps.dataPaths.dir })
+  const paths = createPathScope({ root: deps.root, dataDir: deps.dataPaths.dir, cateDirs: deps.cateDirs })
   const lock = new KeyedLock()
   const pool: WatchPool = createWatchPool(
     () => exclusions,
@@ -131,12 +132,12 @@ export function createFilesRuntime(deps: FilesRuntimeDeps): FilesRuntime {
   const rgPath = deps.rgPath ?? daemonRgPath()
   const locked = <T>(p: string, fn: () => Promise<T>) => lock.run(pathKey(p), fn)
   const moveListeners = new Set<(from: string, to: string) => void>()
-  // Pages may fetch anything the server serves, so it never serves the
-  // workspace data (secrets, pairings): only the root, checkouts and grants.
+  // Pages may fetch anything the server serves, so it never serves Cate's own
+  // data (keys, secrets, devices): only the root, checkouts and grants.
   const server = createFileServer({
     strict: async (p) => {
       const safe = await paths.strict(p)
-      if (pathHasPrefix(safe, paths.dataDir)) throw new RpcError('rejected', 'Not a workspace file')
+      if (paths.isCateData(safe)) throw new RpcError('rejected', 'Not a workspace file')
       return safe
     },
     isTrusted: () => deps.trust.isTrusted(),

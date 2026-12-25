@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto'
 import { promises as fs, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { idFromPath, MACHINE_FILES, windowsPipeName, workspaceIdFromRoot } from '../contract'
+import { idFromPath, MACHINE_FILES, windowsPipeName } from '../contract'
 
 /** This user's Cate folder: `CATE_HOME`, or `~/.cate`. */
 export function cateHome(env: NodeJS.ProcessEnv = process.env): string {
@@ -18,16 +18,23 @@ export function machineDir(cateHomeDir: string = cateHome()): string {
   return path.join(cateHomeDir, 'machine')
 }
 
+/** What belongs to the workspaces: a data directory each. */
+export function workspacesDir(cateHomeDir: string = cateHome()): string {
+  return path.join(cateHomeDir, 'workspaces')
+}
+
 export function workspaceDataDir(workspaceId: string, cateHomeDir: string = cateHome()): string {
-  return path.join(cateHomeDir, 'workspaces', workspaceId)
+  return path.join(workspacesDir(cateHomeDir), workspaceId)
 }
 
 export async function canonicalRoot(root: string): Promise<string> {
   return fs.realpath(path.resolve(root))
 }
 
-export async function workspaceIdFor(root: string): Promise<string> {
-  return workspaceIdFromRoot(await canonicalRoot(root))
+/** Whether `p` lies in `dir`, below it. */
+export function isInside(dir: string, p: string): boolean {
+  const rel = path.relative(dir, p)
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)
 }
 
 /** Longest socket path `bind`/`connect` accept, in bytes without the NUL

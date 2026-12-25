@@ -13,7 +13,7 @@ import { apiCapability } from '@kernel/api/contract'
 import { ApiRouter, ApiTokenRegistry, acceptCallerHello, apiCapabilityImpl, registerKernelApi } from '@kernel/api/runtime'
 import type { MachineSettingsStore } from '@kernel/settings/runtime'
 import type { MachineSettings } from '@panels/settings'
-import { workspaceDataDir } from '@runtime/data/node'
+import { isInside, machineDir, workspaceDataDir, workspacesDir } from '@runtime/data/node'
 import { ensureDataDir, openSecretsFile, type DataPaths } from '@runtime/data/runtime'
 import { createBusyRegistry, type ListedWorkspace, type OpenWorkspace } from '@runtime/workspaces/runtime'
 import { workspaceCapability } from '@workspace/lifecycle/contract'
@@ -140,7 +140,13 @@ function composeWorkspace(deps: WorkspaceDeps, listed: () => ListedWorkspace, pa
   // ---- Workspace --------------------------------------------------------------
 
   const trust = createTrustGate({ file: paths.trust })
-  const files = createFilesRuntime({ root, dataPaths: paths, trust, log: log.child('files') })
+  const files = createFilesRuntime({
+    root,
+    dataPaths: paths,
+    cateDirs: [machineDir(deps.cateHome), workspacesDir(deps.cateHome)],
+    trust,
+    log: log.child('files'),
+  })
   const document = createDocumentService({ file: paths.document, log: log.child('document') })
   const presence = createPresence({ lifecycle })
   const prepareCateDir = (cateDir: string) => ensureCateGitignore(path.dirname(cateDir))
@@ -284,7 +290,7 @@ function composeWorkspace(deps: WorkspaceDeps, listed: () => ListedWorkspace, pa
   // with where the old one went, even when no client was there yet. One of
   // another workspace is that one's to tell.
   offs.push(onQuarantine(({ file, backup }) => {
-    if (inside(path.dirname(paths.dir), file) && !inside(paths.dir, file)) return false
+    if (isInside(workspacesDir(deps.cateHome), file) && !isInside(paths.dir, file)) return false
     notifications.keep({
       kind: 'runtime.warning',
       title: 'A Cate file could not be read',
@@ -508,10 +514,6 @@ function composeWorkspace(deps: WorkspaceDeps, listed: () => ListedWorkspace, pa
       }
     },
   } satisfies OpenWorkspace & Record<string, unknown>
-}
-
-function inside(dir: string, file: string): boolean {
-  return file.startsWith(dir + path.sep)
 }
 
 // ---- Adapters ----------------------------------------------------------------
