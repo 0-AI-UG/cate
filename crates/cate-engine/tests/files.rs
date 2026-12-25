@@ -7325,7 +7325,7 @@ fn admitted_push_publishes_only_the_observed_commit_to_the_configured_upstream()
             let push = root.join("push.git");
             let note = root.join("note.txt");
             let index = root.join(".git/index");
-            let upstream = "refs/heads/upstream";
+            let upstream = "refs/heads/main";
             let unrelated = "refs/heads/unrelated";
             let oid = |repository: &Path, rev: &str| {
                 String::from_utf8(git_bytes(repository, &["rev-parse", rev]))
@@ -7347,7 +7347,7 @@ fn admitted_push_publishes_only_the_observed_commit_to_the_configured_upstream()
                     &[
                         "push",
                         remote,
-                        "HEAD:refs/heads/upstream",
+                        "HEAD:refs/heads/main",
                         "HEAD:refs/heads/unrelated",
                     ],
                 );
@@ -7434,13 +7434,22 @@ fn admitted_push_publishes_only_the_observed_commit_to_the_configured_upstream()
             assert_eq!(fs::read(&index).unwrap(), guarded_index);
             git(root, &["config", "--unset", "push.gpgSign"]);
 
+            // A branch that only started from another one is not pushed there.
+            git(root, &["config", "branch.main.merge", unrelated]);
+            rejected(
+                peer.call::<repo::PushBranch>(&request).await,
+                RpcErrorCode::Conflict,
+            );
+            assert_eq!(refs(&push), initial_push_refs);
+            git(root, &["config", "branch.main.merge", upstream]);
+
             let logs = push.join("logs/refs/heads");
             fs::create_dir_all(&logs).unwrap();
-            let alias = logs.join("UPSTREAM");
+            let alias = logs.join("MAIN");
             let log_entry =
                 format!("{base} {base} Fixture <fixture@example.test> 0 +0000\tother ref\n");
             fs::write(&alias, &log_entry).unwrap();
-            if logs.join("upstream").exists() {
+            if logs.join("main").exists() {
                 git(&push, &["config", "core.logAllRefUpdates", "true"]);
                 rejected(
                     peer.call::<repo::PushBranch>(&request).await,
@@ -7456,12 +7465,9 @@ fn admitted_push_publishes_only_the_observed_commit_to_the_configured_upstream()
             assert_eq!(oid(&push, unrelated), base);
             assert_eq!(
                 git_bytes(&push, &["for-each-ref", "--format=%(refname)"]),
-                b"refs/heads/unrelated\nrefs/heads/upstream\n"
+                b"refs/heads/main\nrefs/heads/unrelated\n"
             );
-            assert_eq!(
-                git_bytes(&push, &["show", "upstream:note.txt"]),
-                b"committed\n"
-            );
+            assert_eq!(git_bytes(&push, &["show", "main:note.txt"]), b"committed\n");
             assert_eq!(refs(root), sender_refs);
             assert_eq!(fs::read(&index).unwrap(), guarded_index);
             assert_eq!(fs::read(&note).unwrap(), b"working\n");

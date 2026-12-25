@@ -416,6 +416,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- Push and Publish in the Rust desktop send a branch to its own branch on the remote. For a worktree made from a pull request that is the pull request's branch, also in a fork. A branch that only started from another one, such as main, is never pushed there, and a fork that takes no pushes says so.
 - Markdown previews and pictures fill their pane in the Rust desktop's Files panel again. Before, a Markdown file opened to an empty pane.
 - Typing in a detached Editor of the Rust desktop keeps every letter while the main window is empty. Before, the main window's "Open a surface" list took its shortcut letters and opened panels.
 - Copy code in a Markdown preview of the Rust desktop says Copied for a moment.

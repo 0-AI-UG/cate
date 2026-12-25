@@ -38,6 +38,7 @@ mod push;
 mod remotes;
 mod stash;
 mod status;
+mod upstream;
 mod user_git;
 mod user_remote;
 pub(crate) mod worktrees;
@@ -1059,13 +1060,14 @@ async fn github_cli(sessions: Option<&crate::TerminalSessions>) -> Option<github
     sessions?.github_cli().await.ok().flatten()
 }
 
-/// Pushes the displayed branch and answers its checkout and short name.
+/// Pushes the displayed branch and answers its checkout and short name. It goes
+/// to its own upstream, or for a `new` pull request to `origin`.
 async fn publish_branch(
     trust: &crate::TrustHandle,
     sessions: Option<&crate::TerminalSessions>,
     credential: Option<&Arc<pull_request::GitHubCredential>>,
     request: rpc::PushBranchRequest,
-    set_upstream: bool,
+    new: bool,
 ) -> Result<(PathBuf, String), RpcError> {
     let branch = match &request.expected_branch {
         FilePath::Utf8(name) => name.strip_prefix("refs/heads/").map(str::to_owned),
@@ -1081,13 +1083,17 @@ async fn publish_branch(
     let checkout = trust
         .repository_index_operation(move |root, storage, _| {
             let git = git.as_deref().ok_or_else(worktrees::discard::needs_git)?;
-            user_remote::Transfer {
+            let transfer = user_remote::Transfer {
                 git,
                 credential: credential.as_deref(),
                 patience: git.patience(),
                 cancelled: &cancelled,
+            };
+            if new {
+                transfer.publish(root, storage, &request)
+            } else {
+                transfer.push(root, storage, &request)
             }
-            .publish(root, storage, &request, set_upstream)
         })
         .await?;
     Ok((checkout, branch))
