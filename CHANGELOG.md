@@ -416,6 +416,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- Review branch in the Rust desktop shows what the current branch would bring into the picked one, as in Electron. Before, it showed the opposite.
 - New worktrees in the Rust desktop get colours that differ more: green, magenta, blue, yellow, red and cyan come before any bright shade, and a freed colour comes again first.
 - Discarding worktrees in the Rust desktop counts the commits that are really lost: a commit on two of them is named when both go, and what a merged pull request holds is not, also when it was squashed.
 - A new worktree in the Rust desktop starts from the default branch of origin when no branch is picked, not from what the main checkout shows, and its branch does not follow the one it started from.
