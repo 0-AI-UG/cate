@@ -9,8 +9,8 @@ use super::menu::{menu_covers, menu_open};
 use gpui_kit::{App, Bounds, IntoElement, Pixels, Point, Window, canvas, prelude::*};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 
-const OPEN: Duration = Duration::from_millis(140);
-const CLOSE: Duration = Duration::from_millis(180);
+pub(super) const OPEN: Duration = Duration::from_millis(140);
+pub(super) const CLOSE: Duration = Duration::from_millis(180);
 
 /// What the pointer came over or left.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

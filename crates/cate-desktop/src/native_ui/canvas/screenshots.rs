@@ -158,6 +158,10 @@ impl WorkspaceCanvas {
         }
     }
 
+    pub(super) fn has_screenshots(&self) -> bool {
+        self.dock_state.screenshots.visible().next().is_some()
+    }
+
     pub(super) fn screenshot_button(
         &self,
         horizontal: bool,
@@ -204,7 +208,7 @@ impl WorkspaceCanvas {
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .child(visible.len().to_string())
         });
-        let shelf = || self.screenshot_shelf(&visible, horizontal, cx);
+        let shelf = || self.screenshot_shelf(&visible, horizontal, window, cx);
         Some(
             self.flyout_trigger(
                 Flyout::Screenshots,
@@ -222,6 +226,7 @@ impl WorkspaceCanvas {
         &self,
         visible: &[&Screenshot],
         horizontal: bool,
+        window: &Window,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let theme = &cx.cate().app;
@@ -231,7 +236,8 @@ impl WorkspaceCanvas {
             .justify_between()
             .gap_2()
             .px(ui_px(2.0))
-            .pb(ui_px(6.0))
+            .flex_none()
+            .pb(ui_px(2.0))
             .child(
                 div()
                     .flex_none()
@@ -307,8 +313,23 @@ impl WorkspaceCanvas {
             .role(Role::Group)
             .aria_label("Recent screenshots")
             .p_2()
+            .max_h(self.popup_height(Flyout::Screenshots, horizontal, window))
+            .flex()
+            .flex_col()
             .child(heading)
-            .child(div().flex().flex_wrap().gap(ui_px(6.0)).children(shots))
+            .child(
+                div()
+                    .id("canvas-recent-screenshots")
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    // Room for the buttons that stick out of the pictures.
+                    .pt_1()
+                    .pr_1()
+                    .flex()
+                    .flex_wrap()
+                    .gap(ui_px(6.0))
+                    .children(shots),
+            )
     }
 
     /// `button` opens the screenshot, and a drag takes its file along.

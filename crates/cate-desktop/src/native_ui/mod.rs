@@ -96,6 +96,8 @@ mod phase2_desktop_folder_picker;
 
 #[cfg(feature = "e2e")]
 terminal_ime_probe_module!(entry);
+#[cfg(feature = "e2e")]
+menu_sample_module!();
 
 use canvas::{CanvasPorts, CompositionReset, LinkResolver, WorkspaceCanvas};
 use cate_desktop::DesktopWorkspace;

@@ -674,8 +674,9 @@ fn toggle(
     let verb = if row.open { "Collapse" } else { "Expand" };
     let key = row.key.clone();
     let panel = panel.clone();
+    let name = format!("{verb} {name}");
     bind_button_action(
-        button.accessibility_label(format!("{verb} {name}")),
+        button.accessibility_label(name.clone()).tip(name),
         cx,
         move |view, window, cx| {
             view.press_review_row(&panel, &key, window, cx);
