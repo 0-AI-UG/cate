@@ -612,7 +612,15 @@ impl WorkspaceCanvas {
         let targets = lifecycle::discard_targets(&self.dock_state.worktree_menu, rows, row);
         let discard = (!targets.is_empty()).then(|| {
             let label = lifecycle::discard_label(targets.len());
-            send("discard", label, WorktreeIntent::PrepareDiscard(targets))
+            design::MenuRow::new(
+                "discard",
+                label,
+                cx.listener(move |view, _: &Picked, window, cx| {
+                    view.with_losses(targets.clone(), window, cx, |view, losses, _, _| {
+                        view.send_worktree_intent(WorktreeIntent::PrepareDiscard(losses));
+                    });
+                }),
+            )
         });
         vec![git, record_rows, discard.into_iter().collect()]
     }

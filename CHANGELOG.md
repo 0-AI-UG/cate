@@ -402,6 +402,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Changed
 
+- Closing a canvas, a window or several panels in the Rust desktop asks one question for everything that would be lost, such as "Open work: 1 running program and 1 editor with unsaved edits." Save and Close saves the files first. When a save fails, or when new work started while the question was open, nothing closes and Cate says why.
+- Discarding a worktree in the Rust desktop names the running programs and unsaved files of its panels in its one question. Removing the entry of a missing worktree asks only when its panels would lose something.
 - Menus in the Rust desktop show the digit that picks a row, while the menu has the keyboard. A submenu has the keys as soon as the pointer opens it, a press on a heading or a button leaves them with the menu, and Tab in a field of a menu goes to its next control instead of closing it.
 - The canvas toolbar in the Rust desktop has one button for the select and the hand tool, which shows the tool in use. Its popups get at most 520 points high and scroll, close with their button and while something is dragged out of them, and keep a narrow toolbar open. A question in the worktrees popup stays until it is answered.
 - A new panel dragged out of the canvas toolbar of the Rust desktop shows its frame with its title in the place and size it gets, snapped to the grid unless Option is held. Escape, the toolbar and everything beside the canvas take it back.

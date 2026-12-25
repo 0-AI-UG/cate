@@ -124,8 +124,8 @@ fn stopping_the_workspace_names_the_running_program_first() {
 
 #[test]
 fn closing_a_canvas_asks_about_its_running_program_and_undo_restores_it() {
-    const CANVAS: &str = "Close this canvas?";
-    const PROGRAM: &str = "\u{201c}sleep\u{201d} is still running. Close this terminal?";
+    const CANVAS: &str = "Close this canvas and its 1 panel?";
+    const WORK: Option<&str> = Some("Open work: 1 running program.");
     let mut app = App::start("canvas-close", &[], None);
     app.key("c");
     app.click("AXButton", "Add Terminal");
@@ -135,15 +135,13 @@ fn closing_a_canvas_asks_about_its_running_program_and_undo_restores_it() {
         let tab = app.wait_element("AXRadioButton", "Canvas").center();
         app.press_at(MouseButton::Right, tab);
         app.click("AXMenuItem", "Close Panel");
-        app.wait_element("AXWindow", CANVAS);
-        app.click("AXButton", "Close");
-        // This one ends work, so it starts on Cancel.
-        app.wait_element("AXWindow", PROGRAM);
+        app.wait_choices(CANVAS, WORK, &["Close", "Cancel"]);
+        // It ends work, so it starts on Cancel.
         app.wait_active("AXButton", "Cancel");
         assert!(runs(&pid));
         if answer == "escape" {
             app.key("escape");
-            app.wait_gone("AXWindow", PROGRAM);
+            app.wait_gone("AXWindow", CANVAS);
             app.wait_element("AXButton", "Focus terminal");
             assert!(runs(&pid));
         } else {
