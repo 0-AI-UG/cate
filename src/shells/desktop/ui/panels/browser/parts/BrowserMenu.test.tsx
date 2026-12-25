@@ -100,7 +100,7 @@ describe('BrowserMenu', () => {
     render()
     await open()
     await act(async () => { row('Browser settings').click() })
-    expect(ui.openSettings).toHaveBeenCalledWith('workspace-browser')
+    expect(ui.openSettings).toHaveBeenCalledWith('browser')
     expect(menu()).toBeNull()
   })
 

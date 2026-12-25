@@ -1,12 +1,12 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { setRuntimeResolver } from '@kernel/rpc/client'
+import { setMachineResolver, setRuntimeResolver } from '@kernel/rpc/client'
 import { installClientUi } from '@kernel/interaction'
 import { AGENTS, type AgentSetupSnapshot, type AgentAvailability } from '@services/agents/contract'
 import { AgentSpawnFlyout } from './AgentSpawnFlyout'
 import { AgentSetupSettings } from './AgentSetupSettings'
-import { workspaceSettingsTable } from '@panels/settings'
+import { machineSettingsTable } from '@panels/settings'
 import type { ChannelEvent } from '@kernel/rpc/contract'
 import { fakeStream } from '@services/agents/client/testing'
 
@@ -57,9 +57,9 @@ describe('AI & Agents settings', () => {
     })),
   })
 
-  async function render(workspaceId: string | null = 'ws', onOpenSetupTerminal?: (panelId: string) => Promise<boolean>) {
-    await act(async () => { root.render(<AgentSetupSettings workspaceId={workspaceId} onOpenSetupTerminal={onOpenSetupTerminal} />) })
-    if (workspaceId) await act(async () => { await inspect(); settingsStream.emit({ kind: 'snapshot', rev: 1, snapshot: { ...workspaceSettingsTable.defaults } }) })
+  async function render(workspaceId = 'ws', onOpenSetupTerminal?: (panelId: string) => Promise<boolean>) {
+    await act(async () => { root.render(<AgentSetupSettings machine="this" workspaceId={workspaceId} onOpenSetupTerminal={onOpenSetupTerminal} />) })
+    await act(async () => { await inspect(); settingsStream.emit({ kind: 'snapshot', rev: 1, snapshot: { ...machineSettingsTable.defaults } }) })
   }
 
   const row = (id: string) => host.querySelector<HTMLElement>(`[data-agent-setup-id="${id}"]`)!
@@ -84,10 +84,15 @@ describe('AI & Agents settings', () => {
     host = document.createElement('div')
     document.body.appendChild(host)
     root = createRoot(host)
-    const runtime = { settings: { set: setSetting, subscribe: settingsSubscribe }, agents: { inspectHooks, availability: () => availabilityStream.sub, setupInspect: inspect,
+    const runtime = { agents: { inspectHooks, availability: () => availabilityStream.sub, setupInspect: inspect,
       setupBegin: async (input: unknown) => { const operation = await setupBegin(input); publish({ ...serverSnapshot, operations: [operation] }); return operation },
       setupCancel: async (input: { operationId: string }) => { const result = await setupCancel(input); publish({ ...serverSnapshot, operations: serverSnapshot.operations?.map((op) => op.id === input.operationId ? { ...op, status: 'cancelled' } : op) }); return result }, setupOperation } }
-    stop = setRuntimeResolver((id) => id === 'ws' ? runtime as never : null)
+    const machine = { settings: { set: setSetting, subscribe: settingsSubscribe } }
+    const stops = [
+      setRuntimeResolver((id) => id === 'ws' ? runtime as never : null),
+      setMachineResolver((key) => key === 'this' ? machine as never : null),
+    ]
+    stop = () => { for (const off of stops) off() }
     installClientUi({ openExternal } as never)
   })
 
@@ -99,15 +104,9 @@ describe('AI & Agents settings', () => {
   })
 
   it('waits for a selected workspace’s runtime instead of asking to open a workspace', async () => {
-    await act(async () => root.render(<AgentSetupSettings workspaceId="connecting" />))
+    await act(async () => root.render(<AgentSetupSettings machine="this" workspaceId="connecting" />))
     expect(host.textContent).toContain('Loading agents')
     expect(host.textContent).not.toContain('Open a workspace')
-  })
-
-  it('requires a workspace rather than configuring the client machine accidentally', async () => {
-    await render(null)
-    expect(host.textContent).toContain('Open a workspace')
-    expect(setupInspect).not.toHaveBeenCalled()
   })
 
   it('shows all four agents, the actual host, version and safe native account identity', async () => {
@@ -217,11 +216,11 @@ describe('AI & Agents settings', () => {
   })
   it('updates settings and an open launcher from the same server publication', async () => {
     await act(async () => {
-      root.render(<><AgentSetupSettings workspaceId="ws" /><AgentSpawnFlyout workspaceId="ws" side="up" onPick={() => {}} onShown={() => {}} /></>)
+      root.render(<><AgentSetupSettings machine="this" workspaceId="ws" /><AgentSpawnFlyout workspaceId="ws" side="up" onPick={() => {}} onShown={() => {}} /></>)
     })
     await act(async () => {
       await inspect()
-      settingsStream.emit({ kind: 'snapshot', rev: 1, snapshot: { ...workspaceSettingsTable.defaults } })
+      settingsStream.emit({ kind: 'snapshot', rev: 1, snapshot: { ...machineSettingsTable.defaults } })
     })
     expect(host.querySelector('[aria-label="New Codex"]')).not.toBeNull()
     const next = snapshot()

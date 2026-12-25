@@ -4,14 +4,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useRuntime } from '../../kernel/rpc'
 import { DropdownSelect, buttonClassName } from '../../kernel/interaction'
-import { useWorkspaceSetting, workspaceSettingsFor, setWorkspaceSetting } from '../../kernel/settings'
+import { machineSettingsFor, setMachineSetting, useMachineSetting } from '../../kernel/settings'
 import {
   AGENTS, AGENT_DEFS, AGENT_APPROVAL_DETECTION, agentHookInUse, agentHooksEnabled, resolveAgentHookMode,
   type AgentApprovalDetection, type AgentDef, type AgentHookAgentState, type AgentHookConfig, type AgentHookMode, type AgentId,
 } from '@services/agents/contract'
 
 const MODE_OPTIONS = [
-  { value: 'auto', label: 'Auto', description: 'Enable when the agent is configured in this workspace' },
+  { value: 'auto', label: 'Auto', description: 'On in workspaces whose folder configures the agent' },
   { value: 'on', label: 'On', description: 'Turn on Cate integration for new terminals' },
   { value: 'off', label: 'Off', description: 'Turn off Cate integration for new terminals' },
 ] as const
@@ -42,7 +42,7 @@ function agentHookStatus(row: AgentHookRow, config: AgentHookConfig): string {
   const mode = resolveAgentHookMode(config, row.agent.id)
   const inUse = agentHookInUse(row.agent.id, { folderPresent: row.folderPresent })
   if (mode === 'off') return 'Off for new terminals'
-  if (!agentHooksEnabled(mode, inUse)) return 'Not configured in this workspace'
+  if (!agentHooksEnabled(mode, inUse)) return 'On where the agent is configured'
   if (row.injected && row.hookTrust === 'approval-required') return 'Cate integration needs approval'
   if (row.injected && row.hookTrust === 'unknown') return 'Cate integration installed; approval could not be checked'
   return row.injected ? 'Cate integration installed' : 'Installs when a terminal opens'
@@ -54,11 +54,12 @@ function withHookMode(config: AgentHookConfig, agentId: AgentId, mode: AgentHook
   return next
 }
 
-/** One settings subscription and one inspection for all of the agent rows. */
-export function useAgentHookSettings(workspaceId: string | null | undefined): AgentHookController {
+/** One settings subscription and one inspection for all of the agent rows:
+ *  the machine's modes, and what they come to in a workspace open on it. */
+export function useAgentHookSettings(machine: string, workspaceId: string): AgentHookController {
   const runtime = useRuntime(workspaceId)
   const [rows, setRows] = useState(() => agentHookRows([]))
-  const config = useWorkspaceSetting(workspaceId, 'agentHookInjection')
+  const config = useMachineSetting(machine, 'agentHookInjection')
   const [inspecting, setInspecting] = useState(false)
   const [settingsReady, setSettingsReady] = useState(false)
   const [inspectionError, setInspectionError] = useState<string | null>(null)
@@ -69,11 +70,11 @@ export function useAgentHookSettings(workspaceId: string | null | undefined): Ag
   useEffect(() => {
     active.current = true
     setSettingsReady(false); setWriteError(null)
-    const settings = workspaceId ? workspaceSettingsFor(workspaceId) : null
+    const settings = machineSettingsFor(machine)
     let live = true
     void settings?.ready.then(() => { if (live) setSettingsReady(true) })
     return () => { live = false; active.current = false }
-  }, [runtime, workspaceId])
+  }, [runtime, machine])
 
   const refresh = useCallback(async () => {
     const request = ++generation.current
@@ -93,16 +94,15 @@ export function useAgentHookSettings(workspaceId: string | null | undefined): Ag
   useEffect(() => { void refresh(); return invalidateInspection }, [refresh, invalidateInspection])
 
   const setMode = useCallback(async (agentId: AgentId, mode: AgentHookMode) => {
-    if (!workspaceId) return
-    const settings = workspaceSettingsFor(workspaceId)
+    const settings = machineSettingsFor(machine)
     if (!settings) return
     setWriteError(null)
     try {
-      await setWorkspaceSetting(workspaceId, 'agentHookInjection', withHookMode(settings.get('agentHookInjection'), agentId, mode))
+      await setMachineSetting(machine, 'agentHookInjection', withHookMode(settings.get('agentHookInjection'), agentId, mode))
     } catch {
       if (active.current) setWriteError('Could not update Cate integration. Try again.')
     }
-  }, [workspaceId])
+  }, [machine])
   const states = useMemo(() => Object.fromEntries(rows.map((row) => [row.agent.id, row])), [rows])
   return { available: !!runtime, config, rows, states, loading: !!runtime && (inspecting || !settingsReady), error: inspectionError ?? writeError, refresh, setMode }
 }

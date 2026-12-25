@@ -108,7 +108,7 @@ export function PullRequestsOverview({ workspaceId, initialRepository = '', onOp
           </>}>
             <ListFilter size={14} />Filters{filtersActive && <span aria-label="Filters active" className="h-1.5 w-1.5 rounded-full bg-focus-blue" />}
           </PopoverButton>
-          <IconButton label="GitHub settings" size={32} onClick={() => clientUi().openSettings('github')}><Settings2 size={14} /></IconButton>
+          <IconButton label="GitHub settings" size={32} onClick={() => clientUi().openSettings('source-control')}><Settings2 size={14} /></IconButton>
           <IconButton label="Refresh pull requests" size={32} loading={loading} onClick={() => void load(true)} className="border border-subtle"><RefreshCw size={14} /></IconButton>
         </div>
         {openError && <p role="alert" className="mb-3 text-sm text-danger">{openError}</p>}

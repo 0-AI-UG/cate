@@ -80,6 +80,6 @@ export async function setMachineSetting<K extends MachineSettingKey>(
   value: MachineSettings[K],
 ): Promise<void> {
   const mirror = machineSettingsFor(machineKey)
-  if (!mirror) throw new Error('Not connected to this machine')
+  if (!mirror) throw new Error('Not connected to this computer.')
   await mirror.set(key, value)
 }

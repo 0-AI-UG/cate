@@ -5,9 +5,9 @@ import { expect, it, vi } from 'vitest'
 import type { KeepAwakeDuration, LidState, PowerState } from '@runtime/power/contract/capability'
 
 const h = vi.hoisted(() => ({ power: null as unknown, screenOn: false, setSetting: vi.fn(async () => {}), here: true }))
-vi.mock('../../../kernel/rpc', () => ({ useRuntime: () => ({ power: h.power }) }))
-vi.mock('../../../kernel/settings', () => ({ useWorkspaceSetting: () => h.screenOn, setWorkspaceSetting: h.setSetting }))
-vi.mock('../../../app/app', () => ({ tryClientApp: () => ({ connections: { get: () => ({ reachesClientNetwork: h.here }) } }) }))
+vi.mock('../../../kernel/rpc', () => ({ useMachine: () => ({ power: h.power }) }))
+vi.mock('../../../kernel/settings', () => ({ useMachineSetting: () => h.screenOn, setMachineSetting: h.setSetting }))
+vi.mock('../../../app/app', () => ({ tryClientApp: () => ({ connections: { machine: () => ({ reachesClientNetwork: h.here }) } }) }))
 
 import { ActionBar } from '../../../kernel/interaction'
 import { KeepAwakeButton } from './KeepAwakeButton'
@@ -57,7 +57,7 @@ it('opens duration choices on hover, starts a timer, and shows remaining time', 
   document.body.appendChild(host)
   const root = createRoot(host)
   try {
-    await act(async () => root.render(<ActionBar><KeepAwakeButton workspaceId="ws" tooltipPlacement="top" /></ActionBar>))
+    await act(async () => root.render(<ActionBar><KeepAwakeButton workspaceId="this/ws" tooltipPlacement="top" /></ActionBar>))
     vi.useFakeTimers()
     const button = host.querySelector('button')!
     act(() => { button.focus(); vi.runAllTimers() })
@@ -93,7 +93,7 @@ it('flips "Keep screen on" by its digit, leaving the popup open; only for a scre
   const host = document.createElement('div')
   document.body.appendChild(host)
   const root = createRoot(host)
-  const render = () => act(async () => root.render(<ActionBar><KeepAwakeButton workspaceId="ws" /></ActionBar>))
+  const render = () => act(async () => root.render(<ActionBar><KeepAwakeButton workspaceId="this/ws" /></ActionBar>))
   const screen = () => document.querySelector('[role="menuitemcheckbox"]')
   const press = (key: string) => act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) })
   const originalMatchMedia = window.matchMedia
@@ -107,12 +107,12 @@ it('flips "Keep screen on" by its digit, leaving the popup open; only for a scre
     expect(screen()?.getAttribute('aria-checked')).toBe('false')
     expect(screen()?.getAttribute('data-key')).toBe('5')
     await press('5')
-    expect(h.setSetting).toHaveBeenLastCalledWith('ws', 'keepScreenOn', true)
+    expect(h.setSetting).toHaveBeenLastCalledWith('this', 'keepScreenOn', true)
     h.screenOn = true
     await render()
     expect(screen()?.getAttribute('aria-checked')).toBe('true')
     await press('5')
-    expect(h.setSetting).toHaveBeenLastCalledWith('ws', 'keepScreenOn', false)
+    expect(h.setSetting).toHaveBeenLastCalledWith('this', 'keepScreenOn', false)
     await press('4')
     expect(host.querySelector('button')!.getAttribute('aria-label')).toBe('Keep awake: unlimited, screen on')
 
@@ -138,7 +138,7 @@ it('runs with the lid closed by its digit, where this machine has a lid, and war
   const row = () => [...document.querySelectorAll('[role="menuitemcheckbox"]')].find((one) => one.textContent === 'Run with lid closed')
   const show = async (power: ReturnType<typeof fakePower>) => {
     h.power = power
-    await act(async () => root.render(<ActionBar><KeepAwakeButton workspaceId="ws" /></ActionBar>))
+    await act(async () => root.render(<ActionBar><KeepAwakeButton workspaceId="this/ws" /></ActionBar>))
     act(() => hover(button()))
   }
   vi.useFakeTimers()

@@ -1,19 +1,18 @@
 // CLI settings page (kernel/api's slice): the `cate` API master switch, the
 // control switch, the opt-ins the API declares (rendered from `CATE_API` so
-// the page and the runtime's gate cannot drift) and telling agents about it. Workspace settings: they apply for everyone in the workspace.
+// the page and the runtime's gate cannot drift) and telling agents about it.
 
 import { SettingRow, Toggle } from '../interaction'
-import { setWorkspaceSetting, useWorkspaceSettings } from '../settings'
+import { setMachineSetting, useMachineSettings } from '../settings'
 import { cliOptInsOf } from '@kernel/api/contract'
-import type { WorkspaceSettingKey } from '@panels/settings'
+import type { MachineSettingKey } from '@panels/settings'
 import { CATE_API } from '@panels/api'
 
-export function CliSettingsPage({ workspaceId }: { workspaceId: string | null }): JSX.Element | null {
-  const settings = useWorkspaceSettings(workspaceId)
-  if (!workspaceId) return null
+export function CliSettingsPage({ machine }: { machine: string }): JSX.Element {
+  const settings = useMachineSettings(machine)
   const off = !settings.cliEnabled
-  const set = (key: Parameters<typeof setWorkspaceSetting>[1], value: boolean) => {
-    void setWorkspaceSetting(workspaceId, key, value as never).catch(() => {})
+  const set = (key: Parameters<typeof setMachineSetting>[1], value: boolean) => {
+    void setMachineSetting(machine, key, value as never).catch(() => {})
   }
 
   const optIns = cliOptInsOf(CATE_API)
@@ -22,7 +21,7 @@ export function CliSettingsPage({ workspaceId }: { workspaceId: string | null })
     <div className="flex flex-col gap-1">
       <SettingRow
         label="Command-line control (cate CLI)"
-        description="Lets agents and tools running in this workspace's terminals drive Cate through the `cate` command. New terminals pick up a change."
+        description="Lets agents and tools running in Cate's terminals drive Cate through the `cate` command. New terminals pick up a change."
       >
         <Toggle checked={settings.cliEnabled} onChange={(v) => set('cliEnabled', v)} />
       </SettingRow>
@@ -37,7 +36,7 @@ export function CliSettingsPage({ workspaceId }: { workspaceId: string | null })
         <SettingRow key={optIn.key} label={optIn.label} description={optIn.detail}>
           <Toggle
             checked={(settings as Record<string, unknown>)[optIn.key] === true}
-            onChange={(v) => set(optIn.key as WorkspaceSettingKey, v)}
+            onChange={(v) => set(optIn.key as MachineSettingKey, v)}
             disabled={off || !settings.cliControlEnabled}
           />
         </SettingRow>
@@ -45,7 +44,7 @@ export function CliSettingsPage({ workspaceId }: { workspaceId: string | null })
       <SettingRow
         label="Tell agents about the cate CLI"
         keywords="cate-cli skill context prompt"
-        description="Every agent in this workspace gets the cate-cli skill with its first prompt, so it knows the `cate` command."
+        description="Every agent gets the cate-cli skill with its first prompt, so it knows the `cate` command."
       >
         <Toggle checked={settings.cliSkillEnabled} onChange={(v) => set('cliSkillEnabled', v)} disabled={off} />
       </SettingRow>

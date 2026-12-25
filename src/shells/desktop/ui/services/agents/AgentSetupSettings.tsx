@@ -15,15 +15,16 @@ function authenticationLabel(auth: AgentSetupInfo['authentication']): string {
   return identity ?? `Signed in${auth.method ? ` · ${auth.method}` : ''}`
 }
 
-/** CLI setup always acts on the selected workspace's runtime host. Native
- * login runs in its own terminal; only safe identity and progress reach here. */
-export function AgentSetupSettings({ workspaceId, onOpenSetupTerminal }: {
-  workspaceId: string | null | undefined
+/** The agent CLIs of a machine, reached through a workspace open on it. Native
+ * login runs in its own terminal there; only safe identity and progress reach here. */
+export function AgentSetupSettings({ machine, workspaceId, onOpenSetupTerminal }: {
+  machine: string
+  workspaceId: string
   /** The app reveals the native setup terminal and dismisses its settings overlay. */
   onOpenSetupTerminal?(panelId: string): Promise<boolean>
 }) {
   const runtime = useRuntime(workspaceId)
-  const hooks = useAgentHookSettings(workspaceId)
+  const hooks = useAgentHookSettings(machine, workspaceId)
   const [expanded, setExpanded] = useState<AgentId | null>(null)
   const availability = useAgentAvailability(workspaceId)
   const snapshot = availability?.snapshot ?? null
@@ -57,7 +58,6 @@ export function AgentSetupSettings({ workspaceId, onOpenSetupTerminal }: {
     }
   }
 
-  if (!workspaceId) return <p className="py-2 text-xs text-muted">Open a workspace to set up agents on its runtime.</p>
   if (!runtime) return <LoadingState label="Loading agents" size={14} className="justify-start py-3 text-xs" />
 
   const begin = (agentId: AgentId, action: 'login' | 'install') => perform(agentId, async () => {

@@ -1,11 +1,12 @@
-// The settings the canvas reads: client settings (grid, snapping, ...) and, per workspace, the shared workspace settings. The
-// client shell installs its stores; until then defaults apply.
+// The settings the canvas reads: client settings (grid, snapping, ...) and
+// those of the machine a workspace is on. The client shell installs its
+// stores; until then defaults apply.
 
-import { workspaceSettingsTable, type WorkspaceSettingKey, type WorkspaceSettings } from '@panels/settings'
+import { machineSettingsTable, type MachineSettingKey, type MachineSettings } from '@panels/settings'
 import { clientSettingsTable, type ClientSettingKey, type ClientSettings } from '../../../../settings'
-import type { ClientSettingsStore, WorkspaceSettingsMirror } from '@kernel/settings/client'
+import type { ClientSettingsStore, MachineSettingsMirror } from '@kernel/settings/client'
 
-type WorkspaceSource = Pick<WorkspaceSettingsMirror<WorkspaceSettings>, 'get' | 'subscribe'>
+type WorkspaceSource = Pick<MachineSettingsMirror<MachineSettings>, 'get' | 'subscribe'>
 
 /** The kernel settings stores, as the shell holds them. */
 export interface CanvasSettingsSources {
@@ -36,9 +37,9 @@ export function setCanvasSetting<K extends ClientSettingKey>(key: K, value: Clie
   sources?.client.set?.(key, value)
 }
 
-export function workspaceSetting<K extends WorkspaceSettingKey>(workspaceId: string, key: K): WorkspaceSettings[K] {
+export function workspaceSetting<K extends MachineSettingKey>(workspaceId: string, key: K): MachineSettings[K] {
   const source = sources?.workspace?.(workspaceId)
-  return source ? source.get(key) : workspaceSettingsTable.defaults[key]
+  return source ? source.get(key) : machineSettingsTable.defaults[key]
 }
 
 /** Fires on any client settings change or a new install. */
@@ -46,7 +47,7 @@ export function subscribeCanvasSettings(listener: () => void): () => void {
   return subscribeSources(listener)
 }
 
-/** The installed workspace settings of a workspace, null without one. */
+/** The installed settings of the machine a workspace is on, null without one. */
 export function workspaceSettingsSource(workspaceId: string): WorkspaceSource | null {
   return sources?.workspace?.(workspaceId) ?? null
 }

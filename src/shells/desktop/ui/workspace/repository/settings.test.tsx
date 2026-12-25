@@ -1,7 +1,9 @@
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { installMockClientUi } from '../../../../../test/clientUi'
-import type { WorkspaceSettingsMirror } from '@kernel/settings/client'
+import { setMachineResolver } from '@kernel/rpc/client'
+import { machineSettingsTable } from '@panels/settings'
+import { fakeStream } from '@services/agents/client/testing'
 import { GitHubSettings } from './GitHubSettings'
 import { WorktreeSettings } from './WorktreeSettings'
 import { installFakeRuntime, mount, type Mounted } from './testing'
@@ -32,18 +34,20 @@ it('starts GitHub sign-in when signed out', async () => {
   expect(m.host.textContent).toContain('ABCD-1234')
 })
 
-it('toggles closeWorktreePanelsOnDelete through the workspace settings', async () => {
-  let value = true
-  const listeners = new Set<() => void>()
-  const settings = {
-    get: () => value,
-    set: vi.fn(async (_key: string, next: boolean) => { value = next; listeners.forEach((l) => l()) }),
-    subscribe: (cb: () => void) => { listeners.add(cb); return () => listeners.delete(cb) },
-  } as unknown as WorkspaceSettingsMirror<never>
-  await m.render(<WorktreeSettings settings={settings} />)
-  const toggle = m.host.querySelector<HTMLButtonElement>('[role="switch"]')!
-  expect(toggle.getAttribute('aria-checked')).toBe('true')
-  await act(async () => toggle.click())
-  expect(settings.set).toHaveBeenCalledWith('closeWorktreePanelsOnDelete', false)
-  expect(toggle.getAttribute('aria-checked')).toBe('false')
+it('toggles closeWorktreePanelsOnDelete of the machine', async () => {
+  const stream = fakeStream<unknown>()
+  const set = vi.fn(async ({ key, value }: { key: string; value: unknown }) => { stream.emit({ kind: 'change', rev: 2, change: { [key]: value } }) })
+  const machine = { settings: { set, subscribe: () => stream.sub } }
+  const stop = setMachineResolver((key) => (key === 'this' ? machine as never : null))
+  try {
+    await m.render(<WorktreeSettings machine="this" />)
+    await act(async () => stream.emit({ kind: 'snapshot', rev: 1, snapshot: { ...machineSettingsTable.defaults, closeWorktreePanelsOnDelete: true } }))
+    const toggle = m.host.querySelector<HTMLButtonElement>('[role="switch"]')!
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    await act(async () => toggle.click())
+    expect(set).toHaveBeenCalledExactlyOnceWith({ key: 'closeWorktreePanelsOnDelete', value: false })
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+  } finally {
+    stop()
+  }
 })

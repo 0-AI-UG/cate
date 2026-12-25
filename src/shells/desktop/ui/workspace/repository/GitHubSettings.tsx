@@ -1,4 +1,4 @@
-// Settings: the GitHub CLI account of the workspace's runtime host.
+// Settings: the GitHub CLI account on the workspace's machine.
 
 import { useEffect, useState } from 'react'
 import { Github, RefreshCw } from 'lucide-react'
@@ -62,7 +62,7 @@ export function GitHubSettings({ workspaceId, onShowPullRequests }: GitHubSettin
           <SecondaryButton disabled={checking} onClick={() => void refresh()} aria-label="Recheck GitHub connection">{checking ? <Spinner size={14} /> : <RefreshCw size={14} />}Recheck</SecondaryButton>
         </div>
       </div>
-      <div className="py-2 text-xs text-muted">Uses the GitHub CLI account on the computer this workspace runs on.</div>
+      <div className="py-2 text-xs text-muted">Uses the computer's GitHub CLI account.</div>
     </div>
     {login.status === 'pending' && <div role="status" className="mt-3 text-sm text-secondary">
       <Spinner size={14} className="mr-2 align-middle" />{login.code ? <>Enter <strong className="select-all font-mono">{login.code}</strong> on GitHub to finish signing in.</> : 'Starting GitHub sign-in'}

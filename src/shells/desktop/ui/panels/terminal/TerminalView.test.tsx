@@ -11,7 +11,7 @@ import { panelCommandActionId, requestPanelShortcut } from '@client/host'
 import type { TerminalOp, TerminalSnapshot } from '@panels/terminal/contract/types'
 
 const historySettings = vi.hoisted(() => ({ scrollback: 2000 }))
-vi.mock('../../kernel/settings', () => ({ useWorkspaceSetting: () => historySettings.scrollback }))
+vi.mock('../../kernel/settings', () => ({ useMachineSetting: () => historySettings.scrollback }))
 
 const WS = 'ws'
 

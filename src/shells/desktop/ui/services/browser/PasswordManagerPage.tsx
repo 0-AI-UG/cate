@@ -39,7 +39,7 @@ export function BrowserPasswordManagerPage({ workspaceId }: { workspaceId: strin
   // An import waiting for "Import anyway": the runtime is not on this
   // computer's network, so it is on another machine.
   const [pendingImport, setPendingImport] = useState<(() => Promise<void>) | null>(null)
-  const runtimeIsHere = tryClientApp()?.connections.get(workspaceId)?.reachesClientNetwork ?? true
+  const runtimeIsHere = tryClientApp()?.connections.get(workspaceId)?.machine.reachesClientNetwork ?? true
   const confirmFirst = (run: () => Promise<void>) => {
     if (runtimeIsHere) void run()
     else setPendingImport(() => run)
@@ -305,7 +305,7 @@ export function BrowserPasswordManagerPage({ workspaceId }: { workspaceId: strin
               )}
               {pendingImport && (
                 <InlineNotice tone="warning" className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                  <span>These passwords will be stored on the machine running this workspace, not on this computer.</span>
+                  <span>These passwords will be stored on the computer this workspace is on, not on this one.</span>
                   <span className="flex gap-2">
                     <SecondaryButton onClick={() => setPendingImport(null)}>Cancel</SecondaryButton>
                     <SecondaryButton onClick={() => { const run = pendingImport; setPendingImport(null); void run() }}>

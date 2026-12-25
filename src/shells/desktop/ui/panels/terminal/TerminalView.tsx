@@ -14,7 +14,7 @@
 import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useRuntime } from '../../kernel/rpc'
-import { useWorkspaceSetting } from '../../kernel/settings'
+import { useMachineSetting } from '../../kernel/settings'
 import { Button, ESCAPE_KEY, getActiveTheme, isMacKeyboard, panelMayTakeFocus, SearchField, Spinner, subscribeTheme, IconButton } from '../../kernel/interaction'
 import { clientUi } from '@kernel/interaction'
 import { storedShortcut } from '@kernel/interaction/contract'
@@ -25,6 +25,7 @@ import { registerPanelPaste } from '../../client/host'
 import { type PanelViewProps } from '../../client/host/views'
 import { dropFilesInto } from '../../client/layout/drag'
 import { isFileDrag } from '../../workspace/files'
+import { machineOf } from '@client/machines'
 import { focusPanel, onPanelShortcut, openClickedLink, panelCommandActionId } from '@client/host'
 import { placementOf } from '@workspace/document/contract'
 import type { TerminalOp, TerminalSnapshot } from '@panels/terminal/contract/types'
@@ -55,7 +56,7 @@ export default function TerminalView({
   const processProxy = runtime?.process ?? null
   const options = useTerminalOptions()
   const theme = useSyncExternalStore(subscribeTheme, getActiveTheme)
-  const scrollback = useWorkspaceSetting(workspaceId, 'terminalScrollback')
+  const scrollback = useMachineSetting(machineOf(workspaceId), 'terminalScrollback')
   const fitAreaRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const renderBoxRef = useRef<HTMLDivElement>(null)

@@ -1,15 +1,10 @@
-// Settings: the repository slice (workspace scope).
+// Settings: the repository slice of a machine's settings.
 
-import { useSyncExternalStore } from 'react'
-import type { WorkspaceSettingsMirror } from '@kernel/settings/client'
-import type { WorkspaceSettings } from '@panels/settings'
+import { setMachineSetting, useMachineSetting } from '../../kernel/settings'
 import { SettingRow, Toggle } from '../../kernel/interaction'
 
-export function WorktreeSettings({ settings }: { settings: WorkspaceSettingsMirror<WorkspaceSettings> }) {
-  const closePanels = useSyncExternalStore(
-    (cb) => settings.subscribe(() => cb()),
-    () => settings.get('closeWorktreePanelsOnDelete'),
-  )
+export function WorktreeSettings({ machine }: { machine: string }) {
+  const closePanels = useMachineSetting(machine, 'closeWorktreePanelsOnDelete')
   return (
     <div className="flex flex-col gap-1">
       <SettingRow
@@ -18,7 +13,7 @@ export function WorktreeSettings({ settings }: { settings: WorkspaceSettingsMirr
       >
         <Toggle
           checked={closePanels}
-          onChange={(v) => { void settings.set('closeWorktreePanelsOnDelete', v).catch(() => {}) }}
+          onChange={(v) => { void setMachineSetting(machine, 'closeWorktreePanelsOnDelete', v).catch(() => {}) }}
         />
       </SettingRow>
     </div>
