@@ -241,6 +241,7 @@ fn an_area_goes_around_the_selection_and_moves_with_all_it_holds() {
             let was = before.notes[id].rect;
             assert_eq!(by(note.rect, was), (100.0, 60.0));
         }
+        app.standing_still("AXGroup", "Area Work");
         let shown = app.wait_element("AXGroup", "Area Work");
         let corner = (shown.x + shown.width - 1.0, shown.y + shown.height - 1.0);
         app.carry(corner, (40.0 * scale, 40.0 * scale));
