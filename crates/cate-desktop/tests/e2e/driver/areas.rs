@@ -1,6 +1,8 @@
 //! Areas and notes on the canvas.
 
-use super::{App, Element, MouseButton, MousePhase, open_worktrees_menu, zoom::empty_canvas};
+use super::{
+    App, Element, MouseButton, MousePhase, artifact, open_worktrees_menu, zoom::empty_canvas,
+};
 use cate_model::{
     AreaId, Canvas, CanvasArea, CanvasId, CanvasItem, CanvasNote, NodeId, NoteId, Operation,
     PanelKind, Rect, Relation, RelationEnd, RelationId,
@@ -444,4 +446,39 @@ fn an_area_shows_its_agents_reviews_their_changes_and_its_notes_reach_them() {
         ("Expand a.txt", "Uncommitted +1 \u{2212}1"),
     ]);
     app.picture("area-review.png");
+}
+
+/// `cate canvas` in a terminal of the canvas.
+#[test]
+fn a_terminal_writes_and_lists_the_notes_of_its_canvas() {
+    let cli = artifact("CATE_E2E_CLI");
+    let cli = cli.to_str().unwrap();
+    let script = format!(
+        "'{cli}' canvas note add Use pnpm here; '{cli}' canvas note list; \
+         '{cli}' canvas area list; exec /bin/cat"
+    );
+    let mut app = App::start("areas-cli", &[], Some(&script));
+    empty_canvas(&mut app);
+    app.put_on_canvas(vec![area(
+        "api",
+        "API",
+        rect(-600.0, -600.0, 3000.0, 2400.0),
+        None,
+    )]);
+    app.click("AXButton", "Add Terminal");
+    let picked = "Create new terminal at position 1";
+    app.wait_for("the terminal or its spots", |app| {
+        if app.find("AXButton", picked).is_some() {
+            app.key("enter");
+        }
+        (!app.canvas().nodes.is_empty()).then_some(())
+    });
+    let canvas = app.wait_canvas("the note", |canvas| canvas.notes.len() == 1);
+    let note = canvas.notes.values().next().unwrap();
+    assert_eq!(note.text, "Use pnpm here");
+    assert_eq!(note.author.as_deref(), Some("Terminal"));
+    let node = canvas.nodes.values().next().unwrap().rect;
+    assert!(!note.rect.overlaps(node));
+    app.wait_element("AXGroup", "Note");
+    app.picture("area-cli.png");
 }

@@ -1211,8 +1211,8 @@
     },
     {
       "path": "assets/skills/cate-cli/SKILL.md",
-      "sha256": "e88f2d24f93b3caa99199c5cb7b3fbfdcf1d9f7b7e486079b4668f1571395ec0",
-      "source": "https://raw.githubusercontent.com/0-AI-UG/cate/c143198bf9aad27c7601acd91bf394477d4685a9/skills/cate-cli/SKILL.md",
+      "sha256": "9c4eccd621397d6f34be6d7623840799c5d5aae05a6b2fc0a6a5f336108bacc1",
+      "source": "https://raw.githubusercontent.com/0-AI-UG/cate/1683c1da7be5b301fa4a98b69e50b8a6fbc72dcf/skills/cate-cli/SKILL.md",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",
       "license_sha256": "1e585acefe712004c775251ae0146fc72ac59fc776851b0bc227130f429d585c"
