@@ -28,7 +28,6 @@ browsers and reviews on a shared canvas. Three ideas shape everything:
   permissions. Connecting a device trusts it with every workspace there.
 - Every network connection is mutually authenticated and encrypted with
   pinned keys, and only known devices connect.
-- What the runtime keeps is on its machine, outside the repository.
 - Clients share one core, not a UI: the desktop draws it in React, iOS in
   SwiftUI.
 - In a browser panel, `localhost` is the runtime's machine on every client.
