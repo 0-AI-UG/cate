@@ -169,7 +169,9 @@ impl WorkspaceCanvas {
             return self.send_worktree_intent(intent);
         };
         let buttons = ["OK", "Cancel"];
-        let answer = window.prompt(PromptLevel::Info, &message, Some(&detail), &buttons, cx);
+        // Enter alone must not end running work.
+        let level = PromptLevel::Critical;
+        let answer = window.prompt(level, &message, Some(&detail), &buttons, cx);
         cx.spawn(async move |view, cx| {
             if answer.await == Ok(0) {
                 let _ = view.update(cx, |view, cx| {

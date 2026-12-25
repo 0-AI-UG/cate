@@ -1,6 +1,7 @@
 //! One question before a close, for everything that would be lost.
 
 use super::{App, MouseButton, fs, git, open_worktrees_menu, questions::runs};
+use std::path::PathBuf;
 
 const WAITS: &str = "while [ ! -e \"$HOME/go\" ]; do read -t 1 line; done; \
                      sh -c 'echo $$ > \"$HOME/pid\"; exec sleep 300'\n";
@@ -35,6 +36,40 @@ impl App {
                 && detail.is_none_or(|detail| texts.contains(&detail)))
             .then_some(())
         });
+    }
+
+    /// Adds the worktree `topic` beside the project, then a terminal in it.
+    /// Returns its checkout.
+    fn terminal_in_new_worktree(&mut self) -> PathBuf {
+        let project = self.project();
+        let linked = project.with_file_name("beside");
+        let path = linked.to_str().unwrap();
+        git(
+            &project,
+            &["worktree", "add", "--quiet", "-b", "topic", path],
+        );
+        open_worktrees_menu(self);
+        self.wait_element("AXGroup", "topic");
+        self.key("escape");
+        self.wait_gone("AXMenu", "Worktrees");
+        self.click("AXButton", "Add Terminal");
+        self.wait_element("AXButton", "Focus terminal");
+        self.click("AXButton", "Worktree");
+        self.click("AXMenuItem", "topic");
+        self.wait_tab_checkout("topic");
+        linked
+    }
+
+    /// Opens the question about discarding `topic`.
+    fn ask_to_discard_topic(&mut self) {
+        self.key("alt-cmd-w");
+        self.standing_still("AXMenu", "Worktrees");
+        let more = self.wait_for("the actions of topic", |app| {
+            app.find_in("topic", "AXButton", "More actions")
+        });
+        self.press_at(MouseButton::Left, more.center());
+        self.click("AXMenuItem", "Discard this work\u{2026}");
+        self.wait_element("AXGroup", "Discard \u{201c}topic\u{201d}?");
     }
 
     /// Opens `notes.txt` in one more tab beside the shown one.
@@ -220,36 +255,96 @@ fn closing_a_canvas_beside_another_asks_where_its_panels_go_and_nothing_more() {
 }
 
 #[test]
+fn cancelling_after_choosing_to_move_keeps_every_panel_where_it_was() {
+    const WORK: Option<&str> = Some("Open work: 1 running program.");
+    let mut app = App::start("close-move-cancel", &[], None);
+    let canvases = |app: &mut App| app.named("AXRadioButton", "Canvas").len();
+    app.key("c");
+    app.wait_element("AXRadioButton", "Canvas");
+    app.click("AXButton", "Add Files Panel");
+    app.wait_element("AXButton", "Create new files at position 1");
+    app.click("AXButton", "New Tab");
+    app.wait_element("AXGroup", "Open a surface");
+    app.key("c");
+    app.wait_for("two canvases", |app| (canvases(app) == 2).then_some(()));
+    app.click("AXButton", "New Tab");
+    app.wait_element("AXGroup", "Open a surface");
+    app.click("AXButton", "Terminal");
+    app.wait_element("AXButton", "Focus terminal");
+    let pid = app.run_program();
+
+    // The first canvas and the terminal close, the second canvas stays.
+    let stays = app.named("AXRadioButton", "Canvas")[1].center();
+    app.press_at(MouseButton::Right, stays);
+    app.click("AXMenuItem", "Close Other Tabs");
+    app.wait_choices(
+        "Close this canvas?",
+        Some("This canvas has 1 open panel."),
+        &["Move to Another Canvas", "Close All Panels", "Cancel"],
+    );
+    app.click("AXButton", "Move to Another Canvas");
+    app.wait_choices("Close 2 panels?", WORK, &["Close", "Cancel"]);
+    app.click("AXButton", "Cancel");
+    app.wait_gone("AXWindow", "Close 2 panels?");
+    assert_eq!(canvases(&mut app), 2);
+    assert!(runs(&pid));
+    let first = app.named("AXRadioButton", "Canvas")[0].center();
+    app.press_at(MouseButton::Left, first);
+    app.wait_element("AXButton", "Create new files at position 1");
+}
+
+#[test]
+fn a_program_started_while_the_discard_question_is_open_keeps_the_worktree() {
+    const REFUSED: &str = "Nothing was removed.";
+    let mut app = App::start("close-worktree-new-work", &[("a.txt", "a\n")], None);
+    let home = app.fixture.root().join("home");
+    let linked = app.terminal_in_new_worktree();
+    app.click("AXButton", "Focus terminal");
+    app.text(WAITS);
+    app.ask_to_discard_topic();
+    fs::write(home.join("go"), "").unwrap();
+    let pid = app.wait_for("the program in the terminal", |_| {
+        let pid = fs::read_to_string(home.join("pid")).ok()?.trim().to_owned();
+        (!pid.is_empty() && runs(&pid)).then_some(pid)
+    });
+    app.click("AXButton", "Discard");
+    app.wait_labelled_part(REFUSED);
+    assert!(runs(&pid) && linked.exists());
+}
+
+#[test]
+fn cancelling_the_removal_of_a_missing_worktree_keeps_its_running_program() {
+    const QUESTION: &str = "Remove this saved entry?";
+    const LOST: Option<&str> = Some("1 running program will be lost.");
+    let mut app = App::start("close-missing", &[("a.txt", "a\n")], None);
+    let linked = app.terminal_in_new_worktree();
+    let pid = app.run_program();
+    fs::remove_dir_all(&linked).unwrap();
+    app.key("alt-cmd-w");
+    app.standing_still("AXMenu", "Worktrees");
+    for answer in ["Cancel", "OK"] {
+        app.standing_still("AXButton", "Remove topic");
+        app.click("AXButton", "Remove topic");
+        app.wait_choices(QUESTION, LOST, &["OK", "Cancel"]);
+        assert!(runs(&pid));
+        app.click("AXButton", answer);
+        app.wait_gone("AXWindow", QUESTION);
+        if answer == "Cancel" {
+            assert!(runs(&pid));
+        }
+    }
+    app.wait_for("the program to end", |_| (!runs(&pid)).then_some(()));
+}
+
+#[test]
 fn a_worktree_goes_with_its_running_program_after_one_question() {
     const LOST: &str = "WARNING: 1 running program will be lost.";
     let mut app = App::start("close-worktree", &[("a.txt", "a\n")], None);
-    let project = app.project();
-    let linked = project.with_file_name("beside");
-    let path = linked.to_str().unwrap();
-    git(
-        &project,
-        &["worktree", "add", "--quiet", "-b", "topic", path],
-    );
-    open_worktrees_menu(&mut app);
-    app.wait_element("AXGroup", "topic");
-    app.key("escape");
-    app.wait_gone("AXMenu", "Worktrees");
-    app.click("AXButton", "Add Terminal");
-    app.wait_element("AXButton", "Focus terminal");
-    app.click("AXButton", "Worktree");
-    app.click("AXMenuItem", "topic");
-    app.wait_tab_checkout("topic");
+    let linked = app.terminal_in_new_worktree();
     let pid = app.run_program();
 
     for answer in ["Cancel", "Discard"] {
-        app.key("alt-cmd-w");
-        app.standing_still("AXMenu", "Worktrees");
-        let more = app.wait_for("the actions of topic", |app| {
-            app.find_in("topic", "AXButton", "More actions")
-        });
-        app.press_at(MouseButton::Left, more.center());
-        app.click("AXMenuItem", "Discard this work\u{2026}");
-        app.wait_element("AXGroup", "Discard \u{201c}topic\u{201d}?");
+        app.ask_to_discard_topic();
         app.wait_labelled_part(LOST);
         assert!(runs(&pid));
         app.click("AXButton", answer);
