@@ -7,7 +7,7 @@
 import { matchesSearch } from '@kernel/interaction/contract'
 import { eachConnection, type WorkspaceConnection } from '@client/connections'
 import { documentStoreFor } from '@client/document'
-import { machineName, machineOf, type PairedWorkspace } from '@client/workspaces'
+import type { WorkspaceEntry } from '@client/machines'
 import { acquireAgentPanels, mergeThreads, workspaceThreads, type AgentPanelsHandle, type WorkspaceThreads } from '@services/agents/client'
 import type { MobileSearch, MobileThread, MobileUnreportedAgents, MobileWorkspace } from '../contract'
 import type { MobileClient } from './boot'
@@ -16,7 +16,7 @@ export interface MobileThreads {
   /** The threads of the connected `workspaces` that match the search, the
    *  warning for agents that report no status, and the workspaces the search
    *  matches. */
-  snapshot(entries: readonly PairedWorkspace[], workspaces: readonly MobileWorkspace[], closed: readonly Pick<MobileWorkspace, 'id' | 'name'>[]): { threads: MobileThread[]; unreportedAgents: MobileUnreportedAgents | null; search: MobileSearch }
+  snapshot(entries: readonly WorkspaceEntry[], workspaces: readonly MobileWorkspace[]): { threads: MobileThread[]; unreportedAgents: MobileUnreportedAgents | null; search: MobileSearch }
   setQuery(query: string): void
   subscribe(listener: () => void): () => void
 }
@@ -48,7 +48,7 @@ export function createMobileThreads(client: MobileClient): MobileThreads {
     }
   })
 
-  const read = (entry: PairedWorkspace): WorkspaceThreads[] => {
+  const read = (entry: WorkspaceEntry): WorkspaceThreads[] => {
     const workspace = live.get(entry.id)
     if (!workspace) return []
     const store = documentStoreFor(entry.id)
@@ -56,14 +56,14 @@ export function createMobileThreads(client: MobileClient): MobileThreads {
     return [workspaceThreads({
       workspaceId: entry.id,
       workspaceName: entry.name,
-      machineName: machineName(machineOf(entry)),
+      machineName: client.machines.machine(entry.machine)?.name ?? '',
       panels: store.getSnapshot().panels,
       agents: workspace.agents.getSnapshot(),
     })]
   }
 
   return {
-    snapshot(entries, workspaces, closed) {
+    snapshot(entries, workspaces) {
       const byId = new Map(workspaces.map((w) => [w.id, w]))
       const { threads, unreported } = mergeThreads(entries.flatMap(read))
       const search = query.trim()
@@ -90,7 +90,7 @@ export function createMobileThreads(client: MobileClient): MobileThreads {
       return {
         threads: shown,
         unreportedAgents: unreported,
-        search: { query: search, workspaceIds: [...workspaces, ...closed].filter((w) => matchesSearch(search, w.name)).map((w) => w.id) },
+        search: { query: search, workspaceIds: workspaces.filter((w) => matchesSearch(search, w.name)).map((w) => w.id) },
       }
     },
     setQuery(next) {

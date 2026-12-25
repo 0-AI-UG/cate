@@ -1,77 +1,55 @@
 // The agents of every connected workspace, live, for Threads, panels and
 // chats: each panel's agent state (the `agents.panels` channel), what
 // it last asked for (the notification events every client consumes; the
-// core's gate decides which reach the app as banners), keep-awake and this
-// device's push registration.
+// core's gate decides which reach the app as banners).
 
-import { mirrorChannel, type ChannelMirror } from '@kernel/rpc/client'
 import { eachConnection, type WorkspaceConnection } from '@client/connections'
 import { documentStoreFor, isClientAttentive } from '@client/document'
-import type { PowerState } from '@runtime/power/contract'
-import { pushCollapseId, type PushStatus } from '@runtime/push/contract'
+import { pushCollapseId } from '@runtime/push/contract'
 import { acquireAgentPanels, agentPanelTitle, onAgentsWorking } from '@services/agents/client'
 import { attachNotifications, createNotificationGate } from '@workspace/notifications/client'
 import { AGENT_HOOKS_LABELS, agentHooksIssue, agentHooksIssueText, agentPhase, type AgentPanelStates, type AgentPhase } from '@services/agents/contract'
 import type { MobileAgent, MobileBridge } from '../contract'
 import type { MobileClient } from './boot'
 
-export interface PushDevice {
-  target: string
-  key: string
-}
-
 export interface MobileAgents {
   /** The state of the workspace's agent panels. */
   agents(workspaceId: string): MobileAgent[]
-  power(workspaceId: string): PowerState | null
-  push(workspaceId: string): PushStatus | null
-  /** Where this device's pushes go: registered with every connected workspace. */
-  setPushDevice(device: PushDevice): void
-  /** Reads the workspace's push status again (after its network changed). */
-  refreshPush(workspaceId: string): void
   subscribe(listener: () => void): () => void
 }
 
-interface Live {
-  states: AgentPanelStates
+/** What this phone saw of a workspace's agents: kept while it is not in the
+ *  workspace, which its agents outlive. */
+interface Seen {
   /** What each panel's agent last asked for, until it works again. */
   attention: Map<string, string>
   since: Map<string, { phase: AgentPhase | null; at: number }>
-  power: PowerState | null
-  push: PushStatus | null
-  refreshPush(): void
 }
 
-/** How often push status is read again while pushes are blocked: Cate
- *  Connect registers a moment after network access changes. */
-const PUSH_RETRY_MS = 15_000
+interface Live extends Seen {
+  states: AgentPanelStates
+}
 
 export function createMobileAgents(client: MobileClient, bridge: MobileBridge): MobileAgents {
   const live = new Map<string, Live>()
+  const seen = new Map<string, Seen>()
   const listeners = new Set<() => void>()
-  let device: PushDevice | null = null
 
   const changed = () => {
     for (const listener of [...listeners]) listener()
   }
 
-  const runtimeIdOf = (workspaceId: string): string => {
-    const entry = client.workspaces.getSnapshot().entries.find((candidate) => candidate.id === workspaceId)
-    return entry?.kind === 'paired' ? entry.runtimeId : workspaceId
+  /** As the computer files a push about the same panel. */
+  const collapseId = (workspaceId: string, panelId: string | undefined): string => {
+    const target = client.connections.get(workspaceId)?.machine.target
+    return pushCollapseId(target?.kind === 'paired' ? target.machineId : workspaceId, panelId, Date.now())
   }
 
   const attach = (connection: WorkspaceConnection): (() => void) => {
-    const { workspaceId, runtime } = connection
-    const offs: Array<() => void> = []
-    let disposed = false
-    const entry: Live = {
-      states: {},
-      attention: new Map(),
-      since: new Map(),
-      power: null,
-      push: null,
-      refreshPush: () => {},
-    }
+    const { workspaceId } = connection
+    const kept = seen.get(workspaceId) ?? { attention: new Map(), since: new Map() }
+    seen.set(workspaceId, kept)
+    const entry: Live = { states: {}, ...kept }
     live.set(workspaceId, entry)
 
     const panels = acquireAgentPanels(workspaceId)
@@ -84,53 +62,12 @@ export function createMobileAgents(client: MobileClient, bridge: MobileBridge): 
       }
       changed()
     }
-    offs.push(panels.subscribe(takeStates), () => panels.release())
-
-    // Opened again on every connect: a stream that failed before its first
-    // event (a runtime of another build, mid-update) is not reopened.
-    let power: ChannelMirror<PowerState> | null = null
-    const watchPower = () => {
-      power?.dispose()
-      power = mirrorChannel(() => runtime.power.subscribe(undefined, { resume: true }))
-      power.subscribe((state) => {
-        entry.power = state?.snapshot ?? null
-        changed()
-      })
-    }
-    offs.push(() => power?.dispose())
-
-    let pushTimer: ReturnType<typeof setTimeout> | null = null
-    entry.refreshPush = () => {
-      if (pushTimer) clearTimeout(pushTimer)
-      pushTimer = null
-      if (!device || disposed) return
-      const { target, key } = device
-      runtime.push.register({ target, key }).then((status) => {
-        if (disposed) return
-        entry.push = status
-        changed()
-        if (status.blocked) pushTimer = setTimeout(entry.refreshPush, PUSH_RETRY_MS)
-      }, () => {})
-    }
-    offs.push(() => { if (pushTimer) clearTimeout(pushTimer) })
-
-    // On every (re)connect: keep-awake and this device's registration.
-    let wasConnected = false
-    const onConnection = () => {
-      const connected = connection.getState().kind === 'connected'
-      if (connected && !wasConnected) {
-        watchPower()
-        entry.refreshPush()
-      }
-      wasConnected = connected
-    }
-    offs.push(connection.subscribe(onConnection))
-    onConnection()
+    const off = panels.subscribe(takeStates)
     takeStates()
 
     return () => {
-      disposed = true
-      for (const off of offs.splice(0)) off()
+      off()
+      panels.release()
       if (live.get(workspaceId) === entry) live.delete(workspaceId)
       changed()
     }
@@ -147,7 +84,7 @@ export function createMobileAgents(client: MobileClient, bridge: MobileBridge): 
     isFocused: isClientAttentive,
     show(workspaceId, event) {
       void bridge('notification.show', {
-        id: pushCollapseId(runtimeIdOf(workspaceId), event.panelId, Date.now()),
+        id: collapseId(workspaceId, event.panelId),
         workspaceId,
         panelId: event.panelId ?? null,
         kind: event.kind,
@@ -166,7 +103,7 @@ export function createMobileAgents(client: MobileClient, bridge: MobileBridge): 
     gate.cancel(workspaceId, panelId)
     if (!live.get(workspaceId)?.attention.delete(panelId)) return
     changed()
-    void bridge('notification.withdraw', { id: pushCollapseId(runtimeIdOf(workspaceId), panelId, 0) }).catch(() => {})
+    void bridge('notification.withdraw', { id: collapseId(workspaceId, panelId) }).catch(() => {})
   })
 
   return {
@@ -194,13 +131,6 @@ export function createMobileAgents(client: MobileClient, bridge: MobileBridge): 
         }]
       })
     },
-    power: (workspaceId) => live.get(workspaceId)?.power ?? null,
-    push: (workspaceId) => live.get(workspaceId)?.push ?? null,
-    setPushDevice(next) {
-      device = next
-      for (const entry of live.values()) entry.refreshPush()
-    },
-    refreshPush: (workspaceId) => live.get(workspaceId)?.refreshPush(),
     subscribe(listener) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }

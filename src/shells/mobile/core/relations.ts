@@ -1,16 +1,16 @@
 // Relations for the app: each workspace's relations as
-// the app shows them, whether relations are on there (the workspace setting,
-// mirrored per connection), and the core API that edits them with the shared
+// the app shows them, whether relations are on there (its computer's setting), and the core API that edits them with the shared
 // edits (workspace/relations client) on the document mirror.
 
 import { documentStoreFor } from '@client/document'
+import { machineOf } from '@client/machines'
 import { panelDefinition } from '@client/host'
 import { canvasNodeOf, itemsOf, pairedRelations, panelEnd, relationCurve, type PanelRecord, type Relation, type RelationEnd, type WorkspaceDocument } from '@workspace/document/contract'
 import { CONTEXT_MODE_LABELS, contextFlow, flowDocument, flowPanels, flowSources, relationContextMode, type RelationContextMode, type RelationRole } from '@workspace/relations/contract'
 import { connect, disconnectSource, removeRelation, setRelationContextMode } from '@workspace/relations/client'
 import type { MobileConnected, MobileContextMode, MobileCoreMethods, MobilePanel, MobileRelation, MobileRelationCurve } from '../contract'
-import type { WorkspaceSettingsMirrors } from '@kernel/settings/client'
-import type { WorkspaceSettings } from '@panels/settings'
+import type { MachineSettingsMirrors } from '@kernel/settings/client'
+import type { MachineSettings } from '@panels/settings'
 
 type Handlers<M extends keyof MobileCoreMethods> = {
   [K in M]: (params: MobileCoreMethods[K]['params']) => Promise<MobileCoreMethods[K]['result']>
@@ -19,7 +19,7 @@ type Handlers<M extends keyof MobileCoreMethods> = {
 type RelationMethod = 'relations.connect' | 'relations.remove' | 'relations.disconnect' | 'relations.setContextMode'
 
 export interface MobileRelations {
-  /** The workspace setting `panelRelationsEnabled`; on until it is known. */
+  /** Its computer's setting `panelRelationsEnabled`; on until it is known. */
   enabled(workspaceId: string): boolean
   subscribe(listener: () => void): () => void
 }
@@ -71,9 +71,9 @@ export function relationsOf(doc: WorkspaceDocument): MobileRelation[] {
   return relations.map((relation) => ({ id: relation.id, curve: curveOf(relation) }))
 }
 
-export function createMobileRelations(settings: WorkspaceSettingsMirrors<WorkspaceSettings>): MobileRelations {
+export function createMobileRelations(settings: MachineSettingsMirrors<MachineSettings>): MobileRelations {
   return {
-    enabled: (workspaceId) => settings.of(workspaceId)?.get('panelRelationsEnabled') ?? true,
+    enabled: (workspaceId) => settings.of(machineOf(workspaceId))?.get('panelRelationsEnabled') ?? true,
     subscribe: (listener) => settings.subscribe(listener),
   }
 }

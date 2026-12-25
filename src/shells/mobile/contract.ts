@@ -12,6 +12,7 @@
 import type { CloseChoice } from '@runtime/daemon/contract'
 import type { PowerState, KeepAwakeDuration } from '@runtime/power/contract'
 import type { PushStatus } from '@runtime/push/contract'
+import type { FolderListing } from '@runtime/workspaces/contract'
 import type { AgentHooksIssue, AgentId, AgentPhase, AgentStatus, AgentStep, AgentTypeInfo, ChangedLines } from '@services/agents/contract'
 import type { BrowserCredentialSuggestion, BrowserCredentialFill, BrowserCredentialSaveInput, BrowserCredentialSaveDisposition, BrowserCredentialSaveResult, LinkOpenTarget } from '@services/browser/contract'
 import type { Point } from '@workspace/canvas/contract'
@@ -37,9 +38,9 @@ export interface MobileBridgeMethods {
   /** A secret in the Keychain (this device only), or null. */
   'keychain.get': { params: { name: string }; result: string | null }
   'keychain.set': { params: { name: string; value: string }; result: null }
-  /** `host:port` addresses of the runtime advertising `runtimeId` over mDNS
+  /** `host:port` addresses of the computer advertising `machineId` over mDNS
    *  (`_cate._tcp`); empty when none answers within `timeoutMs`. */
-  'mdns.discover': { params: { runtimeId: string; timeoutMs: number }; result: string[] }
+  'mdns.discover': { params: { machineId: string; timeoutMs: number }; result: string[] }
   /** The core started and `window.cateCore` answers. */
   'core.ready': { params: Record<string, never>; result: null }
   /** The core could not start. */
@@ -124,21 +125,22 @@ export type MobileBridge = <M extends MobileBridgeMethod>(
   params: MobileBridgeMethods[M]['params'],
 ) => Promise<MobileBridgeMethods[M]['result']>
 
-/** What the app offers for a connection state: try again
- *  (`workspaces.retry`), pair again (the join sheet), or forget the
- *  workspace (`workspaces.forget`, the core's `close` remedy). */
+/** What the app offers for a connection state: update the computer
+ *  (`machines.update`), try again (`machines.retry`, `workspaces.retry`),
+ *  pair again (the connect sheet), or forget the computer
+ *  (`machines.forget`), which only a computer's own state offers. */
 export type MobileConnectionAction = 'updateRuntime' | 'retry' | 'pair' | 'forget'
 
-/** A connection's state as the app shows it; the wording lives here once
- *  (`connectionStatus` in the client core). */
+/** How a computer or a workspace is, as the app shows it. A workspace shows
+ *  its computer's state while that is not connected. */
 export interface MobileConnection {
   kind: 'connecting' | 'connected' | 'offline' | 'incompatible' | 'stopped' | 'refused' | 'closed'
-  /** A short heading; empty when connected or closed. */
+  /** A short heading; empty when connected. */
   title: string
   text: string
   /** Main action first. */
   actions: MobileConnectionAction[]
-  /** Its runtime is being updated to this app's version (installing, then
+  /** Its computer is being updated to this app's version (installing, then
    *  restarting until it answers again). */
   updating: boolean
   /** Shared core availability: connected, with no required update or restart. */
@@ -334,13 +336,34 @@ export interface MobileAgent {
   hooks: { issue: AgentHooksIssue; label: string; text: string } | null
 }
 
-export interface MobileWorkspace {
+/** A computer this phone is connected with, once however many of its
+ *  workspaces are open. */
+export interface MobileMachine {
+  /** Its key on this phone (`MachineList`). */
   id: string
   name: string
-  runtimeId: string
-  /** Where its runtime runs, in words (`machineName`): the machine's name,
-   *  or `Remote device` until it is known. */
-  machineName: string
+  connection: MobileConnection
+  /** Keep-awake there; null while not connected. */
+  power: PowerState | null
+  /** What happens to its workspaces when the person closes Cate; null while
+   *  not connected. */
+  whenClosed: MobileWhenClosed | null
+  /** This phone's pushes from it; null while not connected or before the app
+   *  gave the core a push token. */
+  push: PushStatus | null
+}
+
+export interface MobileWorkspace {
+  id: string
+  /** The `id` of its computer (one of `machines`). */
+  machine: string
+  name: string
+  /** Its folder there. */
+  root: string
+  /** Open on its computer, on this phone or anywhere; false while the
+   *  computer is not connected. */
+  open: boolean
+  /** `closed` while it is not open on this phone. */
   connection: MobileConnection
   /** Null until the document arrives from the runtime. */
   panels: MobilePanel[] | null
@@ -349,30 +372,21 @@ export interface MobileWorkspace {
   worktrees: MobileWorktree[]
   /** Empty while not connected or while relations are off. */
   relations: MobileRelation[]
-  /** The workspace setting `panelRelationsEnabled`. */
+  /** Its computer's setting `panelRelationsEnabled`. */
   relationsEnabled: boolean
   /** Agent state for the workspace's panels. Empty while not connected. */
   agents: MobileAgent[]
-  /** Keep-awake on the runtime's machine; null while not connected. */
-  power: PowerState | null
-  /** What happens when the person closes Cate; null while not connected. */
-  whenClosed: MobileWhenClosed | null
-  /** This device's pushes from the workspace; null while not connected or
-   *  before the app gave the core a push token. */
-  push: PushStatus | null
   /** The other clients in the workspace (presence); empty while not connected. */
   others: MobileOtherClient[]
 }
 
-/** The workspace setting `keepRunningWhile` as a close choice (the
+/** A computer's setting `keepRunningWhile` as a close choice (the
  *  desktop's Availability page): finish what's running, always stay
  *  available, stop when closed (the default), or custom (set by hand). */
 export interface MobileWhenClosed {
   choice: CloseChoice | 'custom'
   /** Terminal commands count when finishing what's running. */
   commands: boolean
-  /** The runtime's machine (its host name); null until known. */
-  machine: string | null
   /** False on a server, which never sleeps; true until known. */
   machineSleeps: boolean
 }
@@ -394,7 +408,7 @@ export interface MobileThread {
   key: string
   workspaceId: string
   workspaceName: string
-  /** The workspace's `machineName`. */
+  /** Its computer's name. */
   machineName: string
   panelId: string
   panelType: string
@@ -427,7 +441,7 @@ export interface MobileUnreportedAgents {
 export interface MobileSearch {
   /** The query, trimmed; empty matches everything. */
   query: string
-  /** The workspace IDs whose names match, open workspaces followed by closed ones. */
+  /** The ids of the workspaces whose names match. */
   workspaceIds: string[]
 }
 
@@ -458,6 +472,9 @@ export interface MobileCoreState {
   /** This client's id: browser sessions name it as the source of its own
    *  navigations and tab selections. */
   clientId: string
+  machines: MobileMachine[]
+  /** The workspaces of every computer, open or not; those of one that is not
+   *  connected as it last named them. */
   workspaces: MobileWorkspace[]
   /** The threads of every connected workspace that match `search`, in
    *  workspace then panel order. */
@@ -465,9 +482,6 @@ export interface MobileCoreState {
   /** One warning for every agent that reports no status; null when none. */
   unreportedAgents: MobileUnreportedAgents | null
   search: MobileSearch
-  /** Paired workspaces closed on this phone, newest first: `workspaces.open`
-   *  brings one back. */
-  closed: { id: string; name: string }[]
   /** A workspace that must be trusted before it runs anything; the app
    *  asks and answers `workspaces.answerTrust`. Null when nothing asks. */
   trustPrompt: { workspaceId: string; label: string } | null
@@ -570,7 +584,7 @@ export interface MobileCanvasRect {
   height: number
 }
 
-export type MobileJoinResult = { ok: true; workspaceId: string } | { ok: false; message: string }
+export type MobileAddFolderResult = { ok: true; workspaceId: string } | { ok: false; message: string }
 
 export interface MobileCoreMethods {
   /** The app came to the front or went away (its scene phase): a client in
@@ -581,31 +595,47 @@ export interface MobileCoreMethods {
   'app.setAppearance': { params: { dark: boolean }; result: null }
   /** The home's search: filters `threads` and picks `search.workspaceIds`. */
   'search.set': { params: { query: string }; result: null }
-  /** Pairs from a pairing link or a typed code and opens the workspace. */
-  'workspaces.join': { params: { input: string }; result: MobileJoinResult }
+  /** Connects this phone to a computer and all its workspaces, from a
+   *  pairing link or a typed code. */
+  'machines.pair': { params: { input: string }; result: MobileActionResult }
+  /** Removes the computer and all its workspaces from this phone, with its
+   *  pinned key: connecting again takes a new code. */
+  'machines.forget': { params: { machine: string }; result: null }
+  'machines.retry': { params: { machine: string }; result: null }
+  /** Tries every computer that is not connected again. */
+  'machines.retryAll': { params: Record<string, never>; result: null }
+  /** Updates an older computer to this app's version (`runtime.update`),
+   *  which ends the terminals and running agents of all its workspaces;
+   *  resolves once it answers again. */
+  'machines.update': { params: { machine: string }; result: MobileActionResult }
+  /** Sets what happens when the person closes Cate (`keepRunningWhile`);
+   *  `commands` counts with `finish` only. */
+  'machines.setWhenClosed': { params: { machine: string; choice: CloseChoice; commands: boolean }; result: MobileActionResult }
+  /** The folders in a folder of the computer; an empty `path` is the home
+   *  folder. Rejects when it cannot be read. */
+  'machines.folders': { params: { machine: string; path: string }; result: FolderListing }
+  /** Makes a folder of the computer a workspace there. */
+  'machines.addFolder': { params: { machine: string; root: string }; result: MobileAddFolderResult }
+  /** Opens the workspace on this phone, and on its computer when it is not
+   *  open there; an untrusted one asks (`trustPrompt`). */
   'workspaces.open': { params: { workspaceId: string }; result: null }
+  /** The workspace a push names, by its computer's network id and its id
+   *  there; null when this phone does not know it. */
+  'workspaces.pushed': { params: { machineId: string; workspace: string }; result: string | null }
   /** The person's answer to `trustPrompt`. */
   'workspaces.answerTrust': { params: { trusted: boolean }; result: { ok: boolean; message?: string } }
-  /** What to ask before closing it (client/workspaces `closeWarning`), or
-   *  null when closing stops no running work. */
+  /** What to ask before closing it (`closeWarning`), or null when closing
+   *  stops no running work. */
   'workspaces.closeWarning': { params: { workspaceId: string }; result: { message: string; detail: string } | null }
-  /** Closes it on this phone, as every client closes a workspace: leaves its
-   *  runtime on purpose (by default it stops once nobody else uses it)
-   *  and drops it from the list. It stays in `closed`, to open again. */
+  /** Leaves it on this phone on purpose; its computer closes it unless
+   *  something holds it. It stays in the list. */
   'workspaces.close': { params: { workspaceId: string }; result: null }
-  /** What to ask before stopping it for everyone (client/workspaces
-   *  `stopWorkspaceWarning`): what still runs ends with it. */
+  /** What to ask before stopping it for everyone (`stopWorkspaceWarning`):
+   *  what still runs ends with it. */
   'workspaces.stopWarning': { params: { workspaceId: string }; result: { message: string; detail: string } }
-  /** Stops the workspace's runtime for everyone (`runtime.stop`), then closes it. */
-  'workspaces.stop': { params: { workspaceId: string }; result: null }
+  /** Closes the workspace on its computer for everyone. */
+  'workspaces.stop': { params: { workspaceId: string }; result: MobileActionResult }
   'workspaces.retry': { params: { workspaceId: string }; result: null }
-  /** Updates a runtime of an older version to this app's (`runtime.update`),
-   *  which ends its terminals and running agents; resolves once it answers
-   *  again. */
-  'workspaces.updateRuntime': { params: { workspaceId: string }; result: MobileActionResult }
-  /** Disconnects it and drops it from the list, deleting its pinned
-   *  runtime key: opening it again takes a new code. */
-  'workspaces.forget': { params: { workspaceId: string }; result: null }
   /** Shows a terminal panel in a view the app names `terminalId`: the PTY's
    *  grid, screen and live output, as `terminal.event`s, following the panel
    *  to each new PTY until `terminal.close`. */
@@ -789,18 +819,15 @@ export interface MobileCoreMethods {
    *  its panel id, or null. */
   'canvas.reviewArea': { params: { workspaceId: string; areaId: string }; result: string | null }
 
-  /** Sets what happens when the person closes Cate (`keepRunningWhile`);
-   *  `commands` counts with `finish` only. */
-  'runtime.setWhenClosed': { params: { workspaceId: string; choice: CloseChoice; commands: boolean }; result: MobileActionResult }
-  /** Keeps the runtime's machine awake for a while (`power.set`). */
-  'power.set': { params: { workspaceId: string; duration: KeepAwakeDuration }; result: MobileActionResult }
+  /** Keeps the computer awake for a while (`power.set`). */
+  'power.set': { params: { machine: string; duration: KeepAwakeDuration }; result: MobileActionResult }
   /** Where this device's pushes go and the key they are sealed with
-   *  (`push.register`): the core registers them with every workspace it
+   *  (`push.register`): the core registers them once with every computer it
    *  connects to. */
   'push.device': { params: { target: string; key: string }; result: null }
-  /** Turns the workspace's network access to Cate Connect, which pushes go
+  /** Turns the computer's network access to Cate Connect, which pushes go
    *  through. */
-  'push.useCateConnect': { params: { workspaceId: string }; result: MobileActionResult }
+  'push.useCateConnect': { params: { machine: string }; result: MobileActionResult }
 
   /** Loopback routing for the workspace's web views. WebKit never
    *  proxies loopback hosts, so the app listens on this phone's loopback at

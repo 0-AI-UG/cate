@@ -3,7 +3,7 @@
 // through a proxy, so the app listens on this phone's loopback at each
 // runtime port a page needs (a socket listener is a native primitive) and
 // opens a stream per connection: the runtime's machine, reached through the
-// workspace connection's `dialLoopback(port)`. Bytes cross as base64, in
+// computer's connection (`dialLoopback`). Bytes cross as base64, in
 // order: the next chunk goes once the app took the last.
 
 import type { ByteDuplex } from '@kernel/rpc/contract'
@@ -52,7 +52,7 @@ export function createMobileStreams(client: MobileClient, bridge: MobileBridge):
     async open({ streamId, workspaceId, port }) {
       const connection = client.connections.get(workspaceId)
       if (!connection) throw new Error('The workspace is not connected.')
-      const duplex: ByteDuplex = await connection.dialLoopback(port)
+      const duplex: ByteDuplex = await connection.machine.dialLoopback(port)
       let ended = false
       let queue: Uint8Array[] = []
       let sending = false

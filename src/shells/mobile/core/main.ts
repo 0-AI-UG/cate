@@ -1,6 +1,5 @@
 // The core's entry, loaded by the app's hidden web view: boot the client,
-// answer `window.cateCore.call`, push the state on every change, and name
-// each joined workspace after its runtime's folder once it connects.
+// answer `window.cateCore.call`, and push the state on every change.
 
 import type { MobileCoreMethod } from '../contract'
 import { createCoreApi } from './api'
@@ -15,7 +14,8 @@ import { createMobileStreams } from './streams'
 import { createMobileAgents } from './agents'
 import { createMobileConversations } from './conversations'
 import { createMobileRelations } from './relations'
-import { createMobileAvailability } from './availability'
+import { createMobileComputers } from './computers'
+import { createMobileOpening } from './opening'
 import { createMobileThreads } from './threads'
 import { createMobileAppearance } from './theme'
 import { installClientUi } from '@kernel/interaction'
@@ -23,8 +23,8 @@ import { createMobileClientUi } from './clientUi'
 import { createMobileLinks } from './links'
 import { installMobileCloseWork } from './close'
 import { noteClientActivity } from '@client/document'
-import { createWorkspaceSettingsMirrors } from '@kernel/settings/client'
-import { workspaceSettingsTable } from '@panels/settings'
+import { createMachineSettingsMirrors } from '@kernel/settings/client'
+import { machineSettingsTable } from '@panels/settings'
 
 declare global {
   interface Window {
@@ -40,9 +40,9 @@ async function start(): Promise<void> {
   const client = await bootMobileClient(bridge)
   const views = createMobileViews(bridge)
   const agents = createMobileAgents(client, bridge)
-  const workspaceSettings = createWorkspaceSettingsMirrors(workspaceSettingsTable)
-  const relations = createMobileRelations(workspaceSettings)
-  const availability = createMobileAvailability(client, workspaceSettings)
+  const machineSettings = createMachineSettingsMirrors(machineSettingsTable)
+  const relations = createMobileRelations(machineSettings)
+  const computers = createMobileComputers(client, machineSettings)
   const threads = createMobileThreads(client)
   const appearance = createMobileAppearance(client)
   const api = createCoreApi(client, {
@@ -51,10 +51,11 @@ async function start(): Promise<void> {
     browsers: createMobileBrowsers(views),
     buffers: createMobileBuffers(bridge),
     streams: createMobileStreams(client, bridge),
-    agents,
     conversations: createMobileConversations(bridge),
     links,
-    workspaceSettings,
+    opening: createMobileOpening(client),
+    computers,
+    machineSettings,
     threads,
     appearance,
   })
@@ -67,7 +68,7 @@ async function start(): Promise<void> {
       return JSON.stringify(await handler(JSON.parse(paramsJson)))
     },
   }
-  const parts = { agents, relations, availability, links, threads, appearance }
+  const parts = { agents, relations, computers, links, threads, appearance }
   // A change that leaves the state as it was is not pushed.
   let pushed = ''
   const push = () => {
@@ -78,6 +79,7 @@ async function start(): Promise<void> {
   }
   watchState(client, parts, push)
   push()
+  client.machines.start()
   await bridge('core.ready', {})
 }
 

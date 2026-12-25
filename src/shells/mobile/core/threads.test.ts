@@ -6,7 +6,7 @@ import type { AgentPanelStates, AgentPanelStatesChange, PanelAgentState } from '
 import type { TerminalStatusChange, TerminalStatuses } from '@services/terminal/contract'
 import { threadKey } from '@services/agents/client'
 import { MAIN_WINDOW } from '@workspace/document/contract'
-import type { PairedWorkspace } from '@client/workspaces'
+import type { WorkspaceEntry } from '@client/machines'
 import type { MobileWorkspace } from '../contract'
 import type { MobileClient } from './boot'
 import { createMobileThreads } from './threads'
@@ -28,9 +28,10 @@ function setup() {
   }
   const stopResolver = setRuntimeResolver((id) => (id === 'ws' ? (runtime as never) : null))
   const connection = { workspaceId: 'ws', runtime, getState: () => ({ kind: 'connected' }), subscribe: () => () => {} }
-  const entry: PairedWorkspace = { id: 'ws', kind: 'paired', runtimeId: 'r', name: 'cate', machineName: 'studio', endpoints: [], pairedAt: 0, lastOpenedAt: null }
+  const entry: WorkspaceEntry = { id: 'ws', machine: 'm', root: '/cate', name: 'cate', lastOpenedAt: 0, open: true, work: [], devices: [] }
   const client = {
     connections: { getSnapshot: () => [connection], subscribe: () => () => {} },
+    machines: { machine: (key: string) => (key === 'm' ? { name: 'studio' } : undefined) },
   } as unknown as MobileClient
   const ws = attachTestWorkspace('ws', buildDocument([
     add('a', { to: 'window', windowId: MAIN_WINDOW }),
@@ -38,7 +39,7 @@ function setup() {
   ]))
   const threads = createMobileThreads(client)
   const workspace = { id: 'ws', name: 'cate', panels: [], worktrees: [], agents: [] } as unknown as MobileWorkspace
-  const snapshot = () => threads.snapshot([entry], [workspace], [{ id: 'later', name: 'Archived project' }])
+  const snapshot = () => threads.snapshot([entry, { ...entry, id: 'later', name: 'Archived project', open: false }], [workspace, { ...workspace, id: 'later', name: 'Archived project' }])
   return { threads, panels, statuses, snapshot, stop: () => { ws.detach(); stopResolver() } }
 }
 
