@@ -1,31 +1,32 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react'
-import { setRuntimeResolver } from '@kernel/rpc/client'
-import type { ChannelEvent, RuntimeProxy } from '@kernel/rpc/contract'
-import { workspaceSettingsTable, type WorkspaceSettings } from '@panels/settings'
+import type { ChannelEvent } from '@kernel/rpc/contract'
+import { machineSettingsTable, type MachineSettings } from '@panels/settings'
+import { NETWORK_ACCESS } from '../../runtime/daemon'
 import { installMockClientUi } from '../../../../../test/clientUi'
-import type { WorkspaceDevice } from '@runtime/pairing/contract'
+import type { MachineDevice } from '@runtime/pairing/contract'
 import { createClientIdentity, installClientIdentity } from '@client/connections'
+import { installClientApp } from '../app'
+import { installFakeApp } from '../../../../../test/fakeClientApp'
 import { DevicesPage } from './DevicesPage'
-import { SharePanel } from './ShareDialog'
+import { ConnectDevicePanel } from './ConnectDeviceDialog'
 
-type Event = ChannelEvent<WorkspaceSettings, Partial<WorkspaceSettings>>
+type Event = ChannelEvent<MachineSettings, Partial<MachineSettings>>
 
 let host: HTMLDivElement
 let root: Root
-let uninstall: () => void
 
-function fakeRuntime(lifetimeMs = 600_000) {
-  const watchers = new Set<(list: WorkspaceDevice[]) => void>()
+function fakeMachine(lifetimeMs = 600_000) {
+  const watchers = new Set<(list: MachineDevice[]) => void>()
   let listener: ((e: Event) => void) | null = null
   let rev = 0
-  let devices: WorkspaceDevice[] = [
+  let devices: MachineDevice[] = [
     { publicKey: 'aa', fingerprint: 'fp-phone', name: 'Anton phone', admittedBy: 'pairing', addedAt: 1, lastSeen: 2 },
     { publicKey: 'bb', fingerprint: 'fp-laptop', name: 'Laptop', admittedBy: 'machineUser', addedAt: 1, lastSeen: 2 },
   ]
   const calls: string[] = []
-  const runtime = {
+  const api = {
     settings: {
       set: vi.fn(async ({ key, value }: { key: string; value: unknown }) => {
         calls.push(`set ${key}=${String(value)}`)
@@ -34,7 +35,7 @@ function fakeRuntime(lifetimeMs = 600_000) {
       subscribe: () => ({
         onEvent: (l: (e: Event) => void) => {
           listener = l
-          queueMicrotask(() => l({ kind: 'snapshot', rev, snapshot: { ...workspaceSettingsTable.defaults } }))
+          queueMicrotask(() => l({ kind: 'snapshot', rev, snapshot: { ...machineSettingsTable.defaults } }))
           return () => { listener = null }
         },
         cancel: () => {},
@@ -48,8 +49,8 @@ function fakeRuntime(lifetimeMs = 600_000) {
       }),
       // The runtime sends the list, then again on every change.
       watch: vi.fn(() => ({
-        onEvent: (l: (event: { kind: 'snapshot'; snapshot: WorkspaceDevice[] } | { kind: 'change'; change: WorkspaceDevice[] }) => void) => {
-          const watcher = (list: WorkspaceDevice[]) => l({ kind: 'change', change: list })
+        onEvent: (l: (event: { kind: 'snapshot'; snapshot: MachineDevice[] } | { kind: 'change'; change: MachineDevice[] }) => void) => {
+          const watcher = (list: MachineDevice[]) => l({ kind: 'change', change: list })
           watchers.add(watcher)
           queueMicrotask(() => l({ kind: 'snapshot', snapshot: devices }))
           return () => watchers.delete(watcher)
@@ -63,8 +64,9 @@ function fakeRuntime(lifetimeMs = 600_000) {
         return { removed: true }
       }),
     },
-  } as unknown as RuntimeProxy
-  return { runtime, calls }
+  }
+  installFakeApp({ api: { this: api } })
+  return { api, calls }
 }
 
 const button = (label: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.includes(label)) as HTMLButtonElement | undefined
@@ -81,53 +83,50 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   host.remove()
-  uninstall()
+  installClientApp(null)
   installClientIdentity(null)
 })
 
 const row = (label: string) => button(label)!
 
-describe('Share and Devices', () => {
-  it('makes nothing until an invite is picked; the invite turns on access from anywhere, then shows the code, QR and expiry', async () => {
-    const { runtime, calls } = fakeRuntime()
-    uninstall = setRuntimeResolver((id) => (id === 'w1' ? runtime : null))
+describe('Connect a Device and Devices', () => {
+  it('makes nothing until a code is asked for; it turns on access from anywhere, then shows the code, QR and expiry', async () => {
+    const { calls } = fakeMachine()
     installMockClientUi()
-    act(() => root.render(<SharePanel workspaceId="w1" />))
+    act(() => root.render(<ConnectDevicePanel machine="this" />))
     await flush()
-    expect(host.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toContain('Host computer only')
-    expect(host.textContent).toContain('Invited devices can read files and run commands as you.')
+    expect(host.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toContain(NETWORK_ACCESS[0].label)
+    expect(host.textContent).toContain('A connected device can open every workspace on this computer and use it as you.')
     expect(calls).toEqual([])
-    await act(async () => { row('Invite a device').click() })
+    await act(async () => { row('Show a code').click() })
     await flush()
     expect(calls).toEqual(['set runtimeNetwork=cateConnect', 'createSecret cateConnect'])
     expect(host.textContent).toContain('ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ23-4567')
-    expect(host.textContent).toContain('Scan with your iPhone camera, or type the code in Join Workspace')
+    expect(host.textContent).toContain('Scan with your iPhone camera, or type the code in Connect to a Computer')
     expect(host.querySelector('[data-testid="pairing-qr"] svg')).not.toBeNull()
     expect(host.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toContain('Anywhere')
-    expect(row('Invite a device').getAttribute('aria-expanded')).toBe('true')
+    expect(row('Show a code').getAttribute('aria-expanded')).toBe('true')
   })
 
   it('a digit picks a row', async () => {
-    const { runtime, calls } = fakeRuntime()
-    uninstall = setRuntimeResolver(() => runtime)
+    const { calls } = fakeMachine()
     installMockClientUi()
-    act(() => root.render(<SharePanel workspaceId="w1" />))
+    act(() => root.render(<ConnectDevicePanel machine="this" />))
     await flush()
     const list = host.querySelector('[data-list-row]')!.closest('[tabindex="-1"]:not([data-list-row])') as HTMLElement
     expect([...host.querySelectorAll<HTMLElement>('[data-list-row]')].map((row) => row.dataset.key)).toEqual(['1', '2', '3', '4'])
     await act(async () => { list.dispatchEvent(new KeyboardEvent('keydown', { key: '4', bubbles: true })) })
     await flush()
-    expect(row('Invite a device').getAttribute('aria-expanded')).toBe('true')
+    expect(row('Show a code').getAttribute('aria-expanded')).toBe('true')
     expect(calls).toEqual(['set runtimeNetwork=cateConnect', 'createSecret cateConnect'])
   })
 
   it('copies the displayed pairing code and confirms the copy', async () => {
-    const { runtime } = fakeRuntime()
-    uninstall = setRuntimeResolver(() => runtime)
+    fakeMachine()
     const ui = installMockClientUi()
-    act(() => root.render(<SharePanel workspaceId="w1" />))
+    act(() => root.render(<ConnectDevicePanel machine="this" />))
     await flush()
-    await act(async () => { row('Invite a device').click() })
+    await act(async () => { row('Show a code').click() })
     await flush()
     const copy = host.querySelector('[aria-label="Copy pairing code"]') as HTMLButtonElement
     expect(copy).not.toBeNull()
@@ -137,13 +136,12 @@ describe('Share and Devices', () => {
     expect(host.textContent).toContain('Pairing code copied')
   })
 
-  it('disables copying an expired invite', async () => {
-    const { runtime } = fakeRuntime(-1)
-    uninstall = setRuntimeResolver(() => runtime)
+  it('disables copying an expired code', async () => {
+    fakeMachine(-1)
     const ui = installMockClientUi()
-    act(() => root.render(<SharePanel workspaceId="w1" />))
+    act(() => root.render(<ConnectDevicePanel machine="this" />))
     await flush()
-    await act(async () => { row('Invite a device').click() })
+    await act(async () => { row('Show a code').click() })
     await flush()
     const copy = host.querySelector('[aria-label="Copy pairing code"]') as HTMLButtonElement
     expect(copy.disabled).toBe(true)
@@ -153,12 +151,11 @@ describe('Share and Devices', () => {
   })
 
   it('renews the code when it runs out; changing the access drops the shown code', async () => {
-    const { runtime, calls } = fakeRuntime(50)
-    uninstall = setRuntimeResolver(() => runtime)
+    const { calls } = fakeMachine(50)
     installMockClientUi({ confirm: vi.fn(async () => true) })
-    act(() => root.render(<SharePanel workspaceId="w1" />))
+    act(() => root.render(<ConnectDevicePanel machine="this" />))
     await flush()
-    await act(async () => { row('Invite a device').click() })
+    await act(async () => { row('Show a code').click() })
     await flush()
     expect(host.textContent).toContain('ABCD-EFGH')
 
@@ -170,40 +167,38 @@ describe('Share and Devices', () => {
     await act(async () => { nearby.click() })
     await flush()
     expect(host.textContent).not.toContain('ABCD-EFGH')
-    expect(row('Invite a device').getAttribute('aria-expanded')).toBe('false')
+    expect(row('Show a code').getAttribute('aria-expanded')).toBe('false')
     expect(calls.at(-1)).toBe('set runtimeNetwork=sameNetwork')
   })
 
   it('widens access at once and asks before narrowing it', async () => {
-    const { runtime, calls } = fakeRuntime()
-    uninstall = setRuntimeResolver(() => runtime)
+    const { calls } = fakeMachine()
     const ui = installMockClientUi({ confirm: vi.fn(async () => false) })
-    act(() => root.render(<SharePanel workspaceId="w1" />))
+    act(() => root.render(<ConnectDevicePanel machine="this" />))
     await flush()
     const radio = (label: string) => [...host.querySelectorAll('[role="radio"]')].find((b) => b.textContent?.includes(label)) as HTMLButtonElement
     await act(async () => { radio('Anywhere').click() })
     await flush()
     expect(calls).toEqual(['set runtimeNetwork=cateConnect'])
     expect(ui.confirm).not.toHaveBeenCalled()
-    await act(async () => { radio('Host computer only').click() })
+    await act(async () => { radio(NETWORK_ACCESS[0].label).click() })
     await flush()
     expect(ui.confirm).toHaveBeenCalled()
     expect(calls).toEqual(['set runtimeNetwork=cateConnect'])
   })
 
   it('lists every device, this one marked, and revokes after confirmation', async () => {
-    const { runtime } = fakeRuntime()
-    uninstall = setRuntimeResolver(() => runtime)
+    const { api } = fakeMachine()
     const ui = installMockClientUi({ confirm: vi.fn(async () => true) })
-    act(() => root.render(<DevicesPage workspaceId="w1" />))
+    act(() => root.render(<DevicesPage machine="this" workspaceId={null} />))
     await flush()
     expect(host.textContent).toContain('Anton phone')
     expect(host.textContent).toContain('Laptop (this device)')
-    expect(host.textContent).toContain("as this machine's user")
+    expect(host.textContent).toContain("as this computer's user")
     await act(async () => { (host.querySelector('[aria-label="Remove Anton phone"]') as HTMLButtonElement).click() })
     await flush()
     expect(ui.confirm).toHaveBeenCalled()
-    expect(runtime.pairing.revoke).toHaveBeenCalledWith({ deviceKey: 'aa' })
+    expect(api.pairing.revoke).toHaveBeenCalledWith({ deviceKey: 'aa' })
     expect(host.textContent).not.toContain('Anton phone')
     expect(host.textContent).toContain('Laptop')
   })

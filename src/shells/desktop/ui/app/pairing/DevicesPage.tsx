@@ -1,34 +1,33 @@
-// "Devices" settings page of a workspace: every device that has opened it,
-// paired or as a user of the runtime's machine, with revoke; adding one is
-// Share's. Also the one-time pairing code (QR and typed, with its expiry)
-// that Share shows under its invite.
+// The devices connected to a machine: the "Devices" settings page and the
+// list with remove the "Connect a Device" dialog shows too, and the one-time
+// pairing code (QR and typed, with its expiry) that dialog offers.
 
 import { useEffect, useRef, useState } from 'react'
 import QRCode from 'qrcode'
 import { Check, Copy, Trash2 } from 'lucide-react'
-import { useRuntime } from '../../kernel/rpc'
+import { useMachine } from '../../kernel/rpc'
 import { SecondaryButton, SearchableBlock, SettingRow, Spinner, IconButton, Button } from '../../kernel/interaction'
 import { clientUi, errorMessage } from '@kernel/interaction'
-import { setWorkspaceSetting, useWorkspaceSetting, workspaceSettingsFor } from '../../kernel/settings'
-import type { CreatedSecret, PairingMode, WorkspaceDevice } from '@runtime/pairing/contract'
+import { machineSettingsFor, setMachineSetting, useMachineSetting } from '../../kernel/settings'
+import type { CreatedSecret, PairingMode, MachineDevice } from '@runtime/pairing/contract'
 import type { SameNetworkProblem } from '@runtime/transports/contract'
 import { clientIdentity, relativeTime } from '@client/connections'
-import { useOtherClients } from '../../client/document'
+import { useMachineList } from '../../client/machines'
+import { clientApp } from '../app'
 import type { SettingsPageProps } from '../settings/registry'
 import { useUIStore } from '../state/uiStore'
 
-export function DevicesPage({ workspaceId }: SettingsPageProps): JSX.Element | null {
-  if (!workspaceId) return null
+export function DevicesPage({ machine }: SettingsPageProps): JSX.Element {
   return (
     <div className="flex flex-col gap-1">
       <SettingRow
-        label="Add a device"
-        description="Share the workspace to choose who can join and show a one-time code."
-        keywords="add device pair pairing qr code phone join network share"
+        label="Connect a device"
+        description="Choose how devices can reach the computer and show a one-time code."
+        keywords="add device pair pairing qr code phone network"
       >
-        <SecondaryButton onClick={() => useUIStore.getState().openShare(workspaceId)}>Share…</SecondaryButton>
+        <SecondaryButton onClick={() => useUIStore.getState().openConnectDevice(machine)}>Connect a Device…</SecondaryButton>
       </SettingRow>
-      <WorkspaceDevices workspaceId={workspaceId} />
+      <DeviceList machine={machine} />
     </div>
   )
 }
@@ -47,21 +46,21 @@ function useSecondsLeft(expiresAt: number | null, now: () => number = Date.now):
 }
 
 /** A one-time code, one for every device: the QR for an iPhone, the typed
- *  code for another computer. Made at once: opening the invite, under
- *  Share's line about what joining allows, is the person's consent (the
- *  runtime refuses a code without it). Network access off: it turns on
+ *  code for another computer. Made at once: showing the code, under the
+ *  dialog's line about what a connected device can do, is the person's
+ *  consent (the machine refuses a code without it). Network access off: it turns on
  *  access from anywhere first, which reaches a device on any network. The
  *  code carries the access it was made for: changing the access afterwards
  *  drops it (`onStale`). */
-export function PairingCode({ workspaceId, onSameNetworkProblem, onStale }: {
-  workspaceId: string
+export function PairingCode({ machine, onSameNetworkProblem, onStale }: {
+  machine: string
   /** Why devices could not reach this machine with the shown code, if so. */
   onSameNetworkProblem?: (problem: SameNetworkProblem | null) => void
   /** The access changed after the code was made. */
   onStale?: () => void
 }): JSX.Element {
-  const runtime = useRuntime(workspaceId)
-  const network = useWorkspaceSetting(workspaceId, 'runtimeNetwork')
+  const api = useMachine(machine)
+  const network = useMachineSetting(machine, 'runtimeNetwork')
   const [secret, setSecret] = useState<(CreatedSecret & { mode: PairingMode }) | null>(null)
   const [qrSvg, setQrSvg] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
@@ -99,18 +98,18 @@ export function PairingCode({ workspaceId, onSameNetworkProblem, onStale }: {
 
   const create = async () => {
     setCopied(false)
-    if (!runtime) return
+    if (!api) return
     setBusy(true)
     setError(null)
     setLive(false)
     try {
-      // The access as the runtime has it, not the defaults shown before it answered.
-      const settings = workspaceSettingsFor(workspaceId)
+      // The access as the machine has it, not the defaults shown before it answered.
+      const settings = machineSettingsFor(machine)
       await settings?.ready
       const current = settings?.get('runtimeNetwork') ?? network
       const mode: PairingMode = current === 'off' ? 'cateConnect' : current
-      if (current === 'off') await setWorkspaceSetting(workspaceId, 'runtimeNetwork', mode)
-      setSecret({ ...(await runtime.pairing.createSecret({ mode, acknowledged: true })), mode })
+      if (current === 'off') await setMachineSetting(machine, 'runtimeNetwork', mode)
+      setSecret({ ...(await api.pairing.createSecret({ mode, acknowledged: true })), mode })
     } catch (err) {
       setError(errorMessage(err, 'Could not create a pairing code.'))
     } finally {
@@ -119,12 +118,12 @@ export function PairingCode({ workspaceId, onSameNetworkProblem, onStale }: {
   }
 
   useEffect(() => {
-    if (started.current || !runtime) return
+    if (started.current || !api) return
     started.current = true
     void create()
-    // Made once, when the invite opens; New code makes the next.
+    // Made once, when the code opens; New code makes the next.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runtime])
+  }, [api])
 
   useEffect(() => {
     if (!secret) return
@@ -135,7 +134,7 @@ export function PairingCode({ workspaceId, onSameNetworkProblem, onStale }: {
   const problem = secret?.sameNetworkProblem ?? null
   useEffect(() => { onSameNetworkProblem?.(problem) }, [problem, onSameNetworkProblem])
 
-  // A fresh code takes over when this one runs out, while the invite is open.
+  // A fresh code takes over when this one runs out, while it is shown.
   useEffect(() => {
     if (!secret) return
     const left = secret.expiresAt - Date.now()
@@ -146,13 +145,13 @@ export function PairingCode({ workspaceId, onSameNetworkProblem, onStale }: {
   }, [secret])
 
   return (
-    // Part of the list: under its invite row, aligned with the rows, no card of its own.
+    // Part of the list: under its row, aligned with the rows, no card of its own.
     <div className="mb-1 flex items-stretch gap-3 px-2 py-1.5" aria-label="Pairing code">
       {qrSvg ? (
         <div
           className={`h-[76px] w-[76px] shrink-0 rounded-[5px] bg-white p-[3px] ${expired ? 'opacity-20' : ''}`}
           data-testid="pairing-qr"
-          // The SVG is generated locally by qrcode from the runtime's link.
+          // The SVG is generated locally by qrcode from the machine's link.
           dangerouslySetInnerHTML={{ __html: qrSvg }}
         />
       ) : (
@@ -162,9 +161,9 @@ export function PairingCode({ workspaceId, onSameNetworkProblem, onStale }: {
       )}
       <div className="flex min-w-0 flex-1 flex-col justify-center gap-1.5">
         {expired ? (
-          <Button variant="link" className="self-start text-[12px]" onClick={() => void create()} disabled={!runtime || busy}>New code</Button>
+          <Button variant="link" className="self-start text-[12px]" onClick={() => void create()} disabled={!api || busy}>New code</Button>
         ) : (
-          <span className="text-[12px] text-secondary">Scan with your iPhone camera, or type the code in Join Workspace on another computer</span>
+          <span className="text-[12px] text-secondary">Scan with your iPhone camera, or type the code in Connect to a Computer on another computer</span>
         )}
         {secret && (
           <div className="flex min-w-0 items-start gap-1">
@@ -189,35 +188,36 @@ export function PairingCode({ workspaceId, onSameNetworkProblem, onStale }: {
   )
 }
 
-export function WorkspaceDevices({ workspaceId }: { workspaceId: string }): JSX.Element {
-  const runtime = useRuntime(workspaceId)
-  const others = useOtherClients(workspaceId)
-  const [devices, setDevices] = useState<WorkspaceDevice[] | null>(null)
+/** Every device that has connected to the machine, live, with remove. */
+export function DeviceList({ machine }: { machine: string }): JSX.Element {
+  const api = useMachine(machine)
+  const { recent } = useMachineList(clientApp().machines)
+  const [devices, setDevices] = useState<MachineDevice[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const ownKey = clientIdentity().device.publicKey
-  const online = new Set([ownKey, ...others.map((client) => client.device.publicKey)])
+  const online = new Set([ownKey, ...recent.filter((entry) => entry.machine === machine).flatMap((entry) => entry.devices.map((device) => device.publicKey))])
 
   // Live: a device paired, connected or removed from another client shows
   // here too.
   useEffect(() => {
-    if (!runtime) return
-    const watch = runtime.pairing.watch(undefined, { resume: true })
+    if (!api) return
+    const watch = api.pairing.watch(undefined, { resume: true })
     watch.onEvent((event) => {
       setDevices(event.kind === 'snapshot' ? event.snapshot : event.change)
       setError(null)
     })
     watch.done.catch((err: unknown) => setError(errorMessage(err, 'Could not list the devices.')))
     return () => watch.cancel()
-  }, [runtime])
+  }, [api])
 
-  const revoke = async (device: WorkspaceDevice) => {
-    if (!runtime) return
+  const revoke = async (device: MachineDevice) => {
+    if (!api) return
     const consequence = device.admittedBy === 'pairing'
-      ? 'It can no longer open this workspace until it pairs again.'
-      : 'It is disconnected, and comes back when it opens the workspace again as a user of this machine.'
+      ? 'It can no longer connect until it pairs again with a new code.'
+      : 'It is disconnected, and comes back when it connects again as a user of the computer.'
     if (!(await clientUi().confirm(`Remove "${device.name}"? ${consequence}`))) return
     try {
-      await runtime.pairing.revoke({ deviceKey: device.publicKey })
+      await api.pairing.revoke({ deviceKey: device.publicKey })
     } catch (err) {
       clientUi().showError(errorMessage(err, 'Could not remove the device.'))
     }
@@ -227,18 +227,18 @@ export function WorkspaceDevices({ workspaceId }: { workspaceId: string }): JSX.
     <SearchableBlock keywords="devices paired revoke remove phone">
       <div className="flex flex-col gap-px">
         <span className="px-2 pb-0.5 pt-1.5 text-[11px] text-muted">
-          Devices with access{devices && devices.length > 0 && <span className="ml-1.5">{devices.length}</span>}
+          Connected devices{devices && devices.length > 0 && <span className="ml-1.5">{devices.length}</span>}
         </span>
         {error && <span className="px-2 text-xs text-danger">{error}</span>}
         {devices === null ? (
           !error && <span className="px-2"><Spinner size={12} /></span>
         ) : devices.length === 0 ? (
-          <span className="px-2 py-1 text-xs text-muted">No device has opened this workspace.</span>
+          <span className="px-2 py-1 text-xs text-muted">No device has connected yet.</span>
         ) : (
           <ul className="flex flex-col gap-px" aria-label="Devices">
             {devices.map((device) => {
               const connected = online.has(device.publicKey)
-              const how = device.admittedBy === 'pairing' ? 'Paired' : "Joined as this machine's user"
+              const how = device.admittedBy === 'pairing' ? 'Paired' : "Connected as this computer's user"
               return (
                 <li
                   key={device.publicKey}
@@ -249,7 +249,7 @@ export function WorkspaceDevices({ workspaceId }: { workspaceId: string }): JSX.
                   <span className="min-w-0 flex-1 break-words text-[13px] text-primary">
                     {device.name}
                     {device.publicKey === ownKey && <span className="text-muted"> (this device)</span>}
-                    {device.admittedBy !== 'pairing' && <span className="text-muted"> · as this machine&apos;s user</span>}
+                    {device.admittedBy !== 'pairing' && <span className="text-muted"> · as this computer&apos;s user</span>}
                   </span>
                   <span className="shrink-0 text-[12px] text-muted">{connected ? 'here now' : relativeTime(device.lastSeen)}</span>
                   <IconButton
