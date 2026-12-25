@@ -5,10 +5,10 @@ import SwiftUI
 struct CoreState: Decodable, Equatable {
     /// This client's id, as browser sessions name it.
     var clientId = ""
+    /// The computers this phone is connected with.
+    var machines: [Computer] = []
+    /// The workspaces of every computer, open or not.
     var workspaces: [WorkspaceState] = []
-    /// Paired workspaces closed on this phone, newest first; opening one
-    /// brings it back.
-    var closed: [ClosedWorkspace] = []
     /// A workspace that must be trusted before it runs anything; nil when
     /// nothing asks.
     var trustPrompt: TrustPrompt?
@@ -107,10 +107,25 @@ struct CoreTheme: Codable, Equatable {
     }
 }
 
-/// A workspace closed on this phone (`closed`).
-struct ClosedWorkspace: Decodable, Equatable, Hashable, Identifiable {
+/// A computer this phone is connected with (`MobileMachine`).
+struct Computer: Decodable, Equatable, Identifiable {
     let id: String
     let name: String
+    let connection: Connection
+    /// Keep-awake there; nil while not connected.
+    let power: PowerState?
+    /// What happens to its workspaces when the person closes Cate; nil while
+    /// not connected.
+    let whenClosed: WhenClosed?
+    /// This phone's pushes from it; nil until registered.
+    let push: PushStatus?
+}
+
+/// The folders in a folder of a computer (`machines.folders`).
+struct FolderListing: Decodable {
+    /// Absolute.
+    let path: String
+    let dirs: [String]
 }
 
 /// What to ask before closing a workspace stops running work
@@ -136,34 +151,37 @@ struct TrustPrompt: Decodable, Equatable {
 /// A workspace as the core pushes it (`MobileWorkspace`).
 struct WorkspaceState: Decodable, Equatable {
     let id: String
+    /// The id of its computer.
+    let machine: String
     let name: String
-    let runtimeId: String
-    /// Where its runtime runs, in words: the machine's name, or `Remote
-    /// device` until it is known.
-    let machineName: String
+    /// Its folder there.
+    let root: String
+    /// Open on its computer, on this phone or anywhere.
+    let open: Bool
+    /// `closed` while it is not open on this phone.
     let connection: Connection
     let panels: [Panel]?
     let worktrees: [Worktree]
     let relations: [Relation]
     let relationsEnabled: Bool
     let agents: [Agent]
-    let power: PowerState?
-    let whenClosed: WhenClosed?
-    let push: PushStatus?
     let others: [OtherClient]
 }
 
-/// A paired workspace. Each part is observed on its own, and changes only
+/// A workspace. Each part is observed on its own, and changes only
 /// when the core's push changed it: an agent's status redraws the views
 /// that show agents, not every view of the workspace.
 @MainActor
 @Observable
 final class Workspace: Identifiable {
     let id: String
+    /// The id of its computer.
+    let machine: String
     private(set) var name: String
-    private(set) var runtimeId: String
-    /// Where its runtime runs, in words.
-    private(set) var machineName: String
+    /// Its folder on the computer.
+    let root: String
+    /// Open on its computer, on this phone or anywhere.
+    private(set) var open: Bool
     private(set) var connection: Connection
     /// Nil until the document arrives from the runtime.
     private(set) var panels: [Panel]?
@@ -171,68 +189,80 @@ final class Workspace: Identifiable {
     private(set) var worktrees: [Worktree]
     /// Empty while not connected or while relations are off.
     private(set) var relations: [Relation]
-    /// The workspace setting `panelRelationsEnabled`.
+    /// Its computer's setting `panelRelationsEnabled`.
     private(set) var relationsEnabled: Bool
     /// Empty while not connected.
     private(set) var agents: [Agent]
-    /// Keep-awake on the runtime's machine; nil while not connected.
-    private(set) var power: PowerState?
-    /// What happens when the person closes Cate; nil while not connected.
-    private(set) var whenClosed: WhenClosed?
-    /// This device's pushes from the workspace; nil until registered.
-    private(set) var push: PushStatus?
     /// The other clients in the workspace; empty while not connected.
     private(set) var others: [OtherClient]
 
     init(_ state: WorkspaceState) {
         id = state.id
+        machine = state.machine
         name = state.name
-        runtimeId = state.runtimeId
-        machineName = state.machineName
+        root = state.root
+        open = state.open
         connection = state.connection
         panels = state.panels
         worktrees = state.worktrees
         relations = state.relations
         relationsEnabled = state.relationsEnabled
         agents = state.agents
-        power = state.power
-        whenClosed = state.whenClosed
-        push = state.push
         others = state.others
     }
 
     /// Takes the parts that changed.
     func update(_ state: WorkspaceState) {
         if name != state.name { name = state.name }
-        if runtimeId != state.runtimeId { runtimeId = state.runtimeId }
-        if machineName != state.machineName { machineName = state.machineName }
+        if open != state.open { open = state.open }
         if connection != state.connection { connection = state.connection }
         if panels != state.panels { panels = state.panels }
         if worktrees != state.worktrees { worktrees = state.worktrees }
         if relations != state.relations { relations = state.relations }
         if relationsEnabled != state.relationsEnabled { relationsEnabled = state.relationsEnabled }
         if agents != state.agents { agents = state.agents }
-        if power != state.power { power = state.power }
-        if whenClosed != state.whenClosed { whenClosed = state.whenClosed }
-        if push != state.push { push = state.push }
         if others != state.others { others = state.others }
     }
 }
 
-/// A workspace as the app remembers it between launches: listed at once,
-/// connecting, while the core starts.
-struct RememberedWorkspace: Codable, Equatable {
-    let id: String
-    let name: String
-    let runtimeId: String
+/// The computers and workspaces as the app remembers them between launches:
+/// listed at once while the core starts.
+struct RememberedList: Codable, Equatable {
+    struct Machine: Codable, Equatable {
+        let id: String
+        let name: String
+    }
+    struct Item: Codable, Equatable {
+        let id: String
+        let machine: String
+        let name: String
+        let root: String
+    }
+    var machines: [Machine] = []
+    var workspaces: [Item] = []
 
-    var state: WorkspaceState {
-        WorkspaceState(
-            id: id, name: name, runtimeId: runtimeId, machineName: "",
-            connection: Connection(kind: .connecting, title: "", text: "Connecting", actions: [], updating: false, usable: false),
-            panels: nil, worktrees: [], relations: [], relationsEnabled: false, agents: [],
-            power: nil, whenClosed: nil, push: nil, others: []
-        )
+    init() {}
+
+    init(_ state: CoreState) {
+        machines = state.machines.map { Machine(id: $0.id, name: $0.name) }
+        workspaces = state.workspaces.map { Item(id: $0.id, machine: $0.machine, name: $0.name, root: $0.root) }
+    }
+
+    private func connection(_ kind: Connection.Kind, _ text: String) -> Connection {
+        Connection(kind: kind, title: text, text: text, actions: [], updating: false, usable: false)
+    }
+
+    var computers: [Computer] {
+        machines.map { Computer(id: $0.id, name: $0.name, connection: connection(.connecting, "Connecting"), power: nil, whenClosed: nil, push: nil) }
+    }
+
+    var workspaceStates: [WorkspaceState] {
+        workspaces.map {
+            WorkspaceState(
+                id: $0.id, machine: $0.machine, name: $0.name, root: $0.root, open: false, connection: connection(.closed, "Not open"),
+                panels: nil, worktrees: [], relations: [], relationsEnabled: false, agents: [], others: []
+            )
+        }
     }
 }
 
@@ -301,15 +331,13 @@ struct PowerState: Decodable, Equatable, Hashable {
     let holding: Bool
 }
 
-/// The workspace setting `keepRunningWhile` as a close choice
+/// A computer's setting `keepRunningWhile` as a close choice
 /// (`MobileWhenClosed`).
 struct WhenClosed: Decodable, Equatable, Hashable {
     /// `finish`, `always`, `stop` or `custom` (set by hand).
     let choice: String
     /// Terminal commands count when finishing what's running.
     let commands: Bool
-    /// The runtime's machine; nil until known.
-    let machine: String?
     /// False on a server, which never sleeps.
     let machineSleeps: Bool
 }
@@ -327,14 +355,14 @@ struct Connection: Decodable, Equatable, Hashable {
     }
     /// What the app offers for the state, main action first.
     enum Action: String, Decodable {
-        case updateRuntime, retry, pair, forget
+        case updateRuntime, retry, pair
     }
     let kind: Kind
-    /// A short heading; empty when connected or closed.
+    /// A short heading; empty when connected.
     let title: String
     let text: String
     let actions: [Action]
-    /// Its runtime is being updated to this app's version.
+    /// Its computer is being updated to this app's version.
     let updating: Bool
     /// The shared core decides availability, including runtime updates.
     let usable: Bool
@@ -635,7 +663,7 @@ struct CoreNotification: Decodable {
     let body: String
 }
 
-struct JoinResult: Decodable {
+struct AddFolderResult: Decodable {
     let ok: Bool
     let workspaceId: String?
     let message: String?

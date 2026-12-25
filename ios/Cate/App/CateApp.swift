@@ -3,7 +3,7 @@
 // workspaces on one navigation stack that opens chats, workspaces and panels.
 // A pairing link (the QR code's
 // universal link scanned with the Camera app, or `cate://pair` from its web
-// page) opens the join sheet; a notification opens its agent's chat.
+// page) opens the connect sheet; a notification opens its agent's chat.
 
 import SwiftUI
 
@@ -39,13 +39,14 @@ struct RootView: View {
     @Environment(Notifier.self) private var notifier
     @Environment(\.scenePhase) private var scenePhase
     @State private var path = NavigationPath()
-    @State private var joining: JoinRequest?
+    @State private var connecting: ConnectRequest?
 
     var body: some View {
         NavigationStack(path: $path) {
-            HomeView(join: join)
+            HomeView(connect: connect)
                 .navigationDestination(for: String.self) { WorkspaceView(workspaceId: $0) }
                 .navigationDestination(for: DeviceSettingsRoute.self) { _ in DeviceSettingsView() }
+                .navigationDestination(for: ComputerRoute.self) { ComputerView(id: $0.id) }
                 .navigationDestination(for: SettingsRoute.self) { SettingsView(workspaceId: $0.workspaceId) }
                 .navigationDestination(for: PanelRoute.self) { PanelView(route: $0) }
                 .navigationDestination(for: CanvasPanelRoute.self) { route in
@@ -56,20 +57,20 @@ struct RootView: View {
                 .navigationDestination(for: NewAgentRoute.self) { AgentChatView(workspaceId: $0.workspaceId, panelId: nil, placement: $0.placement) }
         }
         .environment(\.navigate) { path.append($0) }
-        .environment(\.joinWorkspace, join)
-        .sheet(item: $joining) { request in
-            JoinView(link: request.link) { workspaceId in
-                joining = nil
-                show(workspaceId)
+        .environment(\.goHome) { path = NavigationPath() }
+        .environment(\.connectComputer, connect)
+        .sheet(item: $connecting) { request in
+            ConnectView(link: request.link) {
+                connecting = nil
+                path = NavigationPath()
             }
         }
         .onChange(of: notifier.route) { _, route in
             guard let route else { return }
             notifier.route = nil
-            show(route)
-            if core.workspace(route.workspaceId)?.connection.usable != true {
-                Task { await core.open(route.workspaceId) }
-            }
+            var next = NavigationPath()
+            next.append(route)
+            path = next
         }
         .modifier(CorePrompts())
         // The core's notification gate shows no banner while the app is in
@@ -79,12 +80,9 @@ struct RootView: View {
         }
         .onOpenURL { url in
             guard QRScanner.isPairingLink(url.absoluteString) else { return }
-            joining = JoinRequest(link: url.absoluteString)
+            connecting = ConnectRequest(link: url.absoluteString)
         }
-        // Connected to every workspace, their agents' threads and
-        // notifications arrive while the app runs.
-        .task(id: core.ready) { if core.ready { await core.openAll() } }
-        .onChange(of: core.workspaces.isEmpty, initial: true) { _, empty in if !empty { notifier.askIfNeeded() } }
+        .onChange(of: core.computers.isEmpty, initial: true) { _, empty in if !empty { notifier.askIfNeeded() } }
         .overlay {
             if let failure = core.failure {
                 ContentUnavailableView("Cate could not start", systemImage: "exclamationmark.triangle", description: Text(failure))
@@ -94,15 +92,8 @@ struct RootView: View {
         .themed(core)
     }
 
-    private func join() {
-        joining = JoinRequest(link: nil)
-    }
-
-    /// Opens an external destination directly from the home screen.
-    private func show(_ route: some Hashable) {
-        var next = NavigationPath()
-        next.append(route)
-        path = next
+    private func connect() {
+        connecting = ConnectRequest(link: nil)
     }
 }
 
@@ -142,7 +133,7 @@ private struct CorePrompts: ViewModifier {
     }
 }
 
-struct JoinRequest: Identifiable {
+struct ConnectRequest: Identifiable {
     let id = UUID()
     let link: String?
 }
@@ -164,8 +155,10 @@ struct HiddenCoreView: UIViewRepresentable {
 }
 
 extension EnvironmentValues {
-    /// Opens the join sheet (pairing again from a refused workspace).
-    @Entry var joinWorkspace: () -> Void = {}
+    /// Opens the connect sheet (pairing again with a computer that refuses).
+    @Entry var connectComputer: () -> Void = {}
+    /// Back to the home screen: what was on screen is gone.
+    @Entry var goHome: () -> Void = {}
     /// Opens a route's screen on the app's navigation stack.
     @Entry var navigate: (any Hashable) -> Void = { _ in }
 }

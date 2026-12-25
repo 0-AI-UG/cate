@@ -6,7 +6,7 @@
 // picked on its map. On a canvas the bottom bar starts a new agent there.
 // The title menu adds a surface picker to the dock, opens the selected
 // panel's agent chat, starts an agent or closes the panel. Workspace settings show who
-// else is here, the computer it runs on, and closing or stopping it.
+// else is here, and closing or stopping it.
 
 import SwiftUI
 import UIKit
@@ -25,6 +25,8 @@ struct WorkspaceView: View {
     @Environment(\.navigate) private var navigate
     /// The dock panels shown last, the one on screen last; they stay open.
     @State private var kept: [String] = []
+    /// It was asked to open: closed from then on means it stayed closed.
+    @State private var asked = false
 
     /// How many dock panels stay open, the one on screen included.
     private static let keptCount = 3
@@ -66,6 +68,8 @@ struct WorkspaceView: View {
                         if !connected { ConnectionBanner(workspace: workspace) }
                     }
                 }
+            } else if let workspace, workspace.connection.kind == .closed, !asked {
+                ProgressView("Opening the workspace.")
             } else if let workspace {
                 ConnectionState(workspace: workspace)
             } else {
@@ -162,7 +166,12 @@ struct WorkspaceView: View {
             guard let selected else { return }
             kept = Array((kept.filter { $0 != selected } + [selected]).suffix(Self.keptCount))
         }
-        .task { await core.open(workspaceId) }
+        .task {
+            await core.open(workspaceId)
+            // The state that shows it opening comes a moment later.
+            try? await Task.sleep(for: .milliseconds(500))
+            asked = true
+        }
         // Each warm holds the sessions a while; renewed while the workspace is open.
         .task(id: connected ? docked.map(\.id) : []) {
             while connected, !Task.isCancelled {
@@ -173,11 +182,11 @@ struct WorkspaceView: View {
     }
 
     /// Under the title: the connection's words until the workspace's
-    /// panels arrive, then the machine it runs on and its dock's panels.
+    /// panels arrive, then its computer and its dock's panels.
     private func subtitle(_ workspace: Workspace, panels: Int) -> String {
         guard workspace.panels != nil else { return workspace.connection.text }
         let count = panels == 1 ? "1 panel" : "\(panels) panels"
-        return workspace.machineName.isEmpty ? count : "\(workspace.machineName) · \(count)"
+        return [core.computer(workspace.machine)?.name, count].compactMap(\.self).joined(separator: " · ")
     }
 }
 
@@ -243,9 +252,9 @@ private struct ConnectionState: View {
                 Text(workspace.connection.text)
             } actions: {
                 if workspace.connection.kind == .closed {
-                    Button("Connect") { Task { await core.open(workspace.id) } }.buttonStyle(.glassProminent)
+                    Button("Open") { Task { await core.open(workspace.id) } }.buttonStyle(.glassProminent)
                 } else {
-                    ConnectionActions(workspace: workspace)
+                    ConnectionActions(connection: workspace.connection, computer: workspace.machine, workspace: workspace.id)
                 }
             }
         }
@@ -260,7 +269,7 @@ private struct ConnectionBanner: View {
     var body: some View {
         HStack(spacing: 10) {
             ConnectionLabel(connection: workspace.connection)
-            ConnectionActions(workspace: workspace, compact: true)
+            ConnectionActions(connection: workspace.connection, computer: workspace.machine, workspace: workspace.id, compact: true)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
@@ -273,15 +282,17 @@ struct SettingsRoute: Hashable {
     let workspaceId: String
 }
 
-/// A workspace's settings: its connection, who else is here, the computer it
-/// runs on, and closing or stopping it. This device's own are on the home screen
-/// (`DeviceSettingsView`).
+/// A workspace's settings: its connection, who else is here, its computer
+/// (`ComputerView` has what belongs to that), and closing or stopping it. This
+/// device's own are on the home screen (`DeviceSettingsView`).
 struct SettingsView: View {
     @Environment(CoreHost.self) private var core
     @Environment(\.palette) private var palette
     let workspaceId: String
     @State private var closing: String?
     @State private var stopWarning: WorkspaceWarning?
+    @State private var failure: OpFailure?
+    @Environment(\.goHome) private var goHome
 
     var body: some View {
         let workspace = core.workspace(workspaceId)
@@ -291,9 +302,9 @@ struct SettingsView: View {
                     Section {
                         ConnectionLabel(connection: workspace.connection)
                         if workspace.connection.kind == .closed {
-                            Button("Connect") { Task { await core.open(workspaceId) } }
+                            Button("Open") { Task { await core.open(workspaceId) } }
                         } else {
-                            ConnectionActions(workspace: workspace, compact: true)
+                            ConnectionActions(connection: workspace.connection, computer: workspace.machine, workspace: workspace.id, compact: true)
                         }
                     }
                     if !workspace.others.isEmpty {
@@ -301,15 +312,24 @@ struct SettingsView: View {
                             PresenceRow(others: workspace.others)
                         }
                     }
-                    if let whenClosed = workspace.whenClosed {
-                        AvailabilitySection(workspaceId: workspace.id, whenClosed: whenClosed)
-                    }
-                    if workspace.power != nil || workspace.push != nil {
-                        ComputerSection(workspace: workspace)
+                    if let computer = core.computer(workspace.machine) {
+                        Section {
+                            NavigationLink(value: ComputerRoute(id: computer.id)) {
+                                LabeledContent {
+                                    Text(computer.name)
+                                } label: {
+                                    Label("Computer", systemImage: "desktopcomputer")
+                                }
+                            }
+                        } footer: {
+                            Text(workspace.root)
+                        }
                     }
                     Section {
-                        Button("Close Workspace", systemImage: "xmark.circle") { closing = workspaceId }
-                        if workspace.connection.kind == .connected {
+                        if workspace.connection.kind != .closed {
+                            Button("Close Workspace", systemImage: "xmark.circle") { closing = workspaceId }
+                        }
+                        if workspace.open {
                             Button("Stop Workspace", systemImage: "stop.circle", role: .destructive) {
                                 Task { stopWarning = await core.stopWarning(workspaceId) }
                             }
@@ -322,16 +342,24 @@ struct SettingsView: View {
         .scrollContentBackground(.hidden)
         .background(palette.background)
         .navigationTitle("Settings")
-        .closeDialog($closing)
+        .closeDialog($closing, closed: goHome)
+        .alert(item: $failure) { Alert(title: Text($0.message)) }
         .alert(
             stopWarning?.message ?? "",
             isPresented: Binding(get: { stopWarning != nil }, set: { if !$0 { stopWarning = nil } }),
             presenting: stopWarning
         ) { _ in
-            Button("Stop", role: .destructive) { Task { await core.stop(workspaceId) } }
+            Button("Stop", role: .destructive) { stop() }
             Button("Cancel", role: .cancel) {}
         } message: { warning in
             Text(warning.detail)
+        }
+    }
+
+    private func stop() {
+        Task {
+            let result = await core.stop(workspaceId)
+            if result.ok { goHome() } else { failure = OpFailure(message: result.message ?? "Could not stop the workspace.") }
         }
     }
 }
@@ -386,174 +414,19 @@ private struct PresenceRow: View {
     }
 }
 
-/// What happens to the workspace once it is closed, as the
-/// desktop's Availability page offers it: finish what's running, always stay
-/// available or stop it (the default), worded for the machine (one that sleeps, or a
-/// server). This phone reaches it only while it runs.
-private struct AvailabilitySection: View {
-    @Environment(CoreHost.self) private var core
-    let workspaceId: String
-    let whenClosed: WhenClosed
-    @State private var failure: OpFailure?
-
-    private var machine: String { whenClosed.machine ?? "the computer" }
-    private var server: Bool { !whenClosed.machineSleeps }
-
-    private var choices: [(value: String, label: String)] {
-        let always = (value: "always", label: server ? "Always stay available (recommended)" : "Always stay available")
-        // A server is meant to stay available: that comes first.
-        var list = server ? [always] : []
-        list.append((value: "stop", label: "Stop it"))
-        list.append((value: "finish", label: "Finish what's running, then stop"))
-        if !server { list.append(always) }
-        if whenClosed.choice == "custom" { list.append((value: "custom", label: "Custom")) }
-        return list
-    }
-
-    private var description: String {
-        let work = whenClosed.commands ? "Agents and commands" : "Agents"
-        switch whenClosed.choice {
-        case "finish":
-            return server
-                ? "\(work) keep going until they are done, then it stops. Opening it over SSH starts it again."
-                : "\(work) keep going until they are done. \(machine) stays awake until then, then sleeps as usual."
-        case "always":
-            return server
-                ? "Keeps running so you can connect from any device at any time."
-                : "Keeps running and keeps \(machine) awake, so this phone can connect at any time. Uses more battery."
-        case "stop":
-            return "Stops once no device uses it: closing it in Cate stops it."
-        default:
-            return "Set by hand in the workspace's settings.json. Picking another option replaces it."
-        }
-    }
-
-    var body: some View {
-        Section {
-            Picker("After closing", selection: Binding(
-                get: { whenClosed.choice },
-                set: { choice in if choice != "custom" { set(choice, commands: true) } }
-            )) {
-                ForEach(choices, id: \.value) { Text($0.label).tag($0.value) }
-            }
-            if whenClosed.choice == "finish" {
-                Toggle("Include terminal commands", isOn: Binding(
-                    get: { whenClosed.commands },
-                    set: { set("finish", commands: $0) }
-                ))
-            }
-        } header: {
-            Text("Availability")
-        } footer: {
-            if whenClosed.choice == "always" {
-                Text(description)
-            } else {
-                Text("\(description) This phone cannot connect once the workspace stops\(server ? "" : " or \(machine) sleeps").")
-            }
-        }
-        .alert(item: $failure) { Alert(title: Text($0.message)) }
-    }
-
-    private func set(_ choice: String, commands: Bool) {
-        Task {
-            let result = await core.action("runtime.setWhenClosed", ["workspaceId": workspaceId, "choice": choice, "commands": commands])
-            if !result.ok { failure = OpFailure(message: result.message ?? "Could not change the setting.") }
-        }
-    }
-}
-
-/// The runtime's machine: keep it awake while you are away, and whether this
-/// phone gets alerts from the workspace when the app is closed.
-private struct ComputerSection: View {
-    @Environment(CoreHost.self) private var core
-    @Environment(\.palette) private var palette
-    let workspace: Workspace
-    @State private var failure: OpFailure?
-
-    private static let durations: [(label: String, minutes: Int?)] = [
-        ("30 minutes", 30), ("1 hour", 60), ("5 hours", 300), ("Until turned off", nil),
-    ]
-
-    var body: some View {
-        Section {
-            if let power = workspace.power {
-                Menu {
-                    ForEach(Self.durations, id: \.label) { duration in
-                        Button(duration.label) { setPower(duration.minutes.map { $0 as Any } ?? NSNull()) }
-                    }
-                    if power.requested {
-                        Button("Turn Off", role: .destructive) { setPower(false) }
-                    }
-                } label: {
-                    LabeledContent {
-                        powerLabel(power)
-                    } label: {
-                        Label("Keep awake", systemImage: power.holding ? "cup.and.saucer.fill" : "cup.and.saucer")
-                    }
-                }
-                .foregroundStyle(palette.textPrimary)
-            }
-            if let push = workspace.push {
-                LabeledContent {
-                    Text(push.blocked == nil && push.registered ? "On" : push.blocked == "cateConnectOff" ? "Off" : "Unavailable")
-                } label: {
-                    Label("Alerts while away", systemImage: "bell.badge")
-                }
-                if push.blocked == "cateConnectOff" {
-                    Button("Turn On Cate Connect") {
-                        Task {
-                            let result = await core.action("push.useCateConnect", ["workspaceId": workspace.id])
-                            if !result.ok { failure = OpFailure(message: result.message ?? "Could not turn on Cate Connect.") }
-                        }
-                    }
-                }
-            }
-        } header: {
-            Text("This computer")
-        } footer: {
-            if workspace.push?.blocked == "cateConnectOff" {
-                Text("Alerts reach this phone through Cate Connect when the app is closed. The workspace's network access is on the same network only.")
-            } else if workspace.push?.blocked == "serviceUnavailable" {
-                Text("Cate Connect is not sending alerts right now. Agents still show here while the app is open.")
-            } else if workspace.power?.busy == true {
-                Text("Kept awake by what happens when you close Cate.")
-            }
-        }
-        .alert(item: $failure) { Alert(title: Text($0.message)) }
-    }
-
-    @ViewBuilder
-    private func powerLabel(_ power: PowerState) -> some View {
-        if power.requested, let endsAt = power.endsAt {
-            Text("until \(Date(timeIntervalSince1970: endsAt / 1_000), style: .time)")
-        } else if power.requested {
-            Text("On")
-        } else if power.busy {
-            Text("Automatic")
-        } else {
-            Text("Off")
-        }
-    }
-
-    private func setPower(_ duration: Any) {
-        Task {
-            let result = await core.action("power.set", ["workspaceId": workspace.id, "duration": duration])
-            if !result.ok { failure = OpFailure(message: result.message ?? "Could not keep the computer awake.") }
-        }
-    }
-}
-
 extension View {
     /// Closes the workspace `workspaceId` names, asking first, in the core's
     /// words, when that stops running work (as every client closes one).
-    func closeDialog(_ workspaceId: Binding<String?>) -> some View {
-        modifier(CloseDialog(workspaceId: workspaceId))
+    /// `closed` runs once it is.
+    func closeDialog(_ workspaceId: Binding<String?>, closed: @escaping () -> Void = {}) -> some View {
+        modifier(CloseDialog(workspaceId: workspaceId, closed: closed))
     }
 }
 
 private struct CloseDialog: ViewModifier {
     @Environment(CoreHost.self) private var core
     @Binding var workspaceId: String?
+    let closed: () -> Void
     @State private var warning: (id: String, warning: WorkspaceWarning)?
 
     func body(content: Content) -> some View {
@@ -564,7 +437,7 @@ private struct CloseDialog: ViewModifier {
                     if let found = await core.closeWarning(id) {
                         warning = (id, found)
                     } else {
-                        await core.close(id)
+                        await close(id)
                     }
                     workspaceId = nil
                 }
@@ -574,40 +447,48 @@ private struct CloseDialog: ViewModifier {
                 isPresented: Binding(get: { warning != nil }, set: { if !$0 { warning = nil } }),
                 presenting: warning
             ) { pending in
-                Button("Stop and Close", role: .destructive) { Task { await core.close(pending.id) } }
+                Button("Stop and Close", role: .destructive) { Task { await close(pending.id) } }
                 Button("Cancel", role: .cancel) {}
             } message: { pending in
                 Text(pending.warning.detail)
             }
     }
+
+    private func close(_ id: String) async {
+        await core.close(id)
+        closed()
+    }
 }
 
-/// The actions the core offers for a connection state, main action first.
+/// The actions the core offers for the state of a computer, or of a
+/// `workspace` on it, main action first.
 struct ConnectionActions: View {
     @Environment(CoreHost.self) private var core
-    @Environment(\.joinWorkspace) private var join
-    let workspace: Workspace
+    @Environment(\.connectComputer) private var connect
+    let connection: Connection
+    let computer: String
+    var workspace: String?
     var compact = false
-    /// Asking before an update ends the workspace's terminals and agents.
+    /// Asking before an update ends the computer's terminals and agents.
     @State private var confirmingUpdate = false
     @State private var updateFailure: String?
 
     var body: some View {
-        if workspace.connection.updating {
-            ProgressView(compact ? "Updating" : "Updating the runtime")
+        if connection.updating {
+            ProgressView(compact ? "Updating" : "Updating Cate on the computer")
                 .controlSize(compact ? .small : .regular)
         } else {
-            ForEach(Array(workspace.connection.actions.enumerated()), id: \.element) { index, action in
+            ForEach(Array(connection.actions.enumerated()), id: \.element) { index, action in
                 button(action)
                     .buttonStyle(index == 0 && !compact ? AnyPrimitiveButtonStyle(.glassProminent) : AnyPrimitiveButtonStyle(.glass))
                     .controlSize(compact ? .small : .regular)
             }
-            .confirmationDialog("Update the runtime?", isPresented: $confirmingUpdate, titleVisibility: .visible) {
-                Button("Update Runtime", role: .destructive) { updateRuntime() }
+            .confirmationDialog("Update Cate on the computer?", isPresented: $confirmingUpdate, titleVisibility: .visible) {
+                Button("Update", role: .destructive) { update() }
             } message: {
-                Text("Updating ends the workspace's terminals and running agents for everyone connected to it.")
+                Text("Updating ends the terminals and running agents of all its workspaces, for everyone in them.")
             }
-            .alert("The runtime was not updated", isPresented: Binding(get: { updateFailure != nil }, set: { if !$0 { updateFailure = nil } })) {
+            .alert("The computer was not updated", isPresented: Binding(get: { updateFailure != nil }, set: { if !$0 { updateFailure = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text(updateFailure ?? "")
@@ -615,19 +496,18 @@ struct ConnectionActions: View {
         }
     }
 
-    private func updateRuntime() {
+    private func update() {
         Task {
-            let result = await core.updateRuntime(workspace.id)
-            if !result.ok { updateFailure = result.message ?? "The runtime did not answer." }
+            let result = await core.update(computer: computer)
+            if !result.ok { updateFailure = result.message ?? "The computer did not answer." }
         }
     }
 
     @ViewBuilder private func button(_ action: Connection.Action) -> some View {
         switch action {
-        case .updateRuntime: Button(compact ? "Update" : "Update Runtime") { confirmingUpdate = true }
-        case .retry: Button(compact ? "Retry" : "Try Again") { Task { await core.retry(workspace.id) } }
-        case .pair: Button("Pair Again", action: join)
-        case .forget: Button("Forget", role: .destructive) { Task { await core.forget(workspace.id) } }
+        case .updateRuntime: Button(compact ? "Update" : "Update Computer") { confirmingUpdate = true }
+        case .retry: Button(compact ? "Retry" : "Try Again") { Task { if let workspace { await core.retry(workspace) } else { await core.retry(computer: computer) } } }
+        case .pair: Button("Pair Again", action: connect)
         }
     }
 }

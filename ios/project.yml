@@ -94,7 +94,7 @@ targets:
             CFBundleURLSchemes:
               - cate
         # Same network: the LAN WebSocket and mDNS `_cate._tcp`.
-        NSLocalNetworkUsageDescription: Cate connects to workspaces running on computers on your network.
+        NSLocalNetworkUsageDescription: Cate connects to your computers on this network.
         NSBonjourServices:
           - _cate._tcp
         # Runtimes speak plain ws:// on the LAN; Noise secures every frame.

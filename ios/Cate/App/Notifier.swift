@@ -48,7 +48,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             UNNotificationCategory(identifier: NotificationCategory.notice, actions: [], intentIdentifiers: []),
         ])
         // Already allowed: get the push token now. Asking waits until there
-        // is a workspace whose agents could notify (`askIfNeeded`).
+        // is a computer whose agents could notify (`askIfNeeded`).
         Task {
             if await center.notificationSettings().authorizationStatus == .authorized {
                 UIApplication.shared.registerForRemoteNotifications()
@@ -56,7 +56,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// Asks once to notify, when a paired workspace makes it worth it.
+    /// Asks once to notify, when a computer is connected.
     func askIfNeeded() {
         Task {
             let center = UNUserNotificationCenter.current()
@@ -76,7 +76,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     /// Gives the core where this phone's pushes go (its APNs target, which
     /// only Cate Connect reads) and the key they are sealed with; it
-    /// registers them with every workspace it connects to.
+    /// registers them with every computer it connects to.
     private func sendDevice() async {
         guard let core, let token else { return }
         let key = PushKey.loadOrCreate().withUnsafeBytes { Data($0) }.base64EncodedString()
@@ -112,12 +112,15 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// What a notification names, taken out of its user info.
     private struct Subject: Sendable {
         let workspaceId: String?
-        let runtimeId: String?
+        /// A push names its computer and the workspace's id there.
+        let machineId: String?
+        let pushedWorkspace: String?
         let panelId: String?
 
         init(_ info: [AnyHashable: Any]) {
             workspaceId = info["workspaceId"] as? String
-            runtimeId = info["runtimeId"] as? String
+            machineId = info["machineId"] as? String
+            pushedWorkspace = info["workspace"] as? String
             panelId = info["panelId"] as? String
         }
     }
@@ -126,11 +129,13 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let identifier = notification.request.identifier
         let pushed = notification.request.trigger is UNPushNotificationTrigger
         let subject = Subject(notification.request.content.userInfo)
-        return await MainActor.run {
-            if pushed, shown[identifier].map({ $0 > Date().addingTimeInterval(-120) }) == true { return [] }
-            if let route = route(subject), route == viewing { return [] }
-            return [.banner, .list, .sound]
-        }
+        return await present(subject, identifier: identifier, pushed: pushed)
+    }
+
+    private func present(_ subject: Subject, identifier: String, pushed: Bool) async -> UNNotificationPresentationOptions {
+        if pushed, shown[identifier].map({ $0 > Date().addingTimeInterval(-120) }) == true { return [] }
+        if let viewing, viewing.panelId == subject.panelId, let core, await resolve(subject, core: core) == viewing { return [] }
+        return [.banner, .list, .sound]
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
@@ -153,25 +158,13 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// The session a notification is about: a banner names the workspace, a
-    /// push its runtime (the core's state may still be loading).
+    /// push its computer and the workspace there.
     private func resolve(_ subject: Subject, core: CoreHost) async -> AgentRoute? {
         guard let panelId = subject.panelId else { return nil }
         if let workspaceId = subject.workspaceId { return AgentRoute(workspaceId: workspaceId, panelId: panelId) }
-        guard let runtimeId = subject.runtimeId else { return nil }
-        for _ in 0..<50 {
-            if let workspace = core.workspace(runtimeId: runtimeId) { return AgentRoute(workspaceId: workspace.id, panelId: panelId) }
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        return nil
-    }
-
-    private func route(_ subject: Subject) -> AgentRoute? {
-        guard let panelId = subject.panelId else { return nil }
-        if let workspaceId = subject.workspaceId { return AgentRoute(workspaceId: workspaceId, panelId: panelId) }
-        if let runtimeId = subject.runtimeId, let workspace = core?.workspace(runtimeId: runtimeId) {
-            return AgentRoute(workspaceId: workspace.id, panelId: panelId)
-        }
-        return nil
+        guard let machineId = subject.machineId, let workspace = subject.pushedWorkspace,
+              let workspaceId = await core.pushedWorkspace(machineId: machineId, workspace: workspace) else { return nil }
+        return AgentRoute(workspaceId: workspaceId, panelId: panelId)
     }
 }
 

@@ -1,16 +1,16 @@
-// Joining a workspace: scan the pairing QR code another device shows
-// (Share → Create code, or `cate serve`), or type its code. The
+// Connecting this phone to a computer and all its workspaces, once per
+// computer: scan the pairing QR code the computer shows, or type its code. The
 // QR code's pairing link is only ever scanned, here or by the Camera app
 // (which opens Cate with it, `link`); it is never typed or pasted.
 
 import SwiftUI
 
-struct JoinView: View {
+struct ConnectView: View {
     @Environment(CoreHost.self) private var core
     @Environment(\.dismiss) private var dismiss
-    /// A scanned link that opened the app: join with it at once.
+    /// A scanned link that opened the app: connect with it at once.
     let link: String?
-    let joined: (String) -> Void
+    let connected: () -> Void
 
     @State private var code = ""
     @State private var busy = false
@@ -24,7 +24,7 @@ struct JoinView: View {
             Form {
                 if busy && link != nil {
                     Section {
-                        LabeledContent("Joining the workspace") { ProgressView() }
+                        LabeledContent("Connecting to the computer") { ProgressView() }
                     }
                 } else {
                     if QRScanner.isAvailable {
@@ -40,7 +40,7 @@ struct JoinView: View {
                             .autocorrectionDisabled()
                             .lineLimit(2...3)
                             .disabled(busy)
-                            .onSubmit { Task { await joinWithCode() } }
+                            .onSubmit { Task { await connectWithCode() } }
                         if UIPasteboard.general.hasStrings {
                             Button("Paste", systemImage: "doc.on.clipboard") {
                                 code = UIPasteboard.general.string ?? code
@@ -50,7 +50,7 @@ struct JoinView: View {
                     } header: {
                         Text(QRScanner.isAvailable ? "Or type the code" : "Pairing code")
                     } footer: {
-                        Text("On a computer with the workspace open, click Share and create a code, or run `cate serve` in the workspace.")
+                        Text("Connects this phone to a computer and all its workspaces. On the computer, click Share in Cate and create a code, or run `cate serve`.")
                     }
                 }
                 if let error {
@@ -59,7 +59,7 @@ struct JoinView: View {
             }
             .scrollContentBackground(.hidden)
             .background(.theme(\.background))
-            .navigationTitle("Join a workspace")
+            .navigationTitle("Connect a computer")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -69,14 +69,14 @@ struct JoinView: View {
                     if busy {
                         ProgressView()
                     } else {
-                        Button("Join") { Task { await joinWithCode() } }.disabled(trimmedCode.isEmpty)
+                        Button("Connect") { Task { await connectWithCode() } }.disabled(trimmedCode.isEmpty)
                     }
                 }
             }
             .fullScreenCover(isPresented: $scanning) {
                 QRScannerView { scanned in
                     scanning = false
-                    Task { await join(scanned) }
+                    Task { await connect(scanned) }
                 } cancel: {
                     scanning = false
                 }
@@ -84,28 +84,28 @@ struct JoinView: View {
         }
         .interactiveDismissDisabled(busy)
         .task {
-            if let link { await join(link) }
+            if let link { await connect(link) }
         }
     }
 
-    private func joinWithCode() async {
+    private func connectWithCode() async {
         guard !trimmedCode.isEmpty, !busy else { return }
         if QRScanner.isPairingLink(trimmedCode) {
             error = "That is the QR code's link. Scan the QR code, or type the code shown below it."
             return
         }
-        await join(trimmedCode)
+        await connect(trimmedCode)
     }
 
-    private func join(_ input: String) async {
+    private func connect(_ input: String) async {
         busy = true
         error = nil
-        let result = await core.join(input)
+        let result = await core.pair(input)
         busy = false
-        if result.ok, let id = result.workspaceId {
-            joined(id)
+        if result.ok {
+            connected()
         } else {
-            error = result.message ?? "Could not join."
+            error = result.message ?? "Could not connect."
         }
     }
 }

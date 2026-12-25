@@ -9,8 +9,14 @@ import Security
 
 /// What a push carries (`PushMessage`): one notification event.
 struct PushMessage: Codable {
-    let runtimeId: String
-    let workspace: String
+    /// The workspace it is about: its id on the computer, and its name.
+    struct Workspace: Codable {
+        let id: String
+        let name: String
+    }
+    /// The computer that sent it.
+    let machineId: String
+    let workspace: Workspace
     let kind: String
     let panelId: String?
     let title: String

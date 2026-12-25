@@ -61,6 +61,7 @@ struct PanelView: View {
         }
         // Outside the toolbar, so its worktree menu has the switch too.
         .worktreeSwitching(route.workspaceId)
+        .task { if !inWorkspace { await core.open(route.workspaceId) } }
         // The agent in this panel is in view: its notifications stay quiet.
         .onChange(of: onScreen, initial: true) { _, shown in
             if shown { notifier.viewing = viewing } else if notifier.viewing == viewing { notifier.viewing = nil }
