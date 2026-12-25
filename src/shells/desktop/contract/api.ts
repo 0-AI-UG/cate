@@ -8,7 +8,9 @@ import type { DeviceStore } from '@kernel/state/contract'
 import type { ActionId, ContextMenuItem } from '@kernel/interaction/contract'
 import type { GuestKeyPress, MenuModel } from './menu'
 import type { FileRef } from '@workspace/files/contract'
-import type { Machine, MachineSetup, RunningWork, RuntimeInstallProgress } from '@runtime/daemon/contract'
+import type { RunningWork } from '@runtime/workspaces/contract'
+import type { Machine, MachineSetup, RuntimeInstallProgress } from '@runtime/daemon/contract'
+import type { NetworkTarget } from '@runtime/transports/contract'
 import type { PipeMessage } from './pipe'
 import type { CanvasBackgroundData } from './canvasBackgrounds'
 
@@ -36,7 +38,6 @@ export interface QuitStopping {
   workspaceId: string
   name: string
   work: RunningWork[]
-  startsAgain: boolean
 }
 
 /** A message main asks a main window to show in-app; the answer is the
@@ -134,12 +135,6 @@ export interface DragPointer {
   y: number
 }
 
-/** A paired runtime to dial (structurally `NetworkTarget` of client/connections). */
-export interface DesktopNetworkTarget {
-  runtimeId: string
-  endpoints: readonly ({ kind: 'lan'; address: string; port: number } | { kind: 'connect' })[]
-}
-
 /** A runtime install main runs, and how far it is (null: it ended).
  *  `target` is `local` for this device's, else the machine's `machineKey`. */
 export interface InstallProgressEvent {
@@ -156,16 +151,9 @@ export interface MachinePrompt {
   prompt: string
 }
 
-export interface PairResult {
-  runtimeId: string
-  /** Where to reach the runtime; stored with the paired workspace. */
-  endpoints: DesktopNetworkTarget['endpoints'][number][]
-  /** The runtime's static key, pinned in known-runtimes. */
-  publicKey: Uint8Array
-}
-
 export interface LoopbackRequest {
-  runtimeId: string
+  /** The browser partition the request comes from. */
+  partition: string
   port: number
   /** The pipe to answer on: `pipes.open` after dialing, or `pipes.close(reason)`. */
   pipe: string
@@ -212,7 +200,7 @@ export interface DesktopApi {
      *  attention. Assume attention until told otherwise. */
     onAttention(listener: (attentive: boolean) => void): () => void
   }
-  /** `settings`, `ui-state`, `boot`, `workspaces`, `known-runtimes`, `workspace-views`, `window-layouts`. */
+  /** The `SHARED_DEVICE_DOCUMENTS`. */
   device: DeviceStore
   windows: {
     /** Opens (or focuses) the native window for a detached document window,
@@ -306,15 +294,13 @@ export interface DesktopApi {
   }
   transports: {
     /** Pipe ids; bytes flow through `pipes`. */
-    dialLocal(root: string, attachOnly?: boolean): Promise<string>
-    /** The workspaces whose runtimes run on this machine now. */
-    listLocal(): Promise<{ root: string }[]>
-    dialMachine(machine: Machine, root: string): Promise<string>
-    dialNetwork(target: DesktopNetworkTarget): Promise<string>
+    dialLocal(): Promise<string>
+    dialCommand(machine: Machine): Promise<string>
+    dialNetwork(target: NetworkTarget): Promise<string>
     dialLoopbackTcp(port: number): Promise<string>
-    /** Pairs with a runtime from a pairing link or a typed code. */
-    pair(request: { link: string; deviceName?: string }): Promise<PairResult>
-    /** Main's loopback web proxy needs a pipe to a port of a runtime's machine. */
+    /** Pairs with a machine from a pairing link or a typed code. */
+    pair(request: { link: string; deviceName?: string }): Promise<NetworkTarget>
+    /** Main's loopback web proxy needs a pipe to a port of a workspace's machine. */
     onLoopbackRequest(listener: (request: LoopbackRequest) => void): () => void
   }
   /** Setting up a runtime on a machine this device runs commands on (the
@@ -334,7 +320,7 @@ export interface DesktopApi {
     /** The workspace's browser partition, prepared for native networking or
      *  its protected proxy. This window serves any proxy loopback requests.
      *  `reachesClientNetwork`: the connection's. */
-    partitionFor(workspace: { runtimeId: string; reachesClientNetwork: boolean }): Promise<string>
-    release(workspace: { runtimeId: string }): Promise<void>
+    partitionFor(workspace: { machineId: string; workspaceId: string; reachesClientNetwork: boolean }): Promise<string>
+    release(partition: string): Promise<void>
   }
 }

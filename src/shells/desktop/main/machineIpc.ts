@@ -1,6 +1,6 @@
-// IPC for setting up and browsing machines this device runs commands on
-// (SSH, WSL), and how far the runtime installs are. Main checks every machine and path itself: the command line is
-// built from validated fields only (runtime/daemon/contract `machineCommand`).
+// IPC for setting up machines this device runs commands on (SSH, WSL), and
+// how far the runtime installs are. Main checks every machine itself: the
+// command line is built from validated fields only (runtime/daemon/contract `machineCommand`).
 // SSH prompts (passwords, one-time codes) go to the last focused main
 // window, which asks the person and answers.
 
@@ -21,16 +21,9 @@ function machine(value: unknown): Machine {
   return value
 }
 
-function remotePath(value: unknown): string {
-  if (typeof value !== 'string' || value.length > 4096 || /[\0\r\n]/.test(value)) throw new Error('invalid path')
-  return value
-}
-
 export function registerMachineIpc(machines: MachineProvisioner, installs: InstallProgressHub): void {
   handle(C.installs, () => installs.snapshot())
   handle(C.machineEnsureRuntime, (_event, m: unknown) => machines.ensureRuntime(machine(m)))
-  handle(C.machineListDir, (_event, m: unknown, path: unknown) => machines.listDir(machine(m), remotePath(path)))
-  handle(C.machineMkdir, (_event, m: unknown, path: unknown) => machines.mkdir(machine(m), remotePath(path)))
   handle(C.machineWslDistros, () => machines.wslDistros())
   handle(C.machineSshHosts, () => machines.sshHosts())
   // What cancel stops withdraws its own questions (its ssh exits); those of

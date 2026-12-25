@@ -1,1 +1,1 @@
-export { useRuntime } from './useRuntime'
+export { useMachine, useRuntime } from './useRuntime'

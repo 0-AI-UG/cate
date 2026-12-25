@@ -4,7 +4,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createTrustStore } from '@client/workspaces'
+import { createTrustStore } from '@client/machines'
 import { AGENTS } from '@services/agents/contract'
 import { vcsCapability } from '@workspace/repository/contract'
 import { startSharedWorkspace, until, type SharedWorkspace } from '../sharedWorkspace'

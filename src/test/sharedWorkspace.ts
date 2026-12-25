@@ -1,10 +1,9 @@
 // Two clients in one workspace, in process: a real daemon (every module, every
 // panel type) in a temp HOME, client A on its local socket and client B paired
 // over the same-network transport on loopback, through the desktop shell's own
-// transport host. Each client is a real WorkspaceConnection with the real
-// document mirror and presence, under its own workspaceId (as B's `paired:`
-// id differs from A's in the app), so `createPanel` and the registries work
-// per client.
+// transport host. Each client has its own real Connections, document mirror
+// and presence, under its own workspaceId (as B's differs from A's in the
+// app), so `createPanel` and the registries work per client.
 //
 // The fast layer under e2e/shared: whole-runtime behaviour with two clients,
 // without Electron.
@@ -13,15 +12,13 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createLogger, installLogSink } from '@kernel/log/contract'
-import { createMemoryDeviceStore } from '@kernel/state/contract'
 import type { ByteDuplex, ChannelState, ClientFeature } from '@kernel/rpc/contract'
 import { RUNTIME_VERSION } from '@runtime/daemon/contract'
-import { createClientIdentity, WorkspaceConnection, type ClientIdentity, type ConnectionState, type SessionHandle, type ShellTransports } from '@client/connections'
+import { Connections, createClientIdentity, type ClientIdentity, type ConnectionState, type MachineConnection, type MachineTarget, type SessionHandle, type ShellTransports, type WorkspaceConnection } from '@client/connections'
 import { attachDocument, documentStoreFor, type DocumentStore } from '@client/document'
 import { createPanel, registerPanelDefinitions } from '@client/host'
 import { PANEL_DEFINITIONS } from '@panels/definitions'
-import { WORKSPACE_CAPABILITIES } from '@panels/capabilities'
-import { KnownRuntimes } from '@runtime/pairing/client'
+import { MACHINE_CAPABILITIES, WORKSPACE_CAPABILITIES } from '@panels/capabilities'
 import { encodePublicKey, generateKeyPair } from '@runtime/security/contract'
 import { dialSameNetwork } from '@runtime/transports/client'
 import { dialLocal } from '@runtime/transports/node'
@@ -29,7 +26,6 @@ import * as Y from 'yjs'
 import { attachBuffer, type AttachedBuffer } from '@workspace/files/client'
 import { BUFFER_TEXT } from '@workspace/files/contract'
 import { createShellTransportHost } from '../shells/desktop/main/transports'
-import { workspaceIdFor } from '@runtime/data/node'
 import type { Workspace } from '../runtime/daemon/compose/workspace'
 import { serveMachine, type Daemon } from '../runtime/daemon/entry'
 import { seedMachineSettings } from './machineSettings'
@@ -38,6 +34,8 @@ export interface TestClient {
   name: string
   workspaceId: string
   connection: WorkspaceConnection
+  /** The connection to the machine; its workspaces share it. */
+  machine: MachineConnection
   document: DocumentStore
   /** Creates a panel through this client's `createPanel`. */
   createPanel(type: string, options?: Record<string, unknown>): string
@@ -46,6 +44,8 @@ export interface TestClient {
   session<S = Record<string, unknown>>(panelId: string): SessionProbe<S>
   /** Attaches to a file's shared buffer as an editor view does. */
   buffer(path: string): TestBuffer
+  /** Opens another workspace of the machine over the same connection. */
+  open(idOnMachine: string): TestClient
   /** Cuts this client's link and fails its dials until `online`. */
   offline(): void
   online(): void
@@ -53,8 +53,8 @@ export interface TestClient {
    *  plus up to `jitterMs` (order kept per direction). Null: a fast link.
    *  Applies to the live link and every later one. */
   slow(delay: LinkDelay | null): void
-  /** Closes the connection and drops its document mirror. */
-  close(): void
+  /** Leaves the machine and drops the document mirrors. */
+  close(): Promise<void>
 }
 
 export interface TestBuffer {
@@ -79,9 +79,9 @@ export interface SharedWorkspace {
   readonly workspace: Workspace
   a: TestClient
   b: TestClient
-  /** Another client: `local` on A's machine, `machine` through a bridge
-   *  (as over SSH or WSL), or a newly paired device. */
-  join(name: string, transport: 'local' | 'machine' | 'network', features?: ClientFeature[]): Promise<TestClient>
+  /** Another client: on A's machine, through a bridge (as over SSH or WSL),
+   *  or a newly paired device. */
+  join(name: string, transport: 'this' | 'ssh' | 'paired', features?: ClientFeature[]): Promise<TestClient>
   /** A local client of another app version; not waited for. */
   connect(name: string, options: { version: string }): TestClient
   /** Closes a local client and opens a new connection with the same
@@ -159,20 +159,42 @@ export async function startSharedWorkspace(opts: SharedWorkspaceOptions = {}): P
   const cateHome = path.join(home, '.cate')
   seedMachineSettings(cateHome, { runtimeNetwork: 'sameNetwork' })
   let daemon = await serve()
-  const workspaceId = await workspaceIdFor(root)
+  const { id: workspaceId } = await daemon.workspaces.add(root)
   const clients: TestClient[] = []
   const buffers: { attached: AttachedBuffer; doc: Y.Doc }[] = []
 
-  const makeClient = (name: string, workspaceId: string, connection: WorkspaceConnection, link: Link): TestClient => {
+  interface Device {
+    name: string
+    target: MachineTarget
+    transports: ShellTransports
+    identity: ClientIdentity
+    link: Link
+    version?: string
+  }
+
+  const connectDevice = ({ name, target, transports, identity, link, version = RUNTIME_VERSION }: Device): TestClient => {
+    const connections = new Connections({
+      capabilities: { machine: MACHINE_CAPABILITIES, workspace: WORKSPACE_CAPABILITIES },
+      transports,
+      identity,
+      version,
+      backoff: { initialMs: 20, maxMs: 200 },
+    })
+    return openWorkspace(name, connections, connections.connect(name, target), workspaceId, link)
+  }
+
+  const openWorkspace = (name: string, connections: Connections, machine: MachineConnection, idOnMachine: string, link: Link): TestClient => {
+    const address = `${name}-${counter++}/${idOnMachine}`
+    const connection = connections.open(address, machine, idOnMachine)
     const detach = attachDocument(connection)
-    connection.start()
     const client: TestClient = {
       name,
-      workspaceId,
+      workspaceId: address,
       connection,
-      document: documentStoreFor(workspaceId)!,
+      machine,
+      document: documentStoreFor(address)!,
       createPanel(type, options = {}) {
-        const id = createPanel(workspaceId, type, options)
+        const id = createPanel(address, type, options)
         if (!id) throw new Error(`${name} could not create ${type}`)
         return id
       },
@@ -222,12 +244,13 @@ export async function startSharedWorkspace(opts: SharedWorkspaceOptions = {}): P
         buffers.push({ attached, doc })
         return { doc, text: doc.getText(BUFFER_TEXT), attached }
       },
+      open: (id) => openWorkspace(name, connections, machine, id, link),
       offline: link.offline,
       online: link.online,
       slow: link.slow,
       close() {
         detach()
-        connection.close()
+        return connections.leaveAll()
       },
     }
     clients.push(client)
@@ -238,28 +261,24 @@ export async function startSharedWorkspace(opts: SharedWorkspaceOptions = {}): P
     name: string,
     identity?: ClientIdentity,
     features: ClientFeature[] = ['canvas', 'windows'],
-    app: { version?: string } = {},
-    viaMachine = false,
+    options: { version?: string; viaBridge?: boolean } = {},
   ): TestClient => {
     const link = createLink()
     // A machine's bridge is the local socket carried over a command's stdio:
-    // the same bytes, reached through `dialMachine`.
+    // the same bytes, reached through `dialCommand`.
     const transports: ShellTransports = {
       dialLocal: link.wrap(() => dialLocal(daemon.endpoint)),
-      dialMachine: link.wrap(() => dialLocal(daemon.endpoint)),
+      dialCommand: link.wrap(() => dialLocal(daemon.endpoint)),
       dialLoopbackTcp: () => Promise.reject(new Error('no loopback in tests')),
     }
-    const workspaceId = `local-${name}-${counter++}`
-    return makeClient(name, workspaceId, new WorkspaceConnection({
-      workspaceId,
-      capabilities: WORKSPACE_CAPABILITIES,
-      target: viaMachine ? { kind: 'machine', machine: { kind: 'ssh', target: { destination: 'test@box' } }, root } : { kind: 'local', root },
+    return connectDevice({
+      name,
+      target: options.viaBridge ? { kind: 'ssh', target: { destination: 'test@box' } } : { kind: 'this' },
       transports,
       identity: identity ?? createClientIdentity({ device: { name, publicKey: encodePublicKey(generateKeyPair().publicKey) }, features }),
-      version: RUNTIME_VERSION,
-      ...app,
-      backoff: { initialMs: 20, maxMs: 200 },
-    }), link)
+      link,
+      version: options.version,
+    })
   }
 
   const networkClient = async (name: string, inviter: TestClient): Promise<TestClient> => {
@@ -269,28 +288,24 @@ export async function startSharedWorkspace(opts: SharedWorkspaceOptions = {}): P
       ensureMachineRuntime: () => Promise.reject(new Error('a paired device runs no commands on the machine')),
       deviceKeys: () => keys,
       deviceName: () => name,
-      pins: new KnownRuntimes(createMemoryDeviceStore()),
       // mDNS, as on a real network: the runtime's current addresses.
       sameNetwork: (options) => dialSameNetwork({ ...options, discover: async () => daemon.network.addresses() }),
       cateConnect: () => Promise.reject(new Error('no Cate Connect in tests')),
     })
-    const secret = await inviter.connection.runtime.pairing.createSecret({ mode: 'sameNetwork', acknowledged: true })
+    const secret = await inviter.machine.api.pairing.createSecret({ mode: 'sameNetwork', acknowledged: true })
     const paired = await host.pair({ link: secret.uri })
-    const workspaceId = `paired:${paired.machineId}-${counter++}`
     const link = createLink()
-    return makeClient(name, workspaceId, new WorkspaceConnection({
-      workspaceId,
-      capabilities: WORKSPACE_CAPABILITIES,
-      target: { kind: 'network', machineId: paired.machineId, endpoints: paired.endpoints },
+    return connectDevice({
+      name,
+      target: { kind: 'paired', ...paired },
       transports: {
         dialLocal: () => Promise.reject(new Error('no local runtime')),
         dialNetwork: link.wrap((target) => host.dial({ kind: 'network', target })),
         dialLoopbackTcp: () => Promise.reject(new Error('no loopback in tests')),
       },
       identity: createClientIdentity({ device: { name, publicKey: encodePublicKey(keys.publicKey) }, features: ['canvas'] }),
-      version: RUNTIME_VERSION,
-      backoff: { initialMs: 20, maxMs: 200 },
-    }), link)
+      link,
+    })
   }
 
   const a = localClient('A')
@@ -307,15 +322,15 @@ export async function startSharedWorkspace(opts: SharedWorkspaceOptions = {}): P
     a,
     b,
     async join(name, transport, features) {
-      const c = transport === 'network'
+      const c = transport === 'paired'
         ? await networkClient(name, a)
-        : localClient(name, undefined, features, {}, transport === 'machine')
+        : localClient(name, undefined, features, { viaBridge: transport === 'ssh' })
       await c.document.ready
       return c
     },
     connect: (name, options) => localClient(name, undefined, undefined, options),
     async reopen(client) {
-      client.close()
+      await client.close()
       const c = localClient(client.name, client.connection.identity)
       await c.document.ready
       return c
@@ -326,7 +341,7 @@ export async function startSharedWorkspace(opts: SharedWorkspaceOptions = {}): P
     },
     async stop() {
       for (const b of buffers) { b.attached.close(); b.doc.destroy() }
-      for (const c of clients) c.close()
+      await Promise.all(clients.map((c) => c.close()))
       await daemon.stop({ kind: 'signal' })
       process.env.HOME = saved.HOME
       process.env.SHELL = saved.SHELL

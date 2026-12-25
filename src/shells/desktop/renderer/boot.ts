@@ -9,11 +9,11 @@ import { createLogger, installLogSink, type LogSink } from '@kernel/log/contract
 import { createElectronRendererSink } from '@kernel/log/desktop/renderer'
 import { createClientSettingsStore, type ClientSettingsStore } from '@kernel/settings/client'
 import { clientSettingsTable } from '../settings'
-import { installClientSettings, workspaceSettingsFor } from '../ui/kernel/settings'
+import { installClientSettings, machineSettingsFor } from '../ui/kernel/settings'
 import { applyTheme, applyUiScale, installAppearanceHost, installErrorReporter, showMessage } from '../ui/kernel/interaction'
 import { createShortcutRegistry, installClientUi, installShortcutRegistry } from '@kernel/interaction'
 import type { NotificationAction } from '@kernel/interaction/contract'
-import { eachConnection, watchForWake, type WorkspaceConnections } from '@client/connections'
+import { eachConnection, watchForWake, type Connections } from '@client/connections'
 import { startClientCore } from '@client/core'
 import { documentStoreFor, noteClientActivity, setClientAttentive } from '@client/document'
 import { installLinkSettings } from '@client/host'
@@ -42,7 +42,7 @@ import {
   useUIStore,
 } from '../ui/app'
 import { createUiStateStore, installUiState, TELEMETRY_NOTICE_VERSION } from '../ui/kernel/state'
-import { stoppingWorkspaces, type WorkspaceList } from '@client/workspaces'
+import { joinRunning, machineOf, stoppingWorkspaces, THIS_MACHINE, type MachineList } from '@client/machines'
 import { installEditorSettings } from '../ui/panels/editor'
 import { installTerminalViewSettings } from '../ui/panels/terminal'
 import { MAIN_WINDOW } from '@workspace/document/contract'
@@ -58,7 +58,7 @@ import { createScreenshotPort } from './screenshots'
 import { createDesktopShellTransports, serveLoopbackRequests } from './transports'
 import { installWebviewHosts, prepareWebviewPartitions, type WebviewPartitions } from './webviews'
 import { attachDetachedWindow, createWindowsPort } from './windows'
-import { RUNTIME_CAPABILITIES } from '@panels/capabilities'
+import { MACHINE_CAPABILITIES, WORKSPACE_CAPABILITIES } from '@panels/capabilities'
 
 const log = createLogger('renderer')
 
@@ -71,8 +71,8 @@ export interface DesktopClient {
   info: DesktopAppInfo
   window: DesktopWindow
   settings: ClientSettingsStore
-  connections: WorkspaceConnections
-  workspaces: WorkspaceList
+  connections: Connections
+  machines: MachineList
   partitions: WebviewPartitions
   dispose(): void
 }
@@ -130,7 +130,7 @@ export async function bootDesktopClient(api: DesktopApi, options: BootOptions = 
   }
 
   // The client core: identity, connections, documents, sessions, page
-  // operations, the workspace list.
+  // operations, the machine list.
   const transports = createDesktopShellTransports(api)
   const core = await startClientCore({
     device: info.device,
@@ -141,10 +141,10 @@ export async function bootDesktopClient(api: DesktopApi, options: BootOptions = 
     version: info.version,
     build: RUNTIME_BUILD,
     panels: PANEL_DEFINITIONS,
-    capabilities: RUNTIME_CAPABILITIES,
+    capabilities: { machine: MACHINE_CAPABILITIES, workspace: WORKSPACE_CAPABILITIES },
     onSurfaceRequest: () => api.window.keepDrawing(),
   })
-  const { identity, connections, workspaces, runtimeUpdates } = core
+  const { identity, connections, machines, runtimeUpdates } = core
   stops.push(api.app.onAttention(setClientAttentive))
   // Input in this window tells the runtimes the client is in use.
   const active = () => noteClientActivity()
@@ -153,14 +153,14 @@ export async function bootDesktopClient(api: DesktopApi, options: BootOptions = 
   stops.push(() => { for (const type of inputs) globalThis.removeEventListener(type, active, { capture: true }) })
   const partitions = prepareWebviewPartitions(api, connections)
   stops.push(() => partitions.dispose())
-  stops.push(serveLoopbackRequests((runtimeId) => {
-    const workspaceId = partitions.workspaceOf(runtimeId)
-    return workspaceId ? connections.get(workspaceId) : undefined
+  stops.push(serveLoopbackRequests((partition) => {
+    const workspaceId = partitions.workspaceOf(partition)
+    return workspaceId ? connections.get(workspaceId)?.machine : undefined
   }, api))
 
-  installClientApp({ workspaces, connections, ...(core.background.supported ? { background: core.background } : {}), runtimeUpdates, version: info.version, pair: transports.pair, machines: api.machines })
-  // Quitting asks what would stop, then leaves every workspace on purpose.
-  stops.push(api.app.onQuitPrepare(() => stoppingWorkspaces(workspaces, connections)))
+  installClientApp({ machines, connections, runtimeUpdates, version: info.version, pair: transports.pair, setup: api.machines })
+  // Quitting asks what would stop, then leaves every machine on purpose.
+  stops.push(api.app.onQuitPrepare(() => stoppingWorkspaces(machines, connections)))
   stops.push(api.app.onQuitLeave(() => connections.leaveAll()))
   // Main's questions (quitting, manual updates) are in-app messages.
   stops.push(api.app.onShowMessage((request) => showMessage(request)))
@@ -200,7 +200,7 @@ export async function bootDesktopClient(api: DesktopApi, options: BootOptions = 
   installEditorSettings(settings)
 
   // Canvas.
-  installCanvasSettings({ client: settings, workspace: workspaceSettingsFor })
+  installCanvasSettings({ client: settings, workspace: (workspaceId) => machineSettingsFor(machineOf(workspaceId)) })
   stops.push(installCanvasRelationHost())
   installCanvasBackgroundPort({
     pickImage: () => api.dialogs.pickCanvasBackground(),
@@ -221,7 +221,7 @@ export async function bootDesktopClient(api: DesktopApi, options: BootOptions = 
       stops.push(eachConnection(connections, (connection) => {
         let stopSync: (() => void) | undefined
         const sync = () => {
-          if (!stopSync && !connection.observing && documentStoreFor(connection.workspaceId)) {
+          if (!stopSync && documentStoreFor(connection.workspaceId)) {
             stopSync = syncDetachedWindows(connection.workspaceId, port)
           }
         }
@@ -240,12 +240,13 @@ export async function bootDesktopClient(api: DesktopApi, options: BootOptions = 
   if (info.e2e) stops.push(installE2eHarness({ canvas: createCanvasE2E() }))
 
   if (window.kind === 'detached') {
-    await workspaces.open(window.workspaceId).catch((err: unknown) => log.warn('detached window: %s', err))
+    await machines.open(window.workspaceId).catch((err: unknown) => log.warn('detached window: %s', err))
     useUIStore.getState().setSelectedWorkspace(window.workspaceId)
     stops.push(attachDetachedWindow(api, window.workspaceId, window.windowId))
   } else {
     await restoreLastWorkspace(api)
-    workspaces.observeExisting()
+    machines.start()
+    stops.push(joinRunning({ machines, connections }, THIS_MACHINE))
     stops.push(rememberSelectedWorkspace(api))
     // Paths opened with the app (Finder, dock, argv) open as local workspaces.
     stops.push(api.app.onOpenPath((path) => { void openLocalFolder(path) }))
@@ -259,7 +260,7 @@ export async function bootDesktopClient(api: DesktopApi, options: BootOptions = 
     window,
     settings,
     connections,
-    workspaces,
+    machines,
     partitions,
     dispose() {
       for (const stop of stops.splice(0).reverse()) {

@@ -50,7 +50,7 @@ describe('quit controller', () => {
   it('asks before stopping workspaces with running work, then leaves them', async () => {
     const showMessage = vi.fn(async () => 0)
     const leave = vi.fn(async () => {})
-    const stopping = async () => [{ workspaceId: 'local:/p/cate', name: 'cate', work: [{ kind: 'agents' as const, label: 'Claude' }], startsAgain: true }]
+    const stopping = async () => [{ workspaceId: 'this/a', name: 'cate', work: [{ kind: 'agents' as const, label: 'Claude' }] }]
     const quit = createQuitController({ warnBeforeQuit: () => false, blockers: () => [], stopping, leave, beforeExit: async () => {}, showMessage })
     quit.install()
     quitAttempt()
@@ -143,7 +143,7 @@ describe('quit controller', () => {
 
   it('asks once for everything quitting would end', async () => {
     const showMessage = vi.fn(async () => 0)
-    const stopping = async () => [{ workspaceId: 'a', name: 'cate', work: [{ kind: 'agents' as const, label: 'Claude' }], startsAgain: true }]
+    const stopping = async () => [{ workspaceId: 'a', name: 'cate', work: [{ kind: 'agents' as const, label: 'Claude' }] }]
     const quit = createQuitController({ warnBeforeQuit: () => true, blockers: () => ['Importing files'], stopping, leave: async () => {}, beforeExit: async () => {}, showMessage })
     quit.install()
     quitAttempt()
@@ -155,7 +155,7 @@ describe('quit controller', () => {
   it('a restart for an update leaves no workspace and does not ask about their work', async () => {
     const leave = vi.fn(async () => {})
     const showMessage = vi.fn(async () => 1)
-    const stopping = vi.fn(async () => [{ workspaceId: 'a', name: 'cate', work: [{ kind: 'agents' as const, label: 'Claude' }], startsAgain: true }])
+    const stopping = vi.fn(async () => [{ workspaceId: 'a', name: 'cate', work: [{ kind: 'agents' as const, label: 'Claude' }] }])
     const quit = createQuitController({ warnBeforeQuit: () => true, blockers: () => [], stopping, leave, beforeExit: async () => {}, showMessage })
     const install = vi.fn()
     await expect(quit.restartForUpdate(install)).resolves.toBe(true)

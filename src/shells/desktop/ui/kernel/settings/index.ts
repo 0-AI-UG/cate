@@ -1,12 +1,12 @@
 // React access to settings for every settings page and view.
-// Client settings come from the store the shell installs; workspace settings
-// from a mirror of each open workspace's `settings` capability, made on first
-// use and dropped when the workspace's runtime goes.
+// Client settings come from the store the shell installs; machine settings
+// from a mirror of each machine's `settings` capability, made on first use
+// and dropped when this client leaves the machine.
 
 import { useSyncExternalStore } from 'react'
-import { workspaceSettingsTable, type WorkspaceSettingKey, type WorkspaceSettings } from '@panels/settings'
+import { machineSettingsTable, type MachineSettingKey, type MachineSettings } from '@panels/settings'
 import { clientSettingsTable, type ClientSettingKey, type ClientSettings } from '../../../settings'
-import { createWorkspaceSettingsMirrors, type ClientSettingsStore, type WorkspaceSettingsMirror } from '@kernel/settings/client'
+import { createMachineSettingsMirrors, type ClientSettingsStore, type MachineSettingsMirror } from '@kernel/settings/client'
 
 // --- Client settings -------------------------------------------------------
 
@@ -46,40 +46,40 @@ export function useClientSetting<K extends ClientSettingKey>(key: K): ClientSett
   return useSyncExternalStore(subscribeClient, () => getClientSetting(key))
 }
 
-// --- Workspace settings ----------------------------------------------------
+// --- Machine settings ------------------------------------------------------
 
-const mirrors = createWorkspaceSettingsMirrors(workspaceSettingsTable)
+const mirrors = createMachineSettingsMirrors(machineSettingsTable)
 
-/** The settings mirror of an open workspace, or null when it is not open. */
-export function workspaceSettingsFor(workspaceId: string): WorkspaceSettingsMirror<WorkspaceSettings> | null {
-  return mirrors.of(workspaceId)
+/** The settings mirror of a machine, or null when this client has none. */
+export function machineSettingsFor(machineKey: string): MachineSettingsMirror<MachineSettings> | null {
+  return mirrors.of(machineKey)
 }
 
 const noop = () => () => {}
 
-/** All of a workspace's settings; the defaults while it is not open. */
-export function useWorkspaceSettings(workspaceId: string | null | undefined): WorkspaceSettings {
+/** All of a machine's settings; the defaults while they are not known. */
+export function useMachineSettings(machineKey: string | null | undefined): MachineSettings {
   return useSyncExternalStore(
-    workspaceId ? (l) => mirrors.subscribe(l, workspaceId) : noop,
-    () => (workspaceId ? mirrors.values(workspaceId) : workspaceSettingsTable.defaults),
+    machineKey ? (l) => mirrors.subscribe(l, machineKey) : noop,
+    () => (machineKey ? mirrors.values(machineKey) : machineSettingsTable.defaults),
   )
 }
 
-export function useWorkspaceSetting<K extends WorkspaceSettingKey>(
-  workspaceId: string | null | undefined,
+export function useMachineSetting<K extends MachineSettingKey>(
+  machineKey: string | null | undefined,
   key: K,
-): WorkspaceSettings[K] {
-  return useWorkspaceSettings(workspaceId)[key]
+): MachineSettings[K] {
+  return useMachineSettings(machineKey)[key]
 }
 
-/** Edits one workspace setting for everyone in the workspace. Rejects when the
- *  workspace is not open, the value is invalid or the runtime refuses it. */
-export async function setWorkspaceSetting<K extends WorkspaceSettingKey>(
-  workspaceId: string,
+/** Edits one setting of a machine, for everyone on it. Rejects when this
+ *  client has no connection to it, the value is invalid or it refuses it. */
+export async function setMachineSetting<K extends MachineSettingKey>(
+  machineKey: string,
   key: K,
-  value: WorkspaceSettings[K],
+  value: MachineSettings[K],
 ): Promise<void> {
-  const mirror = workspaceSettingsFor(workspaceId)
-  if (!mirror) throw new Error(`Workspace ${workspaceId} is not open`)
+  const mirror = machineSettingsFor(machineKey)
+  if (!mirror) throw new Error('Not connected to this machine')
   await mirror.set(key, value)
 }

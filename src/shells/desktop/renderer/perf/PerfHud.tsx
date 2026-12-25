@@ -1,4 +1,4 @@
-// The perf HUD: main's per-process CPU and memory, each open runtime's own
+// The perf HUD: main's per-process CPU and memory, each connected machine's runtime's own
 // sample, and this window's frames, long tasks and counters. It shows only
 // when main runs with CATE_PERF=1 (main answers `app.perf()` with samples);
 // Cmd/Ctrl+Alt+P hides it.
@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Spinner } from '../../ui/kernel/interaction'
 import type { RuntimePerfSample } from '@runtime/daemon/contract'
-import type { WorkspaceConnections } from '@client/connections'
+import type { Connections } from '@client/connections'
 import type { AppPerfSnapshot, DesktopApi } from '../../contract'
 import {
   enablePerf,
@@ -35,7 +35,7 @@ function diffRates(counts: Map<string, number>, prev: Map<string, number>, elaps
   return rates.sort((a, b) => b.perSec - a.perSec)
 }
 
-export function PerfHud({ api, connections }: { api: DesktopApi; connections: WorkspaceConnections }): JSX.Element | null {
+export function PerfHud({ api, connections }: { api: DesktopApi; connections: Connections }): JSX.Element | null {
   const [on, setOn] = useState(perfEnabled())
   const [visible, setVisible] = useState(true)
   const [snap, setSnap] = useState<AppPerfSnapshot | null>(null)
@@ -92,11 +92,11 @@ export function PerfHud({ api, connections }: { api: DesktopApi; connections: Wo
       setRates(diffRates(getRenderCounts(), prevCounts.current, elapsedSec).slice(0, 8))
       resetPerfWindow()
       void api.app.perf().then((s) => { if (alive && s) setSnap(s) }, () => {})
-      void Promise.all(connections.getSnapshot().map(async (connection): Promise<RuntimeRow> => {
-        const id = connection.workspaceId
-        if (connection.state.kind !== 'connected') return { id, error: connection.state.kind }
+      void Promise.all(connections.getMachines().map(async (machine): Promise<RuntimeRow> => {
+        const id = machine.key
+        if (machine.state.kind !== 'connected') return { id, error: machine.state.kind }
         try {
-          return { id, sample: await connection.runtime.runtime.perf() }
+          return { id, sample: await machine.api.runtime.perf() }
         } catch (err) {
           return { id, error: err instanceof Error ? err.message : String(err) }
         }

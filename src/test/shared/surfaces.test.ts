@@ -11,7 +11,7 @@ afterEach(async () => { await ws?.stop() })
 
 describe.skipIf(process.platform === 'win32')('shared workspace: surfaces', () => {
   it('a client with only webview runs a chat page operation; a pageDriver op finds no client', async () => {
-    const c = await ws.join('W', 'local', ['webview'])
+    const c = await ws.join('W', 'this', ['webview'])
     const stopServing = serveSurfaces({ getSnapshot: () => [c.connection], subscribe: () => () => {} } as never)
     const stopSurface = registerSurface(c.workspaceId, 'chat-1', (request) => `sent ${String((request.args as { text: string }).text)}`)
     try {

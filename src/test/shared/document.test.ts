@@ -120,7 +120,7 @@ describe.skipIf(process.platform === 'win32')('shared workspace: document', () =
     const id = ws.a.createPanel('terminal')
     ws.b.document.propose({ kind: 'updatePanel', id, patch: { title: 'before C' } })
     await converged()
-    const c = await ws.join('C', 'network')
+    const c = await ws.join('C', 'paired')
     await synced(c)
     expect(c.document.getSnapshot()).toEqual(ws.a.document.getSnapshot())
   })

@@ -17,7 +17,7 @@ vi.mock('electron', () => ({
 import { createTransportHost } from './transportHost'
 
 const host = () => createTransportHost({ entry: '/t.js', init: () => ({ deviceName: 'mac' }) as TransportInit, services: {} as never })
-const target = { kind: 'local', root: '/w', attachOnly: false } as const
+const target = { kind: 'local' } as const
 
 beforeEach(() => { forked.length = 0 })
 

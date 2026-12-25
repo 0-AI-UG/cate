@@ -5,9 +5,9 @@
 
 import { randomUUID } from 'node:crypto'
 import { MessageChannelMain, type MessagePortMain, type WebContents } from 'electron'
-import type { LocalRuntime } from '@runtime/daemon/desktop'
 import { isMachine } from '@runtime/daemon/contract'
-import { DESKTOP_CHANNELS as C, type DesktopNetworkTarget } from '../contract'
+import type { NetworkTarget } from '@runtime/transports/contract'
+import { DESKTOP_CHANNELS as C } from '../contract'
 import { handle } from './ipc'
 import { awaitPortPipe } from './pipes'
 import type { TransportHost } from './transportHost'
@@ -31,9 +31,9 @@ function rendererDialer(contents: WebContents): LoopbackDialer {
   return {
     id: contents.id,
     isDestroyed: () => contents.isDestroyed(),
-    dial(runtimeId, port) {
+    dial(partition, port) {
       const { port1, port2 } = new MessageChannelMain()
-      contents.postMessage(C.loopbackRequest, { runtimeId, port, pipe: randomUUID() }, [port2])
+      contents.postMessage(C.loopbackRequest, { partition, port, pipe: randomUUID() }, [port2])
       return awaitPortPipe(port1)
     },
   }
@@ -41,25 +41,20 @@ function rendererDialer(contents: WebContents): LoopbackDialer {
 
 export function registerTransportIpc(deps: {
   transports: TransportHost
-  /** The workspaces running on this machine now. */
-  listLocal(): Promise<Pick<LocalRuntime, 'root'>[]>
   partitions: WebPartitions
 }): void {
   const { transports, partitions } = deps
 
-  handle(C.dialLocal, async (event, pipe: unknown, root: unknown, attachOnly: unknown) => {
+  handle(C.dialLocal, async (event, pipe: unknown) => {
     const id = pipeId(pipe)
-    if (typeof root !== 'string' || !root) throw new Error('no workspace root')
-    deliver(event.sender, id, await transports.dial({ kind: 'local', root, attachOnly: attachOnly === true }))
+    deliver(event.sender, id, await transports.dial({ kind: 'local' }))
   })
-  handle(C.listLocal, () => deps.listLocal())
-  handle(C.dialMachine, async (event, pipe: unknown, machine: unknown, root: unknown) => {
+  handle(C.dialCommand, async (event, pipe: unknown, machine: unknown) => {
     const id = pipeId(pipe)
     if (!isMachine(machine)) throw new Error('invalid machine')
-    if (typeof root !== 'string' || !root.startsWith('/') || /[\0\r\n]/.test(root)) throw new Error('invalid workspace root')
-    deliver(event.sender, id, await transports.dial({ kind: 'machine', machine, root }))
+    deliver(event.sender, id, await transports.dial({ kind: 'command', machine }))
   })
-  handle(C.dialNetwork, async (event, pipe: unknown, target: DesktopNetworkTarget) => {
+  handle(C.dialNetwork, async (event, pipe: unknown, target: NetworkTarget) => {
     const id = pipeId(pipe)
     deliver(event.sender, id, await transports.dial({ kind: 'network', target }))
   })
@@ -73,16 +68,16 @@ export function registerTransportIpc(deps: {
     return transports.pair({ link: request.link, ...(typeof request.deviceName === 'string' ? { deviceName: request.deviceName } : {}) })
   })
 
-  handle(C.webPartition, (event, workspace: { runtimeId: string; reachesClientNetwork: boolean }) => {
+  handle(C.webPartition, (event, workspace: { machineId: string; workspaceId: string; reachesClientNetwork: boolean }) => {
     const contents = event.sender
     if (!releasing.has(contents)) {
       releasing.add(contents)
       const id = contents.id
       contents.once('destroyed', () => partitions.releaseDialer(id))
     }
-    return partitions.partitionFor(String(workspace?.runtimeId ?? ''), rendererDialer(contents), workspace?.reachesClientNetwork === true)
+    return partitions.partitionFor(workspace, rendererDialer(contents))
   })
-  handle(C.webRelease, (event, workspace: { runtimeId: string }) => {
-    partitions.release(String(workspace?.runtimeId ?? ''), event.sender.id)
+  handle(C.webRelease, (event, partition: string) => {
+    partitions.release(partition, event.sender.id)
   })
 }

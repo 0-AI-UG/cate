@@ -1,9 +1,10 @@
 // The renderer end of the desktop transport IPC: `ShellTransports` for
 // client/connections over the pipes main hands out, and the server side of
-// main's loopback web proxy (each request becomes `connection.dialLoopback`).
+// main's loopback web proxy (each request becomes `dialLoopback` on the
+// workspace's machine).
 
 import type { ByteDuplex } from '@kernel/rpc/contract'
-import type { ShellTransports, WorkspaceConnection } from '@client/connections'
+import type { MachineConnection, ShellTransports } from '@client/connections'
 import type { DesktopApi } from '../contract'
 import { isPipeControl } from '../contract'
 
@@ -50,10 +51,8 @@ export function pipeDuplex(pipes: DesktopApi['pipes'], pipe: string): ByteDuplex
 
 export function createDesktopShellTransports(api: DesktopApi = window.cateDesktop): ShellTransports {
   return {
-    dialLocal: async (root) => pipeDuplex(api.pipes, await api.transports.dialLocal(root)),
-    attachLocal: async (root) => pipeDuplex(api.pipes, await api.transports.dialLocal(root, true)),
-    listLocal: () => api.transports.listLocal(),
-    dialMachine: async (machine, root) => pipeDuplex(api.pipes, await api.transports.dialMachine(machine, root)),
+    dialLocal: async () => pipeDuplex(api.pipes, await api.transports.dialLocal()),
+    dialCommand: async (machine) => pipeDuplex(api.pipes, await api.transports.dialCommand(machine)),
     dialNetwork: async (target) => pipeDuplex(api.pipes, await api.transports.dialNetwork(target)),
     dialLoopbackTcp: async (port) => pipeDuplex(api.pipes, await api.transports.dialLoopbackTcp(port)),
     // Main pairs: the device key never enters the renderer.
@@ -62,18 +61,19 @@ export function createDesktopShellTransports(api: DesktopApi = window.cateDeskto
 }
 
 /** Answers main's loopback requests with this window's connections. Call once
- *  per window; `connectionFor` maps a runtime id to its open connection. */
+ *  per window; `machineFor` maps a browser partition to the machine of its
+ *  open workspace. */
 export function serveLoopbackRequests(
-  connectionFor: (runtimeId: string) => Pick<WorkspaceConnection, 'dialLoopback'> | undefined,
+  machineFor: (partition: string) => Pick<MachineConnection, 'dialLoopback'> | undefined,
   api: DesktopApi = window.cateDesktop,
 ): () => void {
-  return api.transports.onLoopbackRequest(({ runtimeId, port, pipe }) => {
-    const connection = connectionFor(runtimeId)
-    if (!connection) {
-      api.pipes.close(pipe, `not connected to runtime ${runtimeId}`)
+  return api.transports.onLoopbackRequest(({ partition, port, pipe }) => {
+    const machine = machineFor(partition)
+    if (!machine) {
+      api.pipes.close(pipe, `no connection for ${partition}`)
       return
     }
-    connection.dialLoopback(port).then((duplex) => {
+    machine.dialLoopback(port).then((duplex) => {
       const toMain = pipeDuplex(api.pipes, pipe)
       api.pipes.open(pipe)
       duplex.onData((bytes) => toMain.write(bytes))

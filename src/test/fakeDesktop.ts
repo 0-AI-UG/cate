@@ -1,38 +1,12 @@
 // Test doubles for the desktop renderer: a fake `window.cateDesktop` whose
-// local dials reach a server the test provides (an in-process RpcServer), so
+// local dials reach a machine the test provides (`FakeMachine`), so
 // boot and render tests run the real client stack in jsdom.
 
 import { vi } from 'vitest'
-import { framePortOver, type ByteDuplex, type ClientFeature, type FramePort } from '@kernel/rpc/contract'
+import type { ByteDuplex, ClientFeature } from '@kernel/rpc/contract'
 import { createMemoryDeviceStore } from '@kernel/state/contract'
+import type { FakeMachine } from './fakeMachine'
 import type { DesktopApi, DesktopAppInfo, PipeMessage } from '@shells/desktop/contract'
-
-/** Two ends of an in-memory byte pipe; delivery is asynchronous. */
-export function bytePipe(): [ByteDuplex, ByteDuplex] {
-  const data: ((b: Uint8Array) => void)[] = [() => {}, () => {}]
-  const close: ((r?: string) => void)[][] = [[], []]
-  let closed = false
-  const end = (self: 0 | 1): ByteDuplex => ({
-    write(bytes) {
-      if (closed) return
-      const copy = bytes.slice()
-      queueMicrotask(() => data[1 - self](copy))
-    },
-    onData(listener) { data[self] = listener },
-    onClose(listener) { close[self].push(listener) },
-    close(reason) {
-      if (closed) return
-      closed = true
-      queueMicrotask(() => { for (const l of [...close[0], ...close[1]]) l(reason) })
-    },
-  })
-  return [end(0), end(1)]
-}
-
-/** What a fake local dial reaches: an RpcServer in the test. */
-export interface FakeRuntimeServer {
-  serve(port: FramePort): unknown
-}
 
 export interface FakeDesktop {
   api: DesktopApi
@@ -41,8 +15,8 @@ export interface FakeDesktop {
 }
 
 /** A `DesktopApi` for jsdom: dialogs answer "cancel", OS actions do nothing,
- *  and `dialLocal` reaches `runtime` when one is given. */
-export function createFakeDesktop(options: { features?: ClientFeature[]; runtime?: FakeRuntimeServer; device?: Record<string, unknown> } = {}): FakeDesktop {
+ *  and `dialLocal` reaches `machine` when one is given. */
+export function createFakeDesktop(options: { features?: ClientFeature[]; machine?: Pick<FakeMachine, 'dial'>; device?: Record<string, unknown> } = {}): FakeDesktop {
   const device = createMemoryDeviceStore(options.device)
   const info: DesktopAppInfo = {
     version: '9.0.0',
@@ -125,8 +99,6 @@ export function createFakeDesktop(options: { features?: ClientFeature[]; runtime
     },
     machines: {
       ensureRuntime: async () => { throw new Error('no machines') },
-      listDir: async () => { throw new Error('no machines') },
-      mkdir: async () => { throw new Error('no machines') },
       wslDistros: async () => [],
       sshHosts: async () => [],
       cancel: async () => {},
@@ -137,16 +109,13 @@ export function createFakeDesktop(options: { features?: ClientFeature[]; runtime
       onInstallProgress: () => off,
     },
     transports: {
-      listLocal: async () => [],
       async dialLocal() {
-        if (!options.runtime) throw new Error('no runtime')
-        const [client, server] = bytePipe()
-        options.runtime.serve(framePortOver(server, 'stream'))
+        if (!options.machine) throw new Error('no runtime')
         const id = `pipe-${nextPipe++}`
-        pipes.set(id, client)
+        pipes.set(id, await options.machine.dial())
         return id
       },
-      dialMachine: async () => { throw new Error('no machines') },
+      dialCommand: async () => { throw new Error('no machines') },
       dialNetwork: async () => { throw new Error('no network') },
       dialLoopbackTcp: async () => { throw new Error('no loopback') },
       pair: async () => { throw new Error('no pairing') },
@@ -165,7 +134,7 @@ export function createFakeDesktop(options: { features?: ClientFeature[]; runtime
       close: (pipe, reason) => pipes.get(pipe)?.close(reason),
     },
     web: {
-      partitionFor: async ({ runtimeId }) => `persist:ws-${runtimeId}`,
+      partitionFor: async ({ machineId, workspaceId }) => `persist:ws-${machineId}-${workspaceId}`,
       release: async () => {},
     },
   }

@@ -1,12 +1,12 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { subscribeRuntimes, tryRuntimeFor } from '@kernel/rpc/client'
-import { cachedWorkspaceRoot, readWorkspaceRoot, type ConnectionState, type WorkspaceConnection } from '@client/connections'
+import { cachedWorkspaceRoot, readWorkspaceRoot, type ConnectionState, type MachineConnection, type WorkspaceConnection } from '@client/connections'
 
 const NONE: ConnectionState = { kind: 'closed' }
 const noop = () => () => {}
 
-/** The connection's state; `closed` without a connection. */
-export function useConnectionState(connection: WorkspaceConnection | null | undefined): ConnectionState {
+/** The state of a workspace's or a machine's connection; `closed` without one. */
+export function useConnectionState(connection: WorkspaceConnection | MachineConnection | null | undefined): ConnectionState {
   return useSyncExternalStore(connection?.subscribe ?? noop, connection?.getState ?? (() => NONE))
 }
 

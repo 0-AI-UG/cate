@@ -14,7 +14,7 @@ describe.skipIf(process.platform === 'win32')('shared workspace: compatibility',
       const other = ws.connect(`Cate ${version}`, { version })
       await until(() => (other.connection.state.kind === 'connected' ? true : undefined), 5_000, 'connected')
       await expect(other.connection.runtime.workspace.info()).resolves.toMatchObject({ root: ws.root })
-      await expect(other.connection.runtime.runtime.info()).resolves.toMatchObject({ version: RUNTIME_VERSION })
+      await expect(other.machine.api.runtime.info()).resolves.toMatchObject({ version: RUNTIME_VERSION })
     }
   })
 })

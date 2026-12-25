@@ -100,7 +100,7 @@ ipcRenderer.on(C.loopbackRequest, (event, request: LoopbackRequest) => {
     forget(request.pipe)
     return
   }
-  for (const listener of loopbackListeners) listener({ runtimeId: request.runtimeId, port: request.port, pipe: request.pipe })
+  for (const listener of loopbackListeners) listener({ partition: request.partition, port: request.port, pipe: request.pipe })
 })
 
 /** Starts a dial in main and resolves with the pipe id once its port arrived. */
@@ -216,9 +216,8 @@ const api: DesktopApi = {
     onEnded: (listener) => listen(C.dragEnded, listener),
   },
   transports: {
-    dialLocal: (root, attachOnly) => dial(C.dialLocal, root, attachOnly),
-    listLocal: () => invoke(C.listLocal),
-    dialMachine: (machine, root) => dial(C.dialMachine, machine, root),
+    dialLocal: () => dial(C.dialLocal),
+    dialCommand: (machine) => dial(C.dialCommand, machine),
     dialNetwork: (target) => dial(C.dialNetwork, target),
     dialLoopbackTcp: (port) => dial(C.dialLoopbackTcp, port),
     pair: (request) => invoke(C.pair, request),
@@ -229,8 +228,6 @@ const api: DesktopApi = {
   },
   machines: {
     ensureRuntime: (machine) => invoke(C.machineEnsureRuntime, machine),
-    listDir: (machine, path) => invoke(C.machineListDir, machine, path),
-    mkdir: (machine, path) => invoke(C.machineMkdir, machine, path),
     wslDistros: () => invoke(C.machineWslDistros),
     sshHosts: () => invoke(C.machineSshHosts),
     cancel: (machine) => invoke(C.machineCancel, machine),
@@ -270,7 +267,7 @@ const api: DesktopApi = {
   },
   web: {
     partitionFor: (workspace) => invoke(C.webPartition, workspace),
-    release: (workspace) => invoke(C.webRelease, workspace),
+    release: (partition) => invoke(C.webRelease, partition),
   },
 }
 

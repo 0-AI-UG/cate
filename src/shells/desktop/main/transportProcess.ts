@@ -5,7 +5,6 @@
 
 import os from 'node:os'
 import { askpassPrompting } from '@runtime/daemon/desktop'
-import { KNOWN_RUNTIMES_DOCUMENT, KnownRuntimes } from '@runtime/pairing/client'
 import { bridgePipe, type MainPort } from './pipes'
 import { createShellTransportHost, type ShellTransportDeps, type ShellTransportHost } from './transports'
 import { createCallChannel, type MainCalls, type TransportCalls, type TransportInit, type TransportMessage } from './transportProtocol'
@@ -37,20 +36,13 @@ export function serveTransports(parent: TransportParent, seams: Partial<ShellTra
   })
 
   function start(init: TransportInit): ShellTransportHost {
-    const store = {
-      get: async (name: string) => (name === KNOWN_RUNTIMES_DOCUMENT ? channel.call('readKnownRuntimes', []) : undefined),
-      set: async (name: string, value: unknown) => {
-        if (name === KNOWN_RUNTIMES_DOCUMENT) await channel.call('writeKnownRuntimes', [value])
-      },
-    }
     return createShellTransportHost({
-      startLocal: (root) => channel.call('startLocal', [root]),
+      startLocal: () => channel.call('startLocal', []),
       ensureMachineRuntime: (machine) => channel.call('ensureMachineRuntime', [machine]),
       ...(init.build ? { build: init.build } : {}),
       ...(init.askpass ? { prompting: askpassPrompting(init.askpass, (owner) => { void channel.call('withdrawPrompts', [owner]).catch(() => {}) }) } : {}),
       deviceKeys: () => init.deviceKeys,
       deviceName: () => init.deviceName || os.hostname().replace(/\.local$/, ''),
-      pins: new KnownRuntimes(store as ConstructorParameters<typeof KnownRuntimes>[0]),
       ...(init.connectUrl ? { connectUrl: init.connectUrl } : {}),
       ...seams,
     })

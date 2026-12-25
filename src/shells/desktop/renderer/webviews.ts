@@ -5,7 +5,7 @@
 // mounted pages.
 
 import { useSyncExternalStore } from 'react'
-import { eachConnection, type WorkspaceConnections } from '@client/connections'
+import { eachConnection, type Connections } from '@client/connections'
 import { installBrowserPageBridge, installBrowserPartitions } from '@services/browser/desktop/renderer'
 import type { BrowserPageBridge } from '@services/browser/contract'
 import { createLogger } from '@kernel/log/contract'
@@ -18,16 +18,15 @@ export interface WebviewPartitions {
   partition(workspaceId: string): string | null
   /** Workspaces whose webviews may mount now. */
   ready(): readonly string[]
-  /** The open workspace a prepared partition's runtime belongs to. */
-  workspaceOf(runtimeId: string): string | null
+  /** The open workspace a prepared partition belongs to. */
+  workspaceOf(partition: string): string | null
   subscribe(listener: () => void): () => void
   dispose(): void
 }
 
 /** Prepares a partition for each connection once it first connects. */
-export function prepareWebviewPartitions(api: DesktopApi, connections: WorkspaceConnections): WebviewPartitions {
+export function prepareWebviewPartitions(api: DesktopApi, connections: Connections): WebviewPartitions {
   const partitions = new Map<string, string>()
-  const runtimes = new Map<string, string>()
   const listeners = new Set<() => void>()
   let ready: readonly string[] = []
   const changed = () => {
@@ -36,22 +35,20 @@ export function prepareWebviewPartitions(api: DesktopApi, connections: Workspace
   }
 
   const stop = eachConnection(connections, (connection) => {
-    let runtimeId: string | null = null
+    const { workspaceId, machine } = connection
     let closed = false
     let preparing = false
     const prepare = () => {
-      if (preparing || runtimeId || connection.state.kind !== 'connected') return
+      if (preparing || partitions.has(workspaceId) || connection.state.kind !== 'connected') return
       preparing = true
-      connection.runtime.workspace.info()
-        .then(async (info) => {
-          const partition = await api.web.partitionFor({ runtimeId: info.runtimeId, reachesClientNetwork: connection.reachesClientNetwork })
-          if (closed) return
-          runtimeId = info.runtimeId
-          runtimes.set(info.runtimeId, connection.workspaceId)
-          partitions.set(connection.workspaceId, partition)
+      machine.api.runtime.info()
+        .then(async ({ machineId }) => {
+          const partition = await api.web.partitionFor({ machineId, workspaceId: connection.idOnMachine, reachesClientNetwork: machine.reachesClientNetwork })
+          if (closed) return void api.web.release(partition)
+          partitions.set(workspaceId, partition)
           changed()
         })
-        .catch((err: unknown) => log.warn('no browser partition for %s: %s', connection.workspaceId, err))
+        .catch((err: unknown) => log.warn('no browser partition for %s: %s', workspaceId, err))
         .finally(() => { preparing = false })
     }
     const off = connection.subscribe(prepare)
@@ -59,18 +56,18 @@ export function prepareWebviewPartitions(api: DesktopApi, connections: Workspace
     return () => {
       closed = true
       off()
-      if (partitions.delete(connection.workspaceId)) changed()
-      if (runtimeId) {
-        if (runtimes.get(runtimeId) === connection.workspaceId) runtimes.delete(runtimeId)
-        void api.web.release({ runtimeId }).catch(() => {})
-      }
+      const partition = partitions.get(workspaceId)
+      if (!partition) return
+      partitions.delete(workspaceId)
+      changed()
+      void api.web.release(partition).catch(() => {})
     }
   })
 
   return {
     partition: (workspaceId) => partitions.get(workspaceId) ?? null,
     ready: () => ready,
-    workspaceOf: (runtimeId) => runtimes.get(runtimeId) ?? null,
+    workspaceOf: (partition) => [...partitions].find(([, name]) => name === partition)?.[0] ?? null,
     subscribe(listener) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }

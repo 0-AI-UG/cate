@@ -2,8 +2,8 @@
 // only writer; the renderer reaches the shared ones as a `DeviceStore` over IPC.
 
 /** Documents the renderer may read, write and subscribe to by name. A name is
- *  the file's base name without `.json` (`workspaces` is `workspaces.json`). */
-export const SHARED_DEVICE_DOCUMENTS = ['settings', 'ui-state', 'boot', 'workspaces', 'known-runtimes', 'workspace-views', 'window-layouts'] as const
+ *  the file's base name without `.json` (`machines` is `machines.json`). */
+export const SHARED_DEVICE_DOCUMENTS = ['settings', 'ui-state', 'boot', 'machines', 'workspace-views', 'window-layouts'] as const
 
 export type SharedDeviceDocument = (typeof SHARED_DEVICE_DOCUMENTS)[number]
 

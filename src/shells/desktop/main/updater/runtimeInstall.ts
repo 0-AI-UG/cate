@@ -62,18 +62,17 @@ export function machineRuntimeTarball(options: BundledTarballOptions, target: Ru
  *  unused installs when it starts); rejects with a message the local dial can
  *  show. `onProgress` hears each step of an install (nothing when it is
  *  installed already). */
-export async function installBundledRuntime(options: BundledTarballOptions & { home?: string; build?: string; onProgress?: (progress: RuntimeUpdateProgress) => void }): Promise<string> {
+export async function installBundledRuntime(options: BundledTarballOptions & { cateHome?: string; build?: string; onProgress?: (progress: RuntimeUpdateProgress) => void }): Promise<string> {
   const version = options.version ?? RUNTIME_VERSION
   const build = options.build ?? RUNTIME_BUILD
   const tarball = bundledRuntimeTarball(options)
-  const home = cateHome(options.home)
   const started = Date.now()
   let dir: string
   try {
     dir = await ensureRuntimeInstalled({
       version,
       ...(build ? { build } : {}),
-      cateHome: home,
+      cateHome: options.cateHome ?? cateHome(),
       ...(tarball ? { tarball } : {}),
       platform: options.platform,
       arch: options.arch,
@@ -84,8 +83,8 @@ export async function installBundledRuntime(options: BundledTarballOptions & { h
     throw new Error(`${(err as Error).message}. Rebuild it with \`npm run runtime:tarball\`, or run with CATE_RUNTIME_BUNDLE`)
   }
   log.info('runtime %s ready at %s (%d ms, from %s)', build ?? version, dir, Date.now() - started, tarball ?? 'release download')
-  // The shell may need to start another workspace later, even when none of
-  // its daemons are running. Keep its exact build while this app is alive.
+  // The shell may need to start the runtime again later, when its daemon is
+  // not running. Keep its exact build while this app is alive.
   markRuntimeInUse(dir, process.pid)
   return dir
 }
