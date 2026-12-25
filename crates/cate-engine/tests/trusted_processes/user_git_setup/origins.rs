@@ -3,8 +3,9 @@
 //! bare repositories beside the workspace.
 use super::*;
 use cate_protocol::repository_rpc::{
-    BaseStanding, CheckoutSummary, PublishBranch, PushBranch, PushBranchRequest, ReadWorktreeBases,
-    StartWorktree, StartWorktreeRequest, WorktreeBase, WorktreeBasesRequest, WorktreeSummaries,
+    BaseStanding, CheckoutSummary, FetchRemote, FetchRemoteRequest, PublishBranch, PushBranch,
+    PushBranchRequest, ReadWorktreeBases, StartWorktree, StartWorktreeRequest, WorktreeBase,
+    WorktreeBasesRequest, WorktreeSummaries,
 };
 
 /// A workspace on `main`, which `origin` has too.
@@ -134,6 +135,123 @@ fn a_new_branch_starts_at_the_default_branch_of_origin_and_does_not_follow_it() 
             let reference = format!("refs/heads/{name}");
             assert_eq!(origin.git(&["for-each-ref", format, &reference]), "\n");
         }
+        origin.workspace.stop().await;
+    });
+}
+
+/// Legacy "without a remote the base is the local main".
+#[test]
+fn a_fetch_takes_origin_else_the_remote_of_git_and_none_is_no_error() {
+    run(async {
+        let mut origin = Origin::start().await;
+        let other = Origin::bare(&origin.workspace, "other.git");
+        let other = other.to_str().unwrap();
+        let fetch = FetchRemoteRequest { remote: None };
+        let server = origin.server.to_str().unwrap().to_owned();
+        origin.git(&["push", "--quiet", &server, "main:one"]);
+        origin.git(&["push", "--quiet", other, "main:two"]);
+        origin.git(&["remote", "add", "company", other]);
+        // The branch follows another remote; origin still comes first.
+        origin.git(&["config", "branch.main.remote", "company"]);
+        let known = |origin: &Origin| {
+            let format = "--format=%(refname:short)";
+            origin.git(&[
+                "for-each-ref",
+                format,
+                "refs/remotes/origin/one",
+                "refs/remotes/company",
+            ])
+        };
+        call::<FetchRemote>(&mut origin.workspace.peer, &fetch).await;
+        assert_eq!(known(&origin), "origin/one\n");
+        origin.git(&["remote", "remove", "origin"]);
+        call::<FetchRemote>(&mut origin.workspace.peer, &fetch).await;
+        assert_eq!(known(&origin), "company/two\n");
+        origin.git(&["remote", "remove", "company"]);
+        call::<FetchRemote>(&mut origin.workspace.peer, &fetch).await;
+        assert_eq!(origin.standing().await.base, base("refs/heads/main", 0, 0));
+        origin.workspace.stop().await;
+    });
+}
+
+/// Legacy "opens an existing branch as it is, a remote one as a local branch".
+#[test]
+fn an_existing_branch_is_opened_as_it_is() {
+    run(async {
+        let mut origin = Origin::start().await;
+        let team = Origin::bare(&origin.workspace, "team.git");
+        origin.git(&["remote", "add", "team/fork", team.to_str().unwrap()]);
+        origin.git(&["checkout", "--quiet", "-b", "feat/x"]);
+        origin.commit("x.txt");
+        origin.git(&["push", "--quiet", "team/fork", "feat/x"]);
+        origin.git(&["push", "--quiet", "origin", "feat/x:both"]);
+        origin.git(&["checkout", "--quiet", "main"]);
+        origin.git(&["branch", "--quiet", "local", "feat/x"]);
+        origin.git(&["branch", "--quiet", "both", "main"]);
+        origin.git(&["branch", "--quiet", "-D", "feat/x"]);
+        let tip = origin.git(&["rev-parse", "local"]);
+        let main = origin.git(&["rev-parse", "main"]);
+        for (reference, name, commit, upstream) in [
+            ("refs/heads/local", "local", &tip, ""),
+            (
+                "refs/remotes/team/fork/feat/x",
+                "feat/x",
+                &tip,
+                "team/fork/feat/x",
+            ),
+            // The person's own branch of that name is the one meant.
+            ("refs/remotes/origin/both", "both", &main, ""),
+        ] {
+            let request = StartWorktreeRequest {
+                name: String::new(),
+                from: WorktreeBase::Existing(FilePath::Utf8(reference.into())),
+            };
+            call::<StartWorktree>(&mut origin.workspace.peer, &request).await;
+            let folder = origin.workspace.root.join(".cate/worktrees");
+            let folder = folder.join(name.replace('/', "-"));
+            let folder = folder.to_str().unwrap();
+            let current = origin.git(&["-C", folder, "branch", "--show-current"]);
+            assert_eq!(current, format!("{name}\n"));
+            assert_eq!(&origin.git(&["-C", folder, "rev-parse", "HEAD"]), commit);
+            let format = "--format=%(upstream:short)";
+            let local = format!("refs/heads/{name}");
+            assert_eq!(
+                origin.git(&["for-each-ref", format, &local]),
+                format!("{upstream}\n")
+            );
+        }
+        for reference in ["refs/heads/gone", "refs/heads/--detach", "refs/tags/v1"] {
+            let request = StartWorktreeRequest {
+                name: String::new(),
+                from: WorktreeBase::Existing(FilePath::Utf8(reference.into())),
+            };
+            refused::<StartWorktree>(&mut origin.workspace.peer, &request).await;
+        }
+        let folder = origin.workspace.root.join(".cate/worktrees");
+        assert_eq!(fs::read_dir(folder).unwrap().count(), 3);
+        origin.workspace.stop().await;
+    });
+}
+
+#[test]
+fn a_remote_that_reads_as_an_option_is_never_given_to_git() {
+    run(async {
+        let mut origin = Origin::start().await;
+        origin.git(&["checkout", "--quiet", "-b", "topic"]);
+        origin.commit("topic.txt");
+        let ran = origin.workspace.home.join("ran");
+        let option = format!("--receive-pack=touch {};", ran.display());
+        origin.git(&["config", "branch.topic.remote", &option]);
+        origin.git(&["config", "branch.topic.merge", "refs/heads/topic"]);
+        let before = origin.branches(&origin.server);
+        let displayed = origin.displayed();
+        let error = refused::<PushBranch>(&mut origin.workspace.peer, &displayed).await;
+        assert_eq!(
+            error.message,
+            "The remote configured for this branch has an invalid name."
+        );
+        assert!(!ran.exists());
+        assert_eq!(origin.branches(&origin.server), before);
         origin.workspace.stop().await;
     });
 }

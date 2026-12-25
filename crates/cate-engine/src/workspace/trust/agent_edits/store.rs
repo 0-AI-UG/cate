@@ -12,7 +12,6 @@ use std::{
 };
 
 const DIRECTORY: &str = "agent-edits";
-/// A hook report is at most 1 MiB; its escaped text can grow on disk.
 const MAX_RECORD_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Default)]

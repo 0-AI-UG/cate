@@ -11,8 +11,8 @@ use crate::native_ui::{
     worker::Request,
 };
 use gpui_kit::{
-    AnyElement, Bounds, Context, Div, IntoElement, MouseButton, MouseDownEvent, Pixels, Stateful,
-    Subscription, Task, Window, div, prelude::*,
+    AnyElement, Bounds, Context, DispatchPhase, Div, IntoElement, MouseButton, MouseDownEvent,
+    MouseMoveEvent, Pixels, Point, Stateful, Subscription, Task, Window, canvas, div, prelude::*,
 };
 use std::{cell::Cell, collections::BTreeMap, rc::Rc};
 
@@ -50,13 +50,37 @@ pub(super) struct Flyouts {
     timer: Option<Task<()>>,
     /// Where the horizontal toolbar was drawn.
     pub(super) bar: Rc<Cell<Bounds<Pixels>>>,
+    /// Where the toolbar's buttons are now, side by side or in a column.
+    card: Rc<Cell<Bounds<Pixels>>>,
+    /// The left button went down on the open card.
+    pressed: Rc<Cell<bool>>,
     /// How far the cards are out that are no menu.
     slides: BTreeMap<Flyout, Slide>,
     /// Escape closes a card that does not have the keyboard.
     escape: Option<Subscription>,
 }
 
+impl Flyouts {
+    pub(super) fn track_card(&self) -> impl IntoElement + use<> {
+        let card = Rc::clone(&self.card);
+        canvas(move |area, _, _| card.set(area), |_, (), _, _| {})
+            .absolute()
+            .inset_0()
+    }
+
+    /// Whether this point of the window is on the toolbar.
+    pub(super) fn on_toolbar(&self, at: Point<Pixels>) -> bool {
+        self.card.get().contains(&at)
+    }
+}
+
 impl WorkspaceCanvas {
+    /// Whether any popup of the toolbar is open.
+    pub(super) fn popup_open(&self, window: &Window, cx: &Context<Self>) -> bool {
+        let open = self.dock_state.flyouts.hover.open;
+        open.is_some_and(|flyout| self.flyout_shows(flyout, window, cx))
+    }
+
     pub(super) fn flyout_shows(&self, flyout: Flyout, window: &Window, cx: &Context<Self>) -> bool {
         self.dock_state.flyouts.hover.open == Some(flyout)
             && flyout
@@ -121,6 +145,7 @@ impl WorkspaceCanvas {
                         let hover = &view.dock_state.flyouts.hover;
                         let own = hover.area(flyout, HoverPart::Trigger);
                         if window.has_active_prompt()
+                            || flyout == Flyout::Worktrees && view.worktrees_ask()
                             || own.contains(&event.position)
                             || design::menu_covers(event.position, window, cx)
                         {
@@ -130,6 +155,7 @@ impl WorkspaceCanvas {
                     }),
                 )
                 .child(state.hover.track(flyout, HoverPart::Card))
+                .child(self.drag_out(cx))
             });
         if horizontal {
             let bar = Rc::clone(&state.bar);
@@ -138,6 +164,39 @@ impl WorkspaceCanvas {
             let trigger = state.hover.locate(flyout, HoverPart::Trigger);
             Some(design::beside(trigger, card))
         }
+    }
+
+    /// An invisible child of the open card that closes it, to show where
+    /// something dragged out of it can land. Selecting text is no such drag.
+    fn drag_out(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let pressed = Rc::clone(&self.dock_state.flyouts.pressed);
+        let view = cx.weak_entity();
+        canvas(
+            |_, _, _| (),
+            move |area, (), window, _| {
+                let press = Rc::clone(&pressed);
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, _, _| {
+                    if phase == DispatchPhase::Capture {
+                        press.set(
+                            event.button == MouseButton::Left && area.contains(&event.position),
+                        );
+                    }
+                });
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture
+                        && pressed.get()
+                        && event.pressed_button == Some(MouseButton::Left)
+                        && !area.contains(&event.position)
+                        && !design::in_field(window)
+                    {
+                        pressed.set(false);
+                        let _ = view.update(cx, |view, cx| view.close_flyout(window, cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
     }
 
     fn hover_flyout(
@@ -177,7 +236,8 @@ impl WorkspaceCanvas {
             return;
         };
         let worktrees = open == Flyout::Worktrees;
-        let typing = worktrees && self.typing_in_worktrees(window, cx);
+        // Work with several steps stays too.
+        let typing = worktrees && (self.creates_worktree() || self.typing_in_worktrees(window, cx));
         let asks = worktrees && self.worktrees_ask();
         let hover = &mut self.dock_state.flyouts.hover;
         match hover.leave(open.menu().is_some(), typing, asks, window, cx) {
@@ -202,7 +262,7 @@ impl WorkspaceCanvas {
         if self.dock_state.background.is_some() || design::menu_open(window, cx) && !own {
             return;
         }
-        if flyout == Flyout::Worktrees && self.editable_epoch().is_none() {
+        if !self.flyout_enabled(flyout) {
             return;
         }
         self.close_flyout(window, cx);
@@ -230,6 +290,22 @@ impl WorkspaceCanvas {
             }
         }
         cx.notify();
+    }
+
+    /// How high the card of `flyout` gets before it scrolls.
+    pub(super) fn popup_height(&self, flyout: Flyout, horizontal: bool, window: &Window) -> Pixels {
+        let hover = &self.dock_state.flyouts.hover;
+        let beside = (!horizontal).then(|| hover.area(flyout, HoverPart::Trigger));
+        design::popup_height(beside, window)
+    }
+
+    /// Whether the button of `flyout` is there and works.
+    fn flyout_enabled(&self, flyout: Flyout) -> bool {
+        match flyout {
+            Flyout::Agents | Flyout::Worktrees => self.editable_epoch().is_some(),
+            Flyout::KeepAwake => true,
+            Flyout::Screenshots => self.has_screenshots(),
+        }
     }
 
     fn open_flyout_menu(
@@ -295,7 +371,12 @@ impl WorkspaceCanvas {
     }
 
     /// What the menus offer may change while they are open.
-    pub(super) fn refresh_flyouts(&self, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn refresh_flyouts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A popup goes with its button.
+        let open = self.dock_state.flyouts.hover.open;
+        if open.is_some_and(|open| !self.flyout_enabled(open)) {
+            self.close_flyout(window, cx);
+        }
         for flyout in [Flyout::Agents, Flyout::KeepAwake] {
             if let Some(id) = flyout.menu()
                 && design::menu_shows(id, window, cx)

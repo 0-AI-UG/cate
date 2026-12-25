@@ -12,6 +12,8 @@ async fn generated_opencode_plugin_links_a_completed_child_edit_to_the_parent_pa
         fs::create_dir(&home).unwrap();
         fs::write(workspace.join("parent.txt"), b"old").unwrap();
         fs::write(workspace.join("child.txt"), b"before").unwrap();
+        fs::write(workspace.join("patched.txt"), b"before\n").unwrap();
+        commit_all(&workspace, &["opencode-*", ".opencode/"]);
         let cli = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("inject the Cargo-built cate CLI"));
         let node = PathBuf::from(std::env::var_os("CATE_TEST_NODE").expect("inject the Node executable"));
         assert!(node.is_absolute() && node.is_file());
@@ -84,6 +86,18 @@ async fn generated_opencode_plugin_links_a_completed_child_edit_to_the_parent_pa
         let serving = tokio::spawn(runtime.serve(async { let _ = stopped.await; }));
         let mut peer = connect_owner(&config).await;
         let target = launch_agent(&mut peer, &panel_id, AgentProvider::OpenCode).await;
+        let request = agent::EditHistoryRequest {
+            checkout: None,
+            source: Some(target.session.panel.clone()),
+            before: None,
+            limit: 8,
+        };
+        wait_for_file(&workspace.join("opencode-call-failed")).await;
+        let early = peer.call::<agent::EditHistory>(&request).await;
+        let failed = FilePath::Utf8("failed.txt".into());
+        let mut files = early.records.iter().flat_map(|record| &record.files);
+        assert!(files.any(|file| file.changed.path == failed), "a failed call of the sub-agent left its edit to a later one: {early:?}");
+        fs::write(workspace.join("opencode-go-on"), b"").unwrap();
         timeout(Duration::from_secs(5), async {
             while !workspace.join("opencode-plugin-finished").is_file() {
                 sleep(Duration::from_millis(10)).await;
@@ -93,19 +107,11 @@ async fn generated_opencode_plugin_links_a_completed_child_edit_to_the_parent_pa
         .unwrap_or_else(|_| panic!("generated plugin fixture did not finish: {}", fs::read_to_string(workspace.join("opencode-fixture-output")).unwrap_or_default()));
         assert_eq!(fs::read(workspace.join("child.txt")).unwrap(), b"after");
         let history = peer
-            .call::<agent::EditHistory>(&agent::EditHistoryRequest {
-                checkout: None,
-                source: Some(target.session.panel.clone()),
-                before: None,
-                limit: 8,
-            })
+            .call::<agent::EditHistory>(&request)
             .await;
         let mut feed = cate_client::AgentConversationFeed::new(target.clone());
         feed.apply(peer.call::<agent::PollConversation>(&feed.request()).await).unwrap();
         let steps = &feed.snapshot().unwrap().steps;
-        let parent = history.records.iter().rfind(|record| record.conversation == "ses_parent123").expect("positive control: parent edit must reach Review");
-        assert_eq!(parent.source, target.session);
-        assert_eq!(parent.files[0].changed.path, FilePath::Utf8("parent.txt".into()));
         assert!(steps.iter().any(|step| step.subject.as_deref() == Some("parent.txt")));
         assert!(steps.iter().all(|step| step.tool != "bash"));
         drop(trust);
@@ -113,23 +119,22 @@ async fn generated_opencode_plugin_links_a_completed_child_edit_to_the_parent_pa
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
 
-        let child = history.records.iter().find(|record| record.conversation == "ses_child123")
-            .expect("generated OpenCode plugin dropped the completed child edit from its parent panel's history");
-        assert_eq!(child.source, target.session);
-        assert_eq!(child.files[0].changed.path, FilePath::Utf8("child.txt".into()));
         assert!(steps.iter().any(|step| step.subject.as_deref() == Some("child.txt")));
 
-        // Every native way to change a file reaches Review, newest first.
-        let changes: Vec<_> = history.records.iter()
+        // What the sub-agent writes belongs to the turn that started it, and
+        // OpenCode does not tell when a tool starts.
+        for record in &history.records {
+            assert_eq!((&record.source, record.conversation.as_str()), (&target.session, "ses_parent123"));
+            assert_eq!(record.tool, None);
+        }
+        let mut changes: Vec<_> = history.records.iter()
             .flat_map(|record| &record.files)
-            .map(|file| (file.changed.path.clone(), file.coverage, file.additions, file.deletions))
+            .map(|file| (file.changed.path.clone(), file.coverage, file.ambiguous, file.additions, file.deletions))
             .collect();
-        let row = |path: &str, coverage, additions, deletions| (FilePath::Utf8(path.into()), coverage, additions, deletions);
-        use agent::EditCoverage::{Fragment, Unavailable};
-        assert_eq!(changes[..3], [
-            row("long.txt", Unavailable, Some(1), Some(1)),
-            row("patched.txt", Fragment, Some(1), Some(1)),
-            row("written.txt", Unavailable, None, None),
+        changes.sort_by_key(|change| format!("{:?}", change.0));
+        let row = |path: &str, deletions| (FilePath::Utf8(path.into()), agent::EditCoverage::Patch, false, Some(1), Some(deletions));
+        assert_eq!(changes, [
+            row("child.txt", 1), row("failed.txt", 0), row("long.txt", 0), row("parent.txt", 1), row("patched.txt", 1), row("written.txt", 0),
         ]);
     })
     .await

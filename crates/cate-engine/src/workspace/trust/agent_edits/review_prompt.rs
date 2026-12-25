@@ -8,7 +8,11 @@ use cate_protocol::{
 };
 use std::fmt::Write as _;
 
-const INTRODUCTION: &str = "Review only the recorded agent edits below. These are historical reported edits, not the current working-tree diff. Other agents may have changed the checkout since capture. Do not attribute unrelated Git changes to this review. Report findings without editing files. Fragments and unavailable patches are incomplete evidence; do not invent missing context.";
+const INTRODUCTION: &str = "Review only the recorded agent edits below. These are historical recorded edits, not the current working-tree diff. Other agents may have changed the checkout since capture. Do not attribute unrelated Git changes to this review. Report findings without editing files. ";
+const INCOMPLETE: &str =
+    "Unavailable patches (binary files) are incomplete evidence; do not invent missing context.";
+/// Edits of earlier versions can be fragments.
+const FRAGMENTS: &str = "Fragments and unavailable patches (binary files) are incomplete evidence; do not invent missing context.";
 const CLOSING: &str = "Report actionable findings in your response with file paths, line references where reliable, severity, and a concise explanation.";
 /// Legacy `MAX_REVIEW_CHARACTERS`: UTF-16 units of patch text, without the
 /// headings.
@@ -22,7 +26,12 @@ impl EditStore {
         checkout: Option<&EditCheckout>,
         source: Option<&PanelId>,
     ) -> Result<String, RpcError> {
+        let fragments = self
+            .within(checkout, source)
+            .flat_map(|record| &record.files)
+            .any(|file| file.coverage == EditCoverage::Fragment);
         let mut prompt = INTRODUCTION.to_owned();
+        prompt.push_str(if fragments { FRAGMENTS } else { INCOMPLETE });
         let (mut edits, mut characters) = (0, 0);
         for record in self.within(checkout, source) {
             for file in &record.files {
@@ -93,7 +102,8 @@ mod tests {
         });
         let history = store([edit(1, &first, "a", "b"), committed]);
         let all = history.review_prompt(None, None).unwrap();
-        assert!(all.starts_with(INTRODUCTION) && all.ends_with(CLOSING));
+        assert!(all.starts_with(&format!("{INTRODUCTION}{FRAGMENTS}\n")));
+        assert!(all.ends_with(CLOSING));
         let newer = format!(
             "Record 2 · claude-code: file-2.rs (fragment) · commit {}\n@@ -1,1 +1,1 @@\n-a\n+b\n",
             "c".repeat(40)
@@ -114,6 +124,19 @@ mod tests {
                 .message,
             "There are no recorded edits to review."
         );
+    }
+
+    #[test]
+    fn the_review_prompt_speaks_of_fragments_only_where_there_are_some() {
+        let mut whole = edit(1, &source("one"), "a", "b");
+        for file in &mut whole.files {
+            if file.coverage == EditCoverage::Fragment {
+                file.coverage = EditCoverage::Patch;
+            }
+        }
+        let prompt = store([whole]).review_prompt(None, None).unwrap();
+        assert!(prompt.starts_with(&format!("{INTRODUCTION}{INCOMPLETE}\n")));
+        assert!(!prompt.to_lowercase().contains("fragment"), "{prompt}");
     }
 
     /// Legacy "refuses an oversized reviewer prompt without starting a

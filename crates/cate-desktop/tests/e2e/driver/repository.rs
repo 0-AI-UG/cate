@@ -294,6 +294,7 @@ fn a_commit_tells_its_counts_and_opens_the_working_file() {
     git(&project, &["checkout", "--quiet", "-b", "topic"]);
     commit(&project, &[("c.txt", "c\n")]);
     git(&project, &["checkout", "--quiet", "main"]);
+    git(&project, &["branch", "--quiet", "before", "HEAD^"]);
     fs::write(project.join("new.txt"), "new\n").unwrap();
 
     app.open_changes("new.txt");
@@ -317,10 +318,11 @@ fn a_commit_tells_its_counts_and_opens_the_working_file() {
     assert!(app.find("AXButton", "Working changes").is_none());
 
     app.click("AXButton", "Branches");
-    app.click_settled("Review branch topic");
-    app.wait_element("Heading", "main → topic");
-    app.wait_element("AXButton", "Open c.txt");
-    app.wait_element("AXStaticText", "1 file, +1 −0");
+    // Nothing of main is missing in topic, and one commit in before.
+    app.click_settled("Review branch before");
+    app.wait_element("Heading", "before → main");
+    app.wait_element("AXButton", "Open a.txt");
+    app.wait_element("AXStaticText", "2 files, +2 −2");
     app.click("AXButton", "Working changes");
 
     app.click("AXButton", "History");

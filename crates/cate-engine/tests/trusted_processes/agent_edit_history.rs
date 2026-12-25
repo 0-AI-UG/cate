@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     io::Write,
-    os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt, symlink},
     path::Path,
     time::Duration,
 };
@@ -34,39 +34,55 @@ fn path(value: &str) -> FilePath {
     FilePath::Utf8(value.into())
 }
 
-fn report(cwd: &Path, patch: &str, tool: &str, exit: u8) -> api::AgentHookReport {
+fn report(cwd: &Path, tool: &str, event: &str) -> api::AgentHookReport {
     let payload = json!({
-        "hook_event_name": "PostToolUse",
+        "hook_event_name": event,
         "session_id": "recorded-conversation",
         "turn_id": "recorded-turn",
         "cwd": cwd,
         "tool_name": "apply_patch",
         "tool_use_id": tool,
-        "tool_input": { "command": patch },
-        "tool_response": format!("Exit code: {exit}\nOutput:\nSuccess. Updated the following files:\n"),
+        "tool_input": { "command": "*** Begin Patch\n*** End Patch\n" },
     });
     api::AgentHookReport {
         payload: payload.as_object().unwrap().clone(),
     }
 }
 
-fn claude_replacement_report(
-    cwd: &Path,
-    target: &Path,
-    tool: &str,
-    event: &str,
-) -> api::AgentHookReport {
+fn claude_report(cwd: &Path, tool: &str, event: &str) -> api::AgentHookReport {
     let payload = json!({
         "hook_event_name": event,
         "session_id": "claude-conversation",
         "cwd": cwd,
         "tool_name": "Edit",
         "tool_use_id": tool,
-        "tool_input": { "file_path": target, "old_string": "first\n\nlast\n", "new_string": "" },
+        "tool_input": { "file_path": "named-by-the-tool.txt" },
     });
     api::AgentHookReport {
         payload: payload.as_object().unwrap().clone(),
     }
+}
+
+async fn deliver(peer: &mut ScreenPeer, report: &api::AgentHookReport) {
+    let reply = caller_terminal::<api::ReportAgentHook>(peer, report).await;
+    assert!(matches!(reply, Reply::Ok(_)), "{reply:?}");
+}
+
+/// One tool call, in which `write` changes files.
+async fn edit(peer: &mut ScreenPeer, cwd: &Path, tool: &str, write: impl FnOnce()) {
+    deliver(peer, &report(cwd, tool, "PreToolUse")).await;
+    write();
+    deliver(peer, &report(cwd, tool, "PostToolUse")).await;
+}
+
+/// A repository that does not see the files this fixture talks with.
+fn init_repository(cwd: &Path) {
+    git(cwd, &["init", "-q", "-b", "fixture"]);
+    fs::write(
+        cwd.join(".git/info/exclude"),
+        "ready-*\nprepared-*\nreported-*\nrequest-*\nreview-*\nrelease-edit-reports\nfinish-edits\n",
+    )
+    .unwrap();
 }
 
 fn edit_profiles(root: &Path) -> BTreeMap<AgentProvider, AgentLaunchProfile> {
@@ -148,6 +164,14 @@ async fn start_fixture_source(peer: &mut ScreenPeer, session: &terminal::Session
     let terminal::LaunchOutcome::Started { terminal } = result.outcome else {
         panic!("{:?}", result.outcome);
     };
+    // Once this answers, the checkout is known as it was before the agent.
+    let before = EditHistoryRequest {
+        checkout: None,
+        source: None,
+        before: None,
+        limit: 1,
+    };
+    read::<agent::EditHistory>(peer, &before).await;
     // Its first line names the edits it reports.
     let bytes = format!("{}\r", session.panel.as_str()).into_bytes();
     let accepted = bytes.len() as u32;
@@ -216,7 +240,6 @@ fn reports_agent_edit_fixture() {
 
         if let Some(index) = source.strip_prefix("parallel-edit-") {
             let file = format!("source-{index}.ts");
-            fs::write(cwd.join(&file), "b\n").unwrap();
             fs::write(
                 cwd.join(format!("prepared-{source}")),
                 std::process::id().to_string(),
@@ -229,14 +252,16 @@ fn reports_agent_edit_fixture() {
             })
             .await
             .expect("all independent edit reporters must be admitted");
-            let patch =
-                format!("*** Begin Patch\n*** Update File: {file}\n@@\n-a\n+b\n*** End Patch\n");
-            let mut delivery = report(&cwd, &patch, "edit", 0);
-            delivery
-                .payload
-                .insert("session_id".into(), json!(format!("chat-{index}")));
-            let reply = caller_terminal::<api::ReportAgentHook>(&mut peer, &delivery).await;
-            assert!(matches!(reply, Reply::Ok(_)), "{reply:?}");
+            let delivery = |event: &str| {
+                let mut delivery = report(&cwd, "edit", event);
+                delivery
+                    .payload
+                    .insert("session_id".into(), json!(format!("chat-{index}")));
+                delivery
+            };
+            deliver(&mut peer, &delivery("PreToolUse")).await;
+            fs::write(cwd.join(&file), "b\n").unwrap();
+            deliver(&mut peer, &delivery("PostToolUse")).await;
             fs::write(cwd.join(format!("reported-{source}")), "true").unwrap();
             return;
         }
@@ -247,46 +272,20 @@ fn reports_agent_edit_fixture() {
         }
 
         if source == "reuse-turn" {
-            let target = cwd.join("successive.txt");
-            fs::write(&target, "initial\n").unwrap();
-            for (turn, old, new) in [
-                ("turn-one", "initial", "first"),
-                ("turn-two", "first", "second"),
-            ] {
-                let patch = format!(
-                    "*** Begin Patch\n*** Update File: successive.txt\n@@\n-{old}\n+{new}\n*** End Patch\n"
-                );
+            for (turn, new) in [("turn-one", "first"), ("turn-two", "second")] {
                 // Codex opens each turn before its tools report.
-                let lifecycle = |event: &str| api::AgentHookReport {
-                    payload: json!({
-                        "hook_event_name": event, "session_id": "recorded-conversation",
-                        "turn_id": turn, "cwd": cwd, "prompt": "fixture turn",
-                    })
-                    .as_object()
-                    .unwrap()
-                    .clone(),
+                let in_turn = |mut report: api::AgentHookReport| {
+                    report.payload.insert("turn_id".into(), json!(turn));
+                    report
                 };
-                assert!(matches!(
-                    caller_terminal::<api::ReportAgentHook>(
-                        &mut peer,
-                        &lifecycle("UserPromptSubmit")
-                    )
-                    .await,
-                    Reply::Ok(_)
-                ));
-                fs::write(&target, format!("{new}\n")).unwrap();
-                let mut delivery = report(&cwd, &patch, "reused-tool", 0);
-                delivery.payload.insert("turn_id".into(), json!(turn));
+                let call = |event: &str| in_turn(report(&cwd, "reused-tool", event));
+                deliver(&mut peer, &call("UserPromptSubmit")).await;
+                deliver(&mut peer, &call("PreToolUse")).await;
+                fs::write(cwd.join(new), "successive\n").unwrap();
                 for _ in 0..2 {
-                    assert!(matches!(
-                        caller_terminal::<api::ReportAgentHook>(&mut peer, &delivery).await,
-                        Reply::Ok(_)
-                    ));
+                    deliver(&mut peer, &call("PostToolUse")).await;
                 }
-                assert!(matches!(
-                    caller_terminal::<api::ReportAgentHook>(&mut peer, &lifecycle("Stop")).await,
-                    Reply::Ok(_)
-                ));
+                deliver(&mut peer, &call("Stop")).await;
             }
             mark_source_ready(&cwd, &source, &token);
             return;
@@ -295,43 +294,23 @@ fn reports_agent_edit_fixture() {
         if source == "claude" {
             let target = cwd.join("café.txt");
             assert_eq!(fs::read_to_string(&target).unwrap(), "first\n\nlast\n");
+            let call = |tool: &str, event: &str| claude_report(&cwd, tool, event);
+            deliver(&mut peer, &call("replace", "PreToolUse")).await;
             fs::write(&target, "").unwrap();
-            let replaced =
-                claude_replacement_report(&cwd, &target, "claude-replace", "PostToolUse");
-            let failed = claude_replacement_report(
-                &cwd,
-                &target,
-                "claude-failed-replace",
-                "PostToolUseFailure",
-            );
-            let outside = claude_replacement_report(
-                &cwd,
-                &cwd.join("../outside.txt"),
-                "claude-outside-replace",
-                "PostToolUse",
-            );
-            let mut sessionless = claude_replacement_report(
-                &cwd,
-                &target,
-                "claude-sessionless-replace",
-                "PostToolUse",
-            );
-            sessionless.payload.insert("session_id".into(), json!(""));
-            let alias = cwd.join("alias.txt");
-            let aliased =
-                claude_replacement_report(&cwd, &alias, "claude-aliased-replace", "PostToolUse");
-            for report in [
-                &replaced,
-                &replaced,
-                &aliased,
-                &outside,
-                &sessionless,
-                &failed,
-            ] {
-                assert!(matches!(
-                    caller_terminal::<api::ReportAgentHook>(&mut peer, report).await,
-                    Reply::Ok(_)
-                ));
+            fs::write(cwd.join("alias.txt"), "written through a link\n").unwrap();
+            for _ in 0..2 {
+                deliver(&mut peer, &call("replace", "PostToolUse")).await;
+            }
+            for event in ["PreToolUse", "PostToolUse"] {
+                let mut sessionless = call("sessionless", event);
+                sessionless.payload.insert("session_id".into(), json!(""));
+                if event == "PostToolUse" {
+                    fs::write(cwd.join("sessionless.txt"), "nobody's\n").unwrap();
+                }
+                deliver(&mut peer, &sessionless).await;
+            }
+            for event in ["PreToolUse", "PostToolUseFailure"] {
+                deliver(&mut peer, &call("failed", event)).await;
             }
             mark_source_ready(&cwd, &source, &token);
             ready(&cwd.join("finish-edits")).await;
@@ -349,25 +328,15 @@ fn reports_agent_edit_fixture() {
                 ("pr-foreign", "foreign.txt"),
                 ("pr-valid", "outside.txt"),
             ] {
-                let edit_cwd = cwd.join(checkout);
                 let target = if file == "outside.txt" {
                     cwd.join(file)
                 } else {
-                    edit_cwd.join(file)
+                    cwd.join(checkout).join(file)
                 };
-                fs::write(&target, "captured pull request evidence\n").unwrap();
-                let patch = format!(
-                    "*** Begin Patch\n*** Add File: {}\n+captured pull request evidence\n*** End Patch\n",
-                    target.display(),
-                );
-                assert!(matches!(
-                    caller_terminal::<api::ReportAgentHook>(
-                        &mut peer,
-                        &report(&edit_cwd, &patch, file, 0)
-                    )
-                    .await,
-                    Reply::Ok(_)
-                ));
+                edit(&mut peer, &cwd.join("pr-valid"), file, || {
+                    fs::write(&target, "captured pull request evidence\n").unwrap();
+                })
+                .await;
             }
             mark_source_ready(&cwd, &source, &token);
             return;
@@ -401,22 +370,10 @@ fn reports_agent_edit_fixture() {
                 } else {
                     format!("{content}\n")
                 };
-                fs::write(cwd.join(file), &contents).unwrap();
-                let mut patch = format!("*** Begin Patch\n*** Add File: {file}\n");
-                for line in contents.lines() {
-                    patch.push('+');
-                    patch.push_str(line);
-                    patch.push('\n');
-                }
-                patch.push_str("*** End Patch\n");
-                assert!(matches!(
-                    caller_terminal::<api::ReportAgentHook>(
-                        &mut peer,
-                        &report(&cwd, &patch, marker, 0)
-                    )
-                    .await,
-                    Reply::Ok(_)
-                ));
+                edit(&mut peer, &cwd, marker, || {
+                    fs::write(cwd.join(file), &contents).unwrap();
+                })
+                .await;
             }
             timeout(Duration::from_secs(20), async {
                 while !cwd.join("request-review-commit").exists() {
@@ -445,20 +402,10 @@ fn reports_agent_edit_fixture() {
                 ("pr-sample.txt", "captured linked sample"),
                 ("pr-sibling.txt", "captured linked sibling"),
             ] {
-                let target = checkout.join(file);
-                fs::write(&target, format!("{content}\n")).unwrap();
-                let patch = format!(
-                    "*** Begin Patch\n*** Add File: {}\n+{content}\n*** End Patch\n",
-                    target.display()
-                );
-                assert!(matches!(
-                    caller_terminal::<api::ReportAgentHook>(
-                        &mut peer,
-                        &report(&checkout, &patch, file, 0)
-                    )
-                    .await,
-                    Reply::Ok(_)
-                ));
+                edit(&mut peer, &checkout, file, || {
+                    fs::write(checkout.join(file), format!("{content}\n")).unwrap();
+                })
+                .await;
             }
             git(&checkout, &["add", "--", "pr-sample.txt", "pr-sibling.txt"]);
             git(&checkout, &["commit", "-q", "-m", "Record PR Review edits"]);
@@ -468,84 +415,47 @@ fn reports_agent_edit_fixture() {
             return;
         }
 
-        let additions: &[&[&str]] = match source.as_str() {
-            "matching" => &[
-                &["first.txt"],
-                &["second.txt"],
-                &["ambiguous.txt"],
-                &["ambiguous.txt"],
-                &["different.txt"],
-            ],
-            "linked" => &[
-                &["same.txt"],
-                &["linked/same.txt"],
-                &["linked/duplicate.txt"],
-                &["linked/duplicate.txt"],
-                &["foreign/foreign.txt"],
-                &["stale/stale.txt"],
-                &["mixed.txt", "linked/mixed.txt"],
-            ],
-            _ => &[],
-        };
-        if !additions.is_empty() {
-            for (index, files) in additions.iter().enumerate() {
-                let mut patch = String::from("*** Begin Patch\n");
-                for file in *files {
+        if source == "matching" {
+            for file in ["first.txt", "second.txt", "third.txt", "different.txt"] {
+                edit(&mut peer, &cwd, file, || {
                     fs::write(cwd.join(file), "captured content\n").unwrap();
-                    patch.push_str(&format!("*** Add File: {file}\n+captured content\n"));
-                }
-                patch.push_str("*** End Patch\n");
-                assert!(matches!(
-                    caller_terminal::<api::ReportAgentHook>(
-                        &mut peer,
-                        &report(&cwd, &patch, &format!("fixture-edit-{index}"), 0)
-                    )
-                    .await,
-                    Reply::Ok(_)
-                ));
+                })
+                .await;
             }
             mark_source_ready(&cwd, &source, &token);
             return;
         }
 
-        let patch = match source.as_str() {
-            "one" => {
-                fs::write(cwd.join("one.txt"), "recorded one\n").unwrap();
-                "*** Begin Patch\n*** Add File: one.txt\n+recorded one\n*** End Patch\n"
-            }
+        // Both owned sources deliberately use the same provider conversation,
+        // turn and tool IDs. Also exercise retry and failed tool reports.
+        let private = |event: &str| {
+            let mut report = report(&cwd, "same-tool", event);
+            report
+                .payload
+                .insert("prompt".into(), json!(PRIVATE_REVIEW_PROMPT));
+            report.payload.insert(
+                "privateMetadata".into(),
+                json!({"providerFixture": PRIVATE_REVIEW_METADATA}),
+            );
+            report
+        };
+        deliver(&mut peer, &private("PreToolUse")).await;
+        match source.as_str() {
+            "one" => fs::write(cwd.join("one.txt"), "recorded one\n").unwrap(),
             "two" => {
                 fs::write(cwd.join("new.txt"), "recorded two\n").unwrap();
                 fs::remove_file(cwd.join("old.txt")).unwrap();
-                "*** Begin Patch\n*** Update File: old.txt\n*** Move to: new.txt\n@@\n-previous text\n+recorded two\n*** End Patch\n"
             }
             _ => panic!("unknown edit fixture source"),
-        };
-        // Both owned sources deliberately use the same provider conversation,
-        // turn and tool IDs. Also exercise retry and failed tool reports.
-        let mut delivered = report(&cwd, patch, "same-tool", 0);
-        delivered
-            .payload
-            .insert("prompt".into(), json!(PRIVATE_REVIEW_PROMPT));
-        delivered.payload.insert(
-            "privateMetadata".into(),
-            json!({"providerFixture": PRIVATE_REVIEW_METADATA}),
-        );
-        let aliased = report(
-            &cwd,
-            "*** Begin Patch\n*** Add File: linked/aliased.txt\n+bad label\n*** End Patch\n",
-            "aliased",
-            0,
-        );
-        for delivery in [
-            &delivered,
-            &delivered,
-            &report(&cwd, patch, "failed-tool", 1),
-            &aliased,
-        ] {
-            assert!(matches!(
-                caller_terminal::<api::ReportAgentHook>(&mut peer, delivery).await,
-                Reply::Ok(_)
-            ));
+        }
+        fs::write(cwd.join("linked/aliased.txt"), "outside the workspace").unwrap();
+        for _ in 0..2 {
+            deliver(&mut peer, &private("PostToolUse")).await;
+        }
+        // When a file went is known only up to the next snapshot, so a second
+        // call right after it could be the one that removed `old.txt`.
+        if source == "one" {
+            edit(&mut peer, &cwd, "failed-tool", || {}).await;
         }
         mark_source_ready(&cwd, &source, &token);
         while !cwd.join("finish-edits").exists() {
@@ -566,9 +476,7 @@ fn selected_recorded_edit_reaches_a_new_native_review_terminal_as_one_prompt() {
     run(async {
         let (fixture, config) = config();
         let cwd = config.runtime.workspace();
-        fs::write(cwd.join("old.txt"), "previous text\n").unwrap();
-        fs::write(fixture.root().join("aliased.txt"), b"outside the workspace").unwrap();
-        symlink(fixture.root(), cwd.join("linked")).unwrap();
+        prepare_two_sources(cwd, fixture.root());
         let mut runtime = config.start_local_terminals().await.unwrap();
         let epoch = runtime.endpoint().epoch().clone();
         grant(&runtime.trust()).await;
@@ -598,7 +506,7 @@ fn selected_recorded_edit_reaches_a_new_native_review_terminal_as_one_prompt() {
             limit: 8,
         };
         let original = read::<agent::EditHistory>(&mut peer, &request).await;
-        assert_eq!(original.records.len(), 2);
+        assert_eq!(original.records.len(), 2, "{original:#?}");
         assert!(
             original
                 .records
@@ -706,6 +614,15 @@ fn git(cwd: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().into()
 }
 
+/// What the sources `one` and `two` work in.
+fn prepare_two_sources(cwd: &Path, elsewhere: &Path) {
+    init_repository(cwd);
+    fs::write(cwd.join("old.txt"), "previous text\n").unwrap();
+    symlink(elsewhere, cwd.join("linked")).unwrap();
+    git(cwd, &["add", "."]);
+    git(cwd, &["commit", "-q", "-m", "Baseline"]);
+}
+
 /// What stays the same when Git no longer shows what is uncommitted.
 fn settled(records: &[agent::RecordedEdit]) -> Vec<agent::RecordedEdit> {
     let mut records = records.to_vec();
@@ -720,7 +637,7 @@ fn matching_commit_names_each_captured_change_and_survives_restart() {
     run(async {
         let (fixture, config) = config();
         let cwd = config.runtime.workspace();
-        git(cwd, &["init", "-q", "-b", "fixture"]);
+        init_repository(cwd);
         git(cwd, &["commit", "-q", "--allow-empty", "-m", "Baseline"]);
         let mut runtime = config.start_local_terminals().await.unwrap();
         let epoch = runtime.endpoint().epoch().clone();
@@ -743,7 +660,7 @@ fn matching_commit_names_each_captured_change_and_survives_restart() {
             limit: 8,
         };
         let initial = read::<agent::EditHistory>(&mut peer, &request).await;
-        assert_eq!(initial.records.len(), 5);
+        assert_eq!(initial.records.len(), 4);
         assert!(
             initial
                 .records
@@ -751,7 +668,7 @@ fn matching_commit_names_each_captured_change_and_survives_restart() {
                 .all(|record| record.commit().is_none())
         );
         let selected = EditDiffRequest {
-            record: initial.records[4].id,
+            record: initial.records[3].id,
             path: path("first.txt"),
             page: 0,
         };
@@ -764,7 +681,7 @@ fn matching_commit_names_each_captured_change_and_survives_restart() {
                 "add",
                 "first.txt",
                 "second.txt",
-                "ambiguous.txt",
+                "third.txt",
                 "different.txt",
             ],
         );
@@ -775,7 +692,7 @@ fn matching_commit_names_each_captured_change_and_survives_restart() {
             .map(|record| record.files[0].uncommitted)
             .collect();
         // The newest edit was overwritten, so Git no longer shows it.
-        assert_eq!(uncommitted, [false, true, true, true, true]);
+        assert_eq!(uncommitted, [false, true, true, true]);
         let pending = peer
             .send::<agent::PollEditHistory>(&EditHistoryPoll {
                 page: request.clone(),
@@ -855,7 +772,7 @@ fn matching_commit_reads_each_registered_checkout_and_no_other_repository() {
     run(async {
         let (fixture, config) = config();
         let cwd = config.runtime.workspace();
-        git(cwd, &["init", "-q", "-b", "fixture"]);
+        init_repository(cwd);
         git(cwd, &["commit", "-q", "--allow-empty", "-m", "Baseline"]);
         for (branch, checkout) in [("fixture-linked", "linked"), ("fixture-stale", "stale")] {
             git(cwd, &["worktree", "add", "-q", "-b", branch, checkout]);
@@ -880,48 +797,58 @@ fn matching_commit_reads_each_registered_checkout_and_no_other_repository() {
             ],
         );
 
-        let mut runtime = config.start_local_terminals().await.unwrap();
-        let epoch = runtime.endpoint().epoch().clone();
-        grant(&runtime.trust()).await;
-        runtime
-            .configure_agent_launches(edit_profiles(fixture.root()))
-            .unwrap();
-        let (shutdown, stop) = tokio::sync::oneshot::channel();
-        let serving = tokio::spawn(runtime.serve(async {
-            let _ = stop.await;
-        }));
-        let mut peer = ScreenPeer::open(&config, Some(186), false).await;
-        create_caller_panels(&mut peer, &epoch, &["linked"]).await;
-        let source = session_catalog(&mut peer).await.sessions.remove(0).id;
-        launch_fixture_source(&mut peer, cwd, &source).await;
+        // As an earlier version recorded them, whose agents could also write
+        // in other checkouts.
+        let session = terminal::SessionId {
+            epoch: cate_model::EpochId::new("earlier").unwrap(),
+            panel: cate_model::PanelId::new("linked").unwrap(),
+            generation: 1,
+        };
+        let folder = config.runtime.directory().join("agent-edits");
+        let mut private = fs::DirBuilder::new();
+        private.recursive(true).mode(0o700).create(&folder).unwrap();
+        let additions: [&[(&str, &str)]; 7] = [
+            &[("", "same.txt")],
+            &[("linked", "linked/same.txt")],
+            &[("linked", "linked/duplicate.txt")],
+            &[("linked", "linked/duplicate.txt")],
+            &[("foreign", "foreign/foreign.txt")],
+            &[("stale", "stale/stale.txt")],
+            &[("", "mixed.txt"), ("linked", "linked/mixed.txt")],
+        ];
+        for (index, files) in additions.iter().enumerate() {
+            let id = index as u64 + 1;
+            let files: Vec<_> = files
+                .iter()
+                .map(|(checkout, name)| {
+                    json!({
+                        "changed": repository::ChangedFile {
+                            path: path(name), previous_path: None, kind: ChangeKind::Added,
+                        },
+                        "coverage": "fragment",
+                        "patch": "@@ -0,0 +1,1 @@\n+captured content\n",
+                        "checkout": checkout,
+                    })
+                })
+                .collect();
+            let record = json!({
+                "id": id, "source": session, "provider": "codex",
+                "conversation": "recorded-conversation", "turn": null,
+                "tool": format!("fixture-edit-{index}"), "created_at": 1_000, "files": files,
+            });
+            let file = folder.join(format!("{id}.json"));
+            fs::write(&file, record.to_string()).unwrap();
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        for (_, name) in additions.iter().copied().flatten() {
+            fs::write(cwd.join(name), "captured content\n").unwrap();
+        }
         let request = EditHistoryRequest {
             checkout: None,
-            source: Some(source.panel),
+            source: Some(session.panel),
             before: None,
             limit: 8,
         };
-        let initial = read::<agent::EditHistory>(&mut peer, &request).await;
-        assert_eq!(initial.records.len(), 7);
-        assert!(
-            initial
-                .records
-                .iter()
-                .all(|record| record.commit().is_none())
-        );
-        let selected = EditDiffRequest {
-            record: initial
-                .records
-                .iter()
-                .find(|record| record.files[0].changed.path == path("linked/same.txt"))
-                .unwrap()
-                .id,
-            path: path("linked/same.txt"),
-            page: 0,
-        };
-        let diff = read::<agent::ReadEditDiff>(&mut peer, &selected).await;
-        drop(peer);
-        shutdown.send(()).unwrap();
-        serving.await.unwrap().unwrap();
 
         // Replace the captured checkout at its old name with another checkout
         // of the same branch. The repository still holds the captured change.
@@ -956,13 +883,13 @@ fn matching_commit_reads_each_registered_checkout_and_no_other_repository() {
         assert_ne!(primary_commit, linked_commit);
 
         let runtime = config.start_local_terminals().await.unwrap();
+        grant(&runtime.trust()).await;
         let (shutdown, stop) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async {
             let _ = stop.await;
         }));
         let mut peer = ScreenPeer::open(&config, Some(187), false).await;
         let restarted = read::<agent::EditHistory>(&mut peer, &request).await;
-        assert_ne!(restarted.cursor.epoch, epoch);
         assert_eq!(restarted.records.len(), 7);
         let stale_commit = git(&stale, &["rev-parse", "HEAD"]);
         for file in restarted.records.iter().flat_map(|record| &record.files) {
@@ -981,11 +908,20 @@ fn matching_commit_reads_each_registered_checkout_and_no_other_repository() {
             let found = file.commit.as_ref().map(|commit| commit.id.as_str());
             assert_eq!(found, expected, "{path}");
         }
+        let linked = &restarted.records[5];
+        assert_eq!((linked.id, &linked.tool), (2, &None));
+        let selected = EditDiffRequest {
+            record: linked.id,
+            path: path("linked/same.txt"),
+            page: 0,
+        };
+        let diff = read::<agent::ReadEditDiff>(&mut peer, &selected).await;
+        assert_eq!(diff.file.coverage, EditCoverage::Fragment);
         assert_eq!(
-            read::<agent::ReadEditDiff>(&mut peer, &selected)
-                .await
-                .fragment,
-            diff.fragment
+            diff.fragment.unwrap().new,
+            DiffSide::Text {
+                text: "captured content\n".into()
+            }
         );
         drop(peer);
         shutdown.send(()).unwrap();
@@ -1000,7 +936,7 @@ fn captured_pull_request_uses_unambiguous_checkout_and_survives_removal() {
     run(async {
         let (fixture, config) = config();
         let cwd = config.runtime.workspace();
-        git(cwd, &["init", "-q", "-b", "fixture"]);
+        init_repository(cwd);
         git(cwd, &["commit", "-q", "--allow-empty", "-m", "Baseline"]);
         for checkout in ["pr-valid", "pr-conflicting"] {
             git(cwd, &["worktree", "add", "-q", "--detach", checkout]);
@@ -1138,12 +1074,9 @@ fn captured_pull_request_uses_unambiguous_checkout_and_survives_removal() {
         assert!(readable.fragment.is_some());
         drop(observer);
         let page = read::<agent::EditHistory>(&mut peer, &request).await;
-        assert_eq!(page.records.len(), 6);
+        // Only the checkout its terminal works in is the agent's.
+        assert_eq!(page.records.len(), 2);
         let expected = [
-            ("outside.txt", None),
-            ("pr-foreign/foreign.txt", None),
-            ("pr-untagged/untagged.txt", None),
-            ("pr-conflicting/conflicting.txt", None),
             ("pr-valid/second.txt", Some(42)),
             ("pr-valid/first.txt", Some(42)),
         ];
@@ -1161,7 +1094,7 @@ fn captured_pull_request_uses_unambiguous_checkout_and_survives_removal() {
         let primary = read::<agent::EditHistory>(&mut peer, &checkout(None)).await;
         assert!(primary.records.is_empty() && primary.lines.is_empty());
         let selected = EditDiffRequest {
-            record: page.records[5].id,
+            record: page.records[1].id,
             path: path("pr-valid/first.txt"),
             page: 0,
         };
@@ -1260,7 +1193,7 @@ fn seed_native_desktop_review_history() {
             std::path::PathBuf::from(std::env::var_os("CATE_TEST_DESKTOP_FIXTURE_ROOT").unwrap());
         let cwd = root.join("Canvas Fixture");
         let config = EngineConfig::new(&cwd, &root.join("d")).unwrap();
-        git(&cwd, &["init", "-q", "-b", "fixture"]);
+        init_repository(&cwd);
         git(
             &cwd,
             &["commit", "-q", "--allow-empty", "-m", "Review baseline"],
@@ -1298,7 +1231,6 @@ fn seed_native_desktop_review_history() {
         .unwrap();
         runtime.configure_agent_launches(profiles).unwrap();
         fs::write(cwd.join("old.txt"), "previous text\n").unwrap();
-        fs::write(root.join("aliased.txt"), b"another fixture directory\n").unwrap();
         symlink(&root, cwd.join("linked")).unwrap();
         let (shutdown, stop) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async {
@@ -1416,6 +1348,7 @@ fn authenticated_claude_replacement_is_confined_and_survives_runtime_restart() {
         let (fixture, config) = config();
         let cwd = config.runtime.workspace();
         let target = cwd.join("café.txt");
+        init_repository(cwd);
         fs::write(&target, "first\n\nlast\n").unwrap();
         let outside = fixture.root().join("outside.txt");
         fs::write(&outside, "outside\n").unwrap();
@@ -1485,7 +1418,10 @@ fn authenticated_claude_replacement_is_confined_and_survives_runtime_restart() {
             .unwrap();
         fs::remove_file(marker).unwrap();
         assert_eq!(fs::read_to_string(&target).unwrap(), "");
-        assert_eq!(fs::read_to_string(&outside).unwrap(), "outside\n");
+        assert_eq!(
+            fs::read_to_string(&outside).unwrap(),
+            "written through a link\n"
+        );
 
         let policy = cli_policy(&mut peer).await;
         let mut enabled = policy.clone();
@@ -1496,8 +1432,7 @@ fn authenticated_claude_replacement_is_confined_and_survives_runtime_restart() {
         ));
         let token = CallerToken::parse(data["token"].as_str().unwrap().into()).unwrap();
         let mut outsider = caller_peer(&config, token, false).await;
-        let forged =
-            claude_replacement_report(cwd, &target, "claude-forged-replace", "PostToolUse");
+        let forged = claude_report(cwd, "forged", "PreToolUse");
         assert!(matches!(
             caller_terminal::<api::ReportAgentHook>(&mut outsider, &forged).await,
             Reply::Error(error) if error.code == RpcErrorCode::Unauthorized
@@ -1512,19 +1447,21 @@ fn authenticated_claude_replacement_is_confined_and_survives_runtime_restart() {
         };
         let page = read::<agent::EditHistory>(&mut peer, &history).await;
         let [record] = page.records.as_slice() else {
-            panic!("only the authenticated successful Claude replacement should be recorded");
+            panic!("only what the tool call wrote below the checkout: {page:?}");
         };
         assert_eq!(record.source, source);
         assert_eq!(record.provider, AgentProvider::ClaudeCode.into());
         assert_eq!(record.conversation, "claude-conversation");
         assert_eq!(record.turn.as_deref(), Some("turn-0"));
+        assert_eq!(record.tool.as_deref(), Some("Edit"));
+        assert_eq!(record.files.len(), 1);
         let selected = EditDiffRequest {
             record: record.id,
             path: path("café.txt"),
             page: 0,
         };
         assert_eq!(record.files[0].changed.path, selected.path);
-        assert_eq!(record.files[0].coverage, EditCoverage::Fragment);
+        assert_eq!(record.files[0].coverage, EditCoverage::Patch);
         let captured = read::<agent::ReadEditDiff>(&mut peer, &selected).await;
         let fragment = captured.fragment.as_ref().unwrap();
         assert_eq!(
@@ -1574,9 +1511,7 @@ fn authenticated_agent_edit_history_survives_terminal_close_and_restart() {
     run(async {
         let (fixture, config) = config();
         let cwd = config.runtime.workspace();
-        fs::write(cwd.join("old.txt"), "previous text\n").unwrap();
-        fs::write(fixture.root().join("aliased.txt"), "another directory\n").unwrap();
-        symlink(fixture.root(), cwd.join("linked")).unwrap();
+        prepare_two_sources(cwd, fixture.root());
         let mut runtime = config.start_local_terminals().await.unwrap();
         let epoch = runtime.endpoint().epoch().clone();
         let trust = runtime.trust();
@@ -1664,12 +1599,7 @@ fn authenticated_agent_edit_history_survives_terminal_close_and_restart() {
             Reply::Ok(_)
         ));
         let mut outsider = caller_peer(&config, token.unwrap(), false).await;
-        let forged = report(
-            cwd,
-            "*** Begin Patch\n*** Add File: forged.txt\n+forged\n*** End Patch\n",
-            "forged",
-            0,
-        );
+        let forged = report(cwd, "forged", "PreToolUse");
         assert!(
             matches!(caller_terminal::<api::ReportAgentHook>(&mut outsider, &forged).await,
             Reply::Error(error) if error.code == RpcErrorCode::Unauthorized)
@@ -1679,10 +1609,18 @@ fn authenticated_agent_edit_history_survives_terminal_close_and_restart() {
         let newest = read::<agent::EditHistory>(&mut peer, &request).await;
         let two = &newest.records[0];
         assert_eq!(two.source.panel.as_str(), "two");
-        assert_eq!(two.files[0].changed.kind, ChangeKind::Renamed);
-        assert_eq!(two.files[0].changed.previous_path, Some(path("old.txt")));
-        assert_eq!(two.files[0].changed.path, path("new.txt"));
-        assert_eq!(two.files[0].coverage, EditCoverage::Fragment);
+        let files: Vec<_> = two
+            .files
+            .iter()
+            .map(|file| (&file.changed.path, file.changed.kind, file.coverage))
+            .collect();
+        assert_eq!(
+            files,
+            [
+                (&path("new.txt"), ChangeKind::Added, EditCoverage::Patch),
+                (&path("old.txt"), ChangeKind::Deleted, EditCoverage::Patch),
+            ]
+        );
         let older = read::<agent::EditHistory>(
             &mut peer,
             &EditHistoryRequest {
@@ -1728,12 +1666,8 @@ fn authenticated_agent_edit_history_survives_terminal_close_and_restart() {
             DocumentRpcResult::Value(_)
         ));
         assert!(session_catalog(&mut peer).await.sessions.is_empty());
-        assert_eq!(
-            read::<agent::EditHistory>(&mut peer, &filtered)
-                .await
-                .records,
-            vec![two.clone()]
-        );
+        let kept = read::<agent::EditHistory>(&mut peer, &filtered).await;
+        assert_eq!(settled(&kept.records), settled(std::slice::from_ref(two)));
         drop(peer);
         drop(trust);
         shutdown.send(()).unwrap();
@@ -1758,12 +1692,8 @@ fn authenticated_agent_edit_history_survives_terminal_close_and_restart() {
             let _ = stop.await;
         }));
         let mut peer = ScreenPeer::open(&config, Some(173), false).await;
-        assert_eq!(
-            read::<agent::EditHistory>(&mut peer, &filtered)
-                .await
-                .records,
-            vec![two.clone()]
-        );
+        let kept = read::<agent::EditHistory>(&mut peer, &filtered).await;
+        assert_eq!(settled(&kept.records), settled(std::slice::from_ref(two)));
         let diff = read::<agent::ReadEditDiff>(&mut peer, &selected).await;
         assert_eq!(
             diff.fragment.unwrap().new,
@@ -1773,7 +1703,7 @@ fn authenticated_agent_edit_history_survives_terminal_close_and_restart() {
         );
         assert!(
             matches!(caller_terminal::<agent::ReadEditDiff>(&mut peer, &EditDiffRequest {
-            path: path("old.txt"), ..selected.clone()
+            path: path("one.txt"), ..selected.clone()
         }).await, Reply::Error(error) if error.code == RpcErrorCode::Gone)
         );
         let baseline = read::<agent::EditHistory>(&mut peer, &filtered).await;
@@ -1818,6 +1748,7 @@ fn legacy_agent_edits_keep_reused_tool_ids_in_distinct_turns() {
     run(async {
         let (fixture, config) = config();
         let cwd = config.runtime.workspace();
+        init_repository(cwd);
         let mut runtime = config.start_local_terminals().await.unwrap();
         let epoch = runtime.endpoint().epoch().clone();
         grant(&runtime.trust()).await;
@@ -1869,6 +1800,7 @@ fn verify_concurrent_edit_reports(count: usize) {
     run(async {
         let (fixture, config) = config();
         let cwd = config.runtime.workspace();
+        init_repository(cwd);
         let mut runtime = config.start_local_terminals().await.unwrap();
         grant(&runtime.trust()).await;
         runtime
@@ -1938,11 +1870,16 @@ fn verify_concurrent_edit_reports(count: usize) {
                 .find(|record| record.source == session.id)
                 .unwrap();
             assert_eq!(record.conversation, format!("chat-{index}"));
-            assert_eq!(record.files.len(), 1);
-            assert_eq!(
-                record.files[0].changed.path,
-                path(&format!("source-{index}.ts"))
-            );
+            let own = path(&format!("source-{index}.ts"));
+            assert!(record.files.iter().any(|file| file.changed.path == own));
+            // All of them ran tools at once, so a file can be another's.
+            for file in &record.files {
+                let owners = initial.records.iter().filter(|record| {
+                    let mut files = record.files.iter();
+                    files.any(|other| other.changed.path == file.changed.path)
+                });
+                assert_eq!(file.ambiguous, owners.count() > 1);
+            }
         }
 
         drop(peer);

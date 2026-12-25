@@ -11,7 +11,7 @@ use cate_protocol::{
     file_rpc::FilePath,
     repository_rpc::{
         CreateCommit, MergeWorktree, PushBranch, PushBranchRequest, SwitchBranch,
-        SwitchBranchRequest, UpdateWorktree,
+        SwitchBranchRequest, UpdateWorktree, UpdateWorktreeOutcome,
     },
 };
 use std::{
@@ -134,13 +134,13 @@ fn a_merge_the_person_started_is_left_alone() {
         };
         let before = (files(), fs::read(workspace.root.join(NOTES)).unwrap());
         let merge = refused::<MergeWorktree>(&mut workspace.peer, &request).await;
-        let update = refused::<UpdateWorktree>(&mut workspace.peer, &request_update).await;
-        for error in [merge, update] {
-            assert!(
-                error.message.contains("Finish the current Git operation"),
-                "{error:?}"
-            );
-        }
+        assert!(
+            merge.message.contains("Finish the current Git operation"),
+            "{merge:?}"
+        );
+        // An update takes what main has committed and stays in its worktree.
+        let update = call::<UpdateWorktree>(&mut workspace.peer, &request_update).await;
+        assert_eq!(update, UpdateWorktreeOutcome::Conflicts);
         let files = ["MERGE_HEAD", "MERGE_MSG", "index"]
             .map(|name| fs::read(workspace.root.join(".git").join(name)).unwrap());
         let after = (files, fs::read(workspace.root.join(NOTES)).unwrap());
@@ -178,7 +178,7 @@ fn a_stopped_update_stays_in_its_worktree_and_says_so() {
         );
         assert_eq!(
             topic.git(&workspace, &["rev-parse", "MERGE_HEAD"]).trim(),
-            request.primary.commit
+            request.base.commit
         );
         hook_was_ended(&workspace);
         assert_eq!(primary_state(&workspace), before);

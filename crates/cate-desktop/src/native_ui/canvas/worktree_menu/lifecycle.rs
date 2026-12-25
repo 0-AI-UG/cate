@@ -10,7 +10,7 @@ use super::{
 };
 use crate::native_ui::{
     bind_button_action,
-    design::ActiveCateTheme,
+    design::{self, ActiveCateTheme, Glyph},
     worker::Request,
     worktree_lifecycle::{WorktreeBusy, WorktreeIntent, WorktreeLifecycleScreen},
 };
@@ -186,11 +186,16 @@ impl WorkspaceCanvas {
                             .child(error),
                     )
                     .child(bind_button_action(
-                        Button::new("canvas-worktree-error-dismiss")
-                            .ghost()
-                            .xsmall()
-                            .icon(Icon::default().path("icons/close.svg"))
-                            .accessibility_label("Dismiss"),
+                        design::Tone::Muted
+                            .of(
+                                design::icon_button(
+                                    "canvas-worktree-error-dismiss",
+                                    Glyph::Close,
+                                    "Dismiss",
+                                ),
+                                cx,
+                            )
+                            .xsmall(),
                         cx,
                         |view, window, cx| {
                             cx.stop_propagation();

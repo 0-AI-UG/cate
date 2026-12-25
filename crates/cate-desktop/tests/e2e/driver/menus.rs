@@ -250,6 +250,18 @@ fn browser_menu_has_submenus_a_zoom_row_and_size_fields() {
         app.find("AXTextField", "Width")
             .filter(|field| field.value == "721")
     });
+    // A press elsewhere saves the field too, rounded.
+    app.click("AXTextField", "Width");
+    app.wait_active("AXTextField", "Width");
+    app.key("cmd-a");
+    app.text("640.6");
+    app.press_at(MouseButton::Left, (760.0, 600.0));
+    app.wait_gone("AXMenu", "Browser menu");
+    app.click("AXButton", "Browser menu");
+    app.wait_for("the saved width", |app| {
+        app.find("AXTextField", "Width")
+            .filter(|field| field.value == "641")
+    });
     app.click("AXMenuItem", "Browser settings…");
     app.wait_element("AXButton", "Open links");
 }

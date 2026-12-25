@@ -580,6 +580,10 @@ pub enum WorktreeBase {
     Default,
     /// A full name under refs/heads or refs/remotes.
     Branch(FilePath),
+    /// This branch itself, by its full name, instead of a new one from it. One
+    /// of a remote becomes a local branch that follows it, unless there is one
+    /// of that name. `name` does not matter then.
+    Existing(FilePath),
     /// This pull request. `name` is then the branch it wants merged.
     PullRequest(u32),
 }
@@ -589,7 +593,7 @@ impl StartWorktreeRequest {
         self.name.len() <= MAX_WORKTREE_NAME_BYTES
             && match &self.from {
                 WorktreeBase::Head | WorktreeBase::Default => true,
-                WorktreeBase::Branch(name) => name.within_limit(),
+                WorktreeBase::Branch(name) | WorktreeBase::Existing(name) => name.within_limit(),
                 WorktreeBase::PullRequest(number) => *number > 0,
             }
     }
@@ -722,15 +726,19 @@ impl MergeWorktreeRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateWorktreeRequest {
     pub checkout: WorktreeRepositorySelection,
-    pub primary: Branch,
+    /// What comes in: a local or a remote-tracking branch.
+    pub base: Branch,
     pub linked: Branch,
 }
 
 impl UpdateWorktreeRequest {
     pub fn valid(&self) -> bool {
         valid_repository_checkout(Some(&self.checkout))
-            && self.primary.name != self.linked.name
-            && valid_worktree_merge_branch(&self.primary)
+            && self.base.name != self.linked.name
+            && valid_worktree_merge_branch(&Branch {
+                remote: false,
+                ..self.base.clone()
+            })
             && valid_worktree_merge_branch(&self.linked)
     }
 }

@@ -152,7 +152,7 @@ fn settings_shows_the_pages_of_the_open_group_and_finds_shortcuts() {
     app.click("AXButton", &all.label);
     for shortcut in [
         "Select All Panels shortcut ⌘A",
-        "Delete Selected Panels shortcut ⌫",
+        "Delete Selection shortcut ⌫",
         "Zoom In shortcut ⌘=",
         "Quit Cate shortcut ⌘Q",
         "Command Palette shortcut ⌘K",
