@@ -612,6 +612,21 @@ fn a_tab_drops_on_the_panel_under_the_pointer() {
             app.wait_element(TAB, "Terminal"),
         ];
         assert_ne!(apart[0].y, apart[1].y);
+        // Beside the panel, where it would reach at 100%.
+        let tab = app.wait_element(TAB, "Browser");
+        let bars = app.elements().into_iter();
+        let mut bars = bars.filter(|element| element.role == "AXTabGroup");
+        let bar = bars.find(|bar| bar.x <= tab.x && (bar.y - tab.y).abs() < 8.0);
+        let right = bar.map(|bar| bar.x + bar.width).unwrap();
+        let beside = (right + 40.0, tab.center().1);
+        let from = app.wait_element(TAB, "Terminal").center();
+        app.drag_and_hold(from, beside);
+        std::thread::sleep(Duration::from_millis(300));
+        app.mouse(MousePhase::Up, MouseButton::Left, beside, 1);
+        app.wait_for(&format!("a panel of its own at {percent}%"), |app| {
+            let moved = app.find(TAB, "Terminal")?;
+            (moved.x > right && moved.center().1 != from.1).then_some(())
+        });
         let to = app.wait_element(TAB, "Browser").center();
         let from = app.wait_element(TAB, "Terminal").center();
         app.drag_and_hold(from, to);
