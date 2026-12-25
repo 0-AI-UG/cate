@@ -1792,15 +1792,6 @@ impl LocalReconnectSession {
             .await
     }
 
-    pub async fn repository_inspect_pull_request(
-        &mut self,
-        request: &cate_protocol::repository_rpc::InspectPullRequestRequest,
-    ) -> Result<cate_protocol::repository_rpc::PullRequestHead, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::repository_rpc::InspectPullRequest>(request)
-            .await
-    }
-
     pub async fn repository_forget_worktree(
         &mut self,
         request: &cate_protocol::repository_rpc::ForgetWorktreeRequest,

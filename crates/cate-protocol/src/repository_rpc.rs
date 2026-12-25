@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 crate::rpc::methods! {
     include [];
     Worktrees, WORKTREES, "repository.worktrees", () => WorktreeInventory, Workspace, 10000;
+    WatchCheckouts, WATCH_CHECKOUTS, "repository.watchCheckouts", CheckoutsWatch => CheckoutsState, Workspace, 30000;
     AdoptWorktree, ADOPT_WORKTREE, "repository.adoptWorktree", AdoptWorktreeRequest => LinkedWorktree, Workspace, 10000;
     ForgetWorktree, FORGET_WORKTREE, "repository.forgetWorktree", ForgetWorktreeRequest => (), Workspace, 10000;
     CreateWorktree, CREATE_WORKTREE, "repository.createWorktree", CreateWorktreeRequest => LinkedWorktree, Workspace, 30000;
@@ -254,14 +255,47 @@ impl CheckoutSummary {
     }
 }
 
+/// Which checkouts Git lists, and the branch each is on.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Checkouts {
+    /// The workspace folder; absent without a repository or trust.
+    pub primary: Option<CheckoutPlace>,
+    /// Every other checkout that is there, in the order of their paths.
+    pub linked: Vec<CheckoutPlace>,
+    /// Ready records whose checkout Git does not list.
+    pub missing: std::collections::BTreeSet<cate_model::WorktreeId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CheckoutPlace {
+    pub path: String,
+    /// The short name; absent while no branch is checked out.
+    pub branch: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CheckoutsWatch {
+    /// The state the client has. The answer waits for another one.
+    pub after: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CheckoutsState {
+    /// Names this content, also for another runtime.
+    pub cursor: String,
+    pub checkouts: Checkouts,
+}
+
 /// What the runtime knows of the workspace's checkouts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorktreeReports {
     pub repository_present: bool,
     pub checkouts: Vec<WorktreeReport>,
-    /// Ready records whose checkout Git does not list.
-    pub missing: std::collections::BTreeSet<cate_model::WorktreeId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1267,7 +1301,9 @@ pub struct HistoryCommit {
     pub shallow: bool,
 }
 
-pub const MAX_BRANCHES: usize = 512;
+/// What one branch list holds. The oldest branches of a larger repository are
+/// left out.
+pub const MAX_BRANCHES: usize = 4096;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

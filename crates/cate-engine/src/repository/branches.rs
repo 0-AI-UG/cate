@@ -18,6 +18,7 @@ use gix::{
 };
 use std::{
     cell::Cell,
+    cmp::Reverse,
     collections::BTreeSet,
     ffi::OsStr,
     io,
@@ -26,7 +27,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-const MAX_BRANCH_NAME_BYTES: usize = 128 * 1024;
+const MAX_BRANCH_NAME_BYTES: usize = 384 * 1024;
 const MAX_COMMIT_BYTES: u64 = 1024 * 1024;
 const MAX_TOTAL_COMMIT_BYTES: u64 = 64 * MAX_COMMIT_BYTES;
 const MAX_COMMIT_LOOKUPS: usize = 8192;
@@ -46,6 +47,9 @@ pub(super) fn read_opened(
     read_inventory(Some(opened), cancelled)
 }
 
+/// The branches with the newest commit first, as `git branch
+/// --sort=-committerdate`. A repository with more than a reply holds loses its
+/// oldest ones, never the current one.
 fn read_inventory(
     opened: Option<&RepositoryRead<'_>>,
     cancelled: &AtomicBool,
@@ -62,24 +66,20 @@ fn read_inventory(
     let repo = &opened.repo;
     (result.current, result.head) = checkout(repo)?;
     let references = repo.references().map_err(|_| unverifiable())?;
-    let mut remaining_refs = MAX_BRANCHES;
-    let mut remaining_names = MAX_BRANCH_NAME_BYTES;
+    let mut found = Vec::new();
     for (remote, refs) in [
         (false, references.local_branches()),
         (true, references.remote_branches()),
     ] {
         for branch in refs.map_err(|_| unverifiable())? {
             check_cancelled(cancelled)?;
-            remaining_refs = remaining_refs.checked_sub(1).ok_or_else(branch_limit)?;
             let branch = branch.map_err(|_| unverifiable())?;
             let Some(commit) = branch.try_id() else {
                 // Symbolic aliases such as refs/remotes/origin/HEAD are not branch tips.
                 continue;
             };
             let name = branch.name().as_bstr();
-            remaining_names = remaining_names
-                .checked_sub(name.len())
-                .ok_or_else(branch_limit)?;
+            let bytes = name.len();
             let name = native(OsStr::from_bytes(name.as_ref())).ok_or_else(branch_limit)?;
             let header = repo
                 .find_header(commit.detach())
@@ -87,16 +87,42 @@ fn read_inventory(
             if header.kind() != Kind::Commit {
                 return Err(unverifiable());
             }
-            result.branches.push(Branch {
+            let committed = if header.size() > MAX_COMMIT_BYTES {
+                0
+            } else {
+                let commit = repo
+                    .find_commit(commit.detach())
+                    .map_err(|_| unverifiable())?;
+                commit.time().map_or(0, |time| time.seconds)
+            };
+            let branch = Branch {
                 name,
                 commit: commit.to_string(),
                 remote,
-            });
+            };
+            found.push((Reverse(committed), branch, bytes));
         }
     }
-    result
-        .branches
-        .sort_unstable_by(|left, right| left.name.cmp(&right.name));
+    found.sort_unstable_by(|(left, left_branch, _), (right, right_branch, _)| {
+        (left, &left_branch.name).cmp(&(right, &right_branch.name))
+    });
+    let is_current = |branch: &Branch| result.current.as_ref() == Some(&branch.name);
+    let current = found.iter().find(|(_, branch, _)| is_current(branch));
+    let mut refs = MAX_BRANCHES - usize::from(current.is_some());
+    let mut names = MAX_BRANCH_NAME_BYTES - current.map_or(0, |(_, _, bytes)| *bytes);
+    found.retain(|(_, branch, bytes)| {
+        if is_current(branch) {
+            return true;
+        }
+        if refs == 0 || names < *bytes {
+            refs = 0;
+            return false;
+        }
+        refs -= 1;
+        names -= bytes;
+        true
+    });
+    result.branches = found.into_iter().map(|(_, branch, _)| branch).collect();
     opened.verify()?;
     check_cancelled(cancelled)?;
     if checkout(repo)? != (result.current.clone(), result.head.clone()) {

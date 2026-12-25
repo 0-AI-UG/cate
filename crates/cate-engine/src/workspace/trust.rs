@@ -961,6 +961,40 @@ impl TrustHandle {
             .await
     }
 
+    /// Reads the trusted workspace folder and its records for the runtime
+    /// itself. It keeps no person's request waiting.
+    pub(crate) async fn observe_repository<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(&std::path::Path, &std::path::Path) -> Result<T, cate_protocol::RpcError>
+        + Send
+        + 'static,
+    ) -> Result<T, cate_protocol::RpcError> {
+        use std::os::unix::fs::MetadataExt;
+        let inner = self.inner.clone();
+        let unavailable = || cate_protocol::RpcError {
+            code: cate_protocol::RpcErrorCode::Gone,
+            message: "The workspace folder is unavailable".into(),
+        };
+        tokio::task::spawn_blocking(move || {
+            let check = || {
+                let trusted = {
+                    let current = inner.changed.borrow();
+                    current.trusted && current.decided && current.health == TrustHealth::Ready
+                };
+                let same_root = std::fs::symlink_metadata(inner._endpoint.paths().workspace())
+                    .is_ok_and(|root| (root.dev(), root.ino()) == inner.root_identity);
+                (trusted && same_root).then_some(()).ok_or_else(unavailable)
+            };
+            check()?;
+            let paths = inner._endpoint.paths();
+            let result = read(paths.workspace(), paths.directory())?;
+            check()?;
+            Ok(result)
+        })
+        .await
+        .map_err(|_| unavailable())?
+    }
+
     pub(crate) async fn read_worktree_repository<T: Send + 'static>(
         &self,
         selection: cate_protocol::repository_rpc::WorktreeRepositorySelection,

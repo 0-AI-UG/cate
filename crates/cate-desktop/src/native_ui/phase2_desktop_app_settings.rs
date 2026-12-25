@@ -112,6 +112,7 @@ fn the_settings_registry_orders_device_pages_before_workspace_pages() {
 fn device_settings_are_still_available_after_leaving_a_workspace() {
     use super::super::palette::{Entry, ShellCommand, Views, sections, welcome_sections};
     use super::DesktopWorkspace;
+    use cate_protocol::repository_rpc::Checkouts;
 
     let workspace = DesktopWorkspace::Local("/settings-fixture".into());
     let settings = |sections: Vec<(&str, Vec<Entry>)>| {
@@ -120,7 +121,13 @@ fn device_settings_are_still_available_after_leaving_a_workspace() {
             .flat_map(|(_, entries)| entries)
             .any(|entry| entry == Entry::Command(ShellCommand::Settings))
     };
-    assert!(settings(sections(Views::default(), &workspace, &[], None)));
+    assert!(settings(sections(
+        Views::default(),
+        &workspace,
+        &[],
+        None,
+        &Checkouts::default()
+    )));
     assert!(
         settings(welcome_sections(&[], &[workspace])),
         "Welcome should retain the Settings command"

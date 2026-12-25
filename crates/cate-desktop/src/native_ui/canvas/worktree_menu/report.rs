@@ -208,6 +208,7 @@ impl WorkspaceCanvas {
 mod tests {
     use super::*;
     use cate_protocol::file_rpc::FilePath;
+    use cate_protocol::repository_rpc::Checkouts;
 
     /// Legacy `worktreeStatuses.test.ts`.
     #[test]
@@ -256,7 +257,7 @@ mod tests {
                 status: cate_model::WorktreeStatus::Ready,
             },
         );
-        let rows = super::super::menu_rows(&document, Some("/w"));
+        let rows = super::super::menu_rows(&document, Some("/w"), &Checkouts::default());
         let row = rows.iter().find(|row| !row.primary).unwrap();
         let item = |document: &Document, pull| PullRequestItem::of(row, document, pull);
         let create = item(&document, None);

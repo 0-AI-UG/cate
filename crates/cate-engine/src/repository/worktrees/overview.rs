@@ -114,7 +114,6 @@ pub(crate) fn summaries(
     root: &Path,
     storage: &Path,
     git: &HostedGit,
-    document: &Document,
     cancelled: &AtomicBool,
 ) -> Result<WorktreeReports, RpcError> {
     if git.is_none() {
@@ -124,7 +123,6 @@ pub(crate) fn summaries(
         return Ok(WorktreeReports {
             repository_present: false,
             checkouts: Vec::new(),
-            missing: BTreeSet::new(),
         });
     };
     let mut reports = Vec::new();
@@ -152,7 +150,6 @@ pub(crate) fn summaries(
     Ok(WorktreeReports {
         repository_present: true,
         checkouts: reports,
-        missing: missing(root, document)?,
     })
 }
 

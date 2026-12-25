@@ -3,6 +3,7 @@
 
 mod agent_setup;
 mod availability;
+mod branches;
 mod browser_focus;
 mod canvas;
 mod connect;
@@ -50,6 +51,7 @@ mod usage;
 mod wallpaper;
 mod windows;
 mod workspaces;
+mod worktrees;
 mod zoom;
 
 use super::artifact;

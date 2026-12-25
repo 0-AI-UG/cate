@@ -901,28 +901,18 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                         .find(|branch| branch.name == reference).unwrap().clone();
                     (Arc::clone(branches), target)
                 };
-                send_destination(RepositoryIntent::Action(RepositoryAction::PrepareBranchDeletion {
+                send_destination(RepositoryIntent::Action(RepositoryAction::DeleteBranch {
                     checkout: None,
                     inventory,
                     target,
                 })).await;
-                let confirmation = {
-                    let shown = snapshots.wait_for(|snapshot| review(snapshot)
-                        .is_some_and(|view| view.branch_deletion.is_some())).await.unwrap();
-                    Arc::clone(review(&shown).unwrap().branch_deletion.as_ref().unwrap())
-                };
-                assert_eq!(git(&external, &["rev-parse", "refs/heads/fixture-created"]), tip);
-                send_destination(RepositoryIntent::Action(
-                    RepositoryAction::ConfirmBranchDeletion(confirmation),
-                )).await;
                 snapshots.wait_for(|snapshot| review(snapshot).is_some_and(|view| {
                     matches!(
                         &view.sources,
                         Some(RepositorySources::Branches(branches))
                             if branches.current.as_ref() == Some(&target_name)
                                 && !branches.branches.iter().any(|branch| branch.name == reference)
-                    ) && view.branch_deletion.is_none()
-                        && !view.branch_mutating
+                    )  && !view.branch_mutating
                         && view.branch_error.is_none()
                 })).await.unwrap();
                 assert!(git(&external, &["for-each-ref", "refs/heads/fixture-created"]).is_empty());
