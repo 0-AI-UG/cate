@@ -25,7 +25,7 @@ use std::{
     io::{self, Write},
     path::PathBuf,
     ptr,
-    sync::{Mutex, OnceLock, PoisonError, mpsc},
+    sync::{Arc, Mutex, OnceLock, PoisonError, mpsc},
     time::Duration,
 };
 
@@ -57,6 +57,28 @@ wrap_task! {
             }
         }
     }
+}
+
+wrap_task! {
+    struct RunLater {
+        job: Arc<Mutex<Option<Job>>>,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            let job = self.job.lock().unwrap_or_else(PoisonError::into_inner).take();
+            if let Some(job) = job {
+                job();
+            }
+        }
+    }
+}
+
+/// Runs `job` on the main thread after this long.
+fn post_later(millis: i64, job: impl FnOnce() + Send + 'static) {
+    let job: Job = Box::new(job);
+    let mut task = RunLater::new(Arc::new(Mutex::new(Some(job))));
+    cef::post_delayed_task(ThreadId::UI, Some(&mut task), millis);
 }
 
 fn post(job: impl FnOnce() + Send + 'static) {

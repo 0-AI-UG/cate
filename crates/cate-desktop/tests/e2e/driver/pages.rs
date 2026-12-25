@@ -818,7 +818,8 @@ fn a_page_plays_a_film_with_sound_and_fills_its_panel_with_it() {
     pages.hear_exactly("plays 64 by 36 with sound");
     pages.click("grow");
     pages.hear_exactly("fills true");
-    pages.shows("#f1a92b");
+    // The clip's orange as Chromium decodes it.
+    pages.shows("#f9a824");
     pages.app.key("escape");
     pages.hear_exactly("small again");
 }
@@ -867,7 +868,13 @@ const CHILD_PAGE: &str =
 <button id=tell>tell</button><button id=leave>leave</button><script>
     tell.onclick = () => opener.postMessage('hello', '*');
     leave.onclick = () => close();
-    onload = () => { say('child ' + !!opener); place('tell'); place('leave'); };
+    // Before and in `onload` it has the size of a page, the one of its opener.
+    const early = innerWidth > 0 && innerHeight > 0;
+    onload = () => {
+        say('child ' + !!opener);
+        say(`sized ${early} ${innerWidth} ${innerHeight} of ${opener.innerWidth} ${opener.innerHeight}`);
+        place('tell'); place('leave');
+    };
 </script>";
 
 const PLAIN_PAGE: &str = "<title>Plain</title><style>body { background: #2f9e44 }</style>
@@ -906,6 +913,9 @@ fn a_page_opens_others_in_tabs_that_keep_their_opener() {
     pages.app.press_at(MouseButton::Left, popup);
     pages.hear_exactly("opened true false");
     pages.hear_exactly("child true");
+    let sized = pages.hear("sized ");
+    let size: Vec<&str> = sized.split(' ').collect();
+    assert_eq!((size[1], &size[2..4]), ("true", &size[5..7]), "{sized}");
     pages.shows("#f1a92b");
     pages.click("tell");
     pages.hear_exactly("message hello");

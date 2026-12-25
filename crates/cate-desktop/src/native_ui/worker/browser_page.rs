@@ -214,6 +214,8 @@ pub(super) struct BrowserPages {
     pdf_demand: Option<BrowserCanvasDemand>,
     job: Option<Job>,
     pages: BTreeMap<PanelId, PageWork>,
+    /// The tab and address each Browser last asked a page of.
+    went: BTreeMap<PanelId, (u64, u64)>,
     arriving: VecDeque<ArrivingPage>,
     last_scheduled: Option<PanelId>,
     supports_slots: Option<bool>,
@@ -1499,9 +1501,12 @@ impl BrowserPages {
 
     pub(super) fn answer(&mut self, demand: BrowserCanvasDemand, id: u64, picked: PagePicked) {
         if let Some(work) = self.pages.get_mut(&demand.panel) {
-            // The page only needs the last place of a drag.
-            if matches!(picked, PagePicked::Given(..))
-                && let Some(QueuedAnswer { picked: last, .. }) = work.answers.back()
+            // The page only needs the last place of a drag. It needs that one
+            // before the drop, to say whether it takes the files there.
+            if matches!(
+                picked,
+                PagePicked::Given(PageFilesUse::Over | PageFilesUse::Leave, ..)
+            ) && let Some(QueuedAnswer { picked: last, .. }) = work.answers.back()
                 && matches!(last, PagePicked::Given(PageFilesUse::Over, ..))
             {
                 work.answers.pop_back();
@@ -1620,10 +1625,16 @@ impl BrowserPages {
         self.route_operations(connection, &active).await;
         for (demand, _) in &active {
             let drawing = pdf_demand.is_some() || visible.contains(&demand.panel);
-            self.pages
+            let at = (demand.tab, demand.navigation);
+            let moved = self.went.insert(demand.panel.clone(), at);
+            let work = self
+                .pages
                 .get_mut(&demand.panel)
-                .expect("observed page work")
-                .observe_drawing(drawing, now);
+                .expect("observed page work");
+            // Also when nobody sees it: the window may have let go of the page
+            // before in between, as it does for a new address.
+            work.arriving |= moved.is_some_and(|before| before != at);
+            work.observe_drawing(drawing, now);
         }
         if let Some(client) = connection.client() {
             if self.history.pending_panel().is_none()

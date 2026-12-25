@@ -17,6 +17,15 @@ pub(super) enum Lent {
     Picture(PathBuf),
 }
 
+/// Files over the page, and whether it would take them.
+pub(super) struct Dropping {
+    paths: Vec<PathBuf>,
+    pub(super) offered: DragOperationsMask,
+}
+
+/// How long the page has to say whether it takes what was let go.
+const TAKES_WITHIN_MILLIS: i64 = 100;
+
 fn copy() -> DragOperationsMask {
     Operations::DRAG_OPERATION_COPY.into()
 }
@@ -64,19 +73,43 @@ impl Page {
                     Some(&name.as_str().into()),
                 );
             }
-            self.keys.borrow_mut().dropping = Some(paths);
+            self.keys.borrow_mut().dropping = Some(Dropping {
+                paths,
+                offered: Operations::DRAG_OPERATION_NONE.into(),
+            });
             host.drag_target_drag_enter(Some(&mut data), Some(&at), copy());
         }
         host.drag_target_drag_over(Some(&at), copy());
         if used == PageFilesUse::Drop {
-            let paths = self.keys.borrow_mut().dropping.take();
-            let paths = paths.unwrap_or_default();
-            for (path, (_, bytes)) in paths.iter().zip(&files) {
-                std::fs::write(path, bytes).map_err(unavailable)?;
+            if let Some(dropping) = &self.keys.borrow().dropping {
+                for (path, (_, bytes)) in dropping.paths.iter().zip(&files) {
+                    std::fs::write(path, bytes).map_err(unavailable)?;
+                }
             }
-            host.drag_target_drop(Some(&at));
+            let key = self.key;
+            super::super::post_later(TAKES_WITHIN_MILLIS, move || {
+                if let Some(page) = super::get(key) {
+                    page.let_go(at.x, at.y);
+                }
+            });
         }
         Ok(())
+    }
+
+    /// Drops the files, or takes them away again from a page that does not
+    /// take them there. Chromium leaves that to the program around it.
+    fn let_go(&self, x: i32, y: i32) {
+        let Some(dropping) = self.keys.borrow_mut().dropping.take() else {
+            return;
+        };
+        let Some(host) = self.browser().and_then(|browser| browser.host()) else {
+            return;
+        };
+        if dropping.offered == Operations::DRAG_OPERATION_NONE.into() {
+            host.drag_target_drag_leave();
+        } else {
+            host.drag_target_drop(Some(&MouseEvent { x, y, modifiers: 0 }));
+        }
     }
 
     /// Puts what the person pastes where the page finds it.

@@ -254,9 +254,15 @@ impl Page {
     /// More of this page changed than its picture.
     fn changed(&self) {
         let mut state = self.state();
-        if let Some(slot) = state.slot
-            && !std::mem::replace(&mut state.told, true)
-        {
+        let Some(slot) = state.slot else {
+            drop(state);
+            // A page that waits for its tab is told of by the one that opened it.
+            if let Some(opener) = opened::opener(self.key) {
+                opener.changed();
+            }
+            return;
+        };
+        if !std::mem::replace(&mut state.told, true) {
             announce(slot | PAGE_STATE_NEWS);
         }
     }
@@ -539,8 +545,13 @@ impl Page {
         if let Some(host) = self.host() {
             if closes || CLOSING.get() {
                 host.close_browser(1);
-            } else if hidden {
-                host.was_hidden(1);
+            } else {
+                // A page another one opened was made before it could ask for
+                // its size, which its scripts read while it loads.
+                host.was_resized();
+                if hidden {
+                    host.was_hidden(1);
+                }
             }
         }
     }
@@ -659,6 +670,15 @@ fn page_title(title: &str, address: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_that_waits_for_its_tab_is_told_of_by_its_opener() {
+        let opener = page(u64::MAX - 1);
+        opener.show_in(1);
+        let waiting = opener.opens().expect("room for a page");
+        page(waiting).went_to("http://example.test/".into());
+        assert!(opener.state().told);
+    }
 
     #[test]
     fn a_hidden_page_keeps_no_pictures() {

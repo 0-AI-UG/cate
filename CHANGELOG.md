@@ -50,6 +50,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - The row of an open workspace in the Rust desktop's sidebar has a Share button, or a mark once others on the network can join, and says why the workspace is not connected. Only a click on the name of the shown workspace renames it; its tooltip has the folder's path.
 - The menu of every open workspace in the Rust desktop's sidebar shares it, opens its skills and settings and closes its panels, and the palette lists the same actions for the shown workspace. Shift-Command-S shares it, and the sidebar has a Skills button.
 - The workspace picker in the Rust desktop has the keyboard at once, lists every remembered workspace with those shared with you as a group of their own, and asks before it forgets one. While a pairing code is tried the picker says Joining, and the code stays when it fails.
+- The Rust desktop's Browser saves downloads in the Downloads folder, also from a workspace on another machine. Its popover shows how far each one is and can cancel it, and nothing is opened by itself.
+- Files and pictures can be dropped on a page or pasted into it in the Rust desktop's Browser, up to 16 files and 32 MB.
+- Logins in the Rust desktop's Browser last over a restart. A signed build keeps the key of the cookies in its own Keychain item.
+- Video and audio in VP9, VP8, AV1, Opus and MP3 play with sound in the Rust desktop's Browser, and a page can fill its panel; Escape leaves it. H.264 and AAC do not play.
 - The Rust desktop's Browser opens public websites, with their redirects, web sockets and files from other hosts. `localhost` stays the machine of the workspace. Private addresses of this Mac's network open only in a workspace on this Mac.
 - A site whose certificate has expired, belongs to another site or comes from an unknown authority does not open in the Rust desktop's Browser. The page says which it is.
 - Websites in the Rust desktop's Browser cannot lead a page to files of this Mac, and get no camera, microphone, location, clipboard or notifications.
@@ -405,7 +409,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Menus in the Rust desktop show the digit that picks a row, while the menu has the keyboard. A submenu has the keys as soon as the pointer opens it, a press on a heading or a button leaves them with the menu, and Tab in a field of a menu goes to its next control instead of closing it.
 - The canvas toolbar in the Rust desktop has one button for the select and the hand tool, which shows the tool in use. Its popups get at most 520 points high and scroll, close with their button and while something is dragged out of them, and keep a narrow toolbar open. A question in the worktrees popup stays until it is answered.
 - A new panel dragged out of the canvas toolbar of the Rust desktop shows its frame with its title in the place and size it gets, snapped to the grid unless Option is held. Escape, the toolbar and everything beside the canvas take it back.
-- The custom viewport of the Browser menu and the scrollback setting in the Rust desktop round what is typed to whole numbers, and the viewport is also applied when you leave its field.
+- Pages in the Rust desktop's Browser scroll and answer more smoothly, and tabs behind others use less memory.
+- A tab of the Rust desktop's Browser that went behind before its title came takes the title all the same.
+- Pages hear the language of your Mac in the Rust desktop's Browser. A page may use its own cookies inside another page and save several files; every other permission stays refused.
+- A page sent to a window of the Rust desktop that is covered or minimized loads there, and a page an agent works on keeps drawing out of sight for two minutes after its last command.
+- The Viewport menu of the Rust desktop's Browser has Width and Height for every size, saved with Enter or on leaving the field.
+- The custom viewport of the Browser menu and the scrollback setting in the Rust desktop round what is typed to whole numbers.
 - With several panels selected in the Rust desktop, the menu of a tab offers "Delete Selection". Closing buttons are muted, and every icon button has a label with its name.
 - Everything on the canvas of the Rust desktop scales with its zoom, as in Electron: tabs, titles, icons, borders and shadows of a panel, its content, connections with their ports, and the places offered for a new panel. Text breaks its lines alike at every zoom, and menus and labels keep their size.
 - Everything in the Rust desktop that names a checkout uses its label, else its branch, else its folder, also in the Repository view and in paired workspaces.

@@ -37,7 +37,7 @@ pub(super) struct Keys {
     wheel: (f32, f32),
     dragged: Option<drag::Dragged>,
     /// Where the files are that the person drags over the page.
-    pub(super) dropping: Option<Vec<PathBuf>>,
+    pub(super) dropping: Option<super::files::Dropping>,
 }
 
 struct Waiting {
