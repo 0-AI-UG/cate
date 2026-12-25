@@ -1,5 +1,5 @@
 use cate_model::{
-    Batch, DockId, Document, DocumentError, Operation, Panel, PanelId, PanelKind, PlacementTarget,
+    Batch, Document, DocumentError, Operation, Panel, PanelId, PanelKind, PlacementTarget,
     WindowId, Worktree, WorktreeId, WorktreeStatus,
 };
 
@@ -26,16 +26,8 @@ fn checkout(path: &str) -> Worktree {
     }
 }
 
-fn terminal(id: &PanelId, worktree: WorktreeId, index: usize) -> Operation {
-    let stack = DockId::new("terminals").unwrap();
-    let target = if index == 0 {
-        PlacementTarget::Window {
-            window: WindowId::main(),
-            stack,
-        }
-    } else {
-        PlacementTarget::Tab { stack, index }
-    };
+fn terminal(id: &PanelId, worktree: WorktreeId) -> Operation {
+    let target = PlacementTarget::window(WindowId::main());
     Operation::CreatePanel {
         id: id.clone(),
         panel: Panel {
@@ -76,9 +68,9 @@ fn fixture() -> Fixture {
                 id: feature.clone(),
                 worktree: checkout("/checkouts/feature"),
             },
-            terminal(&first, feature.clone(), 0),
-            terminal(&second, feature.clone(), 1),
-            terminal(&unrelated, main.clone(), 2),
+            terminal(&first, feature.clone()),
+            terminal(&second, feature.clone()),
+            terminal(&unrelated, main.clone()),
         ],
     );
     Fixture {

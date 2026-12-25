@@ -47,13 +47,16 @@ fn projected_connection(
             )
         })
         .collect();
-    let canvas = Canvas { nodes };
+    let canvas = Canvas {
+        nodes,
+        ..Default::default()
+    };
     let mut document = Document::default();
     document.relations.insert(
         RelationId::new("relation").unwrap(),
         Relation {
-            from: PanelId::new("a").unwrap(),
-            to: PanelId::new("b").unwrap(),
+            from: PanelId::new("a").unwrap().into(),
+            to: PanelId::new("b").unwrap().into(),
             from_side,
             to_side,
             waypoint,
@@ -207,6 +210,7 @@ fn canvas_pan_mount_fixture() -> Canvas {
                 )
             })
             .collect(),
+        ..Default::default()
     }
 }
 
@@ -321,10 +325,7 @@ fn native_connection_uses_the_declared_port_after_explicit_panel_placement() {
             Operation::CreatePanel {
                 id: PanelId::new("canvas-owner").unwrap(),
                 panel: panel(PanelKind::Canvas, "Canvas", Some(canvas.clone())),
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("main").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             },
             create_node(&source, rect(0.0, 260.0, 100.0, 80.0)),
             create_node(&target, rect(target_x, 260.0, 100.0, 80.0)),
@@ -338,8 +339,8 @@ fn native_connection_uses_the_declared_port_after_explicit_panel_placement() {
         operations.push(Operation::AddRelation {
             id: RelationId::new("connection").unwrap(),
             relation: Relation {
-                from: source.clone(),
-                to: target.clone(),
+                from: source.clone().into(),
+                to: target.clone().into(),
                 from_side: Some(Side::Right),
                 to_side: Some(side),
                 waypoint: None,
@@ -392,10 +393,7 @@ fn a_canvas_browser_remains_projected_when_panned_beyond_the_margin() {
     let mut operations = vec![Operation::CreatePanel {
         id: PanelId::new("canvas-owner").unwrap(),
         panel: panel(PanelKind::Canvas, "Canvas", Some(canvas_id.clone())),
-        target: PlacementTarget::Window {
-            window: WindowId::main(),
-            stack: DockId::new("main").unwrap(),
-        },
+        target: PlacementTarget::window(WindowId::main()),
     }];
     for (name, kind, x) in [
         ("selected", PanelKind::Editor, 5000.0),

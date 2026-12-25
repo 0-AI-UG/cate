@@ -106,12 +106,6 @@ fn the_palette_lists_main_panels_before_detached_panels_and_omits_canvas_owners(
             },
         )
     };
-    let stack = |id: &str, panels: &[&str]| {
-        Some(Dock::Stack {
-            id: DockId::new(id).unwrap(),
-            panels: panels.iter().map(|id| PanelId::new(*id).unwrap()).collect(),
-        })
-    };
     let document = Document {
         panels: [
             panel("shell", "Shell", PanelKind::Terminal, None),
@@ -124,13 +118,15 @@ fn the_palette_lists_main_panels_before_detached_panels_and_omits_canvas_owners(
             (
                 WindowId::main(),
                 Window {
-                    dock: stack("main-stack", &["shell", "canvas"]),
+                    panels: ["shell", "canvas"]
+                        .map(|id| PanelId::new(id).unwrap())
+                        .to_vec(),
                 },
             ),
             (
                 WindowId::new("other").unwrap(),
                 Window {
-                    dock: stack("other-stack", &["browser"]),
+                    panels: ["browser"].map(|id| PanelId::new(id).unwrap()).to_vec(),
                 },
             ),
         ]
@@ -193,6 +189,7 @@ fn document_with_detached_canvas() -> Document {
                     },
                 )]
                 .into(),
+                ..Default::default()
             },
         )]
         .into(),
@@ -200,16 +197,17 @@ fn document_with_detached_canvas() -> Document {
             (
                 WindowId::main(),
                 Window {
-                    dock: Some(stack("main-stack", &["main-terminal"])),
+                    panels: ["main-terminal"]
+                        .map(|id| PanelId::new(id).unwrap())
+                        .to_vec(),
                 },
             ),
             (
                 WindowId::new("detached").unwrap(),
                 Window {
-                    dock: Some(stack(
-                        "detached-stack",
-                        &["z-detached-browser", "canvas-owner"],
-                    )),
+                    panels: ["z-detached-browser", "canvas-owner"]
+                        .map(|id| PanelId::new(id).unwrap())
+                        .to_vec(),
                 },
             ),
         ]
@@ -331,10 +329,7 @@ fn the_palette_offers_the_browser_panels_reload_action() {
         windows: [(
             WindowId::main(),
             Window {
-                dock: Some(Dock::Stack {
-                    id: DockId::new("browser-stack").unwrap(),
-                    panels: vec![panel.clone()],
-                }),
+                panels: vec![panel.clone()],
             },
         )]
         .into(),
@@ -379,14 +374,11 @@ fn the_palette_lists_panels_in_the_rendering_detached_window_first() {
             },
         )
     };
-    let window = |id, stack: &str, panel: &PanelId| {
+    let window = |id, panel: &PanelId| {
         (
             id,
             Window {
-                dock: Some(Dock::Stack {
-                    id: DockId::new(stack).unwrap(),
-                    panels: vec![panel.clone()],
-                }),
+                panels: vec![panel.clone()],
             },
         )
     };
@@ -396,11 +388,7 @@ fn the_palette_lists_panels_in_the_rendering_detached_window_first() {
             panel(&browser, PanelKind::Browser, "Docs"),
         ]
         .into(),
-        windows: [
-            window(main, "main-stack", &terminal),
-            window(detached, "detached-stack", &browser),
-        ]
-        .into(),
+        windows: [window(main, &terminal), window(detached, &browser)].into(),
         ..Document::default()
     };
     document.validate().unwrap();

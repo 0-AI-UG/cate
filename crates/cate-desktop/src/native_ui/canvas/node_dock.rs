@@ -4,7 +4,7 @@
 
 use super::{WorkspaceCanvas, agent_status::agent_title, tab_menu::PanelAction};
 use crate::native_ui::{
-    design::{Glyph, Tip, Tipped, ui_px},
+    design::{Glyph, Tip, Tipped, area_in_window, in_window, ui_px},
     worker::Request,
 };
 use cate_model::{
@@ -120,7 +120,7 @@ impl NodeEmphasis {
 
     /// The frame's drop shadow (`SHADOW_UNFOCUSED`) plus the active glow
     /// (`FOCUS_GLOW`) or the selection ring (`SELECTION_RING`).
-    pub fn shadows(self, focus: Hsla, zoom: f32) -> Vec<BoxShadow> {
+    pub fn shadows(self, focus: Hsla) -> Vec<BoxShadow> {
         let shadow = |y: f32, blur: f32, spread: f32, color: Hsla| BoxShadow {
             color,
             offset: point(px(0.0), px(y)),
@@ -154,10 +154,10 @@ impl NodeEmphasis {
                 shadow(0.0, 0.0, 3.0, focus),
                 shadow(0.0, 0.0, 8.0, focus.opacity(0.2)),
             ]),
-            Self::Connected => shadows.push(shadow(0.0, 0.0, zoom, focus.opacity(0.4))),
+            Self::Connected => shadows.push(shadow(0.0, 0.0, 1.0, focus.opacity(0.4))),
             Self::DropTarget => shadows.extend([
-                shadow(0.0, 0.0, 2.0 * zoom, focus.opacity(0.8)),
-                shadow(0.0, 18.0 * zoom, -2.0 * zoom, focus.opacity(0.45)),
+                shadow(0.0, 0.0, 2.0, focus.opacity(0.8)),
+                shadow(0.0, 18.0, -2.0, focus.opacity(0.45)),
             ]),
             Self::Idle => {}
         }
@@ -228,8 +228,6 @@ pub(super) struct NodeBodies<'a> {
     pub terminals: &'a BTreeSet<PanelId>,
     pub browsers: &'a BTreeSet<PanelId>,
     pub window: &'a Window,
-    /// Layout size minus the drawn size of a node cut by the scene edge.
-    pub clip: (f64, f64),
 }
 
 pub(super) struct SplitDrag {
@@ -239,7 +237,10 @@ pub(super) struct SplitDrag {
     pub(super) split: DockId,
     index: usize,
     axis: Axis,
+    /// Where the press was, in the window.
     start: gpui_kit::Point<gpui_kit::Pixels>,
+    /// How large a point of the dock is drawn.
+    scale: f64,
     available: f64,
     stored: Vec<f64>,
     minimums: (f64, f64),
@@ -753,6 +754,7 @@ impl WorkspaceCanvas {
                 canvas(
                     |_, _, _| (),
                     move |area, (), window, cx| {
+                        let area = area_in_window(area, window);
                         let origin = super::window_dock::content_bounds(window).origin;
                         bounds.borrow_mut().push((
                             window.window_handle(),
@@ -883,7 +885,6 @@ impl WorkspaceCanvas {
                 panel,
                 node,
                 bodies.browsers.contains(panel),
-                bodies.clip,
                 bodies.window,
                 cx,
             ),
@@ -964,19 +965,15 @@ impl WorkspaceCanvas {
             },
             None => None,
         };
-        let (frames, zoom) = match node {
+        let frames = match node {
             Some(node) => {
                 let Some(state) = self.canvas().and_then(|model| model.nodes.get(node)) else {
                     return;
                 };
-                let zoom = self.zoom;
-                (
-                    self.node_frames(state, state.rect.width * zoom, state.rect.height * zoom),
-                    zoom,
-                )
+                self.node_frames(state, state.rect.width, state.rect.height)
             }
             None => match self.window_frames(window) {
-                Some(frames) => (frames, 1.0),
+                Some(frames) => frames,
                 None => return,
             },
         };
@@ -989,7 +986,7 @@ impl WorkspaceCanvas {
         };
         let extent = |dock: &Dock| {
             let minimum = node_minimum(&self.document.panels, dock);
-            zoom * match handle.axis {
+            match handle.axis {
                 Axis::Horizontal => minimum.width,
                 Axis::Vertical => minimum.height,
             }
@@ -1010,7 +1007,8 @@ impl WorkspaceCanvas {
             split: split.clone(),
             index,
             axis,
-            start: event.position,
+            start: in_window(event.position, window),
+            scale: f64::from(window.element_scale()),
             available,
             live: stored.clone(),
             stored,
@@ -1032,7 +1030,7 @@ impl WorkspaceCanvas {
         let delta = f64::from(match drag.axis {
             Axis::Horizontal => delta.x.as_f32(),
             Axis::Vertical => delta.y.as_f32(),
-        });
+        }) / drag.scale;
         let live = resize_split(
             &drag.stored,
             drag.index,
@@ -1082,12 +1080,10 @@ impl WorkspaceCanvas {
                     .nodes
                     .values()
                     .any(|node| split_ratios(&node.dock, &drag.split) == Some(&drag.stored))
-            }) || self.document.windows.values().any(|window| {
-                window
-                    .dock
-                    .as_ref()
-                    .is_some_and(|dock| split_ratios(dock, &drag.split) == Some(&drag.stored))
-            }));
+            }) || self
+                .windows
+                .values()
+                .any(|dock| split_ratios(dock, &drag.split) == Some(&drag.stored)));
         if !current {
             self.split_drag = None;
         }
@@ -1189,12 +1185,12 @@ mod tests {
         assert_eq!(NodeEmphasis::of(false, 1), Idle);
         assert_eq!(NodeEmphasis::of(false, 0), Idle);
         let focus = hsla(0.6, 0.2, 0.7, 1.0);
-        assert_eq!(Idle.shadows(focus, 1.0).len(), 2);
-        let ring = &Selected.shadows(focus, 1.0)[2];
+        assert_eq!(Idle.shadows(focus).len(), 2);
+        let ring = &Selected.shadows(focus)[2];
         assert_eq!((ring.spread_radius, ring.blur_radius), (px(2.0), px(0.0)));
         assert_eq!(ring.color, focus);
         assert!(
-            Active.shadows(focus, 1.0)[2..]
+            Active.shadows(focus)[2..]
                 .iter()
                 .all(|glow| glow.color.a < 0.03)
         );

@@ -1297,7 +1297,7 @@ mod tests {
 
     #[test]
     fn failed_presence_feed_clears_collaborators_without_retiring_document_or_terminal_work() {
-        use cate_model::{Batch, DockId, Operation, Panel, PlacementTarget, WindowId};
+        use cate_model::{Batch, Operation, Panel, PlacementTarget, WindowId};
         use cate_protocol::{
             DocumentEvent, OperationKey,
             document_rpc::{DocumentFeedItem, DocumentPollReply},
@@ -1419,10 +1419,7 @@ mod tests {
                                 worktree: None,
                                 fields: Default::default(),
                             },
-                            target: PlacementTarget::Window {
-                                window: WindowId::main(),
-                                stack: DockId::new("mobile-stack").unwrap(),
-                            },
+                            target: PlacementTarget::window(WindowId::main()),
                         }],
                         discard: Default::default(),
                     },

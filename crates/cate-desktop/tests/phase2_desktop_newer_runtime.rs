@@ -4,7 +4,7 @@ use cate_client::{DocumentConnectionState, ReconnectState, TrustState, runtime_r
 use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
 use cate_model::{
-    Batch, ClientId, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
+    Batch, ClientId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
 };
 use cate_protocol::{ClientDeclaration, Compatibility};
 use cate_test_support::{FixtureProcess, TestRun};
@@ -98,10 +98,7 @@ async fn a_compatible_newer_runtime_stays_editable_and_is_ineligible_for_a_downg
                         worktree: None,
                         fields: Default::default(),
                     },
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("newer-runtime-main").unwrap(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 }],
                 discard: Default::default(),
             })

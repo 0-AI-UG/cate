@@ -722,7 +722,7 @@ fn startup_recovers_interrupted_archive_after_git_prunes_the_registration_parent
 fn document_owner_reservation_excludes_new_bindings_through_native_quarantine() {
     use crate::{DocumentGuard, EngineConfig};
     use cate_model::{
-        Batch, Change, ClientId, DockId, DocumentError, Operation, PlacementTarget, WindowId,
+        Batch, Change, ClientId, DocumentError, Operation, PlacementTarget, WindowId,
     };
     use cate_protocol::{DocumentCommandError, DocumentMutation, OperationKey};
     use std::{
@@ -781,10 +781,7 @@ fn document_owner_reservation_excludes_new_bindings_through_native_quarantine() 
                     worktree: None,
                     fields: Default::default(),
                 },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("fixture").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             },
         ])).await.unwrap();
 

@@ -8,7 +8,7 @@ use cate_client::{DocumentConnectionState, LayoutHistoryDirection, TrustState};
 use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
 use cate_model::{
-    Batch, ClientId, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
+    Batch, ClientId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
 };
 use cate_protocol::{ClientDeclaration, agent_rpc::EditDiffRequest};
 use cate_test_support::{FixtureProcess, TestRun};
@@ -178,7 +178,6 @@ async fn review_source_survives_close(restore: ReviewRestore) {
     let mut b = open(&paths, "review-close-b", 94, false).await;
     let panel = PanelId::new("review-filter").unwrap();
     let terminal = PanelId::new("keep-me").unwrap();
-    let stack = DockId::new("main-dock").unwrap();
     let create = |id, kind, title: &str, target| Operation::CreatePanel {
         id,
         panel: Panel {
@@ -196,19 +195,13 @@ async fn review_source_survives_close(restore: ReviewRestore) {
                 panel.clone(),
                 PanelKind::Review,
                 "Review",
-                PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: stack.clone(),
-                },
+                PlacementTarget::window(WindowId::main()),
             ),
             create(
                 terminal.clone(),
                 PanelKind::Terminal,
                 "Keep me",
-                PlacementTarget::Tab {
-                    stack: stack.clone(),
-                    index: 1,
-                },
+                PlacementTarget::window(WindowId::main()),
             ),
         ],
         discard: Default::default(),
@@ -261,7 +254,10 @@ async fn review_source_survives_close(restore: ReviewRestore) {
                 operations: vec![Operation::CreatePanel {
                     id: panel.clone(),
                     panel: before.document.panels[&panel].clone(),
-                    target: PlacementTarget::Tab { stack, index: 0 },
+                    target: PlacementTarget::Window {
+                        window: WindowId::main(),
+                        place: cate_model::WindowPlace::First,
+                    },
                 }],
                 discard: Default::default(),
             })
@@ -312,10 +308,7 @@ async fn opening_a_recorded_edit_leaves_the_other_client_as_it_was() {
                 worktree: None,
                 fields: Default::default(),
             },
-            target: PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("main-stack").unwrap(),
-            },
+            target: PlacementTarget::window(WindowId::main()),
         }],
         discard: Default::default(),
     })

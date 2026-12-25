@@ -2487,7 +2487,7 @@ fn workspace_notifications_retain_quarantine_for_later_admitted_clients() {
     use cate_client::{DocumentConnectionState, ReconnectState, TrustState};
     use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
     use cate_model::{
-        Batch, ClientId, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
+        Batch, ClientId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
     };
     use cate_protocol::{
         DocumentCommandError, DocumentMutation, DocumentRpcResult, OperationKey,
@@ -2637,10 +2637,7 @@ fn workspace_notifications_retain_quarantine_for_later_admitted_clients() {
                         worktree: None,
                         fields: Default::default(),
                     },
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("stack").unwrap(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 }],
                 discard: Default::default(),
             },

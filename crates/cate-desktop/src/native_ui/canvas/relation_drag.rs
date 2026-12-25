@@ -9,10 +9,11 @@ use super::{
     relations::new_relation_id,
     surface_picker::{fresh_panel, nonce},
 };
-use crate::native_ui::{design::ActiveCateTheme, worker::Request};
-use cate_desktop::{
-    CanvasViewport, facing_side, node_at_connection_end, opposite, takes_connection,
+use crate::native_ui::{
+    design::{ActiveCateTheme, in_window},
+    worker::Request,
 };
+use cate_desktop::{facing_side, node_at_connection_end, opposite, takes_connection};
 use cate_model::{
     CanvasId, DockId, EpochId, NodeId, Operation, PanelId, PlacementTarget, Point, Rect, Relation,
     SURFACE_DEFINITION,
@@ -90,8 +91,8 @@ impl WorkspaceCanvas {
             node,
             panel,
             port,
-            pressed: event.position,
-            pointer: event.position,
+            pressed: in_window(event.position, window),
+            pointer: in_window(event.position, window),
             moved: false,
             target: None,
             _activation: activation,
@@ -169,8 +170,9 @@ impl WorkspaceCanvas {
         }
     }
 
-    /// Opens a surface where the connection was dropped, connected from the
-    /// dragged panel, and gives it the keys that pick its type.
+    /// Opens a surface where the connection was dropped, connected to the
+    /// dragged panel, and gives it the keys that pick its type. The line turns
+    /// round when the type gives context and receives none.
     fn open_connected_surface(
         &mut self,
         drag: RelationDrag,
@@ -216,8 +218,8 @@ impl WorkspaceCanvas {
             },
         };
         let connection = Relation {
-            from: drag.panel,
-            to: surface.clone(),
+            from: drag.panel.into(),
+            to: surface.clone().into(),
             from_side: Some(from_side),
             to_side: Some(to_side),
             waypoint: None,
@@ -263,7 +265,8 @@ impl WorkspaceCanvas {
             .filter(|(_, node)| takes_connection(node.rect, at))
             .find_map(|(id, _)| {
                 let panel = self.shown_panel_of(id)?;
-                (panel != drag.panel && self.may_connect(&panel)).then(|| (id.clone(), panel))
+                self.may_connect_to(&drag.panel, &panel)
+                    .then(|| (id.clone(), panel))
             })
     }
 
@@ -293,7 +296,7 @@ impl WorkspaceCanvas {
     /// The curve of a running drag, over everything on the canvas.
     pub(super) fn render_relation_drag(
         &self,
-        viewport: CanvasViewport,
+        window: &Window,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let drag = self.dock_state.relation_drag.as_ref()?;
@@ -304,23 +307,28 @@ impl WorkspaceCanvas {
             self.canvas()?.nodes.get(node).map(|node| node.rect)
         };
         let target = drag.target.as_ref().and_then(|(node, _)| rect(node));
-        let pointer = viewport.screen_to_canvas(self.scene_point(drag.pointer))?;
-        let curve = viewport.dragged_connection(rect(&drag.node)?, target, pointer)?;
+        let world = self.world(window)?;
+        let pointer = world.screen_to_canvas(self.world_point(drag.pointer))?;
+        let curve = world.dragged_connection(rect(&drag.node)?, target, pointer)?;
         let color = cx.cate().app.accent.opacity(0.8);
-        let width = px((1.75 * self.zoom) as f32);
+        let camera = self.origin;
         let line = canvas(
             |_, _, _| (),
-            move |bounds, (), window, _| {
-                let [start, a, b, end] =
-                    curve.map(|Point { x, y }| bounds.origin + point(px(x as f32), px(y as f32)));
-                let mut path = PathBuilder::stroke(width);
+            move |world, (), window, _| {
+                let [start, a, b, end] = curve.map(|Point { x, y }| {
+                    world.origin + point(px((camera.x + x) as f32), px((camera.y + y) as f32))
+                });
+                let mut path = PathBuilder::stroke(px(1.75));
                 path.move_to(start);
                 path.cubic_bezier_to(end, a, b);
                 if let Ok(path) = path.build() {
                     window.paint_path(path, color);
                 }
             },
-        );
+        )
+        .absolute()
+        .size_0()
+        .into_any_element();
         Some(
             div()
                 .id("canvas-relation-drag")
@@ -328,7 +336,7 @@ impl WorkspaceCanvas {
                 .inset_0()
                 .occlude()
                 .cursor(CursorStyle::Crosshair)
-                .child(line.size_full())
+                .child(self.in_world([line]))
                 .into_any_element(),
         )
     }

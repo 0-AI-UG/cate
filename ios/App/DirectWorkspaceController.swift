@@ -1278,6 +1278,8 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
             switch warning {
             case .documentQuarantined:
                 return "Cate preserved the unreadable workspace document for recovery."
+            case .documentOfOtherFormat:
+                return "Another version of Cate wrote the panels of this workspace. They were kept, and the workspace starts empty. Your project files are not touched."
             case .documentChangedOutsideCate:
                 return "The workspace document changed outside Cate."
             case .documentWriteFailed:

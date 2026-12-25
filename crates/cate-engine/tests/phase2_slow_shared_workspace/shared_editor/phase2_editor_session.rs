@@ -213,10 +213,7 @@ async fn untitled_editor_receives_a_confined_draft_before_materialization() {
         vec![Operation::CreatePanel {
             id: id.clone(),
             panel,
-            target: PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("untitled-stack").unwrap(),
-            },
+            target: PlacementTarget::window(WindowId::main()),
         }],
     );
     pair.settle(1).await;

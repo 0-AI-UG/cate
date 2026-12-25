@@ -38,10 +38,7 @@ fn the_selected_canvas_stack_projects_its_shown_terminal_as_the_focus_candidate(
                         &canvas_panel,
                         PanelKind::Canvas,
                         Some(canvas.clone()),
-                        PlacementTarget::Window {
-                            window: WindowId::main(),
-                            stack: DockId::new("main-stack").unwrap(),
-                        },
+                        PlacementTarget::window(WindowId::main()),
                     ),
                     create(
                         &first,

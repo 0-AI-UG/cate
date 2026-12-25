@@ -30,10 +30,7 @@ fn canvas_projection_preserves_creation_order_with_reverse_sorted_identifiers() 
     let mut operations = vec![Operation::CreatePanel {
         id: PanelId::new("canvas-panel").unwrap(),
         panel: panel(PanelKind::Canvas, Some(canvas.clone())),
-        target: PlacementTarget::Window {
-            window: WindowId::main(),
-            stack: DockId::new("root").unwrap(),
-        },
+        target: PlacementTarget::window(WindowId::main()),
     }];
     let created = ["z-first", "m-second", "a-third"];
     for (index, id) in created.into_iter().enumerate() {
@@ -96,6 +93,7 @@ fn viewport_projection_reuses_visible_node_records_after_pan_and_zoom() {
     };
     let canvas = Canvas {
         nodes: [node("first", 120.0), node("second", 360.0)].into(),
+        ..Default::default()
     };
     let origin = CanvasViewport::new(Point { x: 0.0, y: 0.0 }, 1.0, 1000.0, 800.0).unwrap();
     let pan = origin.pan_by(Point { x: 10.0, y: 20.0 }).unwrap();
@@ -251,7 +249,6 @@ fn scene() -> CanvasId {
 }
 
 fn seed() -> Vec<Operation> {
-    let root = DockId::new("root").unwrap();
     let panel = |kind, canvas, title: &str| Panel {
         kind,
         title: title.into(),
@@ -263,18 +260,12 @@ fn seed() -> Vec<Operation> {
         Operation::CreatePanel {
             id: PanelId::new("canvas-owner").unwrap(),
             panel: panel(PanelKind::Canvas, Some(scene()), "Canvas"),
-            target: PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: root.clone(),
-            },
+            target: PlacementTarget::window(WindowId::main()),
         },
         Operation::CreatePanel {
             id: PanelId::new("move-me").unwrap(),
             panel: panel(PanelKind::Surface, None, "From main dock"),
-            target: PlacementTarget::Tab {
-                stack: root,
-                index: 1,
-            },
+            target: PlacementTarget::window(WindowId::main()),
         },
     ];
     for (name, x, y, width, height) in [

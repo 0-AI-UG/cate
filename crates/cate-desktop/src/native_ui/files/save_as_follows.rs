@@ -4,7 +4,7 @@ use super::typing_after_save::draft;
 use super::*;
 use crate::native_ui::editor::{EditorAction, EditorSnapshot};
 use cate_client::LayoutHistoryDirection;
-use cate_model::{Batch, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId};
+use cate_model::{Batch, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId};
 
 const ORIGINAL: &str = "base\n";
 const SHOWN: &str = "base\nshown\n";
@@ -20,17 +20,7 @@ fn create(panel: &str, path: &str) -> Operation {
             worktree: None,
             fields: [("filePath".into(), serde_json::to_value(file(path)).unwrap())].into(),
         },
-        target: if panel == "one" {
-            PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("stack").unwrap(),
-            }
-        } else {
-            PlacementTarget::Tab {
-                stack: DockId::new("stack").unwrap(),
-                index: 1,
-            }
-        },
+        target: PlacementTarget::window(WindowId::main()),
     }
 }
 

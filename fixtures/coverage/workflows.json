@@ -1009,7 +1009,7 @@
       "foundation_tests": [
         {
           "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
-          "test": "measurement_keeps_canvas_zoom_separate_from_the_page_viewport"
+          "test": "the_page_viewport_is_the_panel_in_pixels"
         }
       ]
     },
@@ -2098,7 +2098,7 @@
             "column": 3
           },
           "path": "crates/cate-model/tests/phase2_desktop_detached_panels.rs",
-          "test": "each_legacy_panel_kind_keeps_its_record_when_detached_and_restores_the_original_dock"
+          "test": "each_legacy_panel_kind_keeps_its_record_when_detached_and_comes_back_to_its_window"
         },
         {
           "source": {
@@ -2106,7 +2106,7 @@
             "column": 1
           },
           "path": "crates/cate-model/tests/phase2_desktop_detached_panels.rs",
-          "test": "a_shared_panel_rename_preserves_the_detached_dock_until_its_panel_is_removed"
+          "test": "a_shared_panel_rename_keeps_the_detached_window_until_its_panel_is_removed"
         },
         {
           "source": {
@@ -4827,7 +4827,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
-          "test": "peers_share_dock_split_ratios_canvas_to_dock_moves_and_collapse"
+          "test": "two_clients_split_and_arrange_one_window_differently_and_share_its_panels"
         },
         {
           "source": {
@@ -4835,7 +4835,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
-          "test": "five_shared_dock_stacks_keep_the_primary_canvas_and_collapse_after_cleanup"
+          "test": "five_panes_of_one_client_keep_the_primary_canvas_and_collapse_after_cleanup"
         },
         {
           "source": {
@@ -4891,11 +4891,11 @@
         },
         {
           "path": "crates/cate-engine/tests/document_rpc.rs",
-          "test": "desktop_placement_undo_restores_a_collapsed_split_and_preserves_peer_moves"
+          "test": "desktop_placement_undo_restores_this_clients_split_and_preserves_peer_moves"
         },
         {
           "path": "crates/cate-engine/tests/document_rpc.rs",
-          "test": "desktop_batch_placement_undo_restores_all_roots_or_preserves_the_entire_peer_edit"
+          "test": "desktop_batch_placement_undo_restores_all_windows_beside_a_peers_move"
         },
         {
           "path": "crates/cate-engine/tests/document_rpc.rs",
@@ -9687,8 +9687,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/panel_creation.rs",
-          "test": "legacy_panel_that_cannot_live_on_canvas_opens_immediately_after_its_owner",
-          "gap": "host-noncanvas-panel-fallback-ignores-canvas-owner"
+          "test": "legacy_panel_that_cannot_live_on_canvas_opens_immediately_after_its_owner"
         },
         {
           "source": {
@@ -9696,7 +9695,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/panel_creation.rs",
-          "test": "default_native_panel_placement_creates_then_reuses_the_main_stack"
+          "test": "a_new_panel_opens_after_the_focused_one_else_last_in_the_main_window"
         },
         {
           "source": {
@@ -16611,7 +16610,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/panel_creation.rs",
-          "test": "default_native_panel_placement_creates_then_reuses_the_main_stack"
+          "test": "a_new_panel_opens_after_the_focused_one_else_last_in_the_main_window"
         },
         {
           "source": {
@@ -28000,7 +27999,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
-          "test": "generated_native_prompt_sends_nothing_for_a_connection_drawn_toward_the_terminal"
+          "test": "generated_native_prompt_sends_nothing_for_a_connection_that_leaves_the_terminal"
         }
       ],
       "targets": [
@@ -28138,7 +28137,7 @@
       "foundation_tests": [
         {
           "path": "crates/cate-model/src/relations.rs",
-          "test": "sends_the_graph_up_to_and_including_the_next_terminals"
+          "test": "a_prompt_names_the_panels_connected_to_its_terminal"
         }
       ]
     },
@@ -44867,7 +44866,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/e2e/driver/relations.rs",
-          "test": "a_line_lights_up_with_its_panels_under_the_pointer_and_for_its_selected_source"
+          "test": "a_line_lights_up_with_its_panels_under_the_pointer_and_for_either_selected_end"
         },
         {
           "source": {
@@ -45021,7 +45020,7 @@
       "foundation_tests": [
         {
           "path": "crates/cate-desktop/src/layout/relations.rs",
-          "test": "projects_one_line_in_view_for_each_pair_of_nodes"
+          "test": "projects_one_line_in_view_for_each_pair_of_nodes_and_direction"
         },
         {
           "path": "crates/cate-desktop/src/layout/relations.rs",
@@ -47021,7 +47020,7 @@
         },
         {
           "path": "crates/cate-model/src/canvas/drop.rs",
-          "test": "dock_drag_moves_between_window_stacks_and_canvas_nodes"
+          "test": "dock_drag_moves_between_windows_and_canvas_nodes"
         },
         {
           "path": "crates/cate-model/src/canvas/drop.rs",
@@ -47042,7 +47041,7 @@
             "column": 3
           },
           "path": "crates/cate-model/src/canvas/drop.rs",
-          "test": "dock_drag_moves_between_window_stacks_and_canvas_nodes"
+          "test": "dock_drag_moves_between_windows_and_canvas_nodes"
         },
         {
           "source": {
@@ -47058,7 +47057,7 @@
             "column": 3
           },
           "path": "crates/cate-model/src/canvas/drop.rs",
-          "test": "dock_drag_moves_between_window_stacks_and_canvas_nodes"
+          "test": "dock_drag_moves_between_windows_and_canvas_nodes"
         },
         {
           "source": {
@@ -47066,7 +47065,7 @@
             "column": 3
           },
           "path": "crates/cate-model/src/canvas/drop.rs",
-          "test": "dock_drag_moves_between_window_stacks_and_canvas_nodes"
+          "test": "dock_drag_moves_between_windows_and_canvas_nodes"
         },
         {
           "source": {
@@ -47074,7 +47073,7 @@
             "column": 3
           },
           "path": "crates/cate-model/src/canvas/drop.rs",
-          "test": "dock_drag_moves_between_window_stacks_and_canvas_nodes"
+          "test": "dock_drag_moves_between_windows_and_canvas_nodes"
         },
         {
           "source": {
@@ -47098,7 +47097,7 @@
             "column": 3
           },
           "path": "crates/cate-model/src/canvas/drop.rs",
-          "test": "dock_drag_moves_between_window_stacks_and_canvas_nodes"
+          "test": "dock_drag_moves_between_windows_and_canvas_nodes"
         },
         {
           "source": {
@@ -47106,7 +47105,7 @@
             "column": 3
           },
           "path": "crates/cate-model/src/canvas/drop.rs",
-          "test": "dock_drag_moves_between_window_stacks_and_canvas_nodes"
+          "test": "dock_drag_moves_between_windows_and_canvas_nodes"
         },
         {
           "source": {
@@ -47114,7 +47113,7 @@
             "column": 3
           },
           "path": "crates/cate-model/src/canvas/drop.rs",
-          "test": "placements_reorder_move_and_split_through_the_document"
+          "test": "placements_reorder_move_and_split_in_a_window_layout"
         },
         {
           "source": {
@@ -47122,7 +47121,7 @@
             "column": 3
           },
           "path": "crates/cate-model/src/canvas/drop.rs",
-          "test": "placements_reorder_move_and_split_through_the_document"
+          "test": "placements_reorder_move_and_split_in_a_window_layout"
         },
         {
           "source": {
@@ -47130,7 +47129,7 @@
             "column": 3
           },
           "path": "crates/cate-model/src/canvas/drop.rs",
-          "test": "placements_reorder_move_and_split_through_the_document"
+          "test": "placements_reorder_move_and_split_in_a_window_layout"
         },
         {
           "source": {
@@ -63066,7 +63065,7 @@
             "column": 3
           },
           "path": "crates/cate-model/tests/document.rs",
-          "test": "creating_a_panel_cannot_reuse_panel_dock_or_window_ids"
+          "test": "creating_a_panel_cannot_reuse_panel_or_dock_ids"
         },
         {
           "source": {
@@ -63753,7 +63752,7 @@
         },
         {
           "path": "crates/cate-model/tests/document.rs",
-          "test": "document_relations_allow_loops_and_reject_a_pair_connected_in_either_direction"
+          "test": "document_relations_allow_loops_and_one_line_in_each_direction"
         }
       ],
       "reason": "Electron main changed this source. Reverify Rust parity against the updated scenarios."
@@ -64294,7 +64293,7 @@
             "column": 3
           },
           "path": "crates/cate-model/tests/legacy_workspace_document.rs",
-          "test": "window_and_canvas_docks_preserve_native_depth_first_stack_and_tab_order"
+          "test": "a_canvas_nodes_dock_preserves_native_depth_first_stack_and_tab_order"
         },
         {
           "source": {
@@ -68760,11 +68759,11 @@
       "foundation_tests": [
         {
           "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
-          "test": "each_native_panel_pair_can_be_connected_and_reopened"
+          "test": "only_what_gives_and_what_receives_context_may_be_connected"
         },
         {
           "path": "crates/cate-model/tests/document.rs",
-          "test": "document_relations_allow_loops_and_reject_a_pair_connected_in_either_direction"
+          "test": "document_relations_allow_loops_and_one_line_in_each_direction"
         }
       ]
     },

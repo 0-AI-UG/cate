@@ -1,7 +1,7 @@
 use super::{retry_terminal, sleep, timeout};
 use crate::{Peer, panel};
 use cate_model::{
-    AgentProvider, Batch, ClientId, DockId, EpochId, Operation, Panel, PanelKind, PlacementTarget,
+    AgentProvider, Batch, ClientId, EpochId, Operation, Panel, PanelKind, PlacementTarget,
     TERMINAL_DEFINITION, WindowId,
 };
 use cate_protocol::{
@@ -30,10 +30,7 @@ pub(super) async fn create_panel(peer: &mut Peer, epoch: &EpochId) {
                 worktree: None,
                 fields: Default::default(),
             },
-            target: PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("main").unwrap(),
-            },
+            target: PlacementTarget::window(WindowId::main()),
         },
     )
     .await;

@@ -5,8 +5,8 @@ use super::super::{
 };
 use super::{Workspace, call, refused};
 use cate_model::{
-    Batch, Discard, DockId, Document, Operation, Panel, PanelId, PanelKind, PlacementTarget,
-    WindowId, WorktreeId, WorktreeStatus,
+    Batch, Discard, Document, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
+    WorktreeId, WorktreeStatus,
 };
 use cate_protocol::{
     ClosePreparation, DocumentRpcResult, Reply, RpcErrorCode, RpcMethod,
@@ -108,16 +108,7 @@ pub(super) async fn open(
 ) -> PanelId {
     let snapshot = caption_snapshot(&mut workspace.peer).await;
     let panel = PanelId::new(id).unwrap();
-    let stack = DockId::new("main").unwrap();
-    let target = if snapshot.document.panels.is_empty() {
-        PlacementTarget::Window {
-            window: WindowId::main(),
-            stack,
-        }
-    } else {
-        let index = snapshot.document.panels.len();
-        PlacementTarget::Tab { stack, index }
-    };
+    let target = PlacementTarget::window(WindowId::main());
     let batch = Batch {
         operations: vec![Operation::CreatePanel {
             id: panel.clone(),

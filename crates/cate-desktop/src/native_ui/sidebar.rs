@@ -233,11 +233,7 @@ pub(super) fn panel_tree(document: &Document, root: Option<&str>, programs: Prog
         let mut top: Vec<_> = placements
             .iter()
             .filter_map(|(panel, placement)| match placement {
-                Placement::Window {
-                    window: on,
-                    stack,
-                    index,
-                } if on == window => Some(((stack.clone(), *index), panel)),
+                Placement::Window { window: on, index } if on == window => Some((*index, panel)),
                 _ => None,
             })
             .collect();
@@ -1649,10 +1645,7 @@ mod tests {
         let mut operations = vec![Operation::CreatePanel {
             id: owner.clone(),
             panel: panel(PanelKind::Canvas, "Canvas", Some(canvas.clone())),
-            target: PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("main-stack").unwrap(),
-            },
+            target: PlacementTarget::window(WindowId::main()),
         }];
         for (node, id, x) in [("n1", "p1", 0.0), ("n2", "p2", 400.0)] {
             operations.push(Operation::CreatePanel {
@@ -1703,7 +1696,7 @@ mod tests {
 
     #[test]
     fn panels_group_by_worktree_and_detached_windows_follow_the_main_one() {
-        use cate_model::{Dock, DockId, Panel, Window, Worktree, WorktreeId};
+        use cate_model::{Panel, Window, Worktree, WorktreeId};
         let panel = |id: &str, worktree: Option<&str>| {
             (
                 PanelId::new(id).unwrap(),
@@ -1722,12 +1715,6 @@ mod tests {
             label: None,
             pr_number: None,
             status,
-        };
-        let stack = |id: &str, panels: &[&str]| {
-            Some(Dock::Stack {
-                id: DockId::new(id).unwrap(),
-                panels: panels.iter().map(|id| PanelId::new(*id).unwrap()).collect(),
-            })
         };
         let document = Document {
             panels: [
@@ -1750,16 +1737,15 @@ mod tests {
                 (
                     WindowId::main(),
                     Window {
-                        dock: stack(
-                            "main-stack",
-                            &["feature-a", "root-a", "gone", "plain", "feature-b"],
-                        ),
+                        panels: ["feature-a", "root-a", "gone", "plain", "feature-b"]
+                            .map(|id| PanelId::new(id).unwrap())
+                            .to_vec(),
                     },
                 ),
                 (
                     WindowId::new("detached").unwrap(),
                     Window {
-                        dock: stack("detached-stack", &["away"]),
+                        panels: ["away"].map(|id| PanelId::new(id).unwrap()).to_vec(),
                     },
                 ),
             ]
@@ -1783,7 +1769,7 @@ mod tests {
 
     #[test]
     fn terminal_rows_show_their_tab_title() {
-        use cate_model::{Dock, DockId, Panel, Window};
+        use cate_model::{Panel, Window};
         let panel = |kind, title: &str| Panel {
             kind,
             title: title.into(),
@@ -1802,10 +1788,7 @@ mod tests {
             windows: [(
                 WindowId::main(),
                 Window {
-                    dock: Some(Dock::Stack {
-                        id: DockId::new("main-stack").unwrap(),
-                        panels: ids.to_vec(),
-                    }),
+                    panels: ids.to_vec(),
                 },
             )]
             .into(),

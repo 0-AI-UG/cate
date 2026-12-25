@@ -116,18 +116,12 @@ async fn start_with_placement(case: PlacementRequest) {
                     canvas_panel(
                         "source",
                         source_canvas.clone(),
-                        PlacementTarget::Window {
-                            window: WindowId::main(),
-                            stack: DockId::new("main").unwrap(),
-                        }
+                        PlacementTarget::window(WindowId::main())
                     ),
                     canvas_panel(
                         "canvas",
                         named_canvas.clone(),
-                        PlacementTarget::Tab {
-                            stack: DockId::new("main").unwrap(),
-                            index: 1,
-                        }
+                        PlacementTarget::window(WindowId::main())
                     ),
                     canvas_terminal(&caller, source_canvas.clone(), source_rect),
                     canvas_terminal(

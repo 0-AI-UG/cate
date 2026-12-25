@@ -621,10 +621,7 @@ fi
                             worktree: None,
                             fields: Default::default(),
                         },
-                        target: PlacementTarget::Window {
-                            window: WindowId::main(),
-                            stack: DockId::new("interactive-agents").unwrap(),
-                        },
+                        target: PlacementTarget::window(WindowId::main()),
                     }],
                     discard: Default::default(),
                 },

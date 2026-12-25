@@ -2062,10 +2062,7 @@ mod tests {
                         worktree: None,
                         fields: BTreeMap::new(),
                     },
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("main").unwrap(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 }],
                 discard: Default::default(),
             },
@@ -2503,17 +2500,7 @@ mod tests {
                 operations.push(Operation::CreatePanel {
                     id: PanelId::new(format!("terminal-{n}")).unwrap(),
                     panel: record,
-                    target: if n == 0 {
-                        PlacementTarget::Window {
-                            window: WindowId::main(),
-                            stack: DockId::new("main").unwrap(),
-                        }
-                    } else {
-                        PlacementTarget::Tab {
-                            stack: DockId::new("main").unwrap(),
-                            index: n,
-                        }
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 });
             }
             before
@@ -3059,26 +3046,11 @@ mod tests {
                                     status: WorktreeStatus::Ready,
                                 },
                             },
-                            create(
-                                panel.clone(),
-                                PlacementTarget::Window {
-                                    window: WindowId::main(),
-                                    stack: DockId::new("main").unwrap(),
-                                },
-                            ),
-                            create(
-                                second.clone(),
-                                PlacementTarget::Tab {
-                                    stack: DockId::new("main").unwrap(),
-                                    index: 1,
-                                },
-                            ),
+                            create(panel.clone(), PlacementTarget::window(WindowId::main())),
+                            create(second.clone(), PlacementTarget::window(WindowId::main())),
                             create(
                                 agent_panel.clone(),
-                                PlacementTarget::Tab {
-                                    stack: DockId::new("main").unwrap(),
-                                    index: 2,
-                                },
+                                PlacementTarget::window(WindowId::main()),
                             ),
                         ],
                         discard: Default::default(),

@@ -2,7 +2,7 @@
 
 use cate_engine::{DocumentGuard, DocumentInitial, DocumentTask, EngineConfig};
 use cate_model::{
-    Batch, Change, ClientId, DockId, Document, DocumentError, Operation, Panel, PanelId, PanelKind,
+    Batch, Change, ClientId, Document, DocumentError, Operation, Panel, PanelId, PanelKind,
     PlacementTarget, WindowId,
 };
 use cate_protocol::{DocumentMutation, DocumentWarning, OperationKey};
@@ -44,7 +44,8 @@ async fn document_owner_quarantines_missing_malformed_and_unsupported_file_envel
         serde_json::to_vec(&Document::default()).unwrap(),
         serde_json::to_vec(&serde_json::json!({
             "format": 2,
-            "sequence": 0,
+            // Without the receipt of its only edit.
+            "sequence": 1,
             "document": Document::default(),
             "clients": {},
             "receipts": []
@@ -162,7 +163,6 @@ async fn dependent_relation_batch_is_validated_once_and_duplicate_does_not_repea
     };
     let source = PanelId::new("source").unwrap();
     let destination = PanelId::new("destination").unwrap();
-    let stack = DockId::new("stack").unwrap();
     let create = |id, target| Operation::CreatePanel {
         id,
         panel: Panel {
@@ -180,18 +180,15 @@ async fn dependent_relation_batch_is_validated_once_and_duplicate_does_not_repea
             1,
             vec![create(
                 source.clone(),
-                PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: stack.clone(),
-                },
+                PlacementTarget::window(WindowId::main()),
             )],
         ))
         .await
         .unwrap();
     let relation_id = RelationId::new("relation").unwrap();
     let relation = Relation {
-        from: source,
-        to: destination.clone(),
+        from: source.into(),
+        to: destination.clone().into(),
         from_side: None,
         to_side: None,
         waypoint: None,
@@ -205,7 +202,7 @@ async fn dependent_relation_batch_is_validated_once_and_duplicate_does_not_repea
             .handle
             .apply(make(2, vec![add_relation.clone()]))
             .await,
-        Err(DocumentCommandError::InvalidBatch(_))
+        Err(DocumentCommandError::Gone(_))
     ));
     assert_eq!(owner.handle.snapshot().await.unwrap().sequence, 1);
     assert_eq!(guard.0.lock().unwrap().len(), 1);
@@ -215,7 +212,7 @@ async fn dependent_relation_batch_is_validated_once_and_duplicate_does_not_repea
         vec![
             create(
                 destination.clone(),
-                PlacementTarget::Tab { stack, index: 1 },
+                PlacementTarget::window(WindowId::main()),
             ),
             add_relation,
         ],
@@ -299,10 +296,7 @@ async fn seeded_clients_converge_through_retained_changes_full_snapshots_and_dup
                         worktree: None,
                         fields: Default::default(),
                     },
-                    target: PlacementTarget::Window {
-                        stack: DockId::new("stack").unwrap(),
-                        window: WindowId::main(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 }
             } else {
                 Operation::SetTitle {

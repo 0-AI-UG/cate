@@ -1,0 +1,1017 @@
+--- a/gpui-base-0.10.0/src/input/base/element.rs
++++ b/gpui-base-0.10.0/src/input/base/element.rs
+@@ -3167,7 +3167,7 @@
+             // nearest device pixel, which at fractional scales (e.g. 5/3)
+             // would make the box shorter than its rows.
+             style.min_size.height =
+-                ceil_to_device_pixel(rows * line_height, window.scale_factor()).into();
++                ceil_to_device_pixel(rows * line_height, window.layout_scale_factor()).into();
+         } else {
+             // For single-line inputs, the minimum height should be the line height
+             style.size.height = line_height.into();
+@@ -3508,7 +3508,7 @@
+                 total_wrapped_lines as f32 * line_height
+                     + empty_bottom_height.max(ghost_lines_height),
+                 bounds.size.height,
+-                window.scale_factor(),
++                window.layout_scale_factor(),
+             ),
+         );
+ 
+--- a/gpui-base-0.10.0/src/text/node.rs
++++ b/gpui-base-0.10.0/src/text/node.rs
+@@ -4266,7 +4266,7 @@
+         // Lengths are rounded to device pixels for layout. Round the content
+         // widths up, or a column can lose the fraction of a pixel that keeps
+         // its text on one line.
+-        let scale_factor = window.scale_factor();
++        let scale_factor = window.layout_scale_factor();
+         let device_ceil = |width: f32| (width * scale_factor).ceil() / scale_factor;
+         let columns: Vec<TableColumn> = col_w
+             .iter()
+--- a/gpui-base-0.10.0/src/text_selection.rs
++++ b/gpui-base-0.10.0/src/text_selection.rs
+@@ -2033,7 +2033,8 @@
+         // the bounds first: each hit test walks the frame's hitboxes
+         self.touch.covers(position)
+             || self.keep_regions.values().any(|hitbox| {
+-                hitbox.bounds.contains(&position) && hitbox.is_hovered_at(position, window)
++                hitbox.bounds.contains(&(position / hitbox.scale))
++                    && hitbox.is_hovered_at(position, window)
+             })
+     }
+ 
+@@ -2221,6 +2222,21 @@
+         self.keep_touch_selection(cx);
+     }
+ 
++    /// `position` in the pixels of the text under the pointer, or else of the
++    /// text the selection started in: either may be drawn scaled.
++    fn position_in_text(&self, position: Point<Pixels>, window: &Window) -> Point<Pixels> {
++        let hovered = self
++            .participants
++            .borrow()
++            .values()
++            .find(|text| text.registration.hitbox.is_hovered(window))
++            .map(|text| text.registration.hitbox.scale);
++        let scale = hovered
++            .or_else(|| Some(self.anchor_registration()?.1.hitbox.scale))
++            .unwrap_or(1.);
++        position * window.element_scale() / scale
++    }
++
+     fn begin_in_window(
+         &mut self,
+         position: Point<Pixels>,
+@@ -2228,6 +2244,7 @@
+         window: &mut Window,
+         cx: &mut App,
+     ) {
++        let position = self.position_in_text(position, window);
+         self.begin_impl(position, extend, true, Some(window), cx);
+     }
+ 
+@@ -2238,6 +2255,7 @@
+         cx: &mut Context<Self>,
+     ) {
+         if !cx.has_active_drag() {
++            let position = self.position_in_text(position, window);
+             self.update_impl(position, Some(window), cx);
+             self.update_auto_scroll(position, window, cx);
+         }
+@@ -2255,6 +2273,7 @@
+         if GlobalState::is_text_selection_suppressed(cx) {
+             return None;
+         }
++        let position = self.position_in_text(position, window);
+         let hit = self.endpoint(position, Some(window), cx);
+         if !hit.inside_text {
+             return None;
+@@ -2696,7 +2715,7 @@
+                 visible_bounds.bottom() - HIT_TEST_INSET,
+             ),
+         );
+-        self.auto_scroll.last_drag_position = Some(event_position);
++        self.auto_scroll.last_drag_position = Some(event_position * registration.hitbox.scale);
+         self.auto_scroll_stall = (None, 0);
+         let window = window.window_handle();
+         self.auto_scroll.set(delta, cx, move |delta, state, cx| {
+--- a/gpui-pre-0.3.12/src/element.rs
++++ b/gpui-pre-0.3.12/src/element.rs
+@@ -438,7 +438,10 @@
+                                 y1: ((bounds.origin.y.0 + bounds.size.height.0) * scale) as f64,
+                             });
+                             self.element.write_a11y_info(&mut node);
+-                            window.a11y.node_bounds.insert(node_id, bounds);
++                            window.a11y.node_bounds.insert(
++                                node_id,
++                                bounds.map(|value| value * window.element_scale()),
++                            );
+                             pushed_a11y_node = window.a11y.nodes.push(node_id, node);
+                             #[cfg(debug_assertions)]
+                             if pushed_a11y_node {
+--- a/gpui-pre-0.3.12/src/elements/div.rs
++++ b/gpui-pre-0.3.12/src/elements/div.rs
+@@ -2516,7 +2516,7 @@
+             let padding = style
+                 .padding
+                 .to_pixels(bounds.size.into(), rem_size)
+-                .map(|edge| window.pixel_snap(*edge));
++                .map(|edge| window.layout_snap(*edge));
+             let padding_size = size(padding.left + padding.right, padding.top + padding.bottom);
+             // The floating point values produced by Taffy and ours often vary
+             // slightly after ~5 decimal places. This can lead to cases where after
+@@ -2542,6 +2542,7 @@
+             if let Some(mut scroll_handle_state) = tracked_scroll_handle {
+                 scroll_handle_state.max_offset = scroll_max;
+                 scroll_handle_state.bounds = bounds;
++                scroll_handle_state.element_scale = window.element_scale();
+             }
+ 
+             *scroll_offset
+@@ -2579,6 +2580,7 @@
+ 
+                 #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
+                 if let Some(debug_selector) = &self.debug_selector {
++                    let bounds = bounds.map(|value| value * window.element_scale());
+                     window
+                         .next_frame
+                         .record_debug_bounds(debug_selector.clone(), bounds);
+@@ -3063,7 +3065,7 @@
+                             cx.active_drag = Some(AnyDrag {
+                                 view: drag,
+                                 value: listener.value,
+-                                cursor_offset,
++                                cursor_offset: cursor_offset * window.element_scale(),
+                                 cursor_style: drag_cursor_style,
+                                 external_payload_source,
+                             });
+@@ -3940,6 +3942,7 @@
+             active_tooltip.borrow_mut().take();
+         }
+         Action::ScheduleShow => {
++            let scale = window.element_scale();
+             let delayed_show_task = window.spawn(cx, {
+                 let weak_active_tooltip = Rc::downgrade(active_tooltip);
+                 let build_tooltip = build_tooltip.clone();
+@@ -3950,14 +3953,16 @@
+                         return;
+                     };
+                     cx.update(|window, cx| {
+-                        show_tooltip(
+-                            &active_tooltip,
+-                            &build_tooltip,
+-                            &check_is_hovered_during_prepaint,
+-                            None,
+-                            window,
+-                            cx,
+-                        );
++                        window.with_element_scale(scale, |window| {
++                            show_tooltip(
++                                &active_tooltip,
++                                &build_tooltip,
++                                &check_is_hovered_during_prepaint,
++                                None,
++                                window,
++                                cx,
++                            );
++                        });
+                     })
+                     .ok();
+                 }
+@@ -4283,6 +4288,7 @@
+     offset: Rc<RefCell<Point<Pixels>>>,
+     ongoing_scroll: Rc<RefCell<OngoingScroll>>,
+     bounds: Bounds<Pixels>,
++    element_scale: f32,
+     max_offset: Point<Pixels>,
+     child_bounds: Vec<Bounds<Pixels>>,
+     scroll_to_bottom: bool,
+@@ -4374,6 +4380,12 @@
+         self.0.borrow().bounds
+     }
+ 
++    /// The bounds in the window's own pixels, also inside [`crate::scaled`] content.
++    pub fn window_bounds(&self) -> Bounds<Pixels> {
++        let state = self.0.borrow();
++        state.bounds.map(|value| value * state.element_scale)
++    }
++
+     /// Get the bounds for a specific child.
+     pub fn bounds_for_item(&self, ix: usize) -> Option<Bounds<Pixels>> {
+         self.0.borrow().child_bounds.get(ix).cloned()
+--- a/gpui-pre-0.3.12/src/elements/mod.rs
++++ b/gpui-pre-0.3.12/src/elements/mod.rs
+@@ -7,6 +7,7 @@
+ mod image_cache;
+ mod img;
+ mod list;
++mod scaled;
+ mod surface;
+ mod svg;
+ mod text;
+@@ -21,6 +22,7 @@
+ pub use image_cache::*;
+ pub use img::*;
+ pub use list::*;
++pub use scaled::*;
+ pub use surface::*;
+ pub use svg::*;
+ pub use text::*;
+--- /dev/null
++++ b/gpui-pre-0.3.12/src/elements/scaled.rs
+@@ -0,0 +1,109 @@
++use crate::{
++    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
++    InspectorElementId, IntoElement, LayoutId, Pixels, Point, Refineable as _, Style,
++    StyleRefinement, Styled, Window,
++};
++
++/// Draws `child` as a whole larger or smaller, like a CSS `scale` transform.
++///
++/// The child is laid out as it is at a scale of 1, so text breaks and truncates
++/// the same at every scale, and its glyphs are drawn at their final size.
++/// Everything below works in the child's own pixels: bounds, content masks,
++/// event positions and [`Window::mouse_position`]. To place something outside
++/// the scaled content, multiply by [`Window::element_scale`].
++pub fn scaled(scale: f32, child: impl IntoElement) -> Scaled {
++    Scaled {
++        scale,
++        offset: Point::default(),
++        child: child.into_any_element(),
++        style: StyleRefinement::default(),
++    }
++}
++
++/// An element that scales its child, created with [`scaled`].
++pub struct Scaled {
++    scale: f32,
++    offset: Point<Pixels>,
++    child: AnyElement,
++    style: StyleRefinement,
++}
++
++impl Scaled {
++    /// Moves the child by `offset`, in the child's own pixels.
++    pub fn offset(mut self, offset: Point<Pixels>) -> Self {
++        self.offset = offset;
++        self
++    }
++}
++
++impl Element for Scaled {
++    type RequestLayoutState = ();
++    type PrepaintState = ();
++
++    fn id(&self) -> Option<ElementId> {
++        None
++    }
++
++    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
++        None
++    }
++
++    fn request_layout(
++        &mut self,
++        _id: Option<&GlobalElementId>,
++        _inspector_id: Option<&InspectorElementId>,
++        window: &mut Window,
++        cx: &mut App,
++    ) -> (LayoutId, Self::RequestLayoutState) {
++        let mut style = Style::default();
++        style.refine(&self.style);
++        (window.request_layout(style, [], cx), ())
++    }
++
++    fn prepaint(
++        &mut self,
++        _id: Option<&GlobalElementId>,
++        _inspector_id: Option<&InspectorElementId>,
++        bounds: Bounds<Pixels>,
++        _request_layout: &mut Self::RequestLayoutState,
++        window: &mut Window,
++        cx: &mut App,
++    ) {
++        let bounds = bounds.map(|value| value / self.scale);
++        window.draw_scaled(self.scale, |window| {
++            self.child.prepaint_as_root(
++                bounds.origin + self.offset,
++                bounds.size.map(AvailableSpace::Definite),
++                window,
++                cx,
++            );
++        });
++    }
++
++    fn paint(
++        &mut self,
++        _id: Option<&GlobalElementId>,
++        _inspector_id: Option<&InspectorElementId>,
++        _bounds: Bounds<Pixels>,
++        _request_layout: &mut Self::RequestLayoutState,
++        _prepaint: &mut Self::PrepaintState,
++        window: &mut Window,
++        cx: &mut App,
++    ) {
++        window.draw_scaled(self.scale, |window| self.child.paint(window, cx));
++    }
++}
++
++impl IntoElement for Scaled {
++    type Element = Self;
++
++    fn into_element(self) -> Self::Element {
++        self
++    }
++}
++
++impl Styled for Scaled {
++    fn style(&mut self) -> &mut StyleRefinement {
++        &mut self.style
++    }
++}
+--- a/gpui-pre-0.3.12/src/elements/text.rs
++++ b/gpui-pre-0.3.12/src/elements/text.rs
+@@ -640,7 +640,7 @@
+     ) -> LayoutId {
+         let text_style = window.text_style();
+         let font_size = text_style.font_size.to_pixels(window.rem_size());
+-        let line_height = window.pixel_snap(
++        let line_height = window.layout_snap(
+             text_style
+                 .line_height
+                 .to_pixels(font_size.into(), window.rem_size()),
+--- a/gpui-pre-0.3.12/src/gestures.rs
++++ b/gpui-pre-0.3.12/src/gestures.rs
+@@ -395,7 +395,15 @@
+     }
+ }
+ impl GestureEvent for TouchDragEvent {}
+-impl MouseEvent for TouchDragEvent {}
++impl MouseEvent for TouchDragEvent {
++    fn in_element_scale(&self, scale: f32) -> Self {
++        Self {
++            start_position: self.start_position / scale,
++            position: self.position / scale,
++            ..self.clone()
++        }
++    }
++}
+ 
+ /// A back-navigation gesture, such as the iOS swipe from the leading screen
+ /// edge.
+@@ -438,7 +446,14 @@
+     }
+ }
+ impl GestureEvent for BackGestureEvent {}
+-impl MouseEvent for BackGestureEvent {}
++impl MouseEvent for BackGestureEvent {
++    fn in_element_scale(&self, scale: f32) -> Self {
++        Self {
++            start_position: self.start_position / scale,
++            ..self.clone()
++        }
++    }
++}
+ 
+ /// A phased long-press gesture recognized from a touch.
+ #[derive(Clone, Debug)]
+@@ -468,7 +483,15 @@
+     }
+ }
+ impl GestureEvent for LongPressEvent {}
+-impl MouseEvent for LongPressEvent {}
++impl MouseEvent for LongPressEvent {
++    fn in_element_scale(&self, scale: f32) -> Self {
++        Self {
++            start_position: self.start_position / scale,
++            position: self.position / scale,
++            ..self.clone()
++        }
++    }
++}
+ 
+ /// Platform gesture recognition services.
+ ///
+--- a/gpui-pre-0.3.12/src/interactive.rs
++++ b/gpui-pre-0.3.12/src/interactive.rs
+@@ -15,8 +15,24 @@
+ pub trait KeyEvent: InputEvent {}
+ 
+ /// A mouse event from the platform.
+-pub trait MouseEvent: InputEvent {}
++pub trait MouseEvent: InputEvent {
++    /// This event as content drawn at `scale` sees it, see [`crate::scaled`].
++    fn in_element_scale(&self, scale: f32) -> Self;
++}
+ 
++macro_rules! mouse_event_with_position {
++    ($event:ty) => {
++        impl MouseEvent for $event {
++            fn in_element_scale(&self, scale: f32) -> Self {
++                Self {
++                    position: self.position / scale,
++                    ..self.clone()
++                }
++            }
++        }
++    };
++}
++
+ /// A gesture event from the platform.
+ pub trait GestureEvent: InputEvent {}
+ 
+@@ -168,7 +184,7 @@
+         PlatformInput::MouseDown(self)
+     }
+ }
+-impl MouseEvent for MouseDownEvent {}
++mouse_event_with_position!(MouseDownEvent);
+ 
+ impl MouseDownEvent {
+     /// Returns true if this mouse up event should focus the element.
+@@ -203,7 +219,7 @@
+     }
+ }
+ 
+-impl MouseEvent for MouseUpEvent {}
++mouse_event_with_position!(MouseUpEvent);
+ 
+ impl MouseUpEvent {
+     /// Returns true if this mouse up event should focus the element.
+@@ -257,7 +273,7 @@
+         PlatformInput::MousePressure(self)
+     }
+ }
+-impl MouseEvent for MousePressureEvent {}
++mouse_event_with_position!(MousePressureEvent);
+ 
+ /// A click event that was generated by a keyboard button being pressed and released.
+ #[derive(Clone, Debug, Default)]
+@@ -508,7 +524,7 @@
+         PlatformInput::MouseMove(self)
+     }
+ }
+-impl MouseEvent for MouseMoveEvent {}
++mouse_event_with_position!(MouseMoveEvent);
+ 
+ impl MouseMoveEvent {
+     /// Returns true if the left mouse button is currently held down.
+@@ -560,7 +576,14 @@
+         PlatformInput::Scroll(self)
+     }
+ }
+-impl MouseEvent for ScrollEvent {}
++impl MouseEvent for ScrollEvent {
++    fn in_element_scale(&self, scale: f32) -> Self {
++        Self {
++            position: self.position / scale,
++            ..self.clone()
++        }
++    }
++}
+ 
+ impl Deref for ScrollEvent {
+     type Target = Modifiers;
+@@ -612,7 +635,7 @@
+     }
+ }
+ impl GestureEvent for PinchEvent {}
+-impl MouseEvent for PinchEvent {}
++mouse_event_with_position!(PinchEvent);
+ 
+ impl Deref for PinchEvent {
+     type Target = Modifiers;
+@@ -700,7 +723,7 @@
+     }
+ }
+ 
+-impl MouseEvent for MouseExitEvent {}
++mouse_event_with_position!(MouseExitEvent);
+ 
+ impl Deref for MouseExitEvent {
+     type Target = Modifiers;
+@@ -785,7 +808,12 @@
+         PlatformInput::FileDrop(self)
+     }
+ }
+-impl MouseEvent for FileDropEvent {}
++impl MouseEvent for FileDropEvent {
++    fn in_element_scale(&self, _scale: f32) -> Self {
++        // Only exits reach listeners, drops arrive as mouse events.
++        self.clone()
++    }
++}
+ 
+ /// An enum corresponding to all kinds of platform input events.
+ #[derive(Clone, Debug)]
+--- a/gpui-pre-0.3.12/src/platform.rs
++++ b/gpui-pre-0.3.12/src/platform.rs
+@@ -2042,6 +2042,7 @@
+     cx: AsyncWindowContext,
+     handler: Box<dyn InputHandler>,
+     focus_id: Option<crate::FocusId>,
++    element_scale: f32,
+ }
+ 
+ #[expect(missing_docs)]
+@@ -2058,6 +2059,7 @@
+             cx,
+             handler,
+             focus_id: None,
++            element_scale: 1.,
+         }
+     }
+ 
+@@ -2066,6 +2068,16 @@
+         self
+     }
+ 
++    /// Translates between the window and a field drawn at `scale`.
++    pub(crate) fn with_element_scale(mut self, scale: f32) -> Self {
++        self.element_scale = scale;
++        self
++    }
++
++    fn to_window(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
++        bounds.map(|value| value * self.element_scale)
++    }
++
+     /// Identifies the input field registered through [`Window::handle_input`].
+     ///
+     /// This identity survives adapter replacement during repaint. Backends can
+@@ -2156,6 +2168,7 @@
+             .update(|window, cx| self.handler.bounds_for_range(range_utf16, window, cx))
+             .ok()
+             .flatten()
++            .map(|bounds| self.to_window(bounds))
+     }
+ 
+     pub fn selection_bounds_for_range(&mut self, range_utf16: Range<usize>) -> Vec<Bounds<Pixels>> {
+@@ -2165,6 +2178,9 @@
+                     .selection_bounds_for_range(range_utf16, window, cx)
+             })
+             .unwrap_or_default()
++            .into_iter()
++            .map(|bounds| self.to_window(bounds))
++            .collect()
+     }
+ 
+     #[allow(dead_code)]
+@@ -2217,6 +2233,7 @@
+         Self::compute_ime_candidate_bounds(marked_range, &selection, |range| {
+             self.handler.bounds_for_range(range, window, cx)
+         })
++        .map(|bounds| self.to_window(bounds))
+     }
+ 
+     pub fn ime_candidate_bounds(&mut self) -> Option<Bounds<Pixels>> {
+@@ -2229,6 +2246,7 @@
+ 
+     #[allow(unused)]
+     pub fn character_index_for_point(&mut self, point: Point<Pixels>) -> Option<usize> {
++        let point = point / self.element_scale;
+         self.cx
+             .update(|window, cx| self.handler.character_index_for_point(point, window, cx))
+             .ok()
+@@ -2251,6 +2269,7 @@
+             .update(|window, cx| self.handler.element_bounds(window, cx))
+             .ok()
+             .flatten()
++            .map(|bounds| self.to_window(bounds))
+     }
+ 
+     /// See [`InputHandler::text_length_utf16`].
+--- a/gpui-pre-0.3.12/src/taffy.rs
++++ b/gpui-pre-0.3.12/src/taffy.rs
+@@ -218,7 +218,7 @@
+             }
+         }
+ 
+-        let scale_factor = window.scale_factor();
++        let scale_factor = window.layout_scale_factor();
+ 
+         let transform = |v: AvailableSpace| match v {
+             AvailableSpace::Definite(pixels) => {
+--- a/gpui-pre-0.3.12/src/view.rs
++++ b/gpui-pre-0.3.12/src/view.rs
+@@ -334,6 +334,7 @@
+     content_mask: ContentMask<Pixels>,
+     text_style: TextStyle,
+     opacity: f32,
++    scale: f32,
+ }
+ 
+ #[cfg(not(gpui_hot_reload))]
+@@ -546,6 +547,7 @@
+                 let content_mask = window.content_mask();
+                 let text_style = window.text_style();
+                 let opacity = window.element_opacity();
++                let scale = window.element_scale();
+ 
+                 // Opacity is compared by bits so that a NaN opacity still matches itself
+                 // and the view keeps using its cache.
+@@ -553,6 +555,7 @@
+                     && element_state.cache_key.bounds == bounds
+                     && element_state.cache_key.content_mask == content_mask
+                     && element_state.cache_key.text_style == text_style
++                    && element_state.cache_key.scale == scale
+                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
+                     && !window.dirty_views.contains(&entity_id)
+                     && !window.refreshing
+@@ -590,6 +593,7 @@
+                             content_mask,
+                             text_style,
+                             opacity,
++                            scale,
+                         },
+                     },
+                 )
+--- a/gpui-pre-0.3.12/src/window.rs
++++ b/gpui-pre-0.3.12/src/window.rs
+@@ -841,6 +841,8 @@
+     pub content_mask: ContentMask<Pixels>,
+     /// Flags that specify hitbox behavior.
+     pub behavior: HitboxBehavior,
++    /// The scale the bounds and content mask are drawn at, see [`crate::scaled`].
++    pub scale: f32,
+ }
+ 
+ impl Hitbox {
+@@ -867,7 +869,7 @@
+     /// Checks whether this hitbox would be hovered at `position`, regardless of the current input
+     /// modality or mouse position.
+     pub fn is_hovered_at(&self, position: Point<Pixels>, window: &Window) -> bool {
+-        let hit_test = window.rendered_frame.hit_test(position);
++        let hit_test = window.rendered_frame.hit_test(position * window.element_scale);
+         hit_test
+             .ids
+             .iter()
+@@ -957,7 +959,7 @@
+             .as_ref()
+             .is_some_and(|tooltip_bounds| {
+                 tooltip_bounds.id == *self
+-                    && tooltip_bounds.bounds.contains(&window.mouse_position())
++                    && tooltip_bounds.bounds.contains(&window.mouse_position)
+             })
+     }
+ }
+@@ -1029,6 +1031,7 @@
+     text_style_stack: Vec<TextStyleRefinement>,
+     content_mask: Option<ContentMask<Pixels>>,
+     rem_size: Pixels,
++    element_scale: f32,
+     element: Option<AnyElement>,
+     absolute_offset: Point<Pixels>,
+     prepaint_range: Range<PrepaintStateIndex>,
+@@ -1171,7 +1174,7 @@
+         let mut hit_test = HitTest::default();
+         for hitbox in self.hitboxes.iter().rev() {
+             let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+-            if bounds.contains(&position) {
++            if bounds.contains(&(position / hitbox.scale)) {
+                 hit_test.ids.push(hitbox.id);
+                 if !set_hover_hitbox_count
+                     && hitbox.behavior == HitboxBehavior::BlockMouseExceptScroll
+@@ -1267,6 +1270,8 @@
+     modifiers: Modifiers,
+     capslock: Capslock,
+     scale_factor: f32,
++    /// How much larger than at a scale of 1 the current elements are drawn.
++    element_scale: f32,
+     pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
+     appearance: WindowAppearance,
+     pub(crate) appearance_observers: SingleSubscriberSet<AnyObserver>,
+@@ -2390,6 +2395,7 @@
+             modifiers,
+             capslock,
+             scale_factor,
++            element_scale: 1.,
+             bounds_observers: SingleSubscriberSet::new(),
+             appearance,
+             appearance_observers: SingleSubscriberSet::new(),
+@@ -3156,7 +3162,7 @@
+ 
+     /// Returns the size of the drawable area within the window.
+     pub fn viewport_size(&self) -> Size<Pixels> {
+-        self.viewport_size
++        self.viewport_size.map(|value| value / self.element_scale)
+     }
+ 
+     /// Returns the platform's visible viewport in window-local logical pixels.
+@@ -3322,9 +3328,41 @@
+ 
+     /// The scale factor of the display associated with the window. For example, it could
+     /// return 2.0 for a "retina" display, indicating that each logical pixel should actually
+-    /// be rendered as two pixels on screen.
++    /// be rendered as two pixels on screen. Inside [`crate::scaled`] content it includes the
++    /// scale of that content.
+     pub fn scale_factor(&self) -> f32 {
++        self.scale_factor * self.element_scale
++    }
++
++    /// The scale factor of the display alone. Layout rounds with it, so that it comes out the
++    /// same at every scale of the content.
++    pub fn layout_scale_factor(&self) -> f32 {
+         self.scale_factor
++    }
++
++    /// How much larger the current content is drawn, see [`crate::scaled`]. A position in this
++    /// content times the scale is the position in the window.
++    pub fn element_scale(&self) -> f32 {
++        self.element_scale
++    }
++
++    /// Calls `f` as part of content drawn at `scale`, as [`Self::element_scale`] gave it.
++    pub fn with_element_scale<R>(&mut self, scale: f32, f: impl FnOnce(&mut Self) -> R) -> R {
++        let outer = mem::replace(&mut self.element_scale, scale);
++        let result = f(self);
++        self.element_scale = outer;
++        result
++    }
++
++    /// Draws content at `scale` within the current content.
++    pub(crate) fn draw_scaled<R>(&mut self, scale: f32, f: impl FnOnce(&mut Self) -> R) -> R {
++        let content_mask = ContentMask {
++            bounds: self.content_mask().bounds.map(|value| value / scale),
++        };
++        self.content_mask_stack.push(content_mask);
++        let result = self.with_element_scale(self.element_scale * scale, f);
++        self.content_mask_stack.pop();
++        result
+     }
+ 
+     /// Overrides the display scale factor for tests.
+@@ -3409,6 +3447,12 @@
+         px(round_to_device_pixel(value.0, self.scale_factor()) / self.scale_factor())
+     }
+ 
++    /// Rounds a length as layout does, the same at every scale of the content.
++    #[inline]
++    pub(crate) fn layout_snap(&self, value: Pixels) -> Pixels {
++        px(round_to_device_pixel(value.0, self.scale_factor) / self.scale_factor)
++    }
++
+     /// f64 variant of [`Self::pixel_snap`].
+     #[inline]
+     pub fn pixel_snap_f64(&self, value: f64) -> f64 {
+@@ -3593,9 +3637,9 @@
+             .is_action_available(action, node_id)
+     }
+ 
+-    /// The position of the mouse relative to the window.
++    /// The position of the mouse relative to the window, in the pixels of the current content.
+     pub fn mouse_position(&self) -> Point<Pixels> {
+-        self.mouse_position
++        self.mouse_position / self.element_scale
+     }
+ 
+     /// Captures the pointer for the given hitbox. While captured, all mouse move and mouse up
+@@ -4129,7 +4173,15 @@
+             traversal_order.sort_by_key(|ix| self.next_frame.deferred_draws[*ix].priority);
+ 
+             for deferred_draw_ix in traversal_order {
+-                let (element, parent_node, current_view, rem_size, absolute_offset, prepaint_range) = {
++                let (
++                    element,
++                    parent_node,
++                    current_view,
++                    rem_size,
++                    element_scale,
++                    absolute_offset,
++                    prepaint_range,
++                ) = {
+                     let deferred_draw = &mut self.next_frame.deferred_draws[deferred_draw_ix];
+                     self.element_id_stack
+                         .clone_from(&deferred_draw.element_id_stack);
+@@ -4140,6 +4192,7 @@
+                         deferred_draw.parent_node,
+                         deferred_draw.current_view,
+                         deferred_draw.rem_size,
++                        deferred_draw.element_scale,
+                         deferred_draw.absolute_offset,
+                         deferred_draw.prepaint_range.clone(),
+                     )
+@@ -4150,9 +4203,12 @@
+                 if let Some(mut element) = element {
+                     let ((), accessed_entities) = cx.detect_accessed_entities(|cx| {
+                         self.with_rendered_view(current_view, |window| {
+-                            window.with_rem_size(Some(rem_size), |window| {
+-                                window.with_absolute_element_offset(absolute_offset, |window| {
+-                                    element.prepaint(window, cx);
++                            window.with_element_scale(element_scale, |window| {
++                                window.with_rem_size(Some(rem_size), |window| {
++                                    window.with_absolute_element_offset(
++                                        absolute_offset,
++                                        |window| element.prepaint(window, cx),
++                                    );
+                                 });
+                             });
+                         });
+@@ -4204,10 +4260,12 @@
+             if let Some(element) = deferred_draw.element.as_mut() {
+                 let ((), accessed_entities) = cx.detect_accessed_entities(|cx| {
+                     self.with_rendered_view(deferred_draw.current_view, |window| {
+-                        window.with_content_mask(content_mask, |window| {
+-                            window.with_rem_size(Some(deferred_draw.rem_size), |window| {
+-                                element.paint(window, cx);
+-                            });
++                        window.with_element_scale(deferred_draw.element_scale, |window| {
++                            window.with_content_mask(content_mask, |window| {
++                                window.with_rem_size(Some(deferred_draw.rem_size), |window| {
++                                    element.paint(window, cx);
++                                });
++                            })
+                         })
+                     })
+                 });
+@@ -4282,6 +4340,7 @@
+                     text_style_stack: deferred_draw.text_style_stack.clone(),
+                     content_mask: deferred_draw.content_mask,
+                     rem_size: deferred_draw.rem_size,
++                    element_scale: deferred_draw.element_scale,
+                     priority: deferred_draw.priority,
+                     element: None,
+                     absolute_offset: deferred_draw.absolute_offset,
+@@ -4394,8 +4453,19 @@
+ 
+     /// Sets a tooltip to be rendered for the upcoming frame. This method should only be called
+     /// during the paint phase of element drawing.
+-    pub fn set_tooltip(&mut self, tooltip: AnyTooltip) -> TooltipId {
++    pub fn set_tooltip(&mut self, mut tooltip: AnyTooltip) -> TooltipId {
+         self.invalidator.debug_assert_prepaint();
++        if self.element_scale != 1. {
++            // A tooltip of scaled content is drawn in the window at its normal size.
++            let scale = self.element_scale;
++            let check = tooltip.check_visible_and_update;
++            tooltip.mouse_position = tooltip.mouse_position * scale;
++            tooltip.check_visible_and_update = Rc::new(move |bounds, window, cx| {
++                window.with_element_scale(scale, |window| {
++                    check(bounds.map(|value| value / scale), window, cx)
++                })
++            });
++        }
+         let id = TooltipId(post_inc(&mut self.next_tooltip_id.0));
+         self.next_frame
+             .tooltip_requests
+@@ -4564,7 +4634,7 @@
+             .unwrap_or_else(|| ContentMask {
+                 bounds: Bounds {
+                     origin: Point::default(),
+-                    size: self.viewport_size,
++                    size: self.viewport_size(),
+                 },
+             })
+     }
+@@ -4765,6 +4835,7 @@
+             text_style_stack: self.text_style_stack.clone(),
+             content_mask,
+             rem_size: self.rem_size(),
++            element_scale: self.element_scale,
+             priority,
+             element: Some(element),
+             absolute_offset,
+@@ -5466,7 +5537,7 @@
+         cx.layout_id_buffer.clear();
+         cx.layout_id_buffer.extend(children);
+         let rem_size = self.rem_size();
+-        let scale_factor = self.scale_factor();
++        let scale_factor = self.layout_scale_factor();
+ 
+         self.layout_engine.as_mut().unwrap().request_layout(
+             style,
+@@ -5492,7 +5563,7 @@
+         self.invalidator.debug_assert_prepaint();
+ 
+         let rem_size = self.rem_size();
+-        let scale_factor = self.scale_factor();
++        let scale_factor = self.layout_scale_factor();
+         self.layout_engine
+             .as_mut()
+             .unwrap()
+@@ -5524,7 +5595,7 @@
+     pub fn layout_bounds(&mut self, layout_id: LayoutId) -> Bounds<Pixels> {
+         self.invalidator.debug_assert_prepaint();
+ 
+-        let scale_factor = self.scale_factor();
++        let scale_factor = self.layout_scale_factor();
+         let mut bounds = self
+             .layout_engine
+             .as_mut()
+@@ -5552,6 +5623,7 @@
+             bounds,
+             content_mask,
+             behavior,
++            scale: self.element_scale,
+         };
+         self.next_frame.hitboxes.push(hitbox.clone());
+         hitbox
+@@ -5648,7 +5720,9 @@
+         if focus_handle.is_focused(self) {
+             let cx = self.to_async(cx);
+             self.next_frame.input_handlers.push(Some(
+-                PlatformInputHandler::new(cx, Box::new(input_handler)).with_focus(focus_handle.id),
++                PlatformInputHandler::new(cx, Box::new(input_handler))
++                    .with_focus(focus_handle.id)
++                    .with_element_scale(self.element_scale),
+             ));
+         }
+     }
+@@ -5706,10 +5780,18 @@
+     ) {
+         self.invalidator.debug_assert_paint();
+ 
++        let scale = self.element_scale;
+         self.next_frame.mouse_listeners.push(Some(Box::new(
+             move |event: &dyn Any, phase: DispatchPhase, window: &mut Window, cx: &mut App| {
+-                if let Some(event) = event.downcast_ref() {
+-                    listener(event, phase, window, cx)
++                if let Some(event) = event.downcast_ref::<Event>() {
++                    if scale == 1. {
++                        listener(event, phase, window, cx)
++                    } else {
++                        let event = event.in_element_scale(scale);
++                        window.with_element_scale(scale, |window| {
++                            listener(&event, phase, window, cx)
++                        })
++                    }
+                 }
+             },
+         )));
+@@ -5729,10 +5811,11 @@
+     ) {
+         self.invalidator.debug_assert_paint();
+ 
++        let scale = self.element_scale;
+         self.next_frame.dispatch_tree.on_key_event(Rc::new(
+             move |event: &dyn Any, phase, window: &mut Window, cx: &mut App| {
+                 if let Some(event) = event.downcast_ref::<Event>() {
+-                    listener(event, phase, window, cx)
++                    window.with_element_scale(scale, |window| listener(event, phase, window, cx))
+                 }
+             },
+         ));
+@@ -5750,9 +5833,10 @@
+     ) {
+         self.invalidator.debug_assert_paint();
+ 
++        let scale = self.element_scale;
+         self.next_frame.dispatch_tree.on_modifiers_changed(Rc::new(
+             move |event: &ModifiersChangedEvent, window: &mut Window, cx: &mut App| {
+-                listener(event, window, cx)
++                window.with_element_scale(scale, |window| listener(event, window, cx))
+             },
+         ));
+     }
+@@ -7189,11 +7273,7 @@
+         action_type: TypeId,
+         listener: impl Fn(&dyn Any, DispatchPhase, &mut Window, &mut App) + 'static,
+     ) {
+-        self.invalidator.debug_assert_paint();
+-
+-        self.next_frame
+-            .dispatch_tree
+-            .on_action(action_type, Rc::new(listener));
++        self.on_action_when(true, action_type, listener);
+     }
+ 
+     /// Register a capturing action listener on this node for the next frame if the condition is true.
+@@ -7213,9 +7293,13 @@
+         self.invalidator.debug_assert_paint();
+ 
+         if condition {
+-            self.next_frame
+-                .dispatch_tree
+-                .on_action(action_type, Rc::new(listener));
++            let scale = self.element_scale;
++            self.next_frame.dispatch_tree.on_action(
++                action_type,
++                Rc::new(move |action, phase, window: &mut Window, cx: &mut App| {
++                    window.with_element_scale(scale, |window| listener(action, phase, window, cx))
++                }),
++            );
+         }
+     }
+ 
+@@ -7319,13 +7403,15 @@
+         &mut self,
+         node_id: accesskit::NodeId,
+         action: accesskit::Action,
+-        listener: impl FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static,
++        mut listener: impl FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static,
+     ) {
+-        self.a11y
+-            .action_listeners
+-            .entry(node_id)
+-            .or_default()
+-            .push((action, Box::new(listener)));
++        let scale = self.element_scale;
++        self.a11y.action_listeners.entry(node_id).or_default().push((
++            action,
++            Box::new(move |data, window: &mut Window, cx: &mut App| {
++                window.with_element_scale(scale, |window| listener(data, window, cx))
++            }),
++        ));
+     }
+ 
+     #[cfg(not(target_family = "wasm"))]

@@ -3,8 +3,7 @@ use crate::native_ui::files_session::FilesScreen;
 use cate_client::TrustState;
 use cate_desktop::LocalDocumentSession;
 use cate_model::{
-    Batch, CanvasId, ClientId, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget,
-    WindowId,
+    Batch, CanvasId, ClientId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
 };
 use cate_protocol::ClientDeclaration;
 use std::future::Future;
@@ -80,10 +79,7 @@ async fn save_trust_and_layout(paths: &WorkspacePaths) -> EpochId {
                 worktree: None,
                 fields: Default::default(),
             },
-            target: PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("retained-dock").unwrap(),
-            },
+            target: PlacementTarget::window(WindowId::main()),
         }],
         discard: Default::default(),
     })
@@ -555,7 +551,7 @@ async fn restart_publishes_opening_then_the_last_nonempty_workspace_without_welc
                     folder: workspace.clone(), epoch: epoch.clone(), operation: Box::new(Operation::CreatePanel {
                         id: panel.clone(),
                         panel: Panel { kind: PanelKind::Canvas, title: "Persisted Canvas".into(), canvas: Some(canvas.clone()), worktree: None, fields: Default::default() },
-                        target: PlacementTarget::Window { window: WindowId::main(), stack: DockId::new("retained-stack").unwrap() },
+                        target: PlacementTarget::window(WindowId::main()),
                     }),
                 }).await.unwrap();
                 let state = window.snapshots.wait_for(|state| matches!(&state.screen,
@@ -850,9 +846,9 @@ async fn run_in_new_terminal(
                     worktree: None,
                     fields: Default::default(),
                 },
-                target: PlacementTarget::Tab {
-                    stack: DockId::new("retained-dock").unwrap(),
-                    index: 0,
+                target: PlacementTarget::Window {
+                    window: WindowId::main(),
+                    place: cate_model::WindowPlace::First,
                 },
             }],
             discard: Default::default(),
@@ -1427,7 +1423,7 @@ async fn review_changes_in_empty_workspace(alias: bool) -> Vec<PanelKind> {
                 )).await.unwrap();
                 let Screen::Workspace { document: Some(doc), .. } = &state.screen else { unreachable!() };
                 assert!(doc.document.panels.is_empty() && doc.document.canvases.is_empty());
-                assert!(doc.document.windows[&WindowId::main()].dock.is_none());
+                assert!(doc.document.window_panels(&WindowId::main()).is_empty());
             }
             fs::write(canonical.join("file.txt"), b"after\n").unwrap();
             let repository = |intent| Request::Repository { folder: folder.clone(), intent };
@@ -1450,7 +1446,7 @@ async fn review_changes_in_empty_workspace(alias: bool) -> Vec<PanelKind> {
             assert_eq!(diff.old, DiffSide::Text { text: "before\n".into() });
             assert_eq!(diff.new, DiffSide::Text { text: "after\n".into() });
             assert!(doc.document.canvases.is_empty());
-            println!("The {} project loaded file.txt (before to after) in the native Repository overlay; main dock present: {}", if alias { "aliased" } else { "canonical" }, doc.document.windows[&WindowId::main()].dock.is_some());
+            println!("The {} project loaded file.txt (before to after) in the native Repository overlay; main dock present: {}", if alias { "aliased" } else { "canonical" }, !doc.document.window_panels(&WindowId::main()).is_empty());
             doc.document.panels.values().map(|panel| panel.kind).collect()
         }).await;
         assert!(device.finish_exit().await.unwrap().is_empty());
@@ -1760,15 +1756,11 @@ async fn the_workspace_worker_does_not_apply_a_dock_drop_addressed_to_another_fo
             document.layout.as_ref().unwrap().epoch.clone()
         };
 
-        let stack = DockId::new("source-dock").unwrap();
         let first = PanelId::new("first-drop-target").unwrap();
         let second = PanelId::new("second-drop-target").unwrap();
         for (id, target) in [
-            (first.clone(), PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: stack.clone(),
-            }),
-            (second.clone(), PlacementTarget::Tab { stack, index: 1 }),
+            (first.clone(), PlacementTarget::window(WindowId::main())),
+            (second.clone(), PlacementTarget::window(WindowId::main())),
         ] {
             window.requests.send(Request::DockLayout {
                 folder: folder.clone(),
@@ -1799,19 +1791,16 @@ async fn the_workspace_worker_does_not_apply_a_dock_drop_addressed_to_another_fo
 
         let foreign = WindowId::new("foreign-window").unwrap();
         let local = WindowId::new("local-window").unwrap();
-        for (requested, id, destination, dock) in [
-            (other_folder, first.clone(), foreign.clone(), "foreign-dock"),
-            (folder, second.clone(), local.clone(), "local-dock"),
+        for (requested, id, destination) in [
+            (other_folder, first.clone(), foreign.clone()),
+            (folder, second.clone(), local.clone()),
         ] {
             window.requests.send(Request::DockLayout {
                 folder: requested,
                 epoch: epoch.clone(),
                 operation: Box::new(Operation::MovePanel {
                     id,
-                    target: PlacementTarget::Window {
-                        window: destination,
-                        stack: DockId::new(dock).unwrap(),
-                    },
+                    target: PlacementTarget::window(destination),
                 }),
             }).await.unwrap();
         }
@@ -1903,7 +1892,12 @@ async fn the_workspace_worker_withholds_the_window_document_until_the_runtime_re
                         document.document.panels[&panel].title,
                         "Persisted workspace layout"
                     );
-                    assert!(document.document.windows[&WindowId::main()].dock.is_some());
+                    assert!(
+                        !document
+                            .document
+                            .window_panels(&WindowId::main())
+                            .is_empty()
+                    );
                 },
             )
             .await;

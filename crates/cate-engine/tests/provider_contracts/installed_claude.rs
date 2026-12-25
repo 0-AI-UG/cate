@@ -2,7 +2,7 @@ use crate::{Peer, contracts, create_panels, launch, panel, resume::reply};
 use cate_engine::{AgentLaunchProfile, EngineConfig};
 use cate_foundation::sha256_reader;
 use cate_model::{
-    AgentProvider, AgentStatus, Batch, ClientId, DockId, EpochId, Operation, Panel, PanelKind,
+    AgentProvider, AgentStatus, Batch, ClientId, EpochId, Operation, Panel, PanelKind,
     PlacementTarget, TERMINAL_DEFINITION, WindowId,
 };
 use cate_protocol::{
@@ -915,10 +915,7 @@ async fn create_title_panel(peer: &mut Peer, epoch: &EpochId) {
                         worktree: None,
                         fields: BTreeMap::new(),
                     },
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("main").unwrap(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 }],
                 discard: Default::default(),
             },

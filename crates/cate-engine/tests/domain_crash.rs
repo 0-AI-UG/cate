@@ -6,7 +6,7 @@
 //! must hand the endpoint to the restarted runtime.
 use cate_engine::{EngineConfig, PanelDocumentGuard};
 use cate_model::{
-    Batch, ClientId, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, TextActorId,
+    Batch, ClientId, Operation, Panel, PanelId, PanelKind, PlacementTarget, TextActorId,
     TextBufferId, TextEdit, WindowId,
 };
 use cate_protocol::{DocumentMutation, OperationKey};
@@ -78,10 +78,7 @@ fn operation(counter: u64) -> Operation {
                 worktree: None,
                 fields: BTreeMap::new(),
             },
-            target: PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("stack").unwrap(),
-            },
+            target: PlacementTarget::window(WindowId::main()),
         };
     }
     Operation::SetTitle {

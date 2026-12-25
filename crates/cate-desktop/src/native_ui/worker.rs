@@ -2542,6 +2542,11 @@ impl Owner {
                 })
                 .unwrap_or((CONNECTING_STATUS, None, WorkspaceWarnings::default()));
             let changed = document.as_deref() != projection;
+            let window_docks = connection
+                .client()
+                .and_then(|client| client.session().core().projection())
+                .map(|projection| Arc::clone(projection.window_docks()))
+                .unwrap_or_default();
             if changed {
                 document = projection.cloned().map(Arc::new);
             }
@@ -2745,6 +2750,10 @@ impl Owner {
             }
             let canvas_changed = changed
                 || (document.is_some()
+                    && published_document
+                        .as_ref()
+                        .is_some_and(|published| published.windows != window_docks))
+                || (document.is_some()
                     && published_document.as_ref().is_some_and(|published| {
                         !Arc::ptr_eq(&published.browser_traversal, browser_traversal.controls())
                     }))
@@ -2796,6 +2805,7 @@ impl Owner {
                     published_document = document.as_ref().map(|document| {
                         Arc::new(CanvasDocument {
                             document: Arc::clone(document),
+                            windows: Arc::clone(&window_docks),
                             layout,
                             file_attachment,
                             open_file: canvas_file_open.clone(),

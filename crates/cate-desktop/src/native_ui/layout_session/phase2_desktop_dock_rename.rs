@@ -2,9 +2,7 @@ use super::{edit_dock, editable_epoch};
 use cate_client::{DocumentConnectionState, TrustState};
 use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
-use cate_model::{
-    Axis, ClientId, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
-};
+use cate_model::{ClientId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId};
 use cate_protocol::ClientDeclaration;
 use cate_test_support::{FixtureProcess, TestRun};
 use std::{fs, path::Path, process::Command, time::Duration};
@@ -55,34 +53,7 @@ async fn renaming_a_docked_panel_confirms_only_its_title_through_the_native_layo
         }
         let epoch = editable_epoch(&client).unwrap().clone();
         let [first, second, third] = ["p1", "p2", "p3"].map(|id| PanelId::new(id).unwrap());
-        let stack = DockId::new("s1").unwrap();
-        for (id, target) in [
-            (
-                first.clone(),
-                PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: stack.clone(),
-                },
-            ),
-            (
-                second.clone(),
-                PlacementTarget::Tab {
-                    stack: stack.clone(),
-                    index: 1,
-                },
-            ),
-            (
-                third,
-                PlacementTarget::Split {
-                    stack,
-                    new_stack: DockId::new("s2").unwrap(),
-                    split: DockId::new("sp").unwrap(),
-                    axis: Axis::Horizontal,
-                    ratio: 0.5,
-                    before: false,
-                },
-            ),
-        ] {
+        for id in [first.clone(), second.clone(), third] {
             let title = format!("Panel {}", id.as_str());
             edit_dock(
                 Some(&mut client),
@@ -96,7 +67,7 @@ async fn renaming_a_docked_panel_confirms_only_its_title_through_the_native_layo
                         worktree: None,
                         fields: Default::default(),
                     },
-                    target,
+                    target: PlacementTarget::window(WindowId::main()),
                 },
             )
             .unwrap();

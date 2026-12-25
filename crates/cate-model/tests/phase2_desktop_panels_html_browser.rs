@@ -1,7 +1,6 @@
 use cate_model::{
-    BROWSER_DEFINITION, BROWSER_NEW_TAB_URL, Batch, BrowserPanelState, BrowserTabOperation, Dock,
-    DockId, Document, Operation, Panel, PanelId, PanelKind, PanelRegistry, PlacementTarget,
-    WindowId,
+    BROWSER_DEFINITION, BROWSER_NEW_TAB_URL, Batch, BrowserPanelState, BrowserTabOperation,
+    Document, Operation, Panel, PanelId, PanelKind, PanelRegistry, PlacementTarget, WindowId,
 };
 
 const DEVICE_URL: &str = "file:///workspace/my%20site/%231.html";
@@ -19,7 +18,7 @@ fn apply(document: &mut Document, operation: Operation) -> Result<(), cate_model
     Ok(())
 }
 
-fn create_browser(id: &PanelId, stack: &DockId, url: &str) -> Operation {
+fn create_browser(id: &PanelId, url: &str) -> Operation {
     Operation::CreatePanel {
         id: id.clone(),
         panel: Panel {
@@ -29,10 +28,7 @@ fn create_browser(id: &PanelId, stack: &DockId, url: &str) -> Operation {
             worktree: None,
             fields: [("url".into(), serde_json::json!(url))].into(),
         },
-        target: PlacementTarget::Window {
-            window: WindowId::main(),
-            stack: stack.clone(),
-        },
+        target: PlacementTarget::window(WindowId::main()),
     }
 }
 
@@ -40,19 +36,15 @@ fn create_browser(id: &PanelId, stack: &DockId, url: &str) -> Operation {
 fn browser_creation_keeps_escaped_web_paths_and_rejects_device_file_urls() {
     let mut document = Document::default();
     let browser = PanelId::new("browser").unwrap();
-    let stack = DockId::new("chosen-dock").unwrap();
 
     let before = document.clone();
-    assert!(apply(&mut document, create_browser(&browser, &stack, DEVICE_URL)).is_err());
+    assert!(apply(&mut document, create_browser(&browser, DEVICE_URL)).is_err());
     assert_eq!(document, before);
 
-    apply(&mut document, create_browser(&browser, &stack, WEB_URL)).unwrap();
+    apply(&mut document, create_browser(&browser, WEB_URL)).unwrap();
     assert_eq!(
-        document.windows[&WindowId::main()].dock,
-        Some(Dock::Stack {
-            id: stack,
-            panels: vec![browser.clone()],
-        })
+        document.window_panels(&WindowId::main()),
+        std::slice::from_ref(&browser)
     );
     let state = BrowserPanelState::from_panel(&document.panels[&browser]).unwrap();
     assert_eq!(state.tabs[0].url, WEB_URL);
@@ -62,10 +54,9 @@ fn browser_creation_keeps_escaped_web_paths_and_rejects_device_file_urls() {
 fn browser_tab_open_keeps_escaped_web_paths_and_rejects_device_file_urls() {
     let mut document = Document::default();
     let browser = PanelId::new("existing-browser").unwrap();
-    let stack = DockId::new("chosen-dock").unwrap();
     apply(
         &mut document,
-        create_browser(&browser, &stack, "https://editor-test.invalid/other"),
+        create_browser(&browser, "https://editor-test.invalid/other"),
     )
     .unwrap();
     let open = |url: &str| Operation::EditBrowser {
@@ -90,8 +81,7 @@ fn browser_tab_open_keeps_escaped_web_paths_and_rejects_device_file_urls() {
 fn navigation_does_not_replace_an_admitted_tab_with_local_paths_or_data() {
     let mut document = Document::default();
     let browser = PanelId::new("browser").unwrap();
-    let stack = DockId::new("chosen-dock").unwrap();
-    apply(&mut document, create_browser(&browser, &stack, WEB_URL)).unwrap();
+    apply(&mut document, create_browser(&browser, WEB_URL)).unwrap();
     let before = document.clone();
     for rejected in [
         "/private-fixture/a#b c.html",
@@ -120,12 +110,7 @@ fn navigation_does_not_replace_an_admitted_tab_with_local_paths_or_data() {
 fn browser_navigation_preserves_rewrite_internal_pages_and_rejects_other_schemes() {
     let mut document = Document::default();
     let browser = PanelId::new("browser").unwrap();
-    let stack = DockId::new("chosen-dock").unwrap();
-    apply(
-        &mut document,
-        create_browser(&browser, &stack, BROWSER_NEW_TAB_URL),
-    )
-    .unwrap();
+    apply(&mut document, create_browser(&browser, BROWSER_NEW_TAB_URL)).unwrap();
     assert_eq!(
         BrowserPanelState::from_panel(&document.panels[&browser])
             .unwrap()

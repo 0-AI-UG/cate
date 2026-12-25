@@ -1,6 +1,6 @@
 use super::*;
 use cate_model::{
-    AgentHookMode, Batch, ClientId, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget,
+    AgentHookMode, Batch, ClientId, Operation, Panel, PanelId, PanelKind, PlacementTarget,
 };
 use cate_protocol::{DocumentMutation, DocumentRpcResult, OperationKey, document_rpc};
 use serde_json::json;
@@ -245,10 +245,7 @@ async fn approved_panel(peer: &mut Peer, epoch: &EpochId) -> terminal_rpc::Sessi
                         worktree: None,
                         fields: Default::default(),
                     },
-                    target: PlacementTarget::Tab {
-                        stack: DockId::new("main").unwrap(),
-                        index: 1,
-                    },
+                    target: PlacementTarget::window(cate_model::WindowId::main()),
                 }],
                 discard: Default::default(),
             },

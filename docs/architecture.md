@@ -127,20 +127,20 @@ the sync comes with it.
 
 | Class | Owner | Examples | Shared |
 |---|---|---|---|
-| **Document** | runtime | panels, windows and their docks, canvases, relations, worktrees | every client |
+| **Document** | runtime | windows and their panels, canvases and what is on them, relations, worktrees | every client |
 | **Session** | runtime | terminal screen, text buffer, agent status, prompt queue | every viewer |
 | **Resource** | runtime | processes, files, git | through the runtime |
 | **Workspace data** | runtime | workspace settings, passwords, trust, devices, history | every client |
-| **Device** | one device | client settings, workspace list, window geometry, website storage | never |
+| **Device** | one device | client settings, workspace list, window layouts and geometry, website storage | never |
 | **Client** | one client, in memory | focus, selection, camera, undo, view options | never |
 
 - **State has one owner.** Code that only copies state between processes or
   windows means the state is in the wrong place.
 - **Records are state, never commands.** A document change never starts,
   kills or restarts anything. Work on a resource is an explicit operation.
-- **What is shared is what things are and where they are.** Which window, dock
-  or canvas node holds a panel, and where a node sits, is shared. How a client
-  looks at it is its own.
+- **What is shared is what things are and where they are.** Which window or
+  canvas node holds a panel, and where a node sits, is shared. How a client
+  looks at it is its own, also how it splits a window.
 - **Derived facts are never stored.**
 - **The runtime is the only writer** and orders every change. Clients apply
   their own operations at once and rebuild from what the runtime confirms. No
@@ -152,7 +152,8 @@ the sync comes with it.
 - **Undo** is per client, covers only its own changes, and is sent as a new
   operation.
 
-**On disk.** Workspace state is in `workspaces/<runtimeId>/` below the data
+**On disk.** A stored document of another format is set aside unchanged, never
+migrated. Workspace state is in `workspaces/<runtimeId>/` below the data
 root, outside the repository, because a cloned repository must not ship trust,
 credentials or commands that run. The project's own `.cate/` holds only
 skills, temporary files and worktree checkouts. State files are written
@@ -261,6 +262,8 @@ reports success, and a gate that is not implemented fails.
   runtime owns it and its outcome is state.
 - A panel's context is compiled when its prompt goes, from what flows to it
   through relations. Position connects nothing.
+- Nothing in the canvas world reads the zoom for its look. Everything in it is
+  laid out as at 100% and scaled as a whole (`WorkspaceCanvas::in_world`).
 - What an agent edited comes from what its tools reported. What Cate cannot
   know is marked as such, never guessed.
 
@@ -318,7 +321,9 @@ or option Cate does not need goes, and dead code goes with it.
 | Menus | `show_menu` (desktop `design/menu`) |
 | Labels of controls | `.tip(...)` (desktop `design/tip`) |
 | Cards that open on hover | `HoverIntent`, `attached`, `beside` (desktop `design`) |
-| Who is connected to whom | `Document::relation_between` (`cate-model/document`) |
+| Who is connected to whom, in one direction | `Document::relation_between` (`cate-model/document`) |
+| What an agent gets through relations | `context_flow` (`cate-model/relations`) |
+| How a client splits its windows | `window_layouts` (`cate-client/document`) |
 | What context reaches a panel | `relation_context` (`cate-model/relations`) |
 | Sending an agent a prompt | the prompt queue (`cate-engine/workspace/trust/processes/prompts`) |
 | What an agent is doing | `AgentActivity::status` (`cate-model/agents`) |

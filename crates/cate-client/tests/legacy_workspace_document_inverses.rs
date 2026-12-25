@@ -1,8 +1,9 @@
 use cate_client::{DocumentProjection, LayoutHistoryDirection};
 use cate_model::{
-    Axis, Batch, CanvasId, ClientId, DockId, Document, EpochId, NodeId, Operation, Panel, PanelId,
-    PanelKind, PlacementTarget, Point, Rect, Relation, RelationId, WindowId, Worktree, WorktreeId,
-    WorktreeStatus,
+    Axis, Batch, CanvasId, CanvasItem, CanvasItemId, CanvasItemPatch, CanvasNote, ClientId, DockId,
+    Document, EpochId, NodeId, NoteId, NotePatch, Operation, Panel, PanelId, PanelKind,
+    PlacementTarget, Point, Rect, Relation, RelationEnd, RelationId, WindowId, Worktree,
+    WorktreeId, WorktreeStatus,
 };
 use cate_protocol::{DocumentEvent, DocumentSnapshot, OperationKey};
 use serde_json::json;
@@ -59,8 +60,8 @@ fn geometry(node: &str, x: f64, y: f64) -> Operation {
 /// Relations carry no label; each named version bends to its own waypoint.
 fn relation(name: &str) -> Relation {
     Relation {
-        from: panel_id("tab"),
-        to: panel_id("x"),
+        from: panel_id("tab").into(),
+        to: panel_id("agent").into(),
         from_side: None,
         to_side: None,
         waypoint: Some(Point {
@@ -75,6 +76,31 @@ fn compare_relation(before: &str, after: &str) -> Operation {
         id: RelationId::new("link").unwrap(),
         expected: Some(Box::new(relation(before))),
         replacement: Some(Box::new(relation(after))),
+    }
+}
+
+fn note(name: &str, text: &str) -> Operation {
+    Operation::AddItem {
+        canvas: CanvasId::new("canvas").unwrap(),
+        item: CanvasItem::Note {
+            id: NoteId::new(name).unwrap(),
+            note: CanvasNote {
+                rect: rect(20.0, 20.0),
+                text: text.into(),
+                color: None,
+                author: Some("Mac".into()),
+            },
+        },
+    }
+}
+
+/// A line from the note "mark" to the agent.
+fn from_mark() -> Relation {
+    Relation {
+        from: RelationEnd::Note {
+            id: NoteId::new("mark").unwrap(),
+        },
+        ..relation("mark")
     }
 }
 
@@ -99,18 +125,12 @@ fn fixture() -> DocumentProjection {
                 Operation::CreatePanel {
                     id: panel_id("tab"),
                     panel: panel("before", PanelKind::Browser),
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: dock_id("tabs"),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 },
                 Operation::CreatePanel {
                     id: panel_id("show-canvas"),
                     panel: canvas_panel,
-                    target: PlacementTarget::Tab {
-                        stack: dock_id("tabs"),
-                        index: 1,
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 },
                 Operation::CreatePanel {
                     id: panel_id("x"),
@@ -131,6 +151,11 @@ fn fixture() -> DocumentProjection {
                         stack: dock_id("y-tabs"),
                         rect: rect(500.0, 0.0),
                     },
+                },
+                Operation::CreatePanel {
+                    id: panel_id("agent"),
+                    panel: panel("Agent", PanelKind::Terminal),
+                    target: PlacementTarget::window(WindowId::main()),
                 },
                 Operation::AddRelation {
                     id: RelationId::new("link").unwrap(),
@@ -211,9 +236,9 @@ fn split_and_detached_fixture(split_kind: PanelKind) -> DocumentProjection {
                 id: panel_id("split-panel"),
                 panel: panel("Split fixture", split_kind),
                 target: PlacementTarget::Split {
-                    stack: dock_id("tabs"),
+                    stack: dock_id("x-tabs"),
                     new_stack: dock_id("split-tabs"),
-                    split: dock_id("main-split"),
+                    split: dock_id("node-split"),
                     axis: Axis::Horizontal,
                     ratio: 0.3,
                     before: false,
@@ -222,10 +247,7 @@ fn split_and_detached_fixture(split_kind: PanelKind) -> DocumentProjection {
             Operation::CreatePanel {
                 id: panel_id("detached-panel"),
                 panel: panel("Detached fixture", PanelKind::Surface),
-                target: PlacementTarget::Window {
-                    window: WindowId::new("detached").unwrap(),
-                    stack: dock_id("detached-tabs"),
-                },
+                target: PlacementTarget::window(WindowId::new("detached").unwrap()),
             },
         ],
     );
@@ -285,7 +307,7 @@ fn undoing_a_close_restores_every_kind_of_panel_in_one_step() {
     );
     let after = assert_undo_round_trip(
         &mut client,
-        ["tab", "show-canvas"]
+        ["tab", "show-canvas", "agent"]
             .map(|id| Operation::RemovePanel { id: panel_id(id) })
             .into(),
     );
@@ -338,7 +360,7 @@ fn undoing_a_recoverable_terminal_close_restores_its_split_ratio_and_relation() 
         vec![Operation::AddRelation {
             id: RelationId::new("split-context").unwrap(),
             relation: Relation {
-                from: panel_id("split-panel"),
+                from: panel_id("split-panel").into(),
                 ..relation("split context")
             },
         }],
@@ -364,7 +386,7 @@ fn undo_restores_the_closed_window_split_ratio_node_extent_and_replaced_record()
             window: WindowId::new("detached").unwrap(),
         },
         Operation::SetSplitRatios {
-            split: dock_id("main-split"),
+            split: dock_id("node-split"),
             ratios: vec![0.55, 0.45],
         },
         geometry("y", 540.0, 40.0),
@@ -396,10 +418,7 @@ fn undo_reverses_creation_move_and_removal_in_one_atomic_document_batch() {
             },
             Operation::MovePanel {
                 id: panel_id("temporary"),
-                target: PlacementTarget::Tab {
-                    stack: dock_id("tabs"),
-                    index: 2,
-                },
+                target: PlacementTarget::window(WindowId::main()),
             },
             Operation::RemovePanel {
                 id: panel_id("split-panel"),
@@ -549,10 +568,7 @@ fn ordinary_creation_replacement_and_worktree_changes_each_have_an_inverse() {
         Operation::CreatePanel {
             id: panel_id("new"),
             panel: panel("new", PanelKind::Surface),
-            target: PlacementTarget::Tab {
-                stack: dock_id("tabs"),
-                index: 2,
-            },
+            target: PlacementTarget::window(WindowId::main()),
         },
         Operation::ReplacePanel {
             id: panel_id("tab"),
@@ -594,6 +610,10 @@ fn seeded_layout_history_round_trips_mixed_confirmed_operation_types() {
     let split_panel = panel_id("split-panel");
     let detached = WindowId::new("detached").unwrap();
     let link = RelationId::new("link").unwrap();
+    let line = RelationId::new("line").unwrap();
+    let mark = CanvasItemId::Note {
+        id: NoteId::new("mark").unwrap(),
+    };
     for seed in 100_u64..=140 {
         let mut random = seed;
         let mut client = split_and_detached_fixture(PanelKind::Surface);
@@ -601,22 +621,16 @@ fn seeded_layout_history_round_trips_mixed_confirmed_operation_types() {
             random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
             let value = format!("seed-{seed}-step-{step}");
             let document = &client.confirmed().document;
-            let changed = match (random >> 32) % 10 {
+            let changed = match (random >> 32) % 13 {
                 0 => Operation::CreatePanel {
                     id: panel_id(&value),
                     panel: panel(&value, PanelKind::Surface),
-                    target: PlacementTarget::Tab {
-                        stack: dock_id("tabs"),
-                        index: 2,
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 },
                 1 => Operation::MovePanel {
                     id: panel_id("y"),
                     target: if document.canvases[&canvas].nodes.contains_key(&moving_node) {
-                        PlacementTarget::Tab {
-                            stack: dock_id("tabs"),
-                            index: 1,
-                        }
+                        PlacementTarget::window(WindowId::main())
                     } else {
                         PlacementTarget::CanvasNode {
                             canvas: canvas.clone(),
@@ -633,9 +647,9 @@ fn seeded_layout_history_round_trips_mixed_confirmed_operation_types() {
                     id: split_panel.clone(),
                     panel: panel(&value, PanelKind::Surface),
                     target: PlacementTarget::Split {
-                        stack: dock_id("tabs"),
+                        stack: dock_id("x-tabs"),
                         new_stack: dock_id("split-tabs"),
-                        split: dock_id("main-split"),
+                        split: dock_id("node-split"),
                         axis: Axis::Horizontal,
                         ratio: 0.3,
                         before: false,
@@ -649,7 +663,7 @@ fn seeded_layout_history_round_trips_mixed_confirmed_operation_types() {
                     },
                 },
                 4 if document.panels.contains_key(&split_panel) => Operation::SetSplitRatios {
-                    split: dock_id("main-split"),
+                    split: dock_id("node-split"),
                     ratios: vec![f64::from(step + 1), 120.0],
                 },
                 4 | 5 => geometry("x", f64::from(step + 1), 30.0),
@@ -659,10 +673,7 @@ fn seeded_layout_history_round_trips_mixed_confirmed_operation_types() {
                 6 => Operation::CreatePanel {
                     id: panel_id("detached-panel"),
                     panel: panel(&value, PanelKind::Surface),
-                    target: PlacementTarget::Window {
-                        window: detached.clone(),
-                        stack: dock_id("detached-tabs"),
-                    },
+                    target: PlacementTarget::window(detached.clone()),
                 },
                 7 if document.relations.contains_key(&link) => Operation::CompareRelation {
                     id: link.clone(),
@@ -676,6 +687,28 @@ fn seeded_layout_history_round_trips_mixed_confirmed_operation_types() {
                     id: link.clone(),
                     relation: relation(&value),
                 },
+                9 if document.has_item(&mark) => Operation::RemoveItem {
+                    canvas: canvas.clone(),
+                    item: mark.clone(),
+                },
+                10 if document.has_item(&mark) => Operation::UpdateItem {
+                    canvas: canvas.clone(),
+                    patch: CanvasItemPatch::Note {
+                        id: NoteId::new("mark").unwrap(),
+                        patch: NotePatch {
+                            text: Some(value.clone()),
+                            color: Some((step % 2 == 0).then(|| "blue".into())),
+                            ..Default::default()
+                        },
+                    },
+                },
+                9 | 10 => note("mark", &value),
+                11 if document.has_item(&mark) && !document.relations.contains_key(&line) => {
+                    Operation::AddRelation {
+                        id: line.clone(),
+                        relation: from_mark(),
+                    }
+                }
                 _ => Operation::SetWorktree {
                     id: WorktreeId::new("checkout").unwrap(),
                     worktree: Worktree {
@@ -693,6 +726,74 @@ fn seeded_layout_history_round_trips_mixed_confirmed_operation_types() {
         checked > 2000,
         "{checked} confirmed inverse and redo round trips"
     );
+}
+
+#[test]
+fn undo_of_a_removed_canvas_brings_back_its_notes_with_their_whole_text_and_lines() {
+    let mut client = fixture();
+    let text = "x".repeat(cate_model::MAX_NOTE_TEXT);
+    let mut operations: Vec<_> = (0..8).map(|n| note(&format!("n{n}"), &text)).collect();
+    operations.push(note("mark", "first"));
+    operations.push(Operation::AddRelation {
+        id: RelationId::new("line").unwrap(),
+        relation: from_mark(),
+    });
+    assert_undo_round_trip(&mut client, operations);
+    // The note goes with its line, and undo brings both back.
+    let mark = CanvasItemId::Note {
+        id: NoteId::new("mark").unwrap(),
+    };
+    for operation in [
+        Operation::RemoveItem {
+            canvas: CanvasId::new("canvas").unwrap(),
+            item: mark,
+        },
+        Operation::RemovePanel {
+            id: panel_id("show-canvas"),
+        },
+    ] {
+        let full = client.confirmed().document.clone();
+        let after = assert_undo_round_trip(&mut client, vec![operation]);
+        assert!(
+            !after
+                .relations
+                .contains_key(&RelationId::new("line").unwrap())
+        );
+        client
+            .submit_layout_history(LayoutHistoryDirection::Undo)
+            .unwrap();
+        accept_local(&mut client);
+        assert_eq!(client.confirmed().document, full);
+    }
+}
+
+#[test]
+fn undo_of_an_item_edit_leaves_the_fields_a_peer_wrote() {
+    let mut client = fixture();
+    client.submit(batch(vec![note("mark", "mine")])).unwrap();
+    accept_local(&mut client);
+    let update = |text: Option<&str>, x: Option<f64>| Operation::UpdateItem {
+        canvas: CanvasId::new("canvas").unwrap(),
+        patch: CanvasItemPatch::Note {
+            id: NoteId::new("mark").unwrap(),
+            patch: NotePatch {
+                text: text.map(Into::into),
+                rect: x.map(|x| rect(x, 20.0)),
+                ..Default::default()
+            },
+        },
+    };
+    let operations = vec![update(Some("mine again"), Some(90.0))];
+    client.submit(batch(operations)).unwrap();
+    accept_local(&mut client);
+    apply_peer(&mut client, vec![update(Some("theirs"), None)]);
+    client
+        .submit_layout_history(LayoutHistoryDirection::Undo)
+        .unwrap();
+    accept_local(&mut client);
+    let canvas = &client.confirmed().document.canvases[&CanvasId::new("canvas").unwrap()];
+    let note = &canvas.notes[&NoteId::new("mark").unwrap()];
+    assert_eq!((note.text.as_str(), note.rect.x), ("theirs", 20.0));
 }
 
 #[test]
@@ -791,10 +892,7 @@ fn stateless_panel_creation_undoes_and_redoes_but_resource_creation_does_not() {
         .submit(batch(vec![Operation::CreatePanel {
             id: panel_id("new"),
             panel: panel("new", PanelKind::Surface),
-            target: PlacementTarget::Tab {
-                stack: dock_id("tabs"),
-                index: 2,
-            },
+            target: PlacementTarget::window(WindowId::main()),
         }]))
         .unwrap();
     accept_local(&mut client);
@@ -815,10 +913,7 @@ fn stateless_panel_creation_undoes_and_redoes_but_resource_creation_does_not() {
         .submit(batch(vec![Operation::CreatePanel {
             id: panel_id("shell"),
             panel: panel("shell", PanelKind::Terminal),
-            target: PlacementTarget::Tab {
-                stack: dock_id("tabs"),
-                index: 2,
-            },
+            target: PlacementTarget::window(WindowId::main()),
         }]))
         .unwrap();
     accept_local(&mut client);

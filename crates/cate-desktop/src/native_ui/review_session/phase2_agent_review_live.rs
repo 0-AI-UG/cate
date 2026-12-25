@@ -139,7 +139,6 @@ async fn desktop_review_updates_from_an_agent_hook_while_git_status_stays_identi
         ("passive-surface", PanelKind::Surface),
         ("shell-without-agent", PanelKind::Terminal),
     ];
-    let stack = DockId::new("main-stack").unwrap();
     let next = client
         .session()
         .core()
@@ -152,8 +151,7 @@ async fn desktop_review_updates_from_an_agent_hook_while_git_status_stays_identi
         .submit(Batch {
             operations: passive
                 .iter()
-                .enumerate()
-                .map(|(index, (id, kind))| Operation::CreatePanel {
+                .map(|(id, kind)| Operation::CreatePanel {
                     id: PanelId::new(*id).unwrap(),
                     panel: Panel {
                         kind: *kind,
@@ -163,10 +161,7 @@ async fn desktop_review_updates_from_an_agent_hook_while_git_status_stays_identi
                         worktree: None,
                         fields: Default::default(),
                     },
-                    target: PlacementTarget::Tab {
-                        stack: stack.clone(),
-                        index: index + 2,
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 })
                 .collect(),
             discard: Default::default(),

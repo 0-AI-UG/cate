@@ -299,10 +299,7 @@ async fn seed_creation_canvas(workspace: &mut Workspace) -> CanvasId {
                     worktree: None,
                     fields: Default::default(),
                 },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("creation-dock").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             }],
             discard: Default::default(),
         })
@@ -314,7 +311,6 @@ async fn seed_creation_canvas(workspace: &mut Workspace) -> CanvasId {
 #[tokio::test]
 async fn seven_canvas_tabs_keep_each_terminal_placement_in_its_own_canvas() {
     let mut workspace = Workspace::start_with_panel_owners(false, true).await;
-    let stack = DockId::new("canvas-tab-stack").unwrap();
     let canvases: Vec<_> = (0..7)
         .map(|index| CanvasId::new(format!("workspace-canvas-{index}")).unwrap())
         .collect();
@@ -337,17 +333,7 @@ async fn seven_canvas_tabs_keep_each_terminal_placement_in_its_own_canvas() {
                         worktree: None,
                         fields: Default::default(),
                     },
-                    target: if index == 0 {
-                        PlacementTarget::Window {
-                            window: WindowId::main(),
-                            stack: stack.clone(),
-                        }
-                    } else {
-                        PlacementTarget::Tab {
-                            stack: stack.clone(),
-                            index,
-                        }
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 })
                 .collect(),
             discard: Default::default(),
@@ -392,14 +378,7 @@ async fn seven_canvas_tabs_keep_each_terminal_placement_in_its_own_canvas() {
     }
 
     let observed = durable_document(&mut workspace.b, 4).await.document;
-    let window = &observed.windows[&WindowId::main()];
-    assert_eq!(
-        window.dock,
-        Some(cate_model::Dock::Stack {
-            id: stack,
-            panels: tabs
-        })
-    );
+    assert_eq!(observed.window_panels(&WindowId::main()), tabs);
     for canvas in &canvases[..4] {
         assert!(observed.canvases[canvas].nodes.is_empty());
     }
@@ -586,10 +565,7 @@ async fn an_emptied_workspace_reopens_without_recreating_implicit_panels() {
                 Operation::CreatePanel {
                     id: canvas_panel.clone(),
                     panel: panel(PanelKind::Canvas, Some(canvas.clone())),
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("temporary-window-dock").unwrap(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 },
                 Operation::CreatePanel {
                     id: child.clone(),
@@ -876,7 +852,6 @@ async fn two_native_clients_publish_distinct_focused_and_viewed_panels_to_each_o
     let mut workspace = Workspace::start(false).await;
     let first = PanelId::new("focused-by-a").unwrap();
     let second = PanelId::new("focused-by-b").unwrap();
-    let dock = DockId::new("presence-dock").unwrap();
     let create = |id: PanelId, target| Operation::CreatePanel {
         panel: Panel {
             title: id.as_str().into(),
@@ -892,20 +867,8 @@ async fn two_native_clients_publish_distinct_focused_and_viewed_panels_to_each_o
         .a
         .submit(Batch {
             operations: vec![
-                create(
-                    first.clone(),
-                    PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: dock.clone(),
-                    },
-                ),
-                create(
-                    second.clone(),
-                    PlacementTarget::Tab {
-                        stack: dock,
-                        index: 1,
-                    },
-                ),
+                create(first.clone(), PlacementTarget::window(WindowId::main())),
+                create(second.clone(), PlacementTarget::window(WindowId::main())),
             ],
             discard: Default::default(),
         })
@@ -1680,7 +1643,6 @@ async fn native_relation_mutations_preserve_editable_text_and_read_only_image_ow
         RelationId::new("agent-uses-text").unwrap(),
         RelationId::new("agent-uses-image").unwrap(),
     ];
-    let stack = DockId::new("main").unwrap();
     let mut operations = vec![Operation::CreatePanel {
         id: terminal.clone(),
         panel: Panel {
@@ -1690,10 +1652,7 @@ async fn native_relation_mutations_preserve_editable_text_and_read_only_image_ow
             worktree: None,
             fields: Default::default(),
         },
-        target: PlacementTarget::Window {
-            window: WindowId::main(),
-            stack: stack.clone(),
-        },
+        target: PlacementTarget::window(WindowId::main()),
     }];
     for (index, (editor, file)) in [(text_editor, "related.txt"), (image_editor, "related.png")]
         .into_iter()
@@ -1709,16 +1668,13 @@ async fn native_relation_mutations_preserve_editable_text_and_read_only_image_ow
                     worktree: None,
                     fields: [("filePath".into(), serde_json::to_value(path(file)).unwrap())].into(),
                 },
-                target: PlacementTarget::Tab {
-                    stack: stack.clone(),
-                    index: 1,
-                },
+                target: PlacementTarget::window(WindowId::main()),
             },
             Operation::AddRelation {
                 id: links[index].clone(),
                 relation: Relation {
-                    from: terminal.clone(),
-                    to: editor,
+                    from: editor.into(),
+                    to: terminal.clone().into(),
                     from_side: None,
                     to_side: None,
                     waypoint: None,
@@ -1742,7 +1698,7 @@ async fn native_relation_mutations_preserve_editable_text_and_read_only_image_ow
     assert!(!text_head.read_only);
     let observed = durable_document(&mut workspace.b, 1).await.document;
     let text_link = observed.relations[&links[0]].clone();
-    assert_eq!(observed.relations[&links[1]].from, terminal);
+    assert_eq!(observed.relations[&links[1]].to, terminal.into());
 
     for (sequence, mutation) in [
         (

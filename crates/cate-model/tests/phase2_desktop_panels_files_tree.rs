@@ -1,6 +1,7 @@
 use cate_model::{
-    Axis, Batch, Dock, DockId, Document, EDITOR_DEFINITION, Operation, Panel, PanelId, PanelKind,
-    PanelRegistry, PlacementTarget, TERMINAL_DEFINITION, WindowId,
+    Axis, Batch, CANVAS_DEFINITION, CanvasId, Dock, DockId, Document, EDITOR_DEFINITION, NodeId,
+    Operation, Panel, PanelId, PanelKind, PanelRegistry, PlacementTarget, Rect,
+    TERMINAL_DEFINITION, WindowId,
 };
 
 fn panel(kind: PanelKind, title: &str) -> Panel {
@@ -24,22 +25,45 @@ fn create(id: &PanelId, panel: Panel, target: PlacementTarget) -> Batch {
     }
 }
 
+fn canvas() -> CanvasId {
+    CanvasId::new("canvas").unwrap()
+}
+
+fn node() -> NodeId {
+    NodeId::new("node").unwrap()
+}
+
+/// Two columns in the shared dock of a canvas node.
 fn docked_columns() -> (Document, PanelRegistry, DockId) {
-    let registry = PanelRegistry::new([&EDITOR_DEFINITION, &TERMINAL_DEFINITION]).unwrap();
+    let registry =
+        PanelRegistry::new([&EDITOR_DEFINITION, &TERMINAL_DEFINITION, &CANVAS_DEFINITION]).unwrap();
     let mut document = Document::default();
     let left = DockId::new("left-column").unwrap();
     let right = DockId::new("right-column").unwrap();
     let root = DockId::new("existing-columns").unwrap();
-    for (name, target) in [
+    let mut board = panel(PanelKind::Canvas, "Canvas");
+    board.canvas = Some(canvas());
+    let terminal = |name| panel(PanelKind::Terminal, name);
+    for (name, panel, target) in [
+        ("canvas", board, PlacementTarget::window(WindowId::main())),
         (
             "first-terminal",
-            PlacementTarget::Window {
-                window: WindowId::main(),
+            terminal("first-terminal"),
+            PlacementTarget::CanvasNode {
+                canvas: canvas(),
+                node: node(),
                 stack: left.clone(),
+                rect: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 1200.0,
+                    height: 600.0,
+                },
             },
         ),
         (
             "second-terminal",
+            terminal("second-terminal"),
             PlacementTarget::Split {
                 stack: left,
                 new_stack: right,
@@ -52,20 +76,12 @@ fn docked_columns() -> (Document, PanelRegistry, DockId) {
     ] {
         document
             .apply_batch(
-                &create(
-                    &PanelId::new(name).unwrap(),
-                    panel(PanelKind::Terminal, name),
-                    target,
-                ),
+                &create(&PanelId::new(name).unwrap(), panel, target),
                 |change| registry.validate_document(change.after),
             )
             .unwrap();
     }
-    let Dock::Split { ratios, .. } = document.windows[&WindowId::main()].dock.as_ref().unwrap()
-    else {
-        panic!("the original columns must occupy one horizontal split");
-    };
-    assert_eq!(ratios, &[0.75, 0.25]);
+    assert_eq!(document.split_layout(&root).unwrap().ratios, [0.75, 0.25]);
     (document, registry, root)
 }
 
@@ -90,7 +106,7 @@ fn column_ratios<'document>(document: &'document Document, root: &DockId) -> &'d
         axis,
         ratios,
         children,
-    } = document.windows[&WindowId::main()].dock.as_ref().unwrap()
+    } = &document.canvases[&canvas()].nodes[&node()].dock
     else {
         panic!("the new right column must stay in the horizontal split");
     };

@@ -299,9 +299,7 @@ fn actual_agent_api_lists_only_agents_and_distinguishes_idle_shell_from_missing_
 
 #[test]
 fn native_review_rejects_the_removed_git_panel_operations() {
-    use cate_model::{
-        Batch, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
-    };
+    use cate_model::{Batch, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId};
     use cate_protocol::{
         DocumentRpcResult, Message,
         agent_rpc::{EditHistory, EditHistoryRequest},
@@ -342,10 +340,7 @@ fn native_review_rejects_the_removed_git_panel_operations() {
                         worktree: None,
                         fields: Default::default(),
                     },
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("main-stack").unwrap(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 }],
                 discard: Default::default(),
             },

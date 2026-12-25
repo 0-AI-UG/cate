@@ -3,7 +3,7 @@ use super::*;
 mod phase2_panel_host;
 use cate_client::ReconnectState;
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
-use cate_model::{Batch, ClientId, DockId, Operation, Panel, PanelKind, PlacementTarget, WindowId};
+use cate_model::{Batch, ClientId, Operation, Panel, PanelKind, PlacementTarget, WindowId};
 use cate_protocol::ClientDeclaration;
 use cate_test_support::TestRun;
 use rustix::process::{Pid, Signal, kill_process};
@@ -94,10 +94,7 @@ async fn fresh_with(script: Option<&str>) -> Fresh {
                     worktree: None,
                     fields: Default::default(),
                 },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("main").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             }],
             discard: Default::default(),
         })
@@ -358,10 +355,7 @@ async fn desktop_shows_sixty_four_running_terminals_at_once() {
                             worktree: None,
                             fields: Default::default(),
                         },
-                        target: PlacementTarget::Tab {
-                            stack: DockId::new("main").unwrap(),
-                            index,
-                        },
+                        target: PlacementTarget::window(WindowId::main()),
                     }],
                     discard: Default::default(),
                 })
@@ -951,10 +945,7 @@ async fn desktop_launch_keeps_other_terminals_mounted() {
                         worktree: None,
                         fields: Default::default(),
                     },
-                    target: PlacementTarget::Tab {
-                        stack: DockId::new("main").unwrap(),
-                        index: 1,
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 }],
                 discard: Default::default(),
             })

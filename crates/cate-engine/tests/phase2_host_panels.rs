@@ -68,10 +68,7 @@ async fn an_admitted_workspace_rejects_an_unknown_panel_type_without_creating_an
                     worktree: None,
                     fields: Default::default(),
                 },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("main-stack").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             }],
             discard: Default::default(),
         },
@@ -129,7 +126,6 @@ async fn moving_a_canvas_panel_after_its_owner_removes_the_empty_node() {
     let (_fixture, _config, runtime) = workspace_runtime().await;
     let document = runtime.document_handle();
     let before = document.snapshot().await.unwrap();
-    let stack = DockId::new("primary").unwrap();
     let canvas = CanvasId::new("canvas").unwrap();
     let node = NodeId::new("only-node").unwrap();
     let owner = PanelId::new("canvas-owner").unwrap();
@@ -165,19 +161,13 @@ async fn moving_a_canvas_panel_after_its_owner_removes_the_empty_node() {
                     owner.clone(),
                     PanelKind::Canvas,
                     Some(canvas.clone()),
-                    PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: stack.clone(),
-                    },
+                    PlacementTarget::window(WindowId::main()),
                 ),
                 create(
                     PanelId::new("unrelated-tab").unwrap(),
                     PanelKind::Editor,
                     None,
-                    PlacementTarget::Tab {
-                        stack: stack.clone(),
-                        index: 1,
-                    },
+                    PlacementTarget::window(WindowId::main()),
                 ),
                 create(
                     child.clone(),
@@ -208,10 +198,7 @@ async fn moving_a_canvas_panel_after_its_owner_removes_the_empty_node() {
             2,
             vec![Operation::MovePanel {
                 id: child.clone(),
-                target: PlacementTarget::Tab {
-                    stack: stack.clone(),
-                    index: 1,
-                },
+                target: PlacementTarget::window(WindowId::main()),
             }],
         ))
         .await
@@ -228,7 +215,6 @@ async fn moving_a_canvas_panel_after_its_owner_removes_the_empty_node() {
             placements[panel],
             Placement::Window {
                 window: WindowId::main(),
-                stack: stack.clone(),
                 index
             }
         );

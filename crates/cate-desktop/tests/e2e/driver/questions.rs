@@ -185,6 +185,28 @@ fn a_stopped_workspace_opens_again_with_its_canvas() {
     app.wait_element("AXButton", "Focus terminal");
 }
 
+/// The document of a workspace from before windows were lists. What says so is
+/// a notification of macOS, which the driver cannot see.
+#[test]
+fn a_document_of_an_older_cate_is_kept_and_the_workspace_starts_empty() {
+    let old = include_str!("../../../../../fixtures/workspace/document-format-1.json");
+    let mut app = App::start("older-document", &[], None);
+    let data = DataPaths::new(app.fixture.root()).unwrap();
+    let paths = WorkspacePaths::new(&app.project(), &data).unwrap();
+    app.engine.kill().unwrap();
+    let document = paths.directory().join("document.json");
+    fs::write(&document, old).unwrap();
+    fs::set_permissions(&document, fs::Permissions::from_mode(0o600)).unwrap();
+    app.restart_engine();
+    app.restart_desktop();
+    // Empty and editable: the first panel opens.
+    app.click("AXButton", "Files");
+    app.wait_element("AXTextField", "Filter files");
+    assert!(app.find("AXRadioButton", "Canvas").is_none());
+    let kept = paths.directory().join("document.json.format-1");
+    assert_eq!(fs::read_to_string(kept).unwrap(), old);
+}
+
 #[test]
 fn a_damaged_document_is_kept_and_blocks_layout_edits() {
     const DAMAGED: &[u8] = b"{ damaged\n";

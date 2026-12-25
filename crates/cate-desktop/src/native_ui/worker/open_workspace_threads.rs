@@ -6,7 +6,7 @@ use super::{phase2_desktop_app_opening::open_after_trust, *};
 use crate::native_ui::agent_threads::{
     OpenThreads, SwitchProgress, ThreadAction, ThreadSwitch, ThreadWatches, unreported,
 };
-use cate_model::{AgentProvider, AgentStatus, DockId, Panel, PanelKind, PlacementTarget, WindowId};
+use cate_model::{AgentProvider, AgentStatus, Panel, PanelKind, PlacementTarget, WindowId};
 use cate_test_support::FixtureProcess;
 use serde_json::{Value, json};
 use std::{os::unix::fs::PermissionsExt, time::Instant};
@@ -152,10 +152,7 @@ impl Codex {
                         worktree: None,
                         fields: Default::default(),
                     },
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("threads-main").unwrap(),
-                    },
+                    target: PlacementTarget::window(WindowId::main()),
                 }),
             })
             .await;
@@ -319,10 +316,7 @@ impl Window {
                     worktree: None,
                     fields: [("filePath".into(), json!(FilePath::Utf8("note.md".into())))].into(),
                 },
-                target: PlacementTarget::Tab {
-                    stack: DockId::new("threads-main").unwrap(),
-                    index: 1,
-                },
+                target: PlacementTarget::window(WindowId::main()),
             }),
         })
         .await;

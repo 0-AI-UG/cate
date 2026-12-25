@@ -4,8 +4,7 @@ use cate_client::{DocumentConnectionState, HistoryChange, TrustState};
 use cate_desktop::LocalDocumentSession;
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
 use cate_model::{
-    BrowserPanelState, BrowserZoom, ClientId, DockId, Panel, PanelId, PanelKind, PlacementTarget,
-    WindowId,
+    BrowserPanelState, BrowserZoom, ClientId, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
 };
 use cate_protocol::{ClientDeclaration, browser_data_rpc::BrowserPage};
 use cate_test_support::{FixtureProcess, TestRun};
@@ -75,10 +74,7 @@ async fn browser_panel_star_history_tab_and_bookmarks_follow_the_runtime() {
                     worktree: None,
                     fields: BTreeMap::from([("url".into(), serde_json::json!(page))]),
                 },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("browser").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             },
         )
         .unwrap();

@@ -1448,6 +1448,14 @@ impl LocalReconnectSession {
     ) -> Result<(), DocumentTransportError> {
         self.session.publish_presence(view, active)
     }
+    /// See `LocalDocumentSession::arrange_windows`.
+    pub fn arrange_windows(&mut self, saved: cate_client::WindowDocks) {
+        self.session.arrange_windows(saved);
+    }
+    /// See `LocalDocumentSession::edit_window`.
+    pub fn edit_window(&mut self, operation: &cate_model::Operation) -> bool {
+        self.session.edit_window(operation)
+    }
     pub fn submit(&mut self, batch: Batch) -> Result<LocalEditId, DocumentConnectionIssue> {
         self.session.submit(batch)
     }

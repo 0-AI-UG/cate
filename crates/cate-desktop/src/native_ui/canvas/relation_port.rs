@@ -6,7 +6,7 @@
 
 use super::{WorkspaceCanvas, relations::list_panels};
 use crate::native_ui::design::{ActiveCateTheme, At, Tipped};
-use cate_desktop::{CanvasViewport, nearest_port, port};
+use cate_desktop::{nearest_port, port};
 use cate_model::{NodeId, PanelId, Point, Rect, Side};
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, Bounds, BoxShadow, ClickEvent, Context, CursorStyle,
@@ -16,10 +16,10 @@ use gpui_kit::{
 use std::time::Duration;
 
 /// The port's button and the dot in it.
-const BUTTON: f64 = 20.0;
-const DOT: f64 = 8.0;
+const BUTTON: f32 = 20.0;
+const DOT: f32 = 8.0;
 /// How much larger the dot is under the pointer or with the keyboard on it.
-const RAISED: f64 = 1.25;
+const RAISED: f32 = 1.25;
 const FADE: Duration = Duration::from_millis(150);
 
 /// The port of one focused node.
@@ -104,7 +104,6 @@ impl WorkspaceCanvas {
     /// The focused node's port, over the nodes.
     pub(super) fn render_relation_port(
         &mut self,
-        viewport: CanvasViewport,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -133,7 +132,7 @@ impl WorkspaceCanvas {
         // A window in the background follows no pointer.
         state.shown &= window.is_window_active();
         let (shown, used, focus) = (state.shown, state.used, state.focus.clone());
-        let at = viewport.canvas_to_screen(port(rect, state.side))?;
+        let at = port(rect, state.side);
         let on_keyboard = focus.is_focused(window) && window.last_input_was_keyboard();
         let hint = if self.connection_targets(&panel).is_empty() {
             "Drag to connect to a panel or empty canvas"
@@ -141,11 +140,10 @@ impl WorkspaceCanvas {
             "Drag to connect to a panel or empty canvas, click to pick a panel"
         };
         let accent = cx.cate().app.accent;
-        let (button, dot) = (px((BUTTON * self.zoom) as f32), DOT * self.zoom);
-        let raised = px((dot * RAISED) as f32);
+        let (button, dot, raised) = (px(BUTTON), px(DOT), px(DOT * RAISED));
         let mark = div()
             .flex_none()
-            .size(if on_keyboard { raised } else { px(dot as f32) })
+            .size(if on_keyboard { raised } else { dot })
             .rounded_full()
             .bg(accent)
             .shadow_sm()
@@ -157,7 +155,7 @@ impl WorkspaceCanvas {
                 color: accent.opacity(0.3),
                 offset: point(px(0.0), px(0.0)),
                 blur_radius: px(0.0),
-                spread_radius: px((2.0 * self.zoom) as f32),
+                spread_radius: px(2.0),
                 inset: false,
             };
             mark.shadow(vec![ring]).into_any_element()
@@ -195,7 +193,10 @@ impl WorkspaceCanvas {
                         && let Some(port) = view.port_bounds(&node, window)
                     {
                         cx.stop_propagation();
-                        view.list_connection_targets(&panel, port, window, cx);
+                        // The place is one in the window.
+                        window.with_element_scale(1.0, |window| {
+                            view.list_connection_targets(&panel, port, window, cx);
+                        });
                     }
                 }))
                 .child(mark)
@@ -223,7 +224,7 @@ impl WorkspaceCanvas {
         let side = self.dock_state.relation_port.as_ref()?.side;
         let rect: Rect = self.canvas()?.nodes.get(node)?.rect;
         let at: Point = self.viewport(window)?.canvas_to_screen(port(rect, side))?;
-        let button = px((BUTTON * self.zoom) as f32);
+        let button = px(BUTTON * self.zoom as f32);
         let origin = self.dock_state.scene.get().origin;
         Some(Bounds::centered_at(
             origin + point(px(at.x as f32), px(at.y as f32)),

@@ -4,8 +4,8 @@ use cate_client::DocumentConnectionState;
 use cate_desktop::LocalDocumentSession;
 use cate_engine::{DocumentGuard, EngineConfig};
 use cate_model::{
-    Batch, Change, ClientId, DockId, DocumentError, Operation, Panel, PanelId, PanelKind,
-    Placement, PlacementTarget, WindowId,
+    Batch, Change, ClientId, DocumentError, Operation, Panel, PanelId, PanelKind, Placement,
+    PlacementTarget, WindowId,
 };
 use cate_protocol::{ClientDeclaration, DocumentMutation, DocumentSnapshot, OperationKey};
 use cate_test_support::TestRun;
@@ -52,11 +52,8 @@ fn panel(id: &PanelId, kind: PanelKind, target: PlacementTarget) -> Operation {
     }
 }
 
-fn window_target(window: &WindowId, stack: &DockId) -> PlacementTarget {
-    PlacementTarget::Window {
-        window: window.clone(),
-        stack: stack.clone(),
-    }
+fn window_target(window: &WindowId) -> PlacementTarget {
+    PlacementTarget::window(window.clone())
 }
 
 fn batch(operations: Vec<Operation>) -> Batch {
@@ -107,7 +104,6 @@ async fn separate_desktop_clients_observe_durable_window_addition_and_close() {
             let _ = closed.await;
         }));
         let original = WindowId::new("W1").unwrap();
-        let original_stack = DockId::new("first-detached-stack").unwrap();
         let main = WindowId::main();
         let original_panel = PanelId::new("d1").unwrap();
         let mut writer = peer(&config, "native-layout-author", 17).await;
@@ -116,7 +112,7 @@ async fn separate_desktop_clients_observe_durable_window_addition_and_close() {
             .submit(batch(vec![panel(
                 &original_panel,
                 PanelKind::Surface,
-                window_target(&original, &original_stack),
+                window_target(&original),
             )]))
             .unwrap();
         await_revision(&mut writer, 1).await;
@@ -133,13 +129,12 @@ async fn separate_desktop_clients_observe_durable_window_addition_and_close() {
             [main, original].into()
         );
         let next = WindowId::new("W2").unwrap();
-        let next_stack = DockId::new("new-detached-stack").unwrap();
         let next_panel = PanelId::new("d3").unwrap();
         writer
             .submit(batch(vec![panel(
                 &next_panel,
                 PanelKind::Surface,
-                window_target(&next, &next_stack),
+                window_target(&next),
             )]))
             .unwrap();
         await_revision(&mut writer, 2).await;
@@ -149,7 +144,6 @@ async fn separate_desktop_clients_observe_durable_window_addition_and_close() {
             opened.document.placements().unwrap()[&next_panel],
             Placement::Window {
                 window: next.clone(),
-                stack: next_stack,
                 index: 0,
             }
         );
@@ -158,9 +152,7 @@ async fn separate_desktop_clients_observe_durable_window_addition_and_close() {
         let storage: serde_json::Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
         assert_eq!(
             storage["document"]["windows"]["W2"],
-            serde_json::json!({
-                "dock": { "kind": "stack", "id": "new-detached-stack", "panels": ["d3"] }
-            })
+            serde_json::json!({ "panels": ["d3"] })
         );
 
         writer
@@ -196,12 +188,11 @@ async fn the_native_recoverable_close_checks_both_panels_before_committing() {
             batch: batch(operations),
         };
         let window = WindowId::new("W1").unwrap();
-        let stack = DockId::new("detached-stack").unwrap();
         let editor = PanelId::new("editor").unwrap();
         let sibling = PanelId::new("sibling").unwrap();
         owner.apply(mutation(&original, 1, vec![
-            panel(&editor, PanelKind::Editor, window_target(&window, &stack)),
-            panel(&sibling, PanelKind::Surface, PlacementTarget::Tab { stack, index: 1 }),
+            panel(&editor, PanelKind::Editor, window_target(&window)),
+            panel(&sibling, PanelKind::Surface, PlacementTarget::window(window.clone())),
         ])).await.unwrap();
         let before = owner.snapshot().await.unwrap();
         assert_eq!(before.document.windows.len(), 2);

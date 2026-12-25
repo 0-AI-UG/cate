@@ -1,5 +1,5 @@
 use super::*;
-use cate_model::{Batch, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId};
+use cate_model::{Batch, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId};
 use cate_protocol::DocumentSnapshot;
 use std::{io::ErrorKind, os::unix::fs::PermissionsExt};
 
@@ -122,10 +122,7 @@ async fn archive_preserves_the_checkout_while_a_confirmed_panel_is_bound() {
                 worktree: Some(worktree_id.clone()),
                 fields: Default::default(),
             },
-            target: PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("bound-worktree-stack").unwrap(),
-            },
+            target: PlacementTarget::window(WindowId::main()),
         },
     )
     .await;

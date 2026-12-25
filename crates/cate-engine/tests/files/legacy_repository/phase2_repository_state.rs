@@ -1,7 +1,7 @@
 use super::*;
 use cate_engine::TrustHandle;
 use cate_model::{
-    Batch, ClientId, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
+    Batch, ClientId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
     WorktreeStatus,
 };
 use cate_protocol::{DocumentMutation, OperationKey};
@@ -91,10 +91,7 @@ async fn bind_terminal(fixture: &mut RepositoryFixture, checkout: &Path) -> Pane
                 worktree: Some(worktree.clone()),
                 fields: Default::default(),
             },
-            target: PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("root").unwrap(),
-            },
+            target: PlacementTarget::window(WindowId::main()),
         },
     )
     .await;

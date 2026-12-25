@@ -3167,7 +3167,7 @@ impl<M: InputModeKind> Element for TextElement<M> {
             // nearest device pixel, which at fractional scales (e.g. 5/3)
             // would make the box shorter than its rows.
             style.min_size.height =
-                ceil_to_device_pixel(rows * line_height, window.scale_factor()).into();
+                ceil_to_device_pixel(rows * line_height, window.layout_scale_factor()).into();
         } else {
             // For single-line inputs, the minimum height should be the line height
             style.size.height = line_height.into();
@@ -3508,7 +3508,7 @@ impl<M: InputModeKind> Element for TextElement<M> {
                 total_wrapped_lines as f32 * line_height
                     + empty_bottom_height.max(ghost_lines_height),
                 bounds.size.height,
-                window.scale_factor(),
+                window.layout_scale_factor(),
             ),
         );
 

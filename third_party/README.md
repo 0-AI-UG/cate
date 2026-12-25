@@ -84,6 +84,10 @@ that draws, for every key. It also colors the keys of JSON apart from its
 strings.
 `gpui-rendered-scene.patch` lets the desktop's test driver read the frame GPUI
 hands to the GPU (`Window::rendered_scene`) without the benchmark feature.
+`gpui-scaled-element.patch` adds `scaled(scale, child)`, which draws, clips and
+hit-tests its child as a whole at another scale, like a CSS transform. The
+child is laid out as at 100%, its glyphs are drawn at their final size, and its
+listeners get positions in its own pixels. The canvas world is drawn with it.
 `gpui-macos-should-quit.patch` adds `App::on_should_quit` and a defaulted
 `Platform::on_should_quit` hook. The macOS delegate answers
 `applicationShouldTerminate:` with it, so `App::quit`, Dock Quit and Apple

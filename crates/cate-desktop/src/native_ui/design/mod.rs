@@ -34,12 +34,26 @@ pub(super) use theme::{
 };
 pub(super) use tip::{Tip, Tipped};
 
+use gpui_kit::{Bounds, Pixels, Point, Window};
+
 /// A fixed legacy pixel size that follows the device UI scale. GPUI Kit's
 /// root sets each window's rem size to the scaled base text
 /// (`metrics::TEXT_MD` times `uiScale`), so `n` legacy pixels are
 /// `n / TEXT_MD` rems. Use it for chrome sizes, not canvas world geometry.
 pub(super) fn ui_px(pixels: f32) -> gpui_kit::Rems {
     gpui_kit::rems(pixels / metrics::TEXT_MD)
+}
+
+/// A place in an element's own points, such as an event's position, in points
+/// of the window. The two differ inside the canvas world, which is drawn under
+/// one scale; whatever keeps a place for later or for elsewhere keeps this.
+pub(super) fn in_window(place: Point<Pixels>, window: &Window) -> Point<Pixels> {
+    place * window.element_scale()
+}
+
+/// The same for an area, such as where an element is drawn.
+pub(super) fn area_in_window(area: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
+    area.map(|value| value * window.element_scale())
 }
 
 /// Layout metrics from the legacy desktop (Tailwind px values).

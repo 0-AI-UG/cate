@@ -4,8 +4,8 @@ use super::{
 };
 use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
 use cate_model::{
-    AgentProvider, Batch, ClientId, DockId, EpochId, Operation, Panel, PanelId, PanelKind,
-    PlacementTarget, WindowId,
+    AgentProvider, Batch, ClientId, EpochId, Operation, Panel, PanelId, PanelKind, PlacementTarget,
+    WindowId,
 };
 use cate_protocol::{
     ClientDeclaration, Message, Reply, RpcError, RpcErrorCode, RpcMethod,
@@ -284,7 +284,6 @@ async fn review_closed_source_uses_the_terminal_title_after_panel_removal() {
         },
         target,
     };
-    let stack = DockId::new("main-stack").unwrap();
     client
         .submit(Batch {
             operations: vec![
@@ -292,16 +291,13 @@ async fn review_closed_source_uses_the_terminal_title_after_panel_removal() {
                     review_panel.clone(),
                     PanelKind::Review,
                     "Agent changes",
-                    PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: stack.clone(),
-                    },
+                    PlacementTarget::window(WindowId::main()),
                 ),
                 create(
                     terminal.clone(),
                     PanelKind::Terminal,
                     title,
-                    PlacementTarget::Tab { stack, index: 1 },
+                    PlacementTarget::window(WindowId::main()),
                 ),
             ],
             discard: Default::default(),

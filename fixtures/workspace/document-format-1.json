@@ -1,0 +1,104 @@
+{
+  "format": 1,
+  "sequence": 2,
+  "document": {
+    "panels": {
+      "canvas-fc73a7e1bd3e58bfdb14a9f1fb1ac88c": {
+        "kind": "canvas",
+        "title": "Canvas",
+        "canvas": "canvas-621fb97a666acc9bd834e1823c858096",
+        "worktree": null,
+        "fields": {}
+      },
+      "terminal-082b9f972e8988c966336e358d722cb1": {
+        "kind": "terminal",
+        "title": "Terminal",
+        "canvas": null,
+        "worktree": null,
+        "fields": {}
+      }
+    },
+    "windows": {
+      "main": {
+        "dock": {
+          "kind": "stack",
+          "id": "stack-b2c35fbb4a3a14e5a1fe4dcf9196d6b7",
+          "panels": [
+            "canvas-fc73a7e1bd3e58bfdb14a9f1fb1ac88c"
+          ]
+        }
+      }
+    },
+    "canvases": {
+      "canvas-621fb97a666acc9bd834e1823c858096": {
+        "nodes": {
+          "terminal-node-082b9f972e8988c966336e358d722cb1": {
+            "rect": {
+              "x": 140.0,
+              "y": 92.0,
+              "width": 540.0,
+              "height": 500.0
+            },
+            "dock": {
+              "kind": "stack",
+              "id": "terminal-stack-082b9f972e8988c966336e358d722cb1",
+              "panels": [
+                "terminal-082b9f972e8988c966336e358d722cb1"
+              ]
+            },
+            "creation": 1
+          }
+        }
+      }
+    },
+    "relations": {},
+    "worktrees": {}
+  },
+  "clients": {
+    "796693230c99e00fa99c66739cb44141838caebaac65bca7386e9cb808113590": 2
+  },
+  "seen": {
+    "796693230c99e00fa99c66739cb44141838caebaac65bca7386e9cb808113590": 1798113814
+  },
+  "receipts": [
+    {
+      "key": {
+        "client": "796693230c99e00fa99c66739cb44141838caebaac65bca7386e9cb808113590",
+        "counter": 1
+      },
+      "digest": "0acc96711509cb71e0808dc95806dc9857891a547a3b8a609b2e07e87840b053",
+      "sequence": 1
+    },
+    {
+      "key": {
+        "client": "796693230c99e00fa99c66739cb44141838caebaac65bca7386e9cb808113590",
+        "counter": 2
+      },
+      "digest": "a7cf2e078aec2c9a4239086601f3c343787407d46155b0b49e1847fce17d1fe3",
+      "sequence": 2
+    }
+  ],
+  "terminal_incarnations": {
+    "terminal-082b9f972e8988c966336e358d722cb1": {
+      "id": [
+        103,
+        215,
+        121,
+        119,
+        34,
+        6,
+        128,
+        114,
+        174,
+        145,
+        33,
+        129,
+        225,
+        60,
+        130,
+        222
+      ],
+      "created": 2
+    }
+  }
+}

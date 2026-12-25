@@ -446,15 +446,12 @@ fn physical_viewport(
     width: f32,
     height: f32,
     scale: f32,
-    layout_delta: (f64, f64),
 ) -> Option<(u16, u16)> {
     if width <= 0.0 || height <= 0.0 {
         return None;
     }
-    // The tab strip and viewport controls are laid out in window points.
-    // Remove only the outer panel's canvas scaling, not the chrome's height.
-    let width = (f64::from(width) + layout_delta.0) * f64::from(scale);
-    let height = (f64::from(height) + layout_delta.1) * f64::from(scale);
+    let width = f64::from(width) * f64::from(scale);
+    let height = f64::from(height) * f64::from(scale);
     if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
         return None;
     }
@@ -1097,7 +1094,6 @@ impl WorkspaceCanvas {
         target: BrowserTarget,
         surface: &BrowserSurface,
         node: Option<NodeId>,
-        layout_delta: (f64, f64),
         cx: &Context<Self>,
     ) -> AnyElement {
         let measuring = Rc::clone(&surface.visual);
@@ -1403,8 +1399,9 @@ impl WorkspaceCanvas {
                             target.viewport,
                             bounds.size.width.into(),
                             bounds.size.height.into(),
-                            window.scale_factor(),
-                            layout_delta,
+                            // Of the display: the canvas zoom does not
+                            // change the page.
+                            window.layout_scale_factor(),
                         );
                         let mut visual = measuring.borrow_mut();
                         if visual.target.as_ref() != Some(&target) {
@@ -1696,7 +1693,6 @@ impl WorkspaceCanvas {
         panel: &PanelId,
         node: Option<NodeId>,
         live: bool,
-        layout_delta: (f64, f64),
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -1770,7 +1766,7 @@ impl WorkspaceCanvas {
                             .then(|| {
                                 let surface = self.browser_surface.in_window(panel, window)?;
                                 let target = self.browser_target(panel)?;
-                                Some(self.browser_page(target, surface, node, layout_delta, cx))
+                                Some(self.browser_page(target, surface, node, cx))
                             })
                             .flatten(),
                     },
@@ -2319,10 +2315,7 @@ impl WorkspaceCanvas {
         if url.is_none()
             && self.canvas().is_none()
             && let Some(browser) = self
-                .document
-                .windows
-                .get(&WindowId::main())
-                .and_then(|window| window.dock.as_ref())
+                .main_dock()
                 .and_then(|dock| panel_of_kind(&self.document, dock, definition.kind))
                 .cloned()
         {
@@ -2553,7 +2546,7 @@ mod phase2_surface_registry;
 #[cfg(test)]
 mod browser_tests {
     use super::*;
-    use cate_model::{Batch, DockId, Panel, PlacementTarget};
+    use cate_model::{Batch, Panel, PlacementTarget};
     use gpui_kit::{KeyContext, Keymap, actions, point};
 
     actions!(browser_keyboard_tests, [ShellTab]);
@@ -2691,16 +2684,14 @@ mod browser_tests {
     }
 
     #[test]
-    fn measurement_keeps_canvas_zoom_separate_from_the_page_viewport() {
-        let measured = |width, height, delta| {
-            physical_viewport(BrowserViewport::Compact, width, height, 2.0, delta)
-        };
-        assert_eq!(measured(798.0, 500.0, (0.0, 0.0)), Some((1596, 1000)));
-        assert_eq!(measured(398.0, 200.0, (400.0, 300.0)), Some((1596, 1000)));
-        assert_eq!(measured(5000.0, 2500.0, (0.0, 0.0)), Some((4096, 2048)));
-        assert_eq!(measured(800.0, 0.0, (0.0, 300.0)), None);
+    fn the_page_viewport_is_the_panel_in_pixels() {
+        let measured =
+            |width, height| physical_viewport(BrowserViewport::Compact, width, height, 2.0);
+        assert_eq!(measured(798.0, 500.0), Some((1596, 1000)));
+        assert_eq!(measured(5000.0, 2500.0), Some((4096, 2048)));
+        assert_eq!(measured(800.0, 0.0), None);
         assert_eq!(
-            physical_viewport(BrowserViewport::Mobile, 300.0, 400.0, 2.0, (0.0, 0.0)),
+            physical_viewport(BrowserViewport::Mobile, 300.0, 400.0, 2.0),
             Some((390, 844)),
         );
     }
@@ -2946,10 +2937,7 @@ mod browser_tests {
                     worktree: None,
                     fields: Default::default(),
                 },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("stack").unwrap(),
-                },
+                target: PlacementTarget::window(WindowId::main()),
             },
         );
         let mut selection = BTreeMap::new();

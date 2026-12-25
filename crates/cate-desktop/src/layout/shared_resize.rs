@@ -209,6 +209,7 @@ mod tests {
             ]
             .into_iter()
             .collect(),
+            ..Default::default()
         };
         let document = Document::default();
         let primary = NodeId::new("a").unwrap();
@@ -247,6 +248,7 @@ mod tests {
             ]
             .into_iter()
             .collect(),
+            ..Default::default()
         };
         let resize = SharedBorderResize::new(
             &Document::default(),
@@ -302,6 +304,7 @@ mod tests {
             ]
             .into_iter()
             .collect(),
+            ..Default::default()
         };
         let primary = NodeId::new("main").unwrap();
         let document = Document::default();
@@ -352,6 +355,7 @@ mod tests {
             ]
             .into_iter()
             .collect(),
+            ..Default::default()
         };
         let resize = SharedBorderResize::new(
             &Document::default(),

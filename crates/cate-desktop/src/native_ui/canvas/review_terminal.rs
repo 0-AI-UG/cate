@@ -11,7 +11,7 @@ use super::{
     tab_menu::collect_panels,
 };
 use crate::native_ui::{
-    design::{At, Menu, MenuRow, Picked, show_menu},
+    design::{At, Menu, MenuRow, Picked, in_window, show_menu},
     review_session::{ReviewAction, retarget},
     worker::Request,
 };
@@ -105,16 +105,8 @@ fn open_panels(document: &Document, place: &Placement, kind: PanelKind) -> OpenP
             OpenPanels::Canvas(found)
         }
         Placement::Window { .. } => {
-            let mut panels = Vec::new();
-            for dock in document
-                .windows
-                .values()
-                .filter_map(|window| window.dock.as_ref())
-            {
-                collect_panels(dock, &mut panels);
-            }
-            panels.retain(wanted);
-            OpenPanels::Docked(panels)
+            let panels = document.windows.values().flat_map(|window| &window.panels);
+            OpenPanels::Docked(panels.filter(|id| wanted(id)).cloned().collect())
         }
     }
 }
@@ -229,7 +221,7 @@ impl WorkspaceCanvas {
         );
     }
 
-    /// A new panel in the tab after the docked panel `owner`.
+    /// A new panel right after the docked panel `owner`.
     #[allow(clippy::too_many_arguments)]
     fn create_beside(
         &mut self,
@@ -241,7 +233,9 @@ impl WorkspaceCanvas {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(Placement::Window { stack, index, .. }) = self
+        let Some(Placement::Window {
+            window: shown_in, ..
+        }) = self
             .document
             .placements()
             .ok()
@@ -249,16 +243,14 @@ impl WorkspaceCanvas {
         else {
             return;
         };
+        let beside = PlacementTarget::after(shown_in, owner.clone());
         self.layout_send_failed = !self.place_panel(
             definition,
             fields,
             worktree,
             move |view, mut operation| {
                 if let Operation::CreatePanel { target, .. } = &mut operation {
-                    *target = PlacementTarget::Tab {
-                        stack,
-                        index: index + 1,
-                    };
+                    *target = beside;
                 }
                 create(view, operation)
             },
@@ -471,7 +463,7 @@ fn show_choices(
         id: id.into(),
         label: label.into(),
         groups: vec![rows],
-        at: At::Pointer(window.mouse_position()),
+        at: At::Pointer(in_window(window.mouse_position(), window)),
     };
     window.defer(cx, move |window, cx| show_menu(menu, window, cx));
 }
@@ -500,11 +492,7 @@ mod tests {
     }
 
     fn workspace() -> Document {
-        let main = DockId::new("main").unwrap();
-        let tab = |index| PlacementTarget::Tab {
-            stack: main.clone(),
-            index,
-        };
+        let tab = || PlacementTarget::window(WindowId::main());
         let node = |id: &str, x| PlacementTarget::CanvasNode {
             canvas: CanvasId::new("board").unwrap(),
             node: NodeId::new(format!("{id}-node")).unwrap(),
@@ -521,13 +509,10 @@ mod tests {
             create(
                 "canvas",
                 PanelKind::Canvas,
-                PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: main.clone(),
-                },
+                PlacementTarget::window(WindowId::main()),
             ),
-            create("docked-review", PanelKind::Review, tab(1)),
-            create("docked-terminal", PanelKind::Terminal, tab(2)),
+            create("docked-review", PanelKind::Review, tab()),
+            create("docked-terminal", PanelKind::Terminal, tab()),
             create(
                 "canvas-review",
                 PanelKind::Review,

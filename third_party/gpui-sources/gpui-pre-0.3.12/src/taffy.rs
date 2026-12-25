@@ -218,7 +218,7 @@ impl TaffyLayoutEngine {
             }
         }
 
-        let scale_factor = window.scale_factor();
+        let scale_factor = window.layout_scale_factor();
 
         let transform = |v: AvailableSpace| match v {
             AvailableSpace::Definite(pixels) => {

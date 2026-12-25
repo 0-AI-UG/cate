@@ -1,10 +1,10 @@
-//! The relation graph: a relation goes from its source
-//! panel (`from`) to its target (`to`). An execution panel's graph follows
-//! that direction through other panels and stops at the next execution
-//! panel, which it includes. Prompt context, connected editors, the terminal
-//! footer and the canvas highlight all use this one walk.
+//! What flows along relations: a relation goes from the one that gives
+//! context (`from`) to the one that gets it (`to`). Prompt context, connected
+//! editors, the terminal footer and the canvas highlight all use one walk.
 
-use crate::{BrowserPanelState, Document, FilePath, Panel, PanelId, PanelKind, RelationId};
+use crate::{
+    BrowserPanelState, Document, FilePath, Panel, PanelId, PanelKind, RelationEnd, RelationId,
+};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -59,127 +59,82 @@ impl RelationContextMode {
 }
 
 impl PanelKind {
-    /// Whether panels of this kind take prompts (a relation graph starts
-    /// and stops at them).
+    /// Whether panels of this kind take prompts, and so receive context.
     pub fn takes_prompts(self) -> bool {
         self == Self::Terminal
     }
 }
 
-/// A panel reached from a source panel by `relation`, with the panels it
-/// leads on to. `repeat`: it was reached before, so it is listed again
-/// without what it leads to.
-#[derive(Debug, Clone, PartialEq)]
-pub struct RelationGraphNode {
-    pub panel: PanelId,
-    pub relation: RelationId,
-    pub repeat: bool,
-    pub next: Vec<RelationGraphNode>,
+/// Against the flow, to what gives context, or along it, to what gets it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlowDirection {
+    In,
+    Out,
 }
 
-/// The panels `panel`'s relations point to, in relation order.
-pub fn relation_target_ids(document: &Document, panel: &PanelId) -> Vec<PanelId> {
-    let mut seen = BTreeSet::new();
-    document
-        .relations
-        .values()
-        .filter(|relation| &relation.from == panel && seen.insert(&relation.to))
-        .map(|relation| relation.to.clone())
-        .collect()
+/// What a walk along the relations finds.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ContextFlow {
+    /// The panels, notes and skills it leads to, each once.
+    pub ends: Vec<RelationEnd>,
+    /// Every relation walked.
+    pub relations: Vec<RelationId>,
 }
 
-/// What `source`'s relations reach, following each relation's direction:
-/// depth first, in relation order. The walk passes through every panel and
-/// stops at an execution panel: that panel is included, the relations
-/// leaving it are its own. A relation back to the source is left out; a
-/// panel reached twice is a repeat. Empty when the source takes no prompts,
-/// unless `from_any_panel` (what lies downstream of any panel).
-pub fn relation_graph(
+impl ContextFlow {
+    pub fn panels(&self) -> impl Iterator<Item = &PanelId> {
+        self.ends.iter().filter_map(RelationEnd::panel)
+    }
+}
+
+/// What flows into `start`, or out of it, in relation order. An area's port
+/// passes everything on; a panel, note or skill ends the walk, so what
+/// reaches an agent is never handed on by it.
+pub fn context_flow(
     document: &Document,
-    source: &PanelId,
-    from_any_panel: bool,
-) -> Vec<RelationGraphNode> {
-    let Some(panel) = document.panels.get(source) else {
-        return Vec::new();
-    };
-    if !(from_any_panel || panel.kind.takes_prompts()) {
-        return Vec::new();
-    }
-    let mut seen = BTreeSet::from([source.clone()]);
-    walk(document, source, source, &mut seen)
-}
-
-fn walk(
-    document: &Document,
-    source: &PanelId,
-    from: &PanelId,
-    seen: &mut BTreeSet<PanelId>,
-) -> Vec<RelationGraphNode> {
-    let mut targets = BTreeSet::new();
-    let mut nodes = Vec::new();
-    for (id, relation) in &document.relations {
-        if &relation.from != from || !targets.insert(relation.to.clone()) {
-            continue;
-        }
-        let Some(panel) = document.panels.get(&relation.to) else {
-            continue;
-        };
-        if &relation.to == source {
-            continue;
-        }
-        if !seen.insert(relation.to.clone()) {
-            nodes.push(RelationGraphNode {
-                panel: relation.to.clone(),
-                relation: id.clone(),
-                repeat: true,
-                next: Vec::new(),
-            });
-            continue;
-        }
-        let next = if panel.kind.takes_prompts() {
-            Vec::new()
-        } else {
-            walk(document, source, &relation.to, seen)
-        };
-        nodes.push(RelationGraphNode {
-            panel: relation.to.clone(),
-            relation: id.clone(),
-            repeat: false,
-            next,
-        });
-    }
-    nodes
-}
-
-/// Every panel of a graph once, in walk order.
-pub fn relation_graph_panels(graph: &[RelationGraphNode]) -> Vec<PanelId> {
-    let mut out = Vec::new();
-    fn visit(nodes: &[RelationGraphNode], out: &mut Vec<PanelId>) {
-        for node in nodes.iter().filter(|node| !node.repeat) {
-            out.push(node.panel.clone());
-            visit(&node.next, out);
+    start: &RelationEnd,
+    direction: FlowDirection,
+) -> ContextFlow {
+    fn walk<'a>(
+        document: &'a Document,
+        [start, at]: [&'a RelationEnd; 2],
+        direction: FlowDirection,
+        ports: &mut BTreeSet<&'a RelationEnd>,
+        flow: &mut ContextFlow,
+    ) {
+        for (id, relation) in &document.relations {
+            let (near, far) = match direction {
+                FlowDirection::In => (&relation.to, &relation.from),
+                FlowDirection::Out => (&relation.from, &relation.to),
+            };
+            if near != at || far == start {
+                continue;
+            }
+            flow.relations.push(id.clone());
+            if matches!(far, RelationEnd::Area { .. }) {
+                if ports.insert(far) {
+                    walk(document, [start, far], direction, ports, flow);
+                }
+            } else if !flow.ends.contains(far) {
+                flow.ends.push(far.clone());
+            }
         }
     }
-    visit(graph, &mut out);
-    out
+    let mut flow = ContextFlow::default();
+    let mut ports = BTreeSet::from([start]);
+    walk(document, [start, start], direction, &mut ports, &mut flow);
+    flow
 }
 
-/// The relations a graph walked, those reaching a repeat included, in walk
-/// order.
-pub fn relation_graph_relation_ids(graph: &[RelationGraphNode]) -> Vec<RelationId> {
-    let mut out = Vec::new();
-    fn visit(nodes: &[RelationGraphNode], out: &mut Vec<RelationId>) {
-        for node in nodes {
-            out.push(node.relation.clone());
-            visit(&node.next, out);
-        }
-    }
-    visit(graph, &mut out);
-    out
+/// The panels whose context flows into `panel`.
+pub fn context_panels(document: &Document, panel: &PanelId) -> Vec<PanelId> {
+    let flow = context_flow(document, &panel.clone().into(), FlowDirection::In);
+    let known = |panel: &&PanelId| document.panels.contains_key(*panel);
+    flow.panels().filter(known).cloned().collect()
 }
 
-/// What a canvas lights up for the selected panels: the panels and
-/// relations of each one's graph, walked from any panel.
+/// What a canvas lights up for the selected panels: every line their context
+/// comes and goes by, and the panels at the far ends.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RelationHighlight {
     pub panels: BTreeSet<PanelId>,
@@ -192,9 +147,11 @@ pub fn relation_highlight<'a>(
 ) -> RelationHighlight {
     let mut lit = RelationHighlight::default();
     for id in selected {
-        let graph = relation_graph(document, id, true);
-        lit.panels.extend(relation_graph_panels(&graph));
-        lit.relations.extend(relation_graph_relation_ids(&graph));
+        for direction in [FlowDirection::In, FlowDirection::Out] {
+            let flow = context_flow(document, &id.clone().into(), direction);
+            lit.panels.extend(flow.panels().cloned());
+            lit.relations.extend(flow.relations);
+        }
     }
     lit
 }
@@ -264,66 +221,42 @@ pub fn panel_reference(id: &PanelId, panel: &Panel, workspace_root: &str) -> Str
         .collect()
 }
 
-const GRAPH_NOTE: &str =
-    "Panels connected from your panel. A nested panel is connected from the panel above it.";
+const FLOW_NOTE: &str = "Panels connected to your panel.";
 
 /// Told when a connected panel runs agents itself.
 const EXECUTION_NOTE: &str = "To work with a connected terminal: cate agent list shows the agents running; prompt one with cate agent send <panel>, start one in an idle terminal with cate agent start --panel <panel> <prompt>.";
 
-fn reaches_execution(document: &Document, nodes: &[RelationGraphNode]) -> bool {
-    nodes.iter().any(|node| {
-        document
-            .panels
-            .get(&node.panel)
-            .is_some_and(|panel| panel.kind.takes_prompts())
-            || reaches_execution(document, &node.next)
-    })
-}
-
-fn graph_lines(
-    document: &Document,
-    nodes: &[RelationGraphNode],
-    workspace_root: &str,
-    depth: usize,
-    out: &mut Vec<String>,
-) {
-    for node in nodes {
-        let Some(panel) = document.panels.get(&node.panel) else {
-            continue;
-        };
-        out.push(format!(
-            "{}- {}{}",
-            "  ".repeat(depth),
-            panel_reference(&node.panel, panel, workspace_root),
-            if node.repeat { " (listed above)" } else { "" }
-        ));
-        graph_lines(document, &node.next, workspace_root, depth + 1, out);
-    }
-}
-
-/// The context `source`'s relation graph makes, whatever its mode: a
-/// nested list of panel references. `delivered`: context went before, so an
-/// empty graph says that no panels are connected any more. None when there
-/// is nothing to say.
+/// The context that flows into `source`, whatever its mode: a list of panel
+/// references. `delivered`: context went before, so an empty list says that no
+/// panels are connected any more. None when there is nothing to say.
 pub fn relation_context(
     document: &Document,
     source: &PanelId,
     workspace_root: &str,
     delivered: bool,
 ) -> Option<String> {
-    let mut references = Vec::new();
-    let graph = relation_graph(document, source, false);
-    graph_lines(document, &graph, workspace_root, 0, &mut references);
-    if references.is_empty() && !delivered {
+    let takes_prompts = |id: &PanelId| {
+        let panel = document.panels.get(id);
+        panel.is_some_and(|panel| panel.kind.takes_prompts())
+    };
+    let panels = if takes_prompts(source) {
+        context_panels(document, source)
+    } else {
+        Vec::new()
+    };
+    if panels.is_empty() && !delivered {
         return None;
     }
     let mut lines = vec!["<cate-connected-panels>".to_owned()];
-    if references.is_empty() {
+    if panels.is_empty() {
         lines.push("No panels are connected.".into());
     } else {
-        lines.push(GRAPH_NOTE.into());
-        lines.extend(references);
-        if reaches_execution(document, &graph) {
+        lines.push(FLOW_NOTE.into());
+        lines.extend(panels.iter().map(|id| {
+            let reference = panel_reference(id, &document.panels[id], workspace_root);
+            format!("- {reference}")
+        }));
+        if panels.iter().any(takes_prompts) {
             lines.push(EXECUTION_NOTE.into());
         }
     }
@@ -350,7 +283,7 @@ pub fn armed_relation_context(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Relation;
+    use crate::{AreaPort, Relation};
     use std::collections::BTreeMap;
 
     // A panel's kind is its id's first letter.
@@ -379,8 +312,8 @@ mod tests {
             document.relations.insert(
                 RelationId::new(format!("{index:02}-{from}-{to}")).unwrap(),
                 Relation {
-                    from: PanelId::new(*from).unwrap(),
-                    to: PanelId::new(*to).unwrap(),
+                    from: PanelId::new(*from).unwrap().into(),
+                    to: PanelId::new(*to).unwrap().into(),
                     from_side: None,
                     to_side: None,
                     waypoint: None,
@@ -390,160 +323,114 @@ mod tests {
         document
     }
 
-    fn shape(nodes: &[RelationGraphNode]) -> Vec<String> {
-        nodes
-            .iter()
-            .map(|node| {
-                let id = node.panel.as_str();
-                if node.repeat {
-                    format!("{id}*")
-                } else if node.next.is_empty() {
-                    id.to_owned()
-                } else {
-                    format!("{id}[{}]", shape(&node.next).join(","))
-                }
-            })
-            .collect()
+    fn end(id: &str) -> RelationEnd {
+        PanelId::new(id).unwrap().into()
     }
 
-    fn graph(document: &Document, source: &str, any: bool) -> String {
-        shape(&relation_graph(
-            document,
-            &PanelId::new(source).unwrap(),
-            any,
-        ))
-        .join(",")
+    fn walked(document: &Document, start: &RelationEnd, direction: FlowDirection) -> [String; 2] {
+        let flow = context_flow(document, start, direction);
+        let ends = flow.ends.iter().map(|end| match end {
+            RelationEnd::Panel { id } => id.as_str(),
+            RelationEnd::Note { id } => id.as_str(),
+            RelationEnd::Skill { id } => id.as_str(),
+            RelationEnd::Area { .. } => unreachable!("an area ends no walk"),
+        });
+        let ends = ends.collect::<Vec<_>>().join(",");
+        let relations = flow.relations.iter().map(RelationId::as_str);
+        [ends, relations.collect::<Vec<_>>().join(",")]
     }
 
     #[test]
-    fn lists_the_panels_a_panel_points_to_in_relation_order() {
+    fn a_walk_ends_at_the_panels_a_panel_is_connected_to_directly() {
         let doc = document(
-            &["a", "b", "c", "d"],
-            &[("a", "b"), ("c", "a"), ("a", "d"), ("b", "c")],
-        );
-        let targets = relation_target_ids(&doc, &PanelId::new("a").unwrap());
-        assert_eq!(
-            targets.iter().map(PanelId::as_str).collect::<Vec<_>>(),
-            ["b", "d"]
-        );
-        assert!(relation_target_ids(&doc, &PanelId::new("missing").unwrap()).is_empty());
-    }
-
-    #[test]
-    fn walks_the_relations_from_an_execution_panel_in_their_direction() {
-        let doc = document(
-            &["t1", "e1", "b1", "e2", "b2"],
-            &[("t1", "e1"), ("e1", "b1"), ("e2", "t1"), ("b2", "e1")],
-        );
-        assert_eq!(graph(&doc, "t1", false), "e1[b1]");
-    }
-
-    #[test]
-    fn includes_an_execution_panel_it_reaches_and_stops_there() {
-        let doc = document(
-            &["t1", "e1", "t2", "b1", "t3", "e2"],
+            &["t1", "t2", "t3", "e1", "b1"],
             &[
-                ("t1", "e1"),
-                ("e1", "t2"),
-                ("t2", "b1"),
+                ("e1", "t1"),
+                ("t2", "t1"),
+                ("b1", "t2"),
                 ("t1", "t3"),
-                ("t3", "e2"),
+                ("t1", "t2"),
+                ("gone", "t1"),
             ],
         );
-        assert_eq!(graph(&doc, "t1", false), "e1[t2],t3");
-        assert_eq!(graph(&doc, "t2", false), "b1");
+        let t1 = end("t1");
+        assert_eq!(
+            walked(&doc, &t1, FlowDirection::In),
+            ["e1,t2,gone", "00-e1-t1,01-t2-t1,05-gone-t1"]
+        );
+        assert_eq!(
+            walked(&doc, &t1, FlowDirection::Out),
+            ["t3,t2", "03-t1-t3,04-t1-t2"]
+        );
+        let panels = context_panels(&doc, &PanelId::new("t1").unwrap());
+        let panels: Vec<_> = panels.iter().map(PanelId::as_str).collect();
+        assert_eq!(panels, ["e1", "t2"], "a panel that is gone gives nothing");
     }
 
     #[test]
-    fn lists_a_panel_reached_twice_once_and_leaves_out_the_source_and_missing_panels() {
+    fn an_area_passes_on_what_flows_into_it_once() {
+        let port = |name: &str, port| RelationEnd::Area {
+            id: crate::AreaId::new(name).unwrap(),
+            port,
+        };
+        let (into, out_of) = (port("area", AreaPort::In), port("area", AreaPort::Out));
+        let nested = port("nested", AreaPort::Out);
+        let note = RelationEnd::Note {
+            id: crate::NoteId::new("note").unwrap(),
+        };
+        let mut doc = document(&["t1", "t2", "e1"], &[]);
+        let lines = [
+            (note.clone(), into.clone()),
+            (into.clone(), end("t1")),
+            (into.clone(), end("t2")),
+            (end("t1"), out_of.clone()),
+            (nested.clone(), out_of.clone()),
+            // Two areas that lead into each other do not loop.
+            (out_of.clone(), nested.clone()),
+            (out_of.clone(), end("t2")),
+        ];
+        for (index, (from, to)) in lines.into_iter().enumerate() {
+            let relation = Relation {
+                from,
+                to,
+                from_side: None,
+                to_side: None,
+                waypoint: None,
+            };
+            let id = RelationId::new(format!("r{index}")).unwrap();
+            doc.relations.insert(id, relation);
+        }
+        assert_eq!(
+            walked(&doc, &end("t1"), FlowDirection::In),
+            ["note", "r1,r0"]
+        );
+        assert_eq!(
+            walked(&doc, &end("t2"), FlowDirection::In),
+            ["note,t1", "r2,r0,r6,r3,r4,r5"]
+        );
+        assert_eq!(
+            walked(&doc, &note, FlowDirection::Out),
+            ["t1,t2", "r0,r1,r2"]
+        );
+    }
+
+    #[test]
+    fn lights_up_what_flows_into_and_out_of_the_selected_panels() {
         let doc = document(
-            &["t1", "e1", "b1"],
-            &[
-                ("t1", "e1"),
-                ("e1", "b1"),
-                ("t1", "b1"),
-                ("b1", "t1"),
-                ("b1", "e1"),
-                ("e1", "gone"),
-            ],
+            &["t1", "b1", "t2", "e2"],
+            &[("b1", "t1"), ("t1", "t2"), ("e2", "t2")],
         );
-        let walked = relation_graph(&doc, &PanelId::new("t1").unwrap(), false);
-        assert_eq!(shape(&walked).join(","), "e1[b1[e1*]],b1*");
-        let panels = relation_graph_panels(&walked);
-        assert_eq!(
-            panels.iter().map(PanelId::as_str).collect::<Vec<_>>(),
-            ["e1", "b1"]
-        );
-    }
-
-    #[test]
-    fn has_no_graph_from_a_panel_that_takes_no_prompts() {
-        let doc = document(&["e1", "b1"], &[("e1", "b1")]);
-        assert_eq!(graph(&doc, "e1", false), "");
-    }
-
-    #[test]
-    fn carries_the_relation_each_panel_was_reached_by_those_reaching_a_repeat_included() {
-        let doc = document(
-            &["t1", "e1", "b1"],
-            &[
-                ("t1", "e1"),
-                ("e1", "b1"),
-                ("t1", "b1"),
-                ("b1", "t1"),
-                ("e1", "gone"),
-            ],
-        );
-        let walked = relation_graph(&doc, &PanelId::new("t1").unwrap(), false);
-        let ids = relation_graph_relation_ids(&walked);
-        assert_eq!(
-            ids.iter().map(RelationId::as_str).collect::<Vec<_>>(),
-            ["00-t1-e1", "01-e1-b1", "02-t1-b1"]
-        );
-    }
-
-    #[test]
-    fn walks_from_any_panel_by_the_same_rule_when_asked() {
-        let doc = document(
-            &["e1", "b1", "t1", "e2", "b2"],
-            &[("e1", "b1"), ("b1", "t1"), ("t1", "e2"), ("b2", "e1")],
-        );
-        assert_eq!(graph(&doc, "e1", true), "b1[t1]");
-    }
-
-    #[test]
-    fn lights_up_the_selected_panels_graphs_up_to_the_next_execution_panel() {
-        let doc = document(
-            &["t1", "b1", "e1", "t2", "x1", "e2"],
-            &[
-                ("t1", "b1"),
-                ("b1", "e1"),
-                ("e1", "t2"),
-                ("t2", "x1"),
-                ("e2", "t1"),
-            ],
-        );
-        let lit = relation_highlight(&doc, [&PanelId::new("t1").unwrap()]);
-        assert_eq!(
-            lit.panels.iter().map(PanelId::as_str).collect::<Vec<_>>(),
-            ["b1", "e1", "t2"]
-        );
-        assert_eq!(
-            lit.relations
-                .iter()
-                .map(RelationId::as_str)
-                .collect::<Vec<_>>(),
-            ["00-t1-b1", "01-b1-e1", "02-e1-t2"]
-        );
-        let from_browser = relation_highlight(&doc, [&PanelId::new("b1").unwrap()]);
-        assert_eq!(
-            from_browser
-                .relations
-                .iter()
-                .map(RelationId::as_str)
-                .collect::<Vec<_>>(),
-            ["01-b1-e1", "02-e1-t2"]
-        );
+        let lit = |id: &str| {
+            let lit = relation_highlight(&doc, [&PanelId::new(id).unwrap()]);
+            let panels = lit.panels.iter().map(PanelId::as_str);
+            let relations = lit.relations.iter().map(RelationId::as_str);
+            [
+                panels.collect::<Vec<_>>().join(","),
+                relations.collect::<Vec<_>>().join(","),
+            ]
+        };
+        assert_eq!(lit("t1"), ["b1,t2", "00-b1-t1,01-t1-t2"]);
+        assert_eq!(lit("b1"), ["t1", "00-b1-t1"]);
     }
 
     #[test]
@@ -566,55 +453,39 @@ mod tests {
     }
 
     #[test]
-    fn sends_the_graph_up_to_and_including_the_next_terminals() {
+    fn a_prompt_names_the_panels_connected_to_its_terminal() {
         let mut doc = document(
-            &["tsource", "browser", "edraft", "tother", "beyond"],
+            &["tsource", "browser", "tother", "beyond"],
             &[
-                ("tsource", "browser"),
-                ("browser", "edraft"),
-                ("edraft", "tother"),
-                ("tother", "beyond"),
-                ("edraft", "browser"),
+                ("browser", "tsource"),
+                ("tother", "tsource"),
+                ("beyond", "tother"),
+                ("tsource", "tother"),
             ],
         );
         doc.panels
             .get_mut(&PanelId::new("browser").unwrap())
             .unwrap()
             .title = "Browser".into();
-        let source = PanelId::new("tsource").unwrap();
+        let context = |id: &str| relation_context(&doc, &PanelId::new(id).unwrap(), "", false);
         assert_eq!(
-            relation_context(&doc, &source, "", false).unwrap(),
+            context("tsource").unwrap(),
             [
                 "<cate-connected-panels>",
-                GRAPH_NOTE,
+                FLOW_NOTE,
                 "- \"Browser\" (browser, panel browser)",
-                "  - \"edraft\" (editor, panel edraft)",
-                "    - \"tother\" (terminal, panel tother)",
-                "    - \"Browser\" (browser, panel browser) (listed above)",
+                "- \"tother\" (terminal, panel tother)",
                 EXECUTION_NOTE,
                 "</cate-connected-panels>",
             ]
             .join("\n")
         );
+        assert_eq!(context("browser"), None, "it gives context and gets none");
     }
 
     #[test]
-    fn sends_nothing_to_a_panel_that_is_only_the_target_of_relations() {
-        let doc = document(&["tsource", "tother"], &[("tother", "tsource")]);
-        assert_eq!(
-            relation_context(&doc, &PanelId::new("tsource").unwrap(), "", false),
-            None
-        );
-        assert!(
-            relation_context(&doc, &PanelId::new("tother").unwrap(), "", false)
-                .unwrap()
-                .contains("(terminal, panel tsource)")
-        );
-    }
-
-    #[test]
-    fn automatic_delivery_skips_an_unchanged_context_and_reports_a_removed_graph() {
-        let mut doc = document(&["tsource", "b1"], &[("tsource", "b1")]);
+    fn automatic_delivery_skips_an_unchanged_context_and_reports_removed_relations() {
+        let mut doc = document(&["tsource", "b1"], &[("b1", "tsource")]);
         let source = PanelId::new("tsource").unwrap();
         let first = armed_relation_context(&doc, &source, "", None).unwrap();
         assert_eq!(
@@ -631,7 +502,7 @@ mod tests {
         panel
             .fields
             .insert(RELATION_CONTEXT_MODE_FIELD.into(), "always".into());
-        doc.relations = document(&["tsource", "b1"], &[("tsource", "b1")]).relations;
+        doc.relations = document(&["tsource", "b1"], &[("b1", "tsource")]).relations;
         assert_eq!(
             armed_relation_context(&doc, &source, "", Some(&first)),
             Some(first.clone())

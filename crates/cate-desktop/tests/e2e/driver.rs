@@ -23,6 +23,7 @@ mod files_open;
 mod hover;
 mod hover_cards;
 mod inputs;
+mod layouts;
 mod markdown;
 mod menus;
 mod outside;
@@ -49,6 +50,7 @@ mod usage;
 mod wallpaper;
 mod windows;
 mod workspaces;
+mod zoom;
 
 use super::artifact;
 use cate_desktop::e2e_channel::driver::{

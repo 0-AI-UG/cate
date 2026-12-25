@@ -25,9 +25,9 @@ use gpui_kit::{
         ActiveTheme, Sizable,
         button::{Button, ButtonVariants},
     },
-    div,
+    div, point,
     prelude::*,
-    px,
+    px, scaled,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -130,6 +130,7 @@ struct TerminalSurface {
 pub(super) struct WorkspaceCanvas {
     folder: cate_desktop::DesktopWorkspace,
     document: Arc<Document>,
+    windows: Arc<cate_client::WindowDocks>,
     layout: Option<LayoutControls>,
     layout_send_failed: bool,
     terminal_caption: Option<terminal_caption::TerminalCaptionEdit>,
@@ -211,6 +212,8 @@ pub(super) struct WorkspaceCanvas {
 #[derive(Debug, PartialEq)]
 pub(super) struct CanvasDocument {
     pub document: Arc<Document>,
+    /// How this client arranges the document's windows.
+    pub windows: Arc<cate_client::WindowDocks>,
     pub layout: Option<LayoutControls>,
     pub file_attachment: Option<cate_client::FileAttachment>,
     pub open_file: Option<CanvasFileOpen>,
@@ -266,6 +269,7 @@ impl WorkspaceCanvas {
         let mut view = Self {
             folder,
             document: Arc::clone(&document.document),
+            windows: Arc::clone(&document.windows),
             layout: document.layout.clone(),
             layout_send_failed: false,
             terminal_caption: None,
@@ -350,6 +354,7 @@ impl WorkspaceCanvas {
             &mut self.browser_selection,
         );
         let document_changed = !Arc::ptr_eq(&self.document, &document.document);
+        let windows_changed = !Arc::ptr_eq(&self.windows, &document.windows);
         if let Some(open) = &document.open_file
             && self.file_open_seen != Some(open.request)
         {
@@ -358,6 +363,7 @@ impl WorkspaceCanvas {
             cx.notify();
         }
         if !document_changed
+            && !windows_changed
             && self.layout == document.layout
             && Arc::ptr_eq(&self.terminals, &terminals)
             && Arc::ptr_eq(&self.review, &review)
@@ -372,6 +378,7 @@ impl WorkspaceCanvas {
             self.layout_send_failed = false;
             self.layout.clone_from(&document.layout);
         }
+        self.windows = Arc::clone(&document.windows);
         if document_changed {
             self.document = Arc::clone(&document.document);
             self.browser_open_focus
@@ -649,6 +656,27 @@ impl WorkspaceCanvas {
                 cx.notify();
             });
         }));
+    }
+
+    /// The part of the canvas in view as the world draws it: at 100%, with
+    /// the camera at its top left corner.
+    fn world(&self, window: &Window) -> Option<CanvasViewport> {
+        let (width, height) = self.scene_dimensions(window);
+        CanvasViewport::new(self.origin, 1.0, width / self.zoom, height / self.zoom)
+    }
+
+    /// Draws `children`, placed in canvas points, as part of the canvas world:
+    /// the camera's zoom scales them as a whole, so none of them reads it.
+    fn in_world(&self, children: impl IntoIterator<Item = AnyElement>) -> AnyElement {
+        let camera = point(px(self.origin.x as f32), px(self.origin.y as f32));
+        scaled(
+            self.zoom as f32,
+            div().relative().size_full().children(children),
+        )
+        .offset(-camera)
+        .absolute()
+        .inset_0()
+        .into_any_element()
     }
 
     fn viewport(&self, window: &Window) -> Option<CanvasViewport> {
@@ -1093,16 +1121,8 @@ impl WorkspaceCanvas {
                 .children(self.terminal_drag_capture(&surface, cx));
             let status_line =
                 self.agent_status_line(id, Some((&surface.panel, &surface.frame.cursor)), cx);
-            let (area, find) = (Rc::default(), Rc::default());
+            let area = Rc::default();
             let measure_area = terminal_panel_fit::measure(&area);
-            let find_controls = find_controls.map(|controls| {
-                div()
-                    .relative()
-                    .flex_none()
-                    .child(controls)
-                    .child(terminal_panel_fit::measure(&find))
-            });
-            let room = self.terminal_room(id, node.as_ref(), area, find, cx);
             let fitted = self.terminal_fit_observer(id, &frame.cursor, cx);
             let screen = body.child(terminal::screen(
                 Arc::clone(frame),
@@ -1110,7 +1130,7 @@ impl WorkspaceCanvas {
                 selection,
                 link_hover,
                 Rc::clone(&surface.grid),
-                room,
+                area,
                 {
                     let fit = Rc::clone(&surface.fit);
                     move |size, cx: &mut App| {
@@ -1532,8 +1552,10 @@ impl WorkspaceCanvas {
                 .map(|(id, rect)| (id.clone(), rect))
                 .collect();
             let preview = |id: &NodeId| previews.get(id).copied();
-            let relations = self.render_relations(viewport, canvas, &previews, window, cx);
-            scene = scene.children(relations.lines).children(relations.controls);
+            let relations = self.render_relations(canvas, &previews, window, cx);
+            scene = scene.children(relations.pointer);
+            let mut world: Vec<AnyElement> = relations.lines.into_iter().collect();
+            world.extend(relations.controls);
             let mut projected: Vec<_> = viewport
                 .projected_node_rects(canvas, preview)
                 .map(|(id, node, rect)| (id, (node, rect)))
@@ -1617,9 +1639,8 @@ impl WorkspaceCanvas {
             }
             self.prepare_browser_surfaces(demanded_browsers.iter(), &visible_browsers, window, cx);
             let lens = self.active_lens();
-            let zoom = self.zoom as f32;
-            scene = scene.children(projected.into_iter().filter_map(|(id, node, layout_rect)| {
-                let rect = scene_rect(viewport, layout_rect, width, height)?;
+            world.extend(projected.into_iter().filter_map(|(id, node, rect)| {
+                let shown = scene_rect(viewport, rect, width, height)?;
                 let frame = self.dock_state.node_motion.frame(id, rect, now);
                 let emphasis = match node_dock::NodeEmphasis::of(
                     self.selection.contains(id),
@@ -1642,7 +1663,7 @@ impl WorkspaceCanvas {
                     emphasis
                 };
                 let mut titles = Vec::new();
-                let rows = ((rect.height.min(height) / 25.0) as usize).max(1);
+                let rows = ((shown.height.min(height) / 25.0) as usize).max(1);
                 panel_titles(&self.document, &node.dock, rows, &mut titles);
                 let node_id = id.clone();
                 let mut shown = Vec::new();
@@ -1676,10 +1697,6 @@ impl WorkspaceCanvas {
                     terminals: &terminals,
                     browsers: &demanded_browsers,
                     window,
-                    clip: (
-                        layout_rect.width - rect.width,
-                        layout_rect.height - rect.height,
-                    ),
                 };
                 Some(
                     div()
@@ -1693,7 +1710,7 @@ impl WorkspaceCanvas {
                         .rounded(px(node_dock::NODE_RADIUS))
                         .border_1()
                         .border_color(border)
-                        .shadow(emphasis.shadows(primary, zoom))
+                        .shadow(emphasis.shadows(primary))
                         .bg(node_background)
                         .when(opacity < 1.0, |frame| frame.opacity(opacity))
                         // A right press inside a node is the panel's own.
@@ -1718,17 +1735,19 @@ impl WorkspaceCanvas {
                                     ))
                                 })
                                 .children(self.node_resize_handles(id, rect, cx)),
-                        ),
+                        )
+                        .into_any_element(),
                 )
             }));
             // Closed nodes' frames, leaving.
-            scene = scene.children(
+            world.extend(
                 self.dock_state
                     .node_motion
                     .exits(now)
                     .into_iter()
                     .filter_map(|exit| {
-                        let rect = scene_rect(viewport, exit.rect, width, height)?;
+                        scene_rect(viewport, exit.rect, width, height)?;
+                        let rect = exit.rect;
                         Some(
                             div()
                                 .absolute()
@@ -1740,11 +1759,13 @@ impl WorkspaceCanvas {
                                 .border_1()
                                 .border_color(border)
                                 .bg(background)
-                                .opacity(exit.opacity),
+                                .opacity(exit.opacity)
+                                .into_any_element(),
                         )
                     }),
             );
-            scene = scene.children(self.render_relation_port(viewport, window, cx));
+            world.extend(self.render_relation_port(window, cx));
+            scene = scene.child(self.in_world(world));
             // On-screen terminals come first when screens run out.
             for node in offscreen {
                 for panel in self.shown_panels_of_kind(&node.dock, PanelKind::Terminal) {
@@ -1762,13 +1783,11 @@ impl WorkspaceCanvas {
         scene = scene.child(self.relation_bend_capture(cx));
         scene = scene.child(self.relation_port_pointer(cx));
         scene = scene.child(self.relation_drag_capture(cx));
-        scene = scene.children(self.render_tool_layer(window, cx));
-        scene = scene.children(self.render_placement(window, cx));
+        scene = scene.children(self.render_tool_layer(cx));
+        scene = scene.children(self.render_placement(cx));
         scene = scene.children(self.render_canvas_chrome(window, cx));
         scene = scene.children(self.screenshot_preview(cx));
-        if let Some(viewport) = self.viewport(window) {
-            scene = scene.children(self.render_relation_drag(viewport, cx));
-        }
+        scene = scene.children(self.render_relation_drag(window, cx));
         self.publish_canvas_demand(demanded, demanded_review, preferred_browser.as_ref());
         let focused = active
             .then(|| {

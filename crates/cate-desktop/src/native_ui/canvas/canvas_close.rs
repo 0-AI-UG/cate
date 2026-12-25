@@ -144,10 +144,7 @@ mod tests {
                 worktree: None,
                 fields: Default::default(),
             },
-            target: PlacementTarget::Window {
-                window: WindowId::main(),
-                stack: DockId::new("main").unwrap(),
-            },
+            target: PlacementTarget::window(WindowId::main()),
         }
     }
     fn node_panel(name: &str, canvas: &str, rect: Rect) -> Operation {
@@ -249,10 +246,7 @@ mod tests {
             canvas_panel("second", "two"),
         ];
         if let Operation::CreatePanel { target, .. } = &mut operations[2] {
-            *target = PlacementTarget::Tab {
-                stack: DockId::new("main").unwrap(),
-                index: 1,
-            };
+            *target = PlacementTarget::window(WindowId::main());
         }
         let document = document(operations);
         assert_eq!(
