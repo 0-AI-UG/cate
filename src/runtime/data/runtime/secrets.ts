@@ -1,19 +1,17 @@
-// secrets.json (0600): the runtime key pair and other secret material. One
-// JsonStateFile per runtime; other owners (browser passwords) add their own
-// top-level fields to the same file.
+// secrets.json (0600): secret material, each owner its own top-level field.
+// The machine's holds its key pair, a workspace's its browser passwords.
 
 import { createJsonStateFile, type JsonStateFile } from '@kernel/state/node'
 import { decodeKeyPair, encodeKeyPair, generateKeyPair, type KeyPair, type StoredKeyPair } from '../../security/contract'
-import { dataPaths } from './paths'
 
 export interface SecretsFile {
-  runtimeKey?: StoredKeyPair
+  machineKey?: StoredKeyPair
   [key: string]: unknown
 }
 
-export function openSecretsFile(dataDir: string): JsonStateFile<SecretsFile> {
+export function openSecretsFile(file: string): JsonStateFile<SecretsFile> {
   return createJsonStateFile<SecretsFile>({
-    file: dataPaths(dataDir).secrets,
+    file,
     defaults: {},
     normalize: (parsed) =>
       parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? { ...(parsed as SecretsFile) } : {},
@@ -21,12 +19,12 @@ export function openSecretsFile(dataDir: string): JsonStateFile<SecretsFile> {
   })
 }
 
-/** The runtime's static key pair, created and written on first start. */
-export async function ensureRuntimeKeyPair(secrets: JsonStateFile<SecretsFile>): Promise<KeyPair> {
-  const existing = decodeKeyPair(secrets.get().runtimeKey)
+/** The machine's static key pair, created and written on first start. */
+export async function ensureMachineKeyPair(secrets: JsonStateFile<SecretsFile>): Promise<KeyPair> {
+  const existing = decodeKeyPair(secrets.get().machineKey)
   if (existing) return existing
   const created = generateKeyPair()
-  secrets.update((current) => ({ ...current, runtimeKey: encodeKeyPair(created) }))
+  secrets.update((current) => ({ ...current, machineKey: encodeKeyPair(created) }))
   await secrets.flushDurable()
   return created
 }

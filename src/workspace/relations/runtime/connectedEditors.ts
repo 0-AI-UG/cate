@@ -21,7 +21,7 @@ export interface ConnectedEditorsDeps {
     get(): WorkspaceDocument
     subscribe(listener: () => void): () => void
   }
-  /** The `panelRelationsEnabled` workspace setting. */
+  /** The `panelRelationsEnabled` setting. */
   enabled(): boolean
   onEnabledChange?(listener: () => void): () => void
   /** The editor session of a panel, when it has one. */

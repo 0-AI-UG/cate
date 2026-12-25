@@ -1,10 +1,9 @@
 // A machine this client runs commands on: over SSH,
 // or a WSL distro on this Windows machine. The client sets the runtime up
 // there with small `sh` scripts and reaches it through `runtime.cjs bridge`,
-// which carries the workspace's local socket over the command's stdio. Pure.
+// which carries the daemon's local socket over the command's stdio. Pure.
 
-import { isBuildId } from './install'
-import { formatSshTarget, isSshTarget, shQuote, type SshTarget } from './ssh'
+import { formatSshTarget, isSshTarget, remoteInstallDir, shQuote, type SshTarget } from './ssh'
 
 export type Machine =
   | { kind: 'ssh'; target: SshTarget }
@@ -20,7 +19,7 @@ export function isMachine(value: unknown): value is Machine {
   return false
 }
 
-/** A stable key for the machine: workspace ids and the sidebar use it. */
+/** A stable key for the machine. */
 export function machineKey(machine: Machine): string {
   return machine.kind === 'ssh' ? `ssh:${formatSshTarget(machine.target)}` : `wsl:${machine.distro}`
 }
@@ -62,13 +61,12 @@ export function machineCommand(machine: Machine, script: 'stdin' | string, opts:
   }
 }
 
-/** Runs `build`'s bridge to the runtime of `root` on the machine. Prints
+/** Runs `build`'s bridge to the machine's runtime. Prints
  *  `CATE:error=not-installed` when that build is not installed there. */
-export function bridgeScript(build: string, root: string): string {
-  if (!isBuildId(build)) throw new Error(`invalid build ${build}`)
-  const dir = `"$HOME/.cate/runtime/"${shQuote(build)}`
+export function bridgeScript(build: string): string {
+  const dir = remoteInstallDir(build)
   return [
     `[ -f ${dir}/.ok ] && [ -x ${dir}/runtime/bin/node ] || { printf 'CATE:error=not-installed\\n'; exit 0; }`,
-    `exec ${dir}/runtime/bin/node ${dir}/runtime.cjs bridge ${shQuote(root)}`,
+    `exec ${dir}/runtime/bin/node ${dir}/runtime.cjs bridge`,
   ].join('\n')
 }

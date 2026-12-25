@@ -13,6 +13,7 @@ import fsSync from 'node:fs'
 import path from 'node:path'
 import { RpcError } from '@kernel/rpc/contract'
 import { createJsonStateFile, type JsonStateFile } from '@kernel/state/node'
+import { machineDir } from '@runtime/data/node'
 import { dataPaths } from '@runtime/data/runtime'
 
 export interface PathScope {
@@ -163,7 +164,9 @@ export function createPathScope(options: PathScopeOptions): PathScope {
   const platform = options.platform ?? process.platform
   const root = path.resolve(options.root)
   const dataDir = path.resolve(options.dataDir)
-  const dataForms = canonicalForms(dataDir, platform)
+  // Beside the workspaces' data lies the machine's (its key and settings).
+  const machineData = machineDir(path.dirname(path.dirname(dataDir)))
+  const dataForms = [...canonicalForms(dataDir, platform), ...canonicalForms(machineData, platform)]
   const rootForms = canonicalForms(root, platform)
   const data = dataPaths(dataDir)
   const fixedForms = [
@@ -210,7 +213,7 @@ export function createPathScope(options: PathScopeOptions): PathScope {
   /** Refuses a resolved path in the workspace data: the runtime's own files. */
   const outsideData = (resolved: string, p: string): string => {
     const keys = [pathCompareKey(resolved, platform), pathCompareKey(normalizeForComparison(resolved, platform), platform)]
-    if (keys.some((key) => dataForms.some((f) => keyUnder(key, f, platform)))) throw denied(`"${p}" is in the workspace data, which is read-only`)
+    if (keys.some((key) => dataForms.some((f) => keyUnder(key, f, platform)))) throw denied(`"${p}" is in Cate's data, which is read-only`)
     return resolved
   }
 

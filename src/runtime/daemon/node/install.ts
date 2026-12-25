@@ -21,9 +21,7 @@ import {
   runtimeInstallDir,
   runtimeRoot,
   runtimeTarget,
-  serveArgv,
   type RuntimeUpdateProgress,
-  type ServeArgs,
 } from '../contract'
 
 const execFileP = promisify(execFile)
@@ -221,20 +219,15 @@ async function markedInUse(installDir: string): Promise<boolean> {
   return pids.some((pid) => /^\d+$/.test(pid) && pidAlive(Number(pid)))
 }
 
-/** Builds that running daemons on this machine run (their `runtime.json`). */
-async function liveBuilds(cateHome: string): Promise<string[]> {
-  const dir = path.join(cateHome, 'workspaces')
-  const ids = await readdir(dir).catch(() => [] as string[])
-  const builds = await Promise.all(ids.map(async (id) => {
-    const info = await readRuntimeInfo(path.join(dir, id))
-    return info && typeof info.build === 'string' && pidAlive(info.pid) ? [info.build] : []
-  }))
-  return builds.flat()
+/** The build this home's running daemon runs (`machine/runtime.json`). */
+async function liveBuild(cateHome: string): Promise<string[]> {
+  const info = await readRuntimeInfo(cateHome)
+  return info && typeof info.build === 'string' && pidAlive(info.pid) ? [info.build] : []
 }
 
 /**
  * Removes installs under `~/.cate/runtime/` that nothing uses: not in `keep`,
- * not the current install, not run by a live daemon. Temporary trees of a
+ * not the current install, not run by the live daemon. Temporary trees of a
  * process that is gone go too. Best effort; returns the names removed.
  */
 export async function pruneRuntimeInstalls(opts: {
@@ -246,7 +239,7 @@ export async function pruneRuntimeInstalls(opts: {
   const root = runtimeRoot(opts.cateHome, platform)
   const entries = await readdir(root).catch(() => [] as string[])
   const current = await readFile(path.join(root, CURRENT_FILE), 'utf-8').then((s) => s.trim(), () => '')
-  const keep = new Set([...opts.keep, current, ...(await liveBuilds(opts.cateHome))])
+  const keep = new Set([...opts.keep, current, ...(await liveBuild(opts.cateHome))])
   const removed: string[] = []
   for (const name of entries) {
     if (name === CURRENT_FILE || name.startsWith(`${CURRENT_FILE}.`) || keep.has(name)) continue
@@ -264,7 +257,7 @@ export async function pruneRuntimeInstalls(opts: {
 const DAEMON_OUT_LOG_MAX_BYTES = 5 * 1024 * 1024
 
 /**
- * Starts `node bundle serve <root>` as a detached process that outlives its
+ * Starts `node bundle serve` as a detached process that outlives its
  * parent, with stdout and stderr appended to `logFile`. Does not wait. Node's
  * compile cache is on for it (the bundle's compile is most of a start), kept
  * beside the bundle where only this user writes; the daemon drops the
@@ -273,7 +266,6 @@ const DAEMON_OUT_LOG_MAX_BYTES = 5 * 1024 * 1024
 export function spawnDetachedDaemon(opts: {
   node: string
   bundle: string
-  args: Omit<ServeArgs, 'detach'>
   logFile?: string
   env?: NodeJS.ProcessEnv
 }): number | undefined {
@@ -287,15 +279,15 @@ export function spawnDetachedDaemon(opts: {
   }
   const installDir = path.dirname(opts.bundle)
   try {
-    const child = spawn(opts.node, [opts.bundle, ...serveArgv({ ...opts.args, detach: false })], {
+    const child = spawn(opts.node, [opts.bundle, 'serve'], {
       detached: true,
       stdio: ['ignore', out, out],
       env: { NODE_COMPILE_CACHE: path.join(installDir, 'compile-cache'), ...(opts.env ?? process.env) },
       windowsHide: true,
     })
-    child.once('error', (error) => log.error('could not start runtime for %s: %O', opts.args.root, error))
+    child.once('error', (error) => log.error('could not start the runtime: %O', error))
     child.once('exit', (code, signal) => {
-      if (code !== 0 || signal) log.warn('runtime pid %d for %s exited (code %s, signal %s)', child.pid, opts.args.root, code, signal)
+      if (code !== 0 || signal) log.warn('runtime pid %d exited (code %s, signal %s)', child.pid, code, signal)
     })
     child.unref()
     // A daemon from an install keeps it from pruning until it exits.

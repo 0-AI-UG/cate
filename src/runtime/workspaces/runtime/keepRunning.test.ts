@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import type { KeepRunningTrigger } from '../contract'
+import type { KeepRunningTrigger } from '../../daemon/contract'
 import { createBusyRegistry } from './busy'
 import { createKeepRunning, IN_USE_MS, type KeepRunningClient } from './keepRunning'
 

@@ -12,7 +12,6 @@
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { createLifecycleBus } from '@kernel/lifecycle/contract'
 import { createLogger, installLogSink } from '@kernel/log/contract'
 import { createMemoryDeviceStore } from '@kernel/state/contract'
 import type { ByteDuplex, ChannelState, ClientFeature } from '@kernel/rpc/contract'
@@ -21,7 +20,7 @@ import { createClientIdentity, WorkspaceConnection, type ClientIdentity, type Co
 import { attachDocument, documentStoreFor, type DocumentStore } from '@client/document'
 import { createPanel, registerPanelDefinitions } from '@client/host'
 import { PANEL_DEFINITIONS } from '@panels/definitions'
-import { RUNTIME_CAPABILITIES } from '@panels/capabilities'
+import { WORKSPACE_CAPABILITIES } from '@panels/capabilities'
 import { KnownRuntimes } from '@runtime/pairing/client'
 import { encodePublicKey, generateKeyPair } from '@runtime/security/contract'
 import { dialSameNetwork } from '@runtime/transports/client'
@@ -30,8 +29,10 @@ import * as Y from 'yjs'
 import { attachBuffer, type AttachedBuffer } from '@workspace/files/client'
 import { BUFFER_TEXT } from '@workspace/files/contract'
 import { createShellTransportHost } from '../shells/desktop/main/transports'
-import { serveWorkspace, type Daemon } from '../runtime/daemon/entry'
-import { seedWorkspaceSettings } from './workspaceSettings'
+import { workspaceIdFor } from '@runtime/data/node'
+import type { Workspace } from '../runtime/daemon/compose/workspace'
+import { serveMachine, type Daemon } from '../runtime/daemon/entry'
+import { seedMachineSettings } from './machineSettings'
 
 export interface TestClient {
   name: string
@@ -74,6 +75,8 @@ export interface SharedWorkspace {
   home: string
   /** The serving daemon (a new one after `restartRuntime`). */
   readonly daemon: Daemon
+  /** The workspace in it. */
+  readonly workspace: Workspace
   a: TestClient
   b: TestClient
   /** Another client: `local` on A's machine, `machine` through a bridge
@@ -84,8 +87,8 @@ export interface SharedWorkspace {
   /** Closes a local client and opens a new connection with the same
    *  identity, as reopening a workspace in the same app launch does. */
   reopen(client: TestClient): Promise<TestClient>
-  /** Stops the daemon and serves the workspace again from its saved state.
-   *  `beforeStart` runs while the new daemon listens but has not restored. */
+  /** Stops the daemon and serves the machine again from its saved state.
+   *  `beforeStart` runs before the workspace restores. */
   restartRuntime(options?: { beforeStart?: () => Promise<void> }): Promise<void>
   /** Stops every client and the daemon, and removes the temp dirs. */
   stop(): Promise<void>
@@ -141,22 +144,22 @@ export async function startSharedWorkspace(opts: SharedWorkspaceOptions = {}): P
   process.env.HOME = home
   process.env.SHELL = '/bin/sh'
 
-  // The LAN port is the runtimeId's preferred one, as in the app, so it
+  // The LAN port is the machine's preferred one, as in the app, so it
   // survives a restart.
   const serve = async (beforeStart?: () => Promise<void>): Promise<Daemon> => {
-    const served = await serveWorkspace({
+    const served = await serveMachine({
       beforeStart,
-      root,
-      home,
-      lifecycle: createLifecycleBus(),
+      cateHome,
       log: createLogger('test'),
       lan: { host: '127.0.0.1', advertise: false, addresses: (port) => [`127.0.0.1:${port}`] },
     })
     if (served.kind !== 'serving') throw new Error(`expected to serve, got ${served.kind}`)
     return served.daemon
   }
-  await seedWorkspaceSettings(root, home, { runtimeNetwork: 'sameNetwork' })
+  const cateHome = path.join(home, '.cate')
+  seedMachineSettings(cateHome, { runtimeNetwork: 'sameNetwork' })
   let daemon = await serve()
+  const workspaceId = await workspaceIdFor(root)
   const clients: TestClient[] = []
   const buffers: { attached: AttachedBuffer; doc: Y.Doc }[] = []
 
@@ -249,7 +252,7 @@ export async function startSharedWorkspace(opts: SharedWorkspaceOptions = {}): P
     const workspaceId = `local-${name}-${counter++}`
     return makeClient(name, workspaceId, new WorkspaceConnection({
       workspaceId,
-      capabilities: RUNTIME_CAPABILITIES,
+      capabilities: WORKSPACE_CAPABILITIES,
       target: viaMachine ? { kind: 'machine', machine: { kind: 'ssh', target: { destination: 'test@box' } }, root } : { kind: 'local', root },
       transports,
       identity: identity ?? createClientIdentity({ device: { name, publicKey: encodePublicKey(generateKeyPair().publicKey) }, features }),
@@ -273,12 +276,12 @@ export async function startSharedWorkspace(opts: SharedWorkspaceOptions = {}): P
     })
     const secret = await inviter.connection.runtime.pairing.createSecret({ mode: 'sameNetwork', acknowledged: true })
     const paired = await host.pair({ link: secret.uri })
-    const workspaceId = `paired:${paired.runtimeId}-${counter++}`
+    const workspaceId = `paired:${paired.machineId}-${counter++}`
     const link = createLink()
     return makeClient(name, workspaceId, new WorkspaceConnection({
       workspaceId,
-      capabilities: RUNTIME_CAPABILITIES,
-      target: { kind: 'network', runtimeId: paired.runtimeId, endpoints: paired.endpoints },
+      capabilities: WORKSPACE_CAPABILITIES,
+      target: { kind: 'network', machineId: paired.machineId, endpoints: paired.endpoints },
       transports: {
         dialLocal: () => Promise.reject(new Error('no local runtime')),
         dialNetwork: link.wrap((target) => host.dial({ kind: 'network', target })),
@@ -300,6 +303,7 @@ export async function startSharedWorkspace(opts: SharedWorkspaceOptions = {}): P
     root,
     home,
     get daemon() { return daemon },
+    get workspace() { return daemon.workspace(workspaceId)! },
     a,
     b,
     async join(name, transport, features) {

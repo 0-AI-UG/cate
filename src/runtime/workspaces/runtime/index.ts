@@ -1,0 +1,5 @@
+export { createBusyRegistry, type BusyRegistry } from './busy'
+export { createLifetime, type Lifetime, type LifetimeOptions } from './lifetime'
+export { openWorkspacesFile, type ListedWorkspace, type WorkspacesFile } from './workspacesFile'
+export { createWorkspaces, type OpenWorkspace, type Workspaces, type WorkspacesDeps } from './workspaces'
+export { workspacesCapabilityImpl } from './workspacesCapability'

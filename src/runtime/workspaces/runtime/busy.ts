@@ -1,11 +1,9 @@
 // "Is work running?" Modules contribute a predicate per kind of work (agents
-// in a turn, commands in terminals); lifetime, power and stopping ask it.
+// in a turn, commands in terminals); lifetime, power and updates ask it.
 // A source may also say what runs, for the list a client shows before the
-// work would end (`runtime.whenLeft`).
+// work would end (`workspaces.whenLeft`).
 
 import type { RunningWork, WorkKind } from '../contract'
-
-export type { WorkKind }
 
 export interface BusyRegistry {
   /** Adds a source; returns its removal. `describe` lists what runs. */

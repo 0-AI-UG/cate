@@ -1,5 +1,4 @@
-// Network access, driven by the `runtimeNetwork`
-// workspace setting: `sameNetwork` listens on a LAN port and advertises over
+// Network access of the machine, driven by the `runtimeNetwork` setting: `sameNetwork` listens on a LAN port and advertises over
 // mDNS; `cateConnect` does that too and keeps a registration with Cate
 // Connect, so a device on the same network still connects directly. `off`
 // closes the listeners and drops every network connection.
@@ -20,7 +19,7 @@ import type { RuntimeNetwork } from '../contract'
 export type NetworkEndpoints = Omit<RuntimeEndpoints, 'local'>
 
 export interface NetworkAccessDeps {
-  /** The runtime is on the network under the key's network id. */
+  /** The machine is on the network under the key's network id. */
   runtimeKeys: KeyPair
   peers: NetworkPeers
   mode(): RuntimeNetwork
@@ -38,8 +37,7 @@ export interface NetworkAccessDeps {
 }
 
 export interface NetworkAccess {
-  /** Starts following the setting. The daemon calls it once the workspace has
-   *  restored: a device that reconnects earlier would find no sessions. */
+  /** Starts following the setting. The daemon calls it once it can serve. */
   open(): Promise<void>
   /** Resolves once the listeners match the setting. */
   settled(): Promise<void>
@@ -71,7 +69,7 @@ export function createNetworkAccess(deps: NetworkAccessDeps): NetworkAccess {
     if (mode !== 'off' && !lan) {
       try {
         lan = await serveSameNetwork({
-          runtimeId: networkIdOf(deps.runtimeKeys.publicKey),
+          machineId: networkIdOf(deps.runtimeKeys.publicKey),
           peers: deps.peers,
           ...deps.sameNetwork,
           onError: (error) => deps.log?.warn('same network: %s', error.message),

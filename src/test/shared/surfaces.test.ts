@@ -15,7 +15,7 @@ describe.skipIf(process.platform === 'win32')('shared workspace: surfaces', () =
     const stopServing = serveSurfaces({ getSnapshot: () => [c.connection], subscribe: () => () => {} } as never)
     const stopSurface = registerSurface(c.workspaceId, 'chat-1', (request) => `sent ${String((request.args as { text: string }).text)}`)
     try {
-      const surfaces = ws.daemon.workspace.surfaces
+      const surfaces = ws.workspace.surfaces
       await until(() => surfaces.driverFor('chat-1', 'webview') ?? undefined, 5_000, 'W serving')
       await expect(surfaces.request('chat-1', 'chat.sendText', { text: 'hi' }, { feature: 'webview' })).resolves.toBe('sent hi')
       await expect(surfaces.request('b-1', 'page.ready', {}, { feature: 'pageDriver' })).rejects.toMatchObject({ code: 'no-renderer' })

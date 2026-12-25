@@ -5,13 +5,16 @@ export interface Quarantined {
   backup: string
 }
 
-const quarantined: Quarantined[] = []
-const listeners = new Set<(entry: Quarantined) => void>()
+/** Takes an entry that is its business; false leaves it for another. */
+type Taker = (entry: Quarantined) => boolean
+
+const untaken: Quarantined[] = []
+const takers = new Set<Taker>()
 
 /** Copy an unparseable state file aside as `<file>.corrupt-<ts>` so a broken
  *  hand edit or crash mid-write stays recoverable. Returns the backup path, or
- *  null when the copy failed. Never throws. The process's owner learns of it
- *  (`quarantinedFiles`, `onQuarantine`) and warns the person. */
+ *  null when the copy failed. Never throws. Whoever the file belongs
+ *  to learns of it (`onQuarantine`) and warns the person. */
 export function quarantineCorruptFile(file: string): string | null {
   let backup: string
   try {
@@ -21,19 +24,21 @@ export function quarantineCorruptFile(file: string): string | null {
     return null
   }
   const entry = { file, backup }
-  quarantined.push(entry)
-  for (const listener of [...listeners]) {
-    try { listener(entry) } catch { /* a listener must not break loading */ }
-  }
+  let taken = false
+  for (const take of [...takers]) taken = tries(take, entry) || taken
+  if (!taken) untaken.push(entry)
   return backup
 }
 
-/** The files this process quarantined so far. */
-export function quarantinedFiles(): readonly Quarantined[] {
-  return quarantined
+// A taker must not break loading.
+function tries(take: Taker, entry: Quarantined): boolean {
+  try { return take(entry) } catch { return false }
 }
 
-export function onQuarantine(listener: (entry: Quarantined) => void): () => void {
-  listeners.add(listener)
-  return () => { listeners.delete(listener) }
+/** Offers `take` every file quarantined from now on, and first those nobody
+ *  took yet. */
+export function onQuarantine(take: Taker): () => void {
+  for (const entry of untaken.splice(0)) if (!tries(take, entry)) untaken.push(entry)
+  takers.add(take)
+  return () => { takers.delete(take) }
 }

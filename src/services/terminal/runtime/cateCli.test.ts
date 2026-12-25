@@ -29,7 +29,7 @@ function setup(build: string) {
   }))`)
   const nodePath = process.platform === 'win32' ? process.execPath : path.join(install, 'node')
   if (process.platform !== 'win32') fs.symlinkSync(process.execPath, nodePath)
-  const tokens = new ApiTokenRegistry()
+  const tokens = new ApiTokenRegistry('ws')
   const runtime = createCateCliRuntime({
     launcherDir: path.join(dir, "workspace 'quoted' $dollar %percent !bang", 'terminal-cli'),
     nodePath, cliPath,

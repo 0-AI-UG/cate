@@ -1,8 +1,8 @@
 // Whether the workspace stays available: while a trigger
-// that `keepRunningWhile` picks holds, the runtime keeps running (lifetime)
-// and its machine stays awake (power).
+// that `keepRunningWhile` picks holds, it stays open (lifetime) and its
+// machine stays awake (power).
 
-import type { KeepRunningTrigger } from '../contract'
+import type { KeepRunningTrigger } from '../../daemon/contract'
 import type { BusyRegistry } from './busy'
 
 /** A client counts as in use this long after its last action. */
@@ -29,7 +29,7 @@ export function clientInUse(client: KeepRunningClient, now: number): boolean {
 }
 
 /** True while a picked trigger holds; with `withoutDevice`, as it would
- *  once that device's clients are gone (`runtime.whenLeft`). */
+ *  once that device's clients are gone (`workspaces.whenLeft`). */
 export function createKeepRunning(deps: KeepRunningDeps): (withoutDevice?: string) => boolean {
   const now = deps.now ?? Date.now
   return (withoutDevice) => {

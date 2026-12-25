@@ -1,31 +1,33 @@
-// Where a workspace's data and local endpoint live on this machine. Pure Node
-// path helpers, shared by the daemon and the desktop shell (which may not
-// import the runtime side).
+// Where Cate's data and the daemon's local endpoint live on this machine.
+// Pure Node path helpers, shared by the daemon, the desktop shell (which may
+// not import the runtime side) and the CLI.
 
 import { randomBytes } from 'node:crypto'
 import { promises as fs, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { DATA_FILES, runtimeIdFromCanonicalRoot, windowsPipeName } from '../contract'
+import { idFromPath, MACHINE_FILES, windowsPipeName, workspaceIdFromRoot } from '../contract'
 
-export function cateHome(home: string = os.homedir()): string {
-  return path.join(home, '.cate')
+/** This user's Cate folder: `CATE_HOME`, or `~/.cate`. */
+export function cateHome(env: NodeJS.ProcessEnv = process.env): string {
+  return env.CATE_HOME ? path.resolve(env.CATE_HOME) : path.join(os.homedir(), '.cate')
 }
 
-export function workspacesDir(home?: string): string {
-  return path.join(cateHome(home), 'workspaces')
+/** What belongs to the machine: its socket, key, settings and devices. */
+export function machineDir(cateHomeDir: string = cateHome()): string {
+  return path.join(cateHomeDir, 'machine')
 }
 
-export function workspaceDataDir(runtimeId: string, home?: string): string {
-  return path.join(workspacesDir(home), runtimeId)
+export function workspaceDataDir(workspaceId: string, cateHomeDir: string = cateHome()): string {
+  return path.join(cateHomeDir, 'workspaces', workspaceId)
 }
 
 export async function canonicalRoot(root: string): Promise<string> {
   return fs.realpath(path.resolve(root))
 }
 
-export async function runtimeIdFor(root: string): Promise<string> {
-  return runtimeIdFromCanonicalRoot(await canonicalRoot(root))
+export async function workspaceIdFor(root: string): Promise<string> {
+  return workspaceIdFromRoot(await canonicalRoot(root))
 }
 
 /** Longest socket path `bind`/`connect` accept, in bytes without the NUL
@@ -34,17 +36,17 @@ function socketPathMax(platform: NodeJS.Platform): number {
   return platform === 'linux' || platform === 'android' ? 107 : 103
 }
 
-/** Where a too-long endpoint is reached instead: `/tmp/cate-<uid>/<runtimeId>`
- *  is a symlink to the data dir, so the socket file itself stays in the data
- *  dir and still is the lock. `/tmp` rather than `os.tmpdir()`: every process
+/** Where a too-long endpoint is reached instead: `/tmp/cate-<uid>/<id>` is a
+ *  symlink to the machine dir, so the socket file itself stays there and
+ *  still is the lock. `/tmp` rather than `os.tmpdir()`: every process
  *  (daemon, desktop, CLI) must compute the same path whatever its env. */
 export function shortSocketDir(uid: number = process.getuid?.() ?? 0): string {
   return `/tmp/cate-${uid}`
 }
 
-/** This user's random part of pipe names, kept in `<cateHome>/pipe-key`
+/** The random part of this home's pipe name, kept in `<cateHome>/pipe-key`
  *  (made on first use). */
-export function pipeKey(cateHomeDir: string): string {
+function pipeKey(cateHomeDir: string): string {
   const file = path.join(cateHomeDir, 'pipe-key')
   const read = () => readFileSync(file, 'utf-8').trim()
   try {
@@ -57,29 +59,29 @@ export function pipeKey(cateHomeDir: string): string {
   return read()
 }
 
-/** The local transport: a socket in the data dir, or a named pipe on Windows.
- *  When the data dir path is too long for a socket (a long HOME), the socket
- *  is reached through a short symlinked dir; `ensureLocalEndpoint` makes it. */
-export function localEndpoint(dataDir: string, runtimeId: string, platform: NodeJS.Platform = process.platform): string {
-  // The data dir is <cateHome>/workspaces/<runtimeId>.
-  if (platform === 'win32') return windowsPipeName(runtimeId, pipeKey(path.dirname(path.dirname(dataDir))))
-  const direct = path.join(dataDir, DATA_FILES.socket)
+/** The daemon's local endpoint: a socket in the machine dir, or a named pipe
+ *  on Windows. When that path is too long for a socket (a long HOME), the
+ *  socket is reached through a short symlinked dir; `ensureLocalEndpoint`
+ *  makes it. */
+export function localEndpoint(cateHomeDir: string = cateHome(), platform: NodeJS.Platform = process.platform): string {
+  if (platform === 'win32') return windowsPipeName(pipeKey(cateHomeDir))
+  const direct = path.join(machineDir(cateHomeDir), MACHINE_FILES.socket)
   if (Buffer.byteLength(direct) <= socketPathMax(platform)) return direct
-  return path.join(shortSocketDir(), runtimeId, DATA_FILES.socket)
+  return path.join(shortLink(cateHomeDir), MACHINE_FILES.socket)
 }
 
-/** The local endpoint of a runtime by its id. */
-export function localEndpointFor(runtimeId: string, home?: string, platform: NodeJS.Platform = process.platform): string {
-  return localEndpoint(workspaceDataDir(runtimeId, home), runtimeId, platform)
+function shortLink(cateHomeDir: string): string {
+  return path.join(shortSocketDir(), idFromPath(machineDir(cateHomeDir)))
 }
 
 /** `localEndpoint`, with the short symlink in place when it is needed. The
  *  daemon calls it before binding and every dialer before connecting; it is
  *  idempotent and repairs a link a tmp cleaner removed. Refuses a short dir
  *  another user could write to. */
-export async function ensureLocalEndpoint(dataDir: string, runtimeId: string, platform: NodeJS.Platform = process.platform): Promise<string> {
-  const endpoint = localEndpoint(dataDir, runtimeId, platform)
-  if (platform === 'win32' || endpoint === path.join(dataDir, DATA_FILES.socket)) return endpoint
+export async function ensureLocalEndpoint(cateHomeDir: string = cateHome(), platform: NodeJS.Platform = process.platform): Promise<string> {
+  const endpoint = localEndpoint(cateHomeDir, platform)
+  const target = machineDir(cateHomeDir)
+  if (platform === 'win32' || endpoint === path.join(target, MACHINE_FILES.socket)) return endpoint
   const dir = shortSocketDir()
   await fs.mkdir(dir, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'EEXIST') throw error
@@ -89,14 +91,14 @@ export async function ensureLocalEndpoint(dataDir: string, runtimeId: string, pl
   if (!stat.isDirectory() || (uid !== undefined && stat.uid !== uid) || (stat.mode & 0o077) !== 0) {
     throw new Error(`${dir} is not a private directory owned by this user`)
   }
-  const link = path.join(dir, runtimeId)
-  if (await linkTarget(link) === dataDir) return endpoint
+  const link = shortLink(cateHomeDir)
+  if (await linkTarget(link) === target) return endpoint
   await fs.rm(link, { force: true })
   try {
-    await fs.symlink(dataDir, link)
+    await fs.symlink(target, link)
   } catch (error) {
     // A concurrent dialer made the same link.
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || await linkTarget(link) !== dataDir) throw error
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || await linkTarget(link) !== target) throw error
   }
   return endpoint
 }
@@ -107,9 +109,4 @@ async function linkTarget(link: string): Promise<string | undefined> {
   } catch {
     return undefined
   }
-}
-
-/** `localEndpointFor` with the short symlink in place. */
-export function ensureLocalEndpointFor(runtimeId: string, home?: string, platform: NodeJS.Platform = process.platform): Promise<string> {
-  return ensureLocalEndpoint(workspaceDataDir(runtimeId, home), runtimeId, platform)
 }

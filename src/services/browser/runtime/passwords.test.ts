@@ -14,7 +14,7 @@ let ids = 0
 beforeEach(async () => {
   dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cate-passwords-'))
   ids = 0
-  secrets = openSecretsFile(dir)
+  secrets = openSecretsFile(path.join(dir, 'secrets.json'))
   secrets.load()
   store = createPasswordStore(secrets, { newId: () => `id-${++ids}` })
 })

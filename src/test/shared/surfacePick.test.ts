@@ -47,7 +47,7 @@ describe.skipIf(process.platform === 'win32')('shared workspace: picking a surfa
           offDocument()
         }
         expect(handle.getSnapshot()?.subject).toBe(type)
-        expect(ws.daemon.workspace.document.get().panels[id]?.type).toBe(type)
+        expect(ws.workspace.document.get().panels[id]?.type).toBe(type)
         expect(shown.length).toBeGreaterThan(0)
         expect(shown.every((seen) => seen.type === type && seen.snapshot === type)).toBe(true)
       } finally {

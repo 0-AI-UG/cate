@@ -63,9 +63,9 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('terminal panel switch
         for (const key of Object.keys(process.env)) delete process.env[key]
         Object.assign(process.env, env)
 
-        workspace = await startCliDaemon({ root, install, home })
+        workspace = await startCliDaemon({ root, install, cateHome: path.join(home, '.cate') })
         const { client, op, panel, screen, type, press, shell } = workspace
-        await createCapabilityProxy(client, settingsCapability).set({ key: 'agentHookInjection', value: { [agentId]: 'on' } })
+        await workspace.machine.cap(settingsCapability).set({ key: 'agentHookInjection', value: { [agentId]: 'on' } })
         const tree = await createCapabilityProxy(client, vcsCapability).worktreeCreate({ branch: 'moved' })
         const [from, to] = opened === 'worktree' ? [tree.path, root] : [root, tree.path]
         const cliEnv = await shell('caller')

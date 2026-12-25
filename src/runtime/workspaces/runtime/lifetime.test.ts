@@ -5,24 +5,15 @@ beforeEach(() => { vi.useFakeTimers() })
 afterEach(() => { vi.useRealTimers() })
 
 function setup(initial: { held?: boolean; clients?: number } = {}) {
-  const state = { held: initial.held ?? false, clients: initial.clients ?? 0 }
-  const settingsListeners = new Set<() => void>()
-  const clientListeners = new Set<() => void>()
+  const state = { held: initial.held ?? false, clients: initial.clients ?? 0, left: false }
   const stop = vi.fn()
   const lifetime = createLifetime({
     held: () => state.held,
-    onSettingsChanged: (cb) => { settingsListeners.add(cb); return () => settingsListeners.delete(cb) },
-    clients: () => state.clients,
-    onClientsChanged: (cb) => { clientListeners.add(cb); return () => clientListeners.delete(cb) },
+    users: () => state.clients,
+    leftOnPurpose: () => state.left,
     stop,
   })
-  return {
-    state,
-    stop,
-    lifetime,
-    settingsChanged: () => settingsListeners.forEach((cb) => cb()),
-    clientsChanged: () => clientListeners.forEach((cb) => cb()),
-  }
+  return { state, stop, lifetime }
 }
 
 it('stops after the grace period with no client and no work', () => {
@@ -39,12 +30,12 @@ it('a client connecting cancels the countdown; leaving restarts it', () => {
   const t = setup()
   vi.advanceTimersByTime(IDLE_GRACE_MS / 2)
   t.state.clients = 1
-  t.clientsChanged()
+  t.lifetime.check()
   expect(t.lifetime.counting()).toBe(false)
   vi.advanceTimersByTime(IDLE_GRACE_MS * 2)
   expect(t.stop).not.toHaveBeenCalled()
   t.state.clients = 0
-  t.clientsChanged()
+  t.lifetime.check()
   vi.advanceTimersByTime(IDLE_GRACE_MS)
   expect(t.stop).toHaveBeenCalledTimes(1)
 })
@@ -52,7 +43,7 @@ it('a client connecting cancels the countdown; leaving restarts it', () => {
 it('holding keeps it alive, noticed by the poll', () => {
   const t = setup({ clients: 1, held: true })
   t.state.clients = 0
-  t.clientsChanged()
+  t.lifetime.check()
   vi.advanceTimersByTime(IDLE_GRACE_MS * 3)
   expect(t.stop).not.toHaveBeenCalled()
   t.state.held = false
@@ -69,41 +60,29 @@ it('a hold that starts during the countdown is re-checked before stopping', () =
   expect(t.stop).not.toHaveBeenCalled()
 })
 
-it('a settings change re-checks at once', () => {
+it('a check notices at once that nothing holds it', () => {
   const t = setup({ held: true })
   vi.advanceTimersByTime(IDLE_GRACE_MS * 10)
   expect(t.stop).not.toHaveBeenCalled()
   t.state.held = false
-  t.settingsChanged()
+  t.lifetime.check()
   vi.advanceTimersByTime(IDLE_GRACE_MS)
   expect(t.stop).toHaveBeenCalledTimes(1)
 })
 
 it('stops at once when the last client left on purpose', () => {
-  let left = false
-  const stop = vi.fn()
-  let clients = 1
-  const listeners = new Set<() => void>()
-  createLifetime({
-    held: () => false,
-    onSettingsChanged: () => () => {},
-    clients: () => clients,
-    onClientsChanged: (cb) => { listeners.add(cb); return () => listeners.delete(cb) },
-    leftOnPurpose: () => left,
-    stop,
-  })
-  left = true
-  clients = 0
-  listeners.forEach((cb) => cb())
+  const t = setup({ clients: 1 })
+  t.state.left = true
+  t.state.clients = 0
+  t.lifetime.check()
   vi.advanceTimersByTime(LEFT_GRACE_MS)
-  expect(stop).toHaveBeenCalledTimes(1)
+  expect(t.stop).toHaveBeenCalledTimes(1)
 })
 
 it('a dropped connection waits the full grace period', () => {
-  const stop = vi.fn()
-  createLifetime({ held: () => false, onSettingsChanged: () => () => {}, clients: () => 0, onClientsChanged: () => () => {}, leftOnPurpose: () => false, stop })
+  const t = setup()
   vi.advanceTimersByTime(LEFT_GRACE_MS * 10)
-  expect(stop).not.toHaveBeenCalled()
+  expect(t.stop).not.toHaveBeenCalled()
   vi.advanceTimersByTime(IDLE_GRACE_MS)
-  expect(stop).toHaveBeenCalledTimes(1)
+  expect(t.stop).toHaveBeenCalledTimes(1)
 })

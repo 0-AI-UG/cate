@@ -1,10 +1,10 @@
 import { expect, it, vi } from 'vitest'
-import type { CallContext, RpcServer } from '@kernel/rpc/runtime'
+import type { CallContext, ConnectionInfo, RpcServer } from '@kernel/rpc/runtime'
 import type { RuntimeUpdateProgress } from '../contract'
 import type { PerfSampler } from './perf'
 import { runtimeCapabilityImpl } from './runtimeCapability'
 
-function setup(opts: { clients?: number[]; otherVersions?: number[]; busy?: boolean } = {}) {
+function setup(opts: { clients?: number[]; inWorkspaces?: string[]; otherVersions?: number[]; busy?: boolean } = {}) {
   const restart = vi.fn()
   let finish!: () => void
   let report!: (progress: RuntimeUpdateProgress) => void
@@ -19,16 +19,16 @@ function setup(opts: { clients?: number[]; otherVersions?: number[]; busy?: bool
     ],
   } as unknown as RpcServer
   const impl = runtimeCapabilityImpl({
-    runtimeId: 'r', root: '/w', machineName: 'm', machineSleeps: true, version: '2.0.4', rpc, perf: {} as PerfSampler,
+    machineId: 'm1', machineName: 'm', machineSleeps: true, version: '2.0.4', rpc,
+    workspaceClients: () => (opts.inWorkspaces ?? []).map((publicKey) => ({ compatible: true, client: { device: { name: 'd', publicKey } } }) as unknown as ConnectionInfo),
+    perf: {} as PerfSampler,
     endpoints: () => [{ kind: 'lan', address: '10.0.0.2', port: 4000 }],
     busy: () => opts.busy ?? false,
     stop: () => {},
-    whenLeft: () => ({ stops: true, otherDevices: [], work: [] }),
-    leave: () => {},
     onStopping: () => () => {},
     prepareUpdate: update,
   })
-  const ctx = { connection: { id: 1 } } as unknown as CallContext
+  const ctx = { connection: { id: 1, client: { device: { publicKey: 'f' } } } } as unknown as CallContext
   const call = (params: { version: string; build?: string; ifIdle?: boolean }) =>
     (impl.update as (p: typeof params, c: CallContext) => Promise<void>)(params, ctx)
   const progress = () => (impl.updateProgress as () => RuntimeUpdateProgress | null)()
@@ -51,17 +51,18 @@ it('validates the version and build', async () => {
 
 it('refuses an idle-only update while another client is connected or work runs', async () => {
   await expect(setup({ clients: [1, 2] }).call({ version: '2.0.5', ifIdle: true })).rejects.toMatchObject({ code: 'dirty', data: { reason: 'shared' } })
+  await expect(setup({ inWorkspaces: ['f', 'other'] }).call({ version: '2.0.5', ifIdle: true })).rejects.toMatchObject({ code: 'dirty', data: { reason: 'shared' } })
   await expect(setup({ busy: true }).call({ version: '2.0.5', ifIdle: true })).rejects.toMatchObject({ code: 'dirty', data: { reason: 'busy' } })
   // The caller itself does not count, nor a client of another version (it
   // cannot use the runtime); without ifIdle other clients do not matter.
-  const alone = setup({ otherVersions: [3] })
+  const alone = setup({ otherVersions: [3], inWorkspaces: ['f'] })
   const done = alone.call({ version: '2.0.5', ifIdle: true })
   alone.finish()
   await done
   expect(alone.update).toHaveBeenCalledWith({ version: '2.0.5' }, expect.any(Function))
 })
 
-it.each(['shared', 'busy'])('does not restart if the workspace becomes %s during installation', async (reason) => {
+it.each(['shared', 'busy'])('does not restart if the runtime becomes %s during installation', async (reason) => {
   const options = { clients: [1], busy: false }
   const runtime = setup(options)
   const done = runtime.call({ version: '2.0.5', ifIdle: true })

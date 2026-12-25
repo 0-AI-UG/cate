@@ -9,8 +9,7 @@ import { promisify } from 'node:util'
 import { build } from 'esbuild'
 import { apiCapability } from '@kernel/api/contract'
 import { RpcClient, createCapabilityProxy } from '@kernel/rpc/client'
-import { framePortOver, type ChannelEvent } from '@kernel/rpc/contract'
-import { createLifecycleBus } from '@kernel/lifecycle/contract'
+import { linkOver, type ChannelEvent } from '@kernel/rpc/contract'
 import { createLogger, installLogSink } from '@kernel/log/contract'
 import { dialLocal } from '@runtime/transports/node'
 import { workspaceCapability } from '@workspace/lifecycle/contract'
@@ -19,7 +18,8 @@ import { MAIN_WINDOW, documentCapability, type DocOp } from '@workspace/document
 import { sessionCapability } from '@panels/framework/contract'
 import { agentsCapability } from '@services/agents/contract'
 import { notificationsCapability, type NotificationEvent } from '@workspace/notifications/contract'
-import { serveWorkspace, type Daemon } from './entry'
+import { connectMachine } from '../../test/machineClient'
+import { serveMachine, type Daemon } from './entry'
 import { RUNTIME_VERSION } from '@runtime/daemon/contract'
 
 let tmp: string
@@ -52,11 +52,21 @@ afterEach(async () => {
   await fs.promises.rm(tmp, { recursive: true, force: true, maxRetries: 10 })
 })
 
-async function connect(endpoint: string, identity: ConstructorParameters<typeof RpcClient>[0]['identity']) {
+async function connect({ endpoint }: Daemon, id: string, identity: ConstructorParameters<typeof RpcClient>[0]['identity']) {
   const client = new RpcClient({ version: RUNTIME_VERSION, identity })
   clients.push(client)
-  await client.attach(framePortOver(await dialLocal(endpoint), 'stream'))
+  await client.attach(linkOver(await dialLocal(endpoint), 'stream').open(id))
   return client
+}
+
+/** Serves the machine and opens a folder as the app does. */
+async function serve(folder = root, installDir?: string) {
+  const result = await serveMachine({ cateHome: path.join(home, '.cate'), installDir, log: createLogger('test') })
+  if (result.kind !== 'serving') throw new Error('expected to serve')
+  daemon = result.daemon
+  const machine = await connectMachine(daemon.endpoint)
+  const { id, rpc: client } = await machine.openFolder(folder)
+  return { daemon, machine, id, client, workspace: daemon.workspace(id)! }
 }
 
 async function until<T>(read: () => Promise<T | undefined> | T | undefined, timeoutMs = 10_000): Promise<T> {
@@ -77,16 +87,8 @@ describe.skipIf(process.platform === 'win32')('daemon workspace', () => {
     await build({ entryPoints: ['src/cli/main.ts'], outfile: cliIn(oldInstall), platform: 'node', format: 'cjs', bundle: true })
     fs.mkdirSync(path.dirname(cliIn(nextInstall)), { recursive: true })
     fs.copyFileSync(cliIn(oldInstall), cliIn(nextInstall))
-    const start = async (installDir: string) => {
-      const result = await serveWorkspace({ root, home, installDir, lifecycle: createLifecycleBus(), log: createLogger('test') })
-      if (result.kind !== 'serving') throw new Error('expected to serve')
-      daemon = result.daemon
-      return daemon
-    }
-    const old = await start(oldInstall)
-    const client = await connect(old.endpoint, {
-      client: { clientId: 'c1', device: { name: 'laptop', publicKey: 'fp' }, features: [] },
-    })
+    const old = await serve(root, oldInstall)
+    const { client } = old
     await createCapabilityProxy(client, workspaceCapability).setTrust({ trusted: true })
     await createCapabilityProxy(client, documentCapability).apply({ op: {
       kind: 'addPanel',
@@ -99,48 +101,40 @@ describe.skipIf(process.platform === 'win32')('daemon workspace', () => {
     await api.call({ method: 'cate.terminal.press', args: { panelId: 'term-1', keys: 'enter' } })
     const token = await until(async () => {
       const read = await api.call({ method: 'cate.terminal.read', args: { panelId: 'term-1' } }) as { text: string }
-      return /TOK=([A-Za-z0-9_-]{20,})/.exec(read.text)?.[1]
+      return /TOK=([a-z2-7]{16}\.[A-Za-z0-9_-]{20,})/.exec(read.text)?.[1]
     })
     const env = {
       ...process.env,
-      PATH: `${path.join(old.paths.terminalCli, 'panels', 'term-1')}${path.delimiter}${process.env.PATH}`,
-      CATE_SOCKET: old.endpoint,
+      PATH: `${path.join(old.workspace.paths.terminalCli, 'panels', 'term-1')}${path.delimiter}${process.env.PATH}`,
+      CATE_SOCKET: old.daemon.endpoint,
       CATE_TOKEN: token,
     }
     const cli = () => promisify(execFile)('/bin/sh', ['-c', 'cate version'], { env, timeout: 10_000 })
     const before = await cli()
     expect(before.stdout.trim()).toMatch(/^\d+$/)
 
-    await old.stop({ kind: 'update', version: 'next', installDir: nextInstall })
+    await old.daemon.stop({ kind: 'update', version: 'next', installDir: nextInstall })
     fs.rmSync(oldInstall, { recursive: true, force: true })
-    const next = await start(nextInstall)
-    await expect(connect(next.endpoint, { caller: { token } })).rejects.toThrow(/unknown or revoked/)
+    const next = await serve(root, nextInstall)
+    await expect(connect(next.daemon, next.id, { caller: { token } })).rejects.toThrow(/unknown or revoked/)
     // The same panel was restored. Replay its saved PATH and old token with
     // the real CLI and socket: the current launcher must supply a new token.
     expect((await cli()).stdout).toBe(before.stdout)
   }, 30_000)
 
   it('tells a client that connects later which unreadable file was reset, and where the old one went', async () => {
-    const serve = async () => {
-      const result = await serveWorkspace({ root, home, lifecycle: createLifecycleBus(), log: createLogger('test') })
-      if (result.kind !== 'serving') throw new Error('expected to serve')
-      return daemon = result.daemon
-    }
     const first = await serve()
-    await first.stop({ kind: 'signal' })
-    fs.writeFileSync(first.paths.document, '{ not json')
-    const second = await serve()
-
-    const client = await connect(second.endpoint, {
-      client: { clientId: 'late', device: { name: 'laptop', publicKey: 'fp' }, features: [] },
-    })
+    await first.daemon.stop({ kind: 'signal' })
+    const { document } = first.workspace.paths
+    fs.writeFileSync(document, '{ not json')
+    const { client } = await serve()
     const heard: NotificationEvent[] = []
     createCapabilityProxy(client, notificationsCapability).events().onEvent((event) => { heard.push(event) })
     const warning = await until(() => heard.find((event) => event.kind === 'runtime.warning'))
-    const backup = fs.readdirSync(path.dirname(second.paths.document))
-      .find((name) => name.startsWith('document.json') && fs.readFileSync(path.join(path.dirname(second.paths.document), name), 'utf8') === '{ not json')
+    const backup = fs.readdirSync(path.dirname(document))
+      .find((name) => name.startsWith('document.json') && fs.readFileSync(path.join(path.dirname(document), name), 'utf8') === '{ not json')
     expect(backup).toBeDefined()
-    expect(warning.body).toContain(second.paths.document)
+    expect(warning.body).toContain(document)
     expect(warning.body).toContain(backup)
   })
 
@@ -149,11 +143,8 @@ describe.skipIf(process.platform === 'win32')('daemon workspace', () => {
     fs.writeFileSync(path.join(root, 'new.txt'), 'x')
     const link = path.join(tmp, 'link')
     fs.symlinkSync(root, link)
-    const result = await serveWorkspace({ root: link, home, lifecycle: createLifecycleBus(), log: createLogger('test') })
-    if (result.kind !== 'serving') throw new Error('expected to serve')
-    daemon = result.daemon
-    expect((await serveWorkspace({ root, home, lifecycle: createLifecycleBus(), log: createLogger('test') })).kind).not.toBe('serving')
-    const client = await connect(daemon.endpoint, { client: { clientId: 'c1', device: { name: 'laptop', publicKey: 'fp' }, features: [] } })
+    const { client, machine, id } = await serve(link)
+    expect((await machine.openFolder(root)).id).toBe(id)
     const workspace = createCapabilityProxy(client, workspaceCapability)
     await workspace.setTrust({ trusted: true })
     const info = await workspace.info()
@@ -163,14 +154,7 @@ describe.skipIf(process.platform === 'win32')('daemon workspace', () => {
   })
 
   it('serves the document, sessions and the cate API to clients and CLI callers', async () => {
-    const result = await serveWorkspace({ root, home, lifecycle: createLifecycleBus(), log: createLogger('test') })
-    if (result.kind !== 'serving') throw new Error('expected to serve')
-    daemon = result.daemon
-    const { endpoint } = daemon
-
-    const client = await connect(endpoint, {
-      client: { clientId: 'c1', device: { name: 'laptop', publicKey: 'fp' }, features: [] },
-    })
+    const { daemon: served, client, id } = await serve()
     const workspace = createCapabilityProxy(client, workspaceCapability)
     const document = createCapabilityProxy(client, documentCapability)
     const session = createCapabilityProxy(client, sessionCapability)
@@ -211,10 +195,10 @@ describe.skipIf(process.platform === 'win32')('daemon workspace', () => {
     await api.call({ method: 'cate.terminal.press', args: { panelId: 'term-1', keys: 'enter' } })
     const token = await until(async () => {
       const read = await api.call({ method: 'cate.terminal.read', args: { panelId: 'term-1' } }) as { text: string }
-      return /TOK=([A-Za-z0-9_-]{20,})/.exec(read.text)?.[1]
+      return /TOK=([a-z2-7]{16}\.[A-Za-z0-9_-]{20,})/.exec(read.text)?.[1]
     })
 
-    const cli = await connect(endpoint, { caller: { token } })
+    const cli = await connect(served, id, { caller: { token } })
     const cliApi = createCapabilityProxy(cli, apiCapability)
     await expect(cliApi.call({ method: 'cate.version' })).resolves.toEqual(expect.any(Number))
     // A caller reaches only the `api` capability.
@@ -228,9 +212,7 @@ describe.skipIf(process.platform === 'win32')('daemon workspace', () => {
   }, 30_000)
 
   it('refuses a caller with an unknown token', async () => {
-    const result = await serveWorkspace({ root, home, lifecycle: createLifecycleBus(), log: createLogger('test') })
-    if (result.kind !== 'serving') throw new Error('expected to serve')
-    daemon = result.daemon
-    await expect(connect(daemon.endpoint, { caller: { token: 'nope' } })).rejects.toThrow()
+    const { daemon: served, id } = await serve()
+    await expect(connect(served, id, { caller: { token: `${id}.nope` } })).rejects.toThrow()
   })
 })

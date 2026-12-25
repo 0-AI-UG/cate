@@ -8,23 +8,24 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { build } from 'esbuild'
 import { apiCapability } from '@kernel/api/contract'
-import { createLifecycleBus } from '@kernel/lifecycle/contract'
 import { createLogger } from '@kernel/log/contract'
-import { RpcClient, createCapabilityProxy } from '@kernel/rpc/client'
-import { framePortOver } from '@kernel/rpc/contract'
+import { createCapabilityProxy, type RpcClient } from '@kernel/rpc/client'
 import { sessionCapability } from '@panels/framework/contract'
-import { RUNTIME_VERSION } from '@runtime/daemon/contract'
-import { dialLocal } from '@runtime/transports/node'
 import { MAIN_WINDOW, documentCapability, type DocChange, type DocOp, type PanelRecord } from '@workspace/document/contract'
 import { workspaceCapability } from '@workspace/lifecycle/contract'
-import { serveWorkspace, type Daemon } from '../runtime/daemon/entry'
+import type { Workspace } from '../runtime/daemon/compose/workspace'
+import { serveMachine, type Daemon } from '../runtime/daemon/entry'
+import { connectMachine, type MachineClient } from './machineClient'
 import { envOutsideCate } from './outsideCate'
 
 export interface CliResult { code: number; out: string; err: string }
 
 export interface CliDaemon {
   daemon: Daemon
-  /** A connected client, as the app is one. */
+  /** The workspace the client has open. */
+  workspace: Workspace
+  /** A connected client, as the app is one, and its channel in the workspace. */
+  machine: MachineClient
   client: RpcClient
   /** Changes the document, as this client does. */
   apply(change: DocChange): Promise<unknown>
@@ -65,21 +66,20 @@ export async function until(check: () => unknown, what: string, timeoutMs = 20_0
 
 let counter = 0
 
-/** Serves `root` as a trusted workspace, network access on loopback only.
- *  Cate's own data goes under `home`. */
-export async function startCliDaemon({ root, install, home = process.env.HOME! }: { root: string; install: string; home?: string }): Promise<CliDaemon> {
-  const result = await serveWorkspace({
-    root,
-    home,
+/** Serves a machine with `root` open as a trusted workspace, network access on
+ *  loopback only. Cate's own data goes to `cateHome`. */
+export async function startCliDaemon({ root, install, cateHome = path.join(process.env.HOME!, '.cate') }: { root: string; install: string; cateHome?: string }): Promise<CliDaemon> {
+  const result = await serveMachine({
+    cateHome,
     installDir: install,
-    lifecycle: createLifecycleBus(),
     log: createLogger('test'),
     lan: { host: '127.0.0.1', port: 0, advertise: false, addresses: (port) => [`127.0.0.1:${port}`] },
   })
   if (result.kind !== 'serving') throw new Error('expected to serve')
   const { daemon } = result
-  const client = new RpcClient({ version: RUNTIME_VERSION, identity: { client: { clientId: 'c1', device: { name: 'laptop', publicKey: 'fp' }, features: [] } } })
-  await client.attach(framePortOver(await dialLocal(daemon.endpoint), 'stream'))
+  const machine = await connectMachine(daemon.endpoint)
+  const { id: workspaceId, rpc: client } = await machine.openFolder(root)
+  const workspace = daemon.workspace(workspaceId)!
   await createCapabilityProxy(client, workspaceCapability).setTrust({ trusted: true })
 
   const api = createCapabilityProxy(client, apiCapability)
@@ -92,11 +92,11 @@ export async function startCliDaemon({ root, install, home = process.env.HOME! }
     await type(id, `printf '%s%s\\n' TOK= "$CATE_TOKEN"`)
     await press(id, 'enter')
     let token: string | undefined
-    await until(async () => (token = /TOK=([A-Za-z0-9_-]{20,})/.exec(await screen(id))?.[1]), 'the shell')
+    await until(async () => (token = /TOK=([a-z2-7]{16}\.[A-Za-z0-9_-]{20,})/.exec(await screen(id))?.[1]), 'the shell')
     const env = envOutsideCate()
     return {
       ...env,
-      PATH: `${path.join(daemon.paths.terminalCli, 'panels', id)}${path.delimiter}${env.PATH}`,
+      PATH: `${path.join(workspace.paths.terminalCli, 'panels', id)}${path.delimiter}${env.PATH}`,
       CATE_SOCKET: daemon.endpoint,
       CATE_TOKEN: token,
     }
@@ -106,5 +106,5 @@ export async function startCliDaemon({ root, install, home = process.env.HOME! }
     for await (const event of createCapabilityProxy(client, documentCapability).subscribe({})) if (event.kind === 'doc') return event.doc.panels[panelId]
     throw new Error('the document did not arrive')
   }
-  return { daemon, client, apply, op, panel, shell, screen, type, press }
+  return { daemon, workspace, machine, client, apply, op, panel, shell, screen, type, press }
 }

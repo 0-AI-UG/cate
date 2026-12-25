@@ -39,7 +39,7 @@ export interface TrustGate {
   requireTrusted(): void
 }
 
-/** The workspace settings the agents service reads. */
+/** The machine settings the agents service reads. */
 export interface AgentsSettingsReader {
   agentHookInjection(): AgentHookConfig
   panelRelationsEnabled(): boolean

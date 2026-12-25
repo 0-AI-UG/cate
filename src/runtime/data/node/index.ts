@@ -2,12 +2,10 @@ export {
   canonicalRoot,
   cateHome,
   ensureLocalEndpoint,
-  ensureLocalEndpointFor,
   localEndpoint,
-  localEndpointFor,
-  runtimeIdFor,
+  machineDir,
   shortSocketDir,
   workspaceDataDir,
-  workspacesDir,
+  workspaceIdFor,
 } from './paths'
-export { liveRuntimes, pidAlive, readRuntimeInfo, socketAnswers, type LiveRuntime } from './liveRuntimes'
+export { pidAlive, readRuntimeInfo, socketAnswers } from './liveness'

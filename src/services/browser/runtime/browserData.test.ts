@@ -14,7 +14,7 @@ let secrets: ReturnType<typeof openSecretsFile>
 
 beforeEach(async () => {
   dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'cate-browser-data-')))
-  secrets = openSecretsFile(dir)
+  secrets = openSecretsFile(dataPaths(dir).secrets)
   secrets.load()
   service = createBrowserDataRuntime({
     dataPaths: dataPaths(dir),
