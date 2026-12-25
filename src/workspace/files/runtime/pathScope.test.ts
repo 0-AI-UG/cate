@@ -42,6 +42,16 @@ describe('path scope', () => {
     }
   })
 
+  test('the machine folder beside the workspaces is never written, also with the home folder open', async () => {
+    const cateHome = path.join(rootDir, '.cate')
+    const key = path.join(cateHome, 'machine', 'secrets.json')
+    await fs.mkdir(path.dirname(key), { recursive: true })
+    await fs.writeFile(key, '{}')
+    const home = createPathScope({ root: rootDir, dataDir: path.join(cateHome, 'workspaces', 'abcdefghijklmnop') })
+    await expect(home.entry(key)).rejects.toThrow(/read-only/)
+    home.dispose()
+  })
+
   test('the workspace data is never written, created, removed or moved', async () => {
     await fs.writeFile(path.join(dataDir, 'secrets.json'), '{}')
     for (const p of [path.join(dataDir, 'secrets.json'), path.join(dataDir, 'screenshots', 'a.png'), dataDir]) {

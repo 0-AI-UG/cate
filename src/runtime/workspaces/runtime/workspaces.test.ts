@@ -11,6 +11,7 @@ import { duplexPair } from '../../../test/duplexPair'
 import type { KeepRunningTrigger } from '../../daemon/contract'
 import { createBusyRegistry, type BusyRegistry } from './busy'
 import { createWorkspaces, type Workspaces } from './workspaces'
+import { workspacesCapabilityImpl } from './workspacesCapability'
 import { openWorkspacesFile } from './workspacesFile'
 
 let dir: string
@@ -160,4 +161,16 @@ describe('the list', () => {
     await join(id)
     expect(isOpen(id)).toBe(true)
   })
+})
+
+it('lists and creates folders of the machine', async () => {
+  const { listFolders, createFolder } = workspacesCapabilityImpl(workspaces)
+  const ctx = {} as never
+  fs.mkdirSync(path.join(root, 'b'))
+  fs.mkdirSync(path.join(root, '.hidden'))
+  fs.writeFileSync(path.join(root, 'file'), '')
+  expect(await createFolder({ path: path.join(root, 'a dir', 'deep') }, ctx)).toEqual({ path: path.join(root, 'a dir', 'deep') })
+  expect(await listFolders({ path: root }, ctx)).toEqual({ path: root, dirs: ['a dir', 'b', '.hidden'] })
+  expect((await listFolders({ path: '~' }, ctx)).path).toBe(fs.realpathSync(os.homedir()))
+  await expect(async () => listFolders({ path: path.join(root, 'nope') }, ctx)).rejects.toThrow(/is not a folder/)
 })
