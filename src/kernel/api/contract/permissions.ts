@@ -10,7 +10,7 @@ export const CLI_CONTROL_KEY = 'cliControlEnabled'
 export type ApiAccess = 'read' | 'control'
 
 export interface CliOptIn {
-  /** The workspace setting that turns it on. */
+  /** The machine setting that turns it on. */
   key: string
   /** Stable error slug returned while it is off. */
   code: string
@@ -41,7 +41,7 @@ export const CLI_CONTROL_DISABLED_MESSAGE =
 /**
  * Checks the master switch, the control switch for `control` methods and
  * the method's opt-in, if any. Returns the denial text, or null when
- * allowed. `setting` reads a workspace setting; anything but `true` counts
+ * allowed. `setting` reads a machine setting; anything but `true` counts
  * as off.
  */
 export function cliAccessDenied(access: ApiAccess, setting: (key: string) => unknown, optIn?: CliOptIn): string | null {

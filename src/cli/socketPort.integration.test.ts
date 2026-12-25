@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { afterEach, describe, expect, it } from 'vitest'
-import { framePortOver, type ByteDuplex } from '@kernel/rpc/contract'
+import { linkOver } from '@kernel/rpc/contract'
 import { RpcServer } from '@kernel/rpc/runtime'
 import { apiCapability, CATE_API_VERSION } from '@kernel/api/contract'
 import { ApiRouter, ApiTokenRegistry, acceptCallerHello, apiCapabilityImpl, registerKernelApi } from '@kernel/api/runtime'
@@ -11,17 +11,10 @@ import { runCli, type CliDeps } from './engine'
 import { connectSocket } from './socketPort'
 import { CATE_API } from '@panels/api'
 import { createLifecycleBus } from '@kernel/lifecycle/contract'
+import { socketDuplex } from '@runtime/transports/node'
 import { RUNTIME_VERSION } from '@runtime/daemon/contract'
 
-function serverDuplex(socket: net.Socket): ByteDuplex {
-  return {
-    write: (bytes) => { socket.write(bytes) },
-    onData: (listener) => { socket.on('data', (c: Buffer) => listener(new Uint8Array(c.buffer, c.byteOffset, c.byteLength))) },
-    onClose: (listener) => { socket.on('close', () => listener()) },
-    close: () => { socket.destroy() },
-  }
-}
-
+const WORKSPACE = 'abcdefghijklmnop'
 const cleanups: Array<() => void> = []
 afterEach(() => { while (cleanups.length) cleanups.pop()!() })
 
@@ -30,7 +23,7 @@ async function startRuntime(settings: Record<string, unknown>) {
   // Windows has no Unix socket files: the runtime listens on a named pipe there.
   const socketPath = process.platform === 'win32' ? `\\\\.\\pipe\\${path.basename(dir)}` : path.join(dir, 's.sock')
   const panels = [{ id: 'term-123456789', type: 'terminal' }]
-  const tokens = new ApiTokenRegistry()
+  const tokens = new ApiTokenRegistry(WORKSPACE)
   const router = new ApiRouter({
     namespaces: CATE_API,
     document: { panel: (id) => panels.find((p) => p.id === id), panels: () => panels },
@@ -42,7 +35,9 @@ async function startRuntime(settings: Record<string, unknown>) {
   registerKernelApi(router)
   const rpc = new RpcServer({ lifecycle: createLifecycleBus(), version: RUNTIME_VERSION, acceptHello: (hello) => acceptCallerHello(router, hello) })
   rpc.register(apiCapability, apiCapabilityImpl(router))
-  const server = net.createServer((socket) => rpc.serve(framePortOver(serverDuplex(socket), 'stream')))
+  const server = net.createServer((socket) => {
+    linkOver(socketDuplex(socket), 'stream', (id, channel) => id === WORKSPACE ? rpc.serve(channel) : channel.close())
+  })
   await new Promise<void>((resolve) => server.listen(socketPath, resolve))
   cleanups.push(() => {
     rpc.close()
@@ -89,13 +84,18 @@ describe('cate CLI over the local socket', () => {
 
   it('refuses an unknown token at hello', async () => {
     const { socketPath } = await startRuntime({ cliEnabled: true })
-    const result = await cli(['version'], { CATE_SOCKET: socketPath, CATE_TOKEN: 'forged' })
+    const result = await cli(['version'], { CATE_SOCKET: socketPath, CATE_TOKEN: `${WORKSPACE}.forged` })
     expect(result.code).toBe(3)
     expect(result.err[0]).toMatch(/unknown or revoked cate token/)
   })
 
+  it('refuses a token that names no workspace', async () => {
+    const { socketPath } = await startRuntime({ cliEnabled: true })
+    expect(await cli(['version'], { CATE_SOCKET: socketPath, CATE_TOKEN: 'forged' })).toMatchObject({ code: 3 })
+  })
+
   it('reports an unreachable socket', async () => {
-    const result = await cli(['version'], { CATE_SOCKET: path.join(os.tmpdir(), 'no-such-cate.sock'), CATE_TOKEN: 't' })
+    const result = await cli(['version'], { CATE_SOCKET: path.join(os.tmpdir(), 'no-such-cate.sock'), CATE_TOKEN: `${WORKSPACE}.t` })
     expect(result.code).toBe(3)
     expect(result.err[0]).toMatch(/cannot reach the workspace runtime/)
   })

@@ -8,10 +8,12 @@
 # desktop app installs too), makes it the current install and puts a `cate`
 # launcher in ~/.local/bin. The launcher runs whatever install
 # ~/.cate/runtime/current names, so a `runtime.update` carries it along.
-# Then `cate serve [path] [--connect]` serves a workspace to paired devices.
+# Then `cate serve [folder...] [--connect]` serves this machine to paired
+# devices.
 #
 # CATE_VERSION=2.0.4 picks a release (default: the latest). CATE_BIN_DIR picks
-# where the `cate` launcher goes (default: ~/.local/bin).
+# where the `cate` launcher goes (default: ~/.local/bin). CATE_HOME picks the
+# Cate folder (default: ~/.cate).
 #
 # Names must match src/runtime/daemon/contract/install.ts (tarballName,
 # releaseUrl, checksumUrl, installLayout, INSTALL_MARKER, BUILD_FILE,
@@ -63,7 +65,8 @@ version=${version#v}
 
 tarball="cate-runtime-$version-$target.tgz"
 url="https://github.com/$OWNER/$REPO/releases/download/v$version/$tarball"
-runtime_dir="$HOME/.cate/runtime"
+cate_home="${CATE_HOME:-$HOME/.cate}"
+runtime_dir="$cate_home/runtime"
 bin_dir="${CATE_BIN_DIR:-$HOME/.local/bin}"
 
 sha256() {
@@ -74,7 +77,7 @@ sha256() {
 }
 
 mkdir -p "$runtime_dir"
-chmod 700 "$HOME/.cate"
+chmod 700 "$cate_home"
 tmp=$(mktemp -d "$runtime_dir/.install-$$-XXXXXX")
 trap 'rm -rf "$tmp"' EXIT INT TERM
 echo "Downloading $tarball"
@@ -109,7 +112,7 @@ mkdir -p "$bin_dir"
 rm -f "$bin_dir/cate"
 cat >"$bin_dir/cate" <<'LAUNCHER'
 #!/bin/sh
-dir="$HOME/.cate/runtime"
+dir="${CATE_HOME:-$HOME/.cate}/runtime"
 build=$(tr -d "[:space:]" 2>/dev/null <"$dir/current") || build=
 [ -n "$build" ] && [ -x "$dir/$build/cate/bin/cate" ] || {
   echo "cate: no Cate runtime is installed; run the install script again" >&2

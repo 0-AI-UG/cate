@@ -40,7 +40,7 @@ function setup(panels: ApiPanelInfo[] = []) {
     if (method === 'slow') return new Promise(() => {})
     return { panelId, method }
   })
-  const tokens = new ApiTokenRegistry(() => `tok-${Math.random()}`)
+  const tokens = new ApiTokenRegistry('ws', () => `tok-${Math.random()}`)
   const router = new ApiRouter({
     namespaces: [versionApi, terminalLike, panelLike],
     document: {
@@ -256,7 +256,7 @@ describe('target resolution', () => {
 describe('ApiTokenRegistry', () => {
   it('issues tokens naming the calling panel and revokes by panel', () => {
     let n = 0
-    const tokens = new ApiTokenRegistry(() => `t${++n}`)
+    const tokens = new ApiTokenRegistry('ws', () => `t${++n}`)
     const a = tokens.issue({ kind: 'cli', panelId: 'p1' })
     const b = tokens.issue({ kind: 'cli', panelId: 'p2', placementGroupId: 'g' })
     expect(tokens.resolve(a.token)).toMatchObject({ kind: 'cli', panelId: 'p1', placementGroupId: 'p1' })

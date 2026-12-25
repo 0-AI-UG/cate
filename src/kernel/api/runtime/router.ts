@@ -37,7 +37,7 @@ export interface ApiSessionHost {
   handleApi(panelId: string, method: string, args: Record<string, unknown>, ctx: ApiSessionContext): Promise<unknown>
 }
 
-/** Reads workspace settings (the `cli*Enabled` keys). */
+/** Reads machine settings (the `cli*Enabled` keys). */
 export interface ApiSettingsReader {
   get(key: string): unknown
 }
