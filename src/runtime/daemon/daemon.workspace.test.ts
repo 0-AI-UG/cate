@@ -117,6 +117,8 @@ describe.skipIf(process.platform === 'win32')('daemon workspace', () => {
     fs.rmSync(oldInstall, { recursive: true, force: true })
     const next = await serve(root, nextInstall)
     await expect(connect(next.daemon, next.id, { caller: { token } })).rejects.toThrow(/unknown or revoked/)
+    // Its shell, and with it the launcher, comes up in the background.
+    await next.workspace.host.started('term-1')
     // The same panel was restored. Replay its saved PATH and old token with
     // the real CLI and socket: the current launcher must supply a new token.
     expect((await cli()).stdout).toBe(before.stdout)

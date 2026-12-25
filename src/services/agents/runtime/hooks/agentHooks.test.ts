@@ -199,7 +199,7 @@ describe('agentHooks capability', () => {
     const cwd = path.join(tmpDir('windows-workspace'), 'workspace with spaces')
     mkdirSync(cwd)
     const env = await cap.envForPty('rpty-windows-bridge', { PATH: process.env.PATH ?? '' })
-    await cap.prepareWorkspace(cwd, { 'claude-code': 'on' })
+    await cap.prepareWorkspace(cwd, { 'claude-code': 'on' }, undefined, 'claude-code')
 
     const settings = JSON.parse(readFileSync(path.join(cwd, '.claude', 'settings.local.json'), 'utf-8')) as {
       hooks: { SessionStart: Array<{ hooks: Array<{ command: string }> }> }
@@ -727,7 +727,7 @@ describe('agentHooks capability', () => {
     expect(existsSync(path.join(worktreeCwd, '.codex'))).toBe(false)
   })
 
-  test("'on' injects with no pre-existing folder; 'off' strips our entries but keeps the user's", async () => {
+  test("'on' adds our entries to the user's settings; 'off' strips ours and keeps theirs", async () => {
     const cap = makeCap()
     const cwd = tmpDir('ws-onoff')
     mkdirSync(path.join(cwd, '.git'))

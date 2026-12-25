@@ -128,8 +128,12 @@ describe('CanvasView', () => {
     }
     underPointer()
     act(() => { surface.dispatchEvent(new WheelEvent('wheel', { ...at, ctrlKey: true, deltaY: 40 })) })
-    await frames(40)
-    expect(state().zoomLevel).toBeLessThan(0.7)
+    await act(() => vi.waitFor(() => expect(state().zoomLevel).toBeLessThan(0.7)))
+    // The zoom glides: until it stands still.
+    for (let last = NaN; last !== state().zoomLevel;) {
+      last = state().zoomLevel
+      await frames()
+    }
     underPointer()
     const before = state().viewportOffset
     act(() => { surface.dispatchEvent(new WheelEvent('wheel', { ...at, deltaX: 0, deltaY: 150 })) })

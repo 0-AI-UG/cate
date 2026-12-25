@@ -27,7 +27,8 @@ let started: string[]
 
 beforeEach(() => {
   installLogSink(() => {})
-  dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cate-ws-')))
+  // Native: on Windows only that expands a short name (RUNNER~1).
+  dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'cate-ws-')))
   root = path.join(dir, 'w')
   fs.mkdirSync(root)
   closed = []
