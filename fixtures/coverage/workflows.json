@@ -24500,14 +24500,6 @@
         {
           "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
           "test": "authenticated_agent_edit_history_survives_terminal_close_and_restart"
-        },
-        {
-          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
-          "test": "legacy_codex_command_wrapped_patch_binds_renames_and_rejects_escape"
-        },
-        {
-          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture.rs",
-          "test": "codex_delete_does_not_invent_the_deleted_file_contents"
         }
       ]
     },
@@ -24854,32 +24846,14 @@
             "line": 112,
             "column": 1
           },
-          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
-          "test": "native_multiline_edits_and_creations_keep_exact_changed_line_counts"
-        },
-        {
-          "source": {
-            "line": 112,
-            "column": 1
-          },
-          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
-          "test": "codex_app_server_file_change_keeps_the_deleted_rows"
+          "exclusion": "Electron PR #889 (5cec6554c) records edits by snapshots of the checkout during tool calls and reads no edit payload any more. Rust follows it."
         },
         {
           "source": {
             "line": 87,
             "column": 3
           },
-          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
-          "test": "edit_fragments_keep_unchanged_context_and_writes_keep_unavailable_file_identity"
-        },
-        {
-          "source": {
-            "line": 87,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
-          "test": "codex_structured_edit_response_retains_before_after_and_unchanged_context"
+          "exclusion": "Electron PR #889 (5cec6554c) records edits by snapshots of the checkout during tool calls and reads no edit payload any more. Rust follows it."
         }
       ],
       "targets": [
@@ -24970,12 +24944,16 @@
           "test": "installed_opencode_records_its_native_edit"
         },
         {
-          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
-          "test": "legacy_codex_command_wrapped_patch_binds_renames_and_rejects_escape"
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_capture.rs",
+          "test": "every_cli_records_each_turns_changes_once_and_nothing_between_turns"
         },
         {
-          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture.rs",
-          "test": "opencode_captures_only_completed_matching_session_edit_parts"
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_capture.rs",
+          "test": "a_hook_without_a_session_records_nothing"
+        },
+        {
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_capture.rs",
+          "test": "a_call_that_never_reported_its_end_is_over_with_its_turn"
         }
       ]
     },
@@ -24996,75 +24974,11 @@
         },
         {
           "source": {
-            "line": 88,
-            "column": 1
-          },
-          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture.rs",
-          "test": "claude_edit_keeps_the_reported_fragment_and_checks_path_scope"
-        },
-        {
-          "source": {
-            "line": 108,
-            "column": 1
-          },
-          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
-          "test": "legacy_codex_command_wrapped_patch_binds_renames_and_rejects_escape"
-        },
-        {
-          "source": {
-            "line": 114,
-            "column": 1
-          },
-          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
-          "test": "legacy_codex_command_wrapped_patch_binds_renames_and_rejects_escape"
-        },
-        {
-          "source": {
             "line": 114,
             "column": 1
           },
           "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
           "test": "authenticated_agent_edit_history_survives_terminal_close_and_restart"
-        },
-        {
-          "source": {
-            "line": 133,
-            "column": 1
-          },
-          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture.rs",
-          "test": "codex_delete_does_not_invent_the_deleted_file_contents"
-        },
-        {
-          "source": {
-            "line": 103,
-            "column": 1
-          },
-          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
-          "test": "unified_agent_patch_decodes_an_octal_utf8_file_name"
-        },
-        {
-          "source": {
-            "line": 138,
-            "column": 1
-          },
-          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
-          "test": "legacy_opencode_whole_file_write_preserves_unavailable_evidence"
-        },
-        {
-          "source": {
-            "line": 148,
-            "column": 1
-          },
-          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
-          "test": "legacy_fragment_lines_preserve_empty_rows_without_a_trailing_sentinel"
-        },
-        {
-          "source": {
-            "line": 148,
-            "column": 1
-          },
-          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
-          "test": "fragment_totals_count_only_changed_rows"
         },
         {
           "source": {
@@ -25081,6 +24995,48 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
           "test": "four_independent_native_edit_reporters_retain_exact_records_after_restart"
+        },
+        {
+          "source": {
+            "line": 88,
+            "column": 1
+          },
+          "exclusion": "Electron PR #889 (5cec6554c) records edits by snapshots of the checkout during tool calls and reads no edit payload any more. Rust follows it."
+        },
+        {
+          "source": {
+            "line": 108,
+            "column": 1
+          },
+          "exclusion": "Electron PR #889 (5cec6554c) records edits by snapshots of the checkout during tool calls and reads no edit payload any more. Rust follows it."
+        },
+        {
+          "source": {
+            "line": 133,
+            "column": 1
+          },
+          "exclusion": "Electron PR #889 (5cec6554c) records edits by snapshots of the checkout during tool calls and reads no edit payload any more. Rust follows it."
+        },
+        {
+          "source": {
+            "line": 103,
+            "column": 1
+          },
+          "exclusion": "Electron PR #889 (5cec6554c) records edits by snapshots of the checkout during tool calls and reads no edit payload any more. Rust follows it."
+        },
+        {
+          "source": {
+            "line": 138,
+            "column": 1
+          },
+          "exclusion": "Electron PR #889 (5cec6554c) records edits by snapshots of the checkout during tool calls and reads no edit payload any more. Rust follows it."
+        },
+        {
+          "source": {
+            "line": 148,
+            "column": 1
+          },
+          "exclusion": "Electron PR #889 (5cec6554c) records edits by snapshots of the checkout during tool calls and reads no edit payload any more. Rust follows it."
         }
       ],
       "targets": [
@@ -25160,12 +25116,7 @@
           "repeated": true
         }
       ],
-      "foundation_tests": [
-        {
-          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
-          "test": "legacy_fragment_lines_preserve_empty_rows_without_a_trailing_sentinel"
-        }
-      ]
+      "foundation_tests": []
     },
     {
       "id": "src/services/agents/runtime/changes/store.test.ts",
@@ -25224,30 +25175,6 @@
         },
         {
           "source": {
-            "line": 92,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
-          "test": "legacy_unified_patch_keeps_safe_files_deletions_and_quoted_paths"
-        },
-        {
-          "source": {
-            "line": 100,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
-          "test": "legacy_claude_write_without_a_before_image_still_records_the_file"
-        },
-        {
-          "source": {
-            "line": 107,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
-          "test": "legacy_claude_structured_patch_keeps_the_exact_fragment"
-        },
-        {
-          "source": {
             "line": 113,
             "column": 3
           },
@@ -25282,6 +25209,27 @@
             "column": 3
           },
           "exclusion": "Electron PR #877 (95968eb95) retired live Cursor, Grok and Kiro support. Rust removed it in 064bb306c. Previously recorded edits remain readable."
+        },
+        {
+          "source": {
+            "line": 92,
+            "column": 3
+          },
+          "exclusion": "Electron PR #889 (5cec6554c) records edits by snapshots of the checkout during tool calls and reads no edit payload any more. Rust follows it."
+        },
+        {
+          "source": {
+            "line": 100,
+            "column": 3
+          },
+          "exclusion": "Electron PR #889 (5cec6554c) records edits by snapshots of the checkout during tool calls and reads no edit payload any more. Rust follows it."
+        },
+        {
+          "source": {
+            "line": 107,
+            "column": 3
+          },
+          "exclusion": "Electron PR #889 (5cec6554c) records edits by snapshots of the checkout during tool calls and reads no edit payload any more. Rust follows it."
         }
       ],
       "targets": [
@@ -25419,14 +25367,6 @@
       ],
       "foundation_tests": [
         {
-          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
-          "test": "legacy_codex_command_wrapped_patch_binds_renames_and_rejects_escape"
-        },
-        {
-          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture.rs",
-          "test": "claude_edit_keeps_the_reported_fragment_and_checks_path_scope"
-        },
-        {
           "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
           "test": "matching_commit_names_each_captured_change_and_survives_restart"
         },
@@ -25449,6 +25389,22 @@
         {
           "path": "crates/cate-engine/src/workspace/trust/agent_edits.rs",
           "test": "the_former_history_file_becomes_one_file_per_record"
+        },
+        {
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_capture.rs",
+          "test": "two_agents_writes_are_told_apart_by_time_and_marked_when_both_ran"
+        },
+        {
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_capture.rs",
+          "test": "an_agent_that_quit_in_a_call_writes_nothing_more"
+        },
+        {
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_capture.rs",
+          "test": "a_runtime_that_stops_in_a_call_keeps_its_records_and_goes_on_later"
+        },
+        {
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_capture.rs",
+          "test": "a_failed_snapshot_does_not_end_the_recording"
         }
       ]
     },
