@@ -3,15 +3,17 @@ import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { defineCapability, framePortOver, method } from '@kernel/rpc/contract'
+import { defineCapability, linkOver, method } from '@kernel/rpc/contract'
 import { RpcClient, createCapabilityProxy } from '@kernel/rpc/client'
 import { RpcServer } from '@kernel/rpc/runtime'
 import { createLifecycleBus } from '@kernel/lifecycle/contract'
 import { dialLocal } from './node'
-import { acquireRuntimeSocket } from '@runtime/data/runtime'
-import { serveLocal } from './runtime'
+import { acquireRuntimeSocket, ensureMachineDir } from '@runtime/data/runtime'
+import { serveLocal, type ChannelServer } from './runtime'
 
 const pingCap = defineCapability('ping', { methods: { ping: method<void, string>() } })
+
+const channelsOf = (rpc: RpcServer): ChannelServer => ({ machine: (channel) => rpc.serve(channel), workspace: (_id, channel) => channel.close() })
 
 let dir: string
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cate-t-')) })
@@ -22,10 +24,10 @@ it.skipIf(process.platform === 'win32')('holds connections that arrive before op
   const server = net.createServer()
   await new Promise<void>((resolve) => server.listen(endpoint, resolve))
   const rpc = new RpcServer({ version: 'test', lifecycle: createLifecycleBus() })
-  const listener = serveLocal(server, rpc)
+  const listener = serveLocal(server, channelsOf(rpc))
 
   const client = new RpcClient({ version: 'test', identity: { client: { clientId: 'c1', device: { name: 'test', publicKey: 'fp' }, features: [] } } })
-  const ready = client.attach(framePortOver(await dialLocal(endpoint), 'stream'))
+  const ready = client.attach(linkOver(await dialLocal(endpoint), 'stream').machine)
   await new Promise((r) => setTimeout(r, 50))
   rpc.register(pingCap, { ping: () => 'pong' })
   listener.open()
@@ -40,7 +42,7 @@ it.skipIf(process.platform === 'win32')('holds connections that arrive before op
 it('handles a client reset while the runtime is still starting', async () => {
   const server = net.createServer()
   const rpc = new RpcServer({ version: 'test', lifecycle: createLifecycleBus() })
-  const listener = serveLocal(server, rpc)
+  const listener = serveLocal(server, channelsOf(rpc))
   const socket = new net.Socket()
   try {
     server.emit('connection', socket)
@@ -57,14 +59,15 @@ it('handles a client reset while the runtime is still starting', async () => {
 })
 
 it.skipIf(process.platform === 'win32')('serves a client that connected between the bind and serveLocal', async () => {
-  const lock = await acquireRuntimeSocket(dir, 'abcdefghijklmnop')
+  await ensureMachineDir(dir)
+  const lock = await acquireRuntimeSocket(dir)
   if (lock.kind !== 'acquired') throw new Error('not bound')
   const client = new RpcClient({ version: 'test', helloTimeoutMs: 2000, identity: { client: { clientId: 'c1', device: { name: 'test', publicKey: 'fp' }, features: [] } } })
-  const ready = client.attach(framePortOver(await dialLocal(lock.endpoint), 'stream'))
+  const ready = client.attach(linkOver(await dialLocal(lock.endpoint), 'stream').machine)
   await new Promise((r) => setTimeout(r, 50))
   const rpc = new RpcServer({ version: 'test', lifecycle: createLifecycleBus() })
   rpc.register(pingCap, { ping: () => 'pong' })
-  const listener = serveLocal(lock.server, rpc, lock.server.takeEarly())
+  const listener = serveLocal(lock.server, channelsOf(rpc), lock.server.takeEarly())
   try {
     listener.open()
     await ready

@@ -2,16 +2,16 @@
 
 /** Advertised as `_cate._tcp`. */
 export const MDNS_SERVICE_TYPE = 'cate'
-/** TXT record key carrying the runtimeId. */
-export const MDNS_RUNTIME_ID_KEY = 'runtimeId'
+/** TXT record key carrying the machineId. */
+export const MDNS_MACHINE_ID_KEY = 'machineId'
 
 /** Largest WebSocket message a peer accepts: one Noise message plus slack. */
 export const NETWORK_MAX_MESSAGE = 65_535 + 1024
 
 /** The WebSocket path names the runtime, so a stale address that now belongs
  *  to another runtime refuses the upgrade instead of starting a handshake. */
-export function sameNetworkPath(runtimeId: string): string {
-  return `/cate/${runtimeId}`
+export function sameNetworkPath(machineId: string): string {
+  return `/cate/${machineId}`
 }
 
 /** `host:port`, with brackets around an IPv6 host. */
@@ -27,16 +27,16 @@ export function parseAddress(address: string): { host: string; port: number } | 
   return { host: match[1] ?? match[2], port }
 }
 
-export function sameNetworkUrl(address: string, runtimeId: string): string | null {
+export function sameNetworkUrl(address: string, machineId: string): string | null {
   const parsed = parseAddress(address)
-  return parsed ? `ws://${formatAddress(parsed.host, parsed.port)}${sameNetworkPath(runtimeId)}` : null
+  return parsed ? `ws://${formatAddress(parsed.host, parsed.port)}${sameNetworkPath(machineId)}` : null
 }
 
-/** A port picked from the runtimeId, tried first so addresses in an old
+/** A port picked from the machineId, tried first so addresses in an old
  *  pairing payload keep working across restarts. */
-export function preferredPort(runtimeId: string): number {
+export function preferredPort(machineId: string): number {
   let hash = 0
-  for (let i = 0; i < runtimeId.length; i++) hash = (hash * 31 + runtimeId.charCodeAt(i)) >>> 0
+  for (let i = 0; i < machineId.length; i++) hash = (hash * 31 + machineId.charCodeAt(i)) >>> 0
   return 49_152 + (hash % 16_384)
 }
 
@@ -80,7 +80,7 @@ export type NetworkEndpoint =
 
 /** A paired runtime and where to reach it. */
 export interface NetworkTarget {
-  runtimeId: string
+  machineId: string
   endpoints: readonly NetworkEndpoint[]
 }
 

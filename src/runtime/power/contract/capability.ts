@@ -49,7 +49,7 @@ export const powerCapability = defineCapability('power', {
 })
 
 declare module '@kernel/rpc/contract' {
-  interface CapabilityRegistry {
+  interface MachineCapabilityRegistry {
     power: typeof powerCapability
   }
 }

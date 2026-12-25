@@ -33,7 +33,7 @@ export const pushCapability = defineCapability('push', {
 })
 
 declare module '@kernel/rpc/contract' {
-  interface CapabilityRegistry {
+  interface MachineCapabilityRegistry {
     push: typeof pushCapability
   }
 }

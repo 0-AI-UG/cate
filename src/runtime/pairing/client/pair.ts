@@ -24,7 +24,7 @@ import {
 import type { KnownRuntimes } from './knownRuntimes'
 
 export interface PairTarget {
-  runtimeId: string
+  machineId: string
   secretId: string
   secret: Uint8Array
   /** From a QR payload; a typed code has none. */
@@ -54,14 +54,14 @@ export function pairingErrorMessage(err: unknown): string {
   if (err instanceof PairingError) {
     switch (err.reason) {
       case 'fingerprint-mismatch':
-      case 'id-mismatch': return 'The workspace that answered is not the one in the code.'
-      case 'timeout': return 'The workspace did not answer in time.'
-      case 'closed': return 'The workspace closed the connection.'
-      case 'bad-runtime-proof': return 'The workspace could not prove it knows the code.'
+      case 'id-mismatch': return 'The machine that answered is not the one in the code.'
+      case 'timeout': return 'The machine did not answer in time.'
+      case 'closed': return 'The machine closed the connection.'
+      case 'bad-runtime-proof': return 'The machine could not prove it knows the code.'
       default: return 'The code was refused or expired. Ask for a new one.'
     }
   }
-  return 'Could not reach the workspace.'
+  return 'Could not reach the machine.'
 }
 
 /** Pairs, pins the runtime's key and returns it; the connection is closed. */
@@ -73,7 +73,7 @@ export async function pairWithRuntime(port: MessagePortLike, options: PairOption
     handshakeTimeoutMs: options.timeoutMs,
   })
   try {
-    if (networkIdOf(channel.remoteStatic) !== target.runtimeId) {
+    if (networkIdOf(channel.remoteStatic) !== target.machineId) {
       throw new PairingError('runtime key does not match the runtime id', 'id-mismatch')
     }
     if (target.fingerprint && fingerprint(channel.remoteStatic) !== target.fingerprint) {
@@ -98,7 +98,7 @@ export async function pairWithRuntime(port: MessagePortLike, options: PairOption
     if (!verifyRuntimeProof(target.secret, channel.handshakeHash, proofFromWire(answer.proof))) {
       throw new PairingError('runtime proof is wrong', 'bad-runtime-proof')
     }
-    await options.pins.pin(target.runtimeId, channel.remoteStatic)
+    await options.pins.pin(target.machineId, channel.remoteStatic)
     return channel.remoteStatic
   } finally {
     channel.close()

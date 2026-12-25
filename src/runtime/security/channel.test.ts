@@ -121,10 +121,10 @@ describe('peer checks', () => {
     const [a, b] = createMemoryPortPair()
     const runtimeKeys = generateKeyPair()
     const deviceKeys = generateKeyPair()
-    const runtimeId = networkIdOf(runtimeKeys.publicKey)
-    const pins = { get: async (id: string) => (id === runtimeId ? runtimeKeys.publicKey : undefined) }
+    const machineId = networkIdOf(runtimeKeys.publicKey)
+    const pins = { get: async (id: string) => (id === machineId ? runtimeKeys.publicKey : undefined) }
     const [client, runtime] = await Promise.all([
-      connectToRuntime(a, { deviceKeys, runtimeId, pins }),
+      connectToRuntime(a, { deviceKeys, machineId, pins }),
       acceptPeer(b, { runtimeKeys }),
     ])
     expect(fingerprint(client.remoteStatic)).toBe(fingerprint(runtimeKeys.publicKey))
@@ -136,7 +136,7 @@ describe('peer checks', () => {
     const pinned = generateKeyPair().publicKey
     const impostor = openSecureChannel(b, { role: 'responder', staticKeys: generateKeyPair() })
     await expect(
-      connectToRuntime(a, { deviceKeys: generateKeyPair(), runtimeId: 'r1', pins: { get: async () => pinned } }),
+      connectToRuntime(a, { deviceKeys: generateKeyPair(), machineId: 'r1', pins: { get: async () => pinned } }),
     ).rejects.toBeInstanceOf(PinMismatchError)
     const channel = await impostor
     await new Promise((resolve) => setTimeout(resolve, 0))
@@ -146,7 +146,7 @@ describe('peer checks', () => {
   it('client refuses a runtime it never paired with', async () => {
     const [a] = createMemoryPortPair()
     await expect(
-      connectToRuntime(a, { deviceKeys: generateKeyPair(), runtimeId: 'r1', pins: { get: async () => undefined } }),
+      connectToRuntime(a, { deviceKeys: generateKeyPair(), machineId: 'r1', pins: { get: async () => undefined } }),
     ).rejects.toBeInstanceOf(UnknownRuntimeError)
     expect(a.closed).toBe(true)
   })

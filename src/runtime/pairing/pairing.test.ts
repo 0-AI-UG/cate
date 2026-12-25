@@ -34,7 +34,7 @@ import { KnownRuntimes, pairWithRuntime, PairingError } from './client'
 import { openDevicesFile, pairingCapabilityImpl, PairingService, type DevicesFile, type DevicesStore } from './runtime'
 
 const RUNTIME_KEYS = generateKeyPair()
-const RUNTIME_ID = networkIdOf(RUNTIME_KEYS.publicKey)
+const MACHINE_ID = networkIdOf(RUNTIME_KEYS.publicKey)
 
 /** The devices file in memory; `edit` changes it as a hand edit does. */
 function memoryStore(): DevicesStore & { edit(next: DevicesFile): void } {
@@ -70,14 +70,14 @@ async function attempt(
   { secretId, secret }: Secret,
   deviceKeys: KeyPair = generateKeyPair(),
   fp?: string,
-  runtimeId = RUNTIME_ID,
+  machineId = MACHINE_ID,
 ) {
   const [a, b] = createMemoryPortPair()
   const accepted = acceptPeer(b, { runtimeKeys: ctx.runtimeKeys }).then((channel) => ctx.service.admit(channel))
   const paired = pairWithRuntime(a, {
     deviceKeys,
     deviceName: 'Anton’s phone',
-    target: { runtimeId, secretId, secret, fingerprint: fp },
+    target: { machineId, secretId, secret, fingerprint: fp },
     pins: ctx.pins,
   })
   const [client, runtime] = await Promise.allSettled([paired, accepted])
@@ -88,7 +88,7 @@ async function attempt(
 async function connect(ctx: ReturnType<typeof setup>, deviceKeys: KeyPair, opening = encodeOpening({ type: 'connect' })) {
   const [a, b] = createMemoryPortPair()
   const admitted = acceptPeer(b, { runtimeKeys: ctx.runtimeKeys }).then((channel) => ctx.service.admit(channel))
-  const client = await connectToRuntime(a, { deviceKeys, runtimeId: RUNTIME_ID, pins: ctx.pins })
+  const client = await connectToRuntime(a, { deviceKeys, machineId: MACHINE_ID, pins: ctx.pins })
   client.send(opening)
   return admitted
 }
@@ -103,7 +103,7 @@ describe('pairing payload and code', () => {
 
   it('round trips the QR payload', () => {
     const payload = {
-      runtimeId: RUNTIME_ID,
+      machineId: MACHINE_ID,
       fingerprint: fingerprint(generateKeyPair().publicKey),
       secretId: 'ab2c',
       secret,
@@ -111,7 +111,7 @@ describe('pairing payload and code', () => {
       addresses: ['192.168.1.4:4100', '[fe80::1]:4100'],
     }
     const uri = encodePairingUri(payload)
-    expect(uri.startsWith(`https://connect.cate.cero-ai.com/pair#r=${RUNTIME_ID}&k=`)).toBe(true)
+    expect(uri.startsWith(`https://connect.cate.cero-ai.com/pair#r=${MACHINE_ID}&k=`)).toBe(true)
     expect(isPairingLink(uri)).toBe(true)
     expect(decodePairingUri(uri)).toEqual(payload)
     // The web page hands the same parameters to the app scheme.
@@ -125,16 +125,16 @@ describe('pairing payload and code', () => {
     expect(() => decodePairingUri('https://x')).toThrow(PairingFormatError)
     expect(isPairingLink('https://connect.cate.cero-ai.com/other#r=x')).toBe(false)
     expect(() => decodePairingUri('cate://pair?r=short&k=x&s=y&m=sameNetwork')).toThrow(PairingFormatError)
-    const uri = encodePairingUri({ runtimeId: RUNTIME_ID, fingerprint: fingerprint(RUNTIME_KEYS.publicKey), secretId: 'ab2c', secret, mode: 'sameNetwork', addresses: [] })
+    const uri = encodePairingUri({ machineId: MACHINE_ID, fingerprint: fingerprint(RUNTIME_KEYS.publicKey), secretId: 'ab2c', secret, mode: 'sameNetwork', addresses: [] })
     expect(() => decodePairingUri(uri.replace('&i=ab2c', ''))).toThrow(PairingFormatError)
   })
 
   it('round trips the 36-character code in groups of four', () => {
-    const code = formatPairingCode({ runtimeId: RUNTIME_ID, secretId: 'ab2c', secret })
+    const code = formatPairingCode({ machineId: MACHINE_ID, secretId: 'ab2c', secret })
     expect(code).toMatch(/^([a-z2-7]{4}-){8}[a-z2-7]{4}$/)
     expect(code.replace(/-/g, '')).toHaveLength(36)
-    expect(parsePairingCode(code)).toEqual({ runtimeId: RUNTIME_ID, secretId: 'ab2c', secret })
-    expect(parsePairingCode(code.toUpperCase().replace(/-/g, ' '))).toEqual({ runtimeId: RUNTIME_ID, secretId: 'ab2c', secret })
+    expect(parsePairingCode(code)).toEqual({ machineId: MACHINE_ID, secretId: 'ab2c', secret })
+    expect(parsePairingCode(code.toUpperCase().replace(/-/g, ' '))).toEqual({ machineId: MACHINE_ID, secretId: 'ab2c', secret })
     expect(() => parsePairingCode('abcd')).toThrow(PairingFormatError)
   })
 
@@ -169,7 +169,7 @@ describe('pairing flow', () => {
     const [device] = ctx.service.list()
     expect(device.name).toBe('Anton’s phone')
     expect(device.fingerprint).toBe(fingerprint(deviceKeys.publicKey))
-    expect(bytesEqual((await ctx.pins.get(RUNTIME_ID))!, ctx.runtimeKeys.publicKey)).toBe(true)
+    expect(bytesEqual((await ctx.pins.get(MACHINE_ID))!, ctx.runtimeKeys.publicKey)).toBe(true)
 
     // Single use.
     const again = await attempt(ctx, secretOf(created.uri))
@@ -185,7 +185,7 @@ describe('pairing flow', () => {
 
   it('refuses a key that connects without having paired', async () => {
     const ctx = setup()
-    await ctx.pins.pin(RUNTIME_ID, ctx.runtimeKeys.publicKey)
+    await ctx.pins.pin(MACHINE_ID, ctx.runtimeKeys.publicKey)
     expect(await connect(ctx, generateKeyPair())).toEqual({ kind: 'unpaired' })
   })
 
@@ -193,7 +193,7 @@ describe('pairing flow', () => {
     const ctx = setup()
     const deviceKeys = generateKeyPair()
     await attempt(ctx, secretOf(ctx.service.createSecret('sameNetwork').uri), deviceKeys)
-    await ctx.pins.forget(RUNTIME_ID)
+    await ctx.pins.forget(MACHINE_ID)
     const again = await attempt(ctx, secretOf(ctx.service.createSecret('sameNetwork').uri), deviceKeys)
     expect(again.runtime).toMatchObject({ status: 'fulfilled', value: { kind: 'paired' } })
     expect(again.client.status).toBe('fulfilled')
@@ -310,7 +310,7 @@ describe('pairing flow', () => {
     const created = ctx.service.createSecret('sameNetwork')
     const result = await attempt(ctx, secretOf(created.uri), undefined, fingerprint(generateKeyPair().publicKey))
     expect((result.client as PromiseRejectedResult).reason.reason).toBe('fingerprint-mismatch')
-    expect(await ctx.pins.get(RUNTIME_ID)).toBeUndefined()
+    expect(await ctx.pins.get(MACHINE_ID)).toBeUndefined()
   })
 
   it('client rejects a runtime whose key does not derive the code\'s id, and pins nothing', async () => {
@@ -331,12 +331,12 @@ describe('pairing flow', () => {
     const pairing = pairWithRuntime(a, {
       deviceKeys: generateKeyPair(),
       deviceName: 'x',
-      target: { runtimeId: RUNTIME_ID, secretId: 'aaaa', secret: new Uint8Array(10) },
+      target: { machineId: MACHINE_ID, secretId: 'aaaa', secret: new Uint8Array(10) },
       pins: ctx.pins,
     })
     await fake
     await expect(pairing).rejects.toBeInstanceOf(PairingError)
-    expect(await ctx.pins.get(RUNTIME_ID)).toBeUndefined()
+    expect(await ctx.pins.get(MACHINE_ID)).toBeUndefined()
   })
 
   it('revoke removes the device and notifies so connections drop', async () => {
@@ -354,21 +354,21 @@ describe('pairing flow', () => {
 
   it('forgetting a runtime deletes its pin', async () => {
     const pins = new KnownRuntimes(createMemoryDeviceStore())
-    await pins.pin(RUNTIME_ID, generateKeyPair().publicKey)
-    await pins.forget(RUNTIME_ID)
-    expect(await pins.get(RUNTIME_ID)).toBeUndefined()
+    await pins.pin(MACHINE_ID, generateKeyPair().publicKey)
+    await pins.forget(MACHINE_ID)
+    expect(await pins.get(MACHINE_ID)).toBeUndefined()
   })
 
   it('persists devices.json 0600', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cp-'))
     try {
-      const file = openDevicesFile(dir)
+      const file = openDevicesFile(path.join(dir, 'devices.json'))
       file.update(() => ({ devices: [{ publicKey: 'ab'.repeat(32), name: 'n', admittedBy: 'pairing', addedAt: 1, lastSeen: 1 }] }))
       await file.flushDurable()
       file.dispose()
       // Windows has no POSIX file modes.
       if (process.platform !== 'win32') expect((await fs.stat(path.join(dir, 'devices.json'))).mode & 0o777).toBe(0o600)
-      const reopened = openDevicesFile(dir)
+      const reopened = openDevicesFile(path.join(dir, 'devices.json'))
       expect(reopened.get().devices).toHaveLength(1)
       reopened.dispose()
     } finally {

@@ -1,8 +1,7 @@
-// push.json: the devices registered for pushes from this workspace, one
+// push.json: the devices registered for pushes from this machine, one
 // target per device, with the key their notifications are sealed with.
 
 import { createJsonStateFile, type JsonStateFile } from '@kernel/state/node'
-import { dataPaths } from '@runtime/data/runtime'
 import { isPushTarget } from '../contract'
 
 export interface PushTarget {
@@ -39,9 +38,9 @@ function normalize(parsed: unknown): PushFile {
   }
 }
 
-export function openPushFile(dataDir: string): JsonStateFile<PushFile> {
+export function openPushFile(file: string): JsonStateFile<PushFile> {
   return createJsonStateFile<PushFile>({
-    file: dataPaths(dataDir).push,
+    file,
     defaults: { targets: [] },
     normalize,
     mode: 0o600,

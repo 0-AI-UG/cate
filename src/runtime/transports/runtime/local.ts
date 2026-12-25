@@ -1,11 +1,11 @@
 // Runtime side of the local transport: every connection accepted on the bound
-// socket is served by the rpc server, length-prefixed frames on the stream.
+// socket is a link, length-prefixed frames on the stream.
 
 import type net from 'node:net'
-import type { RpcServer } from '@kernel/rpc/runtime'
-import { framePortOver } from '@kernel/rpc/contract'
+import { linkOver } from '@kernel/rpc/contract'
 import { FRAME_MODE } from '../contract'
 import { socketDuplex } from '../node'
+import type { ChannelServer } from './channels'
 
 export interface LocalListener {
   /** Starts serving, including connections that arrived since `serveLocal`. */
@@ -17,14 +17,14 @@ export interface LocalListener {
 /**
  * Takes over an already-bound server (the socket lock from runtime/data)
  * with the `early` connections it accepted meanwhile. A client can connect
- * as soon as the socket exists; connections wait until `open()`, when every
- * capability is registered.
+ * as soon as the socket exists; connections wait until `open()`, when the
+ * machine is ready to serve.
  */
-export function serveLocal(server: net.Server, rpc: RpcServer, early: readonly net.Socket[] = []): LocalListener {
+export function serveLocal(server: net.Server, channels: ChannelServer, early: readonly net.Socket[] = []): LocalListener {
   const sockets = new Set<net.Socket>()
   let waiting: net.Socket[] | null = []
   const serve = (socket: net.Socket) => {
-    if (!socket.destroyed) rpc.serve(framePortOver(socketDuplex(socket), FRAME_MODE.local))
+    if (!socket.destroyed) channels.machine(linkOver(socketDuplex(socket), FRAME_MODE.local, channels.workspace).machine)
   }
   const onConnection = (socket: net.Socket) => {
     // Startup can hold clients before socketDuplex installs its handlers.

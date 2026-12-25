@@ -15,6 +15,7 @@ import {
   PUSH_KEY_BYTES,
   pushCollapseId,
   sealPushMessage,
+  type PushMessage,
   type PushStatus,
   type pushCapability,
 } from '../contract'
@@ -35,10 +36,8 @@ export interface PushEvent {
 }
 
 export interface PushDeps {
-  /** The runtime's network id, which paired devices know it by. */
-  runtimeId: string
-  /** The workspace folder's name, shown with each notification. */
-  workspace: string
+  /** The machine's network id, which paired devices know it by. */
+  machineId: string
   store: PushStore
   /** The registration while network access is Cate Connect, else null. */
   sender(): PushSender | null
@@ -52,7 +51,7 @@ export interface PushService {
   unregister(device: string): PushStatus
   /** A device was unpaired. */
   forgetDevice(device: string): void
-  notify(event: PushEvent): Promise<void>
+  notify(workspace: PushMessage['workspace'], event: PushEvent): Promise<void>
 }
 
 const TITLE_MAX = 200
@@ -99,19 +98,19 @@ export function createPushService(deps: PushDeps): PushService {
       return status(device)
     },
     forgetDevice: (device) => drop(device),
-    async notify(event) {
+    async notify(workspace, event) {
       const targets = deps.store.get().targets
       const sender = deps.sender()
       if (targets.length === 0 || !sender?.pushAvailable()) return
       const message = {
-        runtimeId: deps.runtimeId,
-        workspace: deps.workspace,
+        machineId: deps.machineId,
+        workspace,
         kind: event.kind,
         panelId: event.panelId ?? null,
         title: event.title.slice(0, TITLE_MAX),
         body: event.body.slice(0, BODY_MAX),
       }
-      const collapseId = pushCollapseId(deps.runtimeId, event.panelId, now())
+      const collapseId = pushCollapseId(deps.machineId, event.panelId, now())
       await Promise.all(targets.map(async (entry) => {
         const result = await sender.push({
           target: entry.target,

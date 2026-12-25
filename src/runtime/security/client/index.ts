@@ -12,9 +12,9 @@ import {
   type SecureChannel,
 } from '../contract'
 
-/** Pinned runtime keys by runtimeId (known-runtimes.json behind it). */
+/** Pinned runtime keys by machineId (known-runtimes.json behind it). */
 export interface RuntimePins {
-  get(runtimeId: string): Promise<Uint8Array | undefined>
+  get(machineId: string): Promise<Uint8Array | undefined>
 }
 
 export class UnknownRuntimeError extends SecureChannelError {}
@@ -22,26 +22,26 @@ export class PinMismatchError extends SecureChannelError {}
 
 export interface ConnectOptions {
   deviceKeys: KeyPair
-  runtimeId: string
+  machineId: string
   pins: RuntimePins
   handshakeTimeoutMs?: number
 }
 
 /** Opens a channel as initiator and aborts unless the runtime's key is the pinned one. */
 export async function connectToRuntime(port: MessagePortLike, options: ConnectOptions): Promise<SecureChannel> {
-  const pinned = await options.pins.get(options.runtimeId)
+  const pinned = await options.pins.get(options.machineId)
   if (!pinned) {
     port.close()
-    throw new UnknownRuntimeError(`runtime ${options.runtimeId} is not paired`)
+    throw new UnknownRuntimeError(`runtime ${options.machineId} is not paired`)
   }
   const channel = await openSecureChannel(port, {
     role: 'initiator',
     staticKeys: options.deviceKeys,
     handshakeTimeoutMs: options.handshakeTimeoutMs,
   })
-  if (!bytesEqual(channel.remoteStatic, pinned) || networkIdOf(channel.remoteStatic) !== options.runtimeId) {
+  if (!bytesEqual(channel.remoteStatic, pinned) || networkIdOf(channel.remoteStatic) !== options.machineId) {
     const error = new PinMismatchError(
-      `runtime ${options.runtimeId} presented key ${fingerprint(channel.remoteStatic)}, pinned ${fingerprint(pinned)}`,
+      `runtime ${options.machineId} presented key ${fingerprint(channel.remoteStatic)}, pinned ${fingerprint(pinned)}`,
     )
     channel.close(error)
     throw error

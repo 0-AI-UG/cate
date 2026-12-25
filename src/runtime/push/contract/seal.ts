@@ -12,9 +12,9 @@ const NONCE_BYTES = 12
 /** One notification event, sealed: the device decides
  *  how to show it. */
 export interface PushMessage {
-  runtimeId: string
-  /** The workspace folder's name. */
-  workspace: string
+  machineId: string
+  /** The workspace it is about: its id on the machine, and its name. */
+  workspace: { id: string; name: string }
   /** The event's kind (`agent.needsInput`, `runtime.warning`, ...). */
   kind: string
   panelId: string | null
@@ -24,8 +24,8 @@ export interface PushMessage {
 
 /** The id a device files the notification under: a newer one about the same
  *  panel replaces the older. Clients file their own banners under it too. */
-export function pushCollapseId(runtimeId: string, panelId: string | undefined, now: number): string {
-  return panelId ? `${runtimeId}.${panelId}`.slice(0, 64) : `${runtimeId}.notice.${now}`
+export function pushCollapseId(machineId: string, panelId: string | undefined, now: number): string {
+  return panelId ? `${machineId}.${panelId}`.slice(0, 64) : `${machineId}.notice.${now}`
 }
 
 export function sealPushMessage(key: Uint8Array, message: PushMessage, nonce: Uint8Array = randomBytes(NONCE_BYTES)): string {

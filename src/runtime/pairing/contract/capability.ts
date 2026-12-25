@@ -8,8 +8,8 @@ import type { PairingMode } from './payload'
  *  device afterwards, on every transport. */
 export type DeviceAdmission = 'pairing' | 'machineUser'
 
-/** A device that has opened this workspace. */
-export interface WorkspaceDevice {
+/** A device that has connected to this machine. */
+export interface MachineDevice {
   /** hex X25519 public key */
   publicKey: string
   fingerprint: string
@@ -47,18 +47,18 @@ export const pairingCapability = defineCapability('pairing', {
     /** `acknowledged`: the person confirmed, this time, that whoever joins
      *  can use this computer as them. Refused without it. */
     createSecret: method<{ mode: PairingMode; acknowledged: true }, CreatedSecret>({ mutates: true }),
-    list: method<void, WorkspaceDevice[]>(),
+    list: method<void, MachineDevice[]>(),
     revoke: method<{ deviceKey: string }, { removed: boolean }>({ mutates: true }),
   },
   streams: {
     /** The device list: a snapshot, then the whole list after every change
      *  (paired, connected, removed). */
-    watch: channelStream<void, WorkspaceDevice[], WorkspaceDevice[]>(),
+    watch: channelStream<void, MachineDevice[], MachineDevice[]>(),
   },
 })
 
 declare module '@kernel/rpc/contract' {
-  interface CapabilityRegistry {
+  interface MachineCapabilityRegistry {
     pairing: typeof pairingCapability
   }
 }

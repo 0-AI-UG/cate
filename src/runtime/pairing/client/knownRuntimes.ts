@@ -1,4 +1,4 @@
-// The `known-runtimes` device document: the runtime key pinned per runtimeId
+// The `known-runtimes` device document: the runtime key pinned per machineId
 // (the runtime's network id, derived from that key).
 
 import type { DeviceStore } from '@kernel/state/contract'
@@ -23,8 +23,8 @@ export class KnownRuntimes implements RuntimePins {
     private readonly now: () => number = Date.now,
   ) {}
 
-  async get(runtimeId: string): Promise<Uint8Array | undefined> {
-    const entry = (await this.read()).runtimes[runtimeId]
+  async get(machineId: string): Promise<Uint8Array | undefined> {
+    const entry = (await this.read()).runtimes[machineId]
     if (!entry) return undefined
     try {
       return decodePublicKey(entry.publicKey)
@@ -38,21 +38,21 @@ export class KnownRuntimes implements RuntimePins {
   }
 
   /** Pins a runtime's key; refuses another key for an id already pinned. */
-  async pin(runtimeId: string, publicKey: Uint8Array): Promise<void> {
+  async pin(machineId: string, publicKey: Uint8Array): Promise<void> {
     const file = await this.read()
-    const pinned = file.runtimes[runtimeId]
+    const pinned = file.runtimes[machineId]
     if (pinned && pinned.publicKey !== encodePublicKey(publicKey)) {
-      throw new Error(`runtime ${runtimeId} is pinned to another key`)
+      throw new Error(`runtime ${machineId} is pinned to another key`)
     }
-    file.runtimes[runtimeId] = { publicKey: encodePublicKey(publicKey), pinnedAt: this.now() }
+    file.runtimes[machineId] = { publicKey: encodePublicKey(publicKey), pinnedAt: this.now() }
     await this.store.set(KNOWN_RUNTIMES_DOCUMENT, file)
   }
 
-  /** "Forget this workspace". */
-  async forget(runtimeId: string): Promise<void> {
+  /** "Forget this machine". */
+  async forget(machineId: string): Promise<void> {
     const file = await this.read()
-    if (!(runtimeId in file.runtimes)) return
-    delete file.runtimes[runtimeId]
+    if (!(machineId in file.runtimes)) return
+    delete file.runtimes[machineId]
     await this.store.set(KNOWN_RUNTIMES_DOCUMENT, file)
   }
 

@@ -6,14 +6,14 @@ export type PairingMode = 'sameNetwork' | 'cateConnect'
 
 export const PAIRING_SECRET_BYTES = 10
 export const PAIRING_SECRET_TTL_MS = 10 * 60_000
-const RUNTIME_ID_CHARS = 16
+const MACHINE_ID_CHARS = 16
 const SECRET_CHARS = 16
 /** A secret's id: says which live secret a pairing attempt is for. */
 export const SECRET_ID_CHARS = 4
 const FINGERPRINT_CHARS = 20
 
 export interface PairingPayload {
-  runtimeId: string
+  machineId: string
   /** Fingerprint of the runtime's static key. */
   fingerprint: string
   secretId: string
@@ -25,7 +25,7 @@ export interface PairingPayload {
 
 /** What a typed pairing code carries: no key fingerprint, no addresses. */
 export interface PairingCode {
-  runtimeId: string
+  machineId: string
   secretId: string
   secret: Uint8Array
 }
@@ -46,7 +46,7 @@ function checkSecret(secret: Uint8Array): void {
 export function encodePairingUri(payload: PairingPayload): string {
   checkSecret(payload.secret)
   const params: Array<[string, string]> = [
-    ['r', payload.runtimeId],
+    ['r', payload.machineId],
     ['k', payload.fingerprint],
     ['s', base32Encode(payload.secret)],
     ['i', checkBase32(payload.secretId, SECRET_ID_CHARS, 'secret id')],
@@ -91,7 +91,7 @@ export function decodePairingUri(uri: string): PairingPayload {
   if (mode !== 'sameNetwork' && mode !== 'cateConnect') throw new PairingFormatError('invalid mode')
   const secret = base32Decode(checkBase32(params.get('s'), SECRET_CHARS, 'secret'))
   return {
-    runtimeId: checkBase32(params.get('r'), RUNTIME_ID_CHARS, 'runtime id'),
+    machineId: checkBase32(params.get('r'), MACHINE_ID_CHARS, 'machine id'),
     fingerprint: checkBase32(params.get('k'), FINGERPRINT_CHARS, 'key fingerprint'),
     secretId: checkBase32(params.get('i'), SECRET_ID_CHARS, 'secret id'),
     secret,
@@ -100,12 +100,12 @@ export function decodePairingUri(uri: string): PairingPayload {
   }
 }
 
-/** 36 base32 characters (runtimeId, secret id, then the secret) in dash-separated groups of four. */
+/** 36 base32 characters (machineId, secret id, then the secret) in dash-separated groups of four. */
 export function formatPairingCode(code: PairingCode): string {
   checkSecret(code.secret)
-  checkBase32(code.runtimeId, RUNTIME_ID_CHARS, 'runtime id')
+  checkBase32(code.machineId, MACHINE_ID_CHARS, 'machine id')
   checkBase32(code.secretId, SECRET_ID_CHARS, 'secret id')
-  const chars = code.runtimeId + code.secretId + base32Encode(code.secret)
+  const chars = code.machineId + code.secretId + base32Encode(code.secret)
   return chars.match(/.{4}/g)!.join('-')
 }
 
@@ -117,11 +117,11 @@ export function parsePairingCode(text: string): PairingCode {
     .replace(/0/g, 'o')
     .replace(/1/g, 'l')
     .replace(/8/g, 'b')
-  checkBase32(chars, RUNTIME_ID_CHARS + SECRET_ID_CHARS + SECRET_CHARS, 'pairing code')
-  const secretAt = RUNTIME_ID_CHARS + SECRET_ID_CHARS
+  checkBase32(chars, MACHINE_ID_CHARS + SECRET_ID_CHARS + SECRET_CHARS, 'pairing code')
+  const secretAt = MACHINE_ID_CHARS + SECRET_ID_CHARS
   return {
-    runtimeId: chars.slice(0, RUNTIME_ID_CHARS),
-    secretId: chars.slice(RUNTIME_ID_CHARS, secretAt),
+    machineId: chars.slice(0, MACHINE_ID_CHARS),
+    secretId: chars.slice(MACHINE_ID_CHARS, secretAt),
     secret: base32Decode(chars.slice(secretAt)),
   }
 }

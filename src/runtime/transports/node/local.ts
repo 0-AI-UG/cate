@@ -1,23 +1,23 @@
-// The local transport over a Node socket: the Unix socket in the workspace
-// data dir, or the named pipe on Windows. Shared by the
-// daemon, the desktop shell and the CLI.
+// The local transport over a Node socket: the Unix socket in the machine dir, or
+// the named pipe on Windows. Shared by the daemon, the desktop shell and the CLI.
 
 import net from 'node:net'
 import type { ByteDuplex } from '@kernel/rpc/contract'
 
-/** Adapts a connected socket to the byte pipe `framePortOver(..., 'stream')` wraps. */
+/** Adapts a connected socket to the byte pipe `linkOver(..., 'stream')` wraps. */
 export function socketDuplex(socket: net.Socket): ByteDuplex {
   let reason: string | undefined
   socket.on('error', (err) => { reason = err.message })
   return {
-    write: (bytes) => { if (!socket.destroyed) socket.write(bytes) },
+    write: (bytes) => { if (socket.writable) socket.write(bytes) },
     onData: (listener) => {
       socket.on('data', (chunk: Buffer) => listener(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)))
     },
     onClose: (listener) => { socket.once('close', () => listener(reason)) },
     close: (why) => {
       if (why && reason === undefined) reason = why
-      socket.destroy()
+      // What was just written (why it closes) still goes out.
+      socket.destroySoon()
     },
   }
 }

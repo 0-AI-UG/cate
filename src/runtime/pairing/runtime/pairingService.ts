@@ -1,9 +1,9 @@
-// The runtime side of pairing: one-time secrets, the workspace's device list
-// (every device that has opened it, however it got in), the pair message
+// The runtime side of pairing: one-time secrets, the machine's device list
+// (every device that has connected, however it got in), the pair message
 // handler and revocation.
 
 import { randomBytes as nobleRandomBytes } from '@noble/hashes/utils.js'
-import { RpcError, type DeviceInfo, type HelloMessage } from '@kernel/rpc/contract'
+import { RpcError, type DeviceInfo } from '@kernel/rpc/contract'
 import type { CapabilityImpl } from '@kernel/rpc/runtime'
 import { base32Encode, bytesToHex, fingerprint, hexToBytes, networkIdOf, nextFrame, type SecureChannel } from '../../security/contract'
 import {
@@ -28,7 +28,7 @@ import {
   type PairRejectReason,
   type PairRequest,
   type pairingCapability,
-  type WorkspaceDevice,
+  type MachineDevice,
 } from '../contract'
 import type { SameNetworkProblem } from '../../transports/contract'
 import type { DevicesFile, DevicesStore } from './devicesFile'
@@ -56,7 +56,7 @@ interface LiveSecret {
 export class PairingService {
   private secrets: LiveSecret[] = []
   private readonly revokeListeners = new Set<(publicKey: string) => void>()
-  private readonly listListeners = new Set<(devices: WorkspaceDevice[]) => void>()
+  private readonly listListeners = new Set<(devices: MachineDevice[]) => void>()
   private readonly now: () => number
   private readonly random: (length: number) => Uint8Array
 
@@ -86,24 +86,24 @@ export class PairingService {
     const expiresAt = this.now() + PAIRING_SECRET_TTL_MS
     this.secrets = [...live, { id, secret, expiresAt }]
     const { runtimePublicKey } = this.options
-    const runtimeId = networkIdOf(runtimePublicKey)
+    const machineId = networkIdOf(runtimePublicKey)
     const problem = mode === 'sameNetwork' ? this.options.sameNetworkProblem?.() ?? null : null
     return {
       uri: encodePairingUri({
-        runtimeId,
+        machineId,
         fingerprint: fingerprint(runtimePublicKey),
         secretId: id,
         secret,
         mode,
         addresses: this.options.addresses?.() ?? [],
       }),
-      code: formatPairingCode({ runtimeId, secretId: id, secret }),
+      code: formatPairingCode({ machineId, secretId: id, secret }),
       expiresAt,
       ...(problem ? { sameNetworkProblem: problem } : {}),
     }
   }
 
-  list(): WorkspaceDevice[] {
+  list(): MachineDevice[] {
     return this.options.store.get().devices.map((device) => ({
       ...device,
       fingerprint: fingerprint(hexToBytes(device.publicKey)),
@@ -152,7 +152,7 @@ export class PairingService {
   }
 
   /** Every change of the device list (a device paired, seen or removed). */
-  watch(listener: (devices: WorkspaceDevice[]) => void): () => void {
+  watch(listener: (devices: MachineDevice[]) => void): () => void {
     this.listListeners.add(listener)
     return () => this.listListeners.delete(listener)
   }
