@@ -729,6 +729,37 @@ fn a_tab_keeps_its_page_behind_ten_others() {
     assert_eq!(loads.count(), 1);
 }
 
+/// As the check does that some public sites put before their pages.
+#[test]
+fn a_page_that_keeps_changing_its_address_is_loaded_once() {
+    let mut pages = Pages::open(
+        "page-address",
+        &[(
+            "/",
+            "<title>Check</title><style>body { background: #1d67bb }</style><script>
+            let steps = 0;
+            const change = setInterval(() => {
+                history.replaceState(null, '', ++steps % 2 ? '/?check=' + steps : '/');
+                if (steps < 100) return;
+                clearInterval(change);
+                document.body.style.background = '#2f9e44';
+                say('checked');
+            }, 30);
+            </script>",
+        )],
+    );
+    pages.hear("checked");
+    pages.shows("#2f9e44");
+    pages.app.wait_for("the address to be the last one", |app| {
+        let address = app.find("AXTextField", "Web address")?.value;
+        let (_, path) = address.strip_prefix("http://")?.split_once('/')?;
+        path.is_empty().then_some(())
+    });
+    pages.heard.extend(pages.site.heard());
+    let loads = |line: &&String| *line == "get /" || line.starts_with("get /?");
+    assert_eq!(pages.heard.iter().filter(loads).count(), 1);
+}
+
 #[test]
 fn a_crashed_page_says_so_while_the_others_go_on() {
     let mut pages = Pages::open(

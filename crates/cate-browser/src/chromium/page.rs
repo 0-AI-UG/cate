@@ -362,8 +362,16 @@ impl Page {
                 .as_ref()
                 .is_none_or(|current| current.navigation != wanted.navigation);
             self.resize((wanted.width, wanted.height));
-            self.state().wanted = Some(wanted.clone());
-            if loads {
+            let mut state = self.state();
+            // The page went there by itself, and may have gone on since.
+            // To load that address would send it back.
+            let went = loads
+                && !state.awaiting
+                && state.halted.is_none()
+                && state.offered.take_if(|url| *url == wanted.url).is_some();
+            state.wanted = Some(wanted.clone());
+            drop(state);
+            if loads && !went {
                 self.load(&wanted.url);
             }
         }
