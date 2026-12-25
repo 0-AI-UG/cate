@@ -24,9 +24,9 @@ compiling. The variable at run time wins. Both sides of a connection need the sa
 ## Run it on a server
 
 ```sh
-docker build -f crates/cate-connect/Dockerfile -t cate-connect .
-docker run -d --name cate-connect -v cate-connect:/data -p 7443:7443 -p 7444:7444 --stop-timeout 30 cate-connect
-docker exec cate-connect cate-connect address connect.example.com
+docker build -f crates/cate-connect/Dockerfile -t cate-connect-rs .
+docker run -d --name cate-connect-rs -v cate-connect-rs:/data -p 7443:7443 -p 7444:7444 --stop-timeout 30 cate-connect-rs
+docker exec cate-connect-rs cate-connect address connect.example.com
 ```
 
 - The two ports need plain TCP. The service ends TLS itself, so a proxy that ends TLS in front of it breaks it. A proxy
@@ -39,6 +39,18 @@ docker exec cate-connect cate-connect address connect.example.com
 - One instance only: registrations are not shared between instances.
 - `GET /healthz` on port 8080 answers 200, and 503 while the service stops. Keep the port inside the platform.
 - SIGTERM stops it: no new connections, open ones end at their next pause, the rest after the drain time.
+
+## Beside the service of the Electron app
+
+The Electron app has its own service, also named `cate-connect`, and a TURN server. This one runs beside them and
+replaces neither.
+
+- It has its own container and volume (`cate-connect-rs`), its own host name and its own ports, 7443 and 7444.
+- It needs neither STUN nor TURN. Its relay is built in.
+- The two services do not understand each other, and neither do their apps: a device with the Electron app cannot join
+  through this service, nor the other way round.
+- Never give it the other service's volume, domain or environment. Both read variables that start with `CATE_CONNECT_`,
+  with different meanings, and both answer HTTP on port 8080 inside their container, so do not publish that port here.
 
 ## Settings
 

@@ -1,5 +1,5 @@
 # From the repository root:
-#   docker build -f crates/cate-connect/Dockerfile -t cate-connect .
+#   docker build -f crates/cate-connect/Dockerfile -t cate-connect-rs .
 FROM rust:1.100-bookworm AS build
 # The image's own toolchain; rust-toolchain.toml would fetch developer tools.
 ENV RUSTUP_TOOLCHAIN=1.100.0
