@@ -18,6 +18,7 @@ typedef struct {
     int input_fd;
     int output_fd;
     int diagnostics_fd;
+    int events_fd;
 } CateBrowserLaunch;
 
 typedef struct {
@@ -47,13 +48,15 @@ void cate_browser_broker_client_destroy(CateBrowserBrokerClient *client);
 
 // All paths are absolute UTF-8 and copied before returning. Optional asset paths may be NULL.
 // Every accepted request completes once on a background queue; keep context alive until callback.
-// On success the launch callback owns the three close-on-exec FDs. The host writes
-// its error output to diagnostics_fd; drain it so the host never blocks.
+// On success the launch callback owns the four close-on-exec FDs. The host writes
+// its error output to diagnostics_fd; drain it so the host never blocks. events_fd
+// carries the big-endian 64-bit slot of each page that has something new.
+// direct_network: pages use this device's network themselves instead of the dial port.
 // Surface hosts need a nonzero dial port and a 32-byte token, copied before returning.
 // For ordinary hosts use port zero and a NULL token.
 void cate_browser_broker_launch(CateBrowserBrokerClient *client, const char *profile,
                                const char *pdf_assets, const char *diagram_assets, bool surface_probe,
-                               uint16_t dial_port,
+                               bool direct_network, uint16_t dial_port,
                                const uint8_t dial_token[CATE_BROWSER_DIAL_TOKEN_BYTES],
                                CateBrowserLaunchCallback callback, void *context);
 void cate_browser_broker_wait(CateBrowserBrokerClient *client,

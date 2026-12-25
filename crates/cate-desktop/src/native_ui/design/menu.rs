@@ -514,6 +514,11 @@ pub(in crate::native_ui) fn show_menu(menu: Menu, window: &mut Window, cx: &mut 
     open_menu(menu, None, false, window, cx);
 }
 
+/// Like `show_menu`, for a list of choices: the checked row is active.
+pub(in crate::native_ui) fn show_choices(menu: Menu, window: &mut Window, cx: &mut App) {
+    open_menu(menu, None, true, window, cx);
+}
+
 /// Like `show_menu`, for a flyout that closes again once the pointer has left
 /// it and its button.
 pub(in crate::native_ui) fn show_flyout(

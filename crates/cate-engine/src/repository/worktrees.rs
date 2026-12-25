@@ -387,8 +387,12 @@ pub(crate) fn adopt(
         ));
     }
     let (mut store, mut state) = load(storage)?;
-    let linked = inventory(root)?
-        .linked
+    let listed = inventory(root)?.linked;
+    let registered: BTreeSet<_> = listed
+        .iter()
+        .map(|linked| linked.registration.clone())
+        .collect();
+    let linked = listed
         .into_iter()
         .find(|linked| linked.registration == request.registration)
         .ok_or_else(|| {
@@ -409,32 +413,44 @@ pub(crate) fn adopt(
             "Git worktree changed before adoption",
         ));
     }
-    if let Some(recorded) = state
+    let checkout_path_hash = checkout_path_hash(&path);
+    let mut generation = None;
+    if let Some(index) = state
         .adopted
         .iter()
-        .find(|entry| entry.registration == request.registration)
+        .position(|entry| entry.registration == request.registration)
     {
-        if identity != recorded.identity {
-            return Err(error(
-                RpcErrorCode::Conflict,
-                "Git worktree registration was replaced",
-            ));
+        if identity == state.adopted[index].identity {
+            return Ok(linked);
         }
-        return Ok(linked);
+        // Git gave the name of a removed checkout to this one. At the same
+        // place it goes on under the same record.
+        let replaced = state.adopted.remove(index);
+        generation = replaced
+            .provenance
+            .filter(|provenance| provenance.checkout_path_hash == checkout_path_hash)
+            .map(|provenance| provenance.generation);
     }
     if state.adopted.len() >= MAX_LINKED_WORKTREES {
-        return Err(error(
-            RpcErrorCode::ResourceExhausted,
-            "Git worktree adoption limit reached",
-        ));
+        // Checkouts come and go. The records of those that Git no longer knows
+        // are cleaned up without their adoption.
+        state
+            .adopted
+            .retain(|entry| registered.contains(&entry.registration));
     }
-    let mut generation = [0; 16];
-    cate_foundation::fill_random(&mut generation).map_err(|_| blocked())?;
+    let generation = match generation {
+        Some(generation) => generation,
+        None => {
+            let mut generation = [0; 16];
+            cate_foundation::fill_random(&mut generation).map_err(|_| blocked())?;
+            generation
+        }
+    };
     state.adopted.push(Adoption {
         registration: request.registration,
         identity,
         provenance: Some(AdoptionProvenance {
-            checkout_path_hash: checkout_path_hash(&path),
+            checkout_path_hash,
             generation,
         }),
     });
@@ -443,6 +459,58 @@ pub(crate) fn adopt(
         .sort_unstable_by(|left, right| left.registration.cmp(&right.registration));
     store.save(&state).map_err(|_| blocked())?;
     Ok(linked)
+}
+
+/// The checkouts that are there without a record in `document`: those made
+/// outside Cate, as legacy `reconcileWorktrees` finds them.
+pub(crate) fn unrecorded(
+    root: &Path,
+    storage: &Path,
+    document: &cate_model::Document,
+) -> Result<Vec<AdoptWorktreeRequest>, RpcError> {
+    let linked = inventory(root)?.linked;
+    if linked.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (_, state) = load(storage)?;
+    let mut found = Vec::new();
+    for entry in linked {
+        let LinkedCheckout::Ready {
+            path: FilePath::Utf8(path),
+        } = &entry.checkout
+        else {
+            continue;
+        };
+        let Some(observation) = entry.observation.clone() else {
+            continue;
+        };
+        let adopted = state
+            .adopted
+            .iter()
+            .find(|record| record.registration == entry.registration)
+            .filter(|record| {
+                verified_identity(root, &entry).is_ok_and(|identity| identity == record.identity)
+            });
+        let settled = match adopted {
+            Some(record) => record.provenance.is_none() || records(document, path),
+            None => publication::registered(storage, &entry.registration)?,
+        };
+        if !settled {
+            found.push(AdoptWorktreeRequest {
+                registration: entry.registration,
+                observation,
+            });
+        }
+    }
+    Ok(found)
+}
+
+/// Whether `document` has a record of the checkout at `path`, as Git names it.
+/// The record can name the folder through a link.
+fn records(document: &cate_model::Document, path: &str) -> bool {
+    let mut known = document.worktrees.values().map(|known| &known.path);
+    known.clone().any(|known| known == path)
+        || known.any(|known| std::fs::canonicalize(known).is_ok_and(|real| real == Path::new(path)))
 }
 
 /// The document record an adoption publishes, so the adopted checkout is a
@@ -460,7 +528,7 @@ pub(crate) fn adoption_record(
     else {
         return Ok(None);
     };
-    if document.worktrees.values().any(|known| known.path == *path) {
+    if records(document, path) {
         return Ok(None);
     }
     let (_, state) = load(storage)?;

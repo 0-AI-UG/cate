@@ -1,4 +1,4 @@
-//! AppKit keeps marked text until the input method commits it. Servo's key
+//! AppKit keeps marked text until the input method commits it. The host's key
 //! path receives only that committed text, so cancellation leaves the page
 //! and any selection it will replace intact.
 use super::{BrowserCanvasDemand, BrowserKeyboardFocus, PageStroke, Request, WorkspaceCanvas};

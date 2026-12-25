@@ -32,7 +32,7 @@ browsers and reviews on a shared canvas. Three ideas shape everything:
 - Workspace state lives on the runtime's machine, outside the repository.
 - Clients share one core, not a UI: the desktop draws it with GPUI, iOS in
   SwiftUI.
-- Web pages run in a separate browser host with Servo, never in the desktop
+- Web pages run in a separate browser host with Chromium, never in the desktop
   process.
 - In a browser panel, `localhost` is the runtime's machine on every client.
 - Agents run as their own CLIs in terminals. Cate never writes user-global
@@ -88,7 +88,7 @@ Code is one Cargo workspace. The crates are the sides of every boundary:
   deterministic logic: no I/O, no clock, no randomness, no UI.
 - **No client links the runtime.** Shells, the CLI and the browser host reach
   it only through the protocol. The desktop starts the browser host as a
-  process and never links Servo.
+  process and never links Chromium, whose own sandbox holds page processes.
 - **Features are modules** inside these crates. Do not create a crate per
   feature.
 - **Public entries only.** Keep modules private and export little. A lower

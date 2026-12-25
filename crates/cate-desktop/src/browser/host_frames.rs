@@ -13,9 +13,11 @@ use cate_protocol::browser_host::{
 };
 #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
 use cate_protocol::browser_host::{
-    CAPTURE_PAGE, EVALUATE_PAGE_SCRIPT, FORCE_RELOAD_PAGE, MAX_PAGE_CAPTURE_SIDE,
-    MAX_PAGE_SCRIPT_BYTES, MAX_PAGE_SCRIPT_RESULT_BYTES, MAX_PAGE_ZOOM_MILLIS,
-    MIN_PAGE_ZOOM_MILLIS, PRESS_PAGE_KEY, PageKeyPress, PageKeyUse, SET_PAGE_ZOOM,
+    ANSWER_PAGE_REQUEST, CAPTURE_PAGE, EVALUATE_PAGE_SCRIPT, FORCE_RELOAD_PAGE,
+    MAX_PAGE_ANSWER_BYTES, MAX_PAGE_CAPTURE_SIDE, MAX_PAGE_MOUSE_EVENTS, MAX_PAGE_SCALE_MILLIS,
+    MAX_PAGE_SCRIPT_BYTES, MAX_PAGE_SCRIPT_RESULT_BYTES, MAX_PAGE_STATE_BYTES,
+    MIN_PAGE_SCALE_MILLIS, MOUSE_PAGE, PAGE_STATE, PRESS_PAGE_KEY, PageAnswer, PageKeyPress,
+    PageKeyUse, PageMouse, PageState, SET_PAGE_ZOOM, SHOW_PAGE, STOP_PAGE, TAKE_OPENED_PAGE,
     decode_copied_len,
 };
 #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
@@ -24,6 +26,8 @@ use cate_protocol::browser_host::{
     PAGE_SLOT_BYTES, PageHistoryDirection, PageHistoryState, RELOAD_PAGE, RETIRE_PAGE_SLOT,
     SELECT_PAGE_SLOT, TRAVERSE_PAGE_HISTORY,
 };
+#[cfg(all(target_os = "macos", feature = "native-ui"))]
+use cate_protocol::browser_host::{MAX_PAGE_PROXY_BYTES, PageProxy, SET_PAGE_PROXY};
 #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
 use std::num::NonZeroU64;
 use std::{io, time::Duration};
@@ -287,13 +291,30 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, T> BrowserFrameProbe<R, W, T> 
         navigation: u64,
         millis: u16,
     ) -> io::Result<PageScrollOutcome> {
-        if !(MIN_PAGE_ZOOM_MILLIS..=MAX_PAGE_ZOOM_MILLIS).contains(&millis) {
+        if !(MIN_PAGE_SCALE_MILLIS..=MAX_PAGE_SCALE_MILLIS).contains(&millis) {
             return Err(invalid("invalid browser page zoom"));
         }
         let mut record = [SET_PAGE_ZOOM; 11];
         record[1..9].copy_from_slice(&navigation.to_be_bytes());
         record[9..].copy_from_slice(&millis.to_be_bytes());
         self.page_action(&record, "browser page zoom deadline")
+            .await
+    }
+
+    /// How pages of a host with this device's network reach the web.
+    #[cfg(all(target_os = "macos", feature = "native-ui"))]
+    pub(crate) async fn set_page_proxy(
+        &mut self,
+        proxy: &PageProxy,
+    ) -> io::Result<PageScrollOutcome> {
+        let proxy = zeroize::Zeroizing::new(serde_json::to_vec(proxy)?);
+        if proxy.len() > MAX_PAGE_PROXY_BYTES {
+            return Err(invalid("the proxy setting is too long"));
+        }
+        let mut record = zeroize::Zeroizing::new(vec![SET_PAGE_PROXY]);
+        record.extend((proxy.len() as u16).to_be_bytes());
+        record.extend(&*proxy);
+        self.page_action(&record, "browser page proxy deadline")
             .await
     }
 
@@ -420,22 +441,112 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, T> BrowserFrameProbe<R, W, T> 
         navigation: u64,
         clear: bool,
     ) -> io::Result<Result<String, PageScrollOutcome>> {
-        if self.pending.is_some() {
-            return Ok(Err(PageScrollOutcome::Busy));
-        }
         let mut record = [cate_protocol::browser_host::PAGE_CONTROL; 10];
         record[1..9].copy_from_slice(&navigation.to_be_bytes());
         record[9] = u8::from(clear);
+        self.page_json(&record, MAX_PAGE_SCRIPT_RESULT_BYTES).await
+    }
+
+    /// What the page shows outside its picture.
+    #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+    pub(crate) async fn page_state(&mut self, navigation: u64) -> io::Result<Option<PageState>> {
+        let mut record = [PAGE_STATE; 9];
+        record[1..].copy_from_slice(&navigation.to_be_bytes());
+        self.page_json(&record, MAX_PAGE_STATE_BYTES)
+            .await?
+            .ok()
+            .map(|json| {
+                serde_json::from_str(&json).map_err(|_| invalid("invalid browser page state"))
+            })
+            .transpose()
+    }
+
+    #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+    pub(crate) async fn answer_page_request(
+        &mut self,
+        navigation: u64,
+        answer: &PageAnswer,
+    ) -> io::Result<PageScrollOutcome> {
+        let json = serde_json::to_vec(answer)?;
+        if json.len() > MAX_PAGE_ANSWER_BYTES {
+            return Err(invalid("invalid browser page answer"));
+        }
+        let mut record = vec![ANSWER_PAGE_REQUEST];
+        record.extend_from_slice(&navigation.to_be_bytes());
+        record.extend_from_slice(&(json.len() as u32).to_be_bytes());
+        record.extend_from_slice(&json);
+        self.page_action(&record, "browser page answer deadline")
+            .await
+    }
+
+    #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+    pub(crate) async fn stop_page(&mut self, navigation: u64) -> io::Result<PageScrollOutcome> {
+        let mut record = [STOP_PAGE; 9];
+        record[1..].copy_from_slice(&navigation.to_be_bytes());
+        self.page_action(&record, "browser stop deadline").await
+    }
+
+    /// A page nobody sees draws nothing.
+    #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+    pub(crate) async fn show_page(
+        &mut self,
+        slot: u64,
+        visible: bool,
+    ) -> io::Result<PageScrollOutcome> {
+        let mut record = [SHOW_PAGE; 10];
+        record[1..9].copy_from_slice(&slot.to_be_bytes());
+        record[9] = visible.into();
+        self.page_action(&record, "browser page visibility deadline")
+            .await
+    }
+
+    /// Puts a page that another one opened into the selected slot.
+    #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+    pub(crate) async fn take_opened_page(&mut self, id: u64) -> io::Result<PageScrollOutcome> {
+        let mut record = [TAKE_OPENED_PAGE; 9];
+        record[1..].copy_from_slice(&id.to_be_bytes());
+        self.page_action(&record, "browser opened page deadline")
+            .await
+    }
+
+    /// Hands the page these mouse events in order.
+    #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+    pub(crate) async fn mouse_page(
+        &mut self,
+        navigation: u64,
+        events: &[PageMouse],
+    ) -> io::Result<PageScrollOutcome> {
+        if !(1..=MAX_PAGE_MOUSE_EVENTS).contains(&events.len()) {
+            return Err(invalid("invalid browser mouse event count"));
+        }
+        let mut record = vec![MOUSE_PAGE];
+        record.extend_from_slice(&navigation.to_be_bytes());
+        record.push(events.len() as u8);
+        for event in events {
+            record.extend_from_slice(&event.encode());
+        }
+        self.page_input(&record).await
+    }
+
+    #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+    async fn page_json(
+        &mut self,
+        record: &[u8],
+        limit: usize,
+    ) -> io::Result<Result<String, PageScrollOutcome>> {
+        if self.pending.is_some() {
+            return Ok(Err(PageScrollOutcome::Busy));
+        }
         self.exchange(
             DEADLINE,
             "browser page controls deadline",
             async |input, output| {
-                input.write_all(&record).await?;
+                input.write_all(record).await?;
                 input.flush().await?;
                 match status(output.read_u8().await?)? {
                     ProbeFrameStatus::Ok => {
                         let length = output.read_u32().await? as usize;
-                        if length > MAX_PAGE_SCRIPT_RESULT_BYTES {
+                        if length > limit {
                             return Err(invalid("oversized browser page controls"));
                         }
                         let mut json = vec![0; length];
@@ -712,7 +823,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, T> BrowserFrameProbe<R, W, T> 
                         ProbeFrameStatus::Unchanged
                             if matches!(
                                 opcode,
-                                PULL_CHANGED_PAGE_FRAME | PULL_CHANGED_PDF_FRAME
+                                PULL_PAGE_FRAME
+                                    | PULL_CHANGED_PAGE_FRAME
+                                    | PULL_PDF_FRAME
+                                    | PULL_CHANGED_PDF_FRAME
                             ) =>
                         {
                             Ok(PullResponse::Unchanged)
@@ -1077,7 +1191,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            frames.set_page_zoom(7, 249).await.unwrap_err().kind(),
+            frames.set_page_zoom(7, 99).await.unwrap_err().kind(),
             io::ErrorKind::InvalidData
         );
         assert_eq!(

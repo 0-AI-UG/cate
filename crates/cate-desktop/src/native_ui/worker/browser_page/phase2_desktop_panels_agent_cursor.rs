@@ -22,6 +22,7 @@ async fn completes_driven_input_with_feedback(action: PageAction) -> bool {
         generation: 3,
         width: 160,
         height: 120,
+        scale: 1000,
     };
     let mut pages = BrowserPages::default();
     let work = pages.pages.entry(demand.panel.clone()).or_default();

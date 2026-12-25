@@ -62,14 +62,14 @@ pub struct PageKeyModifiers {
 }
 
 impl PageKeyModifiers {
-    fn encode(self) -> u8 {
+    pub(super) fn encode(self) -> u8 {
         u8::from(self.shift)
             | (u8::from(self.control) << 1)
             | (u8::from(self.option) << 2)
             | (u8::from(self.command) << 3)
     }
 
-    fn decode(value: u8) -> Option<Self> {
+    pub(super) fn decode(value: u8) -> Option<Self> {
         (value < 16).then_some(Self {
             shift: value & 1 != 0,
             control: value & 2 != 0,

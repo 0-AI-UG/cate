@@ -54,13 +54,13 @@ async fn run_mounted_page_operations(mode: &str) {
 }
 
 #[tokio::test]
-#[ignore = "requires a signed desktop and its matching Servo host"]
+#[ignore = "requires a signed desktop and its matching browser host"]
 async fn mounted_browser_cli_reads_edits_selects_and_captures_the_live_document() {
     run_mounted_page_operations("document").await;
 }
 
 #[tokio::test]
-#[ignore = "requires a signed desktop and its matching Servo host"]
+#[ignore = "requires a signed desktop and its matching browser host"]
 async fn mounted_browser_cli_routes_pointer_form_dialog_and_diagnostic_operations() {
     run_mounted_page_operations("controls").await;
 }

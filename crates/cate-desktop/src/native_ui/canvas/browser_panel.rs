@@ -3,7 +3,7 @@ use crate::native_ui::{
     app_menu::OpenDetachedBrowserSettings,
     bind_button_action, browser_tabs,
     design::{
-        self, ActiveCateTheme, Glyph, MenuButton, MenuRow, RowIcon, Tipped, button,
+        self, ActiveCateTheme, Glyph, MenuButton, MenuRow, RowIcon, Tipped, area_in_window, button,
         dialog_has_keyboard, icon, menu_open, metrics,
     },
     editor::MarkdownWebLink,
@@ -13,7 +13,7 @@ use crate::native_ui::{
     window_view::shows,
     worker::{
         AutofillOffer, BrowserCanvasDemand, BrowserFrameImport, BrowserKeyboardFocus,
-        BrowserPageSource, PageStroke, Request,
+        BrowserPageSource, PageStep, PageStroke, Request,
     },
 };
 use cate_desktop::MacosPageFrameCopy;
@@ -23,8 +23,8 @@ use cate_model::{
     Operation, PanelClaim, PanelId, PanelKind, PanelOpen, Placement, WindowId,
 };
 use cate_protocol::browser_host::{
-    MAX_PAGE_SCROLL_DELTA, PageHistoryDirection, PageHistoryState, PageKey, PageKeyPress,
-    valid_page_key_text,
+    MAX_PAGE_SCROLL_DELTA, OpenedPage, PageHistoryDirection, PageHistoryState, PageKey,
+    PageKeyPress, PageLoad, PageMouseButton, PageState, valid_page_key_text,
 };
 use objc2_core_foundation::CFRetained;
 use objc2_core_video::CVPixelBuffer;
@@ -37,6 +37,7 @@ use std::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
+    time::Instant,
 };
 
 fn reconcile_selection(document: &Document, selection: &mut BTreeMap<PanelId, u64>) {
@@ -56,9 +57,9 @@ fn reconcile_selection(document: &Document, selection: &mut BTreeMap<PanelId, u6
     }
 }
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, AppContext, Bounds, ClickEvent, Context, DevicePixels,
-    Entity, FocusHandle, Focusable, IntoElement, KeyBinding, KeyDownEvent, Keystroke, MouseButton,
-    MouseDownEvent, NoAction, ObjectFit, Pixels, Point, ScrollEvent, Size, Subscription, Window,
+    AnyElement, AnyWindowHandle, App, AppContext, Bounds, Context, DevicePixels, Entity,
+    FocusHandle, Focusable, IntoElement, KeyBinding, KeyDownEvent, Keystroke, MouseButton,
+    NoAction, ObjectFit, Pixels, Point, ScrollEvent, Size, Subscription, Window,
     base::StyledExt,
     canvas,
     component::{
@@ -76,9 +77,12 @@ mod address_suggestions;
 use address_suggestions::AddressSuggestions;
 mod browser_data;
 mod ime;
+mod page_mouse;
 mod page_presses;
+mod page_requests;
 pub(super) use browser_data::BrowserChrome;
 use browser_data::{BROWSER_HISTORY_URL, BROWSER_PASSWORDS_URL};
+use page_mouse::MousePage;
 use page_presses::PageRoute;
 pub(in crate::native_ui) use page_presses::code as key_code;
 
@@ -107,6 +111,8 @@ pub(super) struct AddressEdit {
     url: String,
     input: Entity<InputState>,
     suggestions: AddressSuggestions,
+    /// What was typed cannot be opened.
+    refused: bool,
     /// The History tab's search field while that tab shows.
     history_search: Option<Entity<InputState>>,
     /// The person asked for another page and typed nothing here since, so
@@ -237,19 +243,28 @@ struct BrowserVisual {
     focused_generation: Option<u64>,
     /// The next demand takes the keyboard, as this page has it already.
     keeps_keyboard: bool,
-    pressed_generation: Option<u64>,
+    /// The page and the buttons pressed in it that it waits to see released.
+    pressed: Option<(u64, Vec<PageMouseButton>)>,
+    state: PageState,
     keyboard_focus: Option<Arc<BrowserKeyboardFocus>>,
     ime: ime::BrowserIme,
     ime_anchor: Option<Point<Pixels>>,
     autofill_offer: Option<AutofillOffer>,
     page_bounds: Option<Bounds<Pixels>>,
+    /// Where the page was drawn last in its window.
+    drawn: Rc<Cell<Option<PageGeometry>>>,
+    asked: Option<page_requests::Asked>,
+    /// The last request of the page that got its answer.
+    answered: Option<u64>,
+    /// When the person last clicked or typed in the page.
+    acted: Option<Instant>,
 }
 
 struct BrowserFrame {
     demand: BrowserCanvasDemand,
     buffer: CFRetained<CVPixelBuffer>,
     wheel_input: bool,
-    primary_click: bool,
+    mouse: bool,
     keyboard_input: bool,
     reload: bool,
     paint_traced: Cell<bool>,
@@ -260,7 +275,7 @@ struct PaintedPage {
     generation: u64,
     geometry: PageGeometry,
     wheel_input: bool,
-    primary_click: bool,
+    mouse: bool,
     keyboard_input: bool,
 }
 
@@ -276,7 +291,11 @@ impl BrowserVisual {
             self.unavailable = false;
             self.focused_generation = None;
             self.keeps_keyboard = false;
-            self.pressed_generation = None;
+            self.pressed = None;
+            self.state = PageState::default();
+            self.drawn.set(None);
+            self.asked = None;
+            self.acted = None;
             self.retire_keyboard_focus();
         }
     }
@@ -292,23 +311,25 @@ impl BrowserVisual {
     fn measure(
         &mut self,
         target: &BrowserTarget,
-        dimensions: Option<(u16, u16)>,
+        page: Option<impl Into<PageSize>>,
     ) -> Option<BrowserCanvasDemand> {
+        let page = page.map(Into::into);
         if self.target.as_ref() != Some(target) {
             return None;
         }
-        if dimensions
-            != self
-                .demand
-                .as_ref()
-                .map(|demand| (demand.width, demand.height))
+        if page
+            != self.demand.as_ref().map(|demand| PageSize {
+                width: demand.width,
+                height: demand.height,
+                scale: demand.scale,
+            })
         {
             let keep_focus = self.keeps_keyboard
                 || self
                     .demand
                     .as_ref()
                     .is_some_and(|demand| self.focused_generation == Some(demand.generation));
-            self.demand = dimensions.map(|(width, height)| BrowserCanvasDemand {
+            self.demand = page.map(|page| BrowserCanvasDemand {
                 attachment: target.attachment,
                 panel: target.panel.clone(),
                 tab: target.tab,
@@ -318,8 +339,9 @@ impl BrowserVisual {
                         value.checked_add(1)
                     })
                     .expect("browser demand generation"),
-                width,
-                height,
+                width: page.width,
+                height: page.height,
+                scale: page.scale,
             });
             self.focused_generation = self
                 .demand
@@ -327,19 +349,33 @@ impl BrowserVisual {
                 .filter(|_| keep_focus)
                 .map(|demand| demand.generation);
             self.keeps_keyboard &= self.demand.is_none();
-            self.frame = None;
+            // A resized page stays in view until its next frame.
+            if self.demand.is_none() {
+                self.frame = None;
+            }
             self.autofill_offer = None;
             self.unavailable = false;
-            self.pressed_generation = None;
+            self.pressed = None;
             self.retire_keyboard_focus();
         }
         self.demand.clone()
     }
 
+    /// The frame of the page as it is laid out now, not one of an earlier size.
+    fn current_frame(&self) -> Option<&BrowserFrame> {
+        self.frame
+            .as_ref()
+            .filter(|frame| self.demand.as_ref() == Some(&frame.demand))
+    }
+
     fn mark_unavailable(&mut self, demand: &BrowserCanvasDemand) -> bool {
-        if self.demand.as_ref() != Some(demand) || self.frame.is_some() || self.unavailable {
+        if self.demand.as_ref() != Some(demand)
+            || self.current_frame().is_some()
+            || self.unavailable
+        {
             return false;
         }
+        self.frame = None;
         self.unavailable = true;
         true
     }
@@ -353,8 +389,31 @@ impl BrowserVisual {
         true
     }
 
-    fn take_primary_press(&mut self, generation: u64) -> bool {
-        self.pressed_generation.take() == Some(generation)
+    fn loading(&self) -> bool {
+        self.demand.is_some()
+            && !self.unavailable
+            && match self.state.load {
+                PageLoad::Loading => true,
+                PageLoad::Done => self.frame.is_none(),
+                _ => false,
+            }
+    }
+
+    /// What stands in the place of the page: title, reason and button.
+    fn problem(&self) -> Option<(&'static str, Option<String>, &'static str)> {
+        match &self.state.load {
+            _ if self.unavailable => Some(("Failed to load page", None, "Try Again")),
+            PageLoad::Failed(reason) => {
+                Some(("Failed to load page", Some(reason.clone()), "Try Again"))
+            }
+            PageLoad::Stopped => Some(("Loading was stopped", None, "Reload Page")),
+            PageLoad::Crashed => Some((
+                "This page crashed",
+                Some("The browser process for this panel stopped unexpectedly.".into()),
+                "Reload Page",
+            )),
+            PageLoad::Loading | PageLoad::Done => None,
+        }
     }
 
     fn retire_keyboard_focus(&mut self) {
@@ -441,29 +500,69 @@ impl PageGeometry {
     }
 }
 
+/// A page's picture in device pixels, and how many of them are one CSS pixel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PageSize {
+    width: u16,
+    height: u16,
+    /// In thousandths, before the page's own zoom.
+    scale: u16,
+}
+
+#[cfg(test)]
+impl From<(u16, u16)> for PageSize {
+    fn from((width, height): (u16, u16)) -> Self {
+        Self {
+            width,
+            height,
+            scale: 1000,
+        }
+    }
+}
+
+/// A page that fills its panel is laid out for a larger one and drawn smaller.
+const COMPACT_SCALE: f64 = 0.75;
+
 fn physical_viewport(
     viewport: BrowserViewport,
     width: f32,
     height: f32,
-    scale: f32,
-) -> Option<(u16, u16)> {
-    if width <= 0.0 || height <= 0.0 {
-        return None;
-    }
-    let width = f64::from(width) * f64::from(scale);
-    let height = f64::from(height) * f64::from(scale);
+    backing: f32,
+) -> Option<PageSize> {
+    let (width, height) = (f64::from(width), f64::from(height));
     if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
         return None;
     }
-    if let Some(dimensions) = viewport.dimensions() {
-        return Some(dimensions);
-    }
+    let (width, height, css) = match viewport.dimensions() {
+        Some((width, height)) => (f64::from(width), f64::from(height), 1.0),
+        None => (width, height, COMPACT_SCALE),
+    };
     let limit = f64::from(MAX_BROWSER_VIEWPORT_SIDE);
-    let fit = (limit / width.max(height)).min(1.0);
-    Some((
-        (width * fit).round().clamp(1.0, limit) as u16,
-        (height * fit).round().clamp(1.0, limit) as u16,
-    ))
+    let backing = f64::from(backing).min(limit / width.max(height));
+    let side = |points: f64| (points * backing).round().clamp(1.0, limit) as u16;
+    Some(PageSize {
+        width: side(width),
+        height: side(height),
+        scale: (css * backing * 1000.0).round().max(1.0) as u16,
+    })
+}
+
+/// Where a page of this viewport lies in its panel: a fixed one starts at the
+/// top left and is drawn at its own size unless the panel is smaller.
+fn page_area(viewport: BrowserViewport, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+    let Some((width, height)) = viewport.dimensions() else {
+        return bounds;
+    };
+    let (width, height) = (f64::from(width), f64::from(height));
+    let shown = (
+        f64::from(bounds.size.width.as_f32()),
+        f64::from(bounds.size.height.as_f32()),
+    );
+    let fit = (shown.0 / width).min(shown.1 / height).min(1.0);
+    Bounds::new(
+        bounds.origin,
+        size(px((width * fit) as f32), px((height * fit) as f32)),
+    )
 }
 
 /// The Browser menu's live Zoom row, as legacy: out, reset showing the
@@ -748,6 +847,7 @@ impl WorkspaceCanvas {
                         url: tab.url.clone(),
                         input,
                         suggestions: AddressSuggestions::default(),
+                        refused: false,
                         history_search: search,
                         page_asked: false,
                     });
@@ -910,7 +1010,7 @@ impl WorkspaceCanvas {
             }
         };
         let wheel_input = import.supports_wheel_input();
-        let primary_click = import.supports_primary_click();
+        let mouse = import.supports_mouse();
         let keyboard_input = import.supports_keyboard_input();
         let reload = import.supports_reload();
         let owner = surface.window;
@@ -954,7 +1054,7 @@ impl WorkspaceCanvas {
                                     demand,
                                     buffer,
                                     wheel_input,
-                                    primary_click,
+                                    mouse,
                                     keyboard_input,
                                     reload,
                                     paint_traced: Cell::new(false),
@@ -1094,22 +1194,18 @@ impl WorkspaceCanvas {
         target: BrowserTarget,
         surface: &BrowserSurface,
         node: Option<NodeId>,
+        window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
         let measuring = Rc::clone(&surface.visual);
         let painting = Rc::clone(&measuring);
-        let press_visual = Rc::clone(&measuring);
-        let click_visual = Rc::clone(&measuring);
         let key_visual = Rc::clone(&measuring);
         let scroll_visual = Rc::clone(&measuring);
-        let click_focus = surface.focus.clone();
         let key_focus = surface.focus.clone();
         let scroll_focus = surface.focus.clone();
         let ime_focus = surface.focus.clone();
         let ime_canvas = cx.weak_entity();
         let ime_reset = self.terminal_ime.reset();
-        let press_panel = target.panel.clone();
-        let click_panel = target.panel.clone();
         let key_panel = target.panel.clone();
         let edit_panel = target.panel.clone();
         let scroll_panel = target.panel.clone();
@@ -1117,8 +1213,15 @@ impl WorkspaceCanvas {
         let folder = self.folder.clone();
         let view = cx.weak_entity();
         let painted = Rc::new(Cell::new(None::<PaintedPage>));
-        let pressed = Rc::clone(&painted);
-        let clicked = Rc::clone(&painted);
+        let mouse = MousePage {
+            panel: target.panel.clone(),
+            node,
+            visual: Rc::clone(&measuring),
+            painted: Rc::clone(&painted),
+            focus: surface.focus.clone(),
+        };
+        let dragged = mouse.clone();
+        let drag_view = cx.weak_entity();
         let scrolled = Rc::clone(&painted);
         let keyed = Rc::clone(&painted);
         let edited = Rc::clone(&painted);
@@ -1128,11 +1231,14 @@ impl WorkspaceCanvas {
             let frame = visual.frame.as_ref().filter(|_| current);
             (
                 frame.is_some(),
-                frame.is_some_and(|frame| frame.keyboard_input),
+                visual
+                    .current_frame()
+                    .is_some_and(|frame| current && frame.keyboard_input),
                 visual
                     .demand
                     .clone()
-                    .filter(|_| current && visual.unavailable),
+                    .filter(|_| current)
+                    .zip(visual.problem().filter(|_| current)),
                 visual
                     .autofill_offer
                     .as_ref()
@@ -1144,7 +1250,9 @@ impl WorkspaceCanvas {
                     }),
             )
         };
-        let had_failure = failed.is_some();
+        let had_failure = measuring.borrow().unavailable;
+        let asked = self.render_page_request(&target.panel, target.tab, window, cx);
+        let viewport = target.viewport;
         div()
             .id("browser-page-surface")
             .role(gpui_kit::Role::Group)
@@ -1163,71 +1271,7 @@ impl WorkspaceCanvas {
                 )
             })
             .track_focus(&surface.focus)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |view, event: &MouseDownEvent, window, _| {
-                    let generation = pressed.get().and_then(|page| {
-                        (page.primary_click
-                            && window.is_window_active()
-                            && !event.modifiers.modified()
-                            && page.geometry.position(event.position).is_some()
-                            && view
-                                .visible_browser_demand(&press_panel, page.generation, window)
-                                .is_some())
-                        .then_some(page.generation)
-                    });
-                    press_visual.borrow_mut().pressed_generation = generation;
-                }),
-            )
-            .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
-                let Some(page) = clicked.get() else {
-                    return;
-                };
-                if event.is_keyboard() || event.modifiers().shift {
-                    return;
-                }
-                let Some((x, y)) = page.geometry.position(event.position()) else {
-                    return;
-                };
-                let Some(demand) =
-                    view.visible_browser_demand(&click_panel, page.generation, window)
-                else {
-                    return;
-                };
-                let pressed_here = matches!(event, ClickEvent::Mouse(_))
-                    && click_visual
-                        .borrow_mut()
-                        .take_primary_press(page.generation);
-                view.select_pane(node.clone(), &click_panel);
-                view.terminal_focus = None;
-                view.terminal_keys.observe(None);
-                view.retire_terminal_ime();
-                {
-                    let mut visual = click_visual.borrow_mut();
-                    visual.retire_keyboard_focus();
-                    visual.autofill_offer = None;
-                    visual.focused_generation = Some(page.generation);
-                    visual.ime_anchor = Some(event.position());
-                }
-                click_focus.focus(window, cx);
-                if page.keyboard_input {
-                    let _ = view.browser_keyboard_focus(&click_panel, window, cx);
-                }
-                if page.primary_click
-                    && pressed_here
-                    && window.is_window_active()
-                    && !event.modifiers().modified()
-                {
-                    let _ = view.requests.try_send(Request::BrowserPageClick {
-                        folder: view.folder.clone(),
-                        demand,
-                        x,
-                        y,
-                    });
-                }
-                cx.stop_propagation();
-                cx.notify();
-            }))
+            .map(|page| mouse.listen(page, surface, cx))
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
                 let stroke = &event.keystroke;
                 let app = shortcuts::page_then_app(stroke, cx);
@@ -1248,6 +1292,7 @@ impl WorkspaceCanvas {
                         return;
                     }
                 }
+                key_visual.borrow_mut().act();
                 key_visual.borrow_mut().ime.expect_option(None);
                 if key_visual.borrow().ime.composing()
                     && !stroke.modifiers.control
@@ -1324,14 +1369,12 @@ impl WorkspaceCanvas {
                     });
                 }
             }))
-            .when(!has_frame, |page| {
+            .when(!has_frame || failed.is_some(), |page| {
                 let palette = &cx.cate().app;
-                let title = if had_failure {
-                    "Failed to load page"
-                } else {
-                    "Loading page…"
-                };
-                let symbol = if had_failure {
+                let title = failed
+                    .as_ref()
+                    .map_or("Loading page…", |(_, (title, _, _))| *title);
+                let symbol = if failed.is_some() {
                     icon(Glyph::Globe)
                         .size(px(32.0))
                         .text_color(palette.text_muted)
@@ -1364,9 +1407,9 @@ impl WorkspaceCanvas {
                                 .font_medium()
                                 .child(title),
                         )
-                        .when_some(failed, |status, demand| {
+                        .when_some(failed, |status, (demand, (_, reason, label))| {
                             let retry = bind_button_action(
-                                button("browser-page-retry", "Try Again"),
+                                button("browser-page-retry", label),
                                 cx,
                                 move |view, window, cx| {
                                     if view
@@ -1377,18 +1420,41 @@ impl WorkspaceCanvas {
                                         )
                                         .as_ref()
                                         == Some(&demand)
-                                        && view
+                                    {
+                                        let anew = view
                                             .browser_surface
                                             .in_window(&demand.panel, window)
                                             .is_some_and(|surface| {
                                                 surface.visual.borrow_mut().retry(&demand)
-                                            })
-                                    {
+                                            });
+                                        if !anew {
+                                            view.browser_action(
+                                                demand.panel.clone(),
+                                                browser_tabs::BrowserTabsAction::Reload(
+                                                    demand.generation,
+                                                ),
+                                                window,
+                                                cx,
+                                            );
+                                        }
                                         cx.notify();
                                     }
                                 },
                             );
-                            status.child(div().mt_3().child(retry))
+                            status
+                                .when_some(reason, |status, reason| {
+                                    status.child(
+                                        div()
+                                            .id("browser-page-reason")
+                                            .role(gpui_kit::Role::Label)
+                                            .aria_label(reason.clone())
+                                            .mt_1()
+                                            .text_size(px(metrics::TEXT_XS))
+                                            .text_color(palette.text_secondary)
+                                            .child(reason),
+                                    )
+                                })
+                                .child(div().mt_3().child(retry))
                         }),
                 )
             })
@@ -1408,8 +1474,10 @@ impl WorkspaceCanvas {
                             return None;
                         }
                         let demand = visual.measure(&target, dimensions);
-                        visual.page_bounds = dimensions.map(|(width, height)| {
-                            let page = PageGeometry::fitted(bounds, size(width, height)).bounds;
+                        visual.page_bounds = dimensions.map(|page| {
+                            let area = page_area(target.viewport, bounds);
+                            let page =
+                                PageGeometry::fitted(area, size(page.width, page.height)).bounds;
                             Bounds::new(
                                 Point::new(
                                     page.origin.x - bounds.origin.x,
@@ -1446,56 +1514,82 @@ impl WorkspaceCanvas {
                     },
                     move |bounds, demand, window, cx| {
                         painted.set(None);
+                        dragged.follow_drag(drag_view, window);
                         let visual = painting.borrow();
                         let Some(frame) = &visual.frame else {
                             return;
                         };
+                        let (Some(now), true) = (&visual.demand, demand == visual.demand) else {
+                            return;
+                        };
                         let key = &frame.demand;
-                        if demand.as_ref() == Some(key) && visual.demand.as_ref() == Some(key) {
-                            let geometry =
-                                PageGeometry::fitted(bounds, size(key.width, key.height));
-                            window.paint_surface(geometry.bounds, frame.buffer.clone());
-                            if !frame.paint_traced.replace(true) {
-                                key.trace(format_args!(
-                                    "paint enqueued active={} visible={}",
-                                    window.is_window_active(),
-                                    window.is_visible()
-                                ));
-                            }
-                            if frame.wheel_input || frame.primary_click || frame.keyboard_input {
-                                painted.set(Some(PaintedPage {
-                                    generation: key.generation,
-                                    geometry,
-                                    wheel_input: frame.wheel_input,
-                                    primary_click: frame.primary_click,
-                                    keyboard_input: frame.keyboard_input,
-                                }));
-                            }
-                            if frame.keyboard_input
-                                && window.is_window_active()
-                                && ime_focus.is_focused(window)
-                                && visual.focused_generation == Some(key.generation)
-                                && let Some(discard) =
-                                    super::terminal_ime::capture_discard(window, cx)
-                            {
-                                let anchor = visual.ime_anchor.unwrap_or(geometry.bounds.origin);
-                                let demand = key.clone();
-                                drop(visual);
-                                let owner = painting.borrow_mut().ensure_keyboard_focus();
-                                window.handle_input(
-                                    &ime_focus,
-                                    ime::Handler {
-                                        canvas: ime_canvas.clone(),
-                                        demand,
-                                        focus: ime_focus.clone(),
-                                        owner,
-                                        anchor: Bounds::new(anchor, size(px(1.0), px(18.0))),
-                                        discard,
-                                        reset: ime_reset.clone(),
-                                    },
-                                    cx,
-                                );
-                            }
+                        let area = page_area(viewport, bounds);
+                        let geometry = PageGeometry::fitted(area, size(now.width, now.height));
+                        if key != now {
+                            // Content keeps its size and its place while the
+                            // page is laid out for the new size.
+                            let shown = geometry.bounds;
+                            let part = |old: u16, new: u16| {
+                                f32::from(old) * f32::from(now.scale)
+                                    / (f32::from(new) * f32::from(key.scale))
+                            };
+                            let earlier = size(
+                                shown.size.width * part(key.width, now.width),
+                                shown.size.height * part(key.height, now.height),
+                            );
+                            window.paint_surface(
+                                Bounds::new(shown.origin, earlier),
+                                frame.buffer.clone(),
+                            );
+                            return;
+                        }
+                        window.paint_surface(geometry.bounds, frame.buffer.clone());
+                        visual.drawn.set(Some(PageGeometry {
+                            bounds: area_in_window(geometry.bounds, window),
+                            ..geometry
+                        }));
+                        if !frame.paint_traced.replace(true) {
+                            #[cfg(feature = "e2e")]
+                            cate_desktop::e2e_channel::driver::PAGES_DRAWN
+                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            key.trace(format_args!(
+                                "paint enqueued active={} visible={}",
+                                window.is_window_active(),
+                                window.is_visible()
+                            ));
+                        }
+                        if frame.wheel_input || frame.mouse || frame.keyboard_input {
+                            painted.set(Some(PaintedPage {
+                                generation: key.generation,
+                                geometry,
+                                wheel_input: frame.wheel_input,
+                                mouse: frame.mouse,
+                                keyboard_input: frame.keyboard_input,
+                            }));
+                        }
+                        if frame.keyboard_input
+                            && window.is_window_active()
+                            && ime_focus.is_focused(window)
+                            && visual.focused_generation == Some(key.generation)
+                            && let Some(discard) = super::terminal_ime::capture_discard(window, cx)
+                        {
+                            let anchor = visual.ime_anchor.unwrap_or(geometry.bounds.origin);
+                            let demand = key.clone();
+                            drop(visual);
+                            let owner = painting.borrow_mut().ensure_keyboard_focus();
+                            window.handle_input(
+                                &ime_focus,
+                                ime::Handler {
+                                    canvas: ime_canvas.clone(),
+                                    demand,
+                                    focus: ime_focus.clone(),
+                                    owner,
+                                    anchor: Bounds::new(anchor, size(px(1.0), px(18.0))),
+                                    discard,
+                                    reset: ime_reset.clone(),
+                                },
+                                cx,
+                            );
                         }
                     },
                 )
@@ -1503,6 +1597,7 @@ impl WorkspaceCanvas {
                 .inset_0(),
             )
             .children(autofill)
+            .children(asked)
             .into_any_element()
     }
 
@@ -1594,9 +1689,12 @@ impl WorkspaceCanvas {
     ) -> Option<BrowserCanvasDemand> {
         let surface = self.browser_surface.in_window(panel, window)?;
         let visual = surface.visual.borrow();
-        let frame = visual.frame.as_ref().filter(|frame| frame.reload)?;
-        self.visible_browser_demand(panel, frame.demand.generation, window)
-            .filter(|demand| demand == &frame.demand)
+        let demand = visual.demand.as_ref()?;
+        if visual.frame.as_ref().is_some_and(|frame| !frame.reload) {
+            return None;
+        }
+        self.visible_browser_demand(panel, demand.generation, window)
+            .filter(|current| current == demand)
     }
 
     /// The page that takes keys in this window now.
@@ -1752,6 +1850,11 @@ impl WorkspaceCanvas {
                         .then(|| self.browser_reload_demand(panel, window))
                         .flatten()
                         .map(|demand| demand.generation),
+                    loading: live
+                        && self
+                            .browser_surface
+                            .in_window(panel, window)
+                            .is_some_and(|surface| surface.visual.borrow().loading()),
                     actions: self
                         .browser_toolbar_actions(panel, &state, window, cx)
                         .into_iter()
@@ -1766,7 +1869,7 @@ impl WorkspaceCanvas {
                             .then(|| {
                                 let surface = self.browser_surface.in_window(panel, window)?;
                                 let target = self.browser_target(panel)?;
-                                Some(self.browser_page(target, surface, node, cx))
+                                Some(self.browser_page(target, surface, node, window, cx))
                             })
                             .flatten(),
                     },
@@ -2016,7 +2119,8 @@ impl WorkspaceCanvas {
                 }
             }
             browser_tabs::BrowserTabsAction::Reload(generation)
-            | browser_tabs::BrowserTabsAction::ForceReload(generation) => {
+            | browser_tabs::BrowserTabsAction::ForceReload(generation)
+            | browser_tabs::BrowserTabsAction::Stop(generation) => {
                 if window.is_window_active()
                     && let Some(demand) = self.browser_reload_demand(&panel, window)
                     && demand.generation == generation
@@ -2024,8 +2128,13 @@ impl WorkspaceCanvas {
                     let _ = self.requests.try_send(Request::BrowserPageReload {
                         folder: self.folder.clone(),
                         demand,
-                        traversal: None,
-                        force: matches!(action, browser_tabs::BrowserTabsAction::ForceReload(_)),
+                        step: match action {
+                            browser_tabs::BrowserTabsAction::Stop(_) => PageStep::Stop,
+                            browser_tabs::BrowserTabsAction::ForceReload(_) => {
+                                PageStep::ForceReload
+                            }
+                            _ => PageStep::Reload,
+                        },
                     });
                 }
             }
@@ -2047,8 +2156,7 @@ impl WorkspaceCanvas {
                         let _ = self.requests.try_send(Request::BrowserPageReload {
                             folder: self.folder.clone(),
                             demand,
-                            traversal: Some(traversal),
-                            force: false,
+                            step: PageStep::Traverse(traversal),
                         });
                     }
                     return;
@@ -2244,15 +2352,17 @@ impl WorkspaceCanvas {
         suggestion: Option<&str>,
         cx: &mut Context<Self>,
     ) {
+        let engine = self.search_engine.clone();
         let Some(edit) = self.browser_chrome.addresses.by_input(input) else {
             return;
         };
         edit.suggestions.dismiss();
         let url = match suggestion {
             Some(url) => browser_tabs::web_url(url),
-            None => browser_tabs::typed_address(&edit.input.read(cx).value()),
+            None => browser_tabs::typed_address(&edit.input.read(cx).value(), &engine),
         };
         let Some(url) = url else {
+            edit.refused = !edit.input.read(cx).value().trim().is_empty();
             cx.notify();
             return;
         };
@@ -2405,6 +2515,34 @@ impl WorkspaceCanvas {
             None,
         );
         self.layout_send_failed = !sent;
+    }
+
+    /// A link or `window.open` of this page opens in a tab of its Browser.
+    pub fn browser_page_opened(
+        &mut self,
+        opener: &BrowserCanvasDemand,
+        page: OpenedPage,
+        cx: &mut Context<Self>,
+    ) {
+        let sent = self.submit_browser_with_page(
+            Operation::EditBrowser {
+                id: opener.panel.clone(),
+                operation: BrowserTabOperation::Open {
+                    url: Some(page.url),
+                },
+            },
+            Some(BrowserPageSource::Opened(page.id)),
+        );
+        self.layout_send_failed = !sent;
+        cx.notify();
+    }
+
+    pub fn browser_page_closed(&mut self, page: &BrowserCanvasDemand, cx: &mut Context<Self>) {
+        self.edit_browser(
+            page.panel.clone(),
+            BrowserTabOperation::Close { tab: page.tab },
+        );
+        cx.notify();
     }
 
     fn submit_browser_with_page(
@@ -2684,16 +2822,33 @@ mod browser_tests {
     }
 
     #[test]
-    fn the_page_viewport_is_the_panel_in_pixels() {
+    fn a_page_has_the_size_of_its_panel_in_the_displays_pixels() {
         let measured =
             |width, height| physical_viewport(BrowserViewport::Compact, width, height, 2.0);
-        assert_eq!(measured(798.0, 500.0), Some((1596, 1000)));
-        assert_eq!(measured(5000.0, 2500.0), Some((4096, 2048)));
+        let page = |width, height, scale| PageSize {
+            width,
+            height,
+            scale,
+        };
+        assert_eq!(measured(798.0, 500.0), Some(page(1596, 1000, 1500)));
+        assert_eq!(measured(5000.0, 2500.0), Some(page(4096, 2048, 614)));
         assert_eq!(measured(800.0, 0.0), None);
         assert_eq!(
             physical_viewport(BrowserViewport::Mobile, 300.0, 400.0, 2.0),
-            Some((390, 844)),
+            Some(page(780, 1688, 2000)),
         );
+    }
+
+    #[test]
+    fn a_fixed_page_is_drawn_at_its_size_unless_its_panel_is_smaller() {
+        let area = |width, height| {
+            let bounds = Bounds::new(Point::new(px(7.0), px(9.0)), size(px(width), px(height)));
+            let area = page_area(BrowserViewport::Mobile, bounds);
+            assert_eq!(area.origin, bounds.origin);
+            (area.size.width.as_f32(), area.size.height.as_f32())
+        };
+        assert_eq!(area(1000.0, 900.0), (390.0, 844.0));
+        assert_eq!(area(195.0, 900.0), (195.0, 422.0));
     }
 
     #[test]
@@ -2708,16 +2863,16 @@ mod browser_tests {
         let mut visual = BrowserVisual::default();
         visual.select(Some(target.clone()));
         let original = visual.measure(&target, Some((800, 600))).unwrap();
-        visual.pressed_generation = Some(original.generation);
-        assert!(visual.take_primary_press(original.generation));
-        assert!(!visual.take_primary_press(original.generation));
+        visual.press(original.generation, PageMouseButton::Left);
+        assert!(visual.release(original.generation, PageMouseButton::Left));
+        assert!(!visual.release(original.generation, PageMouseButton::Left));
 
-        visual.pressed_generation = Some(original.generation);
+        visual.press(original.generation, PageMouseButton::Left);
         let resized = visual.measure(&target, Some((900, 600))).unwrap();
-        assert!(!visual.take_primary_press(resized.generation));
-        visual.pressed_generation = Some(resized.generation);
+        assert!(!visual.release(resized.generation, PageMouseButton::Left));
+        visual.press(resized.generation, PageMouseButton::Left);
         visual.select(None);
-        assert!(!visual.take_primary_press(resized.generation));
+        assert!(!visual.release(resized.generation, PageMouseButton::Left));
     }
 
     #[test]
@@ -2783,7 +2938,7 @@ mod browser_tests {
         let latest = visual.measure(&target, Some((1000, 600))).unwrap();
         assert_eq!(visual.focused_generation, Some(latest.generation));
         assert!(visual.keyboard_focus.is_none());
-        assert!(visual.measure(&target, None).is_none());
+        assert!(visual.measure(&target, None::<PageSize>).is_none());
         assert_eq!(visual.focused_generation, None);
         let returned = visual.measure(&target, Some((1000, 600))).unwrap();
         assert_eq!(visual.focused_generation, None);
@@ -2811,7 +2966,7 @@ mod browser_tests {
         let mut visual = BrowserVisual::default();
         visual.select(Some(target.clone()));
         visual.take_keyboard();
-        assert!(visual.measure(&target, None).is_none());
+        assert!(visual.measure(&target, None::<PageSize>).is_none());
         let first = visual.measure(&target, size).unwrap();
         assert_eq!(visual.focused_generation, Some(first.generation));
 

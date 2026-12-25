@@ -17,6 +17,7 @@ fn renderer_unavailability_only_reports_for_the_current_first_frame() {
         generation: 1,
         width: 64,
         height: 64,
+        scale: 1000,
     };
     let next = BrowserCanvasDemand {
         navigation: 2,
@@ -56,6 +57,7 @@ async fn a_failed_current_first_frame_publishes_the_generic_browser_fallback() {
             generation: 2,
             width: 320,
             height: 240,
+            scale: 1000,
         };
         let stale = BrowserCanvasDemand {
             navigation: 1,

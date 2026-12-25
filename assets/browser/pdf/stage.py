@@ -81,7 +81,7 @@ def style_toolbar(css):
     before, _, css = css.partition(start)
     toolbar, _, after = css.partition(end)
 
-    # The pinned Servo build does not paint CSS masks. Reuse the bundled SVGs.
+    # Reuse the bundled SVGs as images instead of CSS masks.
     toolbar, count = re.subn(
         r"(?m)^([ ]+)-webkit-mask-image: var\((--(?:toolbarButton|secondaryToolbarButton|findbarButton)-[A-Za-z]+-icon)\);\n"
         r"\1        mask-image: var\(\2\);$",

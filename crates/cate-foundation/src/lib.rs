@@ -10,6 +10,10 @@ pub use confined_directory::{
     DirectoryListing, DirectoryObservation, DirectoryOrder, DirectoryPage, FileContentVersion,
     FileReplacement, FileReplacementState,
 };
+#[cfg(unix)]
+mod open_files;
+#[cfg(unix)]
+pub use open_files::raise_open_files;
 mod random;
 pub use random::fill_random;
 mod signing;

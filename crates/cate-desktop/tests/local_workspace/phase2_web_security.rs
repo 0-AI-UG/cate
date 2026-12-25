@@ -34,10 +34,8 @@ fn configured_device(
         Some(DesktopBrowserHostConfig {
             executable: browser.into(),
             pdf_assets: None,
-            bounded_pdf: false,
             diagram_assets: None,
             routed_pages: true,
-            automatic_history: false,
         }),
     )
 }

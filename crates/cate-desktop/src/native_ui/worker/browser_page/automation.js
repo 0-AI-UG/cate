@@ -39,9 +39,13 @@ const A =
       const style = getComputedStyle(element);
       return style.display === "none" || style.visibility === "hidden";
     };
+    const givenRole = (element) => {
+      const given = (element.getAttribute("role") || "").trim().split(/\s+/)[0];
+      return given && given !== "presentation" && given !== "none" ? given : null;
+    };
     const role = (element) => {
-      const explicit = (element.getAttribute("role") || "").trim().split(/\s+/)[0];
-      if (explicit && explicit !== "presentation" && explicit !== "none") return explicit;
+      const given = givenRole(element);
+      if (given) return given;
       const tag = element.tagName;
       switch (tag) {
         case "A":
@@ -140,7 +144,8 @@ const A =
       if (tag === "IMG" || tag === "AREA") return clean(element.getAttribute("alt"));
       if (tag === "FIELDSET") return clean(element.querySelector("legend")?.textContent);
       if (tag === "FORM" || tag === "IFRAME") return clean(element.getAttribute("title"));
-      const own = role(element);
+      // Whether a section has a role depends on its name, so ask no further.
+      const own = tag === "SECTION" ? givenRole(element) : role(element);
       if (own && NAMED_BY_CONTENT.has(own)) {
         return clean(element.innerText ?? element.textContent) || clean(element.getAttribute("title"));
       }

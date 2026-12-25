@@ -5,7 +5,7 @@ Embed the broker under
 with bundle identifier `com.cate.app.browser-broker`, package type `XPC!`, and
 `XPCService.ServiceType` set to `Application`. The client opens that embedded
 service with `xpc_connection_create`. The broker looks up only
-`Cate.app/Contents/MacOS/cate-browser-host`.
+`Cate.app/Contents/Helpers/CateBrowser.app/Contents/MacOS/cate-browser-host`.
 
 In release bundles the broker verifies its own Apple signing chain and signing
 identifier, derives its team from the signing information, and checks the
@@ -23,9 +23,6 @@ token. An initial authentication exchange sends no profile or handles. This
 mode trusts the local user who owns the private bundle and requires the native
 message audit API.
 
-Run `python3 -B fixtures/browser-surface/launch/adhoc_broker_test.py` to
-exercise the production client and broker with a disposable routed host.
-
 The client uses one connection per browser child. Every reply carries a
 `status` unsigned integer. Zero means success and nonzero values are errno
 codes.
@@ -33,7 +30,7 @@ codes.
 | Request `op` | Request fields | Success reply fields |
 | --- | --- | --- |
 | `authenticate` | None. Used by the ad-hoc development client before launch. | None |
-| `launch` | `profile` absolute owner-private directory, optional `pdf-assets` and `diagram-assets` absolute paths. A page host sets `surface-probe` and supplies a `private-endpoint` Mach send right, `dial-port` unsigned integer from 1 to 65535, and 32-byte `dial-token` data. | `host-pid` unsigned integer, `stdin` writable XPC FD, `stdout` readable XPC FD, `stderr` readable XPC FD carrying the host's error output |
+| `launch` | `profile` absolute owner-private directory, optional `pdf-assets` and `diagram-assets` absolute paths. A page host sets `surface-probe` and supplies a `private-endpoint` Mach send right, `dial-port` unsigned integer from 1 to 65535, and 32-byte `dial-token` data. `direct-network` true lets its pages use this device's network themselves; without it everything goes through the dial port. | `host-pid` unsigned integer, `stdin` writable XPC FD, `stdout` readable XPC FD, `stderr` readable XPC FD carrying the host's error output, `events` readable XPC FD on which the host names the slot of each page that has something new |
 | `wait` | None | `exit-code` signed integer, or `-1` when signaled. `signal` signed integer, or zero on normal exit. A pending wait completes when the child exits. |
 | `terminate` | None | The broker requests termination. The client can use `wait` for the exit result. |
 
@@ -43,6 +40,8 @@ rights directly to the client's receive port. The client still authenticates
 the child and handles the ordinary browser nonce bootstrap over the returned
 pipes. The broker owns asynchronous reaping. A disconnected client triggers
 SIGTERM and then SIGKILL if its child still owns the PID after two seconds.
+The host is the browser process of Chromium. Chromium puts its page, GPU and
+network processes in its own sandbox, which cannot start inside another one.
 The page host receives exactly `CATE_PAGE_DIAL_PORT` and `CATE_PAGE_DIAL_TOKEN`
 in its environment. The port is decimal and the token uses lowercase hex.
 Other browser launches receive an empty environment. The Desktop copies a
@@ -58,10 +57,7 @@ xcrun clang -fobjc-arc -Wall -Wextra -Werror -mmacosx-version-min=12.0 \
   -o target/browser-broker/cate-browser-broker
 ```
 
-A standalone run must exit with status 1. The native GPU launch fixture under
-[`fixtures/browser-surface/launch`](../../fixtures/browser-surface/launch/)
-exercises the app-scoped transfer with scratch signatures and a separate test
-broker. The production broker's positive startup requires a signed Cate bundle.
+A standalone run must exit with status 1. The production broker's positive startup requires a signed Cate bundle.
 
 ## Native client companion
 

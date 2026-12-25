@@ -90,11 +90,7 @@ impl DesktopWorkspaces {
             .ok_or_else(|| {
                 io::Error::new(io::ErrorKind::Unsupported, "PDF viewing is unavailable")
             })?;
-        let source = if config.bounded_pdf {
-            CaptureSource::BoundedPdf(observed)
-        } else {
-            CaptureSource::Ordinary(Some(observed))
-        };
+        let source = CaptureSource::BoundedPdf(observed);
         let (directory, attachment, length, file) =
             self.capture_workspace_pdf(workspace, path, source).await?;
         let origin = self

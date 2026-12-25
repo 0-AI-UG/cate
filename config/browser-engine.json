@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "source": "https://cef-builds.spotifycdn.com/",
+  "targets": {
+    "aarch64-apple-darwin": {
+      "version": "158.0.7+g8900448+chromium-158.0.8127.108",
+      "archive": "cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_macosarm64_minimal",
+      "bytes": 140860980,
+      "sha256": "45a375d112040bd5b1aa38df1dedb6152b5bc44fd5cf5ee5fca85a3050aa7647"
+    }
+  }
+}

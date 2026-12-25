@@ -1,7 +1,16 @@
+mod client_network;
+mod http_proxy;
+mod web_proxy;
+pub(crate) use web_proxy::check as check_proxy;
 mod diagram;
 pub(crate) mod download_save;
 mod download_source;
 mod frame_admission;
+// Without the window only the tests of the protocol use it.
+#[cfg_attr(
+    not(all(target_os = "macos", feature = "native-ui")),
+    allow(dead_code, unused_imports)
+)]
 mod host_frames;
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 mod macos_broker;
@@ -10,6 +19,8 @@ mod macos_frame;
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 mod macos_page;
 mod page_connector;
+#[cfg(all(target_os = "macos", feature = "native-ui"))]
+mod page_news;
 mod pdf;
 #[cfg(target_os = "macos")]
 mod sandbox;
@@ -23,7 +34,7 @@ pub use host_frames::{BrowserFrameProbe, PageScrollOutcome, ProbeFrame, ProbePul
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 pub use macos_page::{
     BrowserPagePull, MacosPageFrameCopy, MacosPageHost, MacosPageImport, MacosPageRelease,
-    PageObservations, PdfPageAction, browser_page_error_context,
+    PageObservations, PageSetup, PdfPageAction, browser_page_error_context,
 };
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 pub(crate) use macos_page::{PageAnswer, PageInput, PageQuery};
@@ -31,6 +42,8 @@ use page_connector::PageConnectors;
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 pub use page_connector::PageLaunch;
 pub use page_connector::{LoopbackDial, PageConnector};
+#[cfg(all(target_os = "macos", feature = "native-ui"))]
+pub use page_news::PageNews;
 pub use pdf::{PdfOrigin, PdfResourceChunk};
 
 use cate_foundation::prepare_private_directory;
@@ -474,11 +487,24 @@ pub(crate) struct BrowserHosts {
 
 impl BrowserHosts {
     /// Lease the profile's shared page connector for one window.
-    pub(crate) async fn lease_connector(&self, profile: &Path) -> io::Result<PageConnector> {
+    #[cfg_attr(not(all(target_os = "macos", feature = "native-ui")), allow(dead_code))]
+    pub(crate) async fn lease_connector(
+        &self,
+        profile: &Path,
+        reaches_client_network: bool,
+    ) -> io::Result<PageConnector> {
         self.ensure_open()?;
         let mut nonce = [0; 32];
         cate_foundation::fill_random(&mut nonce)?;
-        self.connectors.lease(profile, nonce).await
+        self.connectors
+            .lease(profile, nonce, reaches_client_network)
+            .await
+    }
+
+    /// Every connection from now on follows this setting, and the ones that
+    /// followed another end.
+    pub(crate) async fn set_proxy(&self, setting: &str) {
+        self.connectors.set_proxy(setting).await;
     }
 
     pub(crate) async fn open(&self, executable: &Path, directory: PathBuf) -> io::Result<u32> {

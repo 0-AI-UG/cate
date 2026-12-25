@@ -110,21 +110,22 @@ fn browser_connector_relays_an_authenticated_page_dial_through_the_workspace() {
             .await
             .unwrap();
         let mut renderer = TcpStream::connect(connector.endpoint()).await.unwrap();
-        let host = b"preview.localhost";
-        let [high, low] = port.to_be_bytes();
-        renderer.write_all(&token).await.unwrap();
-        renderer
-            .write_all(&[b'C', b'B', b'P', b'1', 1, high, low, host.len() as u8])
-            .await
-            .unwrap();
-        renderer.write_all(host).await.unwrap();
+        // `cate:` and the token in hexadecimal.
+        let login = "Y2F0ZTo0ZDRkNGQ0ZDRkNGQ0ZDRkNGQ0ZDRkNGQ0ZDRkNGQ0ZDRkNGQ0ZDRkNGQ0ZDRkNGQ0ZDRkNGQ0ZDRkNGQ0ZDRk";
+        let connect = format!(
+            "CONNECT preview.localhost:{port} HTTP/1.1\r\nProxy-Authorization: Basic {login}\r\n\r\n"
+        );
+        renderer.write_all(connect.as_bytes()).await.unwrap();
         let dial = timeout(Duration::from_secs(3), connector.next_request())
             .await
             .expect("read browser dial")
             .unwrap();
         assert_eq!(dial.port().get(), port);
         workspace.authorize_browser_loopback(dial).await;
-        assert_eq!(renderer.read_u8().await.unwrap(), 0);
+        let ready = b"HTTP/1.1 200 Connection Established\r\n\r\n";
+        let mut answer = [0; 39];
+        renderer.read_exact(&mut answer).await.unwrap();
+        assert_eq!(&answer, ready);
         renderer.write_all(request).await.unwrap();
         let mut received = [0; 128];
         timeout(

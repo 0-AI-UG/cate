@@ -11,7 +11,7 @@ use cate_protocol::{
 use cate_test_support::TestRun;
 use std::{
     fs,
-    os::unix::fs::symlink,
+    os::unix::fs::{DirBuilderExt, symlink},
     path::{Path, PathBuf},
     process::Command,
     sync::atomic::AtomicBool,
@@ -395,12 +395,11 @@ fn branch_comparisons_use_immutable_tips_and_bound_visible_ancestry() {
 }
 
 #[test]
-fn branch_inventory_rejects_excessive_refs_and_loose_ref_sizes() {
+fn branch_inventory_rejects_excessive_loose_ref_sizes() {
     let (_fixture, root) = fixture();
     let cancelled = AtomicBool::new(false);
     git(&root, &["init", "-b", "main"]);
     git(&root, &["commit", "--allow-empty", "-m", "initial"]);
-    let tip = git(&root, &["rev-parse", "HEAD"]);
     let heads = root.join(".git/refs/heads");
     let oversized = heads.join("oversized");
     fs::write(&oversized, "0".repeat(4097)).unwrap();
@@ -409,13 +408,68 @@ fn branch_inventory_rejects_excessive_refs_and_loose_ref_sizes() {
         RpcErrorCode::ResourceExhausted,
     );
     fs::remove_file(oversized).unwrap();
-    for index in 0..MAX_BRANCHES {
-        fs::write(heads.join(format!("fixture-{index}")), format!("{tip}\n")).unwrap();
-    }
+}
+
+#[test]
+fn the_newest_branches_come_first_and_a_large_repository_loses_only_the_oldest() {
+    let (_fixture, root) = fixture();
+    let cancelled = AtomicBool::new(false);
+    git(&root, &["init", "-b", "main"]);
+    let commit = |day: u32| {
+        let tree = git(&root, &["mktree"]);
+        let date = format!("2026-01-{day:02}T00:00:00Z");
+        let output = Command::new("/usr/bin/git")
+            .current_dir(&root)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .envs([
+                ("GIT_AUTHOR_NAME", "Fixture"),
+                ("GIT_AUTHOR_EMAIL", "fixture@example.invalid"),
+                ("GIT_COMMITTER_NAME", "Fixture"),
+                ("GIT_COMMITTER_EMAIL", "fixture@example.invalid"),
+            ])
+            .env("GIT_AUTHOR_DATE", "2026-02-01T00:00:00Z")
+            .env("GIT_COMMITTER_DATE", &date)
+            .args(["commit-tree", &tree, "-m", &date])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    let [old, middle, new] = [1, 2, 3].map(commit);
+    git(&root, &["update-ref", "refs/heads/main", &old]);
+    git(&root, &["update-ref", "refs/heads/a-middle", &middle]);
+    git(&root, &["update-ref", "refs/heads/z-new", &new]);
+    git(&root, &["update-ref", "refs/remotes/origin/new", &new]);
+    let names = || {
+        let inventory = branches::read(&root, &cancelled).unwrap();
+        inventory
+            .branches
+            .into_iter()
+            .map(|branch| match branch.name {
+                FilePath::Utf8(name) => name,
+                name => panic!("{name:?}"),
+            })
+            .collect::<Vec<_>>()
+    };
     assert_eq!(
-        branches::read(&root, &cancelled).unwrap_err().code,
-        RpcErrorCode::ResourceExhausted,
+        names(),
+        [
+            "refs/heads/z-new",
+            "refs/remotes/origin/new",
+            "refs/heads/a-middle",
+            "refs/heads/main",
+        ]
     );
+    let mut packed = String::from("# pack-refs with: peeled fully-peeled sorted \n");
+    for index in 0..MAX_BRANCHES {
+        packed += &format!("{middle} refs/heads/fixture-{index:05}\n");
+    }
+    fs::write(root.join(".git/packed-refs"), packed).unwrap();
+    let names = names();
+    assert_eq!(names.len(), MAX_BRANCHES);
+    assert_eq!(names[0], "refs/heads/z-new");
+    assert!(names.contains(&"refs/heads/fixture-00600".into()));
+    assert_eq!(names.last().unwrap(), "refs/heads/main", "the current one");
 }
 
 #[test]
@@ -937,4 +991,48 @@ fn rejects_external_git_storage_and_accepts_reciprocal_linked_worktrees() {
         );
         fs::remove_file(alias).unwrap();
     }
+}
+
+#[test]
+fn a_checkout_recorded_through_a_linked_folder_gets_no_second_record() {
+    use super::worktrees::{adopt, adoption_record, unrecorded};
+    use cate_model::{Document, Worktree, WorktreeId, WorktreeStatus};
+
+    let (fixture, root) = fixture();
+    git(&root, &["init", "-b", "main"]);
+    git(&root, &["commit", "--allow-empty", "-m", "first"]);
+    let folder = root.parent().unwrap().join("made-outside");
+    git(&root, &["worktree", "add", folder.to_str().unwrap()]);
+    let storage = root.parent().unwrap().join("storage");
+    fs::DirBuilder::new().mode(0o700).create(&storage).unwrap();
+    let link = fixture.root().join("link");
+    symlink(root.parent().unwrap(), &link).unwrap();
+
+    let mut document = Document::default();
+    let [found] = unrecorded(&root, &storage, &document)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let linked = adopt(&root, &storage, found).unwrap();
+    assert!(
+        adoption_record(&storage, &linked, &document)
+            .unwrap()
+            .is_some()
+    );
+    document.worktrees.insert(
+        WorktreeId::new("through-the-link").unwrap(),
+        Worktree {
+            path: link.join("made-outside").to_str().unwrap().into(),
+            color: "green".into(),
+            label: None,
+            pr_number: Some(42),
+            status: WorktreeStatus::Ready,
+        },
+    );
+    assert!(
+        adoption_record(&storage, &linked, &document)
+            .unwrap()
+            .is_none()
+    );
+    assert!(unrecorded(&root, &storage, &document).unwrap().is_empty());
 }

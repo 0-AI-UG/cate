@@ -87,7 +87,7 @@ fn a_detached_terminal_asks_before_it_moves_to_another_worktree() {
         app.find_in("side", "AXButton", "More actions")
     });
     app.press_at(MouseButton::Left, more.center());
-    app.wait_element("AXMenuItem", "Update from project");
+    app.wait_element("AXMenuItem", "Update from main");
     app.key("up");
     app.wait_active("AXMenuItem", "Discard this work\u{2026}");
     app.key("escape");
@@ -117,6 +117,7 @@ fn a_detached_terminal_asks_before_it_moves_to_another_worktree() {
         app.wait_gone("AXStaticText", SWITCH);
     }
     app.wait_for("the program to end", |_| (!runs(&pid)).then_some(()));
+    app.wait_tab_checkout("side");
     app.click("AXButton", "Worktree");
     app.wait_for("side as the current checkout", |app| {
         app.find("AXMenuItem", "side")

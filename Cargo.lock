@@ -683,6 +683,7 @@ version = "2.1.0"
 dependencies = [
  "cate-foundation",
  "cate-protocol",
+ "cef",
  "rustix",
  "serde",
  "serde_json",
@@ -712,6 +713,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "url",
 ]
 
 [[package]]
@@ -737,6 +739,7 @@ dependencies = [
 name = "cate-desktop"
 version = "2.1.0"
 dependencies = [
+ "base64",
  "block2",
  "cate-client",
  "cate-foundation",
@@ -760,11 +763,13 @@ dependencies = [
  "raw-window-handle",
  "resvg",
  "rustix",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",
  "tar",
  "tokio",
+ "tokio-rustls",
  "url",
  "zeroize",
 ]
@@ -917,6 +922,22 @@ dependencies = [
  "libc",
  "shlex",
 ]
+
+[[package]]
+name = "cef"
+version = "158.1.1+158.0.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cda3f0e9aeb51f330a523b065cb3d5cf393e71a8552b3699f4f617c19de3a9b1"
+dependencies = [
+ "cef-dll-sys",
+ "libloading 0.9.1",
+ "objc2",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "cef-dll-sys"
+version = "158.1.1+158.0.7"
 
 [[package]]
 name = "cfg-if"
@@ -1408,7 +1429,7 @@ version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ab8ecd87370524b461f8557c119c405552c396ed91fc0a8eec68679eab26f94a"
 dependencies = [
- "libloading",
+ "libloading 0.8.9",
 ]
 
 [[package]]
@@ -4049,6 +4070,16 @@ name = "libloading"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55"
+dependencies = [
+ "cfg-if",
+ "windows-link 0.2.1",
+]
+
+[[package]]
+name = "libloading"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a1832accd5a4ca2795ace4d05d15c4039be15b62d3b950eff99746a990e3cc10"
 dependencies = [
  "cfg-if",
  "windows-link 0.2.1",
