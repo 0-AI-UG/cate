@@ -1301,7 +1301,9 @@ pub struct HistoryCommit {
     pub shallow: bool,
 }
 
-pub const MAX_BRANCHES: usize = 512;
+/// What one branch list holds. The oldest branches of a larger repository are
+/// left out.
+pub const MAX_BRANCHES: usize = 4096;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

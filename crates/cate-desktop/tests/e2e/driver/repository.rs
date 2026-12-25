@@ -312,7 +312,7 @@ fn a_commit_tells_its_counts_and_opens_the_working_file() {
     assert!(app.find("AXButton", "Working changes").is_none());
 
     app.click("AXButton", "Branches");
-    app.click_settled("topic");
+    app.click_settled("Review branch topic");
     app.wait_element("Heading", "main → topic");
     app.wait_element("AXButton", "Open c.txt");
     app.wait_element("AXStaticText", "1 file, +1 −0");
@@ -374,7 +374,7 @@ impl App {
     }
 
     /// Clicks a button that others above it may still move.
-    fn click_settled(&mut self, label: &str) {
+    pub(super) fn click_settled(&mut self, label: &str) {
         let at = self.standing_still("AXButton", label);
         self.press_at(MouseButton::Left, at);
     }

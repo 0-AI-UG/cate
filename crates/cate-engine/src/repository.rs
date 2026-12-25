@@ -243,7 +243,7 @@ pub(crate) async fn call(
                     let origin = rpc::FetchRemoteRequest { remote: None };
                     fetch::fetch(root, &git, origin, credential.as_deref(), &cancelled)?;
                 }
-                let branches = worktrees::start::bases(root, &git, &cancelled)?;
+                let branches = worktrees::start::bases(root, &cancelled)?;
                 Ok((root.to_owned(), branches))
             });
             let bases = match read.await {

@@ -10,11 +10,10 @@ use cate_protocol::{
     repository_rpc::{
         Branch, BranchCleanupReceipt, BranchInventory, BranchPosition, ChangeKind, ChangedFile,
         CheckoutPullRequestRequest, CleanupBranchesRequest, CombinedFileDiff, CommitPreparation,
-        Comparison, DeleteBranchRequest, DiffLineCounts, DiffSide, DiscardPlan, DiscardRequest,
-        FileDiff, HistoryPage, IndexEdit, IndexEditPlan, IndexEditRequest,
-        InspectPullRequestRequest, LinkedCheckout, LinkedWorktree, MAX_COMMIT_MESSAGE_BYTES,
-        StashOperation, WorktreeInventory, WorktreeRepositorySelection, WorktreeWatchCursor,
-        valid_branch_name, valid_commit_message,
+        Comparison, DiffLineCounts, DiffSide, DiscardPlan, DiscardRequest, FileDiff, HistoryPage,
+        IndexEdit, IndexEditPlan, IndexEditRequest, InspectPullRequestRequest, LinkedCheckout,
+        LinkedWorktree, MAX_COMMIT_MESSAGE_BYTES, StashOperation, WorktreeInventory,
+        WorktreeRepositorySelection, WorktreeWatchCursor, valid_branch_name, valid_commit_message,
     },
 };
 use gpui_kit::{
@@ -43,6 +42,9 @@ use std::{
 #[path = "repository_combined.rs"]
 pub(super) mod combined;
 use combined::{CombinedRepository, CombinedRow};
+
+#[path = "repository_branches.rs"]
+mod branches;
 
 #[path = "repository_worktrees.rs"]
 pub(super) mod worktrees;
@@ -89,7 +91,6 @@ pub(super) struct RepositorySnapshot {
     pub comparison_title: Option<String>,
     pub commit: Option<RepositoryCommit>,
     pub branch_mutating: bool,
-    pub branch_deletion: Option<Arc<RepositoryBranchDeletion>>,
     pub branch_cleanup: Option<Arc<RepositoryBranchCleanup>>,
     pub branch_cleanup_receipt: Option<BranchCleanupReceipt>,
     pub branch_notice: Option<String>,
@@ -124,12 +125,6 @@ pub(super) enum ApplyCommandCopy {
     Reading,
     Ready(Arc<str>),
     Failed(String),
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub(super) struct RepositoryBranchDeletion {
-    pub inventory: Arc<BranchInventory>,
-    pub request: DeleteBranchRequest,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -238,7 +233,6 @@ impl Default for RepositorySnapshot {
             comparison_title: None,
             commit: None,
             branch_mutating: false,
-            branch_deletion: None,
             branch_cleanup: None,
             branch_cleanup_receipt: None,
             branch_notice: None,
@@ -517,13 +511,11 @@ pub(super) enum RepositoryAction {
         inventory: Arc<BranchInventory>,
         target: Branch,
     },
-    PrepareBranchDeletion {
+    DeleteBranch {
         checkout: Option<WorktreeRepositorySelection>,
         inventory: Arc<BranchInventory>,
         target: Branch,
     },
-    ConfirmBranchDeletion(Arc<RepositoryBranchDeletion>),
-    CancelBranchDeletion(Arc<RepositoryBranchDeletion>),
     PrepareBranchCleanup {
         checkout: Option<WorktreeRepositorySelection>,
         inventory: Arc<BranchInventory>,
@@ -618,6 +610,7 @@ pub(super) struct RepositoryPane {
     remote: Option<FilePath>,
     commit_input: Option<RepositoryCommitInput>,
     branch_input: Option<RepositoryBranchInput>,
+    branch_filter: Option<Entity<InputState>>,
     folder: (String, String),
     /// The commit area stands beside the files.
     wide: bool,
@@ -694,6 +687,7 @@ impl RepositoryPane {
             remote: None,
             commit_input: None,
             branch_input: None,
+            branch_filter: None,
             folder: (String::new(), String::new()),
             wide: false,
         }
@@ -925,7 +919,6 @@ impl RepositoryPane {
         let remote_checkout = form.checkout.clone();
         let remote_inventory = Arc::clone(&form.inventory);
         let remote_disabled = self.snapshot.branch_mutating
-            || self.snapshot.branch_deletion.is_some()
             || self.snapshot.branch_cleanup.is_some()
             || self.snapshot.refresh_error.is_some();
         let branch_remote_disabled = remote_disabled || attached_branch(&form.inventory).is_none();
@@ -984,7 +977,6 @@ impl RepositoryPane {
                     .label("Clean Up Merged Branches")
                     .disabled(
                         self.snapshot.branch_mutating
-                            || self.snapshot.branch_deletion.is_some()
                             || self.snapshot.branch_cleanup.is_some()
                             || self.snapshot.refresh_error.is_some(),
                     ),
@@ -1067,60 +1059,6 @@ impl RepositoryPane {
                 .when_some(self.snapshot.branch_notice.clone(), |form, notice| {
                     form.child(div().text_sm().child(notice))
                 }),
-        )
-    }
-
-    fn branch_deletion_confirmation(&self, cx: &Context<Self>) -> Option<Div> {
-        let deletion = self.snapshot.branch_deletion.as_ref()?;
-        let Some(RepositorySources::Branches(inventory)) = &self.snapshot.sources else {
-            return None;
-        };
-        if !Arc::ptr_eq(&deletion.inventory, inventory) {
-            return None;
-        }
-        let name = file_path_label(&deletion.request.target.name);
-        let name = name.strip_prefix("refs/heads/").unwrap_or(&name);
-        let cancel = Arc::clone(deletion);
-        let confirm = Arc::clone(deletion);
-        Some(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_2()
-                .px_4()
-                .py_2()
-                .border_b_1()
-                .border_color(cx.theme().border)
-                .child(
-                    div()
-                        .flex_1()
-                        .text_sm()
-                        .child(format!("Delete branch {name}?")),
-                )
-                .child(bind_button_action(
-                    Button::new("repository-branch-delete-cancel").label("Cancel"),
-                    cx,
-                    move |view, _, cx| {
-                        (view.on_action)(RepositoryAction::CancelBranchDeletion(Arc::clone(
-                            &cancel,
-                        )));
-                        cx.stop_propagation();
-                    },
-                ))
-                .child(bind_button_action(
-                    Button::new("repository-branch-delete-confirm")
-                        .label("Confirm Delete")
-                        .accessibility_label(format!("Confirm deletion of branch {name}"))
-                        .disabled(self.snapshot.refresh_error.is_some()),
-                    cx,
-                    move |view, _, cx| {
-                        (view.on_action)(RepositoryAction::ConfirmBranchDeletion(Arc::clone(
-                            &confirm,
-                        )));
-                        cx.stop_propagation();
-                    },
-                )),
         )
     }
 
@@ -1382,15 +1320,16 @@ impl RepositoryPane {
 
     fn sources(&self, cx: &Context<Self>) -> Option<Div> {
         let border = cx.theme().border;
-        let mut rows = div()
-            .id("repository-comparison-sources")
-            .max_h(ui_px(164.0))
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap_1();
-        match self.snapshot.sources.as_ref()? {
+        let rows = match self.snapshot.sources.as_ref()? {
+            RepositorySources::Branches(inventory) => self.branch_list(inventory, cx),
             RepositorySources::History(history) => {
+                let mut rows = div()
+                    .id("repository-comparison-sources")
+                    .max_h(ui_px(164.0))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_1();
                 for commit in &history.commits {
                     let hash = commit.hash.clone();
                     let short = hash.chars().take(12).collect::<String>();
@@ -1425,119 +1364,10 @@ impl RepositoryPane {
                 if history.commits.is_empty() {
                     rows = rows.child("No commits");
                 }
-            }
-            RepositorySources::Branches(inventory) => {
-                let unborn = inventory
-                    .current
-                    .as_ref()
-                    .filter(|_| inventory.head.is_none());
-                if let Some(current) = unborn {
-                    let current = file_path_label(current);
-                    let name = current.strip_prefix("refs/heads/").unwrap_or(&current);
-                    rows = rows.child(div().text_sm().child(format!("{name} (no commits yet)")));
-                }
-                for branch in &inventory.branches {
-                    let is_current = inventory.current.as_ref() == Some(&branch.name);
-                    let checkout = self.snapshot.checkout.clone();
-                    let name = branch.name.clone();
-                    let ref_label = file_path_label(&name);
-                    let label = ref_label
-                        .strip_prefix("refs/heads/")
-                        .or_else(|| ref_label.strip_prefix("refs/remotes/"))
-                        .unwrap_or(&ref_label);
-                    let compare = Button::new(format!("repository-branch-{name:?}"))
-                        .label(label.to_owned())
-                        .w_full();
-                    let compare = if inventory
-                        .head
-                        .as_ref()
-                        .is_none_or(|head| head == &branch.commit)
-                    {
-                        compare.disabled(true)
-                    } else {
-                        let checkout = checkout.clone();
-                        let inventory = Arc::clone(inventory);
-                        let name = name.clone();
-                        bind_button_action(compare, cx, move |view, _, cx| {
-                            (view.on_action)(RepositoryAction::CompareBranch {
-                                checkout: checkout.clone(),
-                                inventory: Arc::clone(&inventory),
-                                name: name.clone(),
-                            });
-                            cx.stop_propagation();
-                        })
-                    };
-                    let switch = {
-                        let checkout = checkout.clone();
-                        let inventory = Arc::clone(inventory);
-                        let target = branch.clone();
-                        bind_button_action(
-                            Button::new(format!("repository-switch-branch-{name:?}"))
-                                .label("Switch")
-                                .accessibility_label(format!("Switch to {ref_label}"))
-                                .disabled(
-                                    self.snapshot.branch_mutating
-                                        || self.snapshot.refresh_error.is_some(),
-                                ),
-                            cx,
-                            move |view, _, cx| {
-                                (view.on_action)(RepositoryAction::SwitchBranch {
-                                    checkout: checkout.clone(),
-                                    inventory: Arc::clone(&inventory),
-                                    target: target.clone(),
-                                });
-                                cx.stop_propagation();
-                            },
-                        )
-                    };
-                    let delete = (!is_current && !branch.remote).then(|| {
-                        let checkout = checkout.clone();
-                        let inventory = Arc::clone(inventory);
-                        let target = branch.clone();
-                        bind_button_action(
-                            Button::new(format!("repository-delete-branch-{name:?}"))
-                                .label("Delete")
-                                .accessibility_label(format!("Delete branch {label}"))
-                                .disabled(
-                                    self.snapshot.branch_mutating
-                                        || self.snapshot.branch_deletion.is_some()
-                                        || self.snapshot.branch_cleanup.is_some()
-                                        || self.snapshot.refresh_error.is_some(),
-                                ),
-                            cx,
-                            move |view, _, cx| {
-                                (view.on_action)(RepositoryAction::PrepareBranchDeletion {
-                                    checkout: checkout.clone(),
-                                    inventory: Arc::clone(&inventory),
-                                    target: target.clone(),
-                                });
-                                cx.stop_propagation();
-                            },
-                        )
-                    });
-                    rows = rows.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(div().flex_1().min_w_0().child(compare))
-                            .when(is_current, |row| {
-                                row.child(div().flex_none().text_xs().child("Current"))
-                            })
-                            .when(!is_current, |row| {
-                                row.child(div().flex_none().child(switch))
-                            })
-                            .when_some(delete, |row, delete| {
-                                row.child(div().flex_none().child(delete))
-                            }),
-                    );
-                }
-                if inventory.branches.is_empty() && unborn.is_none() {
-                    rows = rows.child("No branches");
-                }
+                rows.into_any_element()
             }
             RepositorySources::Worktrees(_) => return None,
-        }
+        };
         Some(
             div()
                 .flex_none()
@@ -2800,6 +2630,7 @@ impl Render for RepositoryPane {
         self.ask_discard(window, cx);
         self.sync_commit_input(window, cx);
         self.sync_branch_input(window, cx);
+        self.sync_branch_filter(window, cx);
         let entering_pull_request = matches!(
             &self.snapshot.sources,
             Some(RepositorySources::Worktrees(worktrees))
@@ -2956,9 +2787,6 @@ impl Render for RepositoryPane {
             .child(toolbar)
             .children(self.checkout_chips(cx))
             .when_some(self.branch_form(cx), |pane, form| pane.child(form))
-            .when_some(self.branch_deletion_confirmation(cx), |pane, prompt| {
-                pane.child(prompt)
-            })
             .when_some(self.branch_cleanup_confirmation(cx), |pane, prompt| {
                 pane.child(prompt)
             })

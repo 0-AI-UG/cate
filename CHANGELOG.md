@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- The branch list in Changes of the Rust desktop has a filter, puts the branch with the newest commit first and shows remote branches under their own heading. A click checks a branch out, the buttons of a row review or delete it without a question, and up to 4,096 branches are listed instead of 512.
 - Worktrees made or removed in a terminal or another program appear and disappear by themselves in the Rust desktop, in every window and on every device of the workspace.
 - Changes in the Rust desktop shows the diff of a file of any size up to 8 MiB at its full height in the one list of files. A diff of more than 20,000 lines or 2 MiB waits for Load large diff.
 - Changes in the Rust desktop lists up to 20,000 changed files with the added and removed lines of each file up to 2 MiB, instead of refusing more than 512. The list starts at its first file.

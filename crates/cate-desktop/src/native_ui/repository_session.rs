@@ -2,8 +2,8 @@ use super::background::Background;
 use super::pull_requests::PullRequests;
 use super::repository::{
     ApplyCommandCopy, ExpandedRepositoryFile, OpenedPullRequestView, RemoteOperation,
-    RepositoryAction, RepositoryBranchCleanup, RepositoryBranchDeletion, RepositoryDiscard,
-    RepositoryIndexEdit, RepositorySnapshot, RepositorySources, WorkingFileAction, attached_branch,
+    RepositoryAction, RepositoryBranchCleanup, RepositoryDiscard, RepositoryIndexEdit,
+    RepositorySnapshot, RepositorySources, WorkingFileAction, attached_branch,
     branch_cleanup_candidates, branch_label,
     combined::{CombinedExpansions, CombinedRepository},
     file_path_label,
@@ -504,7 +504,6 @@ impl RepositorySession {
                 self.worktree_request = None;
                 let snapshot = Arc::make_mut(snapshot);
                 snapshot.sources = None;
-                snapshot.branch_deletion = None;
                 snapshot.branch_cleanup = None;
                 self.compare(comparison);
                 self.queue_index_edit();
@@ -556,7 +555,6 @@ impl RepositorySession {
             } if self.source_request.is_none()
                 && self.source_retry.is_none()
                 && self.worktree_request.is_none()
-                && snapshot.branch_deletion.is_none()
                 && snapshot.branch_cleanup.is_none()
                 && observes_branch_inventory(snapshot, checkout.as_ref(), &inventory) =>
             {
@@ -574,7 +572,6 @@ impl RepositorySession {
             } if self.source_request.is_none()
                 && self.source_retry.is_none()
                 && self.worktree_request.is_none()
-                && snapshot.branch_deletion.is_none()
                 && snapshot.branch_cleanup.is_none()
                 && observes_branch_inventory(snapshot, checkout.as_ref(), &inventory)
                 && let Some(branch) = attached_branch(&inventory).cloned() =>
@@ -599,7 +596,6 @@ impl RepositorySession {
             } if self.source_request.is_none()
                 && self.source_retry.is_none()
                 && self.worktree_request.is_none()
-                && snapshot.branch_deletion.is_none()
                 && snapshot.branch_cleanup.is_none()
                 && observes_branch_inventory(snapshot, checkout.as_ref(), &inventory)
                 && let Some(branch) = attached_branch(&inventory).cloned() =>
@@ -711,7 +707,6 @@ impl RepositorySession {
                 }));
                 let snapshot = Arc::make_mut(snapshot);
                 snapshot.branch_mutating = true;
-                snapshot.branch_deletion = None;
                 snapshot.branch_cleanup = None;
                 snapshot.branch_cleanup_receipt = None;
                 snapshot.branch_error = None;
@@ -734,72 +729,38 @@ impl RepositorySession {
                 }));
                 let snapshot = Arc::make_mut(snapshot);
                 snapshot.branch_mutating = true;
-                snapshot.branch_deletion = None;
                 snapshot.branch_cleanup = None;
                 snapshot.branch_cleanup_receipt = None;
                 snapshot.branch_error = None;
                 snapshot.branch_notice = None;
             }
-            RepositoryAction::PrepareBranchDeletion {
+            RepositoryAction::DeleteBranch {
                 checkout,
                 inventory,
                 target,
             } if !target.remote
-                && snapshot.branch_deletion.is_none()
                 && snapshot.branch_cleanup.is_none()
                 && self.source_request.is_none()
                 && !matches!(self.source_retry, Some(SourceRequest::Branches))
                 && self.worktree_request.is_none()
                 && observes_branch_row(snapshot, checkout.as_ref(), &inventory, &target) =>
             {
-                let request = DeleteBranchRequest {
+                self.branch_mutation = Some(BranchMutation::Delete(DeleteBranchRequest {
                     checkout,
                     target,
                     expected_head: inventory.head.clone(),
                     expected_branch: inventory.current.clone(),
-                };
+                }));
                 let snapshot = Arc::make_mut(snapshot);
-                snapshot.branch_deletion =
-                    Some(Arc::new(RepositoryBranchDeletion { inventory, request }));
+                snapshot.branch_mutating = true;
                 snapshot.branch_error = None;
                 snapshot.branch_notice = None;
                 snapshot.branch_cleanup_receipt = None;
             }
-            RepositoryAction::ConfirmBranchDeletion(deletion)
-                if self.source_request.is_none()
-                    && !matches!(self.source_retry, Some(SourceRequest::Branches))
-                    && self.worktree_request.is_none()
-                    && snapshot
-                        .branch_deletion
-                        .as_ref()
-                        .is_some_and(|current| Arc::ptr_eq(current, &deletion))
-                    && observes_branch_row(
-                        snapshot,
-                        deletion.request.checkout.as_ref(),
-                        &deletion.inventory,
-                        &deletion.request.target,
-                    ) =>
-            {
-                self.branch_mutation = Some(BranchMutation::Delete(deletion.request.clone()));
-                let snapshot = Arc::make_mut(snapshot);
-                snapshot.branch_mutating = true;
-                snapshot.branch_deletion = None;
-                snapshot.branch_error = None;
-                snapshot.branch_notice = None;
-            }
-            RepositoryAction::CancelBranchDeletion(deletion)
-                if snapshot
-                    .branch_deletion
-                    .as_ref()
-                    .is_some_and(|current| Arc::ptr_eq(current, &deletion)) =>
-            {
-                Arc::make_mut(snapshot).branch_deletion = None;
-            }
             RepositoryAction::PrepareBranchCleanup {
                 checkout,
                 inventory,
-            } if snapshot.branch_deletion.is_none()
-                && snapshot.branch_cleanup.is_none()
+            } if snapshot.branch_cleanup.is_none()
                 && self.source_request.is_none()
                 && !matches!(self.source_retry, Some(SourceRequest::Branches))
                 && self.worktree_request.is_none()
@@ -1165,7 +1126,6 @@ impl RepositorySession {
         self.source_retry = None;
         if let RepositoryScreen::Open(snapshot) = &mut self.screen {
             let snapshot = Arc::make_mut(snapshot);
-            snapshot.branch_deletion = None;
             snapshot.branch_cleanup = None;
             snapshot.index_edit = None;
             snapshot.error = None;
@@ -1175,7 +1135,6 @@ impl RepositorySession {
     fn request_worktrees(&mut self, request: WorktreeRequest, status: &str) {
         if let RepositoryScreen::Open(snapshot) = &mut self.screen {
             let snapshot = Arc::make_mut(snapshot);
-            snapshot.branch_deletion = None;
             snapshot.branch_cleanup = None;
             if !matches!(snapshot.sources, Some(RepositorySources::Worktrees(_))) {
                 snapshot.sources = Some(RepositorySources::Worktrees(WorktreeView::default()));
@@ -1394,7 +1353,6 @@ impl RepositorySession {
         if snapshot.combined.is_some() {
             let snapshot = Arc::make_mut(snapshot);
             snapshot.sources = None;
-            snapshot.branch_deletion = None;
             snapshot.branch_cleanup = None;
             snapshot.branch_error = None;
             snapshot.branch_notice = None;
@@ -2029,7 +1987,10 @@ impl RepositorySession {
             snapshot.branch_mutating = false;
             snapshot.branch_error = match result {
                 Ok(receipt) => {
-                    snapshot.sources = None;
+                    // The list a branch was deleted from stays until the new one.
+                    if !matches!(request, BranchMutation::Delete(_)) {
+                        snapshot.sources = None;
+                    }
                     snapshot.branch_cleanup_receipt = receipt;
                     if pushing {
                         snapshot.branch_notice = Some("Push completed.".into());
@@ -3278,7 +3239,7 @@ mod tests {
     }
 
     #[test]
-    fn delete_branch_requires_confirmation_from_the_displayed_inventory() {
+    fn a_branch_of_the_displayed_inventory_is_deleted_without_a_question() {
         let checkout = Some(WorktreeRepositorySelection {
             registration: FilePath::Utf8("linked".into()),
             observation: "a".repeat(64),
@@ -3312,27 +3273,21 @@ mod tests {
             })),
             ..RepositorySession::default()
         };
-        let prepare = |checkout, inventory, target| RepositoryAction::PrepareBranchDeletion {
+        let delete = |checkout, inventory, target| RepositoryAction::DeleteBranch {
             checkout,
             inventory,
             target,
         };
-        let confirmation = |session: &RepositorySession| {
-            let RepositoryScreen::Open(snapshot) = &session.screen else {
-                panic!("expected open repository");
-            };
-            snapshot.branch_deletion.clone()
-        };
         for action in [
-            prepare(None, Arc::clone(&inventory), target.clone()),
-            prepare(
+            delete(None, Arc::clone(&inventory), target.clone()),
+            delete(
                 checkout.clone(),
                 Arc::new((*inventory).clone()),
                 target.clone(),
             ),
-            prepare(checkout.clone(), Arc::clone(&inventory), active.clone()),
-            prepare(checkout.clone(), Arc::clone(&inventory), remote),
-            prepare(
+            delete(checkout.clone(), Arc::clone(&inventory), active.clone()),
+            delete(checkout.clone(), Arc::clone(&inventory), remote),
+            delete(
                 checkout.clone(),
                 Arc::clone(&inventory),
                 Branch {
@@ -3342,30 +3297,24 @@ mod tests {
             ),
         ] {
             session.act(action);
-            assert!(confirmation(&session).is_none());
+            assert!(session.branch_mutation.is_none());
         }
-
-        let request_confirmation =
-            || prepare(checkout.clone(), Arc::clone(&inventory), target.clone());
-        session.act(request_confirmation());
-        let cancelled = confirmation(&session).expect("displayed delete confirmation");
-        assert!(session.branch_mutation.is_none());
-        session.act(RepositoryAction::CancelBranchDeletion(Arc::clone(
-            &cancelled,
-        )));
-        session.act(request_confirmation());
-        let retired = confirmation(&session).expect("reopened delete confirmation");
-        session.act(RepositoryAction::ConfirmBranchDeletion(cancelled));
-        assert!(session.branch_mutation.is_none());
         session.act(RepositoryAction::Branches);
-        assert!(confirmation(&session).is_none());
-        session.act(RepositoryAction::ConfirmBranchDeletion(retired));
-        assert!(session.branch_mutation.is_none());
-
+        session.act(delete(
+            checkout.clone(),
+            Arc::clone(&inventory),
+            target.clone(),
+        ));
+        assert!(
+            session.branch_mutation.is_none(),
+            "a newer list is asked for"
+        );
         session.source_request = None;
-        session.act(request_confirmation());
-        let confirmed = confirmation(&session).expect("fresh delete confirmation");
-        session.act(RepositoryAction::ConfirmBranchDeletion(confirmed));
+        session.act(delete(
+            checkout.clone(),
+            Arc::clone(&inventory),
+            target.clone(),
+        ));
         assert_eq!(
             session.branch_mutation.as_ref(),
             Some(&BranchMutation::Delete(DeleteBranchRequest {
@@ -3375,7 +3324,6 @@ mod tests {
                 expected_branch: Some(active.name),
             }))
         );
-        assert!(confirmation(&session).is_none());
         assert!(session.mutating_repository_file());
     }
 
