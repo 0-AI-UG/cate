@@ -8,12 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [2.2.0-beta.8] - 2026-12-25
 
-With this beta a computer runs one Cate daemon for all its workspaces, and devices connect to the computer instead of to each workspace. Connection compatibility version is now 4; Cate Mobile 0.1.6 (build 28) matches it.
+With this beta a computer runs one Cate daemon for all its workspaces, and devices connect to the computer instead of to each workspace. Connection compatibility version is now 4; Cate Mobile 0.1.6 (build 29) matches it.
 
 ### Before you update
 
 - **Pair your devices again.** Pairing is per computer now, and earlier pairings are not carried over.
-- **Every connected device needs a version with connection compatibility 4.** Update the iPhone app to 0.1.6 (build 28). Cate Mobile 0.1.5 and earlier desktop versions cannot connect to a computer on this beta.
+- **Every connected device needs a version with connection compatibility 4.** Update the iPhone app to 0.1.6 (build 29). Cate Mobile 0.1.5 and earlier desktop versions cannot connect to a computer on this beta.
 - **Some settings start from their defaults.** Settings belong to the device or to a computer now, no longer to a workspace, and the affected ones are not carried over.
 
 ### Added
@@ -31,6 +31,7 @@ With this beta a computer runs one Cate daemon for all its workspaces, and devic
 - **Areas bound to a worktree**: binding moves the area's panels there and asks once about those that would lose work. New panels and agents in the area start in that worktree. (#905)
 - **Areas, notes and skills** no longer have a color of their own. A bound area shows its worktree's color. (#905)
 - **Canvas panels** fade in and out with their content. (#905)
+- **Connections** scale with the canvas like everything on it, including the X that removes one and how close you have to point. (#906)
 
 ### Fixed
 
@@ -41,7 +42,7 @@ With this beta a computer runs one Cate daemon for all its workspaces, and devic
 
 - A computer you forget while it is offline keeps sending notifications to the iPhone until the phone is removed on that computer.
 
-## [iOS 0.1.6 (28)] - 2026-12-25
+## [iOS 0.1.6 (29)] - 2026-12-25
 
 This build brings the iPhone app in line with Cate 2.2.0-beta.8. Connection compatibility version is now 4, so it only connects to computers on that beta or later, and you pair each computer again.
 

@@ -22,7 +22,7 @@ interface RenderedConnection {
   curve: PanelConnectionCurve
 }
 
-/** Screen px across a line that count as on it. */
+/** Canvas px across a line that count as on it. */
 const HIT_WIDTH = 16
 
 /** The panel each stack shows: its active tab, else its first. */
@@ -48,10 +48,6 @@ export function PanelConnectionLayer({ workspaceId, canvasId }: { workspaceId: s
   const [hover, setHover] = useState<{ id: string; at: Point } | null>(null)
   const hoveredId = hover?.id ?? null
   const handTool = useCanvasUi((state) => state.activeTool === 'hand')
-  // Zoomed out, a line stays as wide to hit and its mark as large. In steps, so
-  // a zoom does not draw every frame, and a glide none until it lands.
-  const enlarge = useCanvasView((state) => Math.max(1, Math.round(4 / state.zoomLevel) / 4),
-    (a, b) => a === b || canvasStore.getState().gliding)
   const waypointPreview = useRelationUi((state) => state.waypointPreview)
   const ghosted = useCanvasDrag(selectGhosted)
 
@@ -152,7 +148,7 @@ export function PanelConnectionLayer({ workspaceId, canvasId }: { workspaceId: s
                 d={path}
                 fill="none"
                 stroke="transparent"
-                strokeWidth={HIT_WIDTH * enlarge}
+                strokeWidth={HIT_WIDTH}
                 // Under the hand tool a press pans.
                 style={{ pointerEvents: handTool ? 'none' : 'stroke', cursor: 'pointer' }}
                 onMouseEnter={follow}
@@ -193,7 +189,6 @@ export function PanelConnectionLayer({ workspaceId, canvasId }: { workspaceId: s
           relationId={relation.id}
           at={hover?.id === relation.id ? nearestOnCurve(curve, hover.at) : curve.midpoint}
           shown={hover?.id === relation.id && !waypointPreview[relation.id]}
-          scale={enlarge}
         />
       ))}
     </>
