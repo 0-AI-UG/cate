@@ -14,7 +14,7 @@ import { workspacesCapability, type WorkspaceEntry } from '@runtime/workspaces/c
 import { documentCapability, type DocOp } from '@workspace/document/contract'
 import { processCapability } from '@services/terminal/contract'
 import { workspaceCapability } from '@workspace/lifecycle/contract'
-import { socketAnswers } from '@runtime/data/node'
+import { pidAlive, socketAnswers } from '@runtime/data/node'
 import { dialLocal } from '@runtime/transports/node'
 import { connectMachine, type MachineClient } from '../../test/machineClient'
 import { RUNTIME_VERSION, runtimeCapability } from './contract'
@@ -262,7 +262,7 @@ describe.skipIf(process.platform === 'win32')('workspaces of a machine', () => {
     expect(daemon.workspaces.openCount()).toBe(1)
   })
 
-  it('one whose closing throws or hangs is given up, and the other works on', async () => {
+  it('one whose closing throws or hangs holds up nobody, and the other works on', async () => {
     const [throws, hangs] = [folder('throws'), folder('hangs')]
     const daemon = await start({
       closeDeadlineMs: 200,
@@ -276,9 +276,26 @@ describe.skipIf(process.platform === 'win32')('workspaces of a machine', () => {
     for (const dir of [throws, hangs]) {
       const { id } = await client.openFolder(dir)
       await client.cap(workspacesCapability).close({ id })
-      expect((await entryOf(client, id))?.open).toBe(false)
+      // One that hangs is open until it did close.
+      expect((await entryOf(client, id))?.open).toBe(dir === hangs)
     }
+    expect(daemon.workspaces.openCount()).toBe(2)
     expect(await createCapabilityProxy(good.rpc, workspaceCapability).info()).toMatchObject({ root })
+  })
+
+  it('ends terminals also when another step of closing hangs', async () => {
+    const daemon = await start({
+      closeDeadlineMs: 200,
+      beforeStart: (workspace) => { workspace.document.flush = () => new Promise<void>(() => {}) },
+    })
+    const client = await connectMachine(daemon.endpoint)
+    const { id, rpc } = await client.openFolder(root)
+    await createCapabilityProxy(rpc, workspaceCapability).setTrust({ trusted: true })
+    const { pid } = await createCapabilityProxy(rpc, processCapability)
+      .spawn({ cols: 80, rows: 24, launch: { kind: 'command', params: { executable: '/bin/sleep', args: ['30'] } } })
+    expect(pidAlive(pid)).toBe(true)
+    await client.cap(workspacesCapability).close({ id })
+    await vi.waitFor(() => expect(pidAlive(pid)).toBe(false))
   })
 
   it('a caller\'s token reaches only its own workspace', async () => {

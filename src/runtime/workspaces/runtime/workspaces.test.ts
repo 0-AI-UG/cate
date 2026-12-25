@@ -22,6 +22,10 @@ let triggers: KeepRunningTrigger[]
 let work: BusyRegistry
 let closed: string[]
 let failOpen: Error | null
+/** What starting and closing a workspace wait for. */
+let starting: Promise<void>
+let closing: Promise<void>
+let started: string[]
 
 beforeEach(() => {
   installLogSink(() => {})
@@ -31,6 +35,8 @@ beforeEach(() => {
   triggers = []
   closed = []
   failOpen = null
+  starting = closing = Promise.resolve()
+  started = []
   workspaces = serve()
 })
 
@@ -49,24 +55,40 @@ function serve(): Workspaces {
       if (failOpen) throw failOpen
       const rpc = new RpcServer({ version: '1', lifecycle: createLifecycleBus() })
       work = createBusyRegistry()
-      return { rpc, busy: work, clients: () => [], close: async () => { closed.push(entry.id) } }
+      return { rpc, busy: work, clients: () => [], start: async () => { started.push(entry.id); await starting }, close: async () => { closed.push(entry.id); await closing } }
     },
     triggers: () => triggers,
     held: () => false,
     log: createLogger('test'),
     lifetime: { graceMs: 400, leftGraceMs: 10, pollMs: 20 },
+    closeDeadlineMs: 50,
   })
+}
+
+/** A link to the machine, as a connection has one. */
+function connect() {
+  const [near, far] = duplexPair()
+  linkOver(far, 'message', (workspaceId, channel) => workspaces.serve(workspaceId, channel))
+  return linkOver(near, 'message')
 }
 
 /** A device's connection, with a channel to the workspace. */
 async function join(id: string, device = 'laptop') {
-  const [near, far] = duplexPair()
-  linkOver(far, 'message', (workspaceId, channel) => workspaces.serve(workspaceId, channel))
-  const link = linkOver(near, 'message')
+  const link = connect()
   const port = link.open(id)
-  const client = new RpcClient({ version: '1', identity: { client: { clientId: device, device: { name: device, publicKey: device }, features: [] } } })
+  const client = clientOf(device)
   await client.attach(port)
   return { client, leave: () => port.close(), drop: () => link.close('dropped') }
+}
+
+const clientOf = (device: string) =>
+  new RpcClient({ version: '1', identity: { client: { clientId: device, device: { name: device, publicKey: device }, features: [] } } })
+
+/** Holds up what waits for `promise` until `release`. */
+function hold() {
+  let release!: () => void
+  const promise = new Promise<void>((resolve) => { release = resolve })
+  return { promise, release }
 }
 
 const isOpen = (id: string) => workspaces.list().find((w) => w.id === id)!.open
@@ -113,6 +135,110 @@ describe('how long a workspace stays open', () => {
   })
 })
 
+describe('a channel that ends before its workspace is open', () => {
+  /** Opens a channel, says hello and returns its link while nothing is served. */
+  const knock = (id: string) => {
+    const link = connect()
+    const port = link.open(id)
+    void clientOf('laptop').attach(port).catch(() => {})
+    return { leave: () => port.close(), drop: () => link.close('dropped') }
+  }
+
+  it('closes it at once after opening when the client left on purpose, and waits out the grace when it dropped', async () => {
+    const { id } = await workspaces.add(root)
+    for (const [how, open] of [['leave', false], ['drop', true]] as const) {
+      const start = hold()
+      starting = start.promise
+      started = []
+      const client = knock(id)
+      await vi.waitFor(() => expect(started).toEqual([id]))
+      client[how]()
+      await pause(20)
+      start.release()
+      await pause(150)
+      expect(isOpen(id)).toBe(open)
+    }
+    await vi.waitFor(() => expect(isOpen(id)).toBe(false), 1_000)
+  })
+
+  it('does not open it when it ended before the opening began', async () => {
+    const { id } = await workspaces.add(root)
+    await join(id)
+    const close = hold()
+    closing = close.promise
+    const done = workspaces.close(id)
+    knock(id).leave()
+    await pause(10)
+    close.release()
+    await done
+    await pause(50)
+    expect(isOpen(id)).toBe(false)
+    expect(started).toEqual([id])
+  })
+})
+
+describe('closing', () => {
+  it('waits for a stuck close up to the deadline; it stays open, counted and shut until it did close', async () => {
+    const { id } = await workspaces.add(root)
+    fs.mkdirSync(path.join(root, 'inner'))
+    await join(id)
+    const close = hold()
+    closing = close.promise
+    await workspaces.close(id)
+    expect(isOpen(id)).toBe(true)
+    expect(workspaces.openCount()).toBe(1)
+    expect(workspaces.busy()).toBe(true)
+    await expect(join(id)).rejects.toMatchObject({ code: 'rejected', message: 'w is still closing. Try again in a moment.' })
+    await expect(workspaces.remove(id, true)).rejects.toThrow('still closing')
+    await expect(workspaces.add(path.join(root, 'inner'))).rejects.toThrow('is inside the workspace')
+    close.release()
+    await vi.waitFor(() => expect(isOpen(id)).toBe(false))
+    expect(workspaces.openCount()).toBe(0)
+    await join(id)
+    expect(closed).toEqual([id])
+  })
+
+  it('waits no longer than that for an opening that hangs', async () => {
+    const { id } = await workspaces.add(root)
+    const start = hold()
+    starting = start.promise
+    const joining = join(id)
+    await vi.waitFor(() => expect(started).toEqual([id]))
+    await workspaces.close(id)
+    expect(isOpen(id)).toBe(true)
+    start.release()
+    await expect(joining).rejects.toThrow('w was closed.')
+    await vi.waitFor(() => expect(isOpen(id)).toBe(false))
+    expect(closed).toEqual([id])
+  })
+
+  it('tells why an opening failed also when closing what it left hangs', async () => {
+    const { id } = await workspaces.add(root)
+    starting = Promise.reject(new Error('broken'))
+    starting.catch(() => {})
+    const close = hold()
+    closing = close.promise
+    await expect(join(id)).rejects.toThrow('broken')
+    expect(isOpen(id)).toBe(true)
+    close.release()
+    await vi.waitFor(() => expect(isOpen(id)).toBe(false))
+  })
+
+  it('a caller during it is refused and opens nothing again', async () => {
+    const { id } = await workspaces.add(root)
+    await join(id)
+    const close = hold()
+    closing = close.promise
+    const done = workspaces.close(id)
+    const caller = new RpcClient({ version: '1', identity: { caller: { token: `${id}.x` } } })
+    await expect(caller.attach(connect().open(id))).rejects.toThrow('unknown or revoked')
+    close.release()
+    await done
+    await pause(20)
+    expect(started).toEqual([id])
+  })
+})
+
 describe('the list', () => {
   it('keeps workspaces, names and when they were open, and tells watchers of each change', async () => {
     const seen: string[] = []
@@ -143,6 +269,39 @@ describe('the list', () => {
     // Whoever was in it learns that it is gone.
     expect(client.refusal).toMatchObject({ code: 'gone', message: 'w was closed.' })
     await expect(join(id)).rejects.toMatchObject({ code: 'gone' })
+  })
+
+  it('opens a workspace no more once taking it off began', async () => {
+    const { id } = await workspaces.add(root)
+    await join(id)
+    const close = hold()
+    closing = close.promise
+    void workspaces.close(id)
+    // Waits for the close before the removal does.
+    const joining = join(id)
+    joining.catch(() => {})
+    await pause(10)
+    const removing = workspaces.remove(id, true)
+    close.release()
+    await removing
+    await expect(joining).rejects.toMatchObject({ code: 'gone', message: 'This workspace is not on this machine.' })
+    expect(started).toEqual([id])
+    expect(workspaces.list()).toEqual([])
+  })
+
+  it('refuses a nested workspace while the outer one is still starting', async () => {
+    const inner = path.join(root, 'inner')
+    fs.mkdirSync(inner)
+    const { id } = await workspaces.add(root)
+    const nested = await workspaces.add(inner)
+    const start = hold()
+    starting = start.promise
+    const outer = join(id)
+    await vi.waitFor(() => expect(started).toEqual([id]))
+    await expect(join(nested.id)).rejects.toThrow(`${inner} is inside the workspace ${root}`)
+    start.release()
+    await outer
+    expect(started).toEqual([id])
   })
 
   it('refuses what is no folder, and a folder that has gone since', async () => {

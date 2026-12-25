@@ -89,26 +89,16 @@ export interface WorkspaceDeps {
   panels?: readonly PanelRuntime[]
   /** Counts work toward `runtime.perf` counters. */
   countPerf?: (name: string) => void
-  /** Test seam: runs before the workspace restores. */
-  beforeStart?: (workspace: Workspace) => Promise<void> | void
 }
 
 export type Workspace = ReturnType<typeof composeWorkspace>
 
-/** Opens a workspace: builds it over its data directory and restores it. */
+/** Builds a workspace over its data directory; `start` restores it. */
 export async function openWorkspace(deps: WorkspaceDeps, listed: () => ListedWorkspace): Promise<Workspace> {
   const paths = await ensureDataDir(workspaceDataDir(listed().id, deps.cateHome))
   // Nobody else writes there: temporary files are what a forced exit left.
   await removeStrayTemporaries([paths.dir, paths.sessions, paths.buffers])
-  const workspace = composeWorkspace(deps, listed, paths)
-  try {
-    await deps.beforeStart?.(workspace)
-    await workspace.start()
-    return workspace
-  } catch (err) {
-    await workspace.close()
-    throw err
-  }
+  return composeWorkspace(deps, listed, paths)
 }
 
 function composeWorkspace(deps: WorkspaceDeps, listed: () => ListedWorkspace, paths: DataPaths) {
@@ -485,9 +475,14 @@ function composeWorkspace(deps: WorkspaceDeps, listed: () => ListedWorkspace, pa
       void restoreSkills()
     },
     /** Writes the state files, then ends sessions and modules, which write
-     *  theirs. A step that fails does not keep the others from running. */
+     *  theirs. A step that fails does not keep the others from running, and
+     *  none that hangs keeps terminals and agents from ending. */
     async close(): Promise<void> {
-      const steps: Array<() => unknown> = [
+      const attempt = async (step: () => unknown): Promise<void> => {
+        try { await step() } catch (err) { log.error('closing failed in part: %O', err) }
+      }
+      // Started in this order, without waiting for one another.
+      await Promise.all([
         // First: a deadline must not cut off a change made just before.
         () => secrets.flushSync(),
         () => document.flush(),
@@ -498,6 +493,8 @@ function composeWorkspace(deps: WorkspaceDeps, listed: () => ListedWorkspace, pa
         () => connectedEditors.dispose(),
         () => agentsRuntime.dispose(),
         () => terminal.shutdown(),
+      ].map(attempt))
+      for (const step of [
         () => terminalCli.dispose(),
         () => repository.dispose(),
         () => presence.dispose(),
@@ -508,10 +505,7 @@ function composeWorkspace(deps: WorkspaceDeps, listed: () => ListedWorkspace, pa
         () => trust.flush(),
         () => trust.dispose(),
         () => secrets.dispose(),
-      ]
-      for (const step of steps) {
-        try { await step() } catch (err) { log.error('closing failed in part: %O', err) }
-      }
+      ]) await attempt(step)
     },
   } satisfies OpenWorkspace & Record<string, unknown>
 }

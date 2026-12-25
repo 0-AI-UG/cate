@@ -66,7 +66,7 @@ export interface ServeOptions {
   installDir?: string
   log?: Logger
   lifetime?: LifetimeOptions
-  /** How long one workspace may take to close. */
+  /** How long closing one workspace is waited for. */
   closeDeadlineMs?: number
   /** For `runtime.update` downloads. */
   fetch?: typeof fetch
@@ -215,11 +215,14 @@ export async function serveMachine(options: ServeOptions = {}): Promise<ServeRes
         },
         countPerf: (name) => perf.count(name),
         ...(options.panels ? { panels: options.panels } : {}),
-        ...(options.beforeStart ? { beforeStart: options.beforeStart } : {}),
       }, listed)
-      open.set(entry.id, workspace)
       return {
         ...workspace,
+        async start() {
+          await options.beforeStart?.(workspace)
+          await workspace.start()
+          open.set(entry.id, workspace)
+        },
         async close() {
           open.delete(entry.id)
           await workspace.close()

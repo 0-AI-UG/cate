@@ -11,7 +11,7 @@ import { RpcError, type DeviceInfo, type Frame, type FramePort } from '@kernel/r
 import type { ConnectionInfo, RpcServer } from '@kernel/rpc/runtime'
 import type { JsonStateFile } from '@kernel/state/node'
 import { RUNTIME_STOP_DEADLINE_MS, workspaceIdFromRoot } from '../../data/contract'
-import { canonicalRoot } from '../../data/node'
+import { canonicalRoot, isInside } from '../../data/node'
 import type { KeepRunningTrigger } from '../../daemon/contract'
 import type { LeaveOutcome, NestedRefusal, WorkspaceEntry } from '../contract'
 import type { BusyRegistry } from './busy'
@@ -19,15 +19,17 @@ import { createKeepRunning, type KeepRunningClient } from './keepRunning'
 import { createLifetime, type Lifetime, type LifetimeOptions } from './lifetime'
 import type { ListedWorkspace, WorkspacesFile } from './workspacesFile'
 
-/** Why a workspace closes: someone closed it, nobody was left, or the daemon
- *  stops. */
-type WorkspaceCloseReason = 'closed' | 'idle' | 'machine'
+/** Why a workspace closes: someone closed it, nobody was left, its opening
+ *  failed, or the daemon stops. */
+type WorkspaceCloseReason = 'closed' | 'idle' | 'failed' | 'machine'
 
 export interface OpenWorkspace {
   rpc: RpcServer
   busy: BusyRegistry
   /** Its clients, as presence knows them. */
   clients(): readonly KeepRunningClient[]
+  /** Restores it; served after. */
+  start(): Promise<void>
   /** Ends what it runs and writes its files; its channels are closed. */
   close(): Promise<void>
 }
@@ -44,7 +46,7 @@ export interface WorkspacesDeps {
   onChange?(): void
   log: Logger
   lifetime?: LifetimeOptions
-  /** How long a workspace may take to close before it is given up. */
+  /** How long whoever closes a workspace waits for it. */
   closeDeadlineMs?: number
 }
 
@@ -55,7 +57,7 @@ export interface Workspaces {
   add(root: string): Promise<{ id: string }>
   rename(id: string, name: string): void
   remove(id: string, stop: boolean): Promise<void>
-  /** Closes it for everyone; resolves once it is closed. */
+  /** Closes it for everyone; resolves once it is closed, or stuck in it. */
   close(id: string): Promise<void>
   closeAll(): Promise<void>
   /** What leaving would do for `device` (its public key); without `id`,
@@ -76,11 +78,15 @@ export interface Workspaces {
 }
 
 interface Opened {
-  opening: Promise<OpenWorkspace>
+  /** Settles with `start`. */
+  started: Promise<void>
+  /** `started`, and what a failed opening left is closed again. */
+  opening: Promise<void>
   workspace: OpenWorkspace | null
   keepsRunning: (withoutDevice?: string) => boolean
   lifetime: Lifetime | null
   leftOnPurpose: boolean
+  /** Set while it closes; settles at the close deadline at the latest. */
   closing: Promise<void> | null
 }
 
@@ -90,6 +96,8 @@ const WORK_POLL_MS = 2_000
 export function createWorkspaces(deps: WorkspacesDeps): Workspaces {
   const { log } = deps
   const opened = new Map<string, Opened>()
+  /** Being taken off the list: not opened again. */
+  const removing = new Set<string>()
   const watchers = new Set<(list: WorkspaceEntry[]) => void>()
   let lastEmitted = ''
   let poll: ReturnType<typeof setInterval> | null = null
@@ -98,9 +106,11 @@ export function createWorkspaces(deps: WorkspacesDeps): Workspaces {
   const listed = () => deps.file.get().workspaces
   const find = (id: string): ListedWorkspace => {
     const workspace = listed().find((w) => w.id === id)
-    if (!workspace) throw new RpcError('gone', 'This workspace is not on this machine.')
+    if (!workspace) throw notListed()
     return workspace
   }
+  const nameOf = (id: string) => listed().find((w) => w.id === id)?.name ?? id
+  const stillClosing = (id: string) => new RpcError('rejected', `${nameOf(id)} is still closing. Try again in a moment.`)
   const patch = (id: string, change: Partial<ListedWorkspace>) => deps.file.update((file) => ({
     workspaces: file.workspaces.map((w) => (w.id === id ? { ...w, ...change } : w)),
   }))
@@ -133,8 +143,8 @@ export function createWorkspaces(deps: WorkspacesDeps): Workspaces {
   const refuseNested = (root: string) => {
     for (const other of listed()) {
       if (!opened.has(other.id) || other.root === root) continue
-      const inside = contains(other.root, root)
-      if (!inside && !contains(root, other.root)) continue
+      const inside = isInside(other.root, root)
+      if (!inside && !isInside(root, other.root)) continue
       throw new RpcError('rejected', inside
         ? `${root} is inside the workspace ${other.root}, which is already open. Use that workspace instead, or stop it and try again.`
         : `${root} contains the workspace ${other.root}, which is already open. Stop it, then try again.`,
@@ -142,11 +152,12 @@ export function createWorkspaces(deps: WorkspacesDeps): Workspaces {
     }
   }
 
-  const start = async (state: Opened, entry: ListedWorkspace): Promise<OpenWorkspace> => {
+  const start = async (state: Opened, entry: ListedWorkspace): Promise<void> => {
     const isFolder = await fs.stat(entry.root).then((stat) => stat.isDirectory(), () => false)
     if (!isFolder) throw new RpcError('gone', `The folder ${entry.root} does not exist.`)
     const workspace = await deps.openWorkspace(entry)
     state.workspace = workspace
+    await workspace.start()
     state.keepsRunning = createKeepRunning({ triggers: deps.triggers, work: workspace.busy, clients: workspace.clients })
     workspace.rpc.lifecycle.onClientConnected(() => {
       state.leftOnPurpose = false
@@ -167,20 +178,33 @@ export function createWorkspaces(deps: WorkspacesDeps): Workspaces {
     })
     patch(entry.id, { lastOpenedAt: Date.now() })
     log.info('opened %s as %s', entry.root, entry.id)
-    return workspace
   }
 
-  const open = async (id: string): Promise<OpenWorkspace> => {
+  /** The open workspace, opened if it is closed. Null when `wanted` no longer
+   *  holds by the time it would open. */
+  const open = async (id: string, wanted: () => boolean): Promise<Opened | null> => {
     // One that is closing is opened again once it is closed.
     for (let state = opened.get(id); state; state = opened.get(id)) {
-      if (!state.closing) return state.opening
+      if (!state.closing) {
+        await state.opening
+        return state
+      }
       await state.closing
+      if (opened.get(id) === state) throw stillClosing(id)
     }
+    if (!wanted()) return null
     if (stopped) throw new RpcError('gone', 'This machine is stopping Cate.')
+    if (removing.has(id)) throw notListed()
     const entry = find(id)
     refuseNested(entry.root)
+    const started = Promise.withResolvers<void>()
     const state: Opened = {
-      opening: Promise.resolve(null as never),
+      started: started.promise,
+      opening: started.promise.then(changed, async (err: Error) => {
+        log.error('could not open %s: %O', entry.root, err)
+        await close(id, 'failed')
+        throw err
+      }),
       workspace: null,
       keepsRunning: () => false,
       lifetime: null,
@@ -188,45 +212,41 @@ export function createWorkspaces(deps: WorkspacesDeps): Workspaces {
       closing: null,
     }
     opened.set(id, state)
-    state.opening = start(state, entry)
-    state.opening.then(changed, (err: Error) => {
-      log.error('could not open %s: %O', entry.root, err)
-      if (!state.closing) opened.delete(id)
-      changed()
-    })
+    start(state, entry).then(started.resolve, started.reject)
     changed()
-    return state.opening
+    await state.opening
+    return state
   }
 
+  /** Resolves once it is closed, or at the deadline: whoever asked waits no
+   *  longer, but it stays open, and its folder taken, until it did close. */
   const close = (id: string, reason: WorkspaceCloseReason): Promise<void> => {
     const state = opened.get(id)
     if (!state) return Promise.resolve()
-    state.closing ??= (async () => {
-      const entry = listed().find((w) => w.id === id)
-      const name = entry?.name ?? id
-      const workspace = await state.opening.catch(() => null)
+    if (state.closing) return state.closing
+    const name = nameOf(id)
+    const closed = (async () => {
+      await state.started.catch(() => {})
       state.lifetime?.dispose()
-      if (workspace) {
-        log.info('closing %s (%s)', name, reason)
-        const error = reason === 'closed' ? new RpcError('gone', `${name} was closed.`) : undefined
-        workspace.rpc.close(reason, error)
-        const deadline = deps.closeDeadlineMs ?? RUNTIME_STOP_DEADLINE_MS
-        let timer: ReturnType<typeof setTimeout> | undefined
-        await Promise.race([
-          (async () => workspace.close())()
-            .catch((err: Error) => log.error('closing %s failed: %O', name, err)),
-          new Promise<void>((resolve) => {
-            timer = setTimeout(() => {
-              log.error('%s did not close within %d ms; given up', name, deadline)
-              resolve()
-            }, deadline)
-          }),
-        ])
-        clearTimeout(timer)
-      }
-      opened.delete(id)
-      changed()
+      if (!state.workspace) return
+      log.info('closing %s (%s)', name, reason)
+      state.workspace.rpc.close(reason, reason === 'closed' ? wasClosed(name) : undefined)
+      await state.workspace.close()
     })()
+      .catch((err: Error) => log.error('closing %s failed: %O', name, err))
+      .then(() => {
+        opened.delete(id)
+        changed()
+      })
+    const deadline = deps.closeDeadlineMs ?? RUNTIME_STOP_DEADLINE_MS
+    let timer: ReturnType<typeof setTimeout> | undefined
+    state.closing = Promise.race([closed, new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        log.error('%s did not close within %d ms; still waiting for it', name, deadline)
+        resolve()
+      }, deadline)
+    })])
+    void closed.finally(() => clearTimeout(timer))
     return state.closing
   }
 
@@ -274,8 +294,14 @@ export function createWorkspaces(deps: WorkspacesDeps): Workspaces {
     async remove(id, stop) {
       const { name } = find(id)
       if (opened.has(id) && !stop) throw new RpcError('dirty', `${name} is open`)
-      await close(id, 'closed')
-      deps.file.update((file) => ({ workspaces: file.workspaces.filter((w) => w.id !== id) }))
+      removing.add(id)
+      try {
+        await close(id, 'closed')
+        if (opened.has(id)) throw stillClosing(id)
+        deps.file.update((file) => ({ workspaces: file.workspaces.filter((w) => w.id !== id) }))
+      } finally {
+        removing.delete(id)
+      }
       changed()
     },
     close: (id) => close(id, 'closed'),
@@ -296,19 +322,31 @@ export function createWorkspaces(deps: WorkspacesDeps): Workspaces {
     serve(id, channel) {
       void (async () => {
         let port = channel
-        if (!opened.has(id)) {
+        let ended = false
+        // Until it is served: a client that left meanwhile counts as one that
+        // was in it.
+        channel.onClose((_reason, end) => {
+          ended = true
+          const state = opened.get(id)
+          if (state) state.leftOnPurpose = end !== undefined
+        })
+        const current = opened.get(id)
+        if (!current || current.closing) {
           // A caller's token died with the workspace that made it: do not
           // open one only to refuse it.
           const [first, held] = await firstFrame(channel)
           if (first.kind === 'msg' && first.msg.t === 'hello' && first.msg.caller) throw new RpcError('rejected', 'unknown or revoked cate token')
           port = held
         }
-        const workspace = await open(id)
-        workspace.rpc.serve(port)
+        const state = await open(id, () => !ended)
+        if (state?.closing) throw wasClosed(nameOf(id))
+        if (ended) state?.lifetime?.check()
+        else state?.workspace?.rpc.serve(port)
       })().catch((err: Error) => channel.close(undefined, err))
     },
     openCount: () => opened.size,
-    busy: () => [...opened.values()].some((state) => state.workspace?.busy.busy()),
+    // One that closes has ended its work only once it is closed.
+    busy: () => [...opened.values()].some((state) => state.closing !== null || state.workspace?.busy.busy()),
     keepsRunning: () => [...opened.values()].some((state) => state.keepsRunning()),
     clients: () => [...opened.values()].flatMap(clientsOf),
     check() {
@@ -317,11 +355,8 @@ export function createWorkspaces(deps: WorkspacesDeps): Workspaces {
   }
 }
 
-/** Whether `inner` lies strictly inside `outer`. */
-function contains(outer: string, inner: string): boolean {
-  const rel = path.relative(outer, inner)
-  return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)
-}
+const notListed = () => new RpcError('gone', 'This workspace is not on this machine.')
+const wasClosed = (name: string) => new RpcError('gone', `${name} was closed.`)
 
 /** The first frame of `port`, and the port with that frame still to come. */
 function firstFrame(port: FramePort): Promise<[Frame, FramePort]> {
