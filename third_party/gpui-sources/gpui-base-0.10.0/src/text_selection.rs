@@ -2033,7 +2033,8 @@ impl WindowSelectionState {
         // the bounds first: each hit test walks the frame's hitboxes
         self.touch.covers(position)
             || self.keep_regions.values().any(|hitbox| {
-                hitbox.bounds.contains(&position) && hitbox.is_hovered_at(position, window)
+                hitbox.bounds.contains(&(position / hitbox.scale))
+                    && hitbox.is_hovered_at(position, window)
             })
     }
 
@@ -2221,6 +2222,21 @@ impl WindowSelectionState {
         self.keep_touch_selection(cx);
     }
 
+    /// `position` in the pixels of the text under the pointer, or else of the
+    /// text the selection started in: either may be drawn scaled.
+    fn position_in_text(&self, position: Point<Pixels>, window: &Window) -> Point<Pixels> {
+        let hovered = self
+            .participants
+            .borrow()
+            .values()
+            .find(|text| text.registration.hitbox.is_hovered(window))
+            .map(|text| text.registration.hitbox.scale);
+        let scale = hovered
+            .or_else(|| Some(self.anchor_registration()?.1.hitbox.scale))
+            .unwrap_or(1.);
+        position * window.element_scale() / scale
+    }
+
     fn begin_in_window(
         &mut self,
         position: Point<Pixels>,
@@ -2228,6 +2244,7 @@ impl WindowSelectionState {
         window: &mut Window,
         cx: &mut App,
     ) {
+        let position = self.position_in_text(position, window);
         self.begin_impl(position, extend, true, Some(window), cx);
     }
 
@@ -2238,6 +2255,7 @@ impl WindowSelectionState {
         cx: &mut Context<Self>,
     ) {
         if !cx.has_active_drag() {
+            let position = self.position_in_text(position, window);
             self.update_impl(position, Some(window), cx);
             self.update_auto_scroll(position, window, cx);
         }
@@ -2255,6 +2273,7 @@ impl WindowSelectionState {
         if GlobalState::is_text_selection_suppressed(cx) {
             return None;
         }
+        let position = self.position_in_text(position, window);
         let hit = self.endpoint(position, Some(window), cx);
         if !hit.inside_text {
             return None;
@@ -2696,7 +2715,7 @@ impl WindowSelectionState {
                 visible_bounds.bottom() - HIT_TEST_INSET,
             ),
         );
-        self.auto_scroll.last_drag_position = Some(event_position);
+        self.auto_scroll.last_drag_position = Some(event_position * registration.hitbox.scale);
         self.auto_scroll_stall = (None, 0);
         let window = window.window_handle();
         self.auto_scroll.set(delta, cx, move |delta, state, cx| {

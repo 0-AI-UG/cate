@@ -453,7 +453,7 @@ impl WorkspaceCanvas {
 
     /// The marquee, the hand tool's pointer shield and the pointer capture of
     /// a running background drag, drawn over the nodes.
-    pub(super) fn render_tool_layer(&self, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn render_tool_layer(&self, cx: &Context<Self>) -> Vec<AnyElement> {
         let mut out = Vec::new();
         if self.dock_state.tool == CanvasTool::Hand {
             let panning = matches!(
@@ -489,16 +489,11 @@ impl WorkspaceCanvas {
             current: Some(current),
             ..
         }) = &self.dock_state.background
-            && let Some(viewport) = self.viewport(window)
-            && let (Some(a), Some(b)) = (
-                viewport.canvas_to_screen(*start),
-                viewport.canvas_to_screen(*current),
-            )
         {
-            let rect = span(a, b);
+            let rect = span(*start, *current);
             let theme = cx.theme();
             out.push(
-                div()
+                self.in_world([div()
                     .id("canvas-marquee")
                     .absolute()
                     .left(px(rect.x as f32))
@@ -508,7 +503,7 @@ impl WorkspaceCanvas {
                     .border_1()
                     .border_color(theme.drag_border)
                     .bg(theme.drop_target)
-                    .into_any_element(),
+                    .into_any_element()]),
             );
         }
         if let Some(BackgroundDrag::Spawn {

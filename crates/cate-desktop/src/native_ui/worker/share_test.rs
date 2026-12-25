@@ -90,13 +90,18 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
             assert_eq!(policy.mode, runtime_rpc::DirectNetworkMode::Off);
             assert!(policy.bound.is_none());
             assert_eq!(off.current(), Some(Access::HostOnly));
-            // Anywhere has no native backend: choosing it fails visibly.
+            // This runtime knows no service: choosing Anywhere says so.
             send(ShareIntent::Choose {
                 scope: off.scope.clone(),
                 access: Access::Anywhere,
                 bind: None,
             }).await.unwrap();
-            wait_share(&mut snapshots, |share| share.error.is_some()).await;
+            let refused = wait_share(&mut snapshots, |share| share.error.is_some()).await;
+            assert_eq!(
+                refused.error.as_deref(),
+                Some("Anywhere is not set up. This Cate knows no Cate Connect service.")
+            );
+            assert_eq!(refused.current(), Some(Access::HostOnly));
             // With access off, an invite turns on Nearby first.
             send(ShareIntent::Invite {
                 scope: off.scope.clone(),
@@ -327,6 +332,7 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
                 send(ShareIntent::ConfirmNarrowing {
                     scope: reopened.scope.clone(),
                     confirmed,
+                    bind: None,
                 }).await.unwrap();
                 let answered = wait_share(&mut snapshots, |share| share.narrowing.is_none()).await;
                 if !confirmed {

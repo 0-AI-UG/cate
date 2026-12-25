@@ -173,6 +173,13 @@ pub(crate) fn check() -> Result {
             "LICENSE",
             "MIT",
         ),
+        (
+            "cef-dll-sys",
+            "158.1.1+158.0.7",
+            "cate-no-build-download.patch",
+            "LICENSE-APACHE",
+            "Apache-2.0 OR MIT",
+        ),
     ] {
         check_package(package, version, patch, notice, license)?;
     }

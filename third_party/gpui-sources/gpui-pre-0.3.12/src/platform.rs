@@ -2042,6 +2042,7 @@ pub struct PlatformInputHandler {
     cx: AsyncWindowContext,
     handler: Box<dyn InputHandler>,
     focus_id: Option<crate::FocusId>,
+    element_scale: f32,
 }
 
 #[expect(missing_docs)]
@@ -2058,12 +2059,23 @@ impl PlatformInputHandler {
             cx,
             handler,
             focus_id: None,
+            element_scale: 1.,
         }
     }
 
     pub(crate) fn with_focus(mut self, focus_id: crate::FocusId) -> Self {
         self.focus_id = Some(focus_id);
         self
+    }
+
+    /// Translates between the window and a field drawn at `scale`.
+    pub(crate) fn with_element_scale(mut self, scale: f32) -> Self {
+        self.element_scale = scale;
+        self
+    }
+
+    fn to_window(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        bounds.map(|value| value * self.element_scale)
     }
 
     /// Identifies the input field registered through [`Window::handle_input`].
@@ -2156,6 +2168,7 @@ impl PlatformInputHandler {
             .update(|window, cx| self.handler.bounds_for_range(range_utf16, window, cx))
             .ok()
             .flatten()
+            .map(|bounds| self.to_window(bounds))
     }
 
     pub fn selection_bounds_for_range(&mut self, range_utf16: Range<usize>) -> Vec<Bounds<Pixels>> {
@@ -2165,6 +2178,9 @@ impl PlatformInputHandler {
                     .selection_bounds_for_range(range_utf16, window, cx)
             })
             .unwrap_or_default()
+            .into_iter()
+            .map(|bounds| self.to_window(bounds))
+            .collect()
     }
 
     #[allow(dead_code)]
@@ -2217,6 +2233,7 @@ impl PlatformInputHandler {
         Self::compute_ime_candidate_bounds(marked_range, &selection, |range| {
             self.handler.bounds_for_range(range, window, cx)
         })
+        .map(|bounds| self.to_window(bounds))
     }
 
     pub fn ime_candidate_bounds(&mut self) -> Option<Bounds<Pixels>> {
@@ -2229,6 +2246,7 @@ impl PlatformInputHandler {
 
     #[allow(unused)]
     pub fn character_index_for_point(&mut self, point: Point<Pixels>) -> Option<usize> {
+        let point = point / self.element_scale;
         self.cx
             .update(|window, cx| self.handler.character_index_for_point(point, window, cx))
             .ok()
@@ -2251,6 +2269,7 @@ impl PlatformInputHandler {
             .update(|window, cx| self.handler.element_bounds(window, cx))
             .ok()
             .flatten()
+            .map(|bounds| self.to_window(bounds))
     }
 
     /// See [`InputHandler::text_length_utf16`].

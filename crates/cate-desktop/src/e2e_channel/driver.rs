@@ -14,6 +14,8 @@ use std::{
 
 /// Tells `cate-desktop-e2e` to run the desktop itself under the driver.
 pub const DRIVER_ENV: &str = "CATE_E2E_DRIVER";
+/// Counted where the app draws a page's picture for the first time.
+pub static PAGES_DRAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 const MAX_FRAME_BYTES: u32 = 64 * 1024 * 1024;
 const CONNECT_DEADLINE: Duration = Duration::from_secs(20);
 const REPLY_DEADLINE: Duration = Duration::from_secs(10);
@@ -105,8 +107,28 @@ pub enum DriverRequest {
         width: f64,
         height: f64,
     },
+    /// The visible letters and plain icons, in the order they were drawn.
+    Letters {
+        window: isize,
+    },
     /// The pictures drawn in the window, back to front.
     Pictures {
+        window: isize,
+    },
+    /// The web page drawn at this point, and its color there.
+    Page {
+        window: isize,
+        x: f64,
+        y: f64,
+    },
+    /// The whole picture of the web page drawn at this point, as a PNG.
+    PageImage {
+        window: isize,
+        x: f64,
+        y: f64,
+    },
+    /// The pointer shape the window asks for.
+    Cursor {
         window: isize,
     },
     /// The areas, shadows and lines drawn in the window.
@@ -128,6 +150,9 @@ pub struct DrawnPicture {
     pub height: f64,
     /// Width and height of the shown part of the picture itself.
     pub pixels: (i32, i32),
+    /// How many pictures of web pages the app has drawn until now.
+    #[serde(default)]
+    pub pages_drawn: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,6 +161,7 @@ pub enum ShapeKind {
     Shadow,
     /// Lines and filled outlines drawn in one go.
     Path,
+    Letter,
 }
 
 /// Where the visible part of a shape is, in points from the top left of the
@@ -205,6 +231,9 @@ pub enum DriverReply {
     /// Each color once, as `#rrggbbaa`.
     Colors(Vec<String>),
     Pictures(Vec<DrawnPicture>),
+    /// The page's picture and the color as `#rrggbb`; none without a page.
+    Page(Option<(DrawnPicture, String)>),
+    Cursor(String),
     Shapes(Vec<DrawnShape>),
     /// The PNG follows as one raw frame.
     Image,
@@ -399,9 +428,41 @@ impl DriverClient {
         }
     }
 
+    pub fn page(
+        &mut self,
+        window: isize,
+        (x, y): (f64, f64),
+    ) -> io::Result<Option<(DrawnPicture, String)>> {
+        match self.request(&DriverRequest::Page { window, x, y })? {
+            DriverReply::Page(page) => Ok(page),
+            reply => Err(unexpected(&reply)),
+        }
+    }
+
+    pub fn page_image(&mut self, window: isize, (x, y): (f64, f64)) -> io::Result<Vec<u8>> {
+        match self.request(&DriverRequest::PageImage { window, x, y })? {
+            DriverReply::Image => read_frame(&mut self.0, MAX_FRAME_BYTES),
+            reply => Err(unexpected(&reply)),
+        }
+    }
+
+    pub fn cursor(&mut self, window: isize) -> io::Result<String> {
+        match self.request(&DriverRequest::Cursor { window })? {
+            DriverReply::Cursor(name) => Ok(name),
+            reply => Err(unexpected(&reply)),
+        }
+    }
+
     pub fn shapes(&mut self, window: isize) -> io::Result<Vec<DrawnShape>> {
         match self.request(&DriverRequest::Shapes { window })? {
             DriverReply::Shapes(shapes) => Ok(shapes),
+            reply => Err(unexpected(&reply)),
+        }
+    }
+
+    pub fn letters(&mut self, window: isize) -> io::Result<Vec<DrawnShape>> {
+        match self.request(&DriverRequest::Letters { window })? {
+            DriverReply::Shapes(letters) => Ok(letters),
             reply => Err(unexpected(&reply)),
         }
     }

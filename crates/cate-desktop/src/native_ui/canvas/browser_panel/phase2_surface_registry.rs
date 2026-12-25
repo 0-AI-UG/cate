@@ -39,13 +39,7 @@ fn browser_geometry_follows_repeated_canvas_pan_and_zoom_with_a_fixed_guest_view
         let scene = scene_rect(camera, node, 200.0, 150.0).unwrap();
         assert_eq!((scene.x, scene.y, scene.width, scene.height), expected);
         let (x, y, width, height) = expected;
-        let measured = physical_viewport(
-            target.viewport,
-            width as f32,
-            height as f32,
-            2.0,
-            (0.0, 0.0),
-        );
+        let measured = physical_viewport(target.viewport, width as f32, height as f32, 1.0);
         assert_eq!(visual.measure(&target, measured).as_ref(), Some(&demand));
         let page = PageGeometry::fitted(
             Bounds {
@@ -72,15 +66,15 @@ fn hiding_a_focused_browser_retires_its_input_before_remounting_the_same_guest_s
     };
     let mut visual = BrowserVisual::default();
     visual.select(Some(target.clone()));
-    let fixed = |width, height| physical_viewport(target.viewport, width, height, 2.0, (0.0, 0.0));
+    let fixed = |width, height| physical_viewport(target.viewport, width, height, 1.0);
     let original = visual.measure(&target, fixed(120.0, 210.0)).unwrap();
     visual.focused_generation = Some(original.generation);
-    visual.pressed_generation = Some(original.generation);
+    visual.press(original.generation, PageMouseButton::Left);
     visual.keyboard_focus = Some(Arc::new(BrowserKeyboardFocus::new()));
     assert!(visual.measure(&target, fixed(0.0, 210.0)).is_none());
     assert!(visual.focused_generation.is_none());
     assert!(visual.keyboard_focus.is_none());
-    assert!(!visual.take_primary_press(original.generation));
+    assert!(!visual.release(original.generation, PageMouseButton::Left));
     let restored = visual.measure(&target, fixed(500.0, 600.0)).unwrap();
     assert_ne!(original.generation, restored.generation);
     assert_eq!(
@@ -179,13 +173,8 @@ fn browser_hit_geometry_moves_when_dock_siblings_change_without_restarting_the_g
             (rect.x, rect.y, rect.width, rect.height),
             (x, y, 300.0, 250.0)
         );
-        let dimensions = physical_viewport(
-            target.viewport,
-            rect.width as f32,
-            rect.height as f32,
-            2.0,
-            (0.0, 0.0),
-        );
+        let dimensions =
+            physical_viewport(target.viewport, rect.width as f32, rect.height as f32, 1.0);
         let demand = visual.measure(&target, dimensions).unwrap();
         assert_eq!(demand, initial);
         assert!(!set_browser_demand(
@@ -229,7 +218,7 @@ fn browser_demand_changes_only_for_new_backing_size_and_retires_on_cleanup() {
     let (channel, mut published) = tokio::sync::watch::channel(Vec::new());
     let publish =
         |demand| channel.send_if_modified(|rows| set_browser_demand(rows, &target.panel, demand));
-    let backing = |scale| physical_viewport(target.viewport, 320.0, 180.0, scale, (0.0, 0.0));
+    let backing = |scale| physical_viewport(target.viewport, 320.0, 180.0, scale);
     let initial = visual.measure(&target, backing(1.0)).unwrap();
     assert!(publish(Some(&initial)));
     assert_eq!((initial.width, initial.height), (320, 180));
@@ -238,7 +227,7 @@ fn browser_demand_changes_only_for_new_backing_size_and_retires_on_cleanup() {
         std::slice::from_ref(&initial)
     );
 
-    visual.pressed_generation = Some(initial.generation);
+    visual.press(initial.generation, PageMouseButton::Left);
     let unchanged = visual.measure(&target, backing(1.0)).unwrap();
     assert_eq!(unchanged, initial);
     assert!(!publish(Some(&unchanged)));
@@ -247,7 +236,7 @@ fn browser_demand_changes_only_for_new_backing_size_and_retires_on_cleanup() {
     let scaled = visual.measure(&target, backing(2.0)).unwrap();
     assert_eq!((scaled.width, scaled.height), (640, 360));
     assert_ne!(scaled.generation, initial.generation);
-    assert!(!visual.take_primary_press(initial.generation));
+    assert!(!visual.release(initial.generation, PageMouseButton::Left));
     assert!(publish(Some(&scaled)));
     assert_eq!(
         published.borrow_and_update().as_slice(),
@@ -318,13 +307,8 @@ fn inertial_canvas_pan_updates_browser_hits_through_the_last_frame() {
             assert_eq!(rect.x, prior_x);
         }
         prior_x = rect.x;
-        let dimensions = physical_viewport(
-            target.viewport,
-            rect.width as f32,
-            rect.height as f32,
-            2.0,
-            (0.0, 0.0),
-        );
+        let dimensions =
+            physical_viewport(target.viewport, rect.width as f32, rect.height as f32, 1.0);
         assert_eq!(visual.measure(&target, dimensions), Some(initial.clone()));
         let origin = point(px(rect.x as f32), px(rect.y as f32));
         let page = PageGeometry::fitted(
@@ -366,7 +350,11 @@ fn ten_and_twenty_five_overlapping_browser_cards_keep_independent_zoom_geometry(
                 let demand = visual
                     .measure(
                         &target,
-                        Some((preferred.width as u16, preferred.height as u16)),
+                        Some(PageSize {
+                            width: preferred.width as u16,
+                            height: preferred.height as u16,
+                            scale: 750,
+                        }),
                     )
                     .unwrap();
                 (target, node, visual, demand)
@@ -380,13 +368,9 @@ fn ten_and_twenty_five_overlapping_browser_cards_keep_independent_zoom_geometry(
             for (target, node, visual, demand) in &mut cards {
                 let scene =
                     scene_rect(viewport, *node, 1200.0, 800.0).expect("visible Browser card");
-                let dimensions = physical_viewport(
-                    target.viewport,
-                    scene.width as f32,
-                    scene.height as f32,
-                    1.0,
-                    (node.width - scene.width, node.height - scene.height),
-                );
+                // The page is laid out at 100% and drawn under the zoom.
+                let dimensions =
+                    physical_viewport(target.viewport, node.width as f32, node.height as f32, 1.0);
                 assert_eq!(visual.measure(target, dimensions).as_ref(), Some(&*demand));
                 let page = PageGeometry::fitted(
                     Bounds {
@@ -526,13 +510,8 @@ fn browser_geometry_updates_for_a_dock_layout_change_and_reparent_without_a_new_
     };
     let mut place =
         |rect: Rect| {
-            let dimensions = physical_viewport(
-                target.viewport,
-                rect.width as f32,
-                rect.height as f32,
-                1.0,
-                (0.0, 0.0),
-            );
+            let dimensions =
+                physical_viewport(target.viewport, rect.width as f32, rect.height as f32, 1.0);
             let demand = visual.measure(&target, dimensions).unwrap();
             assert_eq!(demand, initial_demand);
             assert!(!channel.send_if_modified(|rows| {
@@ -638,7 +617,6 @@ fn repeated_pan_and_unchanged_resize_publish_no_updates_for_eight_browser_surfac
                 projected.width as f32,
                 projected.height as f32,
                 scale,
-                (0.0, 0.0),
             );
             let demand = visual.measure(target, dimensions).unwrap();
             writes +=

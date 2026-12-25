@@ -1,4 +1,4 @@
-use super::*;
+use super::{tests::*, *};
 use cate_client::DocumentConnectionState;
 use cate_foundation::{
     paths::{DataPaths, WorkspacePaths},
@@ -9,6 +9,7 @@ use cate_protocol::ClientDeclaration;
 use cate_test_support::{FixtureProcess, TestRun};
 use rustix::process::{Pid, Signal, kill_process};
 use std::{fs, path::Path, process::Command};
+use tokio::io::AsyncReadExt;
 
 async fn open_runtime(
     root: &Path,
@@ -52,33 +53,14 @@ async fn open_runtime(
     (process, client)
 }
 
-async fn connect_page(
-    connector: &PageConnector,
-    nonce: [u8; 32],
-    scheme: u8,
-    port: u16,
-    authority: &[u8],
-) -> TcpStream {
-    let mut stream = TcpStream::connect(connector.endpoint()).await.unwrap();
-    let mut request = b"CBP1".to_vec();
-    request.push(scheme);
-    request.extend_from_slice(&port.to_be_bytes());
-    request.push(u8::try_from(authority.len()).unwrap());
-    request.extend_from_slice(authority);
-    stream.write_all(&nonce).await.unwrap();
-    stream.write_all(&request).await.unwrap();
-    stream
-}
-
 async fn forward(
     connector: &mut PageConnector,
     client: &mut crate::LocalDocumentSession,
     origin: &TcpListener,
     nonce: [u8; 32],
-    scheme: u8,
 ) -> (TcpStream, TcpStream) {
     let port = origin.local_addr().unwrap().port();
-    let mut browser = connect_page(connector, nonce, scheme, port, b"localhost").await;
+    let mut browser = tunnel(connector, &nonce, port, "localhost").await;
     let request = connector.next_request().await.unwrap();
     assert_eq!(request.port().get(), port);
     let opening = client
@@ -86,7 +68,7 @@ async fn forward(
         .await
         .unwrap();
     request.complete(Ok(opening));
-    assert_eq!(browser.read_u8().await.unwrap(), READY);
+    assert_eq!(status(&mut browser).await, 200);
     let (content, _) = origin.accept().await.unwrap();
     (browser, content)
 }
@@ -140,23 +122,22 @@ async fn retiring_the_last_window_of_a_profile_drains_only_its_live_browser_stre
 
         let profiles = PageConnectors::default();
         let nonce = [19; 32];
-        let first = profiles.lease(&profile, nonce).await.unwrap();
-        let mut survivor = profiles.lease(&profile, [20; 32]).await.unwrap();
-        let mut other_profile = profiles.lease(&neighbor, [21; 32]).await.unwrap();
+        let first = profiles.lease(&profile, nonce, false).await.unwrap();
+        let mut survivor = profiles.lease(&profile, [20; 32], false).await.unwrap();
+        let mut other_profile = profiles.lease(&neighbor, [21; 32], false).await.unwrap();
         assert_eq!(first.endpoint(), survivor.endpoint());
         assert_ne!(first.endpoint(), other_profile.endpoint());
 
         // The authority is only metadata sent to the private IPv4 listener.
         // No non-loopback origin is contacted by the fixture.
-        let mut denied = connect_page(
+        let mut denied = tunnel(
             &first,
-            nonce,
-            3,
+            &nonce,
             first_origin.local_addr().unwrap().port(),
-            b"192.168.10.77",
+            "192.168.10.77",
         )
         .await;
-        assert_eq!(denied.read_u8().await.unwrap(), DENIED);
+        assert_eq!(status(&mut denied).await, 403);
         assert!(
             timeout(Duration::from_millis(40), survivor.next_request())
                 .await
@@ -164,30 +145,28 @@ async fn retiring_the_last_window_of_a_profile_drains_only_its_live_browser_stre
         );
 
         let (mut page, mut content) =
-            forward(&mut survivor, &mut first_client, &first_origin, nonce, 3).await;
+            forward(&mut survivor, &mut first_client, &first_origin, nonce).await;
         let (mut other_page, mut other_content) = forward(
             &mut other_profile,
             &mut neighbor_client,
             &neighbor_origin,
             [21; 32],
-            1,
         )
         .await;
         upgrade_websocket(&mut page, &mut content, first_origin.local_addr().unwrap()).await;
         exchange(&mut page, &mut content, 41).await;
         exchange(&mut other_page, &mut other_content, 43).await;
 
-        let added_window = profiles.lease(&profile, [23; 32]).await.unwrap();
+        let added_window = profiles.lease(&profile, [23; 32], false).await.unwrap();
         assert_eq!(added_window.endpoint(), survivor.endpoint());
-        let mut denied = connect_page(
+        let mut denied = tunnel(
             &added_window,
-            nonce,
-            3,
+            &nonce,
             first_origin.local_addr().unwrap().port(),
-            b"192.168.10.77",
+            "192.168.10.77",
         )
         .await;
-        assert_eq!(denied.read_u8().await.unwrap(), DENIED);
+        assert_eq!(status(&mut denied).await, 403);
         assert!(matches!(
             added_window.shared.requests.try_lock().unwrap().try_recv(),
             Err(mpsc::error::TryRecvError::Empty)
@@ -203,24 +182,17 @@ async fn retiring_the_last_window_of_a_profile_drains_only_its_live_browser_stre
         assert_eq!(content.read(&mut [0]).await.unwrap(), 0);
         exchange(&mut other_page, &mut other_content, 47).await;
 
-        let mut replacement = profiles.lease(&profile, [22; 32]).await.unwrap();
-        let mut stale = connect_page(
+        let mut replacement = profiles.lease(&profile, [22; 32], false).await.unwrap();
+        let mut stale = tunnel(
             &replacement,
-            nonce,
-            1,
+            &nonce,
             first_origin.local_addr().unwrap().port(),
-            b"localhost",
+            "localhost",
         )
         .await;
-        assert_eq!(stale.read_u8().await.unwrap(), DENIED);
-        let (mut new_page, mut new_content) = forward(
-            &mut replacement,
-            &mut first_client,
-            &first_origin,
-            [22; 32],
-            1,
-        )
-        .await;
+        assert_eq!(status(&mut stale).await, 407);
+        let (mut new_page, mut new_content) =
+            forward(&mut replacement, &mut first_client, &first_origin, [22; 32]).await;
         exchange(&mut new_page, &mut new_content, 49).await;
         drop((
             new_page,

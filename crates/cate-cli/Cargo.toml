@@ -12,6 +12,7 @@ description = "Native command-line frontend."
 workspace = true
 
 [dependencies]
+cate-foundation.workspace = true
 cate-model.workspace = true
 cate-protocol.workspace = true
 clap.workspace = true
@@ -19,6 +20,7 @@ serde_json.workspace = true
 cate-transport.workspace = true
 
 [target.'cfg(unix)'.dependencies]
+qrcodegen.workspace = true
 tokio = { workspace = true, features = ["net", "rt", "time"] }
 
 [[bin]]

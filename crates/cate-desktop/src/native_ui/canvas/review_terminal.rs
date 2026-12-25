@@ -11,7 +11,7 @@ use super::{
     tab_menu::collect_panels,
 };
 use crate::native_ui::{
-    design::{At, Menu, MenuRow, Picked, show_menu},
+    design::{At, Menu, MenuRow, Picked, in_window, show_menu},
     review_session::{ReviewAction, retarget},
     worker::Request,
 };
@@ -463,7 +463,7 @@ fn show_choices(
         id: id.into(),
         label: label.into(),
         groups: vec![rows],
-        at: At::Pointer(window.mouse_position()),
+        at: At::Pointer(in_window(window.mouse_position(), window)),
     };
     window.defer(cx, move |window, cx| show_menu(menu, window, cx));
 }

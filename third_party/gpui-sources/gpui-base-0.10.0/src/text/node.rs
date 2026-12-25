@@ -4266,7 +4266,7 @@ impl BlockNode {
         // Lengths are rounded to device pixels for layout. Round the content
         // widths up, or a column can lose the fraction of a pixel that keeps
         // its text on one line.
-        let scale_factor = window.scale_factor();
+        let scale_factor = window.layout_scale_factor();
         let device_ceil = |width: f32| (width * scale_factor).ceil() / scale_factor;
         let columns: Vec<TableColumn> = col_w
             .iter()

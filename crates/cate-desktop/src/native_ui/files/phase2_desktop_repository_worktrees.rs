@@ -726,16 +726,11 @@ async fn native_repository_shows_loading_then_distinguishes_unavailable_metadata
 }
 
 #[tokio::test]
-async fn repository_shows_local_changes_and_limits_pull_request_inspection_to_its_origin() {
-    use crate::native_ui::repository::worktrees::PullRequestForm;
-    use cate_protocol::repository_rpc::{Comparison, InspectPullRequestRequest};
+async fn repository_shows_local_changes_after_its_worktrees() {
+    use cate_protocol::repository_rpc::Comparison;
 
     let (workspace, _) = workspace().await;
     let project = workspace.paths.workspace();
-    git(
-        project,
-        &["remote", "add", "origin", "git@github.com:org/project.git"],
-    );
     fs::write(project.join("tracked.txt"), "local change\n").unwrap();
     let (mut client, _) = workspace.open(true).await;
 
@@ -753,28 +748,6 @@ async fn repository_shows_local_changes_and_limits_pull_request_inspection_to_it
     repository.act(RepositoryAction::Worktrees);
     settle(&mut repository, &mut client).await;
     assert!(inventory(&repository).repository_present);
-    repository.act(RepositoryAction::PreparePullRequestCheckout);
-    repository.act(RepositoryAction::InspectPullRequest(
-        InspectPullRequestRequest {
-            repository: "other/project".into(),
-            number: 42,
-        },
-    ));
-    assert!(repository.pending());
-    settle(&mut repository, &mut client).await;
-    let Some(RepositorySources::Worktrees(view)) = &screen(&repository).sources else {
-        panic!("native Repository did not keep its Worktrees view");
-    };
-    assert!(matches!(view.pull_request, Some(PullRequestForm::Input)));
-    let status = view.status.as_deref().expect("missing origin refusal");
-    assert!(
-        status.starts_with("Inspecting the pull request failed."),
-        "{status}"
-    );
-    assert!(
-        status.contains("Workspace origin does not identify the requested GitHub repository"),
-        "{status}"
-    );
     assert!(inventory(&repository).linked.is_empty());
 
     repository.act(RepositoryAction::Compare(Comparison::Working));

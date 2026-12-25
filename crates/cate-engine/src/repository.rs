@@ -19,6 +19,7 @@ const DOT_GIT: &str = ".git";
 pub(crate) mod apply_command;
 mod branch_mutation;
 mod branches;
+mod checkouts;
 mod combined;
 mod comparison;
 mod fetch;
@@ -113,6 +114,9 @@ pub(crate) async fn call(
     match rpc::Call::decode(request.method, request.params) {
         Ok(rpc::Call::Worktrees(())) => {
             bounded_reply::<rpc::Worktrees>(trust.repository_worktrees().await)
+        }
+        Ok(rpc::Call::WatchCheckouts(request)) => {
+            bounded_reply::<rpc::WatchCheckouts>(monitor.watch_checkouts(request).await)
         }
         Ok(rpc::Call::AdoptWorktree(request)) => {
             bounded_reply::<rpc::AdoptWorktree>(trust.adopt_worktree(document, request).await)
@@ -240,7 +244,7 @@ pub(crate) async fn call(
                     let origin = rpc::FetchRemoteRequest { remote: None };
                     fetch::fetch(root, &git, origin, credential.as_deref(), &cancelled)?;
                 }
-                let branches = worktrees::start::bases(root, &git, &cancelled)?;
+                let branches = worktrees::start::bases(root, &cancelled)?;
                 Ok((root.to_owned(), branches))
             });
             let bases = match read.await {
@@ -304,22 +308,10 @@ pub(crate) async fn call(
             };
             let interruption = status::Interruption::default();
             let cancelled = interruption.flag();
-            let Ok(snapshot) = document.snapshot().await else {
-                return Reply::Error(error(
-                    RpcErrorCode::Gone,
-                    "The workspace document is unavailable",
-                ));
-            };
             bounded_reply::<rpc::WorktreeSummaries>(
                 trust
                     .read_repository_records(move |root, storage| {
-                        worktrees::overview::summaries(
-                            root,
-                            storage,
-                            &git,
-                            &snapshot.document,
-                            &cancelled,
-                        )
+                        worktrees::overview::summaries(root, storage, &git, &cancelled)
                     })
                     .await,
             )

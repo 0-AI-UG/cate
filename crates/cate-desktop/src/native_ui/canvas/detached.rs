@@ -302,7 +302,6 @@ impl WorkspaceCanvas {
             terminals: &terminals,
             browsers: &browsers,
             window,
-            clip: (0.0, 0.0),
         };
         let mut root = div()
             .absolute()

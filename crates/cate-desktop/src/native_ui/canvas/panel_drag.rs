@@ -11,7 +11,7 @@ use super::{
     node_dock::{NODE_RADIUS, offset},
     window_dock::content_bounds,
 };
-use crate::native_ui::worker::Request;
+use crate::native_ui::{design::in_window, worker::Request};
 use cate_desktop::snap_node_origin;
 use cate_model::{
     BROWSER_DEFINITION, CANVAS_DEFINITION, DockId, EDITOR_DEFINITION, EpochId, NodeId, Operation,
@@ -211,6 +211,15 @@ impl WorkspaceCanvas {
         point_of(position - origin)
     }
 
+    /// A window position in the canvas world, from the camera's corner.
+    pub(super) fn world_point(&self, position: gpui_kit::Point<Pixels>) -> Point {
+        let Point { x, y } = self.scene_point(position);
+        Point {
+            x: x / self.zoom,
+            y: y / self.zoom,
+        }
+    }
+
     /// The drawn canvas scene in window coordinates.
     fn scene_window_rect(&self) -> Option<Rect> {
         let scene = rect_of(self.dock_state.scene.get());
@@ -250,17 +259,24 @@ impl WorkspaceCanvas {
         ) else {
             return out;
         };
-        let (width, height) = self.scene_dimensions(window);
         for (id, state, layout) in viewport.projected_node_rects(canvas, |_| None) {
-            let Some(rect) = super::scene_rect(viewport, layout, width, height) else {
+            let corner = viewport.canvas_to_screen(Point {
+                x: layout.x,
+                y: layout.y,
+            });
+            let Some(corner) = corner else {
                 continue;
             };
-            let origin = Point {
-                x: rect.x + scene.x,
-                y: rect.y + scene.y,
-            };
-            for frame in self.node_frames(state, rect.width, rect.height).stacks {
-                if let Some(visible) = intersect(offset(frame.rect, origin), scene) {
+            let zoom = self.zoom;
+            for frame in self.node_frames(state, layout.width, layout.height).stacks {
+                let stack = offset(frame.rect, Point { x: 0.0, y: 0.0 });
+                let drawn = Rect {
+                    x: scene.x + corner.x + stack.x * zoom,
+                    y: scene.y + corner.y + stack.y * zoom,
+                    width: stack.width * zoom,
+                    height: stack.height * zoom,
+                };
+                if let Some(visible) = intersect(drawn, scene) {
                     out.push((
                         Some(id.clone()),
                         frame.stack.clone(),
@@ -453,12 +469,12 @@ impl WorkspaceCanvas {
                 }) else {
                     return;
                 };
-                let press = self.scene_point(event.position);
+                let press = self.scene_point(in_window(event.position, window));
                 (
                     (rect.width, rect.height),
                     Point {
                         x: (press.x - corner.x).clamp(0.0, rect.width * zoom),
-                        y: (press.y - corner.y).clamp(0.0, self.dock_state.bars.node_tabs),
+                        y: (press.y - corner.y).clamp(0.0, self.dock_state.bars.node_tabs * zoom),
                     },
                 )
             }
@@ -487,7 +503,7 @@ impl WorkspaceCanvas {
             stack: stack.clone(),
             node: node.cloned(),
             lone_detached,
-            start: screen_point(window, event.position),
+            start: screen_point(window, in_window(event.position, window)),
             display: window.display(cx).map(|display| display.id()),
             grab,
             size,
@@ -773,7 +789,9 @@ impl WorkspaceCanvas {
             ..rect
         };
         if let Some(drop) = self.dock_drop() {
-            let rect = dock_drop_indicator_rect(drop, self.dock_state.bars.node_tabs)?;
+            // A clipped target is on the canvas.
+            let zoom = drop.clip.map_or(1.0, |_| self.zoom);
+            let rect = dock_drop_indicator_rect(drop, self.dock_state.bars.node_tabs * zoom)?;
             return Some(
                 positioned(local(rect))
                     .id("dock-drop-indicator")

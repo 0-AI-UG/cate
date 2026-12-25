@@ -2,11 +2,13 @@
 
 mod identity;
 mod pairing;
+mod same_network;
 #[cfg(test)]
 mod tests;
 
 pub use identity::DirectIdentity;
 pub use pairing::{DirectPairingAttempt, DirectPairingListener};
+pub use same_network::same_network_bind;
 
 use crate::{NegotiatedConnection, negotiation::handshake_deadline};
 use cate_protocol::{BulkHandle, ClientDeclaration, VersionInfo, tunnel_rpc::TunnelTicket};
@@ -420,7 +422,9 @@ pub struct DirectConnection {
 }
 
 impl DirectConnection {
-    pub const MAX_RESOURCE_STREAMS: usize = 2;
+    /// Two file transfers and the sixteen connections that the runtime grants
+    /// the pages of one session.
+    pub const MAX_RESOURCE_STREAMS: usize = 2 + 16;
 
     /// Open a client-initiated resource stream on this workspace connection.
     pub async fn connect_bulk(

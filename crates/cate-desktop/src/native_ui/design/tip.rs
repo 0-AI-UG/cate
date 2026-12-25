@@ -149,17 +149,17 @@ fn labels<R>(use_them: impl FnOnce(&mut Labels) -> R) -> R {
 /// Where the control of the shown label is now. Two controls may have the same
 /// id in different panes: the one that moved least is meant.
 fn follow(shown: &mut Shown) -> Bounds<Pixels> {
-    let last = shown.control.drawn.bounds();
+    let last = shown.control.drawn.window_bounds();
     let moved = |handle: &ScrollHandle| {
-        let by = handle.bounds().center() - last.center();
+        let by = handle.window_bounds().center() - last.center();
         by.x.as_f32().abs() + by.y.as_f32().abs()
     };
     let drawn = shown.redrawn.drain(..);
-    let drawn = drawn.filter(|handle| handle.bounds().size.width > px(0.0));
+    let drawn = drawn.filter(|handle| handle.window_bounds().size.width > px(0.0));
     if let Some(now) = drawn.min_by(|a, b| moved(a).total_cmp(&moved(b))) {
         shown.control.drawn = now;
     }
-    shown.control.drawn.bounds()
+    shown.control.drawn.window_bounds()
 }
 
 /// Reaches the methods of a control that need no more than its interactivity.
@@ -317,7 +317,8 @@ pub(in crate::native_ui) fn tip_layer(window: &mut Window, cx: &mut App) -> AnyE
                     window.on_mouse_event(move |event: &MouseMoveEvent, _, _, _| {
                         labels(|labels| {
                             labels.done.take_if(|(window, done)| {
-                                *window == id && !done.drawn.bounds().contains(&event.position)
+                                *window == id
+                                    && !done.drawn.window_bounds().contains(&event.position)
                             })
                         });
                     });

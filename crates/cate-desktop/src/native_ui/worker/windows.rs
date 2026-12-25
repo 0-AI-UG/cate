@@ -170,14 +170,12 @@ pub(super) async fn run_device(
         .map_err(io::Error::other)??;
     let ssh_releases = ssh_releases.map(Arc::new);
     let data_root = config.data_root.clone();
-    if browser_host
-        .as_ref()
-        .is_some_and(|host| host.automatic_history)
-    {
+    if browser_host.as_ref().is_some_and(|host| host.routed_pages) {
         config.client_features.push("pageDriver".into());
     }
     let mut device = DesktopDevice::open_with_native_helpers(config, browser_host, bonjour).await?;
     device.set_runtime_shell(shell);
+    device.use_connect_service(cate_transport::rendezvous::configured_service());
     if settings::browser_passwords_default_keychain()? {
         device.use_default_keychain_for_browser_passwords();
     }

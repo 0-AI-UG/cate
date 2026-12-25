@@ -181,7 +181,8 @@ impl WorkspaceCanvas {
             })
             .last()
             .is_some_and(|(id, rect)| {
-                self.selection.contains(id) && at.y >= rect.y + self.dock_state.bars.node_tabs
+                self.selection.contains(id)
+                    && at.y >= rect.y + self.dock_state.bars.node_tabs * self.zoom
             })
     }
 }

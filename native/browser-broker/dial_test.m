@@ -35,7 +35,7 @@ static void exercise_child(const char *executable, int profile, bool page,
     require(pipes >= 0, "could not open fixture stdio");
     char *arguments[] = {(char *)executable, page ? "--page-child" : "--plain-child", NULL};
     pid_t child = 0;
-    int spawned = launch_child(arguments, profile, pipes, pipes, pipes, MACH_PORT_NULL,
+    int spawned = launch_child(arguments, profile, pipes, pipes, pipes, pipes, MACH_PORT_NULL,
                                environment->entries, &child);
     erase_dial_token(environment);
     close(pipes);

@@ -69,11 +69,9 @@ fn reports_fill_in_by_path_and_publishing_runs_on_one_row() {
     assert!(!session.working() && session.reports_wanted.is_some());
     let mut reports = Reports::default();
     let path = FilePath::Utf8("/w/topic".into());
-    let missing = WorktreeId::new("gone").unwrap();
     let answer = |checkouts| WorktreeReports {
         repository_present: true,
         checkouts,
-        missing: BTreeSet::from([missing.clone()]),
     };
     reports.summarize(answer(vec![
         WorktreeReport {
@@ -88,7 +86,7 @@ fn reports_fill_in_by_path_and_publishing_runs_on_one_row() {
             },
         },
     ]));
-    assert!(reports.missing.contains(&missing) && !reports.plain_folder);
+    assert!(!reports.plain_folder);
     let pull = WorktreePullRequest {
         path,
         number: 7,
@@ -104,10 +102,9 @@ fn reports_fill_in_by_path_and_publishing_runs_on_one_row() {
     reports.summarize(WorktreeReports {
         repository_present: false,
         checkouts: Vec::new(),
-        missing: BTreeSet::new(),
     });
     assert!(reports.summaries.is_empty() && reports.pull_requests.len() == 1);
-    assert!(reports.missing.is_empty() && reports.plain_folder);
+    assert!(reports.plain_folder);
 
     session.act(WorktreeIntent::ShowError("no".into()));
     assert_eq!(session.screen().error.as_deref(), Some("no"));

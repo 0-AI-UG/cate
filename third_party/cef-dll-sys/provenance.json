@@ -1,0 +1,15 @@
+{
+  "upstream": "https://crates.io/api/v1/crates/cef-dll-sys/158.1.1+158.0.7/download",
+  "archive_sha256": "0d2ef22ff483efebbb5eba85d75c56a5854d0ee75e58a68a37af94afc6a05f33",
+  "license": "Apache-2.0 OR MIT",
+  "patch": "cate-no-build-download.patch",
+  "files": {
+    "Cargo.toml": "197d079a8c11eb3b205c11eac75b0371ef1698211cb220af0bc426d0618bd912",
+    "LICENSE-APACHE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "README.md": "89c68e6e87fc9bd6842e24cbdaa29070ad2f7321fc8a9d7a582a2778f9b0f418",
+    "cate-no-build-download.patch": "6628d03c7aa760909408be7d89dcbc8ecac77485fca17a9d24583932f32488b1",
+    "src/bindings/aarch64_apple_darwin.rs": "9427e9b51e65f8dae60145ad17f526323f5edcff21586a57796db390ecc5081a",
+    "src/bindings/mod.rs": "2c98a0e564d531969b9e8c7288a7ab6ed5b210b5338f6480a78bb96848ff98d9",
+    "src/lib.rs": "2e9beed0b3fd1e6213cbb0801e6d6881dc4961a28fea538690f3f667b930ae71"
+  }
+}

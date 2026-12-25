@@ -1,7 +1,7 @@
 use super::{AddressEdit, WorkspaceCanvas};
 use crate::native_ui::{
     browser_session::AddressSuggestion,
-    design::{ActiveCateTheme, metrics, ui_px},
+    design::{ActiveCateTheme, inline_notice, metrics, ui_px},
     worker::{BrowserIntent, Request},
 };
 use gpui_kit::{
@@ -65,6 +65,7 @@ impl WorkspaceCanvas {
             return;
         };
         edit.suggestions.dismiss();
+        edit.refused = false;
         let query = edit.input.read(cx).value().trim().to_owned();
         let input = edit.input.clone();
         let folder = self.folder.clone();
@@ -104,6 +105,18 @@ impl WorkspaceCanvas {
         edit: &AddressEdit,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
+        if edit.refused {
+            let notice = "Cate opens web addresses only (http and https).";
+            return Some(
+                inline_notice("browser-address-refused", notice, cx)
+                    .absolute()
+                    .top(ui_px(metrics::HEADER_HEIGHT * 2.0))
+                    .left_0()
+                    .right_0()
+                    .bg(cx.cate().app.surface[2])
+                    .into_any_element(),
+            );
+        }
         let rows = edit.suggestions.rows.as_ref()?;
         let input = edit.input.clone();
         let palette = &cx.cate().app;

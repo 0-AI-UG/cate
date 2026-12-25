@@ -14,7 +14,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-const DESCRIPTOR: &str = include_str!("../../../assets/browser/pdf/bundle.json");
+const DESCRIPTOR: &str = include_str!("../../../assets/browser/pdf/viewer-bundle.json");
 const ASSET_PREFIX: &str = "assets/browser/pdf/";
 const MAX_MANIFEST: usize = 512 * 1024;
 const MAX_ASSET: usize = 8 * 1024 * 1024;
@@ -202,11 +202,7 @@ impl PdfResources {
             .is_some_and(|document| origin == document.origin.as_bytes())
     }
 
-    // Only the routed PDF viewer, compiled into Servo hosts, sizes the viewer entry.
-    #[cfg_attr(
-        not(all(target_os = "macos", feature = "servo-page-routing")),
-        allow(dead_code)
-    )]
+    #[cfg_attr(not(feature = "chromium"), allow(dead_code))]
     pub(super) fn document_length(&self, origin: &[u8; PDF_ORIGIN_BYTES]) -> Option<u64> {
         let document = self.document.as_ref()?;
         (document.origin.as_bytes() == origin).then_some(document.length)
@@ -246,7 +242,7 @@ impl PdfResources {
     }
 
     #[cfg(test)]
-    #[cfg_attr(not(feature = "servo-frame-probe"), allow(dead_code))]
+    #[allow(dead_code)]
     pub(super) fn document_bytes_read(&self) -> u64 {
         self.document
             .as_ref()

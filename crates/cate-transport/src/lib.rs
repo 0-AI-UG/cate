@@ -14,13 +14,14 @@ mod direct;
 pub mod local_discovery;
 pub use direct::{
     DirectBulkStream, DirectConnection, DirectDialer, DirectIdentity, DirectListener,
-    DirectPairingAttempt, DirectPairingListener, DirectStream,
+    DirectPairingAttempt, DirectPairingListener, DirectStream, same_network_bind,
 };
 mod relay;
 pub mod rendezvous;
 mod tls;
-pub use relay::admission::{RelayRouteAdmission, open_relay_route};
+pub use relay::admission::{RelayLeg, RelayRouteAdmission, open_relay_route};
 pub use relay::mux as relay_mux;
+pub use relay::pairing::{RelayPairingAttempt, accept_relay_pairing, pair_relay};
 pub use relay::{
     RelayStream, accept_relay, accept_relay_mux, connect_relay, connect_relay_bulk,
     connect_relay_mux, forward_relay,

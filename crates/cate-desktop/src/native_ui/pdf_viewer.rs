@@ -50,6 +50,8 @@ pub(super) struct PdfViewer {
 #[derive(Default)]
 struct Visual {
     measuring: bool,
+    /// Pixels of the page per point of the window, in thousandths.
+    scale: Option<u16>,
     generation: u64,
     demand: Option<BrowserCanvasDemand>,
     frame: Option<Frame>,
@@ -73,13 +75,12 @@ struct Frame {
 
 impl Visual {
     fn measure(&mut self, snapshot: &PdfFilesSnapshot, dimensions: Option<(u16, u16)>) {
+        let scale = self.scale.unwrap_or(1000);
         match dimensions {
             Some((width, height)) => {
-                if self
-                    .demand
-                    .as_ref()
-                    .is_some_and(|previous| previous.width == width && previous.height == height)
-                {
+                if self.demand.as_ref().is_some_and(|previous| {
+                    (previous.width, previous.height, previous.scale) == (width, height, scale)
+                }) {
                     return;
                 }
                 self.retire_keyboard_focus();
@@ -95,6 +96,7 @@ impl Visual {
                         generation,
                         width,
                         height,
+                        scale,
                     }
                 });
             }
@@ -629,7 +631,12 @@ impl Render for PdfViewer {
                                 if !visual.measuring {
                                     return None;
                                 }
-                                visual.measure(&snapshot, viewport(bounds, window.scale_factor()));
+                                let page = viewport(bounds, window.layout_scale_factor());
+                                visual.scale = page.map(|(width, _)| {
+                                    (f32::from(width) / bounds.size.width.as_f32() * 1000.0).round()
+                                        as u16
+                                });
+                                visual.measure(&snapshot, page);
                                 demands.send_if_modified(|current| {
                                     if current
                                         .folder

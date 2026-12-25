@@ -13,7 +13,7 @@ use cate_protocol::{
     file_rpc::FilePath,
     repository_rpc::{
         Branch, BranchCleanupReceipt, CleanupBranchesRequest, CreateBranchRequest,
-        DeleteBranchRequest, MAX_BRANCHES, SwitchBranchRequest, WorktreeRepositorySelection,
+        DeleteBranchRequest, SwitchBranchRequest, WorktreeRepositorySelection,
     },
 };
 use gix::bstr::BStr;
@@ -625,7 +625,7 @@ pub(super) fn verify_branch_tip(
         references.local_branches()
     }
     .map_err(|_| unverifiable())?;
-    for branch in branches.take(MAX_BRANCHES) {
+    for branch in branches {
         let branch = branch.map_err(|_| unverifiable())?;
         if branch.name().as_bstr() == BStr::new(raw) {
             if branch.try_id().is_some_and(|id| id.detach() == commit) {

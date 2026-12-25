@@ -3,7 +3,8 @@ use cate_desktop::{WorkspaceRelay, WorkspaceRendezvous, join_direct_workspace};
 use cate_foundation::fill_random;
 use cate_protocol::rendezvous::{
     EndpointList, LOOKUP_PATH, MAX_BODY_BYTES, NEXT_RELAY_PATH, REGISTER_PATH, REQUEST_RELAY_PATH,
-    RelayOffer, RuntimeKey, RuntimeRegistration, RuntimeRelayPoll, WorkspaceLookup, WorkspaceScope,
+    RegistrationReceipt, RelayOffer, RuntimeKey, RuntimeRegistration, RuntimeRelayPoll,
+    WorkspaceLookup, WorkspaceScope,
 };
 use cate_transport::{
     DirectListener,
@@ -18,6 +19,12 @@ use hyper::{
 };
 use hyper_util::rt::TokioIo;
 use tokio::sync::watch;
+
+fn receipt() -> Bytes {
+    serde_json::to_vec(&RegistrationReceipt { push: false })
+        .unwrap()
+        .into()
+}
 
 struct Signaling {
     scope: WorkspaceScope,
@@ -62,7 +69,7 @@ impl Signaling {
                     return empty(StatusCode::FORBIDDEN);
                 }
                 self.registration.send_replace(Some(registration));
-                empty(StatusCode::NO_CONTENT)
+                reply(StatusCode::OK, receipt())
             }
             LOOKUP_PATH if peer == self.device => {
                 self.lookups.fetch_add(1, Ordering::Relaxed);
@@ -111,6 +118,7 @@ impl Signaling {
                 let offer = RelayOffer {
                     route,
                     device_key: peer,
+                    pairing: false,
                 };
                 let encoded = serde_json::to_vec(&offer).unwrap();
                 *pending = Some((offer, expires));
@@ -347,7 +355,7 @@ async fn desktop_discovers_live_runtime_and_keeps_only_authenticated_addresses()
         assert_eq!(signaling_host.request_relay(scope, *host.public_key(), Instant::now() + WAIT)
             .await.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
         assert_eq!(signaling_device.next_relay(scope, Instant::now() + WAIT)
-            .await.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+            .await.unwrap_err().kind(), io::ErrorKind::NotFound);
 
         assert!(access.revoke(device.public_key()).await.unwrap());
         // The service's grant is stale. The runtime still refuses its leg.
@@ -425,6 +433,8 @@ impl RegistrationProbe {
             endpoints: EndpointList {
                 quic: vec![access.local_addr()],
             },
+            devices: vec![],
+            pairing: None,
         };
         let (stop, stopped) = oneshot::channel();
         let runtime = tokio::spawn(runtime.serve(async {
@@ -443,7 +453,19 @@ impl RegistrationProbe {
     }
 
     async fn restart_with_fresh_identity(mut self) -> Self {
-        self.stop().await;
+        // The old runtime withdraws before its listener goes to the new one.
+        let (withdrawing, ()) = tokio::join!(
+            async { timeout(WAIT, self.listener.accept()).await.is_ok() },
+            async {
+                self.stop.take().unwrap().send(()).unwrap();
+                timeout(WAIT, &mut self.runtime)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap();
+            }
+        );
+        assert!(withdrawing);
         Self::start_with(self.scratch, self.listener, self.signing).await
     }
 
@@ -487,7 +509,7 @@ impl RegistrationProbe {
                             Ok::<_, io::Error>(
                                 Response::builder()
                                     .status(status)
-                                    .body(Full::new(Bytes::new()))
+                                    .body(Full::new(receipt()))
                                     .unwrap(),
                             )
                         }
@@ -516,7 +538,7 @@ async fn advertisement_retries_an_unanswered_https_registration_on_a_fresh_conne
     let mut requests = tokio::task::JoinSet::new();
     probe.next_request(&mut requests, None).await;
     probe
-        .next_request(&mut requests, Some(StatusCode::NO_CONTENT))
+        .next_request(&mut requests, Some(StatusCode::OK))
         .await;
     probe.stop().await;
 }
@@ -540,7 +562,7 @@ async fn advertisement_keeps_refreshing_after_a_successful_lease_and_transport_l
     let mut probe = RegistrationProbe::start().await;
     let mut requests = tokio::task::JoinSet::new();
     probe
-        .next_request(&mut requests, Some(StatusCode::NO_CONTENT))
+        .next_request(&mut requests, Some(StatusCode::OK))
         .await;
     let first = Instant::now();
     let refresh = Duration::from_secs(cate_protocol::rendezvous::LEASE_SECONDS / 2);
@@ -551,7 +573,7 @@ async fn advertisement_keeps_refreshing_after_a_successful_lease_and_transport_l
     assert!(first.elapsed() >= refresh - Duration::from_millis(100));
     drop(refreshing);
     probe
-        .next_request(&mut requests, Some(StatusCode::NO_CONTENT))
+        .next_request(&mut requests, Some(StatusCode::OK))
         .await;
     probe.stop().await;
 }
@@ -566,7 +588,7 @@ async fn advertisement_retries_after_the_service_closes_before_tls_admission() {
         .unwrap();
     drop(early);
     probe
-        .next_request(&mut requests, Some(StatusCode::NO_CONTENT))
+        .next_request(&mut requests, Some(StatusCode::OK))
         .await;
     probe.stop().await;
 }
@@ -590,7 +612,7 @@ async fn advertisement_retries_after_the_authenticated_transport_drops_before_ht
     assert_eq!(&key, probe.host.public_key().last_chunk::<32>().unwrap());
     drop(authenticated);
     probe
-        .next_request(&mut requests, Some(StatusCode::NO_CONTENT))
+        .next_request(&mut requests, Some(StatusCode::OK))
         .await;
     probe.stop().await;
 }
@@ -617,7 +639,7 @@ async fn restarted_runtime_advertises_and_accepts_control_with_a_new_identity() 
     let first = RegistrationProbe::start().await;
     let mut requests = tokio::task::JoinSet::new();
     first
-        .next_request(&mut requests, Some(StatusCode::NO_CONTENT))
+        .next_request(&mut requests, Some(StatusCode::OK))
         .await;
     let old_runtime = first.host.clone();
     let service = first.listener.local_addr().unwrap();
@@ -628,7 +650,7 @@ async fn restarted_runtime_advertises_and_accepts_control_with_a_new_identity() 
     assert_eq!(second.listener.local_addr().unwrap(), service);
     assert_eq!(second.registration.workspace, scope);
     second
-        .next_request(&mut requests, Some(StatusCode::NO_CONTENT))
+        .next_request(&mut requests, Some(StatusCode::OK))
         .await;
     let device = identity();
     assert!(second.access.approve(device.public_key()).await.unwrap());
@@ -697,6 +719,7 @@ async fn desktop_distinguishes_an_unadvertised_runtime_from_exhausted_network_pa
                                 let offer = RelayOffer {
                                     route: [28; 32],
                                     device_key,
+                                    pairing: false,
                                 };
                                 (StatusCode::OK, serde_json::to_vec(&offer).unwrap())
                             }

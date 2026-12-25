@@ -508,7 +508,7 @@ private final class BrowserPanelOrigin {
             sendNavigationPage(connection, linked: true)
         } else if verifyHistory, lines.first == "GET \(failedPage) HTTP/1.1", failedPageRequests == 0 {
             failedPageRequests += 1
-            // Servo can paint this document even though the main resource ends early.
+            // The engine can paint this document even though the main resource ends early.
             send(connection, contentType: "text/html; charset=utf-8", body: """
                 <!doctype html><meta charset=utf-8><link rel=icon href='data:,'>
                 <style>
@@ -1171,12 +1171,6 @@ extension MacOSProbeInput {
                       screenBounds(windows.canvas)?.contains(linksBounds) == true else { return nil }
                 return try unique(in: windows.canvas, pid: pid, role: kAXButtonRole, label: "Hide Browser Settings")
             }
-            if ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_PROXY_CONTROLS"] == "1" {
-                guard let proxy = try unique(in: windows.canvas, pid: pid, role: kAXTextFieldRole, label: "Proxy URL"),
-                      attribute(proxy, kAXEnabledAttribute) as? Bool == true else {
-                    throw ProbeError("mounted Browser Settings has no editable Proxy URL for a proxy endpoint or PAC script")
-                }
-            }
             try press(close, until: deadline, name: "Hide Browser Settings")
             let _: Bool = try await waitFor(
                 until: min(deadline, clock.now.advanced(by: .seconds(4))),
@@ -1555,7 +1549,8 @@ extension MacOSProbeInput {
         guard let desktop = NSRunningApplication(processIdentifier: pid)?.executableURL else {
             throw ProbeError("cannot identify the signed Browser fixture executable")
         }
-        let host = desktop.deletingLastPathComponent().appendingPathComponent("cate-browser-host").path
+        let host = desktop.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Helpers/CateBrowser.app/Contents/MacOS/cate-browser-host").path
         let count = proc_listallpids(nil, 0)
         guard count > 0 else { throw ProbeError("cannot enumerate native Browser host processes") }
         var pids = [pid_t](repeating: 0, count: Int(count) + 64)

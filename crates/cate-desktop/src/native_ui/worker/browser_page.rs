@@ -6,7 +6,7 @@ use cate_client::{DocumentConnectionId, LocalEditId};
 use cate_desktop::{
     BrowserPagePull, DesktopBrowserPageSource, DesktopPdfPreview, DesktopWorkspaceConnection,
     DesktopWorkspaces, FrameDemand, LoopbackDial, MacosPageImport, MacosPageRelease, PageConnector,
-    PageLaunch, PageScrollOutcome, PdfInteractionOutcome, PdfPageAction,
+    PageLaunch, PageNews, PageScrollOutcome, PageSetup, PdfInteractionOutcome, PdfPageAction,
     browser_page_error_context,
 };
 use cate_model::{
@@ -16,8 +16,11 @@ use cate_model::{
 use cate_protocol::{
     browser_data_rpc::PageOperationOutcome,
     browser_host::{
-        MAX_PAGE_SCROLL_DELTA, MAX_RETAINED_PAGE_SLOTS, PageHistoryDirection, PageHistoryState,
-        PageKey, PageKeyPress, PageKeyUse, page_zoom_millis, valid_page_key_text,
+        MAX_PAGE_FILES, MAX_PAGE_FILES_BYTES, MAX_PAGE_MOUSE_EVENTS, MAX_PAGE_SCALE_MILLIS,
+        MAX_PAGE_SCROLL_DELTA, MAX_RETAINED_PAGE_SLOTS, MIN_PAGE_SCALE_MILLIS, OpenedPage,
+        PageAnswer, PageHistoryDirection, PageHistoryState, PageKey, PageKeyPress, PageKeyUse,
+        PageMouse, PageMouseAction, PageMouseButton, PageReply, PageState, page_zoom_millis,
+        valid_page_key_text,
     },
     browser_password_rpc::SavedLogin,
     file_rpc::{FilePath, FileSourcePage},
@@ -27,6 +30,7 @@ use std::{
     fmt,
     future::pending,
     io::{self, Write},
+    path::PathBuf,
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, AtomicU32, Ordering},
@@ -34,6 +38,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
+    io::AsyncReadExt,
     sync::{mpsc, oneshot},
     task::JoinHandle,
     time::{Instant, sleep_until, timeout},
@@ -43,11 +48,15 @@ pub(in crate::native_ui) use login_form::AutofillOffer;
 
 const PASSWORD_RPC_DEADLINE: Duration = Duration::from_secs(2);
 const COPY_DEADLINE: Duration = Duration::from_secs(5);
-const FRAME_INTERVAL: Duration = Duration::from_millis(60);
+/// Between attempts while another window has the host.
+const BUSY_RETRY: Duration = Duration::from_millis(60);
 const AUTOMATION_DRAW_GRACE: Duration = Duration::from_secs(120);
 const BUSY_RETRY_LIMIT: u8 = 8;
 /// As many as a window's request queue holds, so a slow page loses no typing.
 const MAX_PENDING_KEYS: usize = 1024;
+const MAX_PENDING_MOUSE: usize = 1024;
+const MAX_PENDING_ANSWERS: usize = 16;
+const MAX_ARRIVING_PAGES: usize = 16;
 /// Between attempts while the host still shows a frame or handles a press.
 const BUSY_KEY_RETRY: Duration = Duration::from_millis(15);
 
@@ -60,6 +69,8 @@ pub(in crate::native_ui) struct BrowserCanvasDemand {
     pub generation: u64,
     pub width: u16,
     pub height: u16,
+    /// Device pixels per CSS pixel before the page's zoom, in thousandths.
+    pub scale: u16,
 }
 
 impl BrowserCanvasDemand {
@@ -119,6 +130,10 @@ pub(in crate::native_ui) enum BrowserUpdate {
         url: String,
         observation: Option<FaviconObservation>,
     },
+    State {
+        demand: BrowserCanvasDemand,
+        state: PageState,
+    },
     PdfInteraction {
         demand: BrowserCanvasDemand,
         outcome: PdfInteractionOutcome,
@@ -126,6 +141,14 @@ pub(in crate::native_ui) enum BrowserUpdate {
     Autofill {
         demand: BrowserCanvasDemand,
         offer: AutofillOffer,
+    },
+    /// The page opened another one, or closed itself.
+    Opened {
+        demand: BrowserCanvasDemand,
+        page: OpenedPage,
+    },
+    Closed {
+        demand: BrowserCanvasDemand,
     },
     Unavailable {
         demand: BrowserCanvasDemand,
@@ -189,8 +212,12 @@ pub(super) struct BrowserPages {
     pdf_demand: Option<BrowserCanvasDemand>,
     job: Option<Job>,
     pages: BTreeMap<PanelId, PageWork>,
+    arriving: VecDeque<ArrivingPage>,
     last_scheduled: Option<PanelId>,
     supports_slots: Option<bool>,
+    news: Option<PageNews>,
+    /// Tabs whose pages the host draws for this window.
+    drawn: BTreeSet<(PanelId, u64)>,
     generation: u64,
     /// The page operation the running job performs.
     driving: Option<u64>,
@@ -201,11 +228,29 @@ pub(super) struct BrowserPages {
     answers: Vec<(u64, cate_protocol::browser_data_rpc::PageOperationResult)>,
 }
 
+/// A page that another one opened, for the tab that will show it.
+struct ArrivingPage {
+    panel: PanelId,
+    /// The newest tab before that one.
+    after: u64,
+    url: String,
+    id: u64,
+}
+
+impl ArrivingPage {
+    fn is_for(&self, demand: &BrowserCanvasDemand, url: &str) -> bool {
+        self.panel == demand.panel && demand.tab > self.after && self.url == url
+    }
+}
+
 #[derive(Default)]
 struct PageWork {
     refresh: RefreshSchedule,
     wheel: Option<Wheel>,
-    click: Option<Click>,
+    mouse: VecDeque<QueuedMouse>,
+    answers: VecDeque<QueuedAnswer>,
+    /// Keys and mouse events reach the page in the order they came.
+    inputs: u64,
     autofill_offer: Option<AutofillOffer>,
     autofill: Option<PendingFill>,
     keys: VecDeque<QueuedKey>,
@@ -232,9 +277,13 @@ struct Job {
 pub(super) enum JobOutcome {
     Pulled(PullOutcome, Option<(PagePull, Option<String>)>),
     Navigation(PagePull, String),
-    Input(PageScrollOutcome),
+    Input,
     /// A key, which comes back when the host was busy.
     Key(PageScrollOutcome, Option<Box<QueuedKey>>),
+    /// An answer to a page, which comes back when the host was busy.
+    Asked(Option<QueuedAnswer>),
+    /// Mouse events, which come back when the host was busy.
+    Mouse(PageScrollOutcome, Vec<QueuedMouse>),
     Focused(Option<(String, login_form::ObservedForm)>),
     Reload(PageScrollOutcome),
     PdfInteraction(PdfInteractionOutcome),
@@ -243,6 +292,7 @@ pub(super) enum JobOutcome {
     Driven(u64, PageScrollOutcome, bool),
     /// A semantic page operation's result (snapshot, find, click by id...).
     Answered(u64, cate_protocol::browser_data_rpc::PageOperationResult),
+    Hidden,
     Retired,
 }
 
@@ -392,11 +442,11 @@ struct Wheel {
     delta_y: i32,
 }
 
-struct Click {
+pub(super) struct QueuedMouse {
     demand: BrowserCanvasDemand,
     url: String,
-    x: u16,
-    y: u16,
+    event: PageMouse,
+    order: u64,
 }
 
 struct PendingFill {
@@ -405,19 +455,95 @@ struct PendingFill {
     password: Option<zeroize::Zeroizing<String>>,
 }
 
+/// What a person chose for a request of a page.
+#[derive(Clone)]
+pub(in crate::native_ui) enum PagePicked {
+    Reply(PageReply),
+    Files(Vec<PathBuf>),
+}
+
+pub(super) struct QueuedAnswer {
+    demand: BrowserCanvasDemand,
+    id: u64,
+    picked: PagePicked,
+}
+
+impl QueuedAnswer {
+    /// The page may have another size by now.
+    fn matches(&self, demand: &BrowserCanvasDemand) -> bool {
+        (&self.demand.panel, self.demand.tab, self.demand.navigation)
+            == (&demand.panel, demand.tab, demand.navigation)
+    }
+
+    async fn send(
+        self,
+        source: &DesktopBrowserPageSource,
+        launch: &PageLaunch,
+        frame: &FrameDemand,
+    ) -> io::Result<JobOutcome> {
+        let answer = |reply| PageAnswer { id: self.id, reply };
+        let outcome = match &self.picked {
+            PagePicked::Reply(reply) => source.answer(launch, frame, answer(reply.clone())).await?,
+            PagePicked::Files(paths) => match read_files(paths).await {
+                Ok(files) => source.answer_files(launch, frame, files).await?,
+                Err(_) => {
+                    source
+                        .answer(launch, frame, answer(PageReply::Dismiss))
+                        .await?
+                }
+            },
+        };
+        if outcome == PageScrollOutcome::Busy {
+            tokio::time::sleep(BUSY_KEY_RETRY).await;
+            return Ok(JobOutcome::Asked(Some(self)));
+        }
+        Ok(JobOutcome::Asked(None))
+    }
+}
+
+/// The chosen files, never more than a page may get.
+async fn read_files(paths: &[PathBuf]) -> io::Result<Vec<(String, Vec<u8>)>> {
+    let mut files = Vec::new();
+    let mut room = MAX_PAGE_FILES_BYTES;
+    for path in paths.iter().take(MAX_PAGE_FILES) {
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or(io::ErrorKind::InvalidFilename)?;
+        let mut bytes = Vec::new();
+        let file = tokio::fs::File::open(path).await?;
+        file.take(room as u64 + 1).read_to_end(&mut bytes).await?;
+        room = room
+            .checked_sub(bytes.len())
+            .ok_or(io::ErrorKind::FileTooLarge)?;
+        files.push((name.to_owned(), bytes));
+    }
+    Ok(files)
+}
+
 pub(super) struct QueuedKey {
     demand: BrowserCanvasDemand,
     url: String,
     key: PageStroke,
     focus: Arc<BrowserKeyboardFocus>,
+    order: u64,
 }
 
 struct QueuedReload {
     demand: BrowserCanvasDemand,
     url: String,
     sent: bool,
-    traversal: Option<PageHistoryDirection>,
-    force: bool,
+    step: PageStep,
+}
+
+/// What the person asks of a page's load.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageStep {
+    Reload,
+    /// Reload after the host drops its HTTP cache.
+    ForceReload,
+    Stop,
+    Traverse(PageHistoryDirection),
 }
 
 impl QueuedKey {
@@ -476,9 +602,22 @@ impl QueuedKey {
     }
 }
 
-impl Click {
+impl QueuedMouse {
     fn matches(&self, demand: &BrowserCanvasDemand, url: &str) -> bool {
-        &self.demand == demand && self.url == url && demand.contains(self.x, self.y)
+        &self.demand == demand && self.url == url && demand.contains(self.event.x, self.event.y)
+    }
+
+    /// Of moves in a row the page only needs the last. Moves also make room
+    /// for the presses and releases that must not get lost.
+    fn enqueue(self, queue: &mut VecDeque<Self>) {
+        if let Some(last) = queue.back_mut()
+            && last.event.action == PageMouseAction::Move
+            && self.event.action == PageMouseAction::Move
+        {
+            *last = self;
+        } else if queue.len() < MAX_PENDING_MOUSE {
+            queue.push_back(self);
+        }
     }
 }
 
@@ -510,6 +649,10 @@ struct RefreshSchedule {
     changed_only: bool,
     busy_retries: u8,
     suspended: bool,
+    /// The news of the page this has looked at.
+    seen: u64,
+    /// Input and frames take turns, so neither holds up the other.
+    input_next: bool,
 }
 
 impl RefreshSchedule {
@@ -540,6 +683,13 @@ impl RefreshSchedule {
         self.due = (drawing && self.demand.is_some()).then_some(now);
     }
 
+    /// The page has news since the last look.
+    fn note(&mut self, revision: u64, now: Instant) {
+        if self.demand.is_some() && std::mem::replace(&mut self.seen, revision) != revision {
+            self.due = Some(now);
+        }
+    }
+
     fn next_draw(&self) -> Option<Instant> {
         self.due.filter(|_| !self.suspended)
     }
@@ -548,15 +698,17 @@ impl RefreshSchedule {
         if self.demand.as_ref() != Some(demand) {
             return false;
         }
+        self.input_next = true;
         match outcome {
-            PullOutcome::Frame | PullOutcome::Unchanged => {
-                self.changed_only |= matches!(outcome, PullOutcome::Frame);
+            PullOutcome::Frame => {
+                self.changed_only = true;
                 self.busy_retries = 0;
-                self.due = Some(now + FRAME_INTERVAL);
             }
+            // The host tells when there is more.
+            PullOutcome::Unchanged => self.busy_retries = 0,
             PullOutcome::Busy if self.busy_retries < BUSY_RETRY_LIMIT => {
                 self.busy_retries += 1;
-                self.due = Some(now + FRAME_INTERVAL);
+                self.due = Some(now + BUSY_RETRY);
             }
             PullOutcome::Busy | PullOutcome::Unavailable | PullOutcome::RetainedPdfUnavailable => {
                 self.due = None;
@@ -594,6 +746,8 @@ async fn unavailable(
 pub(super) enum Event {
     Dial(LoopbackDial),
     ListenerClosed,
+    /// Pages changed; `false` when the host is gone.
+    News(bool),
     Finished(io::Result<JobOutcome>),
     RefreshDue,
 }
@@ -621,8 +775,9 @@ impl PageWork {
             return;
         };
         self.wheel = self.wheel.take().filter(|wheel| wheel.matches(demand, url));
-        self.click = self.click.take().filter(|click| click.matches(demand, url));
+        self.mouse.retain(|event| event.matches(demand, url));
         self.keys.retain(|key| key.matches(demand, url));
+        self.answers.retain(|answer| answer.matches(demand));
         self.reload = self
             .reload
             .take()
@@ -649,7 +804,8 @@ impl PageWork {
                 .push((driven.id, PageOperationOutcome::NoRenderer));
         }
         self.wheel = None;
-        self.click = None;
+        self.mouse.clear();
+        self.answers.clear();
         self.keys.clear();
         self.pdf_actions.clear();
         self.autofill_offer = None;
@@ -667,11 +823,44 @@ impl PageWork {
         current: &BrowserCanvasDemand,
         pdf: Option<&Arc<DesktopPdfPreview>>,
     ) -> Option<Job> {
-        if !self.refresh.changed_only {
-            return None;
+        // A page that asks something may not have drawn yet.
+        if let Some(answer) = self.answers.pop_front() {
+            let (source, launch) = (Arc::clone(&host.source), host.connector.page_launch());
+            let frame = current.frame(generation);
+            return Some(Job {
+                demand: Some(current.clone()),
+                task: tokio::spawn(async move { answer.send(&source, &launch, &frame).await }),
+            });
         }
         let launch = host.connector.page_launch();
         let source = Arc::clone(&host.source);
+        if let Some(reload) = self.reload.as_mut().filter(|reload| !reload.sent) {
+            reload.sent = true;
+            let demand = reload.demand.clone();
+            let step = reload.step;
+            let frame = demand.frame(generation);
+            self.wheel = None;
+            self.mouse.clear();
+            self.keys.clear();
+            self.title = None;
+            return Some(Job {
+                demand: Some(demand),
+                task: tokio::spawn(async move {
+                    let result = match step {
+                        PageStep::Traverse(direction) => {
+                            source.traverse(&launch, &frame, direction).await
+                        }
+                        PageStep::ForceReload => source.force_reload(&launch, &frame).await,
+                        PageStep::Reload => source.reload(&launch, &frame).await,
+                        PageStep::Stop => source.stop(&launch, &frame).await,
+                    };
+                    result.map(JobOutcome::Reload)
+                }),
+            });
+        }
+        if !self.refresh.changed_only {
+            return None;
+        }
         self.pdf_actions.retain(|(demand, _)| demand == current);
         if let Some(pdf) = pdf.cloned()
             && let Some((demand, action)) = self.pdf_actions.pop_front()
@@ -695,68 +884,49 @@ impl PageWork {
                 task: tokio::spawn(task),
             });
         }
-        if let Some(reload) = self.reload.as_mut().filter(|reload| !reload.sent) {
-            reload.sent = true;
-            let demand = reload.demand.clone();
-            let traversal = reload.traversal;
-            let force = reload.force;
-            let frame = demand.frame(generation);
-            self.wheel = None;
-            self.click = None;
-            self.keys.clear();
-            self.title = None;
-            return Some(Job {
-                demand: Some(demand),
-                task: tokio::spawn(async move {
-                    let result = if let Some(direction) = traversal {
-                        source.traverse(&launch, &frame, direction).await
-                    } else if force {
-                        source.force_reload(&launch, &frame).await
-                    } else {
-                        source.reload(&launch, &frame).await
-                    };
-                    result.map(JobOutcome::Reload)
-                }),
-            });
-        }
-        if let Some(click) = self.click.take() {
-            let autofill_enabled = login_form::enabled() && pdf.is_none();
-            let frame = click.demand.frame(generation);
-            return Some(Job {
-                demand: Some(click.demand),
-                task: tokio::spawn(async move {
-                    let result = source.click(&launch, &frame, click.x, click.y).await?;
-                    if result == PageScrollOutcome::Applied && autofill_enabled {
-                        return Ok(JobOutcome::Focused(
-                            login_form::observe(&source, &launch, &frame, &click.url).await,
-                        ));
-                    }
-                    Ok(JobOutcome::Input(result))
-                }),
-            });
-        }
         if let Some(fill) = self.autofill.take() {
             let frame = current.frame(generation);
             return Some(Job {
                 demand: Some(current.clone()),
                 task: tokio::spawn(async move {
-                    let filled = fill
-                        .offer
+                    fill.offer
                         .fill(&source, &launch, &frame, &fill.login, fill.password)
                         .await;
-                    let result = if filled.is_some() {
-                        PageScrollOutcome::Applied
-                    } else {
-                        PageScrollOutcome::Stale
-                    };
-                    Ok(JobOutcome::Input(result))
+                    Ok(JobOutcome::Input)
                 }),
             });
         }
-        // An already due repaint runs between keys during sustained typing.
-        if self.refresh.due.is_none_or(|due| due > now)
-            && let Some(key) = self.keys.pop_front()
-        {
+        if !self.refresh.input_next && self.refresh.due.is_some_and(|due| due <= now) {
+            return None;
+        }
+        self.refresh.input_next = false;
+        if let Some(events) = self.next_mouse() {
+            let autofill = login_form::enabled()
+                && pdf.is_none()
+                && events
+                    .iter()
+                    .any(|event| event.event.action == PageMouseAction::Up(PageMouseButton::Left));
+            let frame = current.frame(generation);
+            return Some(Job {
+                demand: Some(current.clone()),
+                task: tokio::spawn(async move {
+                    let batch = events.iter().map(|event| event.event).collect();
+                    let outcome = source.mouse(&launch, &frame, batch).await?;
+                    if outcome == PageScrollOutcome::Applied && autofill {
+                        let url = &events[0].url;
+                        return Ok(JobOutcome::Focused(
+                            login_form::observe(&source, &launch, &frame, url).await,
+                        ));
+                    }
+                    if outcome == PageScrollOutcome::Busy {
+                        tokio::time::sleep(BUSY_KEY_RETRY).await;
+                        return Ok(JobOutcome::Mouse(outcome, events));
+                    }
+                    Ok(JobOutcome::Mouse(outcome, Vec::new()))
+                }),
+            });
+        }
+        if let Some(key) = self.keys.pop_front() {
             let frame = key.demand.frame(generation);
             return Some(Job {
                 demand: Some(key.demand.clone()),
@@ -778,9 +948,21 @@ impl PageWork {
                         wheel.delta_y,
                     )
                     .await
-                    .map(JobOutcome::Input)
+                    .map(|_| JobOutcome::Input)
             }),
         })
+    }
+
+    /// The mouse events that came before the next key.
+    fn next_mouse(&mut self) -> Option<Vec<QueuedMouse>> {
+        let key = self.keys.front().map_or(u64::MAX, |key| key.order);
+        let ready = self
+            .mouse
+            .iter()
+            .take(MAX_PAGE_MOUSE_EVENTS)
+            .take_while(|event| event.order < key)
+            .count();
+        (ready > 0).then(|| self.mouse.drain(..ready).collect())
     }
 
     fn navigation_step(
@@ -1022,48 +1204,55 @@ impl BrowserPages {
         connection: &DesktopWorkspaceConnection,
         current: Option<&BrowserCanvasDemand>,
         demand: BrowserCanvasDemand,
-        traversal: Option<PageHistoryDirection>,
-        force: bool,
+        step: PageStep,
     ) {
-        if self.pdf.is_some() {
+        if self.pdf.is_some() || current != Some(&demand) {
             return;
         }
-        let Some(url) = self.input_url(connection, current, &demand) else {
+        // A page that never arrives can be stopped and loaded again.
+        let Some(url) = confirmed_url(connection, &demand) else {
             return;
         };
         if let Some(work) = self.pages.get_mut(&demand.panel)
-            && work.refresh.changed_only
+            && work.navigation.is_none()
+            && work.refresh.demand.as_ref() == Some(&demand)
+            && (work.refresh.changed_only || !matches!(step, PageStep::Traverse(_)))
         {
             work.reload = Some(QueuedReload {
                 demand,
                 url,
                 sent: false,
-                traversal,
-                force,
+                step,
             });
         }
     }
 
-    pub(super) fn click(
+    pub(super) fn mouse(
         &mut self,
         connection: &DesktopWorkspaceConnection,
         current: Option<&BrowserCanvasDemand>,
         demand: BrowserCanvasDemand,
-        x: u16,
-        y: u16,
+        event: PageMouse,
     ) {
-        if !demand.contains(x, y) {
+        if self.pdf.is_some() || !demand.contains(event.x, event.y) {
             return;
         }
         let Some(url) = self.input_url(connection, current, &demand) else {
             return;
         };
-        if let Some(work) = self.pages.get_mut(&demand.panel)
-            && work.click.is_none()
-        {
-            work.autofill_offer = None;
-            work.autofill = None;
-            work.click = Some(Click { demand, url, x, y });
+        if let Some(work) = self.pages.get_mut(&demand.panel) {
+            if matches!(event.action, PageMouseAction::Down(_)) {
+                work.autofill_offer = None;
+                work.autofill = None;
+            }
+            work.inputs += 1;
+            QueuedMouse {
+                demand,
+                url,
+                event,
+                order: work.inputs,
+            }
+            .enqueue(&mut work.mouse);
         }
     }
 
@@ -1166,11 +1355,13 @@ impl BrowserPages {
             return;
         };
         if let Some(work) = self.pages.get_mut(&demand.panel) {
+            work.inputs += 1;
             QueuedKey {
                 demand,
                 url,
                 key,
                 focus,
+                order: work.inputs,
             }
             .enqueue(&mut work.keys);
         }
@@ -1210,6 +1401,41 @@ impl BrowserPages {
                 delta_y,
             };
             work.wheel = wheel.coalesce(work.wheel.take());
+        }
+    }
+
+    /// The tab that opens next in `panel` shows the page `id`.
+    pub(super) fn expect(
+        &mut self,
+        connection: &DesktopWorkspaceConnection,
+        panel: &PanelId,
+        url: &str,
+        id: u64,
+    ) {
+        let newest = connection
+            .client()
+            .and_then(|client| client.session().core().projection())
+            .and_then(|projection| browser_panel(projection.visible(), panel))
+            .and_then(|state| state.tabs.iter().map(|tab| tab.id).max());
+        let Some(after) = newest else {
+            return;
+        };
+        if self.arriving.len() == MAX_ARRIVING_PAGES {
+            self.arriving.pop_front();
+        }
+        self.arriving.push_back(ArrivingPage {
+            panel: panel.clone(),
+            after,
+            url: url.to_owned(),
+            id,
+        });
+    }
+
+    pub(super) fn answer(&mut self, demand: BrowserCanvasDemand, id: u64, picked: PagePicked) {
+        if let Some(work) = self.pages.get_mut(&demand.panel)
+            && work.answers.len() < MAX_PENDING_ANSWERS
+        {
+            work.answers.push_back(QueuedAnswer { demand, id, picked });
         }
     }
 
@@ -1360,6 +1586,10 @@ impl BrowserPages {
         let Some(frames) = frames.filter(|_| normal_step && self.job.is_none()) else {
             return;
         };
+        if let Some(job) = self.hide_job(&active) {
+            self.job = Some(job);
+            return;
+        }
         let start = schedule_start(&active, self.last_scheduled.as_ref());
         for (demand, url) in active.iter().cycle().skip(start).take(active.len()) {
             let work = self
@@ -1389,7 +1619,7 @@ impl BrowserPages {
                         Some(false) => PullMode::Fresh,
                         None => {
                             if !work.refresh.changed_only && work.refresh.due.is_none() {
-                                work.click = None;
+                                work.mouse.clear();
                                 work.keys.clear();
                                 if let Some(driven) = work.driven.take() {
                                     self.reports
@@ -1418,6 +1648,19 @@ impl BrowserPages {
             let pdf = pdf_demand.and_then(|_| self.pdf.clone());
             let url = url.clone();
             let zoom = confirmed_zoom(connection, &demand);
+            // The page is laid out at this scale and drawn at the
+            // frame's size.
+            let setup = PageSetup {
+                scale: page_scale(demand.scale, zoom),
+                opened: self
+                    .arriving
+                    .iter()
+                    .find(|page| page.is_for(&demand, &url))
+                    .map(|page| page.id),
+            };
+            if pdf.is_none() {
+                self.drawn.insert((demand.panel.clone(), demand.tab));
+            }
             self.job = Some(Job {
                 demand: Some(demand.clone()),
                 task: tokio::spawn(async move {
@@ -1427,7 +1670,7 @@ impl BrowserPages {
                         owner,
                         focus,
                     };
-                    pull(source, launch, frame, page, frames, mode, pdf, zoom).await
+                    pull(source, launch, frame, page, frames, mode, pdf, setup).await
                 }),
             });
             return;
@@ -1462,6 +1705,12 @@ impl BrowserPages {
                     None => pending().await,
                 }
             } => Event::Finished(result),
+            alive = async {
+                match &mut self.news {
+                    Some(news) => news.changed().await,
+                    None => pending().await,
+                }
+            } => Event::News(alive),
             () = async {
                 match due {
                     Some(due) => sleep_until(due).await,
@@ -1522,6 +1771,18 @@ impl BrowserPages {
                         .ok()
                         .flatten();
                 }
+                if result.is_ok()
+                    && self.news.is_none()
+                    && let Some(host) = &self.host
+                {
+                    self.news = host
+                        .source
+                        .news(&host.connector.page_launch())
+                        .await
+                        .ok()
+                        .flatten();
+                    self.note_news();
+                }
                 let demand = job
                     .demand
                     .as_ref()
@@ -1540,10 +1801,9 @@ impl BrowserPages {
                             && let Some(client) = connection.client()
                         {
                             if let Some(work) = self.pages.get_mut(&page.demand.panel)
-                                && work
-                                    .reload
-                                    .as_ref()
-                                    .is_some_and(|reload| reload.sent && reload.traversal.is_none())
+                                && work.reload.as_ref().is_some_and(|reload| {
+                                    reload.sent && !matches!(reload.step, PageStep::Traverse(_))
+                                })
                             {
                                 work.reload_visit = Some((page, title));
                             } else if self.history.pending_panel() == Some(&page.demand.panel) {
@@ -1555,6 +1815,11 @@ impl BrowserPages {
                             }
                         }
                         if let Some(demand) = demand {
+                            if !matches!(outcome, PullOutcome::Busy)
+                                && let Some(url) = confirmed_url(connection, demand)
+                            {
+                                self.arriving.retain(|page| !page.is_for(demand, &url));
+                            }
                             let retained_pdf = self.pdf.is_some()
                                 && current_pdf == Some(demand)
                                 && matches!(
@@ -1583,14 +1848,11 @@ impl BrowserPages {
                         }
                     }
                     Ok(JobOutcome::Focused(form)) => {
-                        if let Some(demand) = demand {
-                            if let Some(work) = self.pages.get_mut(&demand.panel) {
-                                work.refresh.due = Some(Instant::now());
-                            }
-                            if let (Some((origin, form)), Some(updates)) = (form, updates) {
-                                self.publish_autofill(connection, demand, origin, form, updates)
-                                    .await;
-                            }
+                        if let (Some(demand), Some((origin, form)), Some(updates)) =
+                            (demand, form, updates)
+                        {
+                            self.publish_autofill(connection, demand, origin, form, updates)
+                                .await;
                         }
                     }
                     Ok(JobOutcome::Key(PageScrollOutcome::Busy, Some(key))) => {
@@ -1602,22 +1864,37 @@ impl BrowserPages {
                             key.retry(&mut work.keys);
                         }
                     }
-                    Ok(
-                        JobOutcome::Input(PageScrollOutcome::Applied)
-                        | JobOutcome::Key(PageScrollOutcome::Applied, _),
-                    ) => {
+                    Ok(JobOutcome::Asked(busy)) => {
                         if let Some(demand) = demand
                             && let Some(work) = self.pages.get_mut(&demand.panel)
                         {
+                            if let Some(answer) = busy {
+                                work.answers.push_front(answer);
+                            }
                             work.refresh.due = Some(Instant::now());
+                        }
+                    }
+                    Ok(JobOutcome::Mouse(PageScrollOutcome::Busy, events)) => {
+                        if let Some(demand) = demand
+                            && let Some(work) = self.pages.get_mut(&demand.panel)
+                            && work.reload.is_none()
+                            && work.navigation.is_none()
+                        {
+                            for event in events.into_iter().rev() {
+                                work.mouse.push_front(event);
+                            }
                         }
                     }
                     Ok(JobOutcome::Reload(outcome)) => {
                         if let Some(demand) = demand
                             && let Some(work) = self.pages.get_mut(&demand.panel)
-                            && work.reload.as_ref().is_some_and(|reload| reload.sent)
+                            && let Some(reload) = work.reload.as_ref()
+                            && reload.sent
                         {
-                            if outcome == PageScrollOutcome::Applied {
+                            if reload.step == PageStep::Stop {
+                                work.reload = None;
+                                work.refresh.due = Some(Instant::now());
+                            } else if outcome == PageScrollOutcome::Applied {
                                 work.refresh.request_first_frame(Instant::now());
                             } else {
                                 work.reload = None;
@@ -1675,12 +1952,65 @@ impl BrowserPages {
                             work.refresh.due = Some(Instant::now());
                         }
                     }
-                    Ok(JobOutcome::Input(_) | JobOutcome::Key(..) | JobOutcome::Retired) => {}
+                    Ok(
+                        JobOutcome::Input
+                        | JobOutcome::Key(..)
+                        | JobOutcome::Mouse(..)
+                        | JobOutcome::Hidden
+                        | JobOutcome::Retired,
+                    ) => {}
+                }
+            }
+            Event::News(true) => self.note_news(),
+            Event::News(false) => {
+                self.news = None;
+                let now = Instant::now();
+                for work in self.pages.values_mut() {
+                    work.refresh.request_first_frame(now);
                 }
             }
             Event::RefreshDue => {}
         }
         self.flush_reports(connection);
+    }
+
+    /// Pages with news are due.
+    fn note_news(&mut self) {
+        let Some(news) = &self.news else { return };
+        let now = Instant::now();
+        for work in self.pages.values_mut() {
+            if let Some(demand) = &work.refresh.demand {
+                let revision = news.revision(&demand.panel, demand.tab);
+                work.refresh.note(revision, now);
+            }
+        }
+    }
+
+    /// Tells the host about a page this window showed and no longer shows.
+    fn hide_job(&mut self, active: &[(&BrowserCanvasDemand, String)]) -> Option<Job> {
+        let host = self.host.as_ref()?;
+        let hidden = self.drawn.iter().find(|(panel, tab)| {
+            !active.iter().any(|(demand, _)| {
+                demand.panel == *panel
+                    && demand.tab == *tab
+                    && self
+                        .pages
+                        .get(panel)
+                        .is_some_and(|work| !work.refresh.suspended)
+            })
+        });
+        let (panel, tab) = hidden.cloned()?;
+        self.drawn.remove(&(panel.clone(), tab));
+        let (source, launch) = (Arc::clone(&host.source), host.connector.page_launch());
+        Some(Job {
+            demand: None,
+            task: tokio::spawn(async move {
+                source
+                    .hide(&launch, &panel, tab)
+                    .await
+                    .map(|()| JobOutcome::Hidden)
+            }),
+        })
     }
 
     fn is_current(
@@ -1714,7 +2044,7 @@ impl BrowserPages {
             || self
                 .pages
                 .get(&demand.panel)
-                .is_none_or(|work| work.click.is_some())
+                .is_none_or(|work| !work.mouse.is_empty())
         {
             return;
         }
@@ -1773,6 +2103,8 @@ impl BrowserPages {
         self.pdf = None;
         self.clear_pdf_demand();
         self.supports_slots = None;
+        self.news = None;
+        self.drawn.clear();
         self.last_scheduled = None;
         for work in self.pages.values_mut() {
             let _ = work.navigation_step(connection, None, None, false);
@@ -1845,6 +2177,13 @@ fn confirmed_zoom(
     page_zoom_millis(panel.zoom.factor())
 }
 
+fn page_scale(demand: u16, zoom: Option<u16>) -> u16 {
+    let scale = u32::from(demand) * u32::from(zoom.unwrap_or(1000)) / 1000;
+    u16::try_from(scale)
+        .unwrap_or(u16::MAX)
+        .clamp(MIN_PAGE_SCALE_MILLIS, MAX_PAGE_SCALE_MILLIS)
+}
+
 fn valid_dimensions(demand: &BrowserCanvasDemand) -> bool {
     (1..=MAX_BROWSER_VIEWPORT_SIDE).contains(&demand.width)
         && (1..=MAX_BROWSER_VIEWPORT_SIDE).contains(&demand.height)
@@ -1895,7 +2234,7 @@ async fn pull(
     frames: mpsc::Sender<BrowserUpdate>,
     mode: PullMode,
     pdf: Option<Arc<DesktopPdfPreview>>,
-    zoom: Option<u16>,
+    setup: PageSetup,
 ) -> io::Result<JobOutcome> {
     let width = page.demand.width;
     let height = page.demand.height;
@@ -1913,26 +2252,23 @@ async fn pull(
                 &frame,
                 width,
                 height,
+                setup.scale,
                 pdf,
                 matches!(mode, PullMode::Changed),
             )
             .await
     } else if matches!(mode, PullMode::Adopt) {
         source
-            .adopt(&launch, &frame, width, height, &page.url)
+            .adopt(&launch, &frame, width, height, setup, &page.url)
             .await
     } else {
-        // Servo lays the page out at the zoom and rasterizes it at the frame
-        // size. The slot keeps it, so only changes reach the host.
-        if let Some(zoom) = zoom {
-            source.set_zoom(&launch, &frame, zoom).await?;
-        }
         source
             .pull(
                 &launch,
                 &frame,
                 width,
                 height,
+                setup,
                 &page.url,
                 matches!(mode, PullMode::Changed),
             )
@@ -2049,6 +2385,26 @@ async fn observe_web_page(
             })
             .await;
     }
+    if let Some(state) = observed.state {
+        let _ = frames
+            .send(BrowserUpdate::State {
+                demand: page.demand.clone(),
+                state,
+            })
+            .await;
+    }
+    for opened in observed.opened {
+        let _ = frames
+            .send(BrowserUpdate::Opened {
+                demand: page.demand.clone(),
+                page: opened,
+            })
+            .await;
+    }
+    if observed.closed {
+        let demand = page.demand.clone();
+        let _ = frames.send(BrowserUpdate::Closed { demand }).await;
+    }
     if let Some(icon) = observed.favicon {
         let observation = icon.map(|icon| FaviconObservation {
             page_url: icon.page_url,
@@ -2148,10 +2504,11 @@ mod tests {
         assert_eq!(work.refresh.next_draw(), None);
         work.refresh.finish(&page, PullOutcome::Frame, now);
         assert_eq!(work.refresh.next_draw(), None);
-        assert_eq!(work.refresh.take_due(now + FRAME_INTERVAL), None);
+        work.refresh.note(1, now);
+        assert_eq!(work.refresh.take_due(now), None);
 
-        work.observe_drawing(true, now + FRAME_INTERVAL);
-        assert_eq!(work.refresh.take_due(now + FRAME_INTERVAL), Some(true));
+        work.observe_drawing(true, now);
+        assert_eq!(work.refresh.take_due(now), Some(true));
         assert_eq!(work.refresh.demand.as_ref(), Some(&page));
     }
 
@@ -2178,39 +2535,43 @@ mod tests {
             generation: 1,
             width: 64,
             height: 64,
+            scale: 1000,
         }
     }
 
     #[test]
-    fn browser_page_refresh_waits_and_switches_to_changed_only_after_a_frame() {
+    fn a_page_is_looked_at_once_for_its_news_and_never_without() {
         let now = Instant::now();
         let first = demand();
         let mut schedule = RefreshSchedule::default();
         schedule.observe(Some(&first), now);
         assert_eq!(schedule.take_due(now), Some(false));
         assert_eq!(schedule.take_due(now), None);
-
         schedule.finish(&first, PullOutcome::Frame, now);
-        assert_eq!(schedule.take_due(now), None);
-        let after_frame = now + FRAME_INTERVAL;
-        assert_eq!(schedule.take_due(after_frame), Some(true));
+        assert_eq!(schedule.next_draw(), None);
 
-        schedule.finish(&first, PullOutcome::Unchanged, after_frame);
-        assert_eq!(schedule.take_due(after_frame), None);
-        let after_unchanged = after_frame + FRAME_INTERVAL;
-        assert_eq!(schedule.take_due(after_unchanged), Some(true));
+        schedule.note(1, now);
+        assert_eq!(schedule.take_due(now), Some(true));
+        // News that comes during a look needs another one.
+        schedule.note(2, now);
+        schedule.finish(&first, PullOutcome::Unchanged, now);
+        assert_eq!(schedule.take_due(now), Some(true));
+        schedule.finish(&first, PullOutcome::Unchanged, now);
+        schedule.note(2, now);
+        assert_eq!(schedule.next_draw(), None);
 
-        schedule.observe(None, after_unchanged);
-        schedule.finish(&first, PullOutcome::Frame, after_unchanged);
-        assert_eq!(schedule.take_due(after_unchanged + FRAME_INTERVAL), None);
+        schedule.observe(None, now);
+        schedule.finish(&first, PullOutcome::Frame, now);
+        schedule.note(3, now);
+        assert_eq!(schedule.next_draw(), None);
 
         let replacement = BrowserCanvasDemand {
             generation: 2,
             ..first.clone()
         };
-        schedule.observe(Some(&replacement), after_unchanged);
-        schedule.finish(&first, PullOutcome::Frame, after_unchanged);
-        assert_eq!(schedule.take_due(after_unchanged), Some(false));
+        schedule.observe(Some(&replacement), now);
+        schedule.finish(&first, PullOutcome::Frame, now);
+        assert_eq!(schedule.take_due(now), Some(false));
     }
 
     #[test]
@@ -2225,7 +2586,7 @@ mod tests {
                 schedule.finish(&demand, PullOutcome::Busy, now),
                 retry == BUSY_RETRY_LIMIT
             );
-            now += FRAME_INTERVAL;
+            now += BUSY_RETRY;
         }
         assert_eq!(schedule.take_due(now), None);
         schedule.observe(Some(&demand), now);
@@ -2246,7 +2607,7 @@ mod tests {
             now
         ));
         assert!(schedule.finish(&next, PullOutcome::Unavailable, now));
-        assert_eq!(schedule.take_due(now + FRAME_INTERVAL), None);
+        assert_eq!(schedule.take_due(now + BUSY_RETRY), None);
         assert!(!schedule.finish(&next, PullOutcome::Frame, now));
         assert!(!schedule.finish(&next, PullOutcome::Unavailable, now));
     }
@@ -2440,16 +2801,54 @@ mod tests {
         assert!(!moved.matches(&next, url));
     }
 
+    fn pressed(demand: &BrowserCanvasDemand, url: &str, x: u16, y: u16) -> QueuedMouse {
+        QueuedMouse {
+            demand: demand.clone(),
+            url: url.into(),
+            event: PageMouse {
+                action: PageMouseAction::Down(PageMouseButton::Left),
+                modifiers: Default::default(),
+                x,
+                y,
+            },
+            order: 0,
+        }
+    }
+
+    #[test]
+    fn mouse_and_keys_reach_the_page_in_order_and_moves_in_a_row_merge() {
+        let page = demand();
+        let url = "http://localhost:8080/frame";
+        let mut work = PageWork::default();
+        let event = |order, x, action| {
+            let mut event = pressed(&page, url, x, 1);
+            event.event.action = action;
+            event.order = order;
+            event
+        };
+        event(1, 1, PageMouseAction::Move).enqueue(&mut work.mouse);
+        event(2, 2, PageMouseAction::Move).enqueue(&mut work.mouse);
+        event(3, 2, PageMouseAction::Down(PageMouseButton::Left)).enqueue(&mut work.mouse);
+        work.keys.push_back(QueuedKey {
+            demand: page.clone(),
+            url: url.into(),
+            key: PageKey::Enter.into(),
+            focus: Arc::new(BrowserKeyboardFocus::new()),
+            order: 4,
+        });
+        event(5, 2, PageMouseAction::Up(PageMouseButton::Left)).enqueue(&mut work.mouse);
+        let orders = |events: Vec<QueuedMouse>| events.iter().map(|e| e.order).collect::<Vec<_>>();
+        assert_eq!(work.next_mouse().map(orders), Some(vec![2, 3]));
+        assert!(work.next_mouse().is_none());
+        work.keys.clear();
+        assert_eq!(work.next_mouse().map(orders), Some(vec![5]));
+    }
+
     #[test]
     fn queued_browser_page_click_requires_the_exact_viewport_and_confirmed_url() {
         let viewport = demand();
         let url = "http://localhost:8080/frame";
-        let mut click = Click {
-            demand: viewport.clone(),
-            url: url.into(),
-            x: viewport.width - 1,
-            y: viewport.height - 1,
-        };
+        let mut click = pressed(&viewport, url, viewport.width - 1, viewport.height - 1);
         assert!(click.matches(&viewport, url));
         assert!(!click.matches(&viewport, "http://localhost:8080/replaced"));
         let resized = BrowserCanvasDemand {
@@ -2458,7 +2857,7 @@ mod tests {
             ..viewport.clone()
         };
         assert!(!click.matches(&resized, url));
-        click.x = viewport.width;
+        click.event.x = viewport.width;
         assert!(!click.matches(&viewport, url));
     }
 
@@ -2472,6 +2871,7 @@ mod tests {
             url: url.into(),
             key: PageKey::Text(index.to_string()).into(),
             focus: Arc::clone(&focus),
+            order: 0,
         };
         let mut queue = VecDeque::new();
         for index in 0..MAX_PENDING_KEYS + 2 {
@@ -2511,17 +2911,13 @@ mod tests {
     fn browser_input_rejects_another_attachment_panel_or_tab_at_the_same_url() {
         let demand = demand();
         let url = "https://page.example/repeated";
-        let click = Click {
-            demand: demand.clone(),
-            url: url.into(),
-            x: 10,
-            y: 11,
-        };
+        let click = pressed(&demand, url, 10, 11);
         let key = QueuedKey {
             demand: demand.clone(),
             url: url.into(),
             key: PageKey::Enter.into(),
             focus: Arc::new(BrowserKeyboardFocus::new()),
+            order: 0,
         };
         let wheel = Wheel {
             demand: demand.clone(),

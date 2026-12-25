@@ -1,7 +1,10 @@
-use super::{DeviceKey, DirectPolicy, DirectRuntimeAccess, stopped_approval};
+use super::{
+    DeviceKey, DirectPolicy, DirectRuntimeAccess, PendingPairing, RelayStream,
+    advertisement::reachable_addresses, stopped_approval,
+};
 use cate_foundation::{JsonStore, fill_random, verify_hmac_sha256};
 use cate_protocol::{pairing::DirectInvitation, rendezvous::WorkspaceScope};
-use cate_transport::DirectPairingListener;
+use cate_transport::{DirectPairingListener, accept_relay_pairing, rendezvous::pairing_ticket};
 use serde::{Deserialize, Serialize};
 use std::{
     io,
@@ -10,9 +13,19 @@ use std::{
     sync::{Arc, Weak, atomic::Ordering},
     time::Duration,
 };
-use tokio::{sync::watch, task::JoinSet, time::Instant};
+use tokio::{
+    sync::{mpsc, watch},
+    task::JoinSet,
+    time::{Instant, timeout},
+};
 
 const LIFETIME: Duration = Duration::from_secs(120);
+/// Longest wait for the service to learn of a new device before it hears that
+/// it is paired. It connects at once.
+const PUBLISH: Duration = Duration::from_secs(2);
+const RELAYED_PAIRING: Duration = Duration::from_secs(5);
+/// Guests at the door of one invitation at a time.
+const RELAYED_GUESTS: usize = 4;
 const SCOPE_FILE: &str = "direct-pairing-scope.json";
 
 #[derive(Serialize, Deserialize)]
@@ -119,6 +132,15 @@ impl DirectRuntimeAccess {
                     "Same-network invitations use the Direct listen address",
                 ));
             }
+            // A listener on every address names the first others may reach.
+            let advertised_ip = advertised_ip
+                .or_else(|| policy.advertisement.borrow().as_ref()?.advertised())
+                .or_else(|| {
+                    self.local_addr()
+                        .ip()
+                        .is_unspecified()
+                        .then(|| reachable_addresses()[0])
+                });
             let advertised = |bound: SocketAddr| {
                 advertised_ip
                     .map(|ip| SocketAddr::new(ip, bound.port()))
@@ -182,7 +204,10 @@ impl DirectRuntimeAccess {
                 expires_at,
             },
         )?;
+        let (pending_pairing, guests) = relayed_pairing(&policy, &proof)?;
+        let ticket = pending_pairing.as_ref().map(|pending| pending.ticket);
         let approval_owner = self.policy.clone();
+        let owner = self.policy.clone();
         let mut accepting = policy.accepting.subscribe();
         let attempt = Arc::new(PendingInvitation {
             id,
@@ -192,13 +217,24 @@ impl DirectRuntimeAccess {
         let mut phase = attempt.phase.subscribe();
         pending.current = Arc::downgrade(&attempt);
         while pending.tasks.try_join_next().is_some() {}
+        policy.pairing.send_replace(pending_pairing);
         pending.tasks.spawn_on(
             async move {
                 tokio::select! {
                     biased;
                     _ = accepting.wait_for(|accepting| !accepting) => {},
                     _ = phase.wait_for(|phase| *phase == InvitationPhase::Cancelled) => {},
-                    _ = serve_invitation(listener, approval_owner, attempt, proof) => {},
+                    _ = serve_invitation(listener, guests, approval_owner, attempt, proof) => {},
+                }
+                // The next registration drops the ticket.
+                if let Some(policy) = owner.upgrade() {
+                    policy.pairing.send_if_modified(|current| {
+                        let ours = current.as_ref().map(|pending| pending.ticket) == ticket;
+                        if ours {
+                            *current = None;
+                        }
+                        ours && ticket.is_some()
+                    });
                 }
             },
             &executor,
@@ -245,7 +281,7 @@ impl DirectPolicy {
             .map(|entry| entry.id))
     }
 
-    fn portable_scope(&self) -> io::Result<WorkspaceScope> {
+    pub(super) fn portable_scope(&self) -> io::Result<WorkspaceScope> {
         if let Some(config) = self.advertisement.borrow().as_ref() {
             return Ok(config.scope());
         }
@@ -285,14 +321,51 @@ impl DirectPolicy {
     }
 }
 
+/// The ticket that lets guests of this invitation ask Cate Connect for a
+/// route, and the door their streams come through.
+fn relayed_pairing(
+    policy: &DirectPolicy,
+    proof: &InvitationProof,
+) -> io::Result<(Option<PendingPairing>, mpsc::Receiver<RelayStream>)> {
+    let (guests, door) = mpsc::channel(RELAYED_GUESTS);
+    let pending = match proof {
+        InvitationProof::Portable(invitation) if policy.advertisement.borrow().is_some() => {
+            Some(PendingPairing {
+                ticket: pairing_ticket(
+                    &invitation.secret,
+                    &invitation.workspace,
+                    invitation.runtime_key,
+                )?,
+                guests,
+            })
+        }
+        _ => None,
+    };
+    Ok((pending, door))
+}
+
+/// Until one guest has redeemed it, over the network directly or relayed.
 async fn serve_invitation(
-    mut listener: DirectPairingListener,
+    listener: DirectPairingListener,
+    guests: mpsc::Receiver<RelayStream>,
     policy: Weak<DirectPolicy>,
     invitation: Arc<PendingInvitation>,
     expected: InvitationProof,
 ) {
+    tokio::select! {
+        () = serve_direct_guests(listener, &policy, &invitation, &expected) => {}
+        () = serve_relayed_guests(guests, &policy, &invitation, &expected) => {}
+    }
+}
+
+async fn serve_direct_guests(
+    mut listener: DirectPairingListener,
+    policy: &Weak<DirectPolicy>,
+    invitation: &Arc<PendingInvitation>,
+    expected: &InvitationProof,
+) {
     let expires_at = invitation.expires_at;
-    let can_recover = matches!(&expected, InvitationProof::Portable(_));
+    let can_recover = matches!(expected, InvitationProof::Portable(_));
     while Instant::now() < expires_at {
         let Ok(attempt) = listener.accept(expires_at).await else {
             continue;
@@ -317,6 +390,52 @@ async fn serve_invitation(
         )
         .await
         {
+            let _ = attempt.acknowledge().await;
+            return;
+        }
+    }
+}
+
+/// The same for guests that came over a relay. They prove the same secret on
+/// their own end-to-end connection.
+async fn serve_relayed_guests(
+    mut guests: mpsc::Receiver<RelayStream>,
+    policy: &Weak<DirectPolicy>,
+    invitation: &Arc<PendingInvitation>,
+    expected: &InvitationProof,
+) {
+    let Some(identity) = policy.upgrade().map(|policy| policy.identity.clone()) else {
+        return;
+    };
+    loop {
+        let Some(stream) = guests.recv().await else {
+            // No service carries guests for this invitation.
+            return std::future::pending().await;
+        };
+        let deadline = invitation.expires_at.min(Instant::now() + RELAYED_PAIRING);
+        let Ok(attempt) = accept_relay_pairing(stream, &identity, deadline).await else {
+            continue;
+        };
+        let (binding, proof) = attempt.proof();
+        if !expected.accepts(binding, proof) {
+            continue;
+        }
+        let Some(policy) = policy.upgrade() else {
+            return;
+        };
+        let mut published = policy.published.subscribe();
+        let device = *attempt.device();
+        if redeem_invitation(policy, invitation.clone(), device, attempt.deadline(), true).await {
+            let _ = timeout(
+                PUBLISH,
+                published.wait_for(|published| {
+                    published
+                        .devices
+                        .iter()
+                        .any(|key| device.ends_with(key.as_slice()))
+                }),
+            )
+            .await;
             let _ = attempt.acknowledge().await;
             return;
         }

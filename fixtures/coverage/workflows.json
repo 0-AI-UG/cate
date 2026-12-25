@@ -202,64 +202,6 @@
       "scenarios": [
         {
           "source": {
-            "line": 49,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "native_typing_replaces_only_the_selected_text_in_an_input"
-        },
-        {
-          "source": {
-            "line": 49,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "native_typing_keeps_unselected_markup_when_replacing_rich_text",
-          "gap": "browser-native-rich-selection-input"
-        },
-        {
-          "source": {
-            "line": 71,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "a_native_click_on_a_wrapped_link_adopts_only_its_next_navigation"
-        },
-        {
-          "source": {
-            "line": 137,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "native_return_inserts_a_newline_at_the_current_textarea_selection"
-        },
-        {
-          "source": {
-            "line": 213,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "native_typing_follows_focus_from_the_previously_observed_input_to_a_textarea"
-        },
-        {
-          "source": {
-            "line": 223,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "native_typing_follows_focus_into_a_closed_shadow_root"
-        },
-        {
-          "source": {
-            "line": 223,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "native_typing_follows_focus_into_a_same_origin_frame",
-          "gap": "browser-native-focused-frame-typing"
-        },
-        {
-          "source": {
             "line": 190,
             "column": 1
           },
@@ -277,61 +219,11 @@
         },
         {
           "source": {
-            "line": 58,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "native_readonly_input_refuses_writes_and_keeps_its_value",
-          "gap": "browser-native-immutable-control-refusal"
-        },
-        {
-          "source": {
-            "line": 58,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "native_disabled_input_refuses_writes_and_keeps_its_value",
-          "gap": "browser-native-immutable-control-refusal"
-        },
-        {
-          "source": {
             "line": 143,
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_browser_frame_observation.rs",
           "test": "twelve_alternating_page_generations_display_only_the_current_native_viewport"
-        },
-        {
-          "source": {
-            "line": 94,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
-          "test": "signed_native_checkbox_activation_keeps_the_unchecked_state_after_a_veto"
-        },
-        {
-          "source": {
-            "line": 99,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "repeated_native_snapshots_keep_the_scrolled_section_on_one_document"
-        },
-        {
-          "source": {
-            "line": 197,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "native_input_changes_the_value_of_the_same_named_field_without_navigation"
-        },
-        {
-          "source": {
-            "line": 65,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "raw_native_clicks_hit_the_frontmost_element_and_do_not_activate_disabled_buttons"
         },
         {
           "source": {
@@ -487,14 +379,6 @@
         },
         {
           "source": {
-            "line": 274,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "a_native_click_on_a_wrapped_link_adopts_only_its_next_navigation"
-        },
-        {
-          "source": {
             "line": 346,
             "column": 1
           },
@@ -511,83 +395,11 @@
         },
         {
           "source": {
-            "line": 220,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
-          "test": "a_native_click_reaches_an_opaque_nested_frame_before_and_after_parent_replacement"
-        },
-        {
-          "source": {
-            "line": 246,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
-          "test": "a_native_modal_approves_only_its_own_page_note"
-        },
-        {
-          "source": {
-            "line": 305,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
-          "test": "native_input_edits_a_textarea_and_selects_a_replaced_virtual_row"
-        },
-        {
-          "source": {
-            "line": 366,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
-          "test": "a_native_click_reaches_the_target_after_the_sticky_footer_exposes_it"
-        },
-        {
-          "source": {
-            "line": 305,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
-          "test": "native_input_edits_rich_text_before_selecting_a_replaced_virtual_row",
-          "gap": "browser-native-rich-editable-workflow"
-        },
-        {
-          "source": {
-            "line": 305,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/browser_key_presses.rs",
-          "test": "fields_undo_and_editable_elements_take_text_in_a_live_servo_page",
-          "gap": "browser-field-undo and browser-rich-text-editing"
-        },
-        {
-          "source": {
             "line": 574,
             "column": 1
           },
           "path": "crates/cate-desktop/src/browser/macos_page.rs",
           "test": "windows_sharing_a_host_cannot_take_or_close_each_others_pages"
-        },
-        {
-          "source": {
-            "line": 504,
-            "column": 1
-          },
-          "exclusion": "The disabled legacy fixture targets and crashes a Chromium out-of-process iframe through the Electron guest debugger. The native Browser runs one isolated Servo host per workspace. Cross-origin nested-frame replacement remains tested through the native host at 203:1."
-        },
-        {
-          "source": {
-            "line": 528,
-            "column": 1
-          },
-          "exclusion": "The legacy fixture kills the dedicated Chromium Network Service utility process identified by Electron app metrics. The native Browser uses an isolated Servo host with a separate native recovery boundary. This Chromium process-lifecycle assertion is outside that architecture."
-        },
-        {
-          "source": {
-            "line": 426,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
-          "test": "a_native_click_delivers_the_exact_failed_post_to_the_page"
         },
         {
           "source": {
@@ -844,40 +656,6 @@
         },
         {
           "source": {
-            "line": 68,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
-          "test": "interleaved_native_keystrokes_remain_in_their_two_private_browser_pages",
-          "gap": "native-browser-interleaved-refocus-loses-keys"
-        },
-        {
-          "source": {
-            "line": 94,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_memory_policy.rs",
-          "test": "explicit_manual_slot_retirement_reopens_the_page_without_losing_a_live_unsaved_form"
-        },
-        {
-          "source": {
-            "line": 254,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "native_keys_change_the_exact_country_options_in_order",
-          "gap": "browser-native-country-select-keyboard"
-        },
-        {
-          "source": {
-            "line": 166,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
-          "test": "native_scrolling_exposes_the_offscreen_link_for_a_real_click"
-        },
-        {
-          "source": {
             "line": 219,
             "column": 3
           },
@@ -1009,7 +787,7 @@
       "foundation_tests": [
         {
           "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
-          "test": "measurement_keeps_canvas_zoom_separate_from_the_page_viewport"
+          "test": "a_page_has_the_size_of_its_panel_in_the_displays_pixels"
         }
       ]
     },
@@ -1039,14 +817,6 @@
       "owner": "cate-browser and cate-desktop",
       "suite": "performance/soak",
       "scenarios": [
-        {
-          "source": {
-            "line": 7,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_memory_policy.rs",
-          "test": "explicit_manual_slot_retirement_reopens_the_page_without_losing_a_live_unsaved_form"
-        },
         {
           "source": {
             "line": 7,
@@ -1082,14 +852,6 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_browser_networking.rs",
-          "test": "servo_http_and_websocket_echo_keep_their_origin_through_the_workspace_runtime"
-        },
-        {
-          "source": {
-            "line": 47,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_networking.rs",
           "test": "private_browser_destinations_are_denied_before_the_workspace_can_open_a_tunnel"
         },
         {
@@ -1097,9 +859,8 @@
             "line": 81,
             "column": 1
           },
-          "path": "crates/cate-desktop/tests/phase2_browser_proxy_settings.rs",
-          "test": "mounted_browser_settings_allow_editing_the_device_proxy_url",
-          "gap": "browser-device-proxy-live-policy"
+          "path": "crates/cate-desktop/tests/e2e/driver/public.rs",
+          "test": "the_proxy_from_settings_carries_every_page_of_a_workspace_elsewhere"
         }
       ],
       "targets": [],
@@ -1259,9 +1020,8 @@
             "line": 57,
             "column": 1
           },
-          "path": "crates/cate-desktop/tests/phase2_browser_public_sites.rs",
-          "test": "protected_browser_can_authorize_the_public_https_destination",
-          "gap": "public-browser-https-admission"
+          "path": "crates/cate-desktop/tests/e2e/driver/public.rs",
+          "test": "a_public_site_loads_with_its_redirects_other_hosts_and_web_sockets"
         }
       ],
       "targets": [],
@@ -1283,30 +1043,6 @@
       "owner": "cate-browser and cate-desktop",
       "suite": "native integration",
       "scenarios": [
-        {
-          "source": {
-            "line": 376,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_real_flows.rs",
-          "test": "isolated_live_browser_slots_keep_interleaved_entry_and_click_counts_separate"
-        },
-        {
-          "source": {
-            "line": 303,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_real_flows.rs",
-          "test": "isolated_live_browser_slots_keep_interleaved_entry_and_click_counts_separate"
-        },
-        {
-          "source": {
-            "line": 350,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_real_flows.rs",
-          "test": "native_input_and_clicks_reach_the_distinct_open_and_closed_shadow_controls"
-        },
         {
           "source": {
             "line": 303,
@@ -1332,22 +1068,6 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/browser_page/driven.rs",
           "test": "a_fresh_compact_frame_accepts_a_click_after_a_mobile_viewport_round_trip"
-        },
-        {
-          "source": {
-            "line": 443,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
-          "test": "native_clicks_reach_same_origin_and_cross_origin_child_documents"
-        },
-        {
-          "source": {
-            "line": 180,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
-          "test": "native_browser_keeps_the_private_shop_session_while_opening_documentation"
         },
         {
           "source": {
@@ -1441,16 +1161,7 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop",
       "suite": "native integration",
-      "scenarios": [
-        {
-          "source": {
-            "line": 53,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_session_persistence.rs",
-          "test": "a_server_session_is_shared_by_live_pages_and_survives_the_native_host_restart"
-        }
-      ],
+      "scenarios": [],
       "targets": [],
       "source_ref": "8783aa11ecf89f16b32ff75cd8b7a7cc2a4c3944",
       "source_scenarios": [
@@ -1483,16 +1194,7 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop",
       "suite": "native integration",
-      "scenarios": [
-        {
-          "source": {
-            "line": 8,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_session_persistence.rs",
-          "test": "live_browser_slots_reselect_the_original_page_and_reload_its_navigation"
-        }
-      ],
+      "scenarios": [],
       "targets": [],
       "source_ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
       "source_scenarios": [
@@ -3209,14 +2911,6 @@
           },
           "path": "crates/cate-engine/tests/direct_runtime/desktop_join.rs",
           "test": "a_third_desktop_joins_by_code_and_watches_the_pty"
-        },
-        {
-          "source": {
-            "line": 91,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_networking.rs",
-          "test": "paired_browser_reaches_the_runtime_machines_http_and_hot_reload_socket"
         }
       ],
       "targets": [
@@ -4137,14 +3831,6 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes/browser_tabs/phase2_browser_session_contract.rs",
           "test": "browser_callers_keep_exact_panel_and_tab_receipts_across_open_select_and_close"
-        },
-        {
-          "source": {
-            "line": 63,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "native_back_restores_the_exact_prior_page_in_the_same_browser"
         }
       ],
       "targets": [
@@ -6482,14 +6168,14 @@
       "id": "e2e/webcontents-view-canvas.spec.ts",
       "source_sha256": "e2b774ee3a1920ed2b52e297892fba46070a57b41fe93ca6c0fc28d58d0eb610",
       "status": "excluded",
-      "reason": "Electron-only WebContentsView feasibility experiment. Cate Rust uses a Servo browser host.",
+      "reason": "Electron-only WebContentsView feasibility experiment. Cate Rust uses a separate browser host.",
       "scenarios": [
         {
           "source": {
             "line": 83,
             "column": 1
           },
-          "exclusion": "Electron-only WebContentsView feasibility experiment. Cate Rust uses a Servo browser host."
+          "exclusion": "Electron-only WebContentsView feasibility experiment. Cate Rust uses a separate browser host."
         }
       ],
       "targets": [],
@@ -8163,6 +7849,14 @@
           },
           "path": "crates/cate-cli/tests/legacy_serve.rs",
           "test": "native_serve_reaches_the_runtime_installed_beside_it"
+        },
+        {
+          "source": {
+            "line": 107,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_serve.rs",
+          "test": "legacy_serve_trusts_the_workspace_and_prints_a_json_pairing"
         }
       ],
       "targets": [
@@ -15036,7 +14730,7 @@
             "line": 84,
             "column": 3
           },
-          "path": "crates/cate-browser/tests/phase2_browser_url_policy.rs",
+          "path": "crates/cate-client/tests/phase2_browser_url_policy.rs",
           "test": "normalized_loopback_hosts_route_to_the_runtime_service_at_the_selected_port"
         },
         {
@@ -15228,7 +14922,7 @@
             "line": 19,
             "column": 3
           },
-          "path": "crates/cate-browser/tests/phase2_browser_url_policy.rs",
+          "path": "crates/cate-client/tests/phase2_browser_url_policy.rs",
           "test": "local_and_remote_file_authorities_cannot_be_routed_as_web_requests"
         },
         {
@@ -15236,7 +14930,7 @@
             "line": 61,
             "column": 3
           },
-          "path": "crates/cate-browser/tests/phase2_browser_url_policy.rs",
+          "path": "crates/cate-client/tests/phase2_browser_url_policy.rs",
           "test": "local_and_remote_file_authorities_cannot_be_routed_as_web_requests"
         },
         {
@@ -15244,7 +14938,7 @@
             "line": 136,
             "column": 3
           },
-          "path": "crates/cate-browser/tests/phase2_browser_url_policy.rs",
+          "path": "crates/cate-client/tests/phase2_browser_url_policy.rs",
           "test": "local_and_remote_file_authorities_cannot_be_routed_as_web_requests"
         },
         {
@@ -15252,7 +14946,7 @@
             "line": 146,
             "column": 3
           },
-          "path": "crates/cate-browser/tests/phase2_browser_url_policy.rs",
+          "path": "crates/cate-client/tests/phase2_browser_url_policy.rs",
           "test": "local_and_remote_file_authorities_cannot_be_routed_as_web_requests"
         },
         {
@@ -15301,8 +14995,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/browser_tabs/phase2_browser_url.rs",
-          "test": "typed_single_label_hosts_with_explicit_ports_resolve_as_destinations",
-          "gap": "browser-address-single-label-host-port"
+          "test": "typed_single_label_hosts_with_explicit_ports_resolve_as_destinations"
         },
         {
           "source": {
@@ -15310,8 +15003,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/browser_tabs/phase2_browser_url.rs",
-          "test": "browser_address_input_resolves_a_search_phrase_through_a_search_provider",
-          "gap": "browser-address-resolution-search"
+          "test": "words_go_to_the_search_engine_of_the_workspace"
         },
         {
           "source": {
@@ -15320,22 +15012,6 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_browser_url_errors.rs",
           "test": "a_failed_current_first_frame_publishes_the_generic_browser_fallback"
-        },
-        {
-          "source": {
-            "line": 97,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "servo_distinguishes_failed_main_documents_from_a_successful_load"
-        },
-        {
-          "source": {
-            "line": 119,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "servo_distinguishes_failed_main_documents_from_a_successful_load"
         }
       ],
       "targets": [
@@ -15607,30 +15283,6 @@
             "line": 139,
             "column": 3
           },
-          "path": "crates/cate-desktop/tests/phase2_browser_session_persistence.rs",
-          "test": "live_browser_slots_reselect_the_original_page_and_reload_its_navigation"
-        },
-        {
-          "source": {
-            "line": 179,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_session_persistence.rs",
-          "test": "live_browser_slots_reselect_the_original_page_and_reload_its_navigation"
-        },
-        {
-          "source": {
-            "line": 197,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_session_persistence.rs",
-          "test": "live_browser_slots_reselect_the_original_page_and_reload_its_navigation"
-        },
-        {
-          "source": {
-            "line": 139,
-            "column": 3
-          },
           "path": "crates/cate-engine/tests/browser_data.rs",
           "test": "driven_visits_require_the_current_connection_and_page_lease"
         },
@@ -15751,15 +15403,6 @@
         },
         {
           "source": {
-            "line": 491,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "a_trusted_browser_click_opens_a_page_that_retains_its_javascript_opener",
-          "gap": "browser-native-popup-opener"
-        },
-        {
-          "source": {
             "line": 367,
             "column": 3
           },
@@ -15773,14 +15416,6 @@
           },
           "path": "crates/cate-engine/tests/browser_passwords.rs",
           "test": "native_saves_keep_generated_and_supplied_login_values_out_of_metadata"
-        },
-        {
-          "source": {
-            "line": 179,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "native_in_page_history_proposes_and_restores_the_url_without_reloading"
         },
         {
           "source": {
@@ -32510,14 +32145,6 @@
         },
         {
           "source": {
-            "line": 73,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "signed_native_viewport_reports_the_exact_page_size_and_both_scroll_offsets"
-        },
-        {
-          "source": {
             "line": 16,
             "column": 3
           },
@@ -32654,22 +32281,6 @@
         },
         {
           "source": {
-            "line": 109,
-            "column": 1
-          },
-          "path": "crates/cate-browser/tests/phase2_browser_ax_controls.rs",
-          "test": "native_pointer_activates_a_boxless_checkbox_through_its_wrapping_label"
-        },
-        {
-          "source": {
-            "line": 109,
-            "column": 1
-          },
-          "path": "crates/cate-browser/tests/phase2_browser_ax_controls.rs",
-          "test": "native_pointer_activates_a_transparent_checkbox_through_its_associated_label"
-        },
-        {
-          "source": {
             "line": 221,
             "column": 1
           },
@@ -32684,38 +32295,6 @@
           "path": "crates/cate-desktop/tests/phase2_browser_ax_scale.rs",
           "test": "a_rendered_page_exposes_all_ten_thousand_controls_within_the_observation_budget",
           "gap": "browser-native-large-ax-tree"
-        },
-        {
-          "source": {
-            "line": 171,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
-          "test": "a_native_click_reaches_an_opaque_nested_frame_before_and_after_parent_replacement"
-        },
-        {
-          "source": {
-            "line": 121,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "signed_native_file_inputs_keep_their_single_and_multiple_selection_metadata"
-        },
-        {
-          "source": {
-            "line": 130,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "signed_closed_select_keeps_distinct_labels_and_values_for_boxless_options"
-        },
-        {
-          "source": {
-            "line": 75,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "signed_native_password_pixels_mask_different_values_and_change_when_cleared"
         },
         {
           "source": {
@@ -33014,7 +32593,7 @@
             "line": 4,
             "column": 1
           },
-          "exclusion": "The legacy assertion is specifically Chromium CDP out-of-process iframe session inheritance and removal. The Servo host replaces those CDP session IDs with native WebView resources. Observable cross-origin frame identity and detachment remain tracked in the page-observation and interaction workflows."
+          "exclusion": "The legacy assertion is specifically Chromium CDP out-of-process iframe session inheritance and removal. The browser host replaces those CDP session IDs with native WebView resources. Observable cross-origin frame identity and detachment remain tracked in the page-observation and interaction workflows."
         }
       ],
       "targets": [],
@@ -33035,7 +32614,7 @@
           "registration": "it"
         }
       ],
-      "reason": "The legacy assertion is specifically Chromium CDP out-of-process iframe session inheritance and removal. The Servo host replaces those CDP session IDs with native WebView resources. Observable cross-origin frame identity and detachment remain tracked in the page-observation and interaction workflows."
+      "reason": "The legacy assertion is specifically Chromium CDP out-of-process iframe session inheritance and removal. The browser host replaces those CDP session IDs with native WebView resources. Observable cross-origin frame identity and detachment remain tracked in the page-observation and interaction workflows."
     },
     {
       "id": "src/services/browser/desktop/keys.test.ts",
@@ -33172,10 +32751,6 @@
         {
           "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
           "test": "legacy_page_down_reaches_the_focused_browser"
-        },
-        {
-          "path": "crates/cate-desktop/tests/browser_key_presses.rs",
-          "test": "command_keys_select_copy_cut_and_paste_in_a_live_servo_page"
         },
         {
           "path": "crates/cate-desktop/src/native_ui/shortcuts.rs",
@@ -33412,14 +32987,6 @@
           },
           "path": "crates/cate-engine/src/browser_data_rpc/page_operations/phase2_browser_service_durability.rs",
           "test": "the_same_browser_driver_can_complete_a_fresh_operation_after_its_earlier_report_timed_out"
-        },
-        {
-          "source": {
-            "line": 51,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
-          "test": "a_native_click_reaches_the_target_after_the_sticky_footer_exposes_it"
         },
         {
           "source": {
@@ -33825,15 +33392,6 @@
             "line": 14,
             "column": 1
           },
-          "path": "crates/cate-browser/tests/host_process.rs",
-          "test": "a_page_controls_host_answers_capture_without_retiring_its_control_stream",
-          "gap": "browser-page-capture-opcode-missing"
-        },
-        {
-          "source": {
-            "line": 14,
-            "column": 1
-          },
           "path": "crates/cate-engine/tests/trusted_processes/browser_drive.rs",
           "test": "page_operations_need_browser_control_and_reach_only_the_declaring_driver"
         },
@@ -33958,48 +33516,6 @@
       "scenarios": [
         {
           "source": {
-            "line": 70,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_page_driver_contract.rs",
-          "test": "host_click_at_retained_coordinates_still_reaches_a_document_after_growth"
-        },
-        {
-          "source": {
-            "line": 84,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_page_driver_contract.rs",
-          "test": "host_click_at_retained_coordinates_still_reaches_a_document_after_growth"
-        },
-        {
-          "source": {
-            "line": 319,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_page_driver_contract.rs",
-          "test": "host_wheel_applies_and_the_same_loaded_document_acknowledges_scroll"
-        },
-        {
-          "source": {
-            "line": 418,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_page_driver_contract.rs",
-          "test": "host_types_into_a_focused_roleless_editor_in_nested_same_origin_frames",
-          "gap": "browser-driver-nested-editor-typing"
-        },
-        {
-          "source": {
-            "line": 454,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_page_driver_contract.rs",
-          "test": "host_rejects_text_for_a_focused_noneditable_button",
-          "gap": "browser-driver-noneditable-typing"
-        },
-        {
-          "source": {
             "line": 8,
             "column": 1
           },
@@ -34061,39 +33577,6 @@
           },
           "path": "crates/cate-desktop/tests/phase2_browser_frame_observation.rs",
           "test": "frame_receipts_are_released_after_display_and_failed_import_on_the_same_page"
-        },
-        {
-          "source": {
-            "line": 91,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
-          "test": "a_native_click_reaches_an_opaque_nested_frame_before_and_after_parent_replacement"
-        },
-        {
-          "source": {
-            "line": 355,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "a_native_edit_survives_removal_of_the_fields_cursor_geometry"
-        },
-        {
-          "source": {
-            "line": 221,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "native_signup_password_pair_keeps_both_values_out_of_results"
-        },
-        {
-          "source": {
-            "line": 221,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "native_signup_password_pair_notifies_both_fields_of_input",
-          "gap": "browser-native-signup-input-events"
         },
         {
           "source": {
@@ -34390,22 +33873,6 @@
       "scenarios": [
         {
           "source": {
-            "line": 20,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_memory_policy.rs",
-          "test": "explicit_manual_slot_retirement_reopens_the_page_without_losing_a_live_unsaved_form"
-        },
-        {
-          "source": {
-            "line": 34,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_memory_policy.rs",
-          "test": "explicit_manual_slot_retirement_reopens_the_page_without_losing_a_live_unsaved_form"
-        },
-        {
-          "source": {
             "line": 63,
             "column": 1
           },
@@ -34420,24 +33887,6 @@
           },
           "path": "crates/cate-desktop/tests/phase2_browser_frame_observation.rs",
           "test": "a_partial_native_frame_reply_closes_its_control_at_the_frame_deadline"
-        },
-        {
-          "source": {
-            "line": 25,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "signed_browser_protects_a_slot_while_its_main_document_is_loading",
-          "gap": "browser-native-loading-slot-retirement"
-        },
-        {
-          "source": {
-            "line": 43,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "signed_browser_protects_a_slot_while_its_main_document_is_loading",
-          "gap": "browser-native-loading-slot-retirement"
         }
       ],
       "targets": [
@@ -34519,26 +33968,7 @@
       "status": "pending",
       "owner": "cate-browser page-slot lifecycle",
       "suite": "native browser integration",
-      "scenarios": [
-        {
-          "source": {
-            "line": 25,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_shadow_lifecycle.rs",
-          "test": "browser_retirement_protects_playing_muted_media_but_releases_paused_media",
-          "gap": "browser-shadow-media-retirement"
-        },
-        {
-          "source": {
-            "line": 36,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_shadow_lifecycle.rs",
-          "test": "browser_retirement_protects_nested_editable_and_programmatically_dirty_forms",
-          "gap": "browser-shadow-form-retirement"
-        }
-      ],
+      "scenarios": [],
       "targets": [
         "macOS"
       ],
@@ -34567,26 +33997,7 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop native passkeys",
       "suite": "unit",
-      "scenarios": [
-        {
-          "source": {
-            "line": 20,
-            "column": 1
-          },
-          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
-          "test": "secure_browser_exposes_attestation_bytes_and_public_key_projection",
-          "gap": "browser-page-passkey-attestation-entrypoint"
-        },
-        {
-          "source": {
-            "line": 27,
-            "column": 1
-          },
-          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
-          "test": "secure_browser_exposes_attestation_bytes_and_public_key_projection",
-          "gap": "browser-page-passkey-attestation-entrypoint"
-        }
-      ],
+      "scenarios": [],
       "targets": [
         "macOS"
       ],
@@ -34615,53 +34026,7 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop native passkeys",
       "suite": "unit",
-      "scenarios": [
-        {
-          "source": {
-            "line": 5,
-            "column": 3
-          },
-          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
-          "test": "secure_browser_exposes_public_key_request_entrypoints_for_relying_party_policy",
-          "gap": "browser-page-passkey-policy-entrypoint"
-        },
-        {
-          "source": {
-            "line": 10,
-            "column": 3
-          },
-          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
-          "test": "secure_browser_exposes_public_key_request_entrypoints_for_relying_party_policy",
-          "gap": "browser-page-passkey-policy-entrypoint"
-        },
-        {
-          "source": {
-            "line": 13,
-            "column": 3
-          },
-          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
-          "test": "secure_browser_exposes_public_key_request_entrypoints_for_relying_party_policy",
-          "gap": "browser-page-passkey-policy-entrypoint"
-        },
-        {
-          "source": {
-            "line": 16,
-            "column": 3
-          },
-          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
-          "test": "secure_browser_exposes_public_key_request_entrypoints_for_relying_party_policy",
-          "gap": "browser-page-passkey-policy-entrypoint"
-        },
-        {
-          "source": {
-            "line": 19,
-            "column": 3
-          },
-          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
-          "test": "secure_browser_exposes_public_key_request_entrypoints_for_relying_party_policy",
-          "gap": "browser-page-passkey-policy-entrypoint"
-        }
-      ],
+      "scenarios": [],
       "targets": [
         "macOS"
       ],
@@ -34723,44 +34088,7 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop native passkeys",
       "suite": "native browser integration",
-      "scenarios": [
-        {
-          "source": {
-            "line": 33,
-            "column": 1
-          },
-          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
-          "test": "secure_browser_exposes_public_key_request_entrypoints_for_relying_party_policy",
-          "gap": "browser-page-passkey-policy-entrypoint"
-        },
-        {
-          "source": {
-            "line": 40,
-            "column": 1
-          },
-          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
-          "test": "secure_browser_exposes_public_key_request_entrypoints_for_relying_party_policy",
-          "gap": "browser-page-passkey-policy-entrypoint"
-        },
-        {
-          "source": {
-            "line": 46,
-            "column": 1
-          },
-          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
-          "test": "secure_browser_exposes_public_key_request_entrypoints_for_relying_party_policy",
-          "gap": "browser-page-passkey-policy-entrypoint"
-        },
-        {
-          "source": {
-            "line": 56,
-            "column": 1
-          },
-          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
-          "test": "secure_browser_exposes_public_key_request_entrypoints_for_relying_party_policy",
-          "gap": "browser-page-passkey-policy-entrypoint"
-        }
-      ],
+      "scenarios": [],
       "targets": [
         "macOS"
       ],
@@ -34834,53 +34162,7 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop native passkeys",
       "suite": "native browser integration",
-      "scenarios": [
-        {
-          "source": {
-            "line": 21,
-            "column": 1
-          },
-          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
-          "test": "the_routed_browser_page_exposes_credential_get_and_conditional_mediation_entrypoints",
-          "gap": "browser-page-credentials-api"
-        },
-        {
-          "source": {
-            "line": 59,
-            "column": 1
-          },
-          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
-          "test": "the_routed_browser_page_exposes_credential_get_and_conditional_mediation_entrypoints",
-          "gap": "browser-page-credentials-api"
-        },
-        {
-          "source": {
-            "line": 26,
-            "column": 1
-          },
-          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
-          "test": "secure_browser_exposes_assertion_bytes_user_handle_and_platform_attachment",
-          "gap": "browser-page-passkey-assertion-projection"
-        },
-        {
-          "source": {
-            "line": 47,
-            "column": 1
-          },
-          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
-          "test": "secure_browser_exposes_assertion_bytes_user_handle_and_platform_attachment",
-          "gap": "browser-page-passkey-assertion-projection"
-        },
-        {
-          "source": {
-            "line": 38,
-            "column": 1
-          },
-          "path": "crates/cate-browser/tests/phase2_browser_passkey_entrypoints.rs",
-          "test": "secure_routed_page_rejects_an_aborted_public_key_request_with_abort_error",
-          "gap": "browser-site-abort-cancels-passkey-request"
-        }
-      ],
+      "scenarios": [],
       "targets": [
         "macOS"
       ],
@@ -35034,15 +34316,6 @@
           "path": "crates/cate-desktop/tests/phase2_browser_png_observation.rs",
           "test": "the_decoded_native_browser_window_png_has_exact_opaque_composited_alpha_samples",
           "gap": "signed-probe-takes-the-focus"
-        },
-        {
-          "source": {
-            "line": 27,
-            "column": 3
-          },
-          "path": "crates/cate-browser/tests/host_process.rs",
-          "test": "a_page_controls_host_answers_capture_without_retiring_its_control_stream",
-          "gap": "browser-page-capture-opcode-missing"
         },
         {
           "source": {
@@ -37545,36 +36818,32 @@
             "line": 5,
             "column": 3
           },
-          "path": "crates/cate-browser/tests/phase2_desktop_browser_proxy_routes.rs",
-          "test": "browser_default_routing_consumes_the_native_system_proxy_selection",
-          "gap": "browser-system-proxy-policy"
+          "path": "crates/cate-desktop/src/browser/web_proxy.rs",
+          "test": "chromium_gets_the_setting_as_in_the_electron_app"
         },
         {
           "source": {
             "line": 9,
             "column": 3
           },
-          "path": "crates/cate-browser/tests/phase2_desktop_browser_proxy_routes.rs",
-          "test": "browser_routes_fixed_socks_and_per_scheme_proxies_with_host_and_cidr_bypasses",
-          "gap": "browser-fixed-proxy-and-bypass-policy"
+          "path": "crates/cate-desktop/src/browser/web_proxy.rs",
+          "test": "chromium_gets_the_setting_as_in_the_electron_app"
         },
         {
           "source": {
             "line": 18,
             "column": 3
           },
-          "path": "crates/cate-browser/tests/phase2_desktop_browser_proxy_routes.rs",
-          "test": "browser_applies_native_pac_proxy_and_direct_results",
-          "gap": "browser-pac-proxy-policy"
+          "path": "crates/cate-desktop/src/browser/web_proxy.rs",
+          "test": "chromium_gets_the_setting_as_in_the_electron_app"
         },
         {
           "source": {
             "line": 27,
             "column": 3
           },
-          "path": "crates/cate-browser/tests/phase2_desktop_browser_proxy_routes.rs",
-          "test": "browser_proxy_userinfo_stays_out_of_the_dial_authority",
-          "gap": "browser-proxy-userinfo-scoped-endpoint"
+          "path": "crates/cate-desktop/src/browser/web_proxy.rs",
+          "test": "chromium_gets_the_setting_as_in_the_electron_app"
         },
         {
           "source": {
@@ -38330,13 +37599,6 @@
         },
         {
           "source": {
-            "line": 152,
-            "column": 3
-          },
-          "exclusion": "This parser fixture concerns textual CONNECT authority syntax in the old Electron HTTP proxy. Servo supplies a typed destination with explicit port and the native page connector validates that contract instead."
-        },
-        {
-          "source": {
             "line": 157,
             "column": 3
           },
@@ -38356,7 +37618,7 @@
             "line": 285,
             "column": 3
           },
-          "path": "crates/cate-browser/src/routing.rs",
+          "path": "crates/cate-client/src/web_route.rs",
           "test": "normalized_web_destinations_keep_their_origin_and_port"
         },
         {
@@ -38364,7 +37626,7 @@
             "line": 285,
             "column": 3
           },
-          "path": "crates/cate-browser/src/routing.rs",
+          "path": "crates/cate-client/src/web_route.rs",
           "test": "an_exact_domain_requires_current_answers_and_loopback_wins"
         },
         {
@@ -38372,7 +37634,7 @@
             "line": 291,
             "column": 3
           },
-          "path": "crates/cate-browser/src/routing.rs",
+          "path": "crates/cate-client/src/web_route.rs",
           "test": "client_fallback_only_receives_pinned_permitted_addresses"
         },
         {
@@ -38380,7 +37642,7 @@
             "line": 291,
             "column": 3
           },
-          "path": "crates/cate-browser/src/routing.rs",
+          "path": "crates/cate-client/src/web_route.rs",
           "test": "literal_uses_only_its_own_address_and_requires_network_reachability_for_private_ip"
         },
         {
@@ -38388,48 +37650,8 @@
             "line": 300,
             "column": 3
           },
-          "path": "crates/cate-browser/src/routing.rs",
+          "path": "crates/cate-client/src/web_route.rs",
           "test": "client_fallback_only_receives_pinned_permitted_addresses"
-        },
-        {
-          "source": {
-            "line": 128,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_networking.rs",
-          "test": "servo_normalizes_decimal_loopback_before_tunneling_http_and_websocket"
-        },
-        {
-          "source": {
-            "line": 196,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_networking.rs",
-          "test": "servo_normalizes_decimal_loopback_before_tunneling_http_and_websocket"
-        },
-        {
-          "source": {
-            "line": 185,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_networking.rs",
-          "test": "servo_http_and_websocket_echo_keep_their_origin_through_the_workspace_runtime"
-        },
-        {
-          "source": {
-            "line": 218,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_networking.rs",
-          "test": "servo_http_and_websocket_echo_keep_their_origin_through_the_workspace_runtime"
-        },
-        {
-          "source": {
-            "line": 230,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_networking.rs",
-          "test": "servo_http_and_websocket_echo_keep_their_origin_through_the_workspace_runtime"
         },
         {
           "source": {
@@ -38452,7 +37674,7 @@
             "line": 178,
             "column": 3
           },
-          "path": "crates/cate-browser/src/routing.rs",
+          "path": "crates/cate-client/src/web_route.rs",
           "test": "an_exact_domain_requires_current_answers_and_loopback_wins"
         },
         {
@@ -38460,7 +37682,7 @@
             "line": 276,
             "column": 3
           },
-          "path": "crates/cate-browser/src/routing.rs",
+          "path": "crates/cate-client/src/web_route.rs",
           "test": "normalized_web_destinations_keep_their_origin_and_port"
         },
         {
@@ -38468,24 +37690,16 @@
             "line": 276,
             "column": 3
           },
-          "path": "crates/cate-desktop/src/browser/page_connector.rs",
-          "test": "page_connector_rejects_untyped_or_injected_authorities"
+          "path": "crates/cate-desktop/src/browser/http_proxy.rs",
+          "test": "requests_two_readers_could_read_differently_are_refused"
         },
         {
           "source": {
             "line": 169,
             "column": 3
           },
-          "path": "crates/cate-browser/src/routing.rs",
+          "path": "crates/cate-client/src/web_route.rs",
           "test": "a_non_loopback_request_keeps_its_http_authority_and_pins_the_checked_address"
-        },
-        {
-          "source": {
-            "line": 116,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
-          "test": "servo_distinguishes_failed_main_documents_from_a_successful_load"
         },
         {
           "source": {
@@ -39716,7 +38930,7 @@
             "line": 94,
             "column": 3
           },
-          "path": "crates/cate-browser/src/routing.rs",
+          "path": "crates/cate-client/src/web_route.rs",
           "test": "literal_uses_only_its_own_address_and_requires_network_reachability_for_private_ip"
         },
         {
@@ -39732,7 +38946,7 @@
             "line": 52,
             "column": 3
           },
-          "path": "crates/cate-browser/src/routing.rs",
+          "path": "crates/cate-client/src/web_route.rs",
           "test": "literal_uses_only_its_own_address_and_requires_network_reachability_for_private_ip"
         }
       ],
@@ -39893,14 +39107,6 @@
         },
         {
           "source": {
-            "line": 55,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/tests/phase2_browser_networking.rs",
-          "test": "servo_http_and_websocket_echo_keep_their_origin_through_the_workspace_runtime"
-        },
-        {
-          "source": {
             "line": 73,
             "column": 3
           },
@@ -39994,7 +39200,7 @@
             "line": 5,
             "column": 3
           },
-          "exclusion": "The cross-window Chromium WebGL context allocator was specific to Electron renderer pages. Native GPUI paints the app canvas directly, and Servo frame admission and surface ownership use a separate isolated host contract."
+          "exclusion": "The cross-window Chromium WebGL context allocator was specific to Electron renderer pages. Native GPUI paints the app canvas directly, and the browser host's frame admission and surface ownership use a separate isolated host contract."
         }
       ],
       "targets": [],
@@ -40010,7 +39216,7 @@
           "registration": "it"
         }
       ],
-      "reason": "The cross-window Chromium WebGL context allocator was specific to Electron renderer pages. Native GPUI paints the app canvas directly, and Servo frame admission and surface ownership use a separate isolated host contract."
+      "reason": "The cross-window Chromium WebGL context allocator was specific to Electron renderer pages. Native GPUI paints the app canvas directly, and the browser host's frame admission and surface ownership use a separate isolated host contract."
     },
     {
       "id": "src/shells/desktop/main/windowRegistry.test.ts",
@@ -41597,9 +40803,8 @@
             "line": 60,
             "column": 3
           },
-          "path": "xtask/tests/phase2_desktop_worktree_toolbar.rs",
-          "test": "the_palette_query_creates_a_terminal_in_the_selected_checkout",
-          "gap": "native-palette-worktree-selection"
+          "path": "crates/cate-desktop/tests/e2e/driver/worktrees.rs",
+          "test": "the_palette_opens_a_terminal_in_a_named_worktree"
         }
       ],
       "targets": [
@@ -44050,7 +43255,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_surface_registry.rs",
-          "test": "eight_browser_surfaces_share_one_workspace_and_retire_only_the_replaced_demand"
+          "test": "browser_surfaces_share_one_workspace_and_retire_only_the_replaced_demand"
         },
         {
           "source": {
@@ -44058,7 +43263,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_surface_registry.rs",
-          "test": "eight_browser_surfaces_share_one_workspace_and_retire_only_the_replaced_demand"
+          "test": "browser_surfaces_share_one_workspace_and_retire_only_the_replaced_demand"
         },
         {
           "source": {
@@ -44066,7 +43271,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_surface_registry.rs",
-          "test": "eight_browser_surfaces_share_one_workspace_and_retire_only_the_replaced_demand"
+          "test": "browser_surfaces_share_one_workspace_and_retire_only_the_replaced_demand"
         },
         {
           "source": {
@@ -49493,7 +48698,7 @@
             "line": 194,
             "column": 3
           },
-          "exclusion": "React StrictMode's deliberate first-effect destruction and Electron dom-ready event are outside the GPUI/isolated Servo architecture. The native regression for returning to a visible tab or replacing the Canvas verifies fresh demand generation independently."
+          "exclusion": "React StrictMode's deliberate first-effect destruction and Electron dom-ready event are outside the GPUI and isolated browser host architecture. The native regression for returning to a visible tab or replacing the Canvas verifies fresh demand generation independently."
         },
         {
           "source": {
@@ -57448,12 +56653,8 @@
       ],
       "foundation_tests": [
         {
-          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
-          "test": "pull_request_checkout_requires_inspection_and_retries_the_exact_head"
-        },
-        {
-          "path": "crates/cate-desktop/src/native_ui/repository_worktrees.rs",
-          "test": "pull_request_accepts_only_a_direct_https_github_url"
+          "path": "crates/cate-desktop/tests/e2e/driver/repository.rs",
+          "test": "a_pull_request_opens_in_one_worktree_with_one_terminal"
         }
       ],
       "reason": "The signed fixture verifies the mounted account list and exact fixture PR title and number. Sign-in, external opening, Open in Cate errors, repository filter changes and loading feedback still need scenario-level witnesses."
@@ -57496,7 +56697,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_repository_worktrees.rs",
-          "test": "repository_shows_local_changes_and_limits_pull_request_inspection_to_its_origin"
+          "test": "repository_shows_local_changes_after_its_worktrees"
         },
         {
           "source": {
@@ -57800,9 +57001,8 @@
             "line": 32,
             "column": 1
           },
-          "path": "xtask/tests/phase2_desktop_worktree_toolbar.rs",
-          "test": "a_terminal_tab_worktree_switch_moves_the_existing_terminal_to_another_checkout",
-          "gap": "canvas-worktree-tab-switch"
+          "path": "crates/cate-desktop/tests/e2e/driver/worktrees.rs",
+          "test": "an_idle_terminal_moves_to_another_worktree_without_a_question"
         },
         {
           "source": {
@@ -58064,16 +57264,8 @@
             "line": 53,
             "column": 3
           },
-          "path": "crates/cate-desktop/src/native_ui/repository_worktrees.rs",
-          "test": "pull_request_accepts_only_a_direct_https_github_url"
-        },
-        {
-          "source": {
-            "line": 53,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/repository_worktrees.rs",
-          "test": "pull_request_intent_rejects_a_mismatched_observation"
+          "path": "crates/cate-desktop/tests/e2e/driver/repository.rs",
+          "test": "a_pull_request_opens_in_one_worktree_with_one_terminal"
         },
         {
           "source": {
@@ -58281,8 +57473,8 @@
       ],
       "foundation_tests": [
         {
-          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
-          "test": "pull_request_checkout_requires_inspection_and_retries_the_exact_head"
+          "path": "crates/cate-desktop/tests/e2e/driver/repository.rs",
+          "test": "a_pull_request_opens_in_one_worktree_with_one_terminal"
         }
       ]
     },
@@ -60075,7 +59267,7 @@
             "line": 44,
             "column": 3
           },
-          "path": "crates/cate-browser/src/routing.rs",
+          "path": "crates/cate-client/src/web_route.rs",
           "test": "only_loopback_web_urls_select_a_runtime_port"
         },
         {
@@ -68824,17 +68016,16 @@
             "line": 27,
             "column": 1
           },
-          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/phase2_repository_client_flows.rs",
-          "test": "a_confirmed_pull_request_checkout_starts_terminal_placement_for_that_checkout",
-          "gap": "repository-pr-checkout-panel-placement"
+          "path": "crates/cate-desktop/tests/e2e/driver/repository.rs",
+          "test": "a_pull_request_opens_in_one_worktree_with_one_terminal"
         },
         {
           "source": {
             "line": 53,
             "column": 1
           },
-          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/phase2_repository_client_flows.rs",
-          "test": "closing_the_inspected_pull_request_does_not_queue_checkout_terminal_or_review"
+          "path": "crates/cate-desktop/tests/e2e/driver/repository.rs",
+          "test": "a_pull_request_opens_in_one_worktree_with_one_terminal"
         },
         {
           "source": {
@@ -68857,8 +68048,8 @@
             "line": 40,
             "column": 1
           },
-          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/phase2_repository_client_flows.rs",
-          "test": "reopening_an_inspected_pull_request_reuses_its_ready_checkout_for_review"
+          "path": "crates/cate-desktop/tests/e2e/driver/repository.rs",
+          "test": "a_pull_request_opens_in_one_worktree_with_one_terminal"
         }
       ],
       "targets": [

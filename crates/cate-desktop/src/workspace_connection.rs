@@ -3,7 +3,8 @@ use crate::{
 };
 use cate_foundation::paths::WorkspacePaths;
 use cate_protocol::{
-    BulkHandle, ClientDeclaration, Compatibility, VersionInfo, rendezvous::WorkspaceScope,
+    BulkHandle, ClientDeclaration, Compatibility, VersionInfo,
+    rendezvous::{ConnectService, WorkspaceScope},
     tunnel_rpc::TunnelTicket,
 };
 #[cfg(target_os = "macos")]
@@ -62,6 +63,30 @@ struct DirectRoute {
     #[cfg(target_os = "macos")]
     bonjour: Option<(Bonjour, u32)>,
     discovery: Option<(Rendezvous, WorkspaceScope)>,
+    /// Say in words for people why Cate Connect did not help.
+    explain: bool,
+}
+
+/// Why no way to a paired workspace was found, in Electron's words.
+pub(crate) const MACHINE_OFFLINE: &str =
+    "Its machine is asleep or off, or shares on its own network only.";
+pub(crate) const SERVICE_UNREACHABLE: &str =
+    "Cate Connect is unreachable. Check your internet connection.";
+pub(crate) const NO_WAY_THROUGH: &str = "No way through. A firewall may be blocking it.";
+pub(crate) const SERVICE_FAILED: &str = "Cate Connect could not open a connection.";
+
+/// The connection card shows such a message as it is.
+pub(crate) fn no_way(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::NetworkUnreachable, message)
+}
+
+/// The words for a request the service did not grant.
+pub(crate) fn service_failure(error: &io::Error) -> io::Error {
+    no_way(match error.kind() {
+        io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound => MACHINE_OFFLINE,
+        io::ErrorKind::ResourceBusy | io::ErrorKind::InvalidData => SERVICE_FAILED,
+        _ => SERVICE_UNREACHABLE,
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -115,6 +140,47 @@ impl NetworkWorkspaceEndpoint {
         let mut direct = DirectRoute::new(bind, Some(address), None)?;
         direct.bonjour = Some((bonjour, interface));
         Self::new(runtime, identity, Some(direct), None)
+    }
+
+    /// Reach a paired workspace wherever it is: at its saved address, on this
+    /// network, where `service` says it is now, and through the service's relay.
+    pub(crate) fn from_anywhere(
+        bind: SocketAddr,
+        saved: SocketAddr,
+        runtime: [u8; 44],
+        identity: DirectIdentity,
+        workspace: WorkspaceScope,
+        service: &ConnectService,
+        #[cfg(target_os = "macos")] bonjour: Option<(Bonjour, u32)>,
+    ) -> io::Result<Self> {
+        let pin = DirectIdentity::public_key_from_raw(&service.key);
+        let rendezvous = Rendezvous::new(service.rendezvous(), pin, identity.clone());
+        let mut direct =
+            DirectRoute::new(bind, Some(saved), Some((rendezvous.clone(), workspace)))?;
+        direct.explain = true;
+        #[cfg(target_os = "macos")]
+        {
+            direct.bonjour = bonjour;
+        }
+        let device = identity.clone();
+        let relay = service.relay();
+        let dial = move |deadline| {
+            let (rendezvous, device, relay) = (rendezvous.clone(), device.clone(), relay.clone());
+            async move {
+                let offer = rendezvous
+                    .request_relay(workspace, runtime, deadline)
+                    .await
+                    .map_err(|error| service_failure(&error))?
+                    .ok_or_else(|| no_way(SERVICE_FAILED))?;
+                if device.public_key().last_chunk() != Some(&offer.device_key) {
+                    return Err(no_way(SERVICE_FAILED));
+                }
+                open_relay_route(relay, pin, &device, offer.route, deadline)
+                    .await
+                    .map_err(|_| no_way(NO_WAY_THROUGH))
+            }
+        };
+        Self::new(runtime, identity, Some(direct), Some(box_relay(dial)))
     }
 
     pub fn relay<S, F, D>(runtime: [u8; 44], identity: DirectIdentity, dial: F) -> io::Result<Self>
@@ -265,9 +331,15 @@ impl NetworkWorkspaceEndpoint {
             )
         })?;
         let deadline = Instant::now() + HANDSHAKE;
-        let stream = timeout_at(deadline, relay(deadline)).await.map_err(|_| {
-            io::Error::new(io::ErrorKind::TimedOut, "workspace relay opening deadline")
-        })??;
+        let explain = route.direct.as_ref().is_some_and(|direct| direct.explain);
+        let stream = timeout_at(deadline, relay(deadline))
+            .await
+            .map_err(|_| match explain {
+                true => no_way(NO_WAY_THROUGH),
+                false => {
+                    io::Error::new(io::ErrorKind::TimedOut, "workspace relay opening deadline")
+                }
+            })??;
         let (connection, control) = connect_relay_mux(
             stream,
             &route.identity,
@@ -276,7 +348,13 @@ impl NetworkWorkspaceEndpoint {
             declaration,
             deadline,
         )
-        .await?;
+        .await
+        .map_err(|error| match error.kind() {
+            // Not the paired runtime, or it refuses this device.
+            io::ErrorKind::PermissionDenied | io::ErrorKind::InvalidData => error,
+            _ if explain => no_way(SERVICE_FAILED),
+            _ => error,
+        })?;
         let mut control = Control::new(control, None);
         control.network = Some(ResourceEndpoint::Relay(Mutex::new(connection)));
         Ok(control)
@@ -301,6 +379,7 @@ impl DirectRoute {
             #[cfg(target_os = "macos")]
             bonjour: None,
             discovery,
+            explain: false,
         })
     }
 
@@ -354,9 +433,16 @@ impl DirectRoute {
                 Err(error) => return Err(error),
             }
         }
+        // Without an answer nearby soon, the service knows more.
+        #[cfg(target_os = "macos")]
+        let budget = if self.explain {
+            DIRECT_PROBE
+        } else {
+            HANDSHAKE
+        };
         #[cfg(target_os = "macos")]
         if let Some((address, connection, control)) =
-            lan::connect(self, cached, &dialer, route, version, declaration).await?
+            lan::connect(self, cached, &dialer, route, version, declaration, budget).await?
         {
             let mut control = direct_control(dialer, connection, control);
             if control.compatibility == Compatibility::Compatible {
@@ -378,11 +464,23 @@ impl DirectRoute {
         };
         let endpoints = service
             .lookup(*scope, route.runtime, Instant::now() + HANDSHAKE)
-            .await?
-            .ok_or_else(|| {
-                io::Error::new(io::ErrorKind::NotFound, "rendezvous workspace unavailable")
+            .await
+            .and_then(|found| {
+                found.ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::NotFound, "rendezvous workspace unavailable")
+                })
+            })
+            .map_err(|error| match self.explain {
+                true => service_failure(&error),
+                false => error,
             })?;
-        let deadline = Instant::now() + HANDSHAKE;
+        // The relay carries a workspace whose addresses do not answer soon.
+        let deadline = Instant::now()
+            + if self.explain {
+                DIRECT_PROBE
+            } else {
+                HANDSHAKE
+            };
         let mut candidates = endpoints
             .quic
             .into_iter()
@@ -395,7 +493,8 @@ impl DirectRoute {
             if budget.is_zero() {
                 break;
             }
-            match probe(address, Instant::now() + budget, deadline).await {
+            let now = Instant::now();
+            match probe(address, now + budget, now + HANDSHAKE).await {
                 Ok((connection, control)) => {
                     self.remember(address)?;
                     return Ok(Some(direct_control(dialer, connection, control)));

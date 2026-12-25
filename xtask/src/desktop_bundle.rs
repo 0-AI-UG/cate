@@ -14,10 +14,10 @@ pub(crate) mod bonjour;
 #[cfg(target_os = "macos")]
 pub(crate) mod browser_broker;
 #[cfg(target_os = "macos")]
+pub(crate) mod browser_host;
+#[cfg(target_os = "macos")]
 pub(crate) mod engine;
 
-#[cfg(target_os = "macos")]
-pub(crate) mod servo;
 #[cfg(target_os = "macos")]
 mod update;
 #[cfg(target_os = "macos")]
@@ -45,8 +45,8 @@ pub(crate) fn test_welcome_restart(_: &std::path::Path, _: &std::path::Path) -> 
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use super::{OsString, Result, bonjour, browser_broker};
-    use crate::assets::{PdfAssetBundle, copy_pdf_for_host};
+    use super::{OsString, Result, bonjour};
+    use crate::assets::copy_pdf;
     use cate_foundation::{
         EngineArchiveStage, MAX_ENGINE_ARCHIVE_NOTICE_BYTES, MAX_ENGINE_BINARY_BYTES,
         macos_app_update::{bounded_read, mach_o, regular},
@@ -80,7 +80,6 @@ mod macos {
         output: &'a Path,
         build: &'a str,
         pdf_stage: Option<&'a Path>,
-        servo: Option<(&'a Path, &'a str)>,
         engine: Option<(&'a Path, &'a Path)>,
     }
 
@@ -97,8 +96,6 @@ mod macos {
                         | "--build-id"
                         | "--output"
                         | "--pdf-stage"
-                        | "--servo-stage"
-                        | "--servo-receipt-sha256"
                         | "--engine-archive"
                         | "--engine-public-key"
                 ) {
@@ -129,24 +126,6 @@ mod macos {
             {
                 return Err("invalid desktop build identifier".into());
             }
-            let servo = match (
-                values.get("--servo-stage").copied(),
-                values.get("--servo-receipt-sha256").copied(),
-            ) {
-                (None, None) => None,
-                (Some(stage), Some(digest)) => Some((
-                    Path::new(stage),
-                    digest
-                        .to_str()
-                        .filter(|digest| super::servo::valid_digest(digest))
-                        .ok_or("invalid Servo release receipt SHA-256")?,
-                )),
-                _ => {
-                    return Err(
-                        "Servo assembly requires its stage and trusted receipt SHA-256".into(),
-                    );
-                }
-            };
             let engine = match (
                 values.get("--engine-archive").copied(),
                 values.get("--engine-public-key").copied(),
@@ -165,7 +144,6 @@ mod macos {
                 output: Path::new(get("--output")?),
                 build,
                 pdf_stage: values.get("--pdf-stage").copied().map(Path::new),
-                servo,
                 engine,
             })
         }
@@ -239,25 +217,10 @@ mod macos {
 
         let helper = bonjour::stage_helper(&contents, stage.directory(), &executable)?;
         let (_, helper_digest) = sha256_reader(&mut super::native_result(regular(&helper))?)?;
-        let mut servo = inputs
-            .servo
-            .map(|(stage, digest)| {
-                super::servo::stage(stage, digest, inputs.build, target, &macos, &resources)
-            })
-            .transpose()?;
-        let pdf_assets = servo
-            .as_ref()
-            .map_or(PdfAssetBundle::Stock, |host| host.pdf_assets);
-        if pdf_assets != PdfAssetBundle::Stock && inputs.pdf_stage.is_none() {
-            return Err("the reviewed bounded host requires its paired PDF asset stage".into());
-        }
         let pdf = inputs
             .pdf_stage
-            .map(|stage| copy_pdf_for_host(stage, &resources.join("pdf"), pdf_assets))
+            .map(|stage| copy_pdf(stage, &resources.join("pdf")))
             .transpose()?;
-        if let Some(host) = &mut servo {
-            host.receipt["browserBroker"] = browser_broker::stage(&contents, target)?;
-        }
         let engine = inputs
             .engine
             .map(|(archive, key)| {
@@ -304,9 +267,6 @@ mod macos {
         if let Some((asset_count, overlay_sha256)) = pdf {
             receipt["pdf"] =
                 serde_json::json!({"assetCount": asset_count, "overlaySha256": overlay_sha256});
-        }
-        if let Some(servo) = servo {
-            receipt["servo"] = servo.receipt;
         }
         if let Some(engine) = engine {
             receipt["engineArchive"] = engine;
@@ -567,7 +527,6 @@ mod macos {
             assert_eq!(parsed.binary, Path::new("cate-desktop"));
             assert_eq!(parsed.notices, Path::new("notices.txt"));
             assert_eq!(parsed.pdf_stage, None);
-            assert_eq!(parsed.servo, None);
             assert_eq!(parsed.engine, None);
             let mut with_engine = valid.to_vec();
             with_engine.extend(["--engine-archive", "target/archive"].map(OsString::from));
@@ -582,17 +541,6 @@ mod macos {
             assert_eq!(
                 Inputs::parse(&with_pdf).unwrap().pdf_stage,
                 Some(Path::new("target/staged-pdf"))
-            );
-            let mut with_servo = valid.to_vec();
-            with_servo.extend(["--servo-stage", "target/staged-servo"].map(OsString::from));
-            assert!(Inputs::parse(&with_servo).is_err());
-            with_servo.extend([
-                "--servo-receipt-sha256".into(),
-                OsString::from("a".repeat(64)),
-            ]);
-            assert_eq!(
-                Inputs::parse(&with_servo).unwrap().servo,
-                Some((Path::new("target/staged-servo"), "a".repeat(64).as_str()))
             );
             assert!(Inputs::parse(&with_pdf[..with_pdf.len() - 1]).is_err());
             with_pdf.extend(["--pdf-stage", "target/another-pdf"].map(OsString::from));
