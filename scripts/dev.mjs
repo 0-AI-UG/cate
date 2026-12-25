@@ -1,13 +1,14 @@
 // `npm run dev`: runs `electron-vite dev` with a Cate home of its own
 // (~/.cate-dev, or CATE_HOME), so it never shares a daemon with the installed
-// app, and stops that home's daemon when it exits: one with network access on
-// never stops on its own. It also opens a local CDP port (default 9222, see
-// below).
+// app, and stops the daemon it started when it exits (dev-daemon.mjs). It also
+// opens a local CDP port (default 9222, see below).
 
-import { execFileSync, spawn } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { computeBuildId } from './build-id.mjs'
+import { devDaemon } from './dev-daemon.mjs'
 
 const cateHome = path.resolve(process.env.CATE_HOME || path.join(os.homedir(), '.cate-dev'))
 
@@ -25,6 +26,8 @@ if (!/^\d+$/.test(cdpPort) || Number(cdpPort) > 65535) {
 const explicit = args.slice(0, sep).some((a) => /^--remote(DebuggingPort|-debugging-port)(=|$)/.test(a))
 if (cdpPort !== '0' && !explicit) args.splice(sep, 0, '--remoteDebuggingPort', cdpPort)
 
+const stopDaemon = devDaemon(cateHome, computeBuildId(fileURLToPath(new URL('..', import.meta.url))))
+
 const child = spawn('electron-vite', ['dev', ...args], {
   stdio: 'inherit',
   env: { ...process.env, CATE_HOME: cateHome },
@@ -38,26 +41,7 @@ for (const signal of ['SIGTERM', 'SIGHUP']) {
 }
 
 child.on('exit', (code, signal) => {
-  stopDaemon()
+  const pid = stopDaemon()
+  if (pid) console.log(`[dev] stopped the daemon of ${cateHome} (pid ${pid})`)
   process.exit(code ?? (signal ? 1 : 0))
 })
-
-function stopDaemon() {
-  let pid
-  try { ({ pid } = JSON.parse(readFileSync(path.join(cateHome, 'machine', 'runtime.json'), 'utf-8'))) } catch { return }
-  if (!isRuntime(pid)) return
-  // The daemon shuts down cleanly on SIGTERM (hangs up its shells first).
-  try {
-    process.kill(pid, 'SIGTERM')
-    console.log(`[dev] stopped the daemon of ${cateHome} (pid ${pid})`)
-  } catch {}
-}
-
-/** runtime.json outlives the daemon, so its pid may be another process now. */
-function isRuntime(pid) {
-  try {
-    return execFileSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf-8' }).includes('runtime.cjs')
-  } catch {
-    return false
-  }
-}
