@@ -667,6 +667,17 @@ struct AddFolderResult: Decodable {
     let ok: Bool
     let workspaceId: String?
     let message: String?
+    var overlap: Overlap?
+
+    /// The open workspace the folder overlaps: stop it, or open it instead
+    /// when the folder lies inside it.
+    struct Overlap: Decodable {
+        let workspaceId: String
+        let name: String
+        let inside: Bool
+        let message: String
+        let detail: String
+    }
 }
 
 /// What a terminal view is told (`MobileTerminalEvent`).

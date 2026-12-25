@@ -15,7 +15,7 @@ struct ComputerView: View {
     @Environment(\.goHome) private var goHome
     let id: String
     @State private var adding = false
-    @State private var forgetting = false
+    @State private var forgetting: WorkspaceWarning?
 
     var body: some View {
         let computer = core.computer(id)
@@ -40,7 +40,9 @@ struct ComputerView: View {
                         AwaySection(computer: computer)
                     }
                     Section {
-                        Button("Forget Computer", systemImage: "trash", role: .destructive) { forgetting = true }
+                        Button("Forget Computer", systemImage: "trash", role: .destructive) {
+                            Task { forgetting = await core.forgetWarning(computer: id) }
+                        }
                     }
                 }
             }
@@ -50,15 +52,20 @@ struct ComputerView: View {
         .background(palette.background)
         .navigationTitle(computer?.name ?? "Computer")
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("Forget \(computer?.name ?? "this computer")?", isPresented: $forgetting, titleVisibility: .visible) {
+        .alert(
+            forgetting?.message ?? "",
+            isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
+            presenting: forgetting
+        ) { _ in
             Button("Forget Computer", role: .destructive) {
                 Task {
                     await core.forget(computer: id)
                     goHome()
                 }
             }
-        } message: {
-            Text("Removes it and all its workspaces from this phone. They stay on the computer. Connecting again takes a new code.")
+            Button("Cancel", role: .cancel) {}
+        } message: { warning in
+            Text(warning.detail)
         }
         .sheet(isPresented: $adding) {
             NavigationStack {
@@ -84,6 +91,7 @@ private struct FolderPicker: View {
     @State private var error: String?
     @State private var busy = false
     @State private var failure: OpFailure?
+    @State private var overlap: AddFolderResult.Overlap?
 
     var body: some View {
         Group {
@@ -119,6 +127,19 @@ private struct FolderPicker: View {
             }
         }
         .alert(item: $failure) { Alert(title: Text($0.message)) }
+        .alert(
+            overlap?.message ?? "",
+            isPresented: Binding(get: { overlap != nil }, set: { if !$0 { overlap = nil } }),
+            presenting: overlap
+        ) { other in
+            Button("Stop \(other.name)", role: .destructive) { stop(other) }
+            if other.inside {
+                Button("Open \(other.name)") { added(other.workspaceId) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { other in
+            Text(other.detail)
+        }
         .task {
             do { listing = try await core.folders(computer: computer, path: path) } catch { self.error = error.localizedDescription }
         }
@@ -130,7 +151,23 @@ private struct FolderPicker: View {
         Task {
             let result = await core.addFolder(computer: computer, root: listing.path)
             busy = false
-            if result.ok, let id = result.workspaceId { added(id) } else { failure = OpFailure(message: result.message ?? "Could not add the folder.") }
+            if result.ok, let id = result.workspaceId {
+                added(id)
+            } else if let other = result.overlap {
+                overlap = other
+            } else {
+                failure = OpFailure(message: result.message ?? "Could not add the folder.")
+            }
+        }
+    }
+
+    /// Stops the workspace in the way for everyone, then adds the folder.
+    private func stop(_ other: AddFolderResult.Overlap) {
+        busy = true
+        Task {
+            let result = await core.stop(other.workspaceId)
+            busy = false
+            if result.ok { add() } else { failure = OpFailure(message: result.message ?? "Could not stop \(other.name).") }
         }
     }
 }

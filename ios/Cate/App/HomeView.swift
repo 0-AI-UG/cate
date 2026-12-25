@@ -11,6 +11,7 @@ struct HomeView: View {
     let connect: () -> Void
     @State private var query = ""
     @State private var closing: String?
+    @State private var managing: WorkspaceChange?
     @State private var choosingWorkspace = false
 
     var body: some View {
@@ -28,6 +29,7 @@ struct HomeView: View {
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search agents, terminals, workspaces")
         .onChange(of: query) { _, query in core.setSearch(query) }
         .closeDialog($closing)
+        .workspaceChange($managing)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 NavigationLink(value: DeviceSettingsRoute()) {
@@ -127,6 +129,13 @@ struct HomeView: View {
                                     .tint(palette.textMuted)
                             }
                         }
+                        .contextMenu {
+                            Button("Rename", systemImage: "pencil") { managing = .rename(workspace) }
+                                .disabled(!computer.connection.usable)
+                            Button("Hide on This Phone", systemImage: "eye.slash") { managing = .hide(workspace) }
+                            Button("Remove Workspace", systemImage: "trash", role: .destructive) { managing = .remove(workspace) }
+                                .disabled(!computer.connection.usable)
+                        }
                     }
                     if own.isEmpty, computer.connection.usable {
                         Text("No workspaces yet")
@@ -154,6 +163,98 @@ struct HomeView: View {
             .textCase(nil)
             .padding(.vertical, 4)
             .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A change a person asked for in a workspace's row.
+private enum WorkspaceChange {
+    /// For everyone.
+    case rename(Workspace)
+    /// On this phone only.
+    case hide(Workspace)
+    /// Off its computer's list, for everyone.
+    case remove(Workspace)
+}
+
+private extension View {
+    /// Asks what the change needs asking, then does it.
+    func workspaceChange(_ change: Binding<WorkspaceChange?>) -> some View {
+        modifier(WorkspaceChangeDialog(change: change))
+    }
+}
+
+private struct WorkspaceChangeDialog: ViewModifier {
+    @Environment(CoreHost.self) private var core
+    @Binding var change: WorkspaceChange?
+    @State private var renaming: Workspace?
+    @State private var name = ""
+    @State private var question: Question?
+    @State private var failure: OpFailure?
+
+    private struct Question {
+        let warning: WorkspaceWarning
+        let confirm: String
+        let run: () async -> ActionResult
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: change != nil) { _, asked in
+                guard asked, let next = change else { return }
+                change = nil
+                Task { await ask(next) }
+            }
+            .alert(
+                "Rename Workspace",
+                isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
+                presenting: renaming
+            ) { workspace in
+                TextField("Name", text: $name)
+                Button("Rename") {
+                    let next = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !next.isEmpty { run { await core.rename(workspace.id, to: next) } }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("The name changes for everyone.")
+            }
+            .alert(
+                question?.warning.message ?? "",
+                isPresented: Binding(get: { question != nil }, set: { if !$0 { question = nil } }),
+                presenting: question
+            ) { question in
+                Button(question.confirm, role: .destructive) { run(question.run) }
+                Button("Cancel", role: .cancel) {}
+            } message: { question in
+                Text(question.warning.detail)
+            }
+            .alert(item: $failure) { Alert(title: Text($0.message)) }
+    }
+
+    private func ask(_ change: WorkspaceChange) async {
+        switch change {
+        case .rename(let workspace):
+            name = workspace.name
+            renaming = workspace
+        case .hide(let workspace):
+            let id = workspace.id
+            if let warning = await core.hideWarning(id) {
+                question = Question(warning: warning, confirm: "Stop and Hide") { await core.hide(id) }
+            } else {
+                run { await core.hide(id) }
+            }
+        case .remove(let workspace):
+            let id = workspace.id
+            guard let warning = await core.removeWarning(id) else { return }
+            question = Question(warning: warning, confirm: "Remove") { await core.remove(id) }
+        }
+    }
+
+    private func run(_ work: @escaping () async -> ActionResult) {
+        Task {
+            let result = await work()
+            if !result.ok { failure = OpFailure(message: result.message ?? "Could not change the workspace.") }
+        }
     }
 }
 

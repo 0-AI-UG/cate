@@ -222,8 +222,20 @@ final class CoreHost {
 
     /// Connects this phone to a computer and all its workspaces.
     func pair(_ input: String) async -> ActionResult { await action("machines.pair", ["input": input]) }
-    /// Removes the computer and all its workspaces from this phone.
-    func forget(computer: String) async { await call("machines.forget", ["machine": computer]) }
+    /// What to ask before forgetting it, in the core's words.
+    func forgetWarning(computer: String) async -> WorkspaceWarning? {
+        try? await call("machines.forgetWarning", ["machine": computer], as: WorkspaceWarning.self)
+    }
+    /// Removes the computer and all its workspaces from this phone, with what
+    /// their web pages stored here.
+    func forget(computer: String) async {
+        struct Forgotten: Decodable { let workspaceIds: [String] }
+        guard let forgotten = try? await call("machines.forget", ["machine": computer], as: Forgotten.self) else { return }
+        for id in forgotten.workspaceIds {
+            await webDataStore(id).removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+            dataStores[id] = nil
+        }
+    }
     func retry(computer: String) async { await call("machines.retry", ["machine": computer]) }
     /// Tries every computer that is not connected again.
     func retryAll() async { await call("machines.retryAll", [:]) }
@@ -264,6 +276,19 @@ final class CoreHost {
         try? await call("workspaces.stopWarning", ["workspaceId": workspaceId], as: WorkspaceWarning.self)
     }
     func stop(_ workspaceId: String) async -> ActionResult { await action("workspaces.stop", ["workspaceId": workspaceId]) }
+    /// What to ask before hiding it, or nil when that stops no running work.
+    func hideWarning(_ workspaceId: String) async -> WorkspaceWarning? {
+        (try? await call("workspaces.hideWarning", ["workspaceId": workspaceId], as: WorkspaceWarning?.self)) ?? nil
+    }
+    /// Takes it out of this phone's list only.
+    func hide(_ workspaceId: String) async -> ActionResult { await action("workspaces.hide", ["workspaceId": workspaceId]) }
+    /// Renames it for everyone.
+    func rename(_ workspaceId: String, to name: String) async -> ActionResult { await action("workspaces.rename", ["workspaceId": workspaceId, "name": name]) }
+    func removeWarning(_ workspaceId: String) async -> WorkspaceWarning? {
+        try? await call("workspaces.removeWarning", ["workspaceId": workspaceId], as: WorkspaceWarning.self)
+    }
+    /// Takes it off its computer's list, for everyone.
+    func remove(_ workspaceId: String) async -> ActionResult { await action("workspaces.remove", ["workspaceId": workspaceId]) }
     func retry(_ workspaceId: String) async { await call("workspaces.retry", ["workspaceId": workspaceId]) }
 
     func workspace(_ id: String) -> Workspace? {
