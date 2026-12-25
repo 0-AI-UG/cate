@@ -311,3 +311,20 @@ it('takes a late watcher event for an earlier write as an echo, not an edit', as
   expect(disk).toContain('2')
   unsubscribe(); store.dispose()
 })
+
+it('writes nothing once disposed: another store may own the file by then', async () => {
+  vi.useFakeTimers()
+  try {
+    const written: string[] = []
+    const write = (_value: State, content: string) => { written.push(content) }
+    const store = createJsonStateStore({ defaults, normalize, debounceMs: 10, backend: { read: async () => null, write: async (value, content) => write(value, content), writeSync: write } })
+    store.set({ count: 1 })
+    store.dispose()
+    expect(written).toHaveLength(1)
+    store.set({ count: 2 })
+    await vi.advanceTimersByTimeAsync(100)
+    expect(written).toHaveLength(1)
+  } finally {
+    vi.useRealTimers()
+  }
+})
