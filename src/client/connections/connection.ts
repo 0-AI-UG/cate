@@ -6,7 +6,7 @@
 import type { AnyCapability, ClientFeature, FramePort, PortEnd, RuntimeProxy } from '@kernel/rpc/contract'
 import { RpcError } from '@kernel/rpc/contract'
 import { RpcClient, createRuntimeProxy } from '@kernel/rpc/client'
-import { nestedRefusalOf } from '@runtime/workspaces/contract'
+import { nestedRefusalOf, WORKSPACE_OPEN_TIMEOUT_MS } from '@runtime/workspaces/contract'
 import type { ClientIdentity } from './identity'
 import { clientHello, type MachineConnection } from './machineConnection'
 import { SessionSubscriptions, type SessionHandle } from './session'
@@ -19,9 +19,6 @@ export const OVERLAP_RETRY_MS = 20_000
 
 /** When to open a channel again that ended without a reason. */
 const REOPEN_MS = 1_000
-
-/** The machine opens the workspace before it answers. */
-const HELLO_TIMEOUT_MS = 60_000
 
 export interface WorkspaceConnectionOptions {
   /** The workspace's address on this client. */
@@ -62,7 +59,7 @@ export class WorkspaceConnection {
       version: opts.version,
       identity: { client: clientHello(opts.identity) },
       nextOpCounter: opts.identity.nextCounter,
-      helloTimeoutMs: HELLO_TIMEOUT_MS,
+      helloTimeoutMs: WORKSPACE_OPEN_TIMEOUT_MS,
     })
     this.runtime = createRuntimeProxy(this.rpc, opts.capabilities)
     this.sessions = new SessionSubscriptions(this.runtime.session, opts.sessionLingerMs)

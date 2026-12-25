@@ -43,6 +43,7 @@ function setup(options: { active?: boolean } = {}) {
   const openListeners = new Set<() => void>()
   const connection = {
     workspaceId: 'ws',
+    idOnMachine: 'w1',
     machine: { target: { kind: 'paired', machineId: 'mmmmmmmmmmmmmmmm' } },
     runtime,
     getState: () => ({ kind: 'connected' }),
@@ -90,14 +91,14 @@ describe('mobile agents', () => {
     expect(t.agents.agents('ws')[0]).toMatchObject({ phase: 'blocked', attention: 'Bash: npm test' })
     await vi.waitFor(() => expect(t.shown).toHaveLength(1))
     expect(t.shown).toEqual([{
-      id: 'mmmmmmmmmmmmmmmm.p1', workspaceId: 'ws', panelId: 'p1', kind: 'agent.needsPermission',
+      id: 'mmmmmmmmmmmmmmmm.w1.p1', workspaceId: 'ws', panelId: 'p1', kind: 'agent.needsPermission',
       title: 'Claude Code needs permission', body: 'Bash: npm test',
     }])
 
     // Back at work, the request is answered and its banner withdrawn.
     t.panels.emit({ kind: 'change', rev: 2, change: { p1: state({ status: 'running' }) } })
     expect(t.agents.agents('ws')[0].attention).toBeNull()
-    expect(t.withdrawn).toEqual(['mmmmmmmmmmmmmmmm.p1'])
+    expect(t.withdrawn).toEqual(['mmmmmmmmmmmmmmmm.w1.p1'])
   })
 
   it('carries what the agent status line shows: changed lines and a hooks issue', () => {

@@ -41,8 +41,9 @@ export function createMobileAgents(client: MobileClient, bridge: MobileBridge): 
 
   /** As the computer files a push about the same panel. */
   const collapseId = (workspaceId: string, panelId: string | undefined): string => {
-    const target = client.connections.get(workspaceId)?.machine.target
-    return pushCollapseId(target?.kind === 'paired' ? target.machineId : workspaceId, panelId, Date.now())
+    const connection = client.connections.get(workspaceId)
+    const target = connection?.machine.target
+    return pushCollapseId(connection && target?.kind === 'paired' ? `${target.machineId}.${connection.idOnMachine}` : workspaceId, panelId, Date.now())
   }
 
   const attach = (connection: WorkspaceConnection): (() => void) => {
