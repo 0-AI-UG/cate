@@ -11,7 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - A workspace in the Rust desktop can be shared with "Anywhere": a paired device then reaches it from other networks, directly where that works and through Cate Connect otherwise. What passes through the service is encrypted between the two devices. The Share dialog says when the service cannot be reached or is not set up, and the sidebar marks the workspace with a globe.
 - `cate serve` of the Rust version shares a workspace of a machine without a desktop and prints a QR code and a pairing code, or one JSON line with `--json`. `--connect` makes it reachable from other networks.
 - Joining a workspace in the Rust desktop says why it did not work, such as a code that was refused or expired, or a machine that is asleep or off.
-- The Cate Connect service of the Rust version can be run on your own server. Its page says how.
+- The Cate Connect service of the Rust version can be run on your own server.
 - **Workspaces start empty.** The Rust runtime saves workspaces in a new format and does not carry older ones over: panels, layouts and connections have to be set up again. The old file is set aside, not deleted. Your project files are not touched.
 - Window layouts in the Rust desktop belong to each device. Splitting or arranging a window no longer changes it for everyone else in the workspace, and it is still split after a restart. A panel you close and bring back with Undo returns to its pane.
 - A new panel in the Rust desktop opens right after the panel you are in, when it goes into a window.
