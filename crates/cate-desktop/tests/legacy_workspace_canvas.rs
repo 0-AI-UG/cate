@@ -47,13 +47,16 @@ fn projected_connection(
             )
         })
         .collect();
-    let canvas = Canvas { nodes };
+    let canvas = Canvas {
+        nodes,
+        ..Default::default()
+    };
     let mut document = Document::default();
     document.relations.insert(
         RelationId::new("relation").unwrap(),
         Relation {
-            from: PanelId::new("a").unwrap(),
-            to: PanelId::new("b").unwrap(),
+            from: PanelId::new("a").unwrap().into(),
+            to: PanelId::new("b").unwrap().into(),
             from_side,
             to_side,
             waypoint,
@@ -207,6 +210,7 @@ fn canvas_pan_mount_fixture() -> Canvas {
                 )
             })
             .collect(),
+        ..Default::default()
     }
 }
 
@@ -335,8 +339,8 @@ fn native_connection_uses_the_declared_port_after_explicit_panel_placement() {
         operations.push(Operation::AddRelation {
             id: RelationId::new("connection").unwrap(),
             relation: Relation {
-                from: source.clone(),
-                to: target.clone(),
+                from: source.clone().into(),
+                to: target.clone().into(),
                 from_side: Some(Side::Right),
                 to_side: Some(side),
                 waypoint: None,

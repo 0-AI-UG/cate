@@ -15,12 +15,12 @@ const DRAGGED: &str = "cc";
 const CONNECTED: &str = "66";
 
 impl App {
-    /// A canvas with a Files panel and, focused, a Browser beside it.
+    /// A canvas with a terminal and, focused, a Browser beside it.
     fn start_with_two_panels(name: &'static str) -> Self {
         let mut app = Self::start(name, &[], None);
         app.key("c");
-        app.click("AXButton", "Add Files Panel");
-        app.wait_element("AXTextField", "Filter files");
+        app.click("AXButton", "Add Terminal");
+        app.wait_element("AXRadioButton", "Terminal");
         app.click("AXButton", "Add Browser Panel");
         app.wait_element("AXButton", "Create new browser at position 1");
         app.key("enter");
@@ -110,7 +110,7 @@ impl App {
     /// Two panels side by side, the focused Browser at the left, connected.
     fn start_connected(name: &'static str) -> Self {
         let mut app = Self::start_with_two_panels(name);
-        for (tab, way) in [("Untitled", 200.0), ("Browser", -200.0)] {
+        for (tab, way) in [("Terminal", 200.0), ("Browser", -200.0)] {
             let tab = app.settled(tab);
             // The free part of the tab bar moves the panel.
             let bar = (tab.0 + 150.0, tab.1);
@@ -122,7 +122,7 @@ impl App {
         app.move_to((port.0, port.1 + 1.0));
         app.wait_port_shown("before the click");
         app.press_at(MouseButton::Left, port);
-        app.click("AXMenuItem", "Untitled");
+        app.click("AXMenuItem", "Terminal");
         app.wait_relations(1);
         app
     }
@@ -130,8 +130,8 @@ impl App {
     /// Clicks empty canvas, below the left panel.
     fn click_canvas(&mut self) {
         let tab = self.wait_element("AXRadioButton", "Browser").center();
-        let files = self.wait_element("AXTextField", "Filter files");
-        self.press_at(MouseButton::Left, (tab.0, files.y + 120.0));
+        let terminal = self.wait_element("AXRadioButton", "Terminal");
+        self.press_at(MouseButton::Left, (tab.0, terminal.y + 170.0));
         self.wait_gone("AXButton", "Connect panel");
     }
 
@@ -219,7 +219,7 @@ impl App {
 
 /// The part of a name that is not made up when the panel is created.
 fn kind(end: &serde_json::Value) -> &str {
-    end.as_str().unwrap().split('-').next().unwrap()
+    end["id"].as_str().unwrap().split('-').next().unwrap()
 }
 
 #[test]
@@ -308,11 +308,11 @@ fn a_click_on_the_port_connects_the_picked_panel_once() {
     let menu = app.wait_element("AXMenu", "Connection Menu");
     assert!(menu.y >= port.y + port.height, "{menu:?} {port:?}");
     assert!(app.find("AXMenuItem", "Browser").is_none());
-    app.click("AXMenuItem", "Untitled");
+    app.click("AXMenuItem", "Terminal");
     let saved = app.wait_relations(1).remove(0);
     assert_eq!(
         (kind(&saved["from"]), kind(&saved["to"])),
-        ("browser", "files")
+        ("browser", "terminal")
     );
     // The pair is connected now, so there is nothing left to pick.
     app.wait_for("the port to offer no panel", |app| {
@@ -323,7 +323,7 @@ fn a_click_on_the_port_connects_the_picked_panel_once() {
     app.press_at(MouseButton::Left, at);
     std::thread::sleep(WHILE);
     assert!(app.find("AXMenu", "Connection Menu").is_none());
-    let tab = app.wait_element("AXRadioButton", "Untitled").center();
+    let tab = app.wait_element("AXRadioButton", "Terminal").center();
     app.press_at(MouseButton::Right, tab);
     app.wait_element("AXMenuItem", "Rename Panel");
     assert!(app.find("AXMenuItem", "Connect to").is_none());
@@ -350,9 +350,9 @@ fn the_keyboard_opens_the_ports_list() {
 #[test]
 fn a_connection_dragged_from_the_port_joins_the_facing_sides() {
     let mut app = App::start_with_two_panels("relation-drag");
-    let files = app.settled("Untitled");
+    let terminal = app.settled("Terminal");
     let browser = app.wait_element("AXRadioButton", "Browser").center();
-    let over = (files.0 + 30.0, files.1 + 40.0);
+    let over = (terminal.0 + 30.0, terminal.1 + 40.0);
     let from = app.drag_from_port(over);
     let line = app.wait_for("the dragged curve", |app| app.curves(DRAGGED).pop());
     let outline = app.wait_for("one outlined panel", |app| {
@@ -361,7 +361,7 @@ fn a_connection_dragged_from_the_port_joins_the_facing_sides() {
     let (top, bottom) = (outline[0].y, outline[0].y + outline[0].height);
     assert!(top < over.1 && over.1 < bottom, "{outline:?} {over:?}");
     // The curve ends at the edge of the lower panel, not at the pointer in it.
-    assert!(browser.1 < files.1);
+    assert!(browser.1 < terminal.1);
     assert!(line.y + line.height < top + 1.0, "{line:?} {outline:?}");
     assert!(app.port_dot().is_none());
     // Escape leaves everything as it was.
@@ -378,7 +378,7 @@ fn a_connection_dragged_from_the_port_joins_the_facing_sides() {
     app.drag_from_port(over);
     app.mouse(MousePhase::Up, MouseButton::Left, over, 1);
     let saved = app.wait_relations(1).remove(0);
-    assert_eq!(kind(&saved["to"]), "files");
+    assert_eq!(kind(&saved["to"]), "terminal");
     assert_eq!(
         (saved["fromSide"].as_str(), saved["toSide"].as_str()),
         (Some("bottom"), Some("top")),
@@ -386,18 +386,19 @@ fn a_connection_dragged_from_the_port_joins_the_facing_sides() {
     );
     assert!(app.outlined().is_empty());
 
-    // From the other panel the same connection turns around.
-    app.click("AXRadioButton", "Untitled");
+    // The other way context cannot flow: the same connection moves.
+    app.click("AXRadioButton", "Terminal");
     app.wait_for("the port of the lower panel", |app| {
-        (app.port().y > files.1).then_some(())
+        (app.port().y > terminal.1).then_some(())
     });
     let over = (browser.0 + 30.0, browser.1 + 40.0);
     app.drag_from_port(over);
-    app.mouse(MousePhase::Up, MouseButton::Left, over, 1);
-    app.wait_for("the connection to turn around", |app| {
-        let saved = app.relations();
-        (saved.len() == 1 && kind(&saved[0]["to"]) == "browser").then_some(())
+    app.wait_for("the browser to be outlined", |app| {
+        (app.outlined().len() == 1).then_some(())
     });
+    app.mouse(MousePhase::Up, MouseButton::Left, over, 1);
+    std::thread::sleep(WHILE);
+    assert_eq!(app.relations(), [saved]);
 }
 
 /// Electron opens a surface there, connected, and one Undo takes back only the
@@ -406,9 +407,8 @@ fn a_connection_dragged_from_the_port_joins_the_facing_sides() {
 fn a_connection_dropped_on_empty_canvas_opens_a_connected_surface() {
     let mut app = App::start("relation-surface", &[], None);
     app.key("c");
-    app.click("AXButton", "Add Files Panel");
-    app.wait_element("AXTextField", "Filter files");
-    let tab = app.settled("Untitled");
+    app.click("AXButton", "Add Terminal");
+    let tab = app.settled("Terminal");
     // Below the port of the right edge, clear of the toolbar.
     let port = app.port().center();
     let end = (port.0 + 90.0, port.1 + 20.0);
@@ -425,7 +425,7 @@ fn a_connection_dropped_on_empty_canvas_opens_a_connected_surface() {
     let saved = app.wait_relations(1).remove(0);
     assert_eq!(
         (kind(&saved["from"]), kind(&saved["to"])),
-        ("files", "surface")
+        ("terminal", "surface")
     );
     assert_eq!(
         (saved["fromSide"].as_str(), saved["toSide"].as_str()),
@@ -437,16 +437,28 @@ fn a_connection_dropped_on_empty_canvas_opens_a_connected_surface() {
     app.wait_element("AXGroup", "Open a surface");
     app.key("shift-cmd-z");
     app.wait_relations(1);
-    // The next key picks its type; the connection stays.
+    // The next key picks its type. A browser gives context and gets none, so
+    // the connection turns round.
     app.key("b");
     app.wait_active("AXTextField", "Web address");
     app.wait_gone("AXGroup", "Open a surface");
-    assert_eq!(app.wait_relations(1)[0]["to"], saved["to"]);
+    let turned = app.wait_for("the connection to turn round", |app| {
+        let mut saved = app.relations();
+        (saved.len() == 1 && kind(&saved[0]["to"]) == "terminal").then(|| saved.remove(0))
+    });
+    assert_eq!(turned["from"], saved["to"]);
+    assert_eq!(
+        (turned["fromSide"].as_str(), turned["toSide"].as_str()),
+        (Some("left"), Some("right"))
+    );
     // Three Undos: the type, the connection, the surface.
     app.click("AXRadioButton", "Browser");
     app.key("escape");
     app.key("cmd-z");
     app.wait_element("AXGroup", "Open a surface");
+    app.wait_for("the connection to turn back", |app| {
+        (app.relations() == [saved.clone()]).then_some(())
+    });
     app.key("cmd-z");
     app.wait_relations(0);
     app.key("cmd-z");
@@ -454,7 +466,7 @@ fn a_connection_dropped_on_empty_canvas_opens_a_connected_surface() {
 }
 
 #[test]
-fn a_line_lights_up_with_its_panels_under_the_pointer_and_for_its_selected_source() {
+fn a_line_lights_up_with_its_panels_under_the_pointer_and_for_either_selected_end() {
     let mut app = App::start_connected("relation-line");
     let zoom = app.port().width / 20.0;
     let lit = app.wait_line(true);
@@ -468,13 +480,12 @@ fn a_line_lights_up_with_its_panels_under_the_pointer_and_for_its_selected_sourc
     assert_eq!(app.wait_line(true), lit);
     app.move_to((on_line.0 - 20.0 * zoom, on_line.1));
     assert_eq!(app.wait_line(false), idle);
-    // The target knows nothing of the source, so it lights nothing up. A
-    // press on the line leaves it selected.
-    app.click("AXRadioButton", "Untitled");
+    // What flows into a panel lights up as well. A press on the line leaves
+    // the panel selected.
+    app.click("AXRadioButton", "Terminal");
     app.port();
-    assert_eq!(app.wait_line(false), idle);
+    assert_eq!(app.wait_line(true), lit);
     app.move_to(on_line);
-    app.wait_line(true);
     app.press_at(MouseButton::Left, on_line);
     std::thread::sleep(WHILE);
     app.port();

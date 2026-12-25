@@ -1,5 +1,7 @@
 mod dock;
+mod items;
 mod operations;
+mod relation;
 mod shared_resize;
 mod validation;
 pub use operations::{
@@ -8,7 +10,12 @@ pub use operations::{
 mod closure_history;
 mod placement_history;
 pub use closure_history::{PanelClosure, TerminalCloseReceipt};
+pub use items::{
+    AreaPatch, CanvasArea, CanvasItem, CanvasItemId, CanvasItemPatch, CanvasNote, CanvasSkill,
+    MAX_ITEM_NAME, MAX_NOTE_TEXT, NotePatch, SkillPatch,
+};
 pub use placement_history::PlacementRootChange;
+pub use relation::{AreaPort, Relation, RelationEnd};
 mod worktree_colors;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -64,7 +71,18 @@ macro_rules! ids {
     )+};
 }
 ids!(
-    PanelId, WindowId, CanvasId, NodeId, DockId, RelationId, WorktreeId, ClientId, EpochId
+    PanelId,
+    WindowId,
+    CanvasId,
+    NodeId,
+    DockId,
+    RelationId,
+    WorktreeId,
+    ClientId,
+    EpochId,
+    AreaId,
+    NoteId,
+    CanvasSkillId,
 );
 impl WindowId {
     pub fn main() -> Self {
@@ -262,6 +280,12 @@ pub struct CanvasNode {
 #[serde(deny_unknown_fields)]
 pub struct Canvas {
     pub nodes: BTreeMap<NodeId, CanvasNode>,
+    #[serde(default)]
+    pub areas: BTreeMap<AreaId, CanvasArea>,
+    #[serde(default)]
+    pub notes: BTreeMap<NoteId, CanvasNote>,
+    #[serde(default)]
+    pub skills: BTreeMap<CanvasSkillId, CanvasSkill>,
 }
 
 impl Canvas {
@@ -313,39 +337,6 @@ pub enum Side {
     Bottom,
     Left,
 }
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-/// An untyped connection from one panel (`from`, its source) to another
-/// (`to`). A pair has at most one; connecting it the other way round turns
-/// it around. See [`crate::relations`] for the graph it makes.
-pub struct Relation {
-    pub from: PanelId,
-    pub to: PanelId,
-    pub from_side: Option<Side>,
-    pub to_side: Option<Side>,
-    pub waypoint: Option<Point>,
-}
-
-impl PanelKind {
-    /// Whether panels of this kind can be either end of a relation.
-    pub fn takes_part_in_relations(self) -> bool {
-        matches!(
-            self,
-            Self::Terminal | Self::Editor | Self::Browser | Self::Review
-        )
-    }
-}
-
-impl Document {
-    /// The relation already connecting the two panels in either direction;
-    /// a pair shares one relation.
-    pub fn relation_between(&self, a: &PanelId, b: &PanelId) -> Option<(&RelationId, &Relation)> {
-        self.relations.iter().find(|(_, relation)| {
-            (&relation.from == a && &relation.to == b) || (&relation.from == b && &relation.to == a)
-        })
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WorktreeStatus {

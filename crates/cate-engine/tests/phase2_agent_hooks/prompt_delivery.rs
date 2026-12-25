@@ -247,8 +247,7 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delive
             let document = runtime.document_handle();
             let latest = document.snapshot().await.unwrap();
             let relation = Relation {
-                from: panels[0].clone(), to: browser.clone(), from_side: None, to_side: None, waypoint: None,
-            };
+                from: browser.clone().into(), to: panels[0].clone().into(), from_side: None, to_side: None, waypoint: None, };
             document.apply(DocumentMutation {
                 epoch: latest.epoch.clone(), base_sequence: latest.sequence,
                 key: OperationKey { client: ClientId::new("attachment-prompt-fixture").unwrap(), counter: 1 },

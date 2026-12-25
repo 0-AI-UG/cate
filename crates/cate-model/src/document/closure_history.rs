@@ -24,7 +24,11 @@ impl PanelClosure {
             .filter(|(_, panel)| panel.kind == PanelKind::Terminal)
     }
     fn incident(&self, relation: &Relation) -> bool {
-        self.panels.contains_key(&relation.from) || self.panels.contains_key(&relation.to)
+        let held = |end: &RelationEnd| match end {
+            RelationEnd::Panel { id } => self.panels.contains_key(id),
+            end => self.canvases.values().any(|canvas| canvas.has_end(end)),
+        };
+        held(&relation.from) || held(&relation.to)
     }
 
     fn valid(&self, terminal: bool) -> bool {
@@ -172,16 +176,7 @@ impl Document {
                     (id.clone(), panel)
                 }));
             candidate.canvases.extend(closure.canvases.clone());
-            for (id, relation) in &closure.relations {
-                if candidate.panels.contains_key(&relation.from)
-                    && candidate.panels.contains_key(&relation.to)
-                {
-                    candidate
-                        .relations
-                        .entry(id.clone())
-                        .or_insert_with(|| relation.clone());
-                }
-            }
+            candidate.restore_relations(&closure.relations);
         } else {
             if closure
                 .panels

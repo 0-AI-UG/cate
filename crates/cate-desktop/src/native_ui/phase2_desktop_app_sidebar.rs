@@ -84,12 +84,14 @@ fn split_workspace() -> Document {
                         node("n2", "node-stack-2", "e1"),
                     ]
                     .into(),
+                    ..Default::default()
                 },
             ),
             (
                 CanvasId::new("cv2").unwrap(),
                 Canvas {
                     nodes: [node("n3", "node-stack-3", "t2")].into(),
+                    ..Default::default()
                 },
             ),
         ]

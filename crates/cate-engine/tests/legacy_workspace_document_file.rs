@@ -186,8 +186,8 @@ async fn dependent_relation_batch_is_validated_once_and_duplicate_does_not_repea
         .unwrap();
     let relation_id = RelationId::new("relation").unwrap();
     let relation = Relation {
-        from: source,
-        to: destination.clone(),
+        from: source.into(),
+        to: destination.clone().into(),
         from_side: None,
         to_side: None,
         waypoint: None,
@@ -201,7 +201,7 @@ async fn dependent_relation_batch_is_validated_once_and_duplicate_does_not_repea
             .handle
             .apply(make(2, vec![add_relation.clone()]))
             .await,
-        Err(DocumentCommandError::InvalidBatch(_))
+        Err(DocumentCommandError::Gone(_))
     ));
     assert_eq!(owner.handle.snapshot().await.unwrap().sequence, 1);
     assert_eq!(guard.0.lock().unwrap().len(), 1);

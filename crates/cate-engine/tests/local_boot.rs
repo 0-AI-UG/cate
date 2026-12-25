@@ -1134,8 +1134,8 @@ fn executable_persists_resized_mini_docks_and_closes_a_detached_window_with_all_
                 Operation::AddRelation {
                     id: cate_model::RelationId::new("linked").unwrap(),
                     relation: cate_model::Relation {
-                        from: id("a"),
-                        to: id("b"),
+                        from: id("a").into(),
+                        to: id("b").into(),
                         from_side: None,
                         to_side: None,
                         waypoint: None,

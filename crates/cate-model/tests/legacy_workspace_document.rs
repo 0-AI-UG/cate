@@ -1,7 +1,7 @@
 use cate_model::{
-    Axis, Batch, CanvasId, DockId, Document, DocumentError, NodeId, Operation, Panel, PanelId,
-    PanelKind, Placement, PlacementTarget, Rect, Relation, RelationId, WindowId, WindowPlace,
-    Worktree, WorktreeId, WorktreeStatus,
+    Axis, Batch, CanvasId, CanvasItem, CanvasItemId, CanvasNote, DockId, Document, DocumentError,
+    NodeId, NoteId, Operation, Panel, PanelId, PanelKind, Placement, PlacementTarget, Rect,
+    Relation, RelationEnd, RelationId, WindowId, WindowPlace, Worktree, WorktreeId, WorktreeStatus,
 };
 use serde_json::json;
 
@@ -202,8 +202,8 @@ fn vanished_document_targets_have_a_distinct_disposition_from_invalid_edits() {
             Operation::AddRelation {
                 id: RelationId::new("link").unwrap(),
                 relation: Relation {
-                    from: panel_id("main"),
-                    to: panel_id("right"),
+                    from: panel_id("main").into(),
+                    to: panel_id("right").into(),
                     from_side: None,
                     to_side: None,
                     waypoint: None,
@@ -667,7 +667,7 @@ fn persisted_document_shape_and_placement_corruption_are_rejected() {
     );
     let mut broken = valid.clone();
     broken["relations"]["invalid"] = json!({
-        "from": "main", "to": "missing",
+        "from": {"kind": "panel", "id": "main"}, "to": {"kind": "panel", "id": "missing"},
         "fromSide": null, "toSide": null, "waypoint": null
     });
     assert!(
@@ -790,6 +790,22 @@ fn seeded_mixed_batches_preserve_invariants_and_roll_back_failures() {
     let checkout = WorktreeId::new("checkout").unwrap();
     let link = RelationId::new("link").unwrap();
     let scratch = WindowId::new("scratch").unwrap();
+    let canvas = CanvasId::new("canvas").unwrap();
+    let add_note = |name: &str, step: u32| Operation::AddItem {
+        canvas: canvas.clone(),
+        item: CanvasItem::Note {
+            id: NoteId::new(name).unwrap(),
+            note: CanvasNote {
+                rect: Rect {
+                    x: f64::from(step),
+                    ..rect()
+                },
+                text: format!("note {step}"),
+                color: None,
+                author: None,
+            },
+        },
+    };
     for seed in 1_u64..=40 {
         let mut random = seed;
         let mut document = window_and_canvas();
@@ -814,7 +830,8 @@ fn seeded_mixed_batches_preserve_invariants_and_roll_back_failures() {
             let name = format!("candidate-{step}");
             let document_before = document.clone();
             let id = panel_id("main");
-            let change = match (random >> 32) % 21 {
+            let mark = format!("mark-{}", step % 2);
+            let change = match (random >> 32) % 26 {
                 0 => vec![create(&name, tab("anchor-stack", 0))],
                 1 => vec![Operation::SetTitle { id, title: name }],
                 2 => vec![Operation::MovePanel {
@@ -881,8 +898,8 @@ fn seeded_mixed_batches_preserve_invariants_and_roll_back_failures() {
                 16 => vec![Operation::AddRelation {
                     id: link.clone(),
                     relation: Relation {
-                        from: id,
-                        to: panel_id("node-panel"),
+                        from: id.into(),
+                        to: panel_id("node-panel").into(),
                         from_side: None,
                         to_side: None,
                         waypoint: None,
@@ -913,6 +930,44 @@ fn seeded_mixed_batches_preserve_invariants_and_roll_back_failures() {
                         expected: Some(Box::new(expected)),
                     }]
                 }
+                20 => vec![add_note(&mark, step), add_note("other-mark", step)],
+                21 => vec![Operation::UpdateItem {
+                    canvas: canvas.clone(),
+                    patch: cate_model::CanvasItemPatch::Note {
+                        id: NoteId::new(&mark).unwrap(),
+                        patch: cate_model::NotePatch {
+                            text: Some(name),
+                            ..Default::default()
+                        },
+                    },
+                }],
+                22 => vec![Operation::RemoveItem {
+                    canvas: canvas.clone(),
+                    item: CanvasItemId::Note {
+                        id: NoteId::new(&mark).unwrap(),
+                    },
+                }],
+                23 => vec![Operation::AddRelation {
+                    id: RelationId::new(format!("line-{step}")).unwrap(),
+                    relation: Relation {
+                        from: RelationEnd::Note {
+                            id: NoteId::new(&mark).unwrap(),
+                        },
+                        to: id.into(),
+                        from_side: None,
+                        to_side: None,
+                        waypoint: None,
+                    },
+                }],
+                24 => match document.canvases[&canvas].items().next() {
+                    Some(item) => vec![Operation::CompareItem {
+                        canvas: canvas.clone(),
+                        expected: Some(Box::new(item)),
+                        replacement: None,
+                        relations: Default::default(),
+                    }],
+                    None => vec![add_note(&mark, step)],
+                },
                 _ => vec![remove("scratch-panel")],
             };
             let request = batch(change);

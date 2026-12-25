@@ -68,19 +68,13 @@ impl RelationWrites {
             return Err("The relation changed. Reopen it before editing.");
         }
         if change.expected.is_none() {
-            let takes_part = |panel| {
-                document
-                    .panels
-                    .get(panel)
-                    .is_some_and(|panel: &cate_model::Panel| panel.kind.takes_part_in_relations())
-            };
             if let Some(relation) = &change.replacement
-                && !(takes_part(&relation.from) && takes_part(&relation.to))
+                && !document.may_relate(&relation.from, &relation.to)
             {
-                return Err("Only Terminal, Files, Browser and Review panels can be related.");
+                return Err("Context can only flow into a terminal.");
             }
-            // A pair has one relation: connecting it again keeps that
-            // relation with the new sides, turned to the new direction.
+            // Connecting what is already connected that way keeps the relation
+            // with the new sides.
             if let Some(relation) = &mut change.replacement
                 && let Some((id, existing)) =
                     document.relation_between(&relation.from, &relation.to)
@@ -159,22 +153,16 @@ pub fn submit_context_mode(
         .is_ok()
 }
 
-/// An existing relation connected again as `requested` (legacy
-/// `addRelation`): the same direction keeps it unless new sides are given;
-/// the other direction turns it around, keeping its waypoint.
+/// An existing relation connected again as `requested`: new sides replace the
+/// old ones, and its waypoint stays.
 fn reconnected(existing: &Relation, requested: &Relation) -> Relation {
-    if existing.from == requested.from
-        && requested.from_side.is_none()
-        && requested.to_side.is_none()
-    {
+    if requested.from_side.is_none() && requested.to_side.is_none() {
         return existing.clone();
     }
     Relation {
-        from: requested.from.clone(),
-        to: requested.to.clone(),
         from_side: requested.from_side,
         to_side: requested.to_side,
-        waypoint: existing.waypoint,
+        ..existing.clone()
     }
 }
 
@@ -185,8 +173,8 @@ mod reconnect_tests {
 
     fn relation(from: &str, to: &str, sides: (Option<Side>, Option<Side>)) -> Relation {
         Relation {
-            from: PanelId::new(from).unwrap(),
-            to: PanelId::new(to).unwrap(),
+            from: PanelId::new(from).unwrap().into(),
+            to: PanelId::new(to).unwrap().into(),
             from_side: sides.0,
             to_side: sides.1,
             waypoint: None,
@@ -195,29 +183,15 @@ mod reconnect_tests {
 
     #[test]
     fn connecting_a_pair_again_updates_its_sides() {
-        let existing = relation("a", "b", (None, None));
+        let mut existing = relation("a", "b", (None, None));
         assert_eq!(
             reconnected(&existing, &relation("a", "b", (None, None))),
             existing
         );
-        let sides = (Some(Side::Right), Some(Side::Left));
-        assert_eq!(
-            reconnected(&existing, &relation("a", "b", sides)),
-            relation("a", "b", sides)
-        );
-    }
-
-    #[test]
-    fn turns_a_relation_around_when_the_pair_is_connected_the_other_way() {
-        let mut existing = relation("a", "b", (Some(Side::Right), Some(Side::Left)));
         existing.waypoint = Some(Point { x: 5.0, y: 6.0 });
-        let turned = reconnected(&existing, &relation("b", "a", (Some(Side::Top), None)));
-        let mut expected = relation("b", "a", (Some(Side::Top), None));
+        let sides = (Some(Side::Right), Some(Side::Left));
+        let mut expected = relation("a", "b", sides);
         expected.waypoint = existing.waypoint;
-        assert_eq!(turned, expected);
-        let back = reconnected(&turned, &relation("a", "b", (None, None)));
-        let mut expected = relation("a", "b", (None, None));
-        expected.waypoint = existing.waypoint;
-        assert_eq!(back, expected);
+        assert_eq!(reconnected(&existing, &relation("a", "b", sides)), expected);
     }
 }

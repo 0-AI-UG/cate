@@ -1149,12 +1149,11 @@ async fn serve_mobile_swift_direct_fixture() {
                             assert_eq!(
                                 created,
                                 &cate_model::Relation {
-                                    from: primary_panel.clone(),
-                                    to: terminal_panel.clone(),
+                                    from: primary_panel.clone().into(),
+                                    to: terminal_panel.clone().into(),
                                     from_side: None,
                                     to_side: None,
-                                    waypoint: None,
-                                }
+                                    waypoint: None, }
                             );
                             assert!(relations.next().is_none());
                             relation = Some(id.clone());

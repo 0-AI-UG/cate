@@ -1,12 +1,14 @@
 use super::{DocumentProjection, EditState, LocalEditId, ProjectionError};
 use cate_model::{
-    Batch, CanvasId, CanvasRectChange, Document, EpochId, Operation, Panel, PanelKind,
-    ResizeAnchors, TerminalCloseReceipt,
+    Batch, CanvasId, CanvasItemPatch, CanvasRectChange, Document, EpochId, Operation, Panel,
+    PanelKind, Relation, RelationId, ResizeAnchors, TerminalCloseReceipt,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const MAX_HISTORY: usize = 64;
-const MAX_INVERSE_BYTES: usize = 64 * 1024;
+/// The largest batch the runtime takes: a closed canvas comes back with the
+/// text of its notes.
+const MAX_INVERSE_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayoutHistoryDirection {
@@ -294,8 +296,34 @@ fn invert(
     let mut nodes = BTreeMap::<_, Option<ResizeAnchors>>::new();
     let mut titles = BTreeSet::new();
     let mut relations = BTreeSet::new();
+    let mut items = BTreeSet::new();
     for operation in operations {
         match operation {
+            Operation::AddItem { canvas, item } if direction.is_none() => {
+                items.insert((canvas, item.id()));
+            }
+            Operation::UpdateItem { canvas, patch } if direction.is_none() => {
+                items.insert((canvas, patch.id()));
+            }
+            Operation::RemoveItem { canvas, item } if direction.is_none() => {
+                items.insert((canvas, item.clone()));
+            }
+            Operation::CompareItem {
+                canvas,
+                expected,
+                replacement,
+                ..
+            } if direction.is_some() => {
+                let named = expected.iter().chain(replacement);
+                items.extend(named.map(|item| (canvas, item.id())));
+            }
+            Operation::CompareItemFields {
+                canvas,
+                replacement,
+                ..
+            } if direction.is_some() => {
+                items.insert((canvas, replacement.id()));
+            }
             Operation::MovePanel { id, .. } if direction.is_none() => {
                 panels.insert(id.clone());
             }
@@ -453,15 +481,33 @@ fn invert(
             replacement: replacement.clone(),
         })
     }));
-    operations.extend(relations.into_iter().filter_map(|id| {
-        let replacement = before.relations.get(id);
-        let expected = after.relations.get(id);
-        (replacement != expected).then(|| Operation::CompareRelation {
-            id: id.clone(),
-            expected: expected.cloned().map(Box::new),
-            replacement: replacement.cloned().map(Box::new),
-        })
+    // Items before the relations that end at them.
+    operations.extend(items.into_iter().filter_map(|(canvas, id)| {
+        let item = |document: &Document| document.canvases.get(canvas)?.item(&id);
+        let canvas = canvas.clone();
+        match (item(after), item(before)) {
+            (Some(current), Some(previous)) => Some(Operation::CompareItemFields {
+                canvas,
+                expected: Box::new(CanvasItemPatch::between(&previous, &current)?),
+                replacement: Box::new(CanvasItemPatch::between(&current, &previous)?),
+            }),
+            (None, None) => None,
+            (expected, replacement) => Some(Operation::CompareItem {
+                canvas,
+                relations: match replacement {
+                    Some(_) => removed_relations(before, after),
+                    None => BTreeMap::new(),
+                },
+                expected: expected.map(Box::new),
+                replacement: replacement.map(Box::new),
+            }),
+        }
     }));
+    operations.extend(
+        relations
+            .into_iter()
+            .filter_map(|id| relation_inverse(before, after, id)),
+    );
 
     let inverse = Batch {
         operations,
@@ -474,6 +520,22 @@ fn invert(
         }
     }
     Some(inverse.operations)
+}
+
+fn removed_relations(before: &Document, after: &Document) -> BTreeMap<RelationId, Relation> {
+    let mut removed = before.relations.clone();
+    removed.retain(|id, _| !after.relations.contains_key(id));
+    removed
+}
+
+fn relation_inverse(before: &Document, after: &Document, id: &RelationId) -> Option<Operation> {
+    let replacement = before.relations.get(id);
+    let expected = after.relations.get(id);
+    (replacement != expected).then(|| Operation::CompareRelation {
+        id: id.clone(),
+        expected: expected.cloned().map(Box::new),
+        replacement: replacement.cloned().map(Box::new),
+    })
 }
 
 /// Inverses for panel record replacements, panel worktree bindings and
@@ -505,8 +567,14 @@ fn invert_records(
             Operation::CompareWorktree { id, .. } if direction.is_some() => {
                 worktrees.insert(id);
             }
+            // The lines a panel lost or that turned round as it became
+            // another kind.
+            Operation::CompareRelation { .. } if direction.is_some() => {}
             _ => return None,
         }
+    }
+    if panels.is_empty() && worktrees.is_empty() {
+        return None;
     }
     let mut inverse = Vec::new();
     for id in panels {
@@ -540,6 +608,13 @@ fn invert_records(
             });
         }
     }
+    let relations: BTreeSet<_> = before
+        .relations
+        .keys()
+        .chain(after.relations.keys())
+        .collect();
+    let relations = relations.into_iter();
+    inverse.extend(relations.filter_map(|id| relation_inverse(before, after, id)));
     Some(inverse)
 }
 

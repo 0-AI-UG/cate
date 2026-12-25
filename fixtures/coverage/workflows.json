@@ -27991,7 +27991,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
-          "test": "generated_native_prompt_sends_nothing_for_a_connection_drawn_toward_the_terminal"
+          "test": "generated_native_prompt_sends_nothing_for_a_connection_that_leaves_the_terminal"
         }
       ],
       "targets": [
@@ -28129,7 +28129,7 @@
       "foundation_tests": [
         {
           "path": "crates/cate-model/src/relations.rs",
-          "test": "sends_the_graph_up_to_and_including_the_next_terminals"
+          "test": "a_prompt_names_the_panels_connected_to_its_terminal"
         }
       ]
     },
@@ -44858,7 +44858,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/e2e/driver/relations.rs",
-          "test": "a_line_lights_up_with_its_panels_under_the_pointer_and_for_its_selected_source"
+          "test": "a_line_lights_up_with_its_panels_under_the_pointer_and_for_either_selected_end"
         },
         {
           "source": {
@@ -45012,7 +45012,7 @@
       "foundation_tests": [
         {
           "path": "crates/cate-desktop/src/layout/relations.rs",
-          "test": "projects_one_line_in_view_for_each_pair_of_nodes"
+          "test": "projects_one_line_in_view_for_each_pair_of_nodes_and_direction"
         },
         {
           "path": "crates/cate-desktop/src/layout/relations.rs",
@@ -63729,7 +63729,7 @@
         },
         {
           "path": "crates/cate-model/tests/document.rs",
-          "test": "document_relations_allow_loops_and_reject_a_pair_connected_in_either_direction"
+          "test": "document_relations_allow_loops_and_one_line_in_each_direction"
         }
       ],
       "reason": "Electron main changed this source. Reverify Rust parity against the updated scenarios."
@@ -68736,11 +68736,11 @@
       "foundation_tests": [
         {
           "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
-          "test": "each_native_panel_pair_can_be_connected_and_reopened"
+          "test": "only_what_gives_and_what_receives_context_may_be_connected"
         },
         {
           "path": "crates/cate-model/tests/document.rs",
-          "test": "document_relations_allow_loops_and_reject_a_pair_connected_in_either_direction"
+          "test": "document_relations_allow_loops_and_one_line_in_each_direction"
         }
       ]
     },

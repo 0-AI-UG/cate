@@ -336,6 +336,7 @@ fn the_canvas_projection_keeps_common_nodes_through_a_same_size_visibility_swap(
             )
         })
         .collect(),
+        ..Default::default()
     };
     let frame_ids = |viewport: CanvasViewport, width| {
         viewport

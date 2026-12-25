@@ -34,8 +34,8 @@ fn an_attached_terminal_persists_each_explicit_relation_context_mode() {
                         id: RelationId::new("attached-docs").unwrap(),
                         expected: None,
                         replacement: Some(Box::new(Relation {
-                            from: source.clone(),
-                            to: docs,
+                            from: docs.into(),
+                            to: source.clone().into(),
                             from_side: None,
                             to_side: None,
                             waypoint: None,

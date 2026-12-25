@@ -1750,6 +1750,11 @@ impl Owner {
                 error => CommandError::InvalidBatch(error.to_string()),
             })?;
         let (known, changed) = (&self.state.document, &next.document);
+        if !known.may_become(changed) {
+            return Err(CommandError::InvalidBatch(
+                "context flows into terminals and areas only".into(),
+            ));
+        }
         let reserved = self.reserved_worktrees().is_some_and(|reserved| {
             known.worktrees != changed.worktrees
                 || changed.panels.iter().any(|(id, panel)| {

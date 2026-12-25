@@ -114,10 +114,10 @@ fn two_panels() -> Document {
 }
 
 #[test]
-fn document_relations_allow_loops_and_reject_a_pair_connected_in_either_direction() {
+fn document_relations_allow_loops_and_one_line_in_each_direction() {
     let relation = |from, to| Relation {
-        from: p(from),
-        to: p(to),
+        from: p(from).into(),
+        to: p(to).into(),
         from_side: None,
         to_side: None,
         waypoint: None,
@@ -135,11 +135,12 @@ fn document_relations_allow_loops_and_reject_a_pair_connected_in_either_directio
             add("two", relation("b", "c")),
             // Several panels may form a loop.
             add("three", relation("c", "a")),
+            // Two panels may give each other context.
+            add("back", relation("b", "a")),
         ],
     );
     let before = document.clone();
-    let duplicate =
-        DocumentError::InvalidDocument("panel relation endpoints are already connected");
+    let duplicate = DocumentError::InvalidDocument("relation ends are already connected");
     for (from, to) in [("a", "b"), ("b", "a")] {
         let duplicate_batch = batch(vec![
             Operation::SetTitle {
@@ -160,13 +161,13 @@ fn document_relations_allow_loops_and_reject_a_pair_connected_in_either_directio
     let mut stored = document.clone();
     stored
         .relations
-        .insert(RelationId::new("reverse").unwrap(), relation("b", "a"));
+        .insert(RelationId::new("again").unwrap(), relation("b", "a"));
     let persisted: Document =
         serde_json::from_slice(&serde_json::to_vec(&stored).unwrap()).unwrap();
     assert_eq!(persisted.validate(), Err(duplicate));
 
     let untyped = serde_json::from_value::<Relation>(serde_json::json!({
-        "from": "a", "to": "b", "kind": "use", "label": null,
+        "from": {"kind": "panel", "id": "a"}, "to": {"kind": "panel", "id": "b"}, "kind": "use", "label": null,
         "fromSide": null, "toSide": null, "waypoint": null,
     }));
     assert!(untyped.is_err(), "a relation carries no kind or label");
@@ -175,11 +176,12 @@ fn document_relations_allow_loops_and_reject_a_pair_connected_in_either_directio
 #[test]
 fn document_relations_have_one_id_per_pair_and_allow_geometry_updates() {
     let mut document = two_panels();
+    document.panels.get_mut(&p("b")).unwrap().kind = PanelKind::Terminal;
     let id = RelationId::new("r1").unwrap();
     let duplicate = RelationId::new("r2").unwrap();
     let original = Relation {
-        from: p("a"),
-        to: p("b"),
+        from: p("a").into(),
+        to: p("b").into(),
         from_side: None,
         to_side: None,
         waypoint: None,
@@ -199,8 +201,7 @@ fn document_relations_have_one_id_per_pair_and_allow_geometry_updates() {
         ..original.clone()
     };
     let before = document.clone();
-    let invalid_pair =
-        DocumentError::InvalidDocument("panel relation endpoints are already connected");
+    let invalid_pair = DocumentError::InvalidDocument("relation ends are already connected");
     assert_eq!(
         document.apply_batch(
             &batch(vec![Operation::AddRelation {
@@ -335,8 +336,8 @@ fn canvas_document() -> Document {
             Operation::AddRelation {
                 id: RelationId::new("relation").unwrap(),
                 relation: Relation {
-                    from: p("a"),
-                    to: p("external"),
+                    from: p("a").into(),
+                    to: p("external").into(),
                     from_side: None,
                     to_side: None,
                     waypoint: None,
@@ -1619,6 +1620,7 @@ fn oversized_batches_and_deep_docks_fail_before_guards_or_mutation() {
 #[test]
 fn replacement_keeps_identity_placement_and_edges_and_exposes_whole_resource_retirement() {
     let mut document = canvas_document();
+    document.panels.get_mut(&p("external")).unwrap().kind = PanelKind::Terminal;
     let placements = document.placements().unwrap();
     let relations = document.relations.clone();
     let mut replacement = panel(PanelKind::Browser);

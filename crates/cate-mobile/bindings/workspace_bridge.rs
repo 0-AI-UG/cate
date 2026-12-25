@@ -283,12 +283,14 @@ pub struct WorkspaceRelationRow {
 }
 
 impl WorkspaceRelationRow {
-    fn from_confirmed(id: &RelationId, relation: &Relation) -> Self {
-        Self {
+    /// None for a line that starts or ends at an area, a note or a skill,
+    /// which this client does not show.
+    fn from_confirmed(id: &RelationId, relation: &Relation) -> Option<Self> {
+        Some(Self {
             id: id.as_str().to_owned(),
-            from_panel: relation.from.as_str().to_owned(),
-            to_panel: relation.to.as_str().to_owned(),
-        }
+            from_panel: relation.from.panel()?.as_str().to_owned(),
+            to_panel: relation.to.panel()?.as_str().to_owned(),
+        })
     }
 }
 
@@ -970,7 +972,7 @@ impl WorkspaceControl {
                     .document
                     .relations
                     .iter()
-                    .map(|(id, relation)| WorkspaceRelationRow::from_confirmed(id, relation))
+                    .filter_map(|(id, relation)| WorkspaceRelationRow::from_confirmed(id, relation))
                     .collect(),
             })
         })
@@ -989,7 +991,8 @@ impl WorkspaceControl {
             .map(|id| Arc::new(WorkspaceTerminalView { id, attachment })))
     }
 
-    /// Queue a new relation between two panels in the displayed document.
+    /// Queue a new relation between two panels in the displayed document, the
+    /// way context can flow between them.
     pub fn create_relation(
         &self,
         attachment: Arc<WorkspaceAttachment>,
@@ -1011,22 +1014,23 @@ impl WorkspaceControl {
             if !control.ready()
                 || version.epoch != confirmed.epoch.as_str()
                 || version.sequence != confirmed.sequence
-                || !confirmed.document.panels.contains_key(&from)
-                || !confirmed.document.panels.contains_key(&to)
             {
                 return false;
             }
+            let (from, to) = (from.into(), to.into());
+            let Some((from, to)) = confirmed.document.relation_way(&from, &to) else {
+                return false;
+            };
             control
                 .submit(Batch {
                     operations: vec![Operation::AddRelation {
                         id,
                         relation: Relation {
-                            from,
-                            to,
+                            from: from.clone(),
+                            to: to.clone(),
                             from_side: None,
                             to_side: None,
-                            waypoint: None,
-                        },
+                            waypoint: None, },
                     }],
                     discard: Default::default(),
                 })
@@ -1063,17 +1067,17 @@ impl WorkspaceControl {
             .with_attachment(&attachment, |control| {
                 let document = &control.document().projection()?.confirmed().document;
                 let current = document.relations.get(&relation)?;
-                if observed != WorkspaceRelationRow::from_confirmed(&relation, current) {
+                if Some(observed) != WorkspaceRelationRow::from_confirmed(&relation, current) {
                     return None;
                 }
-                let panel = document.panels.get(&current.to)?;
+                let target = current.to.panel()?.clone();
+                let panel = document.panels.get(&target)?;
                 if worktree
                     .as_ref()
                     .is_some_and(|selected| panel.worktree.as_ref() != Some(selected))
                 {
                     return None;
                 }
-                let target = current.to.clone();
                 if let Some(view) = displayed {
                     return (attachment.matches(&view.attachment)
                         && control.retains_terminal(&target, view.id))
@@ -1659,7 +1663,7 @@ impl WorkspaceControl {
             };
             if version.epoch != confirmed.epoch.as_str()
                 || version.sequence != confirmed.sequence
-                || observed != WorkspaceRelationRow::from_confirmed(&id, relation)
+                || Some(observed) != WorkspaceRelationRow::from_confirmed(&id, relation)
                 || projection.visible().relations.get(&id) != Some(relation)
             {
                 return false;

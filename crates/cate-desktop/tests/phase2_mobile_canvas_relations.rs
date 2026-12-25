@@ -63,13 +63,14 @@ fn document() -> (Document, CanvasId, RelationId) {
             ]
             .into_iter()
             .collect(),
+            ..Default::default()
         },
     );
     document.relations.insert(
         relation.clone(),
         Relation {
-            from: PanelId::new("a").unwrap(),
-            to: PanelId::new("b").unwrap(),
+            from: PanelId::new("a").unwrap().into(),
+            to: PanelId::new("b").unwrap().into(),
             from_side: Some(Side::Right),
             to_side: None,
             waypoint: None,
@@ -114,14 +115,15 @@ fn a_relation_between_separate_canvases_is_retained_without_a_drawn_curve() {
         &CanvasId::new("other-canvas").unwrap(),
         Canvas {
             nodes: [(node_id, node)].into_iter().collect(),
+            ..Default::default()
         },
     );
 
     document.validate().unwrap();
     assert_eq!(document.relations.len(), 1);
     let relation = &document.relations[&id];
-    assert_eq!(relation.from, PanelId::new("a").unwrap());
-    assert_eq!(relation.to, PanelId::new("b").unwrap());
+    assert_eq!(relation.from, PanelId::new("a").unwrap().into());
+    assert_eq!(relation.to, PanelId::new("b").unwrap().into());
     for canvas in document.canvases.values() {
         assert!(
             viewport()

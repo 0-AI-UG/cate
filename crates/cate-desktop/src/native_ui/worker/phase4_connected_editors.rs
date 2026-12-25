@@ -153,8 +153,7 @@ async fn connected_editor(opened: Option<&str>) {
 
             let id = RelationId::new("agent-context").unwrap();
             let relation = Relation {
-                from: terminal, to: panel.clone(), from_side: None, to_side: None, waypoint: None,
-            };
+                from: panel.clone().into(), to: terminal.into(), from_side: None, to_side: None, waypoint: None, };
             let (reply, result) = tokio::sync::oneshot::channel();
             requests.send(Request::Relation {
                 folder: folder.clone(),

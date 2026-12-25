@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - Window layouts in the Rust desktop belong to each device. Splitting or arranging a window no longer changes it for everyone else in the workspace, and it is still split after a restart. A panel you close and bring back with Undo returns to its pane.
 - A new panel in the Rust desktop opens right after the panel you are in, when it goes into a window.
+- A connection in the Rust desktop says where context goes: an agent gets what the arrow points into its terminal, and only that. A line between a terminal and another panel points at the terminal, however it was drawn, and two terminals can have one line each way. Selecting a panel lights up what flows into it and out of it.
 - Review in the Rust desktop lists the changes by terminal, then file, then edit. Each level opens and closes, a file shows the sum of its edits, and an edit shows its commit and time. Many diffs can be open at once, and what is open stays open while new edits arrive.
 - Review in the Rust desktop shows the whole recorded history. Its list, its totals and its search cover every edit, not only the latest ones.
 - In Review of the Rust desktop, the arrow keys, Home, End, Enter and Space move through the changes and open and close them, and Escape leaves the search.

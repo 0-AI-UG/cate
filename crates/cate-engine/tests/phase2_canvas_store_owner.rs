@@ -93,6 +93,7 @@ fn viewport_projection_reuses_visible_node_records_after_pan_and_zoom() {
     };
     let canvas = Canvas {
         nodes: [node("first", 120.0), node("second", 360.0)].into(),
+        ..Default::default()
     };
     let origin = CanvasViewport::new(Point { x: 0.0, y: 0.0 }, 1.0, 1000.0, 800.0).unwrap();
     let pan = origin.pan_by(Point { x: 10.0, y: 20.0 }).unwrap();

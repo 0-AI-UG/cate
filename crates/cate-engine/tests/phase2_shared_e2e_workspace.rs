@@ -1673,8 +1673,8 @@ async fn native_relation_mutations_preserve_editable_text_and_read_only_image_ow
             Operation::AddRelation {
                 id: links[index].clone(),
                 relation: Relation {
-                    from: terminal.clone(),
-                    to: editor,
+                    from: editor.into(),
+                    to: terminal.clone().into(),
                     from_side: None,
                     to_side: None,
                     waypoint: None,
@@ -1698,7 +1698,7 @@ async fn native_relation_mutations_preserve_editable_text_and_read_only_image_ow
     assert!(!text_head.read_only);
     let observed = durable_document(&mut workspace.b, 1).await.document;
     let text_link = observed.relations[&links[0]].clone();
-    assert_eq!(observed.relations[&links[1]].from, terminal);
+    assert_eq!(observed.relations[&links[1]].to, terminal.into());
 
     for (sequence, mutation) in [
         (

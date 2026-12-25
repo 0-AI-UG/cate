@@ -189,6 +189,7 @@ fn document_with_detached_canvas() -> Document {
                     },
                 )]
                 .into(),
+                ..Default::default()
             },
         )]
         .into(),

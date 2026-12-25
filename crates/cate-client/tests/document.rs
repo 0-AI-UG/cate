@@ -1437,9 +1437,13 @@ fn undo_restores_a_relation_changed_by_choosing_its_pair_again() {
         unreachable!()
     };
     *target = PlacementTarget::window(WindowId::main());
+    let Operation::CreatePanel { panel, .. } = &mut second.operations[0] else {
+        unreachable!()
+    };
+    panel.kind = PanelKind::Terminal;
     let original = Relation {
-        from: PanelId::new("a").unwrap(),
-        to: PanelId::new("b").unwrap(),
+        from: PanelId::new("a").unwrap().into(),
+        to: PanelId::new("b").unwrap().into(),
         from_side: None,
         to_side: None,
         waypoint: None,
@@ -1452,13 +1456,11 @@ fn undo_restores_a_relation_changed_by_choosing_its_pair_again() {
     base.document.apply_batch(&second, |_| Ok(())).unwrap();
     let mut client = DocumentProjection::new(ClientId::new("me").unwrap(), base).unwrap();
 
-    // The same pair from its other end, with sides: one connection, updated.
+    // The same pair with sides: one connection, updated.
     let reselected = Relation {
-        from: original.to.clone(),
-        to: original.from.clone(),
         from_side: Some(cate_model::Side::Left),
         to_side: Some(cate_model::Side::Right),
-        waypoint: None,
+        ..original.clone()
     };
     client
         .submit(batch(Operation::CompareRelation {

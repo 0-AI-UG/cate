@@ -77,8 +77,8 @@ impl Document {
             return Err(invalid("canvas has no owning panel"));
         }
         for (canvas_id, canvas) in &self.canvases {
-            if canvas.nodes.len() > MAX_PANELS {
-                return Err(invalid("too many canvas nodes"));
+            if canvas.nodes.len() > MAX_PANELS || canvas.items().count() > MAX_PANELS {
+                return Err(invalid("too many canvas nodes or items"));
             }
             for (node_id, node) in &canvas.nodes {
                 if !nodes.insert(node_id.clone()) || !node.rect.is_valid() {
@@ -115,6 +115,7 @@ impl Document {
         {
             return Err(invalid("each panel must have exactly one placement"));
         }
+        self.validate_items()?;
         self.validate_relations()?;
         for worktree in self.worktrees.values() {
             if worktree.path.is_empty()
@@ -130,32 +131,6 @@ impl Document {
             }
         }
         Ok(placements)
-    }
-
-    /// Relations are untyped connections: loops are allowed, and a pair
-    /// shares one connection whichever end it was drawn from.
-    fn validate_relations(&self) -> Result<(), DocumentError> {
-        let mut pairs = BTreeSet::<(&PanelId, &PanelId)>::new();
-        for relation in self.relations.values() {
-            if relation.from == relation.to
-                || !self.panels.contains_key(&relation.from)
-                || !self.panels.contains_key(&relation.to)
-                || relation
-                    .waypoint
-                    .is_some_and(|point| !point.x.is_finite() || !point.y.is_finite())
-            {
-                return Err(invalid("invalid panel relation"));
-            }
-            let pair = if relation.from < relation.to {
-                (&relation.from, &relation.to)
-            } else {
-                (&relation.to, &relation.from)
-            };
-            if !pairs.insert(pair) {
-                return Err(invalid("panel relation endpoints are already connected"));
-            }
-        }
-        Ok(())
     }
 
     pub fn placements(&self) -> Result<BTreeMap<PanelId, Placement>, DocumentError> {

@@ -844,8 +844,8 @@ fn seed_native_desktop_canvas_fixture() {
                         id: RelationId::new("fixture-context-attachment").unwrap(),
                         expected: None,
                         replacement: Some(Box::new(Relation {
-                            from: terminal,
-                            to: docs,
+                            from: docs.into(),
+                            to: terminal.into(),
                             from_side: None,
                             to_side: None,
                             waypoint: None,
@@ -1893,7 +1893,7 @@ fn quarantined_document_warning_is_retained_for_late_subscribers() {
 }
 
 #[test]
-fn cyclic_stored_relations_are_quarantined_intact_and_warn_after_restart() {
+fn repeated_stored_relations_are_quarantined_intact_and_warn_after_restart() {
     use cate_model::{Relation, RelationId};
 
     run(async {
@@ -1902,8 +1902,8 @@ fn cyclic_stored_relations_are_quarantined_intact_and_warn_after_restart() {
         let first = PanelId::new("a").unwrap();
         let second = PanelId::new("b").unwrap();
         let relation = |from: &PanelId, to: &PanelId| Relation {
-            from: from.clone(),
-            to: to.clone(),
+            from: from.clone().into(),
+            to: to.clone().into(),
             from_side: None,
             to_side: None,
             waypoint: None,
@@ -1913,7 +1913,8 @@ fn cyclic_stored_relations_are_quarantined_intact_and_warn_after_restart() {
             .apply(mutation("initial", "client", 1, 0, create("a")))
             .await
             .unwrap();
-        let panel = running.handle.snapshot().await.unwrap().document.panels[&first].clone();
+        let mut panel = running.handle.snapshot().await.unwrap().document.panels[&first].clone();
+        panel.kind = PanelKind::Terminal;
         running
             .handle
             .apply(mutation(
@@ -1955,8 +1956,8 @@ fn cyclic_stored_relations_are_quarantined_intact_and_warn_after_restart() {
             stored["document"]["relations"]["forward"],
             serde_json::to_value(relation(&first, &second)).unwrap()
         );
-        stored["document"]["relations"]["back"] =
-            serde_json::to_value(relation(&second, &first)).unwrap();
+        stored["document"]["relations"]["again"] =
+            serde_json::to_value(relation(&first, &second)).unwrap();
         let original_bytes = serde_json::to_vec_pretty(&stored).unwrap();
         fs::write(&file, &original_bytes).unwrap();
 

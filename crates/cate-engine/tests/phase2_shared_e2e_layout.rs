@@ -360,6 +360,147 @@ fn main_dock(client: &LocalReconnectSession) -> &Dock {
     &projection.window_docks()[&WindowId::main()]
 }
 
+/// No client draws them yet: they come from one that will.
+#[tokio::test]
+async fn areas_notes_skills_and_their_lines_are_shared_kept_and_come_back_with_their_canvas() {
+    use cate_model::{
+        AreaId, AreaPort, CanvasArea, CanvasItem, CanvasNote, CanvasSkill, CanvasSkillId, NoteId,
+        RelationEnd,
+    };
+    let mut pair = Pair::start().await;
+    pair.start_canvas().await;
+    let (area, note) = (AreaId::new("area").unwrap(), NoteId::new("note").unwrap());
+    let skill = CanvasSkillId::new("skill").unwrap();
+    let port = |port| RelationEnd::Area {
+        id: area.clone(),
+        port,
+    };
+    let relate = |name: &str, from: RelationEnd, to: RelationEnd| Operation::AddRelation {
+        id: RelationId::new(name).unwrap(),
+        relation: Relation {
+            from,
+            to,
+            from_side: None,
+            to_side: None,
+            waypoint: None,
+        },
+    };
+    let add = |item| Operation::AddItem {
+        canvas: canvas_id("canvas"),
+        item,
+    };
+    let agent = RelationEnd::from(panel_id("agent"));
+    pair.change(
+        Peer::A,
+        vec![
+            create("agent", PanelKind::Terminal, main_target()),
+            create(
+                "page",
+                PanelKind::Browser,
+                canvas_target("node", "stack", rect(100.0, 100.0)),
+            ),
+            add(CanvasItem::Area {
+                id: area.clone(),
+                area: CanvasArea {
+                    rect: rect(80.0, 60.0),
+                    title: "Review".into(),
+                    color: Some("1".into()),
+                    worktree: None,
+                },
+            }),
+            add(CanvasItem::Note {
+                id: note.clone(),
+                note: CanvasNote {
+                    rect: rect(900.0, 60.0),
+                    text: "Keep the old names".into(),
+                    color: None,
+                    author: None,
+                },
+            }),
+            add(CanvasItem::Skill {
+                id: skill.clone(),
+                skill: CanvasSkill {
+                    rect: rect(900.0, 600.0),
+                    names: vec!["tidy".into()],
+                    color: None,
+                },
+            }),
+            relate("inside", panel_id("page").into(), port(AreaPort::Out)),
+            relate("told", RelationEnd::Note { id: note }, port(AreaPort::In)),
+            relate("asked", port(AreaPort::Out), agent.clone()),
+            relate("knows", RelationEnd::Skill { id: skill }, agent.clone()),
+        ],
+    )
+    .await;
+
+    // A browser gets no context, whoever asks.
+    let refused = confirmed(&pair.b).clone();
+    let mutation = DocumentMutation {
+        epoch: refused.epoch.clone(),
+        base_sequence: refused.sequence,
+        key: OperationKey {
+            client: ClientId::new("another-client").unwrap(),
+            counter: 1,
+        },
+        batch: batch(vec![relate("wrong", agent, panel_id("page").into())]),
+    };
+    assert!(matches!(
+        pair.owner.apply(mutation).await,
+        Err(DocumentCommandError::InvalidBatch(_))
+    ));
+
+    // An edit of the canvas by the other client leaves them alone.
+    pair.change(
+        Peer::B,
+        vec![Operation::SetNodeRect {
+            canvas: canvas_id("canvas"),
+            node: node_id("node"),
+            rect: rect(120.0, 140.0),
+        }],
+    )
+    .await;
+    let kept = confirmed(&pair.a).document.clone();
+    assert_eq!(kept.canvases[&canvas_id("canvas")].items().count(), 3);
+    assert_eq!(kept.relations.len(), 4);
+
+    // Closing the canvas closes what is on it, and one Undo brings it back.
+    let before = confirmed(&pair.a).sequence;
+    pair.change(
+        Peer::A,
+        vec![Operation::RemovePanel {
+            id: panel_id("first-canvas"),
+        }],
+    )
+    .await;
+    assert!(confirmed(&pair.b).document.relations.is_empty());
+    pair.a
+        .submit_layout_history(LayoutHistoryDirection::Undo)
+        .unwrap();
+    await_sequence(&mut pair.a, before + 2).await;
+    await_sequence(&mut pair.b, before + 2).await;
+    assert_eq!(confirmed(&pair.b).document, kept);
+
+    // The stored file holds them as well.
+    assert_eq!(pair.owner.flush().await.unwrap(), before + 2);
+    let stored = stored_document(pair._fixture.root());
+    let read: cate_model::Document = serde_json::from_value(stored["document"].clone()).unwrap();
+    assert_eq!(read, kept);
+    pair.finish().await;
+}
+
+fn stored_document(folder: &Path) -> serde_json::Value {
+    fn find(folder: &Path) -> Option<PathBuf> {
+        fs::read_dir(folder).unwrap().flatten().find_map(|entry| {
+            let path = entry.path();
+            match entry.file_type().unwrap() {
+                kind if kind.is_dir() => find(&path),
+                _ => (entry.file_name() == "document.json").then_some(path),
+            }
+        })
+    }
+    serde_json::from_slice(&fs::read(find(folder).unwrap()).unwrap()).unwrap()
+}
+
 #[tokio::test]
 async fn either_client_can_move_and_resize_a_node_and_undo_belongs_to_the_author() {
     let mut pair = Pair::start().await;
@@ -694,8 +835,8 @@ async fn a_peer_observes_relation_creation_then_the_other_peers_label_kind_and_r
     .await;
     let id = RelationId::new("editor-context").unwrap();
     let context = Relation {
-        from: panel_id("terminal"),
-        to: panel_id("editor"),
+        from: panel_id("editor").into(),
+        to: panel_id("terminal").into(),
         from_side: None,
         to_side: None,
         waypoint: None,
@@ -866,8 +1007,8 @@ fn linked_terminal_operations(
         Operation::AddRelation {
             id: RelationId::new(name).unwrap(),
             relation: Relation {
-                from: source,
-                to: id,
+                from: source.into(),
+                to: id.into(),
                 from_side: None,
                 to_side: None,
                 waypoint: None,
@@ -910,8 +1051,8 @@ async fn either_peer_can_create_a_linked_terminal_from_each_supported_origin_and
             )
             .await;
             let relation = &confirmed(&pair.a).document.relations[&RelationId::new(&link).unwrap()];
-            assert_eq!(relation.from, panel_id(&source));
-            assert_eq!(relation.to, panel_id(&link));
+            assert_eq!(relation.from, panel_id(&source).into());
+            assert_eq!(relation.to, panel_id(&link).into());
             pair.assert_live_shell_in_both_clients(&panel_id(&link), &cwd)
                 .await;
         }
@@ -1042,11 +1183,11 @@ async fn start_linked_worktree_terminal() -> LinkedWorktreeTerminal {
     let relation_id = RelationId::new("worktree-link").unwrap();
     assert_eq!(
         confirmed(&pair.b).document.relations[&relation_id].from,
-        source
+        source.into()
     );
     assert_eq!(
         confirmed(&pair.a).document.relations[&relation_id].to,
-        linked_id
+        linked_id.clone().into()
     );
     pair.assert_live_shell_in_both_clients(&linked_id, Path::new(&path))
         .await;

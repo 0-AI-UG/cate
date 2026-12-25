@@ -558,8 +558,8 @@ fn desktop_stateless_window_close_undo_restores_canvas_children_and_relations() 
         let inside = PanelId::new("inside").unwrap();
         let outside = PanelId::new("outside").unwrap();
         let relation = Relation {
-            from: inside.clone(),
-            to: outside.clone(),
+            from: inside.clone().into(),
+            to: outside.clone().into(),
             from_side: None,
             to_side: None,
             waypoint: None,
@@ -694,8 +694,8 @@ fn desktop_title_and_relation_undo_preserves_peer_relation_replacement() {
         await_layout_sequence(&mut a, 1).await;
         let original = confirmed(&a).clone();
         let relation = Relation {
-            from: from.clone(),
-            to,
+            from: from.clone().into(),
+            to: to.into(),
             from_side: None,
             to_side: None,
             waypoint: None,

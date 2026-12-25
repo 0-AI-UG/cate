@@ -715,6 +715,7 @@ mod tests {
         };
         let canvas = Canvas {
             nodes: [(drag.node.clone(), original.clone())].into(),
+            ..Default::default()
         };
         let pointer = drag.start + point(px(160.0), px(120.0));
         let Some(DragPreview::Single(preview)) = drag.target(pointer, false) else {

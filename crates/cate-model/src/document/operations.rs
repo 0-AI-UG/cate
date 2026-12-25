@@ -210,6 +210,34 @@ pub enum Operation {
         expected: Option<Box<Relation>>,
         replacement: Option<Box<Relation>>,
     },
+    /// Areas, notes and skills of a canvas. Removing one removes its
+    /// relations.
+    AddItem {
+        canvas: CanvasId,
+        item: CanvasItem,
+    },
+    UpdateItem {
+        canvas: CanvasId,
+        patch: CanvasItemPatch,
+    },
+    RemoveItem {
+        canvas: CanvasId,
+        item: CanvasItemId,
+    },
+    /// Removes an item that still equals `expected`, or puts back
+    /// `replacement` with the relations that went with it.
+    CompareItem {
+        canvas: CanvasId,
+        expected: Option<Box<CanvasItem>>,
+        replacement: Option<Box<CanvasItem>>,
+        relations: BTreeMap<RelationId, Relation>,
+    },
+    /// Writes each field that still is as `expected` says.
+    CompareItemFields {
+        canvas: CanvasId,
+        expected: Box<CanvasItemPatch>,
+        replacement: Box<CanvasItemPatch>,
+    },
     SetWorktree {
         id: WorktreeId,
         worktree: Worktree,
@@ -434,7 +462,6 @@ impl Document {
                         .canvases
                         .get(canvas)
                         .ok_or(invalid("missing canvas"))?
-                        .nodes
                         .is_empty()
                     {
                         return Err(invalid("cannot replace a nonempty canvas"));
@@ -449,9 +476,13 @@ impl Document {
                     }
                     self.canvases.insert(canvas.clone(), Canvas::default());
                 }
-                // The panel ID remains in exactly the same dock/node and every
-                // relation continues to name it. Validation checks new shape.
+                // The panel ID remains in exactly the same dock/node, and its
+                // relations continue to name it. Validation checks new shape.
+                let turns = previous.kind != panel.kind;
                 self.panels.insert(id.clone(), panel.clone());
+                if turns {
+                    self.turn_relations_of(id);
+                }
             }
             Operation::EditBrowser { id, operation } => {
                 let panel = self
@@ -775,10 +806,10 @@ impl Document {
                 if self.relations.get(id) == expected.as_deref() {
                     match replacement.as_deref().cloned() {
                         Some(relation)
-                            if self.panels.contains_key(&relation.from)
-                                && self.panels.contains_key(&relation.to) =>
+                            if self.may_relate(&relation.from, &relation.to)
+                                || expected.is_some() && self.has_ends(&relation) =>
                         {
-                            // Connecting an already connected pair again
+                            // Connecting what is already connected that way
                             // updates that relation in place.
                             let id = match expected {
                                 None => self
@@ -795,6 +826,25 @@ impl Document {
                     }
                 }
             }
+            Operation::AddItem { canvas, item } => self.add_item(canvas, item)?,
+            Operation::UpdateItem { canvas, patch } => self.update_item(canvas, patch)?,
+            Operation::RemoveItem { canvas, item } => self.remove_item(canvas, item)?,
+            Operation::CompareItem {
+                canvas,
+                expected,
+                replacement,
+                relations,
+            } => self.compare_item(
+                canvas,
+                expected.as_deref(),
+                replacement.as_deref(),
+                relations,
+            )?,
+            Operation::CompareItemFields {
+                canvas,
+                expected,
+                replacement,
+            } => self.compare_item_fields(canvas, expected, replacement),
             Operation::SetWorktree { id, worktree } => {
                 self.worktrees.insert(id.clone(), worktree.clone());
             }
@@ -911,8 +961,7 @@ impl Document {
                 self.remove(&child)?;
             }
         }
-        self.relations
-            .retain(|_, relation| &relation.from != id && &relation.to != id);
+        self.keep_live_relations();
         Ok(())
     }
 

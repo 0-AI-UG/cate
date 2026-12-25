@@ -92,17 +92,17 @@ async fn seed_native_desktop_canvas_fixture() {
         });
     }
     let flows = [
-        ("sender", "browser", Side::Right, Side::Left),
+        ("browser", "sender", Side::Left, Side::Right),
         ("browser", "receiver", Side::Right, Side::Left),
-        ("receiver", "editor", Side::Bottom, Side::Top),
-        ("alternate", "browser", Side::Top, Side::Bottom),
+        ("editor", "receiver", Side::Top, Side::Bottom),
+        ("browser", "alternate", Side::Bottom, Side::Top),
     ];
     for (from, to, from_side, to_side) in flows {
         operations.push(Operation::AddRelation {
             id: RelationId::new(format!("{from}-{to}")).unwrap(),
             relation: Relation {
-                from: PanelId::new(from).unwrap(),
-                to: PanelId::new(to).unwrap(),
+                from: PanelId::new(from).unwrap().into(),
+                to: PanelId::new(to).unwrap().into(),
                 from_side: Some(from_side),
                 to_side: Some(to_side),
                 waypoint: None,

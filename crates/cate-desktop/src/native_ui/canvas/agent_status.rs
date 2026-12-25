@@ -13,7 +13,7 @@ use crate::native_ui::{
 use cate_desktop::AgentNotificationSnapshot;
 use cate_model::{
     AgentProvider, AgentStatus, PanelId,
-    relations::{RelationContextMode, relation_target_ids},
+    relations::{RelationContextMode, context_panels},
 };
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, App, Bounds, Context, Hsla, IntoElement, MouseDownEvent,
@@ -122,7 +122,7 @@ impl WorkspaceCanvas {
     /// The terminal's agent status line under its output (legacy
     /// `AgentStatusLine`), shown while the panel has something to show: how
     /// connected context goes (a click previews it, a right click opens the
-    /// modes), each panel of its relation graph (a click pastes its
+    /// modes), each panel whose context it gets (a click pastes its
     /// reference, a right click reveals or disconnects it), a hooks warning
     /// (opens agent settings) and the lines its agent changed (opens Review).
     pub(super) fn agent_status_line(
@@ -131,7 +131,6 @@ impl WorkspaceCanvas {
         surface: Option<(&PanelId, &cate_protocol::terminal_screen::Cursor)>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        use cate_model::relations::{relation_graph, relation_graph_panels};
         use cate_protocol::agent_rpc::AgentHooksIssue;
         let entry = self.agent_activity.as_deref().and_then(|activity| {
             activity
@@ -175,7 +174,7 @@ impl WorkspaceCanvas {
             })
         });
         let connected = if self.relations_enabled {
-            relation_graph_panels(&relation_graph(&self.document, panel, false))
+            context_panels(&self.document, panel)
         } else {
             Default::default()
         };
@@ -486,10 +485,9 @@ impl WorkspaceCanvas {
                 }),
             ),
         ]];
-        // A panel reached through another is disconnected there.
-        if relation_target_ids(&self.document, panel).contains(target)
-            && let Some((relation, _)) = self.document.relation_between(panel, target)
-        {
+        // A panel reached through an area is disconnected there.
+        let (from, to) = (target.clone().into(), panel.clone().into());
+        if let Some((relation, _)) = self.document.relation_between(&from, &to) {
             let relation = relation.clone();
             groups.push(vec![MenuRow::new(
                 "disconnect",
@@ -509,7 +507,7 @@ impl WorkspaceCanvas {
         );
     }
 
-    /// What the panel's relation graph would send as context.
+    /// What flows into the panel, as its agent would get it.
     fn context_preview(&self, panel: &PanelId, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.cate().app.clone();
         let text = cate_model::relations::relation_context(
