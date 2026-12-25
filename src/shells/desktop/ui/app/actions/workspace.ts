@@ -1,7 +1,6 @@
 // The actions on one workspace: its sidebar menu and actions list offer them
 // (context menu `workspace`, the context naming the row's workspace), the
-// palette runs them on the window's. Sharing is a builtin action
-// the same menus offer.
+// palette runs them on the window's.
 
 import { clientUi } from '@kernel/interaction'
 import { defineActions } from '@kernel/interaction/contract'
@@ -9,16 +8,17 @@ import { tryRuntimeFor } from '@kernel/rpc/client'
 import { readWorkspaceRoot } from '@client/connections'
 import { documentStoreFor } from '@client/document'
 import { closePanels, focusedLeafPanelId, registerActions } from '@client/host'
-import { isWorkspaceOpen } from '../app'
-import { closeWorkspace, selectWorkspace } from '../navigation'
+import { isWorkspaceOpen, tryClientApp } from '../app'
+import { hideWorkspaces, removeWorkspace, stopWorkspace } from '../navigation'
 import { useUIStore } from '../state/uiStore'
 
 export const WORKSPACE_ACTIONS = defineActions({
   renameWorkspace: { title: 'Rename Workspace', icon: 'pencil', contextMenus: ['workspace'] },
-  workspaceSettings: { title: 'Workspace Settings…', icon: 'settings', contextMenus: ['workspace'] },
   copyWorkingDirectory: { title: 'Copy Working Directory', icon: 'copy', contextMenus: ['workspace'] },
   closeAllPanels: { title: 'Close All Panels', icon: 'panels', contextMenus: ['workspace'] },
-  closeWorkspace: { title: 'Close Workspace', icon: 'log-out', contextMenus: ['workspace'], danger: true },
+  hideWorkspace: { title: 'Hide on This Device', icon: 'log-out', contextMenus: ['workspace'], danger: true },
+  stopWorkspace: { title: 'Stop Workspace', contextMenus: ['workspace'], danger: true },
+  removeWorkspace: { title: 'Remove Workspace…', contextMenus: ['workspace'], danger: true },
 })
 
 const panelIds = (workspaceId: string): string[] => Object.keys(documentStoreFor(workspaceId)?.getSnapshot().panels ?? {})
@@ -32,12 +32,6 @@ export function registerWorkspaceActions(): () => void {
         useUIStore.getState().renameWorkspace(id)
       },
       enabled: ({ workspaceId: id }) => !!id,
-    },
-    workspaceSettings: {
-      async run({ workspaceId: id }) {
-        if (id && await selectWorkspace(id)) useUIStore.getState().openSettings('runtime')
-      },
-      enabled: ({ workspaceId: id }) => !!id && isWorkspaceOpen(id),
     },
     copyWorkingDirectory: {
       async run({ workspaceId: id }) {
@@ -60,9 +54,21 @@ export function registerWorkspaceActions(): () => void {
       },
       enabled: ({ workspaceId: id }) => !!id && isWorkspaceOpen(id) && panelIds(id).length > 0,
     },
-    closeWorkspace: {
+    hideWorkspace: {
       async run({ workspaceId: id }) {
-        if (id) await closeWorkspace(id)
+        if (id) await hideWorkspaces([id])
+      },
+      enabled: ({ workspaceId: id }) => !!id,
+    },
+    stopWorkspace: {
+      async run({ workspaceId: id }) {
+        if (id) await stopWorkspace(id)
+      },
+      enabled: ({ workspaceId: id }) => !!id && !!tryClientApp()?.machines.get(id)?.open,
+    },
+    removeWorkspace: {
+      async run({ workspaceId: id }) {
+        if (id) await removeWorkspace(id)
       },
       enabled: ({ workspaceId: id }) => !!id,
     },

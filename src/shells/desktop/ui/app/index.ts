@@ -30,8 +30,8 @@ export { WindowIdContext, useWindowId } from './state/windowContext'
 // Navigation and actions.
 export {
   selectWorkspace,
-  openLocalFolder,
-  closeWorkspace,
+  openFolder,
+  hideWorkspaces,
   cycleWorkspace,
   revealPanel,
   openUrl,
@@ -47,7 +47,7 @@ export { Sidebar, type SidebarProps, type SidebarOverlayButton } from './sidebar
 export { WorkspaceList } from './sidebar/WorkspaceList'
 export { WorkspaceRow, WorkspacePanelRow } from './sidebar/WorkspaceRow'
 export { workspacePanelTree, sortByWorktree, type WorkspacePanelTree, type WindowTree, type CanvasGroup } from './sidebar/panelTree'
-export { ConnectionNotice, WorkspaceStatus } from './sidebar/connectionStatus'
+export { WorkspaceStatus } from './sidebar/connectionStatus'
 export { WelcomePage } from './chrome/WelcomePage'
 export { OverlayHeader, LeftSidebarReopen, useLeftChromeInset, useWindowControlsInset } from './chrome/chrome'
 export { UpdateButton } from './chrome/UpdateButton'
@@ -71,18 +71,10 @@ export {
   registerSettingsPage,
   settingsPages,
   useSettingsPages,
-  visiblePages,
-  SETTINGS_GROUPS,
-  SETTINGS_SCOPES,
-  type SettingsGroup,
   type SettingsPage,
   type SettingsPageProps,
-  type SettingsScope,
 } from './settings/registry'
 export { DEFAULT_SETTINGS_PAGES, registerDefaultSettingsPages } from './settings/defaultPages'
-
-// Pairing.
-export { DevicesPage, PairingCode, WorkspaceDevices } from './pairing/DevicesPage'
 
 // Notifications (display of runtime notification events).
 export * from './notifications'

@@ -1,11 +1,12 @@
 // The actions ui/app owns: the palette, settings, the sidebar, overlays,
-// workspace switching, undo, opening, joining and sharing workspaces, the tour, a panel's close,
+// workspace switching, undo, opening workspaces, connecting computers and devices, the tour, a panel's close,
 // rename, move into the dock or a new window (the focused one, or the one a panel menu names) and
 // claimed keys, and creating panels of every type (from the definitions, through client/host's panel
 // actions).
 
 import { defineActions, storedShortcut, type ActionId } from '@kernel/interaction/contract'
 import { documentStoreFor } from '@client/document'
+import { machineOf, THIS_MACHINE } from '@client/machines'
 import {
   actionPanel,
   canMoveIntoDock,
@@ -25,7 +26,7 @@ import {
 import { tryClientApp } from '../app'
 import { desktopPort } from '../desktop'
 import { hasOverlay } from '../overlays'
-import { cycleWorkspace, pickAndOpenFolder, reconnectWorkspaces, selectWorkspace } from '../navigation'
+import { cycleWorkspace, pickAndOpenFolder, reconnectWorkspaces } from '../navigation'
 import { setUiState } from '../../kernel/state'
 import { canOpenWindow, moveIntoNewWindow } from '../../client/layout/windows'
 import { useUIStore } from '../state/uiStore'
@@ -49,8 +50,8 @@ export const BUILTIN_ACTIONS = defineActions({
   redo: { title: 'Redo', key: key('z', { command: true, shift: true }), menu: { bar: 'edit', group: 'history' }, keys: { yieldToText: true } },
   openWorkspace: { title: 'Open Workspace…', key: key('o', { command: true }), menu: { bar: 'file', group: 'open', order: 0 } },
   openFolder: { title: 'Open Folder…', key: key('o', { command: true, shift: true }), menu: { bar: 'file', group: 'open', order: 1 }, keys: { yieldToText: true } },
-  joinWorkspace: { title: 'Join Workspace…', menu: { bar: 'file', group: 'open', order: 2 } },
-  shareWorkspace: { title: 'Share Workspace…', icon: 'user-plus', key: key('s', { command: true, shift: true }), menu: { bar: 'file', group: 'open', order: 3 }, contextMenus: ['workspace'] },
+  connectComputer: { title: 'Connect to a Computer…', menu: { bar: 'file', group: 'open', order: 2 } },
+  connectDevice: { title: 'Connect a Device…', icon: 'user-plus', key: key('s', { command: true, shift: true }), menu: { bar: 'file', group: 'open', order: 3 } },
   showTutorial: { title: 'Show Tutorial', menu: { bar: 'help', group: 'learn' } },
   whatsNew: { title: "What's New", menu: { bar: 'help', group: 'learn' } },
   saveFile: { title: 'Save', key: key('s', { command: true }), menu: { bar: 'file', group: 'save' } },
@@ -158,17 +159,12 @@ export function registerBuiltinActions(): () => void {
         enabled: () => !!desktopPort(),
       },
       openWorkspace: { run: () => useUIStore.getState().openWorkspacePicker() },
-      joinWorkspace: {
-        run: () => useUIStore.getState().openJoinInput(),
-        enabled: () => !!tryClientApp()?.pair,
+      connectComputer: {
+        run: () => useUIStore.getState().openConnectComputer(),
+        enabled: () => !!tryClientApp()?.pair || !!tryClientApp()?.setup,
       },
-      // Opens the workspace first when a sidebar row asked for a closed one.
-      shareWorkspace: {
-        async run({ workspaceId }) {
-          if (workspaceId && await selectWorkspace(workspaceId)) useUIStore.getState().openShare(workspaceId)
-        },
-        enabled: ({ workspaceId }) => !!workspaceId,
-      },
+      // The computer in use: the shown workspace's, else this one.
+      connectDevice: { run: ({ workspaceId }) => useUIStore.getState().openConnectDevice(workspaceId ? machineOf(workspaceId) : THIS_MACHINE) },
       showTutorial: { run: () => setUiState('onboardingCompleted', false) },
       whatsNew: overlay('whatsNew'),
       saveFile: focusedPanelClaim('saveFile'),
@@ -185,7 +181,7 @@ export function registerBuiltinActions(): () => void {
       openPullRequests: overlay('pullRequests', 'pullRequests'),
       openUsage: overlay('usage'),
       reconnectWorkspace: {
-        // Reconnects: the document and sessions load again from the runtime.
+        // Reconnects: the document and sessions load again.
         async run({ workspaceId }) {
           if (workspaceId) await reconnectWorkspaces([workspaceId])
         },

@@ -34,7 +34,7 @@ import {
   installClientApp,
   installDesktopPort,
   installE2eHarness,
-  openLocalFolder,
+  openFolder,
   openUrl,
   runNotificationAction,
   selectWorkspace,
@@ -249,7 +249,7 @@ export async function bootDesktopClient(api: DesktopApi, options: BootOptions = 
     stops.push(joinRunning({ machines, connections }, THIS_MACHINE))
     stops.push(rememberSelectedWorkspace(api))
     // Paths opened with the app (Finder, dock, argv) open as local workspaces.
-    stops.push(api.app.onOpenPath((path) => { void openLocalFolder(path) }))
+    stops.push(api.app.onOpenPath((path) => { void openFolder(THIS_MACHINE, path) }))
     stops.push(api.app.onOpenUrl(openUrl))
     api.app.openRequestsReady()
   }

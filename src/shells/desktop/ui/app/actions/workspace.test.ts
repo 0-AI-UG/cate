@@ -20,11 +20,11 @@ afterEach(() => {
 })
 
 describe('workspace actions', () => {
-  it('are offered in the workspace menu, closing marked destructive', () => {
+  it('are offered in the workspace menu, those that end or remove marked destructive', () => {
     stop = registerWorkspaceActions()
     const offered = declaredActions().filter(({ spec }) => spec.contextMenus?.includes('workspace'))
-    expect(offered.map(({ id }) => id)).toEqual(['renameWorkspace', 'workspaceSettings', 'copyWorkingDirectory', 'closeAllPanels', 'closeWorkspace'])
-    expect(offered.filter(({ spec }) => spec.danger).map(({ id }) => id)).toEqual(['closeWorkspace'])
+    expect(offered.map(({ id }) => id)).toEqual(['renameWorkspace', 'copyWorkingDirectory', 'closeAllPanels', 'hideWorkspace', 'stopWorkspace', 'removeWorkspace'])
+    expect(offered.filter(({ spec }) => spec.danger).map(({ id }) => id)).toEqual(['hideWorkspace', 'stopWorkspace', 'removeWorkspace'])
   })
 
   it('rename asks the named workspace row to edit its name, showing the sidebar', async () => {
@@ -49,7 +49,7 @@ describe('workspace actions', () => {
     }
     const uninstallRuntime = setRuntimeResolver((id) => id === 'ws' ? runtime as never : null)
     installClientIdentity(createClientIdentity({ device: { name: 'test', publicKey: 'test' }, features: ['clipboard'] }))
-    installClientApp({ workspaces: { getSnapshot: () => ({ open: ['ws'] }) } } as unknown as ClientApp)
+    installClientApp({ machines: { getSnapshot: () => ({ open: ['ws'] }) } } as unknown as ClientApp)
     const ws = attachTestWorkspace('ws', buildDocument([
       add('focused', { to: 'window', windowId: MAIN_WINDOW }),
     ]))
@@ -70,11 +70,10 @@ describe('workspace actions', () => {
     }
   })
 
-  it('needs a workspace, and an open one for its panels and settings', () => {
+  it('needs a workspace, and an open one for its panels', () => {
     stop = registerWorkspaceActions()
     expect(canRunAction('renameWorkspace', { workspaceId: null })).toBe(false)
-    expect(canRunAction('closeWorkspace', { workspaceId: 'closed' })).toBe(true)
-    expect(canRunAction('workspaceSettings', { workspaceId: 'closed' })).toBe(false)
+    expect(canRunAction('hideWorkspace', { workspaceId: 'closed' })).toBe(true)
     expect(canRunAction('closeAllPanels', { workspaceId: 'closed' })).toBe(false)
     expect(canRunAction('copyWorkingDirectory', { workspaceId: 'closed' })).toBe(false)
   })

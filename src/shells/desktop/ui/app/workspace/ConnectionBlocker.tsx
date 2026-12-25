@@ -1,4 +1,4 @@
-// A workspace whose runtime is not connected, for whatever reason, cannot be
+// A workspace that is not connected, for whatever reason, cannot be
 // used: its content is inert until the connection is back. Reconnection keeps
 // the canvas visible with a compact notice; decisions use a blocking card. The
 // cover says what is wrong and offers the action that fixes it. It covers
@@ -6,7 +6,7 @@
 // incompatible runtime is resolved right here (RuntimeMismatchCard), which
 // stays up through the restart of an update. Every other state shows the
 // core's status (`connectionStatus`) and its actions, and while the
-// connection waits for a runtime install (this device's, or the machine's),
+// connection waits for an install of Cate (here, or on the machine),
 // how far it is.
 //
 // A dip that recovers quickly (a reconnect) is not worth a flash, so
@@ -24,8 +24,7 @@ import { AlertCircle, ChevronRight } from 'lucide-react'
 import { clientUi } from '@kernel/interaction'
 import { BACKDROP, CARD_SURFACE, DIALOG_TOP, ListRow, ListSection, MUTED_TEXT, ModalCard, Spinner, COMPACT_DIALOG_WIDTH, useListNavigation, IconButton } from '../../kernel/interaction'
 import { connectionUsable, type ConnectionState, type WorkspaceConnection } from '@client/connections'
-import { isReconnecting, placementChangesAt } from '@client/workspaces'
-import { machineLabel } from '@runtime/daemon/contract'
+import { isReconnecting, machineOf, placementChangesAt, THIS_MACHINE } from '@client/machines'
 import { useConnectionState } from '../../client/connections'
 import { tryClientApp } from '../app'
 import { connectionActions, statusOf, type ConnectionAction } from '../sidebar/connectionStatus'
@@ -50,9 +49,9 @@ const blocks = (state: ConnectionState) => state.kind !== 'connected' && state.k
 export function useWorkspaceBlock(workspaceId: string | null) {
   const connection = useWorkspaceConnection(workspaceId)
   const state = useConnectionState(connection)
-  const updating = useRuntimeUpdate(connection) !== null
-  const mismatch = useRequiredRuntimeUpdate(connection)
-  const updateFailure = useRuntimeUpdateFailure(connection)
+  const updating = useRuntimeUpdate(connection?.machine) !== null
+  const mismatch = useRequiredRuntimeUpdate(connection?.machine)
+  const updateFailure = useRuntimeUpdateFailure(connection?.machine)
   const immediate = !!mismatch || updating || !!updateFailure || state.kind === 'incompatible' || state.kind === 'refused' || state.kind === 'stopped'
   const [graced, setGraced] = useState(false)
   useEffect(() => {
@@ -93,7 +92,7 @@ export function ConnectionBlocker({ workspaceId, children }: { workspaceId: stri
       {blocked && (
         <div className={`absolute inset-0 z-[1000] flex justify-center ${quiet ? 'items-center bg-transparent p-3' : `items-start overflow-y-auto ${DIALOG_TOP} ${BACKDROP}`}`} data-connection-blocker>
           {(mismatch || updating) && connection
-            ? <RuntimeMismatchCard connection={connection} />
+            ? <RuntimeMismatchCard connection={connection.machine} />
             : <ConnectionStatusCard workspaceId={workspaceId} connection={connection} state={state} compact={quiet} />}
         </div>
       )}
@@ -106,9 +105,9 @@ export function ConnectionBlocker({ workspaceId, children }: { workspaceId: stri
 export function ConnectionStatusCard({ workspaceId, connection, state, compact = false }: { compact?: boolean; workspaceId: string | null; connection: WorkspaceConnection | undefined; state: ConnectionState }): JSX.Element {
   const status = statusOf(connection, state)
   const actions = connectionActions(connection, state)
-  const entry = workspaceId ? tryClientApp()?.workspaces.get(workspaceId) : undefined
-  const install = useInstallProgress(state.kind === 'connecting' ? installTargetOf(entry) : null)
-  const updateFailure = useRuntimeUpdateFailure(connection)
+  const machine = workspaceId ? machineOf(workspaceId) : THIS_MACHINE
+  const install = useInstallProgress(state.kind === 'connecting' ? installTargetOf(machine) : null)
+  const updateFailure = useRuntimeUpdateFailure(connection?.machine)
   return (
     <StatusCard
       title={install ? 'Preparing workspace' : compact ? 'Reconnecting' : state.kind === 'connecting' ? 'Opening workspace' : status?.title}
@@ -119,7 +118,7 @@ export function ConnectionStatusCard({ workspaceId, connection, state, compact =
       compact={compact}
     >
       {updateFailure && <p role="alert" className="break-words px-2.5 pb-2 text-[12px] text-danger">{updateFailure}</p>}
-      {install && <div className="px-2.5 pb-1.5"><InstallProgressView progress={install} where={entry?.kind === 'machine' ? machineLabel(entry.machine) : undefined} /></div>}
+      {install && <div className="px-2.5 pb-1.5"><InstallProgressView progress={install} where={machine === THIS_MACHINE ? undefined : tryClientApp()?.machines.machine(machine)?.name} /></div>}
     </StatusCard>
   )
 }

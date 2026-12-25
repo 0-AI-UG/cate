@@ -1,7 +1,7 @@
 // Paths and URLs opened with the app (Finder "Open With", the dock, a web
 // link handed to Cate, a scanned pairing link). A path is added and opened as
 // a local workspace, a web URL opens in a browser panel and a pairing link in
-// "Join with a Code": all by the main window's renderer, once it said
+// "Connect to a Computer": all by the main window's renderer, once it said
 // it listens. Requests before that are queued. Register before app ready:
 // macOS sends `open-file` early.
 

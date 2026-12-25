@@ -213,7 +213,7 @@ const ensureRuntime = (): Promise<string> => {
   }).finally(() => installs.report('local', null)).catch((error) => {
     runtimeInstall = null
     log.error('runtime install failed: %O', error)
-    throw new Error(`The Cate runtime could not be installed: ${(error as Error).message}`)
+    throw new Error(`Cate could not be installed: ${(error as Error).message}`)
   })
   return runtimeInstall
 }

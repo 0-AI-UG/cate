@@ -5,7 +5,7 @@
 import { isIconName, type ActionId, type ActionSpec, type IconName } from '@kernel/interaction/contract'
 import { documentOrder, windowOf, type WindowId, type WorkspaceDocument, type PanelRecord } from '@workspace/document/contract'
 import type { AnyPanelDefinition } from '@panels/framework/contract'
-import { workspaceLocation, type WorkspaceEntry } from '@client/workspaces'
+import { workspaceLocation, type MachineListSnapshot } from '@client/machines'
 
 interface CommandItem {
   kind: 'command'
@@ -88,13 +88,13 @@ export function commandItems(src: CommandSources, query: string): CommandItem[] 
   return out.filter((item) => matches(query, item.title))
 }
 
-export function workspaceItems(entries: readonly WorkspaceEntry[], currentId: string | null, query: string): WorkspaceItem[] {
+export function workspaceItems({ machines, entries }: Pick<MachineListSnapshot, 'machines' | 'entries'>, currentId: string | null, query: string): WorkspaceItem[] {
   return entries
     .map((entry): WorkspaceItem => ({
       kind: 'workspace',
       id: entry.id,
       name: entry.name,
-      detail: workspaceLocation(entry) ?? undefined,
+      detail: workspaceLocation(entry, machines.find((machine) => machine.key === entry.machine)),
       current: entry.id === currentId,
     }))
     .filter((item) => matches(query, item.name, item.detail))

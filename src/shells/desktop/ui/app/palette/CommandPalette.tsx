@@ -10,7 +10,7 @@ import { tryRuntimeFor } from '@kernel/rpc/client'
 import { useWorkspaceRoot } from '../../client/connections'
 import { useDocument } from '../../client/document'
 import { PanelTitle, usePanelTitles, type PanelTitleProps } from '../../client/host'
-import { useWorkspaceList } from '../../client/workspaces'
+import { useMachineList } from '../../client/machines'
 import { availableActions, createPanel, creatableDefinitions, newPanelNear, panelDefinition, worktreeChoices } from '@client/host'
 import { useActionsVersion } from '../../client/host/hooks'
 import { getRecentFiles } from '@workspace/files/client'
@@ -39,7 +39,7 @@ function OpenPalette({ preview = false }: { preview?: boolean }): JSX.Element {
   const workspaceId = useUIStore((s) => s.selectedWorkspaceId)
   const windowId = useWindowId()
   useActionsVersion()
-  const list = useWorkspaceList(clientApp().workspaces)
+  const list = useMachineList(clientApp().machines)
   const doc = useDocument(workspaceId, (d) => d)
   const root = useWorkspaceRoot(workspaceId)
   const titles = usePanelTitles(workspaceId)
@@ -60,7 +60,7 @@ function OpenPalette({ preview = false }: { preview?: boolean }): JSX.Element {
       if (workspaceId) createPanel(workspaceId, type, { ...options, near: newPanelNear(workspaceId) })
     },
   }, query)
-  const workspaces = workspaceItems(list.entries, workspaceId, query)
+  const workspaces = workspaceItems(list, workspaceId, query)
   const panels = useMemo(() => panelItems(doc, windowId, panelDefinition, query, titles.label), [doc, windowId, query, titles.label])
 
   // File names: searched with a query (debounced), recent files without one.

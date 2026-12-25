@@ -1,5 +1,5 @@
 // What the place of a shown workspace draws on its way to showing: the
-// desktop side of opening a workspace (`client/workspaces` opening.ts). Its
+// desktop side of opening a workspace (`client/machines` opening.ts). Its
 // windows show only once it is `ready` and the views of its panels are
 // loaded; until then the place shows the opening loader or one card: the trust question
 // (at once), the runtime update (at once), or the connection's status (after
@@ -8,12 +8,12 @@
 
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { documentStoreFor } from '@client/document'
-import { subscribeWorkspacePhase, trustStore, workspacePhaseOf, type WorkspacePhase } from '@client/workspaces'
+import { subscribeWorkspacePhase, trustStore, workspacePhaseOf, type WorkspacePhase } from '@client/machines'
 import type { ConnectionState, WorkspaceConnection } from '@client/connections'
 import { useConnectionState } from '../../../client/connections'
 import { panelViewsLoaded, preloadPanelViews } from '../../../client/host/views'
 import { tryClientApp } from '../../app'
-import { closeWorkspace, selectWorkspace } from '../../navigation'
+import { hideWorkspaces, selectWorkspace } from '../../navigation'
 import { useUIStore } from '../../state/uiStore'
 import { ConnectionBlocker, ConnectionStatusCard, StatusCard, useWorkspaceConnection } from '../ConnectionBlocker'
 import { RuntimeMismatchCard, useRequiredRuntimeUpdate, useRuntimeUpdate, useRuntimeUpdateFailure } from '../RuntimeMismatch'
@@ -81,16 +81,16 @@ export function WorkspaceGate({ workspaceId, children }: { workspaceId: string |
   const viewsLoaded = usePanelViewsLoaded(workspaceId, phase === 'ready')
   const connection = useWorkspaceConnection(workspaceId)
   const state = useConnectionState(connection)
-  const updating = useRuntimeUpdate(connection) !== null
+  const updating = useRuntimeUpdate(connection?.machine) !== null
   const asking = useSyncExternalStore(trustStore.subscribe, () => !!workspaceId && trustStore.current()?.workspaceId === workspaceId)
   const opening = phase !== 'ready' || !viewsLoaded
-  const mismatch = useRequiredRuntimeUpdate(connection) !== null
-  const updateFailure = useRuntimeUpdateFailure(connection)
+  const mismatch = useRequiredRuntimeUpdate(connection?.machine) !== null
+  const updateFailure = useRuntimeUpdateFailure(connection?.machine)
   const immediate = mismatch || asking || updating || !!updateFailure || state.kind === 'incompatible' || state.kind === 'refused' || state.kind === 'stopped'
   const card = useOpeningCard(opening, immediate)
   // Plain waiting (connected, loading) is the logo and a line of text, never a card.
   const busy = card && !asking && !mismatch && !updating && !!connection && state.kind === 'connected'
-  const workspaceName = (workspaceId && tryClientApp()?.workspaces.get(workspaceId)?.name) || 'workspace'
+  const workspaceName = (workspaceId && tryClientApp()?.machines.get(workspaceId)?.name) || 'workspace'
   // An overlay hides this place (or covers it in a detached window): the
   // question is the modal then.
   const overlay = useUIStore((s) => s.overlay)
@@ -106,7 +106,7 @@ export function WorkspaceGate({ workspaceId, children }: { workspaceId: string |
           : (
             <div data-connection-blocker className="flex w-full justify-center">
               {(mismatch || updating) && connection
-                ? <RuntimeMismatchCard connection={connection} />
+                ? <RuntimeMismatchCard connection={connection.machine} />
                 : <OpeningStatus workspaceId={workspaceId} connection={connection} state={state} />}
             </div>
           ))}
@@ -125,7 +125,7 @@ function OpeningStatus({ workspaceId, connection, state }: { workspaceId: string
         message="This workspace is not open in this window."
         actions={[
           { label: 'Open', run: () => void selectWorkspace(workspaceId) },
-          { label: 'Close Workspace', run: () => void closeWorkspace(workspaceId) },
+          { label: 'Hide on This Device', run: () => void hideWorkspaces([workspaceId]) },
         ]}
       />
     )

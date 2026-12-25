@@ -14,7 +14,8 @@ import { type RepositoryHost, type ReviewRequest, type WorktreeLaunchType } from
 import { RepositoryUiProvider } from '../../workspace/repository'
 import { FileViewsContext } from '../../workspace/files'
 import type { PanelRecord, WorktreeMeta } from '@workspace/document/contract'
-import { workspaceSettingsFor } from '../../kernel/settings'
+import { machineOf } from '@client/machines'
+import { machineSettingsFor } from '../../kernel/settings'
 import { fileViewsHost } from './fileActions'
 import { useUIStore } from '../state/uiStore'
 
@@ -62,7 +63,7 @@ export function RepositoryHost({ workspaceId, children }: { workspaceId: string;
     },
     async worktreeLosses(worktreeId) {
       const doc = documentStoreFor(workspaceId)?.getSnapshot()
-      const closes = workspaceSettingsFor(workspaceId)?.get('closeWorktreePanelsOnDelete') ?? true
+      const closes = machineSettingsFor(machineOf(workspaceId))?.get('closeWorktreePanelsOnDelete') ?? true
       return closeLosses(workspaceId, doc && closes ? panelsBoundTo(doc, worktreeId).map((panel) => panel.id) : [])
     },
     switchPanelWorktree(panelId, picked) {

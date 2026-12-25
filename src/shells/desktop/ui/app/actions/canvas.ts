@@ -5,8 +5,9 @@
 // Escape and Enter.
 
 import { defineActions, storedShortcut } from '@kernel/interaction/contract'
-import { tryRuntimeFor } from '@kernel/rpc/client'
+import { tryMachineFor } from '@kernel/rpc/client'
 import { clientStateFor, documentStoreFor } from '@client/document'
+import { machineOf } from '@client/machines'
 import { closePanel, dockLeaf, focusPanel, registerActions, type ActionBinding, type ActionContext } from '@client/host'
 import {
   activeCanvasId,
@@ -130,7 +131,7 @@ function focusedNodePanel(canvas: ActiveCanvas): string | null {
 }
 
 async function toggleKeepAwake(workspaceId: string | null): Promise<void> {
-  const power = workspaceId ? tryRuntimeFor(workspaceId)?.power : undefined
+  const power = workspaceId ? tryMachineFor(machineOf(workspaceId))?.power : undefined
   if (!power) return
   const state = await power.get()
   await power.set({ duration: state.requested ? false : null })
@@ -180,7 +181,7 @@ export function canvasActionBindings(): { [K in keyof typeof CANVAS_ACTIONS]: Ac
     toggleCanvasToolbar: toolbar('toggleCanvasToolbar'),
     toggleKeepAwake: {
       run: ({ workspaceId }) => toggleKeepAwake(workspaceId),
-      enabled: ({ workspaceId }) => !!workspaceId && !!tryRuntimeFor(workspaceId)?.power,
+      enabled: ({ workspaceId }) => !!workspaceId && !!tryMachineFor(machineOf(workspaceId))?.power,
     },
   }
 }

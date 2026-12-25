@@ -66,7 +66,7 @@ export function createShellTransportHost(deps: ShellTransportDeps): ShellTranspo
     const { build, prompting } = deps
     const key = machineKey(machine)
     const dial = (dialingMachines.get(key) ?? Promise.resolve()).catch(() => {}).then(async () => {
-      if (!build) throw new Error('This build of Cate has no build id, so it cannot run its runtime on another machine.')
+      if (!build) throw new Error('This build of Cate has no build id, so it cannot install itself on another computer.')
       try {
         return await dialBridge(machine, { build, prompting })
       } catch (err) {

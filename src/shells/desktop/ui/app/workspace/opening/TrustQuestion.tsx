@@ -20,7 +20,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react'
 import { COMPACT_DIALOG_WIDTH, ListRow, MUTED_TEXT, Modal, ModalCard, useDialogHints, useListNavigation } from '../../../kernel/interaction'
 import { errorMessage } from '@kernel/interaction'
-import { trustStore as defaultStore, type TrustPrompt, type TrustStore } from '@client/workspaces'
+import { trustStore as defaultStore, type TrustPrompt, type TrustStore } from '@client/machines'
 
 const TITLE = 'Do you trust this workspace?'
 const DECLINE = 'Don\'t open'
@@ -141,7 +141,7 @@ function TrustQuestion({ answering }: { answering: Answering }): JSX.Element {
   return (
     <>
       <p className={`m-0 px-2.5 pb-2 text-[12px] leading-[1.45] ${MUTED_TEXT}`}>
-        Trust lets this workspace run code on its host.
+        Trust lets this workspace run code on its computer.
       </p>
       {error && <p role="alert" className="m-0 px-2.5 pb-2 text-[12px] text-danger">{error}</p>}
       <div

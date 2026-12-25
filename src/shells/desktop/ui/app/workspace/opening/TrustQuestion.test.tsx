@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createTrustStore, type TrustApi } from '@client/workspaces'
+import { createTrustStore, type TrustApi } from '@client/machines'
 import { WorkspaceTrustCard, WorkspaceTrustDialog, useTrustInPlace } from './TrustQuestion'
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -44,7 +44,7 @@ describe('WorkspaceTrustDialog', () => {
     await act(async () => { gate = store.ensureTrusted('ws', '/Users/me/repo') })
     const dialog = document.querySelector('[aria-modal="true"]')!
     expect(dialog.textContent).toContain('/Users/me/repo')
-    expect(dialog.textContent).toContain('Trust lets this workspace run code on its host.')
+    expect(dialog.textContent).toContain('Trust lets this workspace run code on its computer.')
     expect(dialog.querySelector('svg')).toBeNull()
     // The safe answer is active: a stray Enter declines.
     expect(document.activeElement?.getAttribute('role')).toBe('listbox')
@@ -71,11 +71,11 @@ describe('WorkspaceTrustDialog', () => {
 
   it('shows why trusting failed and lets the person retry', async () => {
     const { store, setTrust } = setup()
-    setTrust.mockRejectedValueOnce(new Error('The runtime did not answer'))
+    setTrust.mockRejectedValueOnce(new Error('Cate did not answer'))
     let gate!: Promise<boolean>
     await act(async () => { gate = store.ensureTrusted('ws', '/repo') })
     await act(async () => { button('Trust and open').click() })
-    expect(document.querySelector('[role="alert"]')?.textContent).toBe('The runtime did not answer')
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe('Cate did not answer')
     expect(document.body.textContent).toContain('Do you trust this workspace?')
     await act(async () => { button('Trust and open').click() })
     await expect(gate).resolves.toBe(true)

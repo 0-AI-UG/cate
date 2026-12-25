@@ -3,15 +3,16 @@
 // modules register their own views here, and `openOverlay({ view })` shows one.
 //
 // `ClientOverlays` is what a window mounts once: the overlay on screen, the
-// command palette, the dialogs that open, join and share workspaces (and
-// ssh's sign-in prompts), the trust question, the welcome notice, the tour
+// command palette, the dialogs that open workspaces and connect computers and
+// devices (and ssh's sign-in prompts), the trust question, the welcome notice, the tour
 // and the update dialogs.
 
 import { useSyncExternalStore, type ComponentType } from 'react'
 import { WorkspaceTrustDialog } from './workspace/opening'
 import { CommandPalette } from './palette/CommandPalette'
-import { ShareDialog } from './pairing/ShareDialog'
-import { MachineFolderHost } from './remote/MachineFolderHost'
+import { ConnectDeviceDialog } from './pairing/ConnectDeviceDialog'
+import { ConnectComputerDialog } from './remote/ConnectComputerDialog'
+import { MachineFolderDialog } from './remote/MachineFolderDialog'
 import { MachinePromptDialog } from './remote/MachinePromptDialog'
 import { OpenWorkspaceDialog } from './remote/OpenWorkspaceDialog'
 import { WHATS_NEW_VIEW, WhatsNewOverlay } from './chrome/WhatsNew'
@@ -26,6 +27,8 @@ import { useShownWorkspaceId } from './state/windowContent'
 export interface OverlayViewProps {
   workspaceId: string | null
   section?: string
+  /** The machine asked for (`OverlayRequest`). */
+  machine?: string
   onClose: () => void
 }
 
@@ -65,7 +68,7 @@ export function OverlayHost(): JSX.Element | null {
   const workspaceId = useShownWorkspaceId()
   const View = overlay ? views.get(overlay.view) : undefined
   if (!overlay || !View) return null
-  return <View workspaceId={workspaceId} section={overlay.section} onClose={() => useUIStore.getState().closeOverlay()} />
+  return <View workspaceId={workspaceId} section={overlay.section} machine={overlay.machine} onClose={() => useUIStore.getState().closeOverlay()} />
 }
 
 export interface ClientOverlaysProps {
@@ -81,8 +84,9 @@ export function ClientOverlays({ firstRun = true }: ClientOverlaysProps): JSX.El
       <MessageDialogHost />
       <CommandPalette />
       <OpenWorkspaceDialog />
-      <MachineFolderHost />
-      <ShareDialog />
+      <ConnectComputerDialog />
+      <MachineFolderDialog />
+      <ConnectDeviceDialog />
       <MachinePromptDialog />
       <WorkspaceTrustDialog />
       {firstRun && (
