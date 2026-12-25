@@ -777,7 +777,6 @@ fn undo_of_an_item_edit_leaves_the_fields_a_peer_wrote() {
             patch: NotePatch {
                 text: text.map(Into::into),
                 rect: x.map(|x| rect(x, 20.0)),
-                ..Default::default()
             },
         },
     };
