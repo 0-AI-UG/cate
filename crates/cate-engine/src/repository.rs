@@ -362,21 +362,50 @@ pub(crate) async fn call(
                 .await;
             let found = match checkouts {
                 Ok((root, checkouts)) => {
-                    let named = checkouts
-                        .into_iter()
-                        .filter_map(|(path, branch)| {
-                            let number = match &path {
-                                FilePath::Utf8(path) => request.numbers.get(path),
+                    let named: Vec<_> = checkouts
+                        .iter()
+                        .filter_map(|checkout| {
+                            let path = match &checkout.path {
+                                FilePath::Utf8(path) => Some(path),
                                 _ => None,
                             };
-                            let name = number.map(u32::to_string).or(branch)?;
-                            Some((path, name))
+                            let only = request.only.as_ref();
+                            if only
+                                .is_some_and(|only| !path.is_some_and(|path| only.contains(path)))
+                            {
+                                return None;
+                            }
+                            let number = path.and_then(|path| request.numbers.get(path));
+                            let name = number.map(u32::to_string).or(checkout.branch.clone())?;
+                            Some((checkout.path.clone(), name))
                         })
                         .collect();
-                    Ok(match github_cli(sessions).await {
-                        Some(github) => github.checkout_pull_requests(&root, named).await,
-                        None => Vec::new(),
-                    })
+                    match github_cli(sessions).await {
+                        Some(github) => {
+                            let (mut report, heads) =
+                                github.checkout_pull_requests(&root, named).await;
+                            let git = user_git(trust, sessions).await.ok().flatten();
+                            let interruption = status::Interruption::default();
+                            let cancelled = interruption.flag();
+                            trust
+                                .read_repository(move |root| {
+                                    worktrees::overview::count_past(
+                                        root,
+                                        git,
+                                        &checkouts,
+                                        &heads,
+                                        &mut report,
+                                        &cancelled,
+                                    );
+                                    Ok(report)
+                                })
+                                .await
+                        }
+                        None => Ok(rpc::WorktreePullRequestReport {
+                            found: Vec::new(),
+                            unknown: named.into_iter().map(|(path, _)| path).collect(),
+                        }),
+                    }
                 }
                 Err(error) => Err(error),
             };

@@ -201,7 +201,8 @@ struct Discard {
 /// What the runtime says of a checkout to discard.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Checkout {
-    Known(CheckoutSummary),
+    /// With the commits that go with it.
+    Known(CheckoutSummary, u32),
     Missing,
     Unknown,
 }
@@ -364,11 +365,19 @@ async fn read_checkout(
     document: &Document,
     inventory: &WorktreeInventory,
     id: &WorktreeId,
+    discarding: &[FilePath],
 ) -> Checkout {
     if let Some(selection) = worktree_selection(document, inventory, id) {
-        return read_summary(client, selection, &[])
-            .await
-            .map_or(Checkout::Unknown, Checkout::Known);
+        let Ok(summary) = read_summary(client, selection, discarding).await else {
+            return Checkout::Unknown;
+        };
+        let record = document.worktrees.get(id);
+        let pull = match record.filter(|_| summary.unshared > 0) {
+            Some(record) => pull_request(client, record).await,
+            None => None,
+        };
+        let lost = summary.commits_lost(pull.as_ref());
+        return Checkout::Known(summary, lost);
     }
     let record = document.worktrees.get(id);
     let missing = inventory.linked.iter().any(|linked| {
@@ -383,8 +392,26 @@ async fn read_checkout(
     }
 }
 
+/// The pull request of one checkout, as far as GitHub answers.
+async fn pull_request(
+    client: &RepositoryRequests,
+    record: &cate_model::Worktree,
+) -> Option<WorktreePullRequest> {
+    let request = WorktreePullRequestsRequest {
+        numbers: record
+            .pr_number
+            .map(|number| (record.path.clone(), number))
+            .into_iter()
+            .collect(),
+        only: Some([record.path.clone()].into()),
+    };
+    let report = client.call::<rpc::WorktreePullRequests>(&request).await;
+    report.ok()?.found.pop()
+}
+
 /// What discarding a worktree loses, one line each (legacy `warning`).
-/// Commits count when no other branch, remote branch or tag has them.
+/// Commits count when no other branch, remote branch, tag or merged pull
+/// request has them.
 fn warnings(
     document: &Document,
     id: &WorktreeId,
@@ -401,19 +428,19 @@ fn warnings(
             format!("Its {panels} will move to the primary checkout.")
         });
     }
-    if matches!(checkout, Checkout::Known(summary) if summary.dirty()) {
+    if matches!(checkout, Checkout::Known(summary, _) if summary.dirty()) {
         lines.push("WARNING: uncommitted changes here will be lost.".into());
     }
     match checkout {
-        Checkout::Known(summary) if summary.unshared > 0 => lines.push(format!(
+        Checkout::Known(_, lost) if *lost > 0 => lines.push(format!(
             "WARNING: {} will be lost.",
             plural(
-                summary.unshared as usize,
+                *lost as usize,
                 "unpublished commit",
                 "unpublished commits"
             )
         )),
-        Checkout::Known(_) => {}
+        Checkout::Known(..) => {}
         Checkout::Missing => lines.push(
             "The worktree folder is missing. Its saved entry will be cleaned up.".into(),
         ),
@@ -437,7 +464,7 @@ fn discard_confirmation(
     for (id, checkout) in worktrees.iter().zip(checkouts) {
         lost.push(warnings(document, id, &checkout, close_panels));
         let shown = match checkout {
-            Checkout::Known(summary) => Some(summary),
+            Checkout::Known(summary, _) => Some(summary),
             Checkout::Missing | Checkout::Unknown => None,
         };
         let branch = shown
@@ -500,8 +527,20 @@ fn closes_panels(settings: &WorkspaceSettingsFeed) -> bool {
 async fn prepare_discard(
     client: &RepositoryRequests,
     document: &Document,
+    checkouts: &Checkouts,
     worktrees: &[WorktreeId],
 ) -> Result<WorktreeConfirmation, String> {
+    // A commit on two of them is lost only when both go. A branch that changes
+    // while this reads makes the runtime refuse the discard.
+    let discarding: Vec<_> = worktrees
+        .iter()
+        .filter_map(|id| {
+            let path = &document.worktrees.get(id)?.path;
+            let place = checkouts.linked.iter().find(|place| place.path == *path)?;
+            let branch = place.branch.as_ref()?;
+            Some(FilePath::Utf8(format!("refs/heads/{branch}")))
+        })
+        .collect();
     let settings = client
         .call::<WorkspaceSettings>(&())
         .await
@@ -510,11 +549,11 @@ async fn prepare_discard(
         .call::<rpc::Worktrees>(&())
         .await
         .map_err(|error| failed("Reading the worktrees", &error))?;
-    let mut checkouts = Vec::new();
+    let mut read = Vec::new();
     for id in worktrees {
-        checkouts.push(read_checkout(client, document, &inventory, id).await);
+        read.push(read_checkout(client, document, &inventory, id, &discarding).await);
     }
-    discard_confirmation(document, worktrees, checkouts, closes_panels(&settings))
+    discard_confirmation(document, worktrees, read, closes_panels(&settings))
 }
 
 fn failed(what: &str, error: &DocumentTransportError) -> String {
@@ -628,7 +667,7 @@ impl WorktreeLifecycle {
             Arc::make_mut(&mut self.screen.reports).summarize(reports);
         }
         if let Some(found) = client.take_worktree_pull_requests() {
-            Arc::make_mut(&mut self.screen.reports).find_pull_requests(found);
+            Arc::make_mut(&mut self.screen.reports).find_pull_requests(found.found);
         }
         if let Some(request) = &self.reports_wanted
             && client.request_worktree_reports(request)
@@ -836,7 +875,7 @@ async fn run(
         Job::PrepareMerge(id) => prepare_merge(client, document, checkouts, &id)
             .await
             .map(|confirmation| JobResult::Confirm(Box::new(confirmation))),
-        Job::PrepareDiscard(worktrees) => prepare_discard(client, document, &worktrees)
+        Job::PrepareDiscard(worktrees) => prepare_discard(client, document, checkouts, &worktrees)
             .await
             .map(|confirmation| JobResult::Confirm(Box::new(confirmation))),
         Job::ForgetMissing(request) => forget_missing(client, &request).await.map(done),

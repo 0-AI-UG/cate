@@ -93,6 +93,8 @@ fn reports_fill_in_by_path_and_publishing_runs_on_one_row() {
         state: cate_protocol::repository_rpc::PullRequestState::Open,
         draft: false,
         url: "https://github.com/o/r/pull/7".into(),
+        checks: None,
+        ahead: None,
     };
     reports.find_pull_requests(vec![pull]);
     assert_eq!(reports.summaries[&Some("/w/topic".to_owned())].ahead, 2);
@@ -170,9 +172,9 @@ fn a_refresh_keeps_the_bases_it_replaces_until_the_answer() {
     assert!(session.screen().bases.loading);
     let list = WorktreeBases {
         branches: inventory("main", PRIMARY_TIP),
+        default: None,
         pull_requests: Vec::new(),
     };
-        default: None,
     session.accept_bases(Ok(list.clone()));
     let shown = session.screen().bases.clone();
     assert_eq!(shown.list.as_deref(), Some(&list));
@@ -322,7 +324,7 @@ fn one_confirmation_names_everything_a_discard_loses() {
     let shown = confirm(
         &document,
         std::slice::from_ref(&id),
-        Checkout::Known(clean.clone()),
+        Checkout::Known(clean.clone(), 0),
         true,
     );
     assert_eq!(shown.message, "Discard “Feature A”?");
@@ -360,11 +362,22 @@ fn one_confirmation_names_everything_a_discard_loses() {
     add("terminal", PanelKind::Terminal, Some(&id));
     add("editor", PanelKind::Editor, Some(&id));
     add("elsewhere", PanelKind::Terminal, None);
-    let dirty = Checkout::Known(CheckoutSummary {
+    let summary = CheckoutSummary {
         untracked: 1,
-        unshared: 2,
+        unshared: 3,
         ..clean
-    });
+    };
+    // The merged pull request has one of them.
+    let lost = summary.commits_lost(Some(&WorktreePullRequest {
+        path: FilePath::Utf8("/work/.cate/worktrees/feature".into()),
+        number: 7,
+        state: cate_protocol::repository_rpc::PullRequestState::Merged,
+        draft: false,
+        url: "https://github.com/o/r/pull/7".into(),
+        checks: None,
+        ahead: Some(2),
+    }));
+    let dirty = Checkout::Known(summary, lost);
     assert_eq!(
         confirm(&document, std::slice::from_ref(&id), dirty.clone(), true).detail,
         "This deletes the parallel branch and everything in it.\n\

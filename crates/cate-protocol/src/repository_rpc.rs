@@ -24,7 +24,7 @@ crate::rpc::methods! {
     ForgetMissingWorktrees, FORGET_MISSING_WORKTREES, "repository.forgetMissingWorktrees", ForgetMissingWorktreesRequest => (), Workspace, 60000;
     MoveEditor, MOVE_EDITOR, "repository.moveEditor", MoveEditorRequest => MoveEditorOutcome, Workspace, 15000;
     InitializeRepository, INITIALIZE_REPOSITORY, "repository.initialize", () => (), Workspace, 30000;
-    WorktreePullRequests, WORKTREE_PULL_REQUESTS, "repository.worktreePullRequests", WorktreePullRequestsRequest => Vec<WorktreePullRequest>, Workspace, 120000;
+    WorktreePullRequests, WORKTREE_PULL_REQUESTS, "repository.worktreePullRequests", WorktreePullRequestsRequest => WorktreePullRequestReport, Workspace, 120000;
     PublishBranch, PUBLISH_BRANCH, "repository.publishBranch", PushBranchRequest => (), Workspace, 3660000;
     CreatePullRequest, CREATE_PULL_REQUEST, "repository.createPullRequest", PushBranchRequest => CreatedPullRequest, Workspace, 3740000;
     DiscardWorktree, DISCARD_WORKTREE, "repository.discardWorktree", DiscardWorktreeRequest => DiscardedWorktree, Workspace, 120000;
@@ -289,6 +289,15 @@ impl CheckoutSummary {
             && self.unshared >= now.unshared
             && (self.dirty() || !now.dirty())
     }
+
+    /// Commits that are gone once the checkout and its branch are deleted. What
+    /// a merged pull request holds is safe, also when it was squashed.
+    pub fn commits_lost(&self, pull_request: Option<&WorktreePullRequest>) -> u32 {
+        pull_request
+            .filter(|pull| pull.state == PullRequestState::Merged)
+            .and_then(|pull| pull.ahead)
+            .map_or(self.unshared, |ahead| ahead.min(self.unshared))
+    }
 }
 
 /// Which checkouts Git lists, and the branch each is on.
@@ -378,6 +387,17 @@ pub struct WorktreePullRequestsRequest {
     /// The pull request each checkout at this path was made for. The others
     /// are looked up by their branch.
     pub numbers: std::collections::BTreeMap<String, u32>,
+    /// Look only at the checkouts at these paths.
+    pub only: Option<std::collections::BTreeSet<String>>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorktreePullRequestReport {
+    pub found: Vec<WorktreePullRequest>,
+    /// The checkouts GitHub could not be asked about. One that is in neither
+    /// list has no pull request.
+    pub unknown: Vec<FilePath>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -389,6 +409,21 @@ pub struct WorktreePullRequest {
     pub state: PullRequestState,
     pub draft: bool,
     pub url: String,
+    /// Absent when no check ran.
+    pub checks: Option<PullRequestChecks>,
+    /// Commits the checkout has past the pull request's last one. Absent when
+    /// that commit is not in this repository.
+    pub ahead: Option<u32>,
+}
+
+/// All checks of a pull request in one: a failing one counts before a running
+/// one, and that before those that passed or were skipped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PullRequestChecks {
+    Passing,
+    Pending,
+    Failing,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -507,6 +542,9 @@ pub struct WorktreeBasesRequest {
 pub struct WorktreeBases {
     /// The branches, with the newest commit first.
     pub branches: BranchInventory,
+    /// What `WorktreeBase::Default` starts from; absent when that is the
+    /// primary checkout's commit.
+    pub default: Option<FilePath>,
     /// Open pull requests of the workspace's GitHub repository. Empty when
     /// `gh` cannot list them.
     pub pull_requests: Vec<OpenPullRequest>,
@@ -531,15 +569,15 @@ pub struct StartWorktreeRequest {
     pub name: String,
     pub from: WorktreeBase,
 }
-    /// What `WorktreeBase::Default` starts from; absent when that is the
-    /// primary checkout's commit.
-    pub default: Option<FilePath>,
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum WorktreeBase {
     /// The commit the primary checkout is on.
     Head,
+    /// The branch new work starts from: `origin`'s default branch, else the
+    /// local main branch. Without either, as `Head`.
+    Default,
     /// A full name under refs/heads or refs/remotes.
     Branch(FilePath),
     /// This pull request. `name` is then the branch it wants merged.
@@ -564,9 +602,6 @@ pub struct StartedWorktree {
     /// What a hook reported after the worktree was finished.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
-    /// The branch new work starts from: `origin`'s default branch, else the
-    /// local main branch. Without either, as `Head`.
-    Default,
 }
 
 /// A pull request in its own worktree, new or already there.

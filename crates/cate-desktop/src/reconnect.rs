@@ -670,7 +670,7 @@ impl LocalReconnectSession {
     }
     pub fn take_worktree_pull_requests(
         &mut self,
-    ) -> Option<Vec<cate_protocol::repository_rpc::WorktreePullRequest>> {
+    ) -> Option<cate_protocol::repository_rpc::WorktreePullRequestReport> {
         self.session.take_worktree_pull_requests()
     }
     /// Whether the last request for them still has an answer to come.
