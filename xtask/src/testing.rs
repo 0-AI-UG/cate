@@ -590,11 +590,19 @@ fn isolated_fixture_build(command: &mut std::process::Command, target: &Path) {
 
 pub(crate) fn e2e(args: &[String]) -> Result {
     const BUILD_ID: &str = "cate-e2e-fixture";
-    let filter = match args {
-        [] => None,
-        [flag, id] if flag == "--filter" && !id.is_empty() && !id.starts_with('-') => Some(id),
-        _ => return Err("expected no arguments or --filter <native scenario id>".into()),
-    };
+    let mut wanted = Vec::new();
+    for pair in args.chunks(2) {
+        match pair {
+            [flag, id] if flag == "--filter" && !id.is_empty() && !id.starts_with('-') => {
+                wanted.push(id.as_str());
+            }
+            _ => {
+                return Err(
+                    "expected only --filter <native scenario id>, any number of times".into(),
+                );
+            }
+        }
+    }
     let mut test_build = cargo();
     test_build.args([
         "test",
@@ -622,17 +630,14 @@ pub(crate) fn e2e(args: &[String]) -> Result {
     let app = app
         .remove("cate-desktop-e2e")
         .ok_or("Cargo did not report the driven desktop")?;
-    if let Some(id) = filter {
-        let cases = crate::output(
-            std::process::Command::new(&harness).args(["--list", "--format", "terse"]),
-        )?;
-        if !cases
-            .lines()
-            .filter_map(|line| line.strip_suffix(": test"))
-            .any(|case| case == id)
-        {
-            return Err(format!("no native E2E scenario named {id}").into());
-        }
+    let listed =
+        crate::output(std::process::Command::new(&harness).args(["--list", "--format", "terse"]))?;
+    let cases: Vec<_> = listed
+        .lines()
+        .filter_map(|line| line.strip_suffix(": test"))
+        .collect();
+    if let Some(id) = wanted.iter().find(|id| !cases.contains(id)) {
+        return Err(format!("no native E2E scenario named {id}").into());
     }
     // First, as it is built in the place of the one under test.
     #[cfg(unix)]
@@ -662,27 +667,36 @@ pub(crate) fn e2e(args: &[String]) -> Result {
     let connect = executables
         .remove("cate-connect")
         .ok_or("Cargo did not report the Cate Connect service")?;
-    let mut test = std::process::Command::new(harness);
-    test.arg("--test-threads=1")
-        .env("CATE_E2E_ENGINE", engine)
-        .env("CATE_E2E_CLI", cli)
-        .env("CATE_E2E_BROWSER_HOST", &browser)
-        .env("CATE_E2E_CONNECT", connect);
-    #[cfg(unix)]
-    test.env("CATE_E2E_OLDER_ENGINE", older);
     #[cfg(target_os = "macos")]
-    test.env("CATE_E2E_PAGE_APP", page_app(&app)?);
+    let pages = page_app(&app)?;
     #[cfg(not(target_os = "macos"))]
     let _ = app;
-    if let Some(id) = filter {
-        test.args(["--exact", id]);
-    }
-    #[cfg(target_os = "macos")]
-    let _console = crate::native_console::acquire()?;
+    let harness = || {
+        let mut test = std::process::Command::new(&harness);
+        test.arg("--test-threads=1")
+            .env("CATE_E2E_ENGINE", &engine)
+            .env("CATE_E2E_CLI", &cli)
+            .env("CATE_E2E_BROWSER_HOST", &browser)
+            .env("CATE_E2E_CONNECT", &connect);
+        #[cfg(unix)]
+        test.env("CATE_E2E_OLDER_ENGINE", &older);
+        #[cfg(target_os = "macos")]
+        test.env("CATE_E2E_PAGE_APP", &pages);
+        test
+    };
     #[cfg(unix)]
-    return crate::e2e_output::run(test, filter.map(String::as_str));
+    return crate::e2e_output::run_shared(
+        harness,
+        if wanted.is_empty() { &cases } else { &wanted },
+    );
     #[cfg(not(unix))]
-    crate::run(&mut test)
+    {
+        let mut test = harness();
+        if !wanted.is_empty() {
+            test.arg("--exact").args(&wanted);
+        }
+        crate::run(&mut test)
+    }
 }
 
 /// The driven desktop as a development bundle, the only app the page broker
