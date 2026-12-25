@@ -6,6 +6,7 @@ import { startClientCore, type ClientCore } from '@client/core'
 import { MACHINES_DOCUMENT } from '@client/machines'
 import { BUILT_IN_BY_ID, DEFAULT_DARK_THEME_ID } from '@kernel/interaction/contract'
 import { createMachineSettingsMirrors } from '@kernel/settings/client'
+import { RpcError } from '@kernel/rpc/contract'
 import { settingsCapability } from '@kernel/settings/contract/capability'
 import { createMemoryDeviceStore } from '@kernel/state/contract'
 import { MACHINE_CAPABILITIES, WORKSPACE_CAPABILITIES } from '@panels/capabilities'
@@ -31,8 +32,8 @@ class Computer extends FakeMachine {
   readonly set: Record<string, unknown> = {}
   readonly awake: KeepAwakeDuration[] = []
 
-  constructor(machineId: string, name: string) {
-    super({ info: { machineId, machineName: name, machineSleeps: false } })
+  constructor(machineId: string, name: string, refuse?: () => RpcError | null) {
+    super({ refuse, info: { machineId, machineName: name, machineSleeps: false } })
     this.list = [fakeEntry('a', '/srv/app'), fakeEntry('b', '/srv/site')]
     this.workspaces.set('a', fakeWorkspace('/srv/app'))
     this.workspaces.set('b', fakeWorkspace('/srv/site'))
@@ -99,6 +100,7 @@ async function start() {
   const state = () => snapshotOf(client, parts)
   return {
     api,
+    settings: machineSettings,
     state,
     computer: (name: string) => state().machines.find((machine) => machine.name === name)!,
     /** The workspaces as `computer name: kind`. */
@@ -196,6 +198,83 @@ it('does not open a workspace again that closed on the computer while the phone 
   expect(studio.opened).toEqual(['b'])
 })
 
+it('stays out of a workspace the person closed here, until it is opened here or closed on the computer', async () => {
+  studio.open('a')
+  const phone = await connected(STUDIO)
+  await vi.waitFor(() => expect(phone.shown()[0]).toBe('studio app: connected'))
+  await phone.api['workspaces.close']({ workspaceId: phone.idOf('studio', 'app') })
+  studio.open('b')
+  const reconnect = async () => {
+    studio.goAway()
+    await vi.waitFor(() => expect(phone.computer('studio').connection.kind).toBe('offline'))
+    studio.down = false
+    await phone.api['machines.retryAll']({})
+    await vi.waitFor(() => expect(phone.shown()[1]).toBe('studio site: connected'))
+  }
+  await reconnect()
+  expect(phone.shown()[0]).toBe('studio app: closed')
+  expect(phone.state().workspaces[0].open).toBe(true)
+
+  studio.open('a', false)
+  await vi.waitFor(() => expect(phone.state().workspaces[0].open).toBe(false))
+  studio.open('a')
+  await vi.waitFor(() => expect(phone.shown()[0]).toBe('studio app: connected'))
+})
+
+it('knows the settings of a computer that refused this phone at first', async () => {
+  let paired = false
+  studio = new Computer(STUDIO, 'studio', () => (paired ? null : new RpcError('rejected', 'no', { unpaired: true })))
+  const phone = await start()
+  await phone.api['machines.pair']({ input: codeOf(STUDIO) })
+  const [{ id: machine }] = phone.state().machines
+  await vi.waitFor(() => expect(phone.state().machines[0].connection.kind).toBe('refused'))
+  const ready = phone.settings.of(machine)!.ready
+  paired = true
+  await phone.api['machines.retry']({ machine })
+  await ready
+  expect(phone.state().machines[0].whenClosed).toMatchObject({ choice: 'stop' })
+})
+
+it('says that an offline computer cannot be told that this phone forgets it', async () => {
+  const phone = await connected(STUDIO)
+  studio.goAway()
+  await vi.waitFor(() => expect(phone.computer('studio').connection.kind).toBe('offline'))
+  const { detail } = await phone.api['machines.forgetWarning']({ machine: phone.computer('studio').id })
+  expect(detail).toContain('it cannot be told')
+})
+
+it('hides a workspace on this phone, renames and removes one for everyone', async () => {
+  const phone = await connected(STUDIO)
+  const app = phone.idOf('studio', 'app')
+  const site = phone.idOf('studio', 'site')
+  expect(await phone.api['workspaces.hideWarning']({ workspaceId: app })).toBeNull()
+  expect(await phone.api['workspaces.hide']({ workspaceId: app })).toEqual({ ok: true })
+  expect(phone.shown()).toEqual(['studio site: closed'])
+  expect(studio.list).toHaveLength(2)
+  expect(await phone.api['workspaces.rename']({ workspaceId: site, name: 'Shop' })).toEqual({ ok: true })
+  await vi.waitFor(() => expect(phone.shown()).toEqual(['studio Shop: closed']))
+  expect(await phone.api['workspaces.removeWarning']({ workspaceId: site })).toEqual({ message: 'Remove Shop from studio?', detail: 'It is removed for every device. Its files stay where they are.' })
+  expect(await phone.api['workspaces.remove']({ workspaceId: site })).toEqual({ ok: true })
+  expect(studio.list.map((w) => w.id)).toEqual(['a'])
+
+  studio.goAway()
+  await vi.waitFor(() => expect(phone.computer('studio').connection.kind).toBe('offline'))
+  expect(await phone.api['workspaces.rename']({ workspaceId: app, name: 'x' })).toEqual({ ok: false, message: 'The computer is not connected.' })
+})
+
+it('says which open workspace a folder overlaps, so the person can stop or open that one', async () => {
+  const phone = await connected(STUDIO)
+  studio.setList(studio.list.map((w) => (w.id === 'a' ? { ...w, open: true, work: [{ kind: 'agents', label: 'Claude' }] } : w)))
+  vi.spyOn(studio.list, 'find').mockImplementationOnce(() => { throw new RpcError('rejected', 'nested', { nested: { id: 'a', root: '/srv/app', inside: true } }) })
+  expect(await phone.api['machines.addFolder']({ machine: phone.computer('studio').id, root: '/srv/app/in' })).toEqual({
+    ok: false, message: 'nested',
+    overlap: {
+      workspaceId: phone.idOf('studio', 'app'), name: 'app', inside: true, message: 'app is still running',
+      detail: 'This folder is inside app. It opens when app stops. Still running: Claude. It ends for everyone in the workspace.',
+    },
+  })
+})
+
 it('stops a workspace for everyone, and opens one again that was stopped elsewhere', async () => {
   const phone = await connected(STUDIO)
   const workspaceId = phone.idOf('studio', 'app')
@@ -256,7 +335,15 @@ it('forgets a computer with all its workspaces, and tells it to stop notifying',
   const phone = await connected(STUDIO, LAPTOP)
   const machine = phone.computer('studio').id
   await phone.api['workspaces.open']({ workspaceId: phone.idOf('studio', 'app') })
-  await phone.api['machines.forget']({ machine })
+  const forgotten = [phone.idOf('studio', 'app'), phone.idOf('studio', 'site')]
+  await vi.waitFor(() => expect(phone.shown()[0]).toBe('studio app: connected'))
+  studio.outcomes.set('a', { stops: true, otherDevices: [], work: [{ kind: 'agents', label: 'Claude' }] })
+  const warning = await phone.api['machines.forgetWarning']({ machine })
+  expect(warning.message).toBe('Forget studio?')
+  expect(warning.detail).toContain('Forgetting stops app.\nStill running: Claude.')
+  expect(warning.detail).not.toContain('cannot be told')
+  const { workspaceIds } = await phone.api['machines.forget']({ machine })
+  expect(workspaceIds.sort()).toEqual(forgotten.sort())
   expect(phone.shown()).toEqual(['laptop app: closed', 'laptop site: closed'])
   expect(studio.pushes).toEqual(['unregistered'])
   expect(core.connections.getSnapshot()).toEqual([])

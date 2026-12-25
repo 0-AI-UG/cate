@@ -583,7 +583,17 @@ export interface MobileCanvasRect {
   height: number
 }
 
-export type MobileAddFolderResult = { ok: true; workspaceId: string } | { ok: false; message: string }
+/** What to ask before something that ends work or cannot be undone. */
+export interface MobileWarning {
+  message: string
+  detail: string
+}
+
+/** `overlap`: it failed because the folder overlaps an open workspace. That
+ *  one can be stopped, or opened instead when the folder lies `inside` it. */
+export type MobileAddFolderResult =
+  | { ok: true; workspaceId: string }
+  | { ok: false; message: string; overlap?: { workspaceId: string; name: string; inside: boolean } & MobileWarning }
 
 export interface MobileCoreMethods {
   /** The app came to the front or went away (its scene phase): a client in
@@ -598,8 +608,11 @@ export interface MobileCoreMethods {
    *  pairing link or a typed code. */
   'machines.pair': { params: { input: string }; result: MobileActionResult }
   /** Removes the computer and all its workspaces from this phone, with its
-   *  pinned key: connecting again takes a new code. */
-  'machines.forget': { params: { machine: string }; result: null }
+   *  pinned key: connecting again takes a new code. Answers the ids those
+   *  workspaces had here, so the app deletes their web data. */
+  'machines.forget': { params: { machine: string }; result: { workspaceIds: string[] } }
+  /** What to ask before forgetting it (`forgetWarning`). */
+  'machines.forgetWarning': { params: { machine: string }; result: MobileWarning }
   'machines.retry': { params: { machine: string }; result: null }
   /** Tries every computer that is not connected again. */
   'machines.retryAll': { params: Record<string, never>; result: null }
@@ -625,15 +638,25 @@ export interface MobileCoreMethods {
   'workspaces.answerTrust': { params: { trusted: boolean }; result: { ok: boolean; message?: string } }
   /** What to ask before closing it (`closeWarning`), or null when closing
    *  stops no running work. */
-  'workspaces.closeWarning': { params: { workspaceId: string }; result: { message: string; detail: string } | null }
+  'workspaces.closeWarning': { params: { workspaceId: string }; result: MobileWarning | null }
   /** Leaves it on this phone on purpose; its computer closes it unless
    *  something holds it. It stays in the list. */
   'workspaces.close': { params: { workspaceId: string }; result: null }
   /** What to ask before stopping it for everyone (`stopWorkspaceWarning`):
    *  what still runs ends with it. */
-  'workspaces.stopWarning': { params: { workspaceId: string }; result: { message: string; detail: string } }
+  'workspaces.stopWarning': { params: { workspaceId: string }; result: MobileWarning }
   /** Closes the workspace on its computer for everyone. */
   'workspaces.stop': { params: { workspaceId: string }; result: MobileActionResult }
+  /** What to ask before hiding it, or null when that stops no running work. */
+  'workspaces.hideWarning': { params: { workspaceId: string }; result: MobileWarning | null }
+  /** Takes it out of this phone's list; adding its folder shows it again. */
+  'workspaces.hide': { params: { workspaceId: string }; result: MobileActionResult }
+  /** Renames it for everyone. */
+  'workspaces.rename': { params: { workspaceId: string; name: string }; result: MobileActionResult }
+  /** What to ask before removing it (`removeWarning`). */
+  'workspaces.removeWarning': { params: { workspaceId: string }; result: MobileWarning }
+  /** Closes it and takes it off its computer's list, for everyone. */
+  'workspaces.remove': { params: { workspaceId: string }; result: MobileActionResult }
   'workspaces.retry': { params: { workspaceId: string }; result: null }
   /** Shows a terminal panel in a view the app names `terminalId`: the PTY's
    *  grid, screen and live output, as `terminal.event`s, following the panel

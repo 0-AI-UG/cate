@@ -4,7 +4,7 @@
 // forgets them.
 
 import type { MachineConnection } from '@client/connections'
-import { pairErrorMessage, pairMachine } from '@client/machines'
+import { forgetWarning, overlapOf, pairErrorMessage, pairMachine, stopWorkspaceWarning } from '@client/machines'
 import { errorMessage } from '@kernel/interaction'
 import { mirrorChannel, type ChannelMirror } from '@kernel/rpc/client'
 import type { MachineSettingsMirrors } from '@kernel/settings/client'
@@ -125,7 +125,7 @@ export function createMobileComputers(client: Pick<MobileClient, 'connections'>,
     facts(key) {
       const [machine, entry] = find(key) ?? []
       const mirror = settings.of(key)
-      if (!entry || !mirror || machine?.getState().kind !== 'connected') return { power: null, whenClosed: null, push: null }
+      if (!entry || !mirror?.known() || machine?.getState().kind !== 'connected') return { power: null, whenClosed: null, push: null }
       const triggers = mirror.get('keepRunningWhile')
       return {
         power: entry.power,
@@ -150,7 +150,7 @@ export function createMobileComputers(client: Pick<MobileClient, 'connections'>,
 }
 
 type ComputerMethod =
-  | 'machines.pair' | 'machines.forget' | 'machines.retry' | 'machines.retryAll' | 'machines.update'
+  | 'machines.pair' | 'machines.forget' | 'machines.forgetWarning' | 'machines.retry' | 'machines.retryAll' | 'machines.update'
   | 'machines.setWhenClosed' | 'machines.folders' | 'machines.addFolder'
   | 'power.set' | 'push.device' | 'push.useCateConnect'
 
@@ -158,7 +158,7 @@ type Handlers = {
   [K in ComputerMethod]: (params: MobileCoreMethods[K]['params']) => Promise<MobileCoreMethods[K]['result']>
 }
 
-async function attempt(work: () => Promise<unknown>, words = errorMessage): Promise<MobileActionResult> {
+export async function attempt(work: () => Promise<unknown>, words = errorMessage): Promise<MobileActionResult> {
   try {
     await work()
     return { ok: true }
@@ -176,13 +176,19 @@ export function createComputerHandlers(client: MobileClient, computers: MobileCo
   }
   return {
     'machines.pair': ({ input }) => attempt(() => pairMachine(input, { pair: client.pair, machines }), pairErrorMessage),
+    async 'machines.forgetWarning'({ machine }) {
+      const warning = await forgetWarning(machines, connections, machine)
+      if (connections.machine(machine)?.getState().kind === 'connected') return warning
+      return { ...warning, detail: `${warning.detail}\n\nThe computer is not connected, so it cannot be told: it keeps sending alerts to this phone until you remove the phone there, in Settings under Devices.` }
+    },
     async 'machines.forget'({ machine }) {
       // It would go on notifying a phone that no longer knows it. Leaving
       // waits until it heard.
       const connection = connections.machine(machine)
       if (connection?.getState().kind === 'connected') connection.api.push.unregister().catch(() => {})
+      const workspaceIds = machines.getSnapshot().recent.filter((entry) => entry.machine === machine).map((entry) => entry.id)
       await machines.forgetMachine(machine)
-      return null
+      return { workspaceIds }
     },
     async 'machines.retry'({ machine }) {
       connections.machine(machine)?.retryNow()
@@ -209,7 +215,12 @@ export function createComputerHandlers(client: MobileClient, computers: MobileCo
         connected(machine)
         return { ok: true, workspaceId: await machines.addFolder(machine, root) }
       } catch (error) {
-        return { ok: false, message: errorMessage(error) }
+        const message = errorMessage(error)
+        const overlap = overlapOf(error, machine)
+        if (!overlap) return { ok: false, message }
+        const { workspaceId, name, inside } = overlap
+        const { detail } = await stopWorkspaceWarning(machines, workspaceId)
+        return { ok: false, message, overlap: { workspaceId, name, inside, message: overlap.title, detail: `${overlap.message} ${detail}` } }
       }
     },
     'power.set': ({ machine, duration }) => attempt(() => connected(machine).api.power.set({ duration })),
