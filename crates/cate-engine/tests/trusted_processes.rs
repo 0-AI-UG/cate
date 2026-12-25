@@ -7991,7 +7991,7 @@ fn opencode_conversation_reads_both_layouts_and_live_wal_updates() {
             &mut peer,
             &agent::EditHistoryRequest {
                 checkout: None,
-                source: Some(target.session.clone()),
+                source: Some(target.session.panel.clone()),
                 before: None,
                 limit: 8,
             },
@@ -8015,6 +8015,7 @@ fn opencode_conversation_reads_both_layouts_and_live_wal_updates() {
             &agent::EditDiffRequest {
                 record: edit.id,
                 path,
+                page: 0,
             },
         )
         .await
@@ -8049,6 +8050,7 @@ fn opencode_conversation_reads_both_layouts_and_live_wal_updates() {
             &agent::EditDiffRequest {
                 record: creation.id,
                 path,
+                page: 0,
             },
         )
         .await

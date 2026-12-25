@@ -2,9 +2,9 @@ use cate_protocol::{
     BulkHandle, Message, Reply, RpcError, RpcErrorCode, RpcMethod,
     file_rpc::{
         self as rpc, FileHandoff, FilePath, FilePdfCaptureRequest, FileReadRequest, FileSourcePage,
-        HandoffFileReadRequest, RepositoryImageReadRequest, WorktreeFileReadRequest,
+        HandoffFileReadRequest, RepositorySidesReadRequest, WorktreeFileReadRequest,
     },
-    repository_rpc::{DiffRequest, MAX_REPOSITORY_IMAGE_BULK_BYTES, WorktreeRepositorySelection},
+    repository_rpc::{DiffRequest, MAX_REPOSITORY_SIDES_BULK_BYTES, WorktreeRepositorySelection},
 };
 use sha2::{Digest, Sha256};
 use std::{error::Error, fmt};
@@ -75,7 +75,7 @@ enum ReadRequest {
     File(FileReadRequest),
     Worktree(WorktreeFileReadRequest),
     Handoff(HandoffFileReadRequest),
-    RepositoryImages(RepositoryImageReadRequest),
+    RepositorySides(RepositorySidesReadRequest),
     Pdf(FilePdfCaptureRequest),
 }
 impl ReadRequest {
@@ -84,7 +84,7 @@ impl ReadRequest {
             Self::File(request) => request.read,
             Self::Worktree(request) => request.read,
             Self::Handoff(request) => request.read,
-            Self::RepositoryImages(request) => request.read,
+            Self::RepositorySides(request) => request.read,
             Self::Pdf(request) => request.id,
         }
     }
@@ -93,7 +93,7 @@ impl ReadRequest {
             Self::File(request) => request.path,
             Self::Worktree(request) => request.path,
             Self::Handoff(request) => request.proof.path,
-            Self::RepositoryImages(request) => request.diff.path,
+            Self::RepositorySides(request) => request.diff.path,
             Self::Pdf(request) => request.path,
         }
     }
@@ -102,7 +102,7 @@ impl ReadRequest {
             Self::File(request) => request.valid(),
             Self::Worktree(request) => request.valid(),
             Self::Handoff(request) => request.valid(),
-            Self::RepositoryImages(request) => request.valid(),
+            Self::RepositorySides(request) => request.valid(),
             Self::Pdf(request) => request.valid(),
         }
     }
@@ -111,7 +111,7 @@ impl ReadRequest {
             Self::File(request) => request.max_bytes,
             Self::Worktree(request) => request.max_bytes,
             Self::Handoff(request) => request.max_bytes,
-            Self::RepositoryImages(_) => MAX_REPOSITORY_IMAGE_BULK_BYTES,
+            Self::RepositorySides(_) => MAX_REPOSITORY_SIDES_BULK_BYTES,
             Self::Pdf(_) => rpc::MAX_FILE_PDF_CAPTURE_BYTES,
         }
     }
@@ -296,7 +296,7 @@ impl FileConnection {
         })
     }
 
-    pub fn read_repository_images_owned(
+    pub fn read_repository_sides_owned(
         &mut self,
         checkout: Option<WorktreeRepositorySelection>,
         diff: DiffRequest,
@@ -305,7 +305,7 @@ impl FileConnection {
             return Err(FileConnectionIssue::Busy);
         }
         self.start_read(|read| {
-            ReadRequest::RepositoryImages(RepositoryImageReadRequest {
+            ReadRequest::RepositorySides(RepositorySidesReadRequest {
                 read,
                 checkout,
                 diff,
@@ -418,8 +418,8 @@ impl FileConnection {
                         ReadRequest::File(request) => rpc::Read::request(id, request),
                         ReadRequest::Worktree(request) => rpc::ReadWorktree::request(id, request),
                         ReadRequest::Handoff(request) => rpc::ReadHandoff::request(id, request),
-                        ReadRequest::RepositoryImages(request) => {
-                            rpc::ReadRepositoryImages::request(id, request)
+                        ReadRequest::RepositorySides(request) => {
+                            rpc::ReadRepositorySides::request(id, request)
                         }
                         ReadRequest::Pdf(request) => rpc::CapturePdf::request(id, request),
                     };
@@ -526,8 +526,8 @@ impl FileConnection {
                     ReadRequest::File(_) => rpc::Read::decode_output(value),
                     ReadRequest::Worktree(_) => rpc::ReadWorktree::decode_output(value),
                     ReadRequest::Handoff(_) => rpc::ReadHandoff::decode_output(value),
-                    ReadRequest::RepositoryImages(_) => {
-                        rpc::ReadRepositoryImages::decode_output(value)
+                    ReadRequest::RepositorySides(_) => {
+                        rpc::ReadRepositorySides::decode_output(value)
                     }
                     ReadRequest::Pdf(_) => rpc::CapturePdf::decode_output(value),
                 }

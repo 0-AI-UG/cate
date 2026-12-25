@@ -12,7 +12,7 @@ use cate_model::{
 };
 use cate_protocol::{
     ClientDeclaration, DocumentSnapshot, RpcErrorCode,
-    agent_rpc::{EditHistoryPage, EditHistoryRequest, MAX_EDIT_HISTORY_PAGE},
+    agent_rpc::{EditChanges, EditChangesRequest},
     repository_rpc::{CommitPreparationRequest, CreateCommitRequest},
     trust_rpc::TrustChange,
 };
@@ -134,9 +134,8 @@ impl SharedReview {
         assert_eq!(a, b);
         assert_eq!(a.cursor.epoch, confirmed(&self.a).epoch);
         assert!(a.records.is_empty());
-        assert!(a.lines.is_empty());
-        assert!(a.next.is_none());
-        assert!(!a.truncated);
+        assert!(a.removed.is_empty());
+        assert!(!a.more);
     }
 
     async fn finish(self) {
@@ -231,7 +230,7 @@ async fn await_sequence(client: &mut LocalReconnectSession, sequence: u64) {
     assert_eq!(confirmed(client).sequence, sequence);
 }
 
-async fn selected_review(client: &mut LocalReconnectSession) -> EditHistoryPage {
+async fn selected_review(client: &mut LocalReconnectSession) -> EditChanges {
     let id = review_panel();
     assert_eq!(
         confirmed(client).document.panels[&id].kind,
@@ -239,11 +238,10 @@ async fn selected_review(client: &mut LocalReconnectSession) -> EditHistoryPage 
     );
     client.agent_review().submit(
         &id,
-        AgentReviewQuery::History(EditHistoryRequest {
+        AgentReviewQuery::Changes(EditChangesRequest {
             checkout: None,
-            source: None,
-            before: None,
-            limit: MAX_EDIT_HISTORY_PAGE,
+            after: None,
+            refresh: false,
         }),
     );
     let reply = timeout(WAIT, async {
@@ -256,7 +254,7 @@ async fn selected_review(client: &mut LocalReconnectSession) -> EditHistoryPage 
     })
     .await
     .expect("expected selected panel's agent-history result");
-    let AgentReviewReply::History(page) = reply else {
+    let AgentReviewReply::Changes(page) = reply else {
         panic!("expected a settled Review history page");
     };
     page

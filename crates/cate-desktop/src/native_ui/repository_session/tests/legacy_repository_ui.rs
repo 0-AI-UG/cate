@@ -11,6 +11,7 @@ fn collapsed_file_rejects_late_diff_while_other_file_remains_expanded() {
     let first = FilePath::Utf8("a.ts".into());
     let second = FilePath::Utf8("b.ts".into());
     session.open();
+    session.act(RepositoryAction::Compare(Comparison::Working));
     session.observe_primary(RepositoryRevision {
         epoch,
         status: 1,
@@ -30,7 +31,7 @@ fn collapsed_file_rejects_late_diff_while_other_file_remains_expanded() {
                     kind: ChangeKind::Modified,
                     previous_path: None,
                 })
-                .collect(),
+                .collect::<Vec<_>>(),
         )
     );
     session.publish();
@@ -69,21 +70,24 @@ fn collapsed_file_rejects_late_diff_while_other_file_remains_expanded() {
 
 #[test]
 fn reopening_review_keeps_summaries_and_expanded_diff_visible_during_refresh() {
-    let (mut session, path, diff) = index_selection(Comparison::Working, None);
-    assert!(matches!(session.screen(), RepositoryScreen::Open(snapshot)
-        if snapshot.inventory_ready && matches!(snapshot.expanded.get(&path),
-            Some(ExpandedRepositoryFile::Diff(value)) if value.as_ref() == &diff)));
-
+    let mut session = changes_list::changes(&["one"]);
+    changes_list::open_row(&mut session, "one", "first");
     session.close();
     session.open();
-    let RepositoryScreen::Open(snapshot) = session.screen() else {
-        panic!("expected the reopened repository review");
-    };
-    assert!(snapshot.files.iter().any(|file| file.path == path));
-    assert!(
-        matches!(snapshot.expanded.get(&path), Some(ExpandedRepositoryFile::Diff(value))
-        if value.as_ref() == &diff)
+    let shown = changes_list::shown(&session);
+    assert!(!shown.inventory_ready && session.pending);
+    assert_eq!(shown.files.len(), 1);
+    assert_eq!(
+        changes_list::shown_text(&session, "one").as_deref(),
+        Some("first")
     );
+
+    // A lost connection forgets them.
+    session.close();
+    session.retire();
+    session.open();
+    let shown = changes_list::shown(&session);
+    assert!(shown.files.is_empty() && shown.expanded.is_empty());
 }
 
 #[test]
@@ -130,10 +134,8 @@ fn inspecting_history_preserves_the_visible_commit_draft() {
         panic!("expected to inspect the commit in Repository");
     };
     assert_eq!(snapshot.comparison, Comparison::Commit { id });
-    assert!(
-        matches!(&snapshot.sources, Some(RepositorySources::History(current))
-        if Arc::ptr_eq(current, &history))
-    );
+    // The commit takes the place of the list.
+    assert!(snapshot.sources.is_none());
     assert_eq!(
         snapshot.commit.as_ref().map(|form| form.draft.as_str()),
         Some(draft)

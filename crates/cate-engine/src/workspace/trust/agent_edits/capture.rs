@@ -1,10 +1,10 @@
-use super::{MAX_FILES_PER_EDIT, MAX_FRAGMENT_BYTES, MAX_PATH_BYTES};
-
+use super::{MAX_PATH_BYTES, StoredFile};
+use crate::repository::patch::Patch;
 use cate_model::AgentProvider;
 use cate_protocol::{
-    agent_rpc::{EditCoverage, EditDiff, EditFile},
+    agent_rpc::EditCoverage,
     file_rpc::FilePath,
-    repository_rpc::{ChangeKind, ChangedFile, DiffSide, FileDiff},
+    repository_rpc::{ChangeKind, ChangedFile},
 };
 use rustix::fs::{AtFlags, FileType, Mode, OFlags, open, openat, statat};
 use rustix::io::Errno;
@@ -19,7 +19,7 @@ pub(super) struct Report<'a> {
     /// The provider's operation ID, when it reports one.
     pub tool: Option<&'a str>,
     pub cwd: &'a Path,
-    pub files: Vec<EditDiff>,
+    pub files: Vec<StoredFile>,
 }
 
 pub(in crate::workspace::trust) fn reports_edit(payload: &Value) -> bool {
@@ -40,7 +40,10 @@ fn opencode_edit_part(payload: &Value) -> Option<&Value> {
     let part = &payload["part"];
     (payload["type"] == "message.part.updated"
         && part["type"] == "tool"
-        && matches!(part["tool"].as_str(), Some("edit" | "write"))
+        && matches!(
+            part["tool"].as_str(),
+            Some("edit" | "write" | "apply_patch")
+        )
         && part["state"]["status"] == "completed"
         && payload["sessionID"].is_string()
         && part["sessionID"] == payload["sessionID"])
@@ -77,20 +80,21 @@ pub(super) fn capture<'a>(
     ) {
         (AgentProvider::ClaudeCode, "PostToolUse", "Edit") => {
             let path = relative(root, cwd, input["file_path"].as_str()?)?;
-            vec![replacement(
-                path,
-                input["old_string"].as_str()?,
-                input["new_string"].as_str()?,
-            )?]
+            vec![match structured_patch(&payload["tool_response"]) {
+                Some(patch) => file(path, None, ChangeKind::Modified, EditCoverage::Patch, patch),
+                None => replacement(
+                    path,
+                    input["old_string"].as_str()?,
+                    input["new_string"].as_str()?,
+                )?,
+            }]
         }
         (AgentProvider::ClaudeCode, "PostToolUse", "MultiEdit") => {
             let path = relative(root, cwd, input["file_path"].as_str()?)?;
-            vec![replacements(
-                path,
-                input["edits"].as_array()?,
-                "old_string",
-                "new_string",
-            )?]
+            vec![match structured_patch(&payload["tool_response"]) {
+                Some(patch) => file(path, None, ChangeKind::Modified, EditCoverage::Patch, patch),
+                None => replacements(path, input["edits"].as_array()?, "old_string", "new_string")?,
+            }]
         }
         (AgentProvider::ClaudeCode, "PostToolUse", "Write") => {
             // Claude reports whether Write created or replaced the file, and
@@ -104,7 +108,7 @@ pub(super) fn capture<'a>(
                 return Some(Report {
                     tool: Some(tool),
                     cwd,
-                    files: vec![file(path, None, ChangeKind::Modified, None)],
+                    files: vec![unavailable(path, ChangeKind::Modified)],
                 });
             }
             if relative(root, cwd, response["filePath"].as_str()?)? != path
@@ -114,11 +118,15 @@ pub(super) fn capture<'a>(
             }
             match response["type"].as_str()? {
                 "create" => vec![creation(path, after)],
-                "update" => vec![replacement(
-                    path,
-                    response["originalFile"].as_str()?,
-                    after,
-                )?],
+                "update" => vec![match response["originalFile"].as_str() {
+                    Some(before) => overwrite(path, before, after)?,
+                    None => match structured_patch(response) {
+                        Some(patch) => {
+                            file(path, None, ChangeKind::Modified, EditCoverage::Patch, patch)
+                        }
+                        None => unavailable(path, ChangeKind::Modified),
+                    },
+                }],
                 _ => return None,
             }
         }
@@ -168,6 +176,14 @@ fn opencode<'a>(root: &Path, payload: &'a Value) -> Option<Report<'a>> {
     }
     let state = &part["state"];
     let input = &state["input"];
+    if part["tool"] == "apply_patch" {
+        let files = opencode_patch(root, cwd, state)?;
+        return (!files.is_empty()).then_some(Report {
+            tool: Some(tool),
+            cwd,
+            files,
+        });
+    }
     let path = relative(root, cwd, input["filePath"].as_str()?)?;
     if part["tool"] == "write" {
         // A whole-file write reports whether the file existed, but no
@@ -176,7 +192,7 @@ fn opencode<'a>(root: &Path, payload: &'a Value) -> Option<Report<'a>> {
         let reported = metadata["filepath"]
             .as_str()
             .filter(|path| Path::new(path).is_absolute())?;
-        if relative(root, cwd, reported)? != path || !input["content"].is_string() {
+        if relative(root, cwd, reported)? != path {
             return None;
         }
         let kind = match metadata["exists"].as_bool()? {
@@ -186,21 +202,78 @@ fn opencode<'a>(root: &Path, payload: &'a Value) -> Option<Report<'a>> {
         return Some(Report {
             tool: Some(tool),
             cwd,
-            files: vec![file(path, None, kind, None)],
+            files: vec![unavailable(path, kind)],
         });
     }
-    let before = input["oldString"].as_str()?;
-    let after = input["newString"].as_str()?;
-    let edit = if before.is_empty() {
-        opencode_creation(root, cwd, path, after, state)?
-    } else {
-        replacement(path, before, after)?
+    let lines = reported_lines(&state["metadata"]["filediff"]);
+    let edit = match (input["oldString"].as_str(), input["newString"].as_str()) {
+        (Some(""), Some(after)) => opencode_creation(root, cwd, path, after, state)?,
+        (Some(before), Some(after)) => replacement(path, before, after)?.with_lines(lines),
+        // The plugin leaves out text that is too long for one report.
+        _ => unavailable(path, ChangeKind::Modified).with_lines(lines),
     };
     Some(Report {
         tool: Some(tool),
         cwd,
         files: vec![edit],
     })
+}
+
+/// The lines OpenCode counted. Its input can name one of many places.
+fn reported_lines(file: &Value) -> Option<(u32, u32)> {
+    let count = |name: &str| u32::try_from(file[name].as_u64()?).ok();
+    Some((count("additions")?, count("deletions")?))
+}
+
+/// OpenCode names every file its patch changed and counts its lines. The text
+/// comes from the patch itself: OpenCode shifts the text of its own report.
+fn opencode_patch(root: &Path, cwd: &Path, state: &Value) -> Option<Vec<StoredFile>> {
+    let input = state["input"]["patchText"].as_str();
+    let mut written = input
+        .and_then(|text| patch(root, cwd, text.trim()))
+        .unwrap_or_default();
+    let Some(reported) = state["metadata"]["files"].as_array() else {
+        return Some(written);
+    };
+    let mut files: Vec<StoredFile> = Vec::new();
+    for report in reported {
+        // A file outside the checkout is not part of its history.
+        let Some(source) = relative(root, cwd, report["filePath"].as_str()?) else {
+            continue;
+        };
+        let (kind, path, previous) = match report["type"].as_str()? {
+            "add" => (ChangeKind::Added, source, None),
+            "delete" => (ChangeKind::Deleted, source, None),
+            "move" => match relative(root, cwd, report["movePath"].as_str()?) {
+                Some(path) => (ChangeKind::Renamed, path, Some(source)),
+                None => continue,
+            },
+            _ => (ChangeKind::Modified, source, None),
+        };
+        if files.iter().any(|seen| seen.changed.path == path) {
+            return None;
+        }
+        if kind == ChangeKind::Deleted {
+            // The patch text does not repeat what a deleted file contained.
+            let patch = report["patch"].as_str().and_then(Patch::parse);
+            let patch = patch.unwrap_or_default();
+            files.push(file(path, None, kind, EditCoverage::Patch, patch));
+            continue;
+        }
+        let known = written
+            .iter()
+            .position(|file| file.changed.path == path && file.changed.kind == kind);
+        let edit = match known {
+            Some(index) => written.swap_remove(index),
+            None => {
+                let mut edit = unavailable(path, kind);
+                edit.changed.previous_path = previous;
+                edit
+            }
+        };
+        files.push(edit.with_lines(reported_lines(report)));
+    }
+    Some(files)
 }
 
 fn pi<'a>(root: &Path, payload: &'a Value) -> Option<Report<'a>> {
@@ -222,14 +295,14 @@ fn pi<'a>(root: &Path, payload: &'a Value) -> Option<Report<'a>> {
     let file = match (payload["toolName"].as_str()?, edit["existed"].as_bool()) {
         ("edit", _) => match edit["edits"].as_array() {
             Some(edits) => replacements(path, edits, "oldText", "newText")?,
-            None => file(path, None, ChangeKind::Modified, None),
+            None => unavailable(path, ChangeKind::Modified),
         },
         ("write", Some(false)) => match edit["content"].as_str() {
             Some(content) => creation(path, content),
-            None => file(path, None, ChangeKind::Added, None),
+            None => unavailable(path, ChangeKind::Added),
         },
         // Pi reports no replaced text for a write over an existing file.
-        ("write", Some(true)) => file(path, None, ChangeKind::Modified, None),
+        ("write", Some(true)) => unavailable(path, ChangeKind::Modified),
         _ => return None,
     };
     Some(Report {
@@ -239,40 +312,61 @@ fn pi<'a>(root: &Path, payload: &'a Value) -> Option<Report<'a>> {
     })
 }
 
-/// Several exact replacements in one file. Each pair is a separate fragment;
-/// together they show what changed, not where in the file.
-fn replacements(path: FilePath, edits: &[Value], old: &str, new: &str) -> Option<EditDiff> {
-    if edits.is_empty() || edits.len() > MAX_FILES_PER_EDIT * 4 {
-        return None;
-    }
-    let (mut before, mut after) = (String::new(), String::new());
-    for edit in edits {
-        for (text, field) in [(&mut before, old), (&mut after, new)] {
-            let part = edit[field].as_str()?;
-            text.push_str(part);
-            if !part.is_empty() && !part.ends_with('\n') {
-                text.push('\n');
-            }
+/// Claude's hunks of what it wrote, with their places in the file.
+fn structured_patch(response: &Value) -> Option<Patch> {
+    let mut patch = Patch::default();
+    for hunk in response["structuredPatch"].as_array()? {
+        let range = |start: &str, lines: &str| -> Option<String> {
+            Some(format!(
+                "{},{}",
+                hunk[start].as_u64()?,
+                hunk[lines].as_u64()?
+            ))
+        };
+        let mut text = format!(
+            "@@ -{} +{} @@\n",
+            range("oldStart", "oldLines")?,
+            range("newStart", "newLines")?
+        );
+        for line in hunk["lines"].as_array()? {
+            text.push_str(line.as_str()?);
+            text.push('\n');
         }
+        patch.join(Patch::parse(&text)?);
     }
-    replacement(path, &before, &after)
+    patch.changes_lines().then_some(patch)
 }
 
-fn structured_diffs(root: &Path, cwd: &Path, content: &[Value]) -> Option<Vec<EditDiff>> {
-    if content.len() > MAX_FILES_PER_EDIT {
-        return None;
+/// Several exact replacements in one file. Each pair is a separate fragment;
+/// together they show what changed, not where in the file.
+fn replacements(path: FilePath, edits: &[Value], old: &str, new: &str) -> Option<StoredFile> {
+    let mut patch = Patch::default();
+    for edit in edits {
+        patch.join(Patch::fragment(edit[old].as_str()?, edit[new].as_str()?));
     }
-    let mut edits: Vec<EditDiff> = Vec::new();
+    patch.changes_lines().then(|| {
+        file(
+            path,
+            None,
+            ChangeKind::Modified,
+            EditCoverage::Fragment,
+            patch,
+        )
+    })
+}
+
+fn structured_diffs(root: &Path, cwd: &Path, content: &[Value]) -> Option<Vec<StoredFile>> {
+    let mut edits: Vec<StoredFile> = Vec::new();
     for item in content.iter().filter(|item| item["type"] == "diff") {
         let path = relative(root, cwd, item["path"].as_str()?)?;
         let after = item["newText"].as_str()?;
         let edit = match &item["oldText"] {
             Value::Null => creation(path, after),
-            before => replacement(path, before.as_str()?, after)?,
+            before => overwrite(path, before.as_str()?, after)?,
         };
         if edits
             .iter()
-            .any(|seen| seen.file.changed.path == edit.file.changed.path)
+            .any(|seen| seen.changed.path == edit.changed.path)
         {
             return None;
         }
@@ -281,85 +375,68 @@ fn structured_diffs(root: &Path, cwd: &Path, content: &[Value]) -> Option<Vec<Ed
     Some(edits)
 }
 
-fn file_changes(root: &Path, cwd: &Path, changes: &[Value]) -> Option<Vec<EditDiff>> {
-    if changes.is_empty() || changes.len() > MAX_FILES_PER_EDIT {
+fn file_changes(root: &Path, cwd: &Path, changes: &[Value]) -> Option<Vec<StoredFile>> {
+    if changes.is_empty() {
         return None;
     }
-    let mut edits: Vec<EditDiff> = Vec::new();
+    let mut edits: Vec<StoredFile> = Vec::new();
     for change in changes {
         let path = relative(root, cwd, change["path"].as_str()?)?;
-        if edits.iter().any(|seen| seen.file.changed.path == path) {
+        if edits.iter().any(|seen| seen.changed.path == path) {
             return None;
         }
-        let Some(diff) = change["diff"].as_str().filter(|diff| !diff.is_empty()) else {
-            edits.push(file(path, None, ChangeKind::Modified, None));
-            continue;
-        };
         let reported = change["kind"]["type"].as_str().map(|kind| match kind {
             "add" => ChangeKind::Added,
             "delete" => ChangeKind::Deleted,
             _ => ChangeKind::Modified,
         });
-        edits.push(unified_change(path, None, reported, diff)?);
+        let Some(diff) = change["diff"].as_str().filter(|diff| !diff.is_empty()) else {
+            edits.push(unavailable(path, reported.unwrap_or(ChangeKind::Modified)));
+            continue;
+        };
+        // Codex reports the whole text of a new or deleted file, not a diff.
+        let whole = match reported {
+            _ if diff.starts_with("@@ ") => None,
+            Some(ChangeKind::Added) => Some(Patch::whole("", diff)),
+            Some(ChangeKind::Deleted) => Some(Patch::whole(diff, "")),
+            _ => None,
+        };
+        edits.push(match (whole, reported) {
+            (Some(patch), Some(kind)) => file(path, None, kind, EditCoverage::Patch, patch),
+            _ => match change["kind"]["move_path"].as_str() {
+                Some(target) => {
+                    let target = relative(root, cwd, target)?;
+                    unified_change(target, Some(path), Some(ChangeKind::Renamed), diff)
+                }
+                None => unified_change(path, None, reported, diff),
+            },
+        });
     }
     Some(edits)
 }
 
-/// One file's unified diff hunks as a fragment: what changed, not where.
+/// One file's unified diff hunks, which say where the change is.
 fn unified_change(
     path: FilePath,
-    previous: Option<FilePath>,
+    previous_path: Option<FilePath>,
     reported: Option<ChangeKind>,
     diff: &str,
-) -> Option<EditDiff> {
-    if diff.len() > MAX_FRAGMENT_BYTES {
-        return None;
-    }
-    let (mut before, mut after) = (String::new(), String::new());
-    let (mut adds, mut deletes, mut in_hunk) = (true, true, false);
-    for line in diff.lines() {
-        if let Some(ranges) = line.strip_prefix("@@ ") {
-            let mut ranges = ranges.split_whitespace();
-            let (old, new) = (ranges.next()?, ranges.next()?);
-            adds &= old.starts_with("-0,0");
-            deletes &= new.starts_with("+0,0");
-            in_hunk = true;
-            continue;
+) -> StoredFile {
+    let patch = Patch::parse(diff).unwrap_or_default();
+    let kind = reported.unwrap_or_else(|| {
+        let ranges: Vec<_> = diff
+            .lines()
+            .filter_map(|line| line.strip_prefix("@@ "))
+            .collect();
+        if !ranges.is_empty() && ranges.iter().all(|range| range.starts_with("-0,0 ")) {
+            ChangeKind::Added
+        } else if !ranges.is_empty() && ranges.iter().all(|range| range.contains(" +0,0 ")) {
+            ChangeKind::Deleted
+        } else {
+            ChangeKind::Modified
         }
-        // File headers precede the first hunk; a missing final newline
-        // marker is no content.
-        if !in_hunk || line.starts_with('\\') {
-            continue;
-        }
-        match line.as_bytes().first() {
-            Some(b'+') => push_line(&mut after, &line[1..]),
-            Some(b'-') => push_line(&mut before, &line[1..]),
-            Some(b' ') => {
-                push_line(&mut before, &line[1..]);
-                push_line(&mut after, &line[1..]);
-            }
-            None => {
-                push_line(&mut before, "");
-                push_line(&mut after, "");
-            }
-            _ => return None,
-        }
-    }
-    let kind = match reported {
-        Some(kind) => kind,
-        None if adds && !after.is_empty() => ChangeKind::Added,
-        None if deletes && !before.is_empty() => ChangeKind::Deleted,
-        None => ChangeKind::Modified,
-    };
-    let fragment = fragment(&before, &after).map(|mut diff| {
-        match kind {
-            ChangeKind::Added => diff.old = DiffSide::Missing,
-            ChangeKind::Deleted => diff.new = DiffSide::Missing,
-            _ => {}
-        }
-        diff
     });
-    Some(file(path, previous, kind, fragment))
+    file(path, previous_path, kind, EditCoverage::Patch, patch)
 }
 
 /// A Git path as `diff --git` writes it: plain, or quoted with C escapes
@@ -403,7 +480,7 @@ fn git_path(value: &str) -> Option<String> {
 
 /// A `diff --git` patch, one section per file (legacy `filesFromPatch`).
 /// A section whose path leaves the checkout is skipped.
-fn git_patch(root: &Path, cwd: &Path, text: &str) -> Option<Vec<EditDiff>> {
+fn git_patch(root: &Path, cwd: &Path, text: &str) -> Option<Vec<StoredFile>> {
     let mut sections: Vec<String> = Vec::new();
     for line in text.lines() {
         if line.starts_with("diff --git ") {
@@ -414,7 +491,7 @@ fn git_patch(root: &Path, cwd: &Path, text: &str) -> Option<Vec<EditDiff>> {
             section.push('\n');
         }
     }
-    let mut edits: Vec<EditDiff> = Vec::new();
+    let mut edits: Vec<StoredFile> = Vec::new();
     for section in &sections {
         let header = |prefix: &str| {
             section
@@ -459,26 +536,36 @@ fn git_patch(root: &Path, cwd: &Path, text: &str) -> Option<Vec<EditDiff>> {
             }
             _ => None,
         };
-        if edits.iter().any(|seen| seen.file.changed.path == path) {
+        if edits.iter().any(|seen| seen.changed.path == path) {
             return None;
         }
-        if edits.len() == MAX_FILES_PER_EDIT {
-            return None;
-        }
-        edits.push(unified_change(path, previous, Some(kind), section)?);
+        edits.push(unified_change(path, previous, Some(kind), section));
     }
     Some(edits)
 }
 
-fn creation(path: FilePath, after: &str) -> EditDiff {
+/// A new file, whose whole text is known.
+fn creation(path: FilePath, after: &str) -> StoredFile {
+    let patch = Patch::whole("", after);
+    file(path, None, ChangeKind::Added, EditCoverage::Patch, patch)
+}
+
+/// A file replaced as a whole.
+fn overwrite(path: FilePath, before: &str, after: &str) -> Option<StoredFile> {
+    (before != after).then(|| {
+        let patch = Patch::whole(before, after);
+        file(path, None, ChangeKind::Modified, EditCoverage::Patch, patch)
+    })
+}
+
+/// Which file a tool changed, without its text.
+fn unavailable(path: FilePath, kind: ChangeKind) -> StoredFile {
     file(
         path,
         None,
-        ChangeKind::Added,
-        fragment("", after).map(|mut diff| {
-            diff.old = DiffSide::Missing;
-            diff
-        }),
+        kind,
+        EditCoverage::Unavailable,
+        Patch::default(),
     )
 }
 
@@ -488,7 +575,7 @@ fn opencode_creation(
     path: FilePath,
     after: &str,
     state: &Value,
-) -> Option<EditDiff> {
+) -> Option<StoredFile> {
     let diff = &state["metadata"]["filediff"];
     let reported = diff["file"]
         .as_str()
@@ -507,12 +594,21 @@ fn opencode_creation(
     Some(if additions == after.lines().count() as u64 {
         creation(path, after)
     } else {
-        file(path, None, ChangeKind::Added, None)
+        unavailable(path, ChangeKind::Added)
     })
 }
 
-fn replacement(path: FilePath, before: &str, after: &str) -> Option<EditDiff> {
-    (before != after).then(|| file(path, None, ChangeKind::Modified, fragment(before, after)))
+fn replacement(path: FilePath, before: &str, after: &str) -> Option<StoredFile> {
+    (before != after).then(|| {
+        let patch = Patch::fragment(before, after);
+        file(
+            path,
+            None,
+            ChangeKind::Modified,
+            EditCoverage::Fragment,
+            patch,
+        )
+    })
 }
 
 fn normal(component: Component<'_>) -> bool {
@@ -536,7 +632,7 @@ fn relative(root: &Path, cwd: &Path, value: &str) -> Option<FilePath> {
 
 /// Check only native entry types via the attested workspace descriptor.
 /// Missing paths still describe historical deletions or rename sources.
-pub(super) fn confined(root: &Path, identity: (u64, u64), edits: &[EditDiff]) -> bool {
+pub(super) fn confined(root: &Path, identity: (u64, u64), edits: &[StoredFile]) -> bool {
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let Ok(root) = open(root, flags, Mode::empty()).map(File::from) else {
         return false;
@@ -548,7 +644,7 @@ pub(super) fn confined(root: &Path, identity: (u64, u64), edits: &[EditDiff]) ->
         return false;
     }
     edits.iter().all(|file| {
-        let change = &file.file.changed;
+        let change = &file.changed;
         std::iter::once(&change.path)
             .chain(change.previous_path.iter())
             .all(|path| {
@@ -580,46 +676,20 @@ pub(super) fn confined(root: &Path, identity: (u64, u64), edits: &[EditDiff]) ->
     })
 }
 
-fn fragment(before: &str, after: &str) -> Option<FileDiff> {
-    if before.len().saturating_add(after.len()) > MAX_FRAGMENT_BYTES
-        || before.contains('\0')
-        || after.contains('\0')
-    {
-        return None;
-    }
-    let diff = crate::repository::diff_sides(
-        DiffSide::Text {
-            text: before.into(),
-        },
-        DiffSide::Text { text: after.into() },
-    );
-    diff.hunks
-        .as_ref()
-        .is_some_and(|hunks| !hunks.is_empty())
-        .then_some(diff)
-}
-
 fn file(
     path: FilePath,
     previous_path: Option<FilePath>,
     kind: ChangeKind,
-    fragment: Option<FileDiff>,
-) -> EditDiff {
-    EditDiff {
-        file: EditFile {
-            changed: ChangedFile {
-                path,
-                previous_path,
-                kind,
-            },
-            coverage: if fragment.is_some() {
-                EditCoverage::Fragment
-            } else {
-                EditCoverage::Unavailable
-            },
-        },
-        fragment,
-    }
+    coverage: EditCoverage,
+    patch: Patch,
+) -> StoredFile {
+    let changed = ChangedFile {
+        path,
+        previous_path,
+        kind,
+    };
+    let patch = Some(patch).filter(|patch| patch.changes_lines() && !patch.text().contains('\0'));
+    StoredFile::new(changed, coverage, patch, None)
 }
 
 fn header(line: &str) -> Option<(ChangeKind, &str)> {
@@ -632,10 +702,7 @@ fn header(line: &str) -> Option<(ChangeKind, &str)> {
     .find_map(|(prefix, kind)| line.strip_prefix(prefix).map(|path| (kind, path)))
 }
 
-fn patch(root: &Path, cwd: &Path, text: &str) -> Option<Vec<EditDiff>> {
-    if text.len() > MAX_FRAGMENT_BYTES {
-        return None;
-    }
+fn patch(root: &Path, cwd: &Path, text: &str) -> Option<Vec<StoredFile>> {
     if text.starts_with("diff --git ") {
         return git_patch(root, cwd, text);
     }
@@ -643,13 +710,10 @@ fn patch(root: &Path, cwd: &Path, text: &str) -> Option<Vec<EditDiff>> {
     if lines.next()? != "*** Begin Patch" {
         return None;
     }
-    let mut edits: Vec<EditDiff> = Vec::new();
+    let mut edits: Vec<StoredFile> = Vec::new();
     while let Some(line) = lines.next() {
         if line == "*** End Patch" {
             return lines.next().is_none().then_some(edits);
-        }
-        if edits.len() == MAX_FILES_PER_EDIT {
-            return None;
         }
         let (mut kind, path) = header(line)?;
         let mut path = relative(root, cwd, path)?;
@@ -667,41 +731,45 @@ fn patch(root: &Path, cwd: &Path, text: &str) -> Option<Vec<EditDiff>> {
             kind = ChangeKind::Renamed;
             lines.next();
         }
-        if edits.iter().any(|edit| edit.file.changed.path == path) {
+        if edits.iter().any(|edit| edit.changed.path == path) {
             return None;
         }
 
-        let (mut before, mut after) = (String::new(), String::new());
+        // Each `@@` starts another piece of the file.
+        let mut pieces: Vec<Vec<&str>> = vec![Vec::new()];
         while let Some(line) = lines.peek().copied() {
             if line == "*** End Patch" || header(line).is_some() {
                 break;
             }
             lines.next();
-            if matches!(kind, ChangeKind::Modified | ChangeKind::Renamed)
-                && (line == "@@" || line.starts_with("@@ ") || line == "*** End of File")
-            {
+            let updates = matches!(kind, ChangeKind::Modified | ChangeKind::Renamed);
+            if updates && (line == "@@" || line.starts_with("@@ ")) {
+                pieces.push(Vec::new());
+                continue;
+            }
+            if updates && line == "*** End of File" {
                 continue;
             }
             match line.as_bytes().first()? {
-                b'+' if kind != ChangeKind::Deleted => push_line(&mut after, &line[1..]),
-                b'-' if kind != ChangeKind::Added && kind != ChangeKind::Deleted => {
-                    push_line(&mut before, &line[1..]);
-                }
-                b' ' if kind != ChangeKind::Added && kind != ChangeKind::Deleted => {
-                    push_line(&mut before, &line[1..]);
-                    push_line(&mut after, &line[1..]);
-                }
+                b'+' if kind != ChangeKind::Deleted => {}
+                b'-' | b' ' if updates => {}
                 _ => return None,
             }
+            pieces.last_mut()?.push(line);
         }
-        edits.push(file(path, previous, kind, fragment(&before, &after)));
+        let mut patch = Patch::default();
+        for piece in pieces.into_iter().filter(|piece| !piece.is_empty()) {
+            patch.join(Patch::section(piece)?);
+        }
+        // Only a new file is reported as a whole.
+        let coverage = if kind == ChangeKind::Added {
+            EditCoverage::Patch
+        } else {
+            EditCoverage::Fragment
+        };
+        edits.push(file(path, previous, kind, coverage, patch));
     }
     None
-}
-
-fn push_line(text: &mut String, line: &str) {
-    text.push_str(line);
-    text.push('\n');
 }
 
 #[cfg(test)]
@@ -709,7 +777,13 @@ mod tests {
     mod legacy_changes;
 
     use super::*;
+    use cate_protocol::repository_rpc::{DiffSide, FileDiff};
     use serde_json::json;
+
+    /// The first page of a captured change.
+    fn shown(file: &StoredFile) -> FileDiff {
+        file.patch().unwrap().page(0, false).unwrap().0
+    }
 
     #[test]
     fn claude_write_records_its_reported_replacement_only() {
@@ -726,8 +800,8 @@ mod tests {
         let [written] = report.files.as_slice() else {
             panic!("one Write file");
         };
-        assert_eq!(written.file.changed.kind, ChangeKind::Modified);
-        let fragment = written.fragment.as_ref().unwrap();
+        assert_eq!(written.changed.kind, ChangeKind::Modified);
+        let fragment = shown(written);
         assert_eq!(
             fragment.old,
             DiffSide::Text {
@@ -773,13 +847,13 @@ mod tests {
         let captured = &report.files[0];
         assert_eq!(report.tool, Some("call_create"));
         assert_eq!(
-            captured.file.changed.path,
+            captured.changed.path,
             FilePath::Utf8("nested/created.txt".into())
         );
-        assert_eq!(captured.file.changed.kind, ChangeKind::Added);
-        assert_eq!(captured.file.coverage, EditCoverage::Fragment);
-        let fragment = captured.fragment.as_ref().unwrap();
-        assert_eq!(fragment.old, DiffSide::Missing);
+        assert_eq!(captured.changed.kind, ChangeKind::Added);
+        assert_eq!(captured.coverage, EditCoverage::Patch);
+        let fragment = shown(captured);
+        assert_eq!(fragment.old, text(""));
         assert_eq!(
             fragment.new,
             DiffSide::Text {
@@ -790,9 +864,9 @@ mod tests {
         let mut formatted = payload.clone();
         formatted["part"]["state"]["metadata"]["filediff"]["additions"] = json!(3);
         let report = capture(AgentProvider::OpenCode, root, &formatted).unwrap();
-        assert_eq!(report.files[0].file.changed.kind, ChangeKind::Added);
-        assert_eq!(report.files[0].file.coverage, EditCoverage::Unavailable);
-        assert!(report.files[0].fragment.is_none());
+        assert_eq!(report.files[0].changed.kind, ChangeKind::Added);
+        assert_eq!(report.files[0].coverage, EditCoverage::Unavailable);
+        assert!(report.files[0].patch.is_none());
 
         for file in [
             Value::Null,
@@ -832,12 +906,12 @@ mod tests {
         assert_eq!(report.tool, Some("call_edit"));
         let captured = &report.files[0];
         assert_eq!(
-            captured.file.changed.path,
+            captured.changed.path,
             FilePath::Utf8("nested/café.txt".into())
         );
-        assert_eq!(captured.file.coverage, EditCoverage::Fragment);
+        assert_eq!(captured.coverage, EditCoverage::Fragment);
         assert_eq!(
-            captured.fragment.as_ref().unwrap().new,
+            shown(captured).new,
             DiffSide::Text {
                 text: "after\nsecond\n".into()
             }
@@ -876,12 +950,12 @@ mod tests {
         let report = capture(AgentProvider::ClaudeCode, root, &payload).unwrap();
         let captured = &report.files[0];
         assert_eq!(
-            captured.file.changed.path,
+            captured.changed.path,
             FilePath::Utf8("nested/a/b.txt".into())
         );
-        assert_eq!(captured.file.coverage, EditCoverage::Fragment);
+        assert_eq!(captured.coverage, EditCoverage::Fragment);
         assert_eq!(
-            captured.fragment.as_ref().unwrap().old,
+            shown(captured).old,
             DiffSide::Text {
                 text: "before\n".into()
             }
@@ -901,7 +975,7 @@ mod tests {
     }
 
     fn texts(report: &Report<'_>) -> (DiffSide, DiffSide) {
-        let fragment = report.files[0].fragment.as_ref().unwrap();
+        let fragment = shown(&report.files[0]);
         (fragment.old.clone(), fragment.new.clone())
     }
 
@@ -923,11 +997,8 @@ mod tests {
         assert!(reports_edit(&payload));
         let report = capture(AgentProvider::ClaudeCode, root, &payload).unwrap();
         assert_eq!(report.tool, Some("toolu_multi"));
-        assert_eq!(
-            report.files[0].file.changed.path,
-            FilePath::Utf8("a.txt".into())
-        );
-        assert_eq!(report.files[0].file.changed.kind, ChangeKind::Modified);
+        assert_eq!(report.files[0].changed.path, FilePath::Utf8("a.txt".into()));
+        assert_eq!(report.files[0].changed.kind, ChangeKind::Modified);
         assert_eq!(texts(&report), (text("one\ntwo\n"), text("uno\ndos\n")));
         for edits in [json!([]), json!([{"old_string": "one"}]), json!("one")] {
             payload["tool_input"]["edits"] = edits;
@@ -950,7 +1021,7 @@ mod tests {
         let report = capture(AgentProvider::Pi, root, &payload).unwrap();
         assert_eq!(report.tool, Some("call_edit"));
         assert_eq!(
-            report.files[0].file.changed.path,
+            report.files[0].changed.path,
             FilePath::Utf8("nested/a.txt".into())
         );
         assert_eq!(
@@ -960,17 +1031,17 @@ mod tests {
 
         payload["edit"] = json!({"path": "a.txt"});
         let report = capture(AgentProvider::Pi, root, &payload).unwrap();
-        assert_eq!(report.files[0].file.coverage, EditCoverage::Unavailable);
+        assert_eq!(report.files[0].coverage, EditCoverage::Unavailable);
 
         payload["toolName"] = json!("write");
         payload["edit"] = json!({"path": "new.txt", "existed": false, "content": "made\n"});
         let report = capture(AgentProvider::Pi, root, &payload).unwrap();
-        assert_eq!(report.files[0].file.changed.kind, ChangeKind::Added);
-        assert_eq!(texts(&report), (DiffSide::Missing, text("made\n")));
+        assert_eq!(report.files[0].changed.kind, ChangeKind::Added);
+        assert_eq!(texts(&report), (text(""), text("made\n")));
         payload["edit"]["existed"] = json!(true);
         let report = capture(AgentProvider::Pi, root, &payload).unwrap();
-        assert_eq!(report.files[0].file.changed.kind, ChangeKind::Modified);
-        assert_eq!(report.files[0].file.coverage, EditCoverage::Unavailable);
+        assert_eq!(report.files[0].changed.kind, ChangeKind::Modified);
+        assert_eq!(report.files[0].coverage, EditCoverage::Unavailable);
         payload["edit"]["existed"] = Value::Null;
         assert!(capture(AgentProvider::Pi, root, &payload).is_none());
 
@@ -1004,8 +1075,8 @@ mod tests {
             "tool_response": "Success. Updated the following files:\nD file.txt",
         });
         let report = capture(AgentProvider::Codex, root, &payload).unwrap();
-        assert_eq!(report.files[0].file.changed.kind, ChangeKind::Deleted);
-        assert_eq!(report.files[0].file.coverage, EditCoverage::Unavailable);
-        assert!(report.files[0].fragment.is_none());
+        assert_eq!(report.files[0].changed.kind, ChangeKind::Deleted);
+        assert_eq!(report.files[0].coverage, EditCoverage::Unavailable);
+        assert!(report.files[0].patch.is_none());
     }
 }

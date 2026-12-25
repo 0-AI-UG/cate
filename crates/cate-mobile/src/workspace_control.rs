@@ -339,7 +339,7 @@ impl MobileWorkspaceControl {
     }
 
     pub fn review_truncated(&self, view: u64) -> bool {
-        self.review.truncated(view)
+        self.review.incomplete(view)
     }
 
     pub fn load_older_review(&mut self, view: u64) -> bool {

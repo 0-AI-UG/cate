@@ -3,7 +3,7 @@
 use super::{
     super::{
         MAX_GIT_METADATA_BYTES, RepositoryRead, error, real_directory,
-        user_git::{GitCommand, UserGit},
+        user_git::{GitCommand, Patience, UserGit},
         valid_repository_path,
     },
     index::IndexDirectory,
@@ -24,6 +24,7 @@ use std::{
 };
 
 const PREPARE_TIMEOUT: Duration = Duration::from_secs(7);
+const REFUSAL: &str = "Git could not convert this file. Check its filters and attributes.";
 
 type Edit<'a> = (&'a [u8], Option<(ObjectId, Mode)>);
 
@@ -101,43 +102,17 @@ pub(super) fn converted(
     limit: usize,
     cancelled: &AtomicBool,
 ) -> Result<Vec<(Vec<u8>, Mode)>, RpcError> {
-    const REFUSAL: &str = "Git could not convert this file. Check its filters and attributes.";
     let refused = || error(RpcErrorCode::Conflict, REFUSAL);
     let hash = read.repo.object_hash();
     let deadline = Instant::now() + PREPARE_TIMEOUT;
-    let shadow = Shadow::new(&git.storage, hash)?;
-    if let Some(bytes) = index {
-        let copy = shadow.write("index", bytes).map_err(|_| storage_error())?;
-        // Git compares the content of a file that is not older than its index.
-        // A copy with a later time would hide an edit of the same length.
-        fs::metadata(read.layout.admin.join("index"))
-            .and_then(|index| copy.set_modified(index.modified()?))
-            .map_err(|_| storage_error())?;
-    }
-    let input = |name: &str, bytes: &[u8]| {
-        let mut file = shadow.write(name, bytes)?;
-        file.rewind()?;
-        Ok(file)
-    };
+    let shadow = Shadow::with_index(git, read, index)?;
     let command = || shadow.user_command(git, read);
-    let mut add = command();
-    add.env("GIT_LITERAL_PATHSPECS", "1")
-        .args(["add", "--pathspec-from-file=-", "--pathspec-file-nul"])
-        .stdin(input("paths", &paths.join(&0)).map_err(|_: io::Error| storage_error())?);
-    UserGit::output(add, 0, deadline, cancelled, REFUSAL)?;
-    let staged = IndexDirectory::open(&shadow.path, shadow.identity)
-        .and_then(|directory| directory.read())
-        .map_err(|_| storage_error())?;
-    let state = super::decode_unmerged(staged.as_deref(), hash)?;
-    let entries = paths
-        .iter()
-        .map(|path| super::selected(&state, path).ok_or_else(refused))
-        .collect::<Result<Vec<_>, _>>()?;
+    let entries = shadow.add(command(), hash, paths, deadline, cancelled)?;
     let ids: String = entries.iter().map(|(id, _)| format!("{id}\n")).collect();
     let mut blobs = command();
     blobs
         .args(["cat-file", "--batch"])
-        .stdin(input("ids", ids.as_bytes()).map_err(|_: io::Error| storage_error())?);
+        .stdin(shadow.input("ids", ids.as_bytes())?);
     // Each blob follows a line of its ID, kind and size.
     let bound = (limit + 256).saturating_mul(paths.len());
     let output = UserGit::output(blobs, bound, deadline, cancelled, REFUSAL)?;
@@ -162,6 +137,27 @@ pub(super) fn converted(
             Ok((blob.to_vec(), mode))
         })
         .collect()
+}
+
+/// Let the user's Git store `path` in the repository as `git add` does, and
+/// answer its blob and mode. The index stays as it is.
+pub(super) fn store(
+    git: &UserGit,
+    read: &RepositoryRead<'_>,
+    index: Option<&[u8]>,
+    path: &[u8],
+    cancelled: &AtomicBool,
+) -> Result<(ObjectId, Mode), RpcError> {
+    let shadow = Shadow::with_index(git, read, index)?;
+    let mut command = git.command(read);
+    command
+        .env("GIT_INDEX_FILE", shadow.path.join("index"))
+        .args(["-c", "core.splitIndex=false", "-c", "core.fsmonitor=false"]);
+    let hash = read.repo.object_hash();
+    shadow
+        .add(command, hash, &[path], git.patience(), cancelled)?
+        .pop()
+        .ok_or_else(|| error(RpcErrorCode::Conflict, REFUSAL))
 }
 
 /// Write the indexed file beneath `into` as `git checkout` would write it to
@@ -242,6 +238,56 @@ impl Shadow {
             .write("config", config.as_bytes())
             .map_err(|_| storage_error())?;
         Ok(shadow)
+    }
+
+    /// With a copy of the checkout's index for the user's Git.
+    fn with_index(
+        git: &UserGit,
+        read: &RepositoryRead<'_>,
+        index: Option<&[u8]>,
+    ) -> Result<Self, RpcError> {
+        let shadow = Self::new(&git.storage, read.repo.object_hash())?;
+        if let Some(bytes) = index {
+            let copy = shadow.write("index", bytes).map_err(|_| storage_error())?;
+            // Git compares the content of a file that is not older than its index.
+            // A copy with a later time would hide an edit of the same length.
+            fs::metadata(read.layout.admin.join("index"))
+                .and_then(|index| copy.set_modified(index.modified()?))
+                .map_err(|_| storage_error())?;
+        }
+        Ok(shadow)
+    }
+
+    fn input(&self, name: &str, bytes: &[u8]) -> Result<File, RpcError> {
+        self.write(name, bytes)
+            .and_then(|mut file| file.rewind().map(|()| file))
+            .map_err(|_| storage_error())
+    }
+
+    /// `git add` into this folder's index.
+    fn add(
+        &self,
+        mut command: GitCommand,
+        hash: Kind,
+        paths: &[&[u8]],
+        patience: impl Into<Patience>,
+        cancelled: &AtomicBool,
+    ) -> Result<Vec<(ObjectId, Mode)>, RpcError> {
+        command
+            .env("GIT_LITERAL_PATHSPECS", "1")
+            .args(["add", "--pathspec-from-file=-", "--pathspec-file-nul"])
+            .stdin(self.input("paths", &paths.join(&0))?);
+        UserGit::output(command, 0, patience, cancelled, REFUSAL)?;
+        let staged = IndexDirectory::open(&self.path, self.identity)
+            .and_then(|directory| directory.read())
+            .map_err(|_| storage_error())?;
+        let state = super::decode_unmerged(staged.as_deref(), hash)?;
+        paths
+            .iter()
+            .map(|path| {
+                super::selected(&state, path).ok_or_else(|| error(RpcErrorCode::Conflict, REFUSAL))
+            })
+            .collect()
     }
 
     fn write(&self, name: &str, bytes: &[u8]) -> io::Result<File> {

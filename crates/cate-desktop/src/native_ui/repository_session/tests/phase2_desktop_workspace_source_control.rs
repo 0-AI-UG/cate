@@ -76,6 +76,7 @@ fn repository_files_notice_waits_for_the_first_observed_inventory() {
         ..RepositorySession::default()
     };
     repo.open();
+    repo.act(RepositoryAction::Compare(Comparison::Working));
     repo.observe_primary(RepositoryRevision {
         epoch,
         status: 1,
@@ -84,7 +85,10 @@ fn repository_files_notice_waits_for_the_first_observed_inventory() {
     let RepositoryScreen::Open(pending) = repo.screen() else {
         panic!("Repository must open while the first inventory is outstanding");
     };
-    assert_eq!(pending.inventory_notice(), Some("Loading changed files…"));
+    assert_eq!(
+        pending.inventory_notice().as_deref(),
+        Some("Loading changed files…")
+    );
     assert!(!pending.inventory_ready);
     let Some(RepositoryReviewRequest::ChangedFiles { id, .. }) = repo.review.take_request() else {
         panic!("Repository must request its initial changed files");
@@ -104,7 +108,7 @@ fn repository_files_notice_waits_for_the_first_observed_inventory() {
     };
     assert!(ready.inventory_ready);
     assert_eq!(ready.files, [changed]);
-    assert_eq!(ready.inventory_notice(), None);
+    assert_eq!(ready.inventory_notice().as_deref(), None);
 }
 
 #[test]
@@ -116,6 +120,7 @@ fn collapse_all_retires_each_expanded_file_and_keeps_comparison_summaries() {
         ..RepositorySession::default()
     };
     repo.open();
+    repo.act(RepositoryAction::Compare(Comparison::Working));
     repo.observe_primary(RepositoryRevision {
         epoch,
         status: 1,

@@ -2,8 +2,9 @@ use cate_model::PanelId;
 use cate_protocol::{
     Message, Reply, RpcError, RpcErrorCode, RpcMethod,
     agent_rpc::{
-        self, EditDiff, EditDiffRequest, EditHistoryCursor, EditHistoryPage, EditHistoryPoll,
-        EditHistoryRequest, MAX_EDIT_HISTORY_PAGE, SourceLines,
+        self, EditChanges, EditChangesRequest, EditDiff, EditDiffRequest, EditHistoryCursor,
+        EditHistoryPage, EditHistoryPoll, EditHistoryRequest, MAX_EDIT_HISTORY_PAGE, RecordedEdit,
+        SourceLines,
     },
 };
 use std::collections::{BTreeMap, VecDeque};
@@ -12,12 +13,12 @@ use std::collections::{BTreeMap, VecDeque};
 pub const MAX_REVIEW_PANELS: usize = 8;
 
 pub enum AgentReviewQuery {
-    History(EditHistoryRequest),
+    Changes(EditChangesRequest),
     Diff(EditDiffRequest),
 }
 
 pub enum AgentReviewReply {
-    History(EditHistoryPage),
+    Changes(EditChanges),
     Diff(EditDiff),
 }
 
@@ -26,16 +27,15 @@ struct ReviewLane {
     queued: Option<AgentReviewQuery>,
     pending: Option<(u64, AgentReviewQuery)>,
     reply: Option<Result<AgentReviewReply, RpcError>>,
-    /// The page this panel shows and the cursor it was read at. It is read
-    /// again once the shared watch passes that cursor.
-    observing: Option<EditHistoryPoll>,
-    pending_poll: Option<(u64, EditHistoryPoll)>,
-    poll_reply: Option<Result<EditHistoryPage, RpcError>>,
+    /// What this panel asks for once the shared watch passes its cursor.
+    observing: Option<EditChangesRequest>,
+    pending_poll: Option<(u64, EditChangesRequest)>,
+    poll_reply: Option<Result<EditChanges, RpcError>>,
 }
 
 /// The connection's single edit-history watch. The runtime admits one
 /// `agent.pollEditHistory` per connection, so the changed-lines totals and
-/// every Review panel share it: panels re-read their own page once the
+/// every Review panel share it: panels read what changed once the
 /// workspace-wide revision passes theirs.
 #[derive(Default)]
 struct HistoryWatch {
@@ -92,9 +92,9 @@ impl AgentReviewConnection {
         }
     }
 
-    /// Delivers a newer `request.page` once the workspace's edit history
+    /// Delivers what `request` asks for once the workspace's edit history
     /// passes `request.after`.
-    pub fn observe(&mut self, panel: &PanelId, request: EditHistoryPoll) {
+    pub fn observe(&mut self, panel: &PanelId, request: EditChangesRequest) {
         // Observing again after a failed watch retries it at the caller's pace.
         self.watch.failed = false;
         if let Some(lane) = self.lane(panel)
@@ -223,7 +223,7 @@ impl AgentReviewConnection {
         }
     }
 
-    /// A panel whose page predates the watched revision reads it again.
+    /// A panel whose cursor predates the watched revision reads what changed.
     fn take_observation_request(&mut self) -> Option<Message> {
         let cursor = self.watch.cursor.as_ref()?;
         let next = &mut self.next;
@@ -232,14 +232,15 @@ impl AgentReviewConnection {
                 continue;
             };
             if lane.pending_poll.is_some()
-                || observing.after.epoch != cursor.epoch
-                || observing.after.revision >= cursor.revision
+                || observing.after.as_ref().is_none_or(|after| {
+                    after.epoch != cursor.epoch || after.revision >= cursor.revision
+                })
             {
                 continue;
             }
-            let poll = lane.observing.take().expect("observed page");
+            let poll = lane.observing.take().expect("an observing panel");
             let message = next.checked_add(1).and_then(|id| {
-                agent_rpc::EditHistory::request(id, &poll.page)
+                agent_rpc::ReadEditChanges::request(id, &poll)
                     .ok()
                     .map(|message| (id, message))
             });
@@ -269,8 +270,8 @@ impl AgentReviewConnection {
             if let Some(query) = lane.queued.take() {
                 let message = next.checked_add(1).and_then(|id| {
                     let request = match &query {
-                        AgentReviewQuery::History(request) => {
-                            agent_rpc::EditHistory::request(id, request)
+                        AgentReviewQuery::Changes(request) => {
+                            agent_rpc::ReadEditChanges::request(id, request)
                         }
                         AgentReviewQuery::Diff(request) => {
                             agent_rpc::ReadEditDiff::request(id, request)
@@ -301,15 +302,11 @@ impl AgentReviewConnection {
                 .as_ref()
                 .is_some_and(|(pending, _)| *pending == id)
             {
-                let (_, request) = lane.pending_poll.take().expect("matching history read");
+                let (_, request) = lane.pending_poll.take().expect("matching changes read");
                 lane.poll_reply = Some(match reply {
-                    Reply::Ok(value) => agent_rpc::EditHistory::decode_output(value)
+                    Reply::Ok(value) => agent_rpc::ReadEditChanges::decode_output(value)
                         .ok()
-                        .filter(|page| {
-                            page.cursor.epoch == request.after.epoch
-                                && page.cursor.revision >= request.after.revision
-                                && valid_page(page, &request.page)
-                        })
+                        .filter(|changes| valid_changes(changes, &request))
                         .ok_or_else(|| error(RpcErrorCode::Internal)),
                     Reply::Error(error) => Err(error),
                 });
@@ -324,16 +321,19 @@ impl AgentReviewConnection {
                 lane.reply = Some(match reply {
                     Reply::Ok(value) => {
                         let response = match query {
-                            AgentReviewQuery::History(request) => {
-                                agent_rpc::EditHistory::decode_output(value)
+                            AgentReviewQuery::Changes(request) => {
+                                agent_rpc::ReadEditChanges::decode_output(value)
                                     .ok()
-                                    .filter(|page| valid_page(page, &request))
-                                    .map(AgentReviewReply::History)
+                                    .filter(|changes| valid_changes(changes, &request))
+                                    .map(AgentReviewReply::Changes)
                             }
                             AgentReviewQuery::Diff(request) => {
                                 agent_rpc::ReadEditDiff::decode_output(value)
                                     .ok()
-                                    .filter(|diff| diff.file.changed.path == request.path)
+                                    .filter(|diff| {
+                                        diff.file.changed.path == request.path
+                                            && diff.page == request.page
+                                    })
                                     .map(AgentReviewReply::Diff)
                             }
                         };
@@ -380,10 +380,7 @@ impl AgentReviewConnection {
         self.lanes.get_mut(panel)?.reply.take()
     }
 
-    pub fn take_observation(
-        &mut self,
-        panel: &PanelId,
-    ) -> Option<Result<EditHistoryPage, RpcError>> {
+    pub fn take_observation(&mut self, panel: &PanelId) -> Option<Result<EditChanges, RpcError>> {
         self.lanes.get_mut(panel)?.poll_reply.take()
     }
 }
@@ -391,22 +388,27 @@ impl AgentReviewConnection {
 fn valid_page(page: &EditHistoryPage, request: &EditHistoryRequest) -> bool {
     page.records.len() <= usize::from(request.limit)
         && page.records.windows(2).all(|pair| pair[0].id > pair[1].id)
-        && page.records.iter().all(|record| {
-            record.id != 0
-                && record.id <= page.cursor.revision
-                && request.before.is_none_or(|before| record.id < before)
-                && request
-                    .source
-                    .as_ref()
-                    .is_none_or(|source| record.source == *source)
-                && record.source.valid()
-                && record.pull_request != Some(0)
-                && (1..=16).contains(&record.files.len())
-        })
-        && page
-            .next
-            .is_none_or(|next| page.records.last().is_some_and(|record| record.id == next))
+        && page.records.iter().all(valid_record)
         && page.valid_lines(request)
+}
+
+/// The cursor always moves on, so a reader comes to an end.
+fn valid_changes(changes: &EditChanges, request: &EditChangesRequest) -> bool {
+    request.after.as_ref().is_none_or(|after| {
+        after.epoch == changes.cursor.epoch
+            && (after.revision < changes.cursor.revision
+                || (after.revision == changes.cursor.revision && !changes.more))
+    }) && changes
+        .records
+        .iter()
+        .all(|record| valid_record(record) && record.id <= changes.cursor.revision)
+}
+
+fn valid_record(record: &RecordedEdit) -> bool {
+    record.id != 0
+        && record.source.valid()
+        && record.pull_request != Some(0)
+        && !record.files.is_empty()
 }
 
 fn error(code: RpcErrorCode) -> RpcError {
@@ -444,16 +446,12 @@ mod tests {
         assert_eq!(method, agent_rpc::EDIT_HISTORY);
         // One request at a time.
         assert_eq!(connection.take_request(), None);
-        let source = cate_protocol::terminal_rpc::SessionId {
-            epoch: EpochId::new("fixture").unwrap(),
-            panel: PanelId::new("agent-terminal").unwrap(),
-            generation: 1,
-        };
+        let source = PanelId::new("agent-terminal").unwrap();
         let page = |revision, additions| EditHistoryPage {
             cursor: cursor(revision),
             records: vec![],
             next: None,
-            truncated: false,
+            incomplete: false,
             lines: vec![SourceLines {
                 source: source.clone(),
                 additions,
@@ -487,97 +485,60 @@ mod tests {
     #[test]
     fn agent_review_replacement_fences_the_exact_cancelled_reply() {
         let mut connection = AgentReviewConnection::default();
-        let history = |before| {
-            AgentReviewQuery::History(EditHistoryRequest {
-                checkout: None,
-                source: None,
-                before,
-                limit: 8,
-            })
-        };
-        connection.submit(&review(), history(None));
+        connection.submit(&review(), AgentReviewQuery::Changes(changes_after(None)));
         assert!(matches!(
             connection.take_request(),
             Some(Message::Request { id: 1, .. })
         ));
-        connection.submit(&review(), history(Some(13)));
+        connection.submit(&review(), AgentReviewQuery::Changes(changes_after(Some(0))));
         assert_eq!(connection.take_request(), Some(Message::Cancel { id: 1 }));
         assert!(matches!(
             connection.take_request(),
             Some(Message::Request { id: 2, .. })
         ));
-        let reply = || {
-            agent_rpc::EditHistory::reply(&EditHistoryPage {
-                cursor: cursor(0),
-                records: vec![],
-                next: None,
-                truncated: false,
-                lines: Vec::new(),
-            })
-            .unwrap()
-        };
+        let reply = || agent_rpc::ReadEditChanges::reply(&no_changes(0)).unwrap();
         connection.receive(1, reply());
         assert!(connection.take_reply(&review()).is_none());
         connection.receive(2, reply());
         assert!(matches!(
             connection.take_reply(&review()),
-            Some(Ok(AgentReviewReply::History(_)))
+            Some(Ok(AgentReviewReply::Changes(_)))
         ));
     }
 
     #[test]
-    fn agent_review_rejects_history_for_another_terminal_source() {
-        use cate_model::AgentProvider;
-        use cate_protocol::agent_rpc::{EditCoverage, EditFile, RecordedEdit};
-        use cate_protocol::file_rpc::FilePath;
-        use cate_protocol::repository_rpc::{ChangeKind, ChangedFile};
-        use cate_protocol::terminal_rpc::SessionId;
-
-        let session = |generation| SessionId {
-            epoch: EpochId::new("fixture").unwrap(),
-            panel: PanelId::new("terminal").unwrap(),
-            generation,
-        };
+    fn a_reader_of_changes_never_stands_still() {
         let mut connection = AgentReviewConnection::default();
-        connection.submit(
-            &review(),
-            AgentReviewQuery::History(EditHistoryRequest {
-                checkout: None,
-                source: Some(session(1)),
-                before: None,
-                limit: 8,
-            }),
-        );
-        let _ = connection.take_request();
-        let reply = agent_rpc::EditHistory::reply(&EditHistoryPage {
-            cursor: cursor(42),
-            records: vec![RecordedEdit {
-                id: 42,
-                source: session(2),
-                provider: AgentProvider::Codex.into(),
-                conversation: "fixture".into(),
-                turn: None,
-                pull_request: None,
-                source_title: None,
-                matching_commit: None,
-                files: vec![EditFile {
-                    changed: ChangedFile {
-                        path: FilePath::Utf8("fixture.txt".into()),
-                        previous_path: None,
-                        kind: ChangeKind::Added,
-                    },
-                    coverage: EditCoverage::Unavailable,
-                }],
-            }],
-            next: None,
-            truncated: false,
-            lines: Vec::new(),
-        })
-        .unwrap();
-        connection.receive(1, reply);
-        assert!(
-            matches!(connection.take_reply(&review()), Some(Err(error)) if error.code == RpcErrorCode::Internal)
-        );
+        for (more, code) in [(true, Some(RpcErrorCode::Internal)), (false, None)] {
+            let query = AgentReviewQuery::Changes(changes_after(Some(7)));
+            connection.submit(&review(), query);
+            let Some(Message::Request { id, .. }) = connection.take_request() else {
+                panic!("the changes read");
+            };
+            let mut changes = no_changes(7);
+            changes.more = more;
+            let reply = agent_rpc::ReadEditChanges::reply(&changes).unwrap();
+            connection.receive(id, reply);
+            let reply = connection.take_reply(&review()).unwrap();
+            assert_eq!(reply.err().map(|error| error.code), code);
+        }
+    }
+
+    fn changes_after(revision: Option<u64>) -> EditChangesRequest {
+        EditChangesRequest {
+            checkout: None,
+            after: revision.map(cursor),
+            refresh: false,
+        }
+    }
+
+    fn no_changes(revision: u64) -> EditChanges {
+        EditChanges {
+            cursor: cursor(revision),
+            records: vec![],
+            removed: vec![],
+            more: false,
+        }
     }
 
     fn method(message: Option<Message>) -> (u64, String) {
@@ -592,7 +553,7 @@ mod tests {
             cursor: cursor(revision),
             records: vec![],
             next: None,
-            truncated: false,
+            incomplete: false,
             lines: Vec::new(),
         }
     }
@@ -600,15 +561,7 @@ mod tests {
     #[test]
     fn agent_edit_watch_and_diff_are_independent_and_cancel_exactly() {
         let mut connection = AgentReviewConnection::default();
-        let observation = EditHistoryPoll {
-            after: cursor(3),
-            page: EditHistoryRequest {
-                checkout: None,
-                source: None,
-                before: None,
-                limit: 8,
-            },
-        };
+        let observation = changes_after(Some(3));
         connection.observe(&review(), observation.clone());
         // The shared watch reads the history first.
         assert_eq!(
@@ -620,6 +573,7 @@ mod tests {
             AgentReviewQuery::Diff(EditDiffRequest {
                 record: 3,
                 path: cate_protocol::file_rpc::FilePath::Utf8("sample.txt".into()),
+                page: 0,
             }),
         );
         assert_eq!(
@@ -627,19 +581,20 @@ mod tests {
             (2, agent_rpc::READ_EDIT_DIFF.into())
         );
         connection.receive(1, agent_rpc::EditHistory::reply(&empty_page(4)).unwrap());
-        // Then watches from its cursor while the panel re-reads its newer page.
+        // Then watches from its cursor while the panel reads what changed.
         assert_eq!(
             method(connection.take_request()),
             (3, agent_rpc::POLL_EDIT_HISTORY.into())
         );
         assert_eq!(
             method(connection.take_request()),
-            (4, agent_rpc::EDIT_HISTORY.into())
+            (4, agent_rpc::READ_EDIT_CHANGES.into())
         );
-        connection.receive(4, agent_rpc::EditHistory::reply(&empty_page(4)).unwrap());
+        let changes = |revision| agent_rpc::ReadEditChanges::reply(&no_changes(revision)).unwrap();
+        connection.receive(4, changes(4));
         assert_eq!(
             connection.take_observation(&review()),
-            Some(Ok(empty_page(4)))
+            Some(Ok(no_changes(4)))
         );
         connection.observe(&review(), observation);
         connection.receive(
@@ -652,11 +607,11 @@ mod tests {
         );
         assert_eq!(
             method(connection.take_request()),
-            (6, agent_rpc::EDIT_HISTORY.into())
+            (6, agent_rpc::READ_EDIT_CHANGES.into())
         );
         connection.cancel_observation(&review());
         assert_eq!(connection.take_request(), Some(Message::Cancel { id: 6 }));
-        connection.receive(6, agent_rpc::EditHistory::reply(&empty_page(5)).unwrap());
+        connection.receive(6, changes(5));
         assert!(connection.take_observation(&review()).is_none());
         connection.expire(2);
         assert!(
@@ -665,21 +620,11 @@ mod tests {
     }
 
     /// The runtime admits one history watch per connection: the changed
-    /// lines and a source-filtered Review panel share it, and the panel
-    /// reads its own page once an edit lands.
+    /// lines and a Review panel share it, and the panel reads what changed once an
+    /// edit lands.
     #[test]
-    fn changed_lines_and_a_filtered_review_panel_share_one_watch() {
-        let source = cate_protocol::terminal_rpc::SessionId {
-            epoch: EpochId::new("fixture").unwrap(),
-            panel: PanelId::new("empty").unwrap(),
-            generation: 1,
-        };
-        let filtered = EditHistoryRequest {
-            checkout: None,
-            source: Some(source.clone()),
-            before: None,
-            limit: 8,
-        };
+    fn changed_lines_and_a_review_panel_share_one_watch() {
+        let source = PanelId::new("empty").unwrap();
         let mut connection = AgentReviewConnection::default();
         connection.watch_changed_lines(true);
         assert_eq!(
@@ -691,13 +636,7 @@ mod tests {
             method(connection.take_request()),
             (2, agent_rpc::POLL_EDIT_HISTORY.into())
         );
-        connection.observe(
-            &review(),
-            EditHistoryPoll {
-                page: filtered.clone(),
-                after: cursor(7),
-            },
-        );
+        connection.observe(&review(), changes_after(Some(7)));
         // Nothing newer yet, and never a second watch.
         assert_eq!(connection.take_request(), None);
         let mut landed = empty_page(8);
@@ -718,16 +657,17 @@ mod tests {
             params,
         }) = connection.take_request()
         else {
-            panic!("the panel's page read");
+            panic!("the panel's changes read");
         };
-        assert_eq!(method, agent_rpc::EDIT_HISTORY);
+        assert_eq!(method, agent_rpc::READ_EDIT_CHANGES);
         assert_eq!(
-            agent_rpc::EditHistory::decode_params(params).unwrap(),
-            filtered
+            agent_rpc::ReadEditChanges::decode_params(params).unwrap(),
+            changes_after(Some(7))
         );
         assert_eq!(connection.take_request(), None);
-        connection.receive(4, agent_rpc::EditHistory::reply(&landed).unwrap());
-        assert_eq!(connection.take_observation(&review()), Some(Ok(landed)));
+        let changed = no_changes(8);
+        connection.receive(4, agent_rpc::ReadEditChanges::reply(&changed).unwrap());
+        assert_eq!(connection.take_observation(&review()), Some(Ok(changed)));
     }
 
     #[test]
@@ -735,23 +675,19 @@ mod tests {
         let mut connection = AgentReviewConnection::default();
         let first = PanelId::new("first").unwrap();
         let second = PanelId::new("second").unwrap();
-        let history = AgentReviewQuery::History(EditHistoryRequest {
+        let changes = |after| EditChangesRequest {
             checkout: None,
-            source: None,
-            before: None,
-            limit: 8,
-        });
-        let page = empty_page(1);
-        connection.submit(&first, history);
-        connection.submit(
-            &second,
-            AgentReviewQuery::History(EditHistoryRequest {
-                checkout: None,
-                source: None,
-                before: None,
-                limit: 8,
-            }),
-        );
+            after,
+            refresh: false,
+        };
+        let none = |revision| EditChanges {
+            cursor: cursor(revision),
+            records: Vec::new(),
+            removed: Vec::new(),
+            more: false,
+        };
+        connection.submit(&first, AgentReviewQuery::Changes(changes(None)));
+        connection.submit(&second, AgentReviewQuery::Changes(changes(None)));
         assert!(matches!(
             connection.take_request(),
             Some(Message::Request { id: 1, .. })
@@ -760,25 +696,16 @@ mod tests {
             connection.take_request(),
             Some(Message::Request { id: 2, .. })
         ));
-        connection.receive(2, agent_rpc::EditHistory::reply(&page).unwrap());
+        connection.receive(2, agent_rpc::ReadEditChanges::reply(&none(1)).unwrap());
         assert!(connection.take_reply(&first).is_none());
         assert!(matches!(
             connection.take_reply(&second),
-            Some(Ok(AgentReviewReply::History(_)))
+            Some(Ok(AgentReviewReply::Changes(_)))
         ));
 
-        let poll = EditHistoryPoll {
-            after: cursor(1),
-            page: EditHistoryRequest {
-                checkout: None,
-                source: None,
-                before: None,
-                limit: 8,
-            },
-        };
-        connection.observe(&first, poll.clone());
-        connection.observe(&second, poll);
-        // One shared watch read, then one page read per panel.
+        connection.observe(&first, changes(Some(cursor(1))));
+        connection.observe(&second, changes(Some(cursor(1))));
+        // One shared watch read, then one read of the changes per panel.
         assert_eq!(
             method(connection.take_request()),
             (3, agent_rpc::EDIT_HISTORY.into())
@@ -790,24 +717,21 @@ mod tests {
         );
         assert_eq!(
             method(connection.take_request()),
-            (5, agent_rpc::EDIT_HISTORY.into())
+            (5, agent_rpc::READ_EDIT_CHANGES.into())
         );
         assert_eq!(
             method(connection.take_request()),
-            (6, agent_rpc::EDIT_HISTORY.into())
+            (6, agent_rpc::READ_EDIT_CHANGES.into())
         );
         // Closing the first panel cancels its query and watch only.
         connection.retain(|panel| *panel != first);
         assert_eq!(connection.take_request(), Some(Message::Cancel { id: 1 }));
         assert_eq!(connection.take_request(), Some(Message::Cancel { id: 5 }));
         assert_eq!(connection.take_request(), None);
-        connection.receive(5, agent_rpc::EditHistory::reply(&empty_page(2)).unwrap());
-        connection.receive(6, agent_rpc::EditHistory::reply(&empty_page(2)).unwrap());
+        connection.receive(5, agent_rpc::ReadEditChanges::reply(&none(2)).unwrap());
+        connection.receive(6, agent_rpc::ReadEditChanges::reply(&none(2)).unwrap());
         assert!(connection.take_observation(&first).is_none());
-        assert_eq!(
-            connection.take_observation(&second),
-            Some(Ok(empty_page(2)))
-        );
+        assert_eq!(connection.take_observation(&second), Some(Ok(none(2))));
 
         let mut capped = AgentReviewConnection::default();
         for index in 0..=MAX_REVIEW_PANELS {
@@ -816,6 +740,7 @@ mod tests {
                 AgentReviewQuery::Diff(EditDiffRequest {
                     record: 1,
                     path: cate_protocol::file_rpc::FilePath::Utf8("sample.txt".into()),
+                    page: 0,
                 }),
             );
         }

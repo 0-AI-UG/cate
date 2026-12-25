@@ -43,6 +43,7 @@ pub use panels::{
 pub mod relations;
 
 /// Declared settings with scope, defaults and per-key validation.
+pub mod review;
 pub mod settings;
 
 mod text;

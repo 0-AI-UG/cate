@@ -28,6 +28,7 @@ crate::rpc::methods! {
     HistoricalUsage, HISTORICAL_USAGE, "agent.historicalUsage", HistoricalUsageRequest => HistoricalUsageReply, Workspace, 10000;
     EditHistory, EDIT_HISTORY, "agent.editHistory", EditHistoryRequest => EditHistoryPage, Workspace, 5000;
     PollEditHistory, POLL_EDIT_HISTORY, "agent.pollEditHistory", EditHistoryPoll => EditHistoryPage, Workspace, 30000;
+    ReadEditChanges, READ_EDIT_CHANGES, "agent.editChanges", EditChangesRequest => EditChanges, Workspace, 5000;
     ReadEditDiff, READ_EDIT_DIFF, "agent.editDiff", EditDiffRequest => EditDiff, Workspace, 5000;
     ReviewPrompt, REVIEW_PROMPT, "agent.reviewPrompt", ReviewPromptRequest => String, Workspace, 5000;
     PreviewContext, PREVIEW_CONTEXT, "agent.previewContext", ContextPreviewRequest => ContextPreview, Workspace, 5000;

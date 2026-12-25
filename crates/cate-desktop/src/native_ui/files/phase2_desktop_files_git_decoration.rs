@@ -114,6 +114,7 @@ async fn parsed_git_changes_keep_working_precedence_and_staged_fallback() {
         .repository_combined_status(&CombinedStatusRequest {
             checkout: None,
             ignore_whitespace: false,
+            after: None,
         })
         .await
         .unwrap();
@@ -236,6 +237,7 @@ async fn files_outside_a_repository_keep_normal_listing_rows_without_git_status(
         .repository_combined_status(&CombinedStatusRequest {
             checkout: None,
             ignore_whitespace: false,
+            after: None,
         })
         .await
         .unwrap();
@@ -345,6 +347,7 @@ async fn native_files_locates_nested_git_changes_and_both_mixed_status_orders() 
         .repository_combined_status(&CombinedStatusRequest {
             checkout: None,
             ignore_whitespace: false,
+            after: None,
         })
         .await
         .unwrap();
@@ -511,6 +514,7 @@ async fn native_files_rows_keep_real_ignored_and_clean_nodes_and_retire_deleted_
         .repository_combined_status(&CombinedStatusRequest {
             checkout: None,
             ignore_whitespace: false,
+            after: None,
         })
         .await
         .unwrap();

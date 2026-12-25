@@ -179,7 +179,7 @@ pub(super) async fn verify_sub_agent_record(
         peer,
         &EditHistoryRequest {
             checkout: None,
-            source: Some(resource.session.clone()),
+            source: Some(resource.session.panel.clone()),
             before: None,
             limit: MAX_EDIT_HISTORY_PAGE,
         },
@@ -204,12 +204,13 @@ pub(super) async fn verify_sub_agent_record(
     };
     assert_eq!(file.changed.path, path);
     assert_eq!(file.changed.kind, ChangeKind::Modified);
-    assert_eq!(file.coverage, EditCoverage::Fragment);
+    assert_eq!(file.coverage, EditCoverage::Patch);
     let fragment = retry_rpc::<agent_rpc::ReadEditDiff>(
         peer,
         &EditDiffRequest {
             record: record.id,
             path,
+            page: 0,
         },
         "reading the Claude sub-agent edit fragment",
     )
@@ -268,7 +269,7 @@ pub(super) async fn verify_record(
         peer,
         &EditHistoryRequest {
             checkout: None,
-            source: Some(resource.session.clone()),
+            source: Some(resource.session.panel.clone()),
             before: None,
             limit: MAX_EDIT_HISTORY_PAGE,
         },
@@ -294,12 +295,13 @@ pub(super) async fn verify_record(
     assert_eq!(write.conversation, session);
     assert_eq!(created.changed.path, written);
     assert_eq!(created.changed.kind, ChangeKind::Added);
-    assert_eq!(created.coverage, EditCoverage::Fragment);
+    assert_eq!(created.coverage, EditCoverage::Patch);
     let creation = retry_rpc::<agent_rpc::ReadEditDiff>(
         peer,
         &EditDiffRequest {
             record: write.id,
             path: written,
+            page: 0,
         },
         "reading the Claude native Write fragment",
     )
@@ -322,12 +324,13 @@ pub(super) async fn verify_record(
     };
     assert_eq!(file.changed.path, path);
     assert_eq!(file.changed.kind, ChangeKind::Modified);
-    assert_eq!(file.coverage, EditCoverage::Fragment);
+    assert_eq!(file.coverage, EditCoverage::Patch);
     let capture = retry_rpc::<agent_rpc::ReadEditDiff>(
         peer,
         &EditDiffRequest {
             record: record.id,
             path,
+            page: 0,
         },
         "reading the Claude native edit fragment",
     )

@@ -178,7 +178,7 @@ final class ReviewPanelViewController: UIViewController, WorkspacePanelViewer, U
         case .ready:
             let count = snapshot.records.count
             status.text = count == 0 ? "No agent edits recorded yet."
-                : snapshot.truncated ? "Agent edits · older edits were dropped by the runtime"
+                : snapshot.truncated ? "Agent edits · some edits could not be read"
                 : "Agent edits"
             status.accessibilityValue = "ready"
         }

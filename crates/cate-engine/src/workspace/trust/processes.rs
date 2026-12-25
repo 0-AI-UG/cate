@@ -1809,11 +1809,12 @@ impl TrustHandle {
                     && payload["type"] == "message.part.updated"
                     && let Some(session) = payload["sessionID"].as_str()
                     && let Some(agent) = &mut entry.agent
-                    && agent.activity.session_id() == Some(session)
+                    && let Some(active) = agent.activity.session_id()
+                    && (active == session || payload["parentSessionID"] == active)
                 {
                     // A completed tool part is a chat step and may record an
                     // edit, without changing activity or allowing the tool event
-                    // to select a session.
+                    // to select a session. A sub-agent has its own session.
                     if agent.record_step(provider, &payload, inner._endpoint.paths().workspace()) {
                         inner.agent_changes.send_replace(());
                     }

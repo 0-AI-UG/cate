@@ -66,7 +66,6 @@ async fn captured_agent_review_keeps_provider_and_source_identity_across_bounded
 }
 
 #[tokio::test]
-#[ignore = "gap: review-legacy-long-agent-fragment"]
 async fn captured_agent_review_exposes_the_legacy_two_thousand_line_fragment() {
     check_review_rows(2_000).await;
 }
@@ -123,7 +122,7 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_REVIEW_CHILD" --ignored --exact review_virtual
         let claude_record = initial.records.iter().find(|record| record.source == other.session).unwrap();
         assert_eq!(claude_record.provider, AgentProvider::ClaudeCode.into());
         assert_eq!(initial.records.len(), 1 + usize::from(codex_record.is_some()));
-        let filtered_request = agent::EditHistoryRequest { source: Some(source.session.clone()), ..default };
+        let filtered_request = agent::EditHistoryRequest { source: Some(source.session.panel.clone()), ..default };
         let filtered = peer.request::<agent::EditHistory>(&filtered_request).await;
         let captured = if let Some(record) = codex_record {
             assert_eq!(record.provider, AgentProvider::Codex.into());
@@ -131,7 +130,12 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_REVIEW_CHILD" --ignored --exact review_virtual
             let path = FilePath::Utf8("large.ts".into());
             assert_eq!(record.files.len(), 1);
             assert_eq!(record.files[0].changed.path, path);
-            Some(peer.request::<agent::ReadEditDiff>(&agent::EditDiffRequest { record: record.id, path }).await)
+            let mut pages = Vec::new();
+            for page in 0..2 {
+                let request = agent::EditDiffRequest { record: record.id, path: path.clone(), page };
+                pages.push(peer.request::<agent::ReadEditDiff>(&request).await);
+            }
+            Some(pages)
         } else {
             assert!(filtered.records.is_empty());
             None
@@ -158,14 +162,16 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_REVIEW_CHILD" --ignored --exact review_virtual
         "authenticated Codex edit wrote and reported {lines} lines ({} bytes), but default and source-filtered Review omitted the record; the independent Claude record was present",
         large_file(lines).len()
     ));
-    let fragment = captured.fragment.as_ref().unwrap_or_else(|| panic!(
-        "authenticated Codex edit reported {lines} lines and retained the closed source, but Review captures {:?} for {} bytes",
-        captured.file.coverage, large_file(lines).len()
-    ));
-    let rows = ReviewDiffRows::new(fragment).unwrap();
-    let first = rows.page(0);
-    let next = rows.page(1);
-    assert_eq!(first.total_rows, lines);
+    let [first, next] = captured.as_slice() else {
+        panic!("both pages were read");
+    };
+    assert_eq!(first.file.additions, Some(lines as u32));
+    assert_eq!(first.pages as usize, lines.div_ceil(200));
+    // The edit names its place, so the second page goes on counting.
+    assert_eq!(next.sections[0].new_start, 201);
+    let first = ReviewDiffRows::new(first.fragment.as_ref().unwrap()).unwrap();
+    let next = ReviewDiffRows::new(next.fragment.as_ref().unwrap()).unwrap();
+    let (first, next) = (first.page(0), next.page(0));
     assert_eq!(first.rows.len(), 200);
     assert_eq!(next.rows.len(), 200);
     let first_line = first.rows[0].new.unwrap();
@@ -175,7 +181,7 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_REVIEW_CHILD" --ignored --exact review_virtual
     let next_line = next.rows[0].new.unwrap();
     assert_eq!(
         (next_line.number, next_line.text),
-        (201, "const value201 = 'after'\n")
+        (1, "const value201 = 'after'\n")
     );
     println!(
         "Two authenticated provider records; exact closed source retained. A {lines}-line fragment served disjoint 200-row pages beginning at lines 1 and 201."

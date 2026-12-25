@@ -2,7 +2,7 @@ use super::*;
 use cate_client::{AgentReviewQuery, AgentReviewReply, SessionActionOutcome, TrustState};
 use cate_engine::{ShellCandidate, TerminalShellProfile};
 use cate_protocol::{
-    agent_rpc::{EditHistoryPage, EditHistoryRequest, MAX_EDIT_HISTORY_PAGE},
+    agent_rpc::{EditChanges, EditChangesRequest},
     terminal_rpc as terminal,
     terminal_screen::Size,
     trust_rpc::TrustChange,
@@ -279,24 +279,23 @@ async fn a_delayed_client_reads_the_replacement_review_in_the_same_surface_place
         review_history(&mut workspace.b, &id)
     );
     assert_eq!(a, b);
-    assert!(a.records.is_empty() && a.lines.is_empty() && a.next.is_none() && !a.truncated);
+    assert!(a.records.is_empty() && a.removed.is_empty() && !a.more);
     workspace.finish().await;
 }
 
-async fn review_history(client: &mut LocalReconnectSession, panel: &PanelId) -> EditHistoryPage {
+async fn review_history(client: &mut LocalReconnectSession, panel: &PanelId) -> EditChanges {
     client.agent_review().submit(
         panel,
-        AgentReviewQuery::History(EditHistoryRequest {
+        AgentReviewQuery::Changes(EditChangesRequest {
             checkout: None,
-            source: None,
-            before: None,
-            limit: MAX_EDIT_HISTORY_PAGE,
+            after: None,
+            refresh: false,
         }),
     );
     timeout(WAIT, async {
         loop {
             if let Some(result) = client.agent_review().take_reply(panel) {
-                let AgentReviewReply::History(history) = result.unwrap() else {
+                let AgentReviewReply::Changes(history) = result.unwrap() else {
                     panic!("expected a settled native Review page");
                 };
                 return history;

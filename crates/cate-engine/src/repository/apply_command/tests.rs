@@ -33,12 +33,29 @@ fn repository(root: &Path) -> PathBuf {
     ] {
         fs::write(root.join(name), content).unwrap();
     }
+    fs::write(root.join("image"), noise(5000)).unwrap();
+    fs::write(root.join("old image"), [0, 1, 2]).unwrap();
     git(&root, &["add", "."]);
     git(&root, &["commit", "-m", "before"]);
     root
 }
 
+/// Bytes that no compression makes shorter.
+fn noise(length: usize) -> Vec<u8> {
+    let mut state = 1_u32;
+    let next = std::iter::repeat_with(|| {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        state as u8
+    });
+    [0].into_iter().chain(next).take(length).collect()
+}
+
 fn edit(root: &Path) {
+    fs::write(root.join("image"), noise(7001)).unwrap();
+    fs::remove_file(root.join("old image")).unwrap();
+    fs::write(root.join("new image"), [0; 60]).unwrap();
     fs::write(
         root.join("edited"),
         lines(1..=40)
@@ -160,7 +177,7 @@ fn a_root_commit_creates_its_files() {
 }
 
 #[test]
-fn a_file_without_a_complete_text_patch_refuses_the_command() {
+fn a_file_without_a_complete_patch_refuses_the_command() {
     let (_fixture, root) = fixture();
     let root = repository(&root);
     let copy = || read_primary(&root, None, None, false, &AtomicBool::new(false));
@@ -168,12 +185,6 @@ fn a_file_without_a_complete_text_patch_refuses_the_command() {
         copy().unwrap_err().message,
         "The comparison has no changes to copy"
     );
-    fs::write(root.join("binary"), [0, 1, 2]).unwrap();
-    assert_eq!(
-        copy().unwrap_err().message,
-        "A complete patch cannot be exported for binary"
-    );
-    fs::remove_file(root.join("binary")).unwrap();
     symlink("edited", root.join("link")).unwrap();
     assert_eq!(
         copy().unwrap_err().message,
@@ -183,7 +194,14 @@ fn a_file_without_a_complete_text_patch_refuses_the_command() {
     // A file beyond what a diff view loads still exports.
     fs::write(root.join("large"), "0123456789abcde\n".repeat(8 * 1024)).unwrap();
     assert!(copy().unwrap().contains("@@ -0,0 +1,8192 @@\n"));
-    for part in 0..9 {
+    // A small change of a very large file.
+    let large = "0123456789abcde\n".repeat(200 * 1024);
+    fs::write(root.join("huge"), &large).unwrap();
+    git(&root, &["add", "huge"]);
+    git(&root, &["commit", "-m", "huge"]);
+    fs::write(root.join("huge"), format!("{large}end\n")).unwrap();
+    assert!(copy().unwrap().contains("\n+end\n"));
+    for part in 0..16 {
         fs::write(
             root.join(format!("large-{part}")),
             "0123456789abcde\n".repeat(8 * 1024),
@@ -217,4 +235,24 @@ fn ignoring_whitespace_leaves_out_files_that_differ_only_in_it() {
         assert!(!copy(true).contains("a/spaces"));
         assert!(copy(true).contains("diff --git a/removed b/removed\n"));
     }
+}
+
+#[test]
+fn a_long_command_arrives_whole_in_parts() {
+    let command = format!("{}ä\u{1b}\"\n", "0123456789abcdé\n".repeat(80 * 1024));
+    let (mut whole, mut after, mut parts) = (String::new(), None, 0);
+    loop {
+        let part = part(&command, after.as_ref()).unwrap();
+        assert!(serde_json::to_vec(&part).unwrap().len() < MAX_CONTROL_BYTES - 1024);
+        whole.push_str(&part.text);
+        parts += 1;
+        after = part.next;
+        if after.is_none() {
+            break;
+        }
+        let changed = super::part(&whole, after.as_ref()).unwrap_err();
+        assert_eq!(changed.code, RpcErrorCode::Conflict);
+    }
+    assert!(parts > 1);
+    assert_eq!(whole, command);
 }

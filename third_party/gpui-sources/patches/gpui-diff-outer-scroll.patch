@@ -1,0 +1,169 @@
+--- a/gpui-component-0.10.0/src/diff/mod.rs
++++ b/gpui-component-0.10.0/src/diff/mod.rs
+@@ -514,6 +514,11 @@ impl RenderOnce for Diff {
+     }
+ }
+ 
++/// The height of one code line.
++fn code_row_height(window: &Window, cx: &App) -> Pixels {
++    window.rem_size() * (f32::from(cx.theme().mono_font_size) / 16.) * 1.6
++}
++
+ fn render_diff(
+     props: Diff,
+     state: &mut DiffState,
+@@ -525,7 +530,7 @@ fn render_diff(
+     let rem = window.rem_size();
+     let font_size = rem * (f32::from(cx.theme().mono_font_size) / 16.);
+     let font_family = cx.theme().mono_font_family.clone();
+-    let row_height = font_size * 1.6;
++    let row_height = code_row_height(window, cx);
+     let digits = state
+         .files()
+         .iter()
+@@ -630,6 +635,21 @@ fn render_diff(
+         [file] => t!("Diff.Viewer", name = file.path().as_str()).to_string(),
+         files => t!("Diff.ViewerFiles", count = files.len()).to_string(),
+     };
++    let row_list = list(scrollbar.clone(), move |ix, window, cx| {
++        let row = &rows[ix];
++        div()
++            .id(("diff-file", row.file()))
++            .w_full()
++            .child(render_row(row, code.clone(), window, cx))
++            .into_any_element()
++    })
++    .w(content_width)
++    .h_full();
++    let row_list = if state.outer_scroll() {
++        row_list.into_any_element()
++    } else {
++        gpui_base::ScrollBounce::new("diff-bounce", &scrollbar, row_list).into_any_element()
++    };
+     let body = div()
+         .id("diff-body")
+         .relative()
+@@ -644,20 +664,7 @@ fn render_diff(
+                 // single-axis wheel remapping. The sibling mask owns X input.
+                 .when(!soft_wrap, |this| this.overflow_x_hidden())
+                 .track_scroll(&horizontal)
+-                .child(gpui_base::ScrollBounce::new(
+-                    "diff-bounce",
+-                    &scrollbar,
+-                    list(scrollbar.clone(), move |ix, window, cx| {
+-                        let row = &rows[ix];
+-                        div()
+-                            .id(("diff-file", row.file()))
+-                            .w_full()
+-                            .child(render_row(row, code.clone(), window, cx))
+-                            .into_any_element()
+-                    })
+-                    .w(content_width)
+-                    .h_full(),
+-                ))
++                .child(row_list)
+                 .into_any_element(),
+             scrollbar.clone(),
+             horizontal.clone(),
+@@ -670,12 +677,14 @@ fn render_diff(
+             )
+         })
+         .when(has_rows, |this| {
+-            this.child(
+-                div()
+-                    .absolute()
+-                    .inset_0()
+-                    .child(Scrollbar::vertical(&scrollbar).viewport_from_layout()),
+-            )
++            this.when(!state.outer_scroll(), |this| {
++                this.child(
++                    div()
++                        .absolute()
++                        .inset_0()
++                        .child(Scrollbar::vertical(&scrollbar).viewport_from_layout()),
++                )
++            })
+             .when(!soft_wrap, |this| {
+                 this.child(Scrollbar::horizontal(&horizontal))
+             })
+--- a/gpui-component-0.10.0/src/diff/state.rs
++++ b/gpui-component-0.10.0/src/diff/state.rs
+@@ -244,6 +244,8 @@ pub struct DiffState {
+     hinted_width: Option<Pixels>,
+     annotations: HashSet<(Option<DiffLinePosition>, SharedString, ElementId)>,
+     window: Option<WindowId>,
++    /// An outer list scrolls the patch; see [`Self::with_outer_scroll`].
++    outer_scroll: bool,
+     /// Bumped when files or presentation options change, so a preparation
+     /// started for earlier ones never installs its results.
+     presentation_generation: usize,
+@@ -377,6 +379,7 @@ impl DiffState {
+             hinted_width: None,
+             annotations: HashSet::new(),
+             window: None,
++            outer_scroll: false,
+             presentation_generation: 0,
+             preparing: None,
+             _presentation: Task::ready(()),
+@@ -604,11 +607,60 @@ impl DiffState {
+         if wider {
+             self.content_width = painted_width;
+         }
+-        let resized = self.viewport != viewport;
++        // An outer list changes the height with every step it scrolls.
++        let resized = if self.outer_scroll {
++            self.viewport.width != viewport.width
++        } else {
++            self.viewport != viewport
++        };
+         self.viewport = viewport;
+         wider || resized
+     }
+ 
++    /// Shows the patch as one item of an outer list. The host gives the item
++    /// [`Self::content_height`], draws the viewer over the part in view and
++    /// moves it with [`Self::set_scroll_top`]. The viewer then has no vertical
++    /// scrollbar and does not bounce.
++    pub fn with_outer_scroll(mut self) -> Self {
++        self.outer_scroll = true;
++        self
++    }
++
++    pub(crate) fn outer_scroll(&self) -> bool {
++        self.outer_scroll
++    }
++
++    /// The height of the whole patch. Rows that were not drawn yet count with
++    /// the height of one code line.
++    pub fn content_height(&self, window: &Window, cx: &App) -> Pixels {
++        if self.row_height.is_none() {
++            return super::code_row_height(window, cx) * self.rows.len() as f32;
++        }
++        // The list names its full height only as the offset of its end.
++        let top = self.list.logical_scroll_top();
++        self.list.scroll_to_end();
++        let height = self.scroll_top();
++        self.list.scroll_to(top);
++        height
++    }
++
++    /// The row at the top of the viewport. It changes without
++    /// [`Self::set_scroll_top`] when a key moves the viewer.
++    pub fn scroll_position(&self) -> ListOffset {
++        self.list.logical_scroll_top()
++    }
++
++    /// How far the viewport is below the start of the patch.
++    pub fn scroll_top(&self) -> Pixels {
++        -self.list.scroll_px_offset_for_scrollbar().y
++    }
++
++    /// Moves the viewport to `top`, also before the first layout.
++    pub fn set_scroll_top(&self, top: Pixels) {
++        self.list.scroll_to(ListOffset::default());
++        self.list.scroll_by(top);
++    }
++
+     /// Replaces the files and resets expansion, selection and viewport.
+     /// Collapsed files stay collapsed when their path is still present.
+     pub fn set_files(&mut self, files: impl IntoIterator<Item = DiffFile>, cx: &mut Context<Self>) {

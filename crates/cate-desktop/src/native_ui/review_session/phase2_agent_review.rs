@@ -52,9 +52,7 @@ async fn seed_review(fixture: &TestRun, paths: &WorkspacePaths, panel: &PanelId)
     );
 }
 
-fn scope(
-    source: Option<cate_protocol::terminal_rpc::SessionId>,
-) -> cate_protocol::agent_rpc::ReviewPromptRequest {
+fn scope(source: Option<PanelId>) -> cate_protocol::agent_rpc::ReviewPromptRequest {
     cate_protocol::agent_rpc::ReviewPromptRequest {
         checkout: None,
         source,
@@ -62,10 +60,7 @@ fn scope(
 }
 
 fn populated(screen: &ReviewScreen) -> bool {
-    screen
-        .page
-        .as_ref()
-        .is_some_and(|page| page.records.len() == 2)
+    screen.shown().count() == 2
 }
 
 #[tokio::test]
@@ -83,27 +78,18 @@ async fn desktop_review_reads_cold_and_warm_recorded_history_without_git() {
     let mut client = open(&paths, "agent-review-without-git", 99, false).await;
     let mut review = ReviewSessions::default();
     settle_review(&mut review, &mut client, &panel, populated).await;
-    let cold = review.screen().panel(&panel).unwrap().page.clone().unwrap();
-    assert!(
-        cold.records
-            .iter()
-            .all(|record| record.matching_commit.is_none())
-    );
-    assert!(
-        cold.records
-            .iter()
-            .flat_map(|record| &record.files)
-            .any(|file| {
-                file.changed.path == cate_protocol::file_rpc::FilePath::Utf8("new.txt".into())
-            })
-    );
+    let cold = review.screen().panel(&panel).unwrap().records.clone();
+    assert!(cold.iter().all(|record| record.commit().is_none()));
+    assert!(cold.iter().flat_map(|record| &record.files).any(|file| {
+        file.changed.path == cate_protocol::file_rpc::FilePath::Utf8("new.txt".into())
+    }));
     review.observe(&mut client);
     let observed_early = timeout(Duration::from_millis(250), async {
         loop {
             client.step().await.unwrap();
             review.reconcile(Some(&mut client), std::slice::from_ref(&panel), true);
             let warm = review.screen().panel(&panel).unwrap();
-            if warm.page.as_ref() != Some(&cold) || warm.loading {
+            if warm.records != cold || warm.loading {
                 return;
             }
         }
@@ -116,12 +102,12 @@ async fn desktop_review_reads_cold_and_warm_recorded_history_without_git() {
     assert!(!paths.workspace().join(".git").exists());
     // "Review with…" covers every record, or exactly the chosen source.
     let all = client.agent_review_prompt(&scope(None)).await.unwrap();
-    let source = cold.records[0].source.clone();
+    let source = cold[0].source.panel.clone();
     let scoped = client
         .agent_review_prompt(&scope(Some(source)))
         .await
         .unwrap();
-    for (index, record) in cold.records.iter().enumerate() {
+    for (index, record) in cold.iter().enumerate() {
         let heading = format!("Record {} · codex: ", record.id);
         assert!(all.contains(&heading), "{all}");
         assert_eq!(scoped.contains(&heading), index == 0, "{scoped}");
@@ -131,7 +117,6 @@ async fn desktop_review_reads_cold_and_warm_recorded_history_without_git() {
 }
 
 #[tokio::test]
-#[ignore = "gap: review-retarget-clears-local-expanded-file"]
 async fn retargeting_review_to_its_recorded_source_preserves_the_expanded_file() {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let paths = workspace(&fixture);
@@ -142,43 +127,37 @@ async fn retargeting_review_to_its_recorded_source_preserves_the_expanded_file()
     let mut review = ReviewSessions::default();
     settle_review(&mut review, &mut client, &panel, populated).await;
     let screen = review.screen().panel(&panel).unwrap();
-    let record = &screen.page.as_ref().unwrap().records[0];
-    let source = record.source.clone();
+    let record = &screen.records[0];
+    let source = record.source.panel.clone();
     let file = EditDiffRequest {
         record: record.id,
         path: record.files[0].changed.path.clone(),
+        page: 0,
     };
-    review.act(&mut client, &panel, ReviewAction::File(file.clone()));
+    toggle_file(&mut review, &mut client, &panel, &file);
     settle_review(&mut review, &mut client, &panel, |screen| {
-        screen
-            .open_file(&file)
-            .is_some_and(|open| open.diff.is_some())
+        screen.shown_diff(&file).is_some()
     })
     .await;
     let before = review
         .screen()
         .panel(&panel)
         .unwrap()
-        .open_file(&file)
-        .unwrap()
-        .diff
-        .clone();
+        .shown_diff(&file)
+        .cloned();
     review.act(
         &mut client,
         &panel,
         ReviewAction::Source(Some(source.clone())),
     );
     settle_review(&mut review, &mut client, &panel, |screen| {
-        screen
-            .page
-            .as_ref()
-            .is_some_and(|page| page.records.len() == 1)
+        screen.shown().count() == 1 && screen.shown_diff(&file).is_some()
     })
     .await;
     let after = review.screen().panel(&panel).unwrap();
     assert_eq!(after.source.as_ref(), Some(&source));
-    assert_eq!(after.page.as_ref().unwrap().records[0].id, file.record);
-    let expanded = after.open_file(&file).and_then(|open| open.diff.clone());
+    assert_eq!(after.shown().next().unwrap().id, file.record);
+    let expanded = after.shown_diff(&file).cloned();
     client.stop();
     stop_engine(runtime).await;
     assert_eq!(
@@ -216,29 +195,16 @@ async fn retargeting_review_uses_the_selected_terminals_linked_checkout() {
     observe_sequence(&mut client, next).await;
     let mut review = ReviewSessions::default();
     settle_review(&mut review, &mut client, &panel, populated).await;
-    let sources = &review.screen().panel(&panel).unwrap().sources;
-    assert!(sources.iter().all(|row| row.id.panel != source_panel));
-    let source = client
-        .session()
-        .terminal_sessions()
-        .catalog()
-        .unwrap()
-        .sessions
-        .iter()
-        .find(|session| session.id.panel == source_panel)
-        .unwrap()
-        .id
-        .clone();
-    review.act(
-        &mut client,
-        &panel,
-        ReviewAction::Source(Some(source.clone())),
-    );
+    let source = source_panel.clone();
+    client
+        .submit(Batch {
+            operations: retarget(&panel, Some(worktree.clone()), source.clone()),
+            discard: Default::default(),
+        })
+        .unwrap();
+    observe_sequence(&mut client, next + 1).await;
     settle_review(&mut review, &mut client, &panel, |screen| {
-        screen
-            .page
-            .as_ref()
-            .is_some_and(|page| page.records.is_empty())
+        screen.loaded && screen.source.as_ref() == Some(&source) && screen.shown().next().is_none()
     })
     .await;
     assert_eq!(
@@ -261,7 +227,6 @@ async fn retargeting_review_uses_the_selected_terminals_linked_checkout() {
 }
 
 #[tokio::test]
-#[ignore = "gap: native-review-source-not-restored-after-relaunch"]
 async fn relaunched_desktop_review_preserves_the_original_agent_session_filter() {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let paths = workspace(&fixture);
@@ -278,37 +243,36 @@ async fn relaunched_desktop_review_preserves_the_original_agent_session_filter()
     let mut review = ReviewSessions::default();
     settle_review(&mut review, &mut client, &panel, populated).await;
     let screen = review.screen().panel(&panel).unwrap();
-    let original = screen.page.as_ref().unwrap();
-    let selected = original.records[0].clone();
-    let other = original.records[1].clone();
+    let original = &screen.records;
+    let selected = original[0].clone();
+    let other = original[1].clone();
     assert_eq!(selected.provider, cate_model::AgentProvider::Codex.into());
     assert_eq!(other.provider, selected.provider);
     assert_ne!(selected.source, other.source);
     assert!(
         original
-            .records
             .iter()
             .flat_map(|record| &record.files)
             .all(|file| {
                 file.changed.path != cate_protocol::file_rpc::FilePath::Utf8("unreported.ts".into())
             })
     );
+    let next = client.session().core().projection().unwrap();
+    let next = next.confirmed().sequence + 1;
     review.act(
         &mut client,
         &panel,
-        ReviewAction::Source(Some(selected.source.clone())),
+        ReviewAction::Source(Some(selected.source.panel.clone())),
     );
     settle_review(&mut review, &mut client, &panel, |screen| {
-        screen
-            .page
-            .as_ref()
-            .is_some_and(|page| page.records == [selected.clone()])
+        screen.shown().eq([&selected])
     })
     .await;
     assert_eq!(
         review.screen().panel(&panel).unwrap().source.as_ref(),
-        Some(&selected.source)
+        Some(&selected.source.panel)
     );
+    observe_sequence(&mut client, next).await;
     client.stop();
     stop_engine(runtime).await;
 
@@ -324,28 +288,18 @@ async fn relaunched_desktop_review_preserves_the_original_agent_session_filter()
         .document;
     assert_eq!(document.panels[&panel].kind, PanelKind::Review);
     settle_review(&mut review, &mut client, &panel, |screen| {
-        screen
-            .page
-            .as_ref()
-            .is_some_and(|page| !page.records.is_empty())
+        screen.shown().next().is_some()
     })
     .await;
     let relaunched = review.screen().panel(&panel).unwrap();
     let source = relaunched.source.clone();
-    let visible_ids: Vec<_> = relaunched
-        .page
-        .as_ref()
-        .unwrap()
-        .records
-        .iter()
-        .map(|record| record.id)
-        .collect();
+    let visible_ids: Vec<_> = relaunched.shown().map(|record| record.id).collect();
     client.stop();
     stop_engine(restarted).await;
 
     assert_eq!(
         (source, visible_ids),
-        (Some(selected.source), vec![selected.id]),
+        (Some(selected.source.panel.clone()), vec![selected.id]),
         "native Review relaunched the same panel and durable history, but did not restore its terminal source filter"
     );
 }

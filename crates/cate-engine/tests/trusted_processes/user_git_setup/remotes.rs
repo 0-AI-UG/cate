@@ -2,9 +2,9 @@
 //! named `ssh` on the fixture's PATH runs the server's side on this machine.
 use super::{commits::install_hook, *};
 use cate_protocol::repository_rpc::{
-    Branches, ChangeKind, CommitPreparation, CommitPreparationRequest, CreateCommit,
-    CreateCommitRequest, FetchRemote, FetchRemoteRequest, PrepareCommit, PullFastForward,
-    PullFastForwardRequest, PushBranch,
+    BranchPosition, Branches, ChangeKind, CommitPreparation, CommitPreparationRequest,
+    CreateCommit, CreateCommitRequest, FetchRemote, FetchRemoteRequest, PrepareCommit,
+    PullFastForward, PullFastForwardRequest, PushBranch,
 };
 use std::{
     io::{Read, Write},
@@ -89,6 +89,36 @@ impl Remote {
     fn ssh_ran(&self) -> bool {
         self.workspace.home.join("ssh-ran").exists()
     }
+}
+
+#[test]
+fn the_changes_list_tells_how_the_branch_stands_to_its_upstream() {
+    run(async {
+        let mut remote = Remote::start("", true).await;
+        let request = CombinedStatusRequest {
+            checkout: None,
+            ignore_whitespace: false,
+            after: None,
+        };
+        let expected = |ahead, behind| BranchPosition {
+            branch: Some(FilePath::Utf8("refs/heads/main".into())),
+            ahead,
+            behind,
+        };
+        remote.commit_here(NOTES, "mine\n");
+        remote.commit_elsewhere("theirs.txt", "theirs\n");
+        let status = call::<CombinedStatus>(&mut remote.workspace.peer, &request).await;
+        assert_eq!(status.position, Some(expected(1, 0)));
+
+        call::<FetchRemote>(
+            &mut remote.workspace.peer,
+            &FetchRemoteRequest { remote: None },
+        )
+        .await;
+        let status = call::<CombinedStatus>(&mut remote.workspace.peer, &request).await;
+        assert_eq!(status.position, Some(expected(1, 1)));
+        remote.workspace.stop().await;
+    });
 }
 
 #[test]
@@ -225,6 +255,7 @@ impl Remote {
         let request = CombinedStatusRequest {
             checkout: None,
             ignore_whitespace: false,
+            after: None,
         };
         let status = call::<CombinedStatus>(&mut self.workspace.peer, &request).await;
         status
@@ -275,16 +306,13 @@ fn a_pull_with_conflicts_can_be_resolved_staged_and_committed() {
         let error = refused::<PrepareCommit>(peer, &PREPARE).await;
         assert!(error.message.contains("merge conflicts"), "{error:?}");
 
-        // Neither Discard nor Unstage picks a side.
+        // Discard picks no side.
         let conflicted = fs::read(root.join(NOTES)).unwrap();
         let discard = DiscardRequest {
             checkout: None,
             path: FilePath::Utf8(NOTES.into()),
         };
         let error = refused::<PrepareDiscard>(peer, &discard).await;
-        assert!(error.message.contains("merge conflict"), "{error:?}");
-        let unstage = index_edit(NOTES, IndexEdit::Unstage);
-        let error = refused::<PrepareIndexEdit>(peer, &unstage).await;
         assert!(error.message.contains("merge conflict"), "{error:?}");
         assert_eq!(fs::read(root.join(NOTES)).unwrap(), conflicted);
 
@@ -659,6 +687,60 @@ fn an_untrusted_workspace_contacts_no_remote() {
             assert_eq!(error.code, RpcErrorCode::Unauthorized);
         }
         assert!(!remote.ssh_ran());
+        remote.workspace.stop().await;
+    });
+}
+
+#[test]
+fn a_conflicted_file_shows_both_sides_and_unstage_keeps_it() {
+    run(async {
+        let mut remote = Remote::start("[pull]\n\trebase = false\n", true).await;
+        remote.commit_elsewhere(NOTES, "theirs\n");
+        remote.commit_here(NOTES, "mine\n");
+        remote.pull_conflicts().await;
+        let root = remote.workspace.root.clone();
+        let conflicted = fs::read_to_string(root.join(NOTES)).unwrap();
+        let peer = &mut remote.workspace.peer;
+        let request = CombinedStatusRequest {
+            checkout: None,
+            ignore_whitespace: false,
+            after: None,
+        };
+        let status = call::<CombinedStatus>(peer, &request).await;
+        let row = status.rows.into_iter().next().unwrap();
+        // Git wrote both sides and three markers around "mine".
+        assert_eq!(
+            row.net,
+            Some(DiffLineCounts {
+                additions: 4,
+                deletions: 0
+            })
+        );
+        let request = CombinedDiffRequest {
+            checkout: None,
+            staged: row.staged,
+            working: row.working,
+        };
+        let diff = call::<CombinedDiff>(peer, &request).await.working.unwrap();
+        let text = |text: &str| DiffSide::Text { text: text.into() };
+        assert_eq!((diff.old, diff.new), (text("mine\n"), text(&conflicted)));
+        assert!(conflicted.contains("theirs\n"), "{conflicted}");
+
+        // A file edited after the plan keeps its conflict.
+        let request = index_edit(NOTES, IndexEdit::Unstage);
+        let plan = call::<PrepareIndexEdit>(peer, &request).await;
+        fs::write(root.join(NOTES), "edited\n").unwrap();
+        refused::<ApplyIndexEdit>(peer, &plan).await;
+        assert_eq!(remote.conflicts().await, [FilePath::Utf8(NOTES.to_owned())]);
+
+        let peer = &mut remote.workspace.peer;
+        let plan = call::<PrepareIndexEdit>(peer, &request).await;
+        call::<ApplyIndexEdit>(peer, &plan).await;
+        assert_eq!(remote.conflicts().await, []);
+        let workspace = &remote.workspace;
+        assert_eq!(workspace.staged_text(), "mine\n");
+        assert_eq!(fs::read_to_string(root.join(NOTES)).unwrap(), "edited\n");
+        assert_eq!(workspace.git(&["status", "--short"]), " M notes.txt\n");
         remote.workspace.stop().await;
     });
 }

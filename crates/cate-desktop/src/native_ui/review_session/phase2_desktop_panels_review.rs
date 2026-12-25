@@ -1,22 +1,20 @@
 use super::{
-    OpenReviewFile, ReviewAction, ReviewScreen, ReviewSession, ReviewSource,
+    DiffState, ReviewAction, ReviewScreen, ReviewSession, RowKey,
     phase2_shared_review::{observe_sequence, open, start_engine, stop_engine, workspace},
 };
-use cate_client::ReviewDiffRows;
 use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
 use cate_model::{
     AgentProvider, Batch, ClientId, DockId, EpochId, Operation, Panel, PanelId, PanelKind,
     PlacementTarget, WindowId,
 };
 use cate_protocol::{
-    ClientDeclaration, Message, RpcMethod,
+    ClientDeclaration, Message, Reply, RpcError, RpcErrorCode, RpcMethod,
     agent_rpc::{
-        EditCheckout, EditCoverage, EditDiff, EditDiffRequest, EditFile, EditHistory,
-        EditHistoryCursor, EditHistoryPage, EditHistoryRequest, MAX_EDIT_HISTORY_PAGE,
-        ReadEditDiff, RecordedEdit,
+        EditChanges, EditChangesRequest, EditCheckout, EditCoverage, EditDiff, EditDiffRequest,
+        EditFile, EditHistoryCursor, ReadEditChanges, ReadEditDiff, RecordedEdit,
     },
     file_rpc::FilePath,
-    repository_rpc::{ChangeKind, ChangedFile, DiffHunk, DiffSide, FileDiff},
+    repository_rpc::{ChangeKind, ChangedFile, DiffSide, FileDiff},
     terminal_rpc::SessionId,
 };
 use cate_test_support::TestRun;
@@ -37,7 +35,7 @@ fn review() -> (PanelId, LocalReconnectSession, ReviewSession, RecordedEdit) {
         turn: None,
         pull_request: None,
         source_title: None,
-        matching_commit: None,
+        created_at: None,
         files: (0..21)
             .map(|index| EditFile {
                 changed: ChangedFile {
@@ -46,6 +44,10 @@ fn review() -> (PanelId, LocalReconnectSession, ReviewSession, RecordedEdit) {
                     kind: ChangeKind::Added,
                 },
                 coverage: EditCoverage::Fragment,
+                additions: None,
+                deletions: None,
+                commit: None,
+                uncommitted: false,
             })
             .collect(),
     };
@@ -62,13 +64,8 @@ fn review() -> (PanelId, LocalReconnectSession, ReviewSession, RecordedEdit) {
     let session = ReviewSession {
         screen: ReviewScreen {
             panel: Some(panel.clone()),
-            page: Some(Arc::new(EditHistoryPage {
-                cursor: EditHistoryCursor { epoch, revision: 1 },
-                records: vec![record.clone()],
-                next: None,
-                truncated: false,
-                lines: Vec::new(),
-            })),
+            records: Arc::new(vec![Arc::new(record.clone())]),
+            loaded: true,
             ..Default::default()
         },
         ..Default::default()
@@ -77,27 +74,26 @@ fn review() -> (PanelId, LocalReconnectSession, ReviewSession, RecordedEdit) {
 }
 
 #[test]
-fn review_history_waits_for_a_reply_without_publishing_an_empty_page() {
+fn a_refresh_keeps_the_list_until_its_reply() {
     let (panel, mut client, mut session, record) = review();
-    let original = session.screen.page.as_ref().unwrap();
-    assert_eq!(original.records, [record]);
+    let shown = [Arc::new(record)];
+    assert_eq!(*session.screen.records, shown);
     assert!(!session.screen.loading);
 
     session.act(&mut client, &panel, ReviewAction::Refresh);
     assert!(session.screen.loading);
-    assert!(session.screen.page.is_none());
-    assert!(session.screen.open.is_empty());
+    assert!(session.screen.loaded);
+    assert_eq!(*session.screen.records, shown);
     assert!(session.screen.error.is_none());
     assert_eq!(
         client.agent_review().take_request(),
         Some(
-            EditHistory::request(
+            ReadEditChanges::request(
                 1,
-                &EditHistoryRequest {
+                &EditChangesRequest {
                     checkout: Some(EditCheckout::Primary),
-                    source: None,
-                    before: None,
-                    limit: MAX_EDIT_HISTORY_PAGE,
+                    after: None,
+                    refresh: true,
                 },
             )
             .unwrap()
@@ -112,35 +108,93 @@ fn review_lists_all_files_without_loading_diffs_before_expansion() {
     let request = EditDiffRequest {
         record: record.id,
         path: FilePath::Utf8("file20.ts".into()),
+        page: 0,
     };
-    assert_eq!(
-        session.screen.page.as_ref().unwrap().records[0].files.len(),
-        21
-    );
-    assert!(session.screen.open.is_empty());
+    assert_eq!(session.screen.records[0].files.len(), 21);
     assert!(client.agent_review().take_request().is_none());
 
-    session.act(&mut client, &panel, ReviewAction::File(request.clone()));
-    assert!(session.screen.loading);
-    assert!(session.screen.open_file(&request).unwrap().diff.is_none());
+    let row = session.screen.file_row(&request);
+    let edit = RowKey::Edit(request.record, request.path.clone());
+    session.act(&mut client, &panel, ReviewAction::Toggle(row.clone()));
+    assert!(session.screen.folds.is_open(&row));
+    assert_eq!(session.screen.diffs[&edit].state, DiffState::Loading);
     assert_eq!(
         client.agent_review().take_request(),
         Some(ReadEditDiff::request(1, &request).unwrap())
     );
     assert!(client.agent_review().take_request().is_none());
 
-    session.act(&mut client, &panel, ReviewAction::File(request));
-    assert!(session.screen.open.is_empty());
-    assert!(!session.screen.loading);
-    assert_eq!(
-        session.screen.page.as_ref().unwrap().records[0].files.len(),
-        21
-    );
+    session.act(&mut client, &panel, ReviewAction::Toggle(row.clone()));
+    assert!(!session.screen.folds.is_open(&row));
+    assert_eq!(session.screen.records[0].files.len(), 21);
     assert_eq!(
         client.agent_review().take_request(),
         Some(Message::Cancel { id: 1 })
     );
     assert!(client.agent_review().take_request().is_none());
+}
+
+#[test]
+fn every_open_file_gets_its_diff_and_a_failed_one_fails_alone() {
+    let (panel, mut client, mut session, record) = review();
+    let requests: Vec<_> = record
+        .files
+        .iter()
+        .map(|file| EditDiffRequest {
+            record: record.id,
+            path: file.changed.path.clone(),
+            page: 0,
+        })
+        .collect();
+    for request in &requests {
+        let row = session.screen.file_row(request);
+        session.act(&mut client, &panel, ReviewAction::Toggle(row));
+    }
+    let failed = &requests[3];
+    for read in 1..=requests.len() {
+        let Some(Message::Request { id, .. }) = client.agent_review().take_request() else {
+            panic!("only {read} of the open files are read");
+        };
+        let (edit, _) = session.in_flight.clone().unwrap();
+        let RowKey::Edit(_, path) = &edit else {
+            panic!("{edit:?} is no edit");
+        };
+        let fails = *path == failed.path;
+        let reply = if fails {
+            Reply::Error(RpcError {
+                code: RpcErrorCode::Internal,
+                message: "no diff".into(),
+            })
+        } else {
+            let mut files = record.files.iter();
+            let diff = EditDiff {
+                file: files
+                    .find(|file| file.changed.path == *path)
+                    .unwrap()
+                    .clone(),
+                page: 0,
+                pages: 1,
+                sections: Vec::new(),
+                fragment: None,
+            };
+            ReadEditDiff::reply(&diff).unwrap()
+        };
+        client.agent_review().receive(id, reply);
+        session.take_reply(&mut client, &panel);
+        let state = &session.screen.diffs[&edit].state;
+        assert_eq!(matches!(state, DiffState::Failed), fails);
+        assert_eq!(matches!(state, DiffState::Shown(_)), !fails);
+    }
+    assert!(session.screen.error.is_none());
+    assert_eq!(session.screen.open_edits().len(), 21);
+
+    let edit = RowKey::Edit(failed.record, failed.path.clone());
+    session.act(&mut client, &panel, ReviewAction::Reload(edit.clone()));
+    assert_eq!(session.screen.diffs[&edit].state, DiffState::Loading);
+    assert_eq!(
+        client.agent_review().take_request(),
+        Some(ReadEditDiff::request(22, failed).unwrap())
+    );
 }
 
 #[test]
@@ -150,61 +204,46 @@ fn review_page_navigation_switches_to_disjoint_bounded_rows_from_the_captured_di
     let request = EditDiffRequest {
         record: record.id,
         path: file.changed.path.clone(),
+        page: 0,
     };
-    let first = "first page\n";
-    let second = "second page\n";
     let diff = Arc::new(EditDiff {
         file,
+        page: 0,
+        pages: 25,
+        sections: Vec::new(),
         fragment: Some(FileDiff {
             old: DiffSide::Missing,
             new: DiffSide::Text {
-                text: format!(
-                    "{first}{}{second}{}",
-                    "line\n".repeat(199),
-                    "line\n".repeat(4799)
-                ),
+                text: "line\n".repeat(200),
             },
-            hunks: Some(vec![DiffHunk {
-                old_start: 0,
-                old_end: 0,
-                new_start: 0,
-                new_end: 5000,
-            }]),
+            hunks: None,
         }),
     });
-    session.screen.open = Arc::new(vec![OpenReviewFile {
-        request: request.clone(),
-        record: Arc::new(record),
-        diff: Some(diff.clone()),
-        page: 0,
-    }]);
-    let rows = ReviewDiffRows::new(diff.fragment.as_ref().unwrap()).unwrap();
-    let start = rows.page(session.screen.open_file(&request).unwrap().page);
-    assert_eq!(
-        (start.total_rows, start.page_count, start.rows.len()),
-        (5000, 25, 200)
-    );
-    assert_eq!(start.rows[0].new.unwrap().text, first);
-
+    let edit = RowKey::Edit(request.record, request.path.clone());
+    let row = session.screen.file_row(&request);
+    Arc::make_mut(&mut session.screen.folds).toggle(row);
+    session.set_diff(edit.clone(), 0, DiffState::Shown(diff));
     session.act(
         &mut client,
         &panel,
-        ReviewAction::Rows {
-            diff: diff.clone(),
-            from: 0,
-            to: 1,
+        ReviewAction::DiffPage {
+            edit: edit.clone(),
+            page: 1,
         },
     );
-    let next = rows.page(session.screen.open_file(&request).unwrap().page);
-    assert_eq!(next.rows.len(), 200);
-    let line = next.rows[0].new.unwrap();
-    assert_eq!((line.number, line.text), (201, second));
-    assert!(next.rows.iter().all(|row| row.new.unwrap().text != first));
+    // The next rows are read then, and only those.
+    let next = EditDiffRequest { page: 1, ..request };
+    assert_eq!(
+        client.agent_review().take_request(),
+        Some(ReadEditDiff::request(1, &next).unwrap())
+    );
     assert!(client.agent_review().take_request().is_none());
+    let open = &session.screen.diffs[&edit];
+    assert_eq!((open.page, &open.state), (1, &DiffState::Loading));
 }
 
 #[test]
-fn review_can_request_a_terminal_source_without_recorded_edits() {
+fn review_can_show_a_terminal_source_without_recorded_edits() {
     let (review, mut client, mut session, record) = review();
     let source = SessionId {
         panel: PanelId::new("working-without-edits").unwrap(),
@@ -213,40 +252,16 @@ fn review_can_request_a_terminal_source_without_recorded_edits() {
     assert!(
         session
             .screen
-            .page
-            .as_ref()
-            .unwrap()
             .records
             .iter()
             .all(|edit| edit.source != source)
     );
-    session.screen.sources = Arc::new(vec![ReviewSource {
-        id: source.clone(),
-        label: "Working without edits".into(),
-    }]);
-
-    session.act(
-        &mut client,
-        &review,
-        ReviewAction::Source(Some(source.clone())),
-    );
-    assert_eq!(session.screen.source, Some(source.clone()));
-    assert!(session.screen.loading);
-    assert_eq!(
-        client.agent_review().take_request(),
-        Some(
-            EditHistory::request(
-                1,
-                &EditHistoryRequest {
-                    checkout: Some(EditCheckout::Primary),
-                    source: Some(source),
-                    before: None,
-                    limit: MAX_EDIT_HISTORY_PAGE,
-                },
-            )
-            .unwrap()
-        )
-    );
+    session.show_source(&mut client, &review, Some(source.panel.clone()));
+    assert_eq!(session.screen.source, Some(source.panel.clone()));
+    // The whole history is here: picking a terminal reads nothing.
+    assert!(!session.screen.loading);
+    assert_eq!(session.screen.shown().count(), 0);
+    assert!(client.agent_review().take_request().is_none());
 }
 
 #[tokio::test]
@@ -315,31 +330,30 @@ async fn review_closed_source_uses_the_terminal_title_after_panel_removal() {
         ..closed.clone()
     };
     let history = |revision, records| {
-        EditHistory::reply(&EditHistoryPage {
+        ReadEditChanges::reply(&EditChanges {
             cursor: EditHistoryCursor {
                 epoch: epoch.clone(),
                 revision,
             },
             records,
-            next: None,
-            truncated: false,
-            lines: Vec::new(),
+            removed: Vec::new(),
+            more: false,
         })
         .unwrap()
     };
-    let take_history = |client: &mut LocalReconnectSession, source| {
+    let take_history = |client: &mut LocalReconnectSession| {
         let Some(Message::Request { id, method, params }) = client.agent_review().take_request()
         else {
             panic!("expected Review history request");
         };
-        assert_eq!(method, EditHistory::SPEC.name);
-        assert_eq!(EditHistory::decode_params(params).unwrap().source, source);
+        assert_eq!(method, ReadEditChanges::SPEC.name);
+        assert_eq!(ReadEditChanges::decode_params(params).unwrap().after, None);
         id
     };
 
     let mut review = ReviewSession::default();
     review.reconcile(Some(&mut client), &review_panel, true);
-    let initial = take_history(&mut client, None);
+    let initial = take_history(&mut client);
     let other_record = RecordedEdit {
         id: 2,
         source: other.clone(),
@@ -354,25 +368,27 @@ async fn review_closed_source_uses_the_terminal_title_after_panel_removal() {
     review.act(
         &mut client,
         &review_panel,
-        ReviewAction::Source(Some(other.clone())),
+        ReviewAction::Source(Some(other.panel.clone())),
     );
-    let filtered = take_history(&mut client, Some(other.clone()));
-    client
-        .agent_review()
-        .receive(filtered, history(2, Vec::new()));
-    review.reconcile(Some(&mut client), &review_panel, true);
     let screen = review.screen();
-    assert_eq!(screen.source.as_ref(), Some(&other));
-    assert!(screen.page.as_ref().unwrap().records.is_empty());
-    let row = screen.sources.iter().find(|row| row.id == closed).unwrap();
-    assert_eq!(row.label, "Fix checkout races (closed)");
-    let selected = row.id.clone();
+    assert_eq!(screen.source.as_ref(), Some(&other.panel));
+    assert!(screen.shown().all(|edit| edit.source == other));
+    assert_eq!(screen.shown().count(), 1);
+    let row = screen
+        .sources
+        .iter()
+        .find(|row| row.panel == closed.panel)
+        .unwrap();
+    assert_eq!(row.label, "Fix checkout races");
+    let selected = row.panel.clone();
     review.act(
         &mut client,
         &review_panel,
         ReviewAction::Source(Some(selected)),
     );
-    take_history(&mut client, Some(closed));
+    let screen = review.screen();
+    assert!(screen.shown().all(|edit| edit.source == closed));
+    assert_eq!(screen.shown().count(), 1);
 
     client.stop();
     stop_engine(runtime).await;
