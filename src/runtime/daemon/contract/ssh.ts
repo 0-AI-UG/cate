@@ -17,14 +17,6 @@ export interface SshTarget {
   jump?: string
 }
 
-/** A machine saved in the client settings (`sshMachines`). */
-export interface SshMachine {
-  id: string
-  target: SshTarget
-  /** The folder served last, offered first next time. */
-  lastPath?: string
-}
-
 const HOST = /^[A-Za-z0-9_.%+@[\]:-]+$/
 
 function validHost(value: unknown): value is string {
@@ -40,13 +32,6 @@ export function isSshTarget(value: unknown): value is SshTarget {
     && !t.identityFile.startsWith('-') && !/[\r\n\0]/.test(t.identityFile))) return false
   if (t.jump !== undefined && !(typeof t.jump === 'string' && t.jump.split(',').every(validHost))) return false
   return true
-}
-
-export function isSshMachine(value: unknown): value is SshMachine {
-  if (!value || typeof value !== 'object') return false
-  const m = value as Record<string, unknown>
-  return typeof m.id === 'string' && m.id.length > 0 && isSshTarget(m.target)
-    && (m.lastPath === undefined || typeof m.lastPath === 'string')
 }
 
 /** Splits like a shell would for the simple cases: spaces, '…' and "…". */

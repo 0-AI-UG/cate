@@ -1,6 +1,5 @@
-import { defineSettings, everyItem, numberIn, oneOf, setting } from '@kernel/settings/contract/define'
+import { defineSettings, numberIn, oneOf, setting } from '@kernel/settings/contract/define'
 import { MAX_SPOTS } from '@workspace/canvas/contract'
-import { isSshMachine, type SshMachine } from '@runtime/daemon/contract/ssh'
 
 export const desktopSettings = defineSettings({
   scope: 'client',
@@ -34,13 +33,5 @@ export const canvasSettings = defineSettings({
 export const sidebarSettings = defineSettings({
   scope: 'client',
   keys: {
-  },
-})
-
-/** Machines this device sets workspaces up on over SSH (Settings → "Machines"). */
-export const remoteMachineSettings = defineSettings({
-  scope: 'client',
-  keys: {
-    sshMachines: setting<SshMachine[]>([], everyItem(isSshMachine)),
   },
 })
