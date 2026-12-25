@@ -2,7 +2,9 @@
 //! none of its own on the server, or belongs to a pull request. The servers are
 //! bare repositories beside the workspace.
 use super::*;
-use cate_protocol::repository_rpc::{PublishBranch, PushBranch, PushBranchRequest};
+use cate_protocol::repository_rpc::{
+    BaseStanding, CheckoutSummary, PublishBranch, PushBranch, PushBranchRequest, WorktreeSummaries,
+};
 
 /// A workspace on `main`, which `origin` has too.
 struct Origin {
@@ -53,6 +55,27 @@ impl Origin {
         self.git(&["commit", "--quiet", "-m", file]);
     }
 
+    /// Someone else's commit on `main` of the server, not fetched yet.
+    fn advance_main(&self) {
+        let server = self.server.to_str().unwrap();
+        let args = [
+            "commit-tree",
+            "-p",
+            "main",
+            "-m",
+            "Elsewhere",
+            "main^{tree}",
+        ];
+        let author = ["-C", server, "-c", "user.name=Elsewhere"];
+        let commit = self.git(&[author.as_slice(), args.as_slice()].concat());
+        self.git(&["-C", server, "update-ref", "refs/heads/main", commit.trim()]);
+    }
+
+    /// How the workspace's own checkout stands.
+    async fn standing(&mut self) -> CheckoutSummary {
+        standing(&mut self.workspace).await
+    }
+
     fn displayed(&self) -> PushBranchRequest {
         PushBranchRequest {
             checkout: None,
@@ -60,6 +83,21 @@ impl Origin {
             expected_branch: FilePath::Utf8(self.git(&["symbolic-ref", "HEAD"]).trim().into()),
         }
     }
+}
+
+async fn standing(workspace: &mut Workspace) -> CheckoutSummary {
+    let reports = call::<WorktreeSummaries>(&mut workspace.peer, &()).await;
+    let mut checkouts = reports.checkouts.into_iter();
+    let primary = checkouts.find(|report| report.path.is_none());
+    primary.unwrap().summary
+}
+
+fn base(name: &str, ahead: u32, behind: u32) -> Option<BaseStanding> {
+    Some(BaseStanding {
+        name: FilePath::Utf8(name.into()),
+        ahead,
+        behind,
+    })
 }
 
 #[test]
@@ -175,5 +213,92 @@ fn a_fork_that_takes_no_pushes_says_so() {
         }
         assert_eq!(origin.branches(&origin.server), before);
         origin.workspace.stop().await;
+    });
+}
+
+#[test]
+fn a_checkout_is_measured_against_the_base_and_its_own_upstream() {
+    run(async {
+        const MAIN: &str = "refs/remotes/origin/main";
+        let mut origin = Origin::start().await;
+        let on_main = origin.standing().await;
+        assert_eq!(on_main.upstream.as_deref(), Some("origin/main"));
+        assert_eq!((on_main.unpublished, on_main.unshared), (0, 0));
+        assert_eq!(on_main.base, base(MAIN, 0, 0));
+
+        // It follows main only because it started there.
+        origin.git(&[
+            "checkout",
+            "--quiet",
+            "-b",
+            "topic",
+            "--track",
+            "origin/main",
+        ]);
+        origin.commit("one.txt");
+        let new = origin.standing().await;
+        assert_eq!((new.upstream, new.ahead, new.behind), (None, 0, 0));
+        assert_eq!((new.unpublished, new.unshared), (1, 1));
+        assert_eq!(new.base, base(MAIN, 1, 0));
+
+        origin.git(&["push", "--quiet", "--set-upstream", "origin", "topic"]);
+        origin.commit("two.txt");
+        origin.advance_main();
+        origin.git(&["fetch", "--quiet"]);
+        let published = origin.standing().await;
+        assert_eq!(published.upstream.as_deref(), Some("origin/topic"));
+        assert_eq!((published.ahead, published.behind), (1, 0));
+        assert_eq!((published.unpublished, published.unshared), (1, 1));
+        assert_eq!(published.base, base(MAIN, 2, 1));
+
+        let server = origin.server.to_str().unwrap();
+        origin.git(&["-C", server, "branch", "--quiet", "-D", "topic"]);
+        origin.git(&["fetch", "--quiet", "--prune"]);
+        let deleted = origin.standing().await;
+        assert_eq!((deleted.upstream, deleted.ahead), (None, 0));
+        assert_eq!((deleted.unpublished, deleted.unshared), (2, 2));
+
+        // A pull request's checkout follows a branch of another name.
+        origin.git(&["push", "--quiet", "origin", "main:feature"]);
+        origin.git(&[
+            "checkout",
+            "--quiet",
+            "-b",
+            "cate-pr-9",
+            "--track",
+            "origin/feature",
+        ]);
+        origin.commit("nine.txt");
+        let nine = origin.standing().await;
+        assert_eq!(nine.upstream.as_deref(), Some("origin/feature"));
+        assert_eq!(nine.ahead, 1);
+        origin.workspace.stop().await;
+    });
+}
+
+#[test]
+fn the_base_is_the_default_branch_of_origin_whatever_its_name() {
+    run(async {
+        let mut origin = Origin::start().await;
+        origin.git(&["push", "--quiet", "origin", "main:develop"]);
+        origin.git(&["remote", "set-head", "origin", "develop"]);
+        let standing = origin.standing().await;
+        assert_eq!(standing.base, base("refs/remotes/origin/develop", 0, 0));
+        // Its branch was renamed there since.
+        let head = "refs/remotes/origin/HEAD";
+        origin.git(&["symbolic-ref", head, "refs/remotes/origin/renamed"]);
+        let standing = origin.standing().await;
+        assert_eq!(standing.base, base("refs/remotes/origin/main", 0, 0));
+        origin.workspace.stop().await;
+
+        let mut alone = Workspace::start("", true).await;
+        alone.git(&["checkout", "--quiet", "-b", "topic"]);
+        let here = self::standing(&mut alone).await;
+        assert_eq!(
+            (here.upstream, here.unpublished, here.unshared),
+            (None, 1, 0)
+        );
+        assert_eq!(here.base, base("refs/heads/main", 0, 0));
+        alone.stop().await;
     });
 }

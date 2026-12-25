@@ -16,7 +16,7 @@ use cate_protocol::{
         AdoptWorktree, AdoptWorktreeRequest, CheckoutSummary, CreateWorktree,
         CreateWorktreeRequest, DiscardWorktree, DiscardWorktreeRequest, ForgetMissingWorktrees,
         ForgetMissingWorktreesRequest, InitializeRepository, WorktreeRepositorySelection,
-        WorktreeSummaries, WorktreeSummary, Worktrees,
+        WorktreeSummaries, WorktreeSummary, WorktreeSummaryRequest, Worktrees,
     },
     runtime_rpc::{SetWorkspaceSetting, WorkspaceSettingChange},
     terminal_rpc as terminal,
@@ -83,7 +83,11 @@ pub(super) async fn checkout(workspace: &mut Workspace, name: &str) -> Checkout 
 }
 
 pub(super) async fn summary(workspace: &mut Workspace, checkout: &Checkout) -> CheckoutSummary {
-    call::<WorktreeSummary>(&mut workspace.peer, &checkout.selection).await
+    let request = WorktreeSummaryRequest {
+        checkout: checkout.selection.clone(),
+        discarding: Vec::new(),
+    };
+    call::<WorktreeSummary>(&mut workspace.peer, &request).await
 }
 
 pub(super) fn request(

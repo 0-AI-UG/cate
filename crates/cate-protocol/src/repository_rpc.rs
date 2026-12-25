@@ -19,7 +19,7 @@ crate::rpc::methods! {
     RemoveWorktree, REMOVE_WORKTREE, "repository.removeWorktree", RemoveWorktreeRequest => WorktreeArchive, Workspace, 30000;
     ReadWorktreeBases, READ_WORKTREE_BASES, "repository.worktreeBases", WorktreeBasesRequest => WorktreeBases, Workspace, 3690000;
     StartWorktree, START_WORKTREE, "repository.startWorktree", StartWorktreeRequest => StartedWorktree, Workspace, 3660000;
-    WorktreeSummary, WORKTREE_SUMMARY, "repository.worktreeSummary", WorktreeRepositorySelection => CheckoutSummary, Workspace, 15000;
+    WorktreeSummary, WORKTREE_SUMMARY, "repository.worktreeSummary", WorktreeSummaryRequest => CheckoutSummary, Workspace, 15000;
     WorktreeSummaries, WORKTREE_SUMMARIES, "repository.worktreeSummaries", () => WorktreeReports, Workspace, 60000;
     ForgetMissingWorktrees, FORGET_MISSING_WORKTREES, "repository.forgetMissingWorktrees", ForgetMissingWorktreesRequest => (), Workspace, 60000;
     MoveEditor, MOVE_EDITOR, "repository.moveEditor", MoveEditorRequest => MoveEditorOutcome, Workspace, 15000;
@@ -229,16 +229,52 @@ pub struct CheckoutSummary {
     pub head: Option<String>,
     /// Full reference name; absent on a detached HEAD.
     pub branch: Option<FilePath>,
-    /// Commits the branch has and its upstream lacks, and the reverse. Zero
-    /// without an upstream.
+    /// The branch it is pushed to, such as `origin/topic`. Absent when it was
+    /// never published, its remote branch is gone, or it only follows the
+    /// branch it started from.
+    pub upstream: Option<String>,
+    /// Commits the branch has and `upstream` lacks, and the reverse. Zero
+    /// without one.
     pub ahead: u32,
     pub behind: u32,
     pub staged: u32,
     /// Changed tracked files, conflicted ones included.
     pub unstaged: u32,
     pub untracked: u32,
+    /// Commits on no remote branch: what publishing would send.
+    pub unpublished: u32,
     /// Commits that no other branch, remote-tracking branch or tag reaches.
     pub unshared: u32,
+    /// Against the branch new work starts from; absent when there is none.
+    pub base: Option<BaseStanding>,
+}
+
+/// How a checkout stands to `origin`'s default branch, or to the local main
+/// branch of a repository without one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BaseStanding {
+    /// Full name under refs/remotes/origin or refs/heads.
+    pub name: FilePath,
+    pub ahead: u32,
+    pub behind: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorktreeSummaryRequest {
+    pub checkout: WorktreeRepositorySelection,
+    /// Full names of branches deleted together with this one. They save none
+    /// of its commits, so `unshared` leaves them out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub discarding: Vec<FilePath>,
+}
+
+impl WorktreeSummaryRequest {
+    pub fn valid(&self) -> bool {
+        self.discarding.len() <= MAX_LINKED_WORKTREES
+            && self.discarding.iter().all(FilePath::within_limit)
+    }
 }
 
 impl CheckoutSummary {

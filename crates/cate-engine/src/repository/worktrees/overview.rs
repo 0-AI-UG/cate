@@ -126,7 +126,7 @@ pub(crate) fn summaries(
         });
     };
     let mut reports = Vec::new();
-    if let Ok(summary) = discard::summary(&read, cancelled) {
+    if let Ok(summary) = discard::summary(&read, &[], cancelled) {
         reports.push(WorktreeReport {
             path: None,
             summary,
@@ -138,7 +138,7 @@ pub(crate) fn summaries(
         }
         let summary = read_selected(root, storage, &selection, |read, _| {
             read.git = git.clone();
-            discard::summary(read, cancelled)
+            discard::summary(read, &[], cancelled)
         });
         if let Ok(summary) = summary {
             reports.push(WorktreeReport {

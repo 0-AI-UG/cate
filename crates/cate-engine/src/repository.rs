@@ -285,7 +285,13 @@ pub(crate) async fn call(
                 open_pull_request::open(trust, document, git, github, credential, request).await,
             )
         }
-        Ok(rpc::Call::WorktreeSummary(selection)) => {
+        Ok(rpc::Call::WorktreeSummary(request)) => {
+            if !request.valid() {
+                return Reply::Error(error(
+                    RpcErrorCode::InvalidRequest,
+                    "too many worktrees to discard",
+                ));
+            }
             let git = match user_git(trust, sessions).await {
                 Ok(git) => git,
                 Err(error) => return Reply::Error(error),
@@ -294,9 +300,9 @@ pub(crate) async fn call(
             let cancelled = interruption.flag();
             bounded_reply::<rpc::WorktreeSummary>(
                 trust
-                    .read_worktree_repository(selection, move |repo, _| {
+                    .read_worktree_repository(request.checkout, move |repo, _| {
                         repo.git = git;
-                        worktrees::discard::summary(repo, &cancelled)
+                        worktrees::discard::summary(repo, &request.discarding, &cancelled)
                     })
                     .await,
             )

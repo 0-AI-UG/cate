@@ -334,7 +334,10 @@ async fn read_checkout(
 ) -> Checkout {
     if let Some(selection) = worktree_selection(document, inventory, id) {
         return client
-            .call::<rpc::WorktreeSummary>(&selection)
+            .call::<rpc::WorktreeSummary>(&rpc::WorktreeSummaryRequest {
+                checkout: selection,
+                discarding: Vec::new(),
+            })
             .await
             .map_or(Checkout::Unknown, Checkout::Known);
     }
@@ -1017,7 +1020,13 @@ async fn apply(
                     && let Some(shown) = request.shown.take()
                 {
                     let now = match selection(client, document, &request.worktree).await {
-                        Ok(checkout) => client.call::<rpc::WorktreeSummary>(&checkout).await.ok(),
+                        Ok(checkout) => {
+                            let again = rpc::WorktreeSummaryRequest {
+                                checkout,
+                                discarding: Vec::new(),
+                            };
+                            client.call::<rpc::WorktreeSummary>(&again).await.ok()
+                        }
                         Err(_) => None,
                     };
                     request.shown = Some(match now {

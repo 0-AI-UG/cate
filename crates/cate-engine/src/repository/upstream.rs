@@ -29,6 +29,8 @@ pub(super) struct Upstream {
     pub(super) remote: OsString,
     /// The full name on the remote.
     pub(super) reference: OsString,
+    /// `origin/topic`, the copy a fetch keeps. A fork without a remote has none.
+    pub(super) tracking: Option<String>,
 }
 
 impl Upstream {
@@ -76,12 +78,73 @@ impl Upstream {
         let tracking = output(
             &[
                 OsStr::new("for-each-ref"),
-                OsStr::new("--format=%(upstream:track,nobracket)"),
+                OsStr::new("--format=%(upstream)%00%(upstream:track,nobracket)"),
                 &local,
             ],
             "Git could not read the upstream branch.",
         )?;
-        let gone = tracking.trim_ascii() == b"gone";
-        Ok((!gone).then_some(Self { remote, reference }))
+        let mut fields = tracking.trim_ascii_end().split(|byte| *byte == 0);
+        let tracking = fields
+            .next()
+            .and_then(|name| std::str::from_utf8(name).ok())
+            .and_then(|name| name.strip_prefix("refs/remotes/"))
+            .map(str::to_owned);
+        if fields.next() == Some(b"gone") {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            remote,
+            reference,
+            tracking,
+        }))
     }
+}
+
+/// The full name of the branch new work starts from: `origin`'s default branch,
+/// else its or the local `main` or `master`.
+pub(super) fn default_base(
+    git: &UserGit,
+    read: &RepositoryRead<'_>,
+    patience: &Patience,
+    cancelled: &AtomicBool,
+) -> Result<Option<OsString>, RpcError> {
+    const HEAD: &str = "refs/remotes/origin/HEAD";
+    const KNOWN: [&str; 4] = [
+        "refs/remotes/origin/main",
+        "refs/remotes/origin/master",
+        "refs/heads/main",
+        "refs/heads/master",
+    ];
+    let mut command = git.command(read);
+    command
+        .args(["for-each-ref", "--format=%(refname)%00%(symref)", HEAD])
+        .args(KNOWN);
+    // Git leaves out a HEAD whose branch was renamed or pruned.
+    let listed = UserGit::output(
+        command,
+        MAX_GIT_METADATA_BYTES as usize,
+        patience.clone(),
+        cancelled,
+        "Git could not read the default branch.",
+    )?;
+    let listed: Vec<_> = listed
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| {
+            let end = line.iter().position(|byte| *byte == 0)?;
+            Some((&line[..end], &line[end + 1..]))
+        })
+        .collect();
+    let head = listed
+        .iter()
+        .find(|(name, target)| *name == HEAD.as_bytes() && !target.is_empty())
+        .map(|(_, target)| *target);
+    let known = || {
+        KNOWN
+            .iter()
+            .map(|name| name.as_bytes())
+            .find(|name| listed.iter().any(|(listed, _)| listed == name))
+    };
+    Ok(head
+        .or_else(known)
+        .map(|name| OsStr::from_bytes(name).to_owned()))
 }
