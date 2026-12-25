@@ -1,7 +1,7 @@
 mod checkpoint;
 mod layout_history;
 mod window_layouts;
-pub use checkpoint::MAX_DOCUMENT_CHECKPOINT_BYTES;
+pub use checkpoint::{DOCUMENT_CHECKPOINT_VERSION, MAX_DOCUMENT_CHECKPOINT_BYTES};
 pub use layout_history::{LayoutHistoryDirection, LayoutHistoryState};
 pub use window_layouts::WindowDocks;
 

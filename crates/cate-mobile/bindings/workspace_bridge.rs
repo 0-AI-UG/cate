@@ -107,6 +107,7 @@ pub struct WorkspaceControlSnapshot {
 #[derive(uniffi::Enum)]
 pub enum WorkspaceStorageWarning {
     DocumentQuarantined,
+    DocumentOfOtherFormat,
     DocumentChangedOutsideCate,
     DocumentWriteFailed,
     DocumentSaveUnverified,
@@ -123,6 +124,7 @@ impl From<WorkspaceWarning> for WorkspaceStorageWarning {
     fn from(warning: WorkspaceWarning) -> Self {
         match warning {
             WorkspaceWarning::DocumentQuarantined => Self::DocumentQuarantined,
+            WorkspaceWarning::DocumentOfOtherFormat { .. } => Self::DocumentOfOtherFormat,
             WorkspaceWarning::DocumentPersistenceBlocked { problem } => match problem {
                 PersistenceProblem::ExternalEdit => Self::DocumentChangedOutsideCate,
                 PersistenceProblem::Io => Self::DocumentWriteFailed,

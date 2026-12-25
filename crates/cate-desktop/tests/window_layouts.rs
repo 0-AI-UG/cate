@@ -1,6 +1,6 @@
 #![cfg(unix)]
-//! How a client arranged its windows, kept on this device beside its recovery
-//! checkpoint and never sent to the runtime.
+//! What this device keeps of a workspace: how it arranged the windows, never
+//! sent to the runtime, and its recovery checkpoint.
 
 use cate_client::DocumentConnectionState;
 use cate_desktop::LocalDocumentSession;
@@ -11,7 +11,7 @@ use cate_model::{
 };
 use cate_protocol::ClientDeclaration;
 use cate_test_support::{FixtureProcess, TestRun};
-use std::{fs, path::Path, process::Command, time::Duration};
+use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command, time::Duration};
 
 struct Workspace {
     run: TestRun,
@@ -21,11 +21,17 @@ struct Workspace {
 
 impl Workspace {
     async fn start() -> Self {
+        Self::start_prepared(|_, _| ()).await
+    }
+
+    /// Lets `prepare` write into the folder of the test and of the workspace.
+    async fn start_prepared(prepare: impl FnOnce(&Path, &Path)) -> Self {
         let run = TestRun::new_in(Path::new("/tmp")).unwrap();
         let project = run.root().join("p");
         fs::create_dir(&project).unwrap();
         let data = DataPaths::new(&run.root().join("d")).unwrap();
         let paths = WorkspacePaths::new(&project, &data).unwrap();
+        prepare(run.root(), paths.directory());
         let engine = std::env::var_os("CATE_TEST_ENGINE").expect("inject a fixture engine");
         let mut serve = Command::new(engine);
         serve
@@ -48,9 +54,13 @@ impl Workspace {
 
     /// The next free window of this device, showing the document.
     async fn window(&self) -> LocalDocumentSession {
+        self.window_of("device", "workspace").await
+    }
+
+    async fn window_of(&self, client: &str, scope: &str) -> LocalDocumentSession {
         let mut session = LocalDocumentSession::open_recoverable_window(
-            ClientId::new("device").unwrap(),
-            "workspace".into(),
+            ClientId::new(client).unwrap(),
+            scope.into(),
             self.run.root().join("client"),
         )
         .await
@@ -198,6 +208,50 @@ async fn a_layout_file_that_cannot_be_read_is_set_aside_and_blocks_nothing() {
             name.starts_with("window-layouts.json.")
         });
         assert_eq!(fs::read(kept.next().unwrap()).unwrap(), DAMAGED);
+    })
+    .await;
+}
+
+/// Both files are of one workspace, as the Cate before windows were lists
+/// wrote them.
+#[tokio::test]
+async fn a_workspace_of_an_older_cate_opens_empty_and_editable_and_its_files_are_kept() {
+    const DOCUMENT: &str = include_str!("../../../fixtures/workspace/document-format-1.json");
+    const CHECKPOINT: &str =
+        include_str!("../../../fixtures/workspace/document-recovery-version-1.json");
+    const CLIENT: &str = "796693230c99e00fa99c66739cb44141838caebaac65bca7386e9cb808113590";
+    const SCOPE: &str = "50a2e98f87f33bbb6dd17dfaf3f28fba";
+    fn write(directory: &Path, name: &str, text: &str) {
+        cate_foundation::prepare_private_directory(directory).unwrap();
+        let file = directory.join(name);
+        fs::write(&file, text).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    timely(async {
+        let workspace = Workspace::start_prepared(|root, directory| {
+            write(directory, "document.json", DOCUMENT);
+            write(&root.join("client"), "document-recovery.json", CHECKPOINT);
+        })
+        .await;
+        for start in 0..2 {
+            let mut window = workspace.window_of(CLIENT, SCOPE).await;
+            let confirmed = window.core().projection().unwrap().confirmed();
+            assert_eq!(confirmed.warnings, []);
+            assert_eq!(confirmed.document.panels.len(), start);
+            if start == 0 {
+                let target = PlacementTarget::window(WindowId::main());
+                create(&mut window, "new", target).await;
+            }
+            close(window).await;
+        }
+        let kept = |file: std::path::PathBuf| fs::read_to_string(file).unwrap();
+        let directory = workspace.paths.directory();
+        assert_eq!(kept(directory.join("document.json.format-1")), DOCUMENT);
+        let client = workspace.run.root().join("client");
+        assert_eq!(
+            kept(client.join("document-recovery.json.format-1")),
+            CHECKPOINT
+        );
     })
     .await;
 }

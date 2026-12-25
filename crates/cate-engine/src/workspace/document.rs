@@ -51,6 +51,8 @@ const QUARANTINE_RETAINED: usize = 8;
 const QUARANTINE_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// Legacy forgot the counters of clients unseen for a week.
 const CLIENT_RETIREMENT_SECONDS: u64 = 7 * 24 * 60 * 60;
+/// The form of `document.json`. A file of any other form is kept aside.
+const FORMAT: u32 = 2;
 const REPOSITORY_CLIENT: &str = "cate-repository-owner";
 const AGENT_TITLE_CLIENT: &str = "cate-agent-title-owner";
 const BROWSER_TITLE_CLIENT: &str = "cate-browser-title-owner";
@@ -392,7 +394,7 @@ fn unix_now() -> u64 {
 impl Default for Stored {
     fn default() -> Self {
         Self {
-            format: 1,
+            format: FORMAT,
             sequence: 0,
             document: Document::default(),
             clients: BTreeMap::new(),
@@ -409,7 +411,7 @@ impl Stored {
     }
 
     fn valid(&self) -> bool {
-        if self.format != 1
+        if self.format != FORMAT
             || self.document.validate().is_err()
             || self.clients.len() > CLIENTS
             || self.clients.values().any(|counter| *counter == 0)
@@ -557,9 +559,12 @@ impl RuntimeEndpoint {
         let epoch = self.epoch().clone();
         let endpoint = Arc::new(self);
         let loading_lease = endpoint.clone();
-        let (store, state, quarantine, has_quarantine) = tokio::task::spawn_blocking(move || {
+        let loaded = tokio::task::spawn_blocking(move || {
             let mut store =
                 Stored::store(&loading_lease.paths().directory().join("document.json"))?;
+            let other_format = store
+                .set_aside_other_format("format", FORMAT)?
+                .map(|(format, _)| format);
             let (state, quarantine) = match store.load()? {
                 Load::Missing => (Stored::default(), None),
                 Load::Value(mut state) => {
@@ -581,10 +586,11 @@ impl RuntimeEndpoint {
                 std::time::SystemTime::now(),
             )?;
             let has_quarantine = quarantine.is_some() || store.has_quarantined_artifact()?;
-            Ok::<_, StoreError>((store, state, quarantine, has_quarantine))
+            Ok::<_, StoreError>((store, state, quarantine, has_quarantine, other_format))
         })
         .await
         .map_err(|_| StoreError::Io(io::Error::other("document load worker failed")))??;
+        let (store, state, quarantine, has_quarantine, other_format) = loaded;
         let warnings = if has_quarantine {
             vec![DocumentWarning::QuarantinedState]
         } else {
@@ -592,6 +598,11 @@ impl RuntimeEndpoint {
         };
         let notifications =
             crate::workspace_notifications::WorkspaceNotifications::new(epoch.clone());
+        if let Some(format) = other_format {
+            notifications.publish(
+                cate_protocol::notification_rpc::WorkspaceWarning::DocumentOfOtherFormat { format },
+            );
+        }
         if has_quarantine {
             notifications
                 .publish(cate_protocol::notification_rpc::WorkspaceWarning::DocumentQuarantined);
@@ -2154,6 +2165,85 @@ mod tests {
     impl DocumentGuard for Accept {
         fn check(&self, _: Change<'_>) -> Result<(), DocumentError> {
             Ok(())
+        }
+    }
+
+    /// A document of the Cate before windows were lists, as that one wrote it,
+    /// and one of a Cate to come: both are kept as they are.
+    #[tokio::test]
+    async fn a_document_of_another_format_is_kept_and_the_workspace_starts_empty_and_editable() {
+        use cate_protocol::notification_rpc::WorkspaceWarning;
+        use std::os::unix::fs::PermissionsExt;
+        let old = include_bytes!("../../../../fixtures/workspace/document-format-1.json");
+        for (format, bytes) in [
+            (1, &old[..]),
+            (FORMAT + 1, br#"{"format":3,"document":{"places":[]}}"#),
+        ] {
+            let fixture = cate_test_support::TestRun::new_in(Path::new("/tmp")).unwrap();
+            let root = fixture.root().join("p");
+            std::fs::create_dir(&root).unwrap();
+            let config = crate::EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
+            let endpoint = config.acquire_local_endpoint().unwrap();
+            let file = endpoint.paths().directory().join("document.json");
+            let kept = file.with_file_name(format!("document.json.format-{format}"));
+            std::fs::write(&file, bytes).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+            let task = endpoint.start_document(Arc::new(Accept)).await.unwrap();
+            let opened = task.handle.snapshot().await.unwrap();
+            assert_eq!(
+                (opened.sequence, &opened.document),
+                (0, &Document::default())
+            );
+            assert_eq!(opened.warnings, []);
+            assert_eq!(
+                task.notifications.warnings(),
+                [WorkspaceWarning::DocumentOfOtherFormat { format }]
+            );
+            assert_eq!(std::fs::read(&kept).unwrap(), bytes);
+            let panel = PanelId::new("terminal").unwrap();
+            task.handle
+                .apply(DocumentMutation {
+                    epoch: opened.epoch.clone(),
+                    base_sequence: 0,
+                    key: OperationKey {
+                        client: ClientId::new("fixture").unwrap(),
+                        counter: 1,
+                    },
+                    batch: Batch {
+                        operations: vec![Operation::CreatePanel {
+                            id: panel.clone(),
+                            panel: Panel {
+                                kind: PanelKind::Terminal,
+                                title: "terminal".into(),
+                                canvas: None,
+                                worktree: None,
+                                fields: Default::default(),
+                            },
+                            target: PlacementTarget::window(WindowId::main()),
+                        }],
+                        discard: Default::default(),
+                    },
+                })
+                .await
+                .unwrap();
+            task.handle.shutdown().await.unwrap();
+            task.task.await.unwrap().unwrap();
+            drop((task.handle, task.endpoint));
+
+            // The next start finds what this one wrote and has nothing to tell.
+            let task = config
+                .acquire_local_endpoint()
+                .unwrap()
+                .start_document(Arc::new(Accept))
+                .await
+                .unwrap();
+            let opened = task.handle.snapshot().await.unwrap();
+            assert!(opened.document.panels.contains_key(&panel));
+            assert_eq!(task.notifications.warnings(), []);
+            assert_eq!(std::fs::read(&kept).unwrap(), bytes);
+            task.handle.shutdown().await.unwrap();
+            task.task.await.unwrap().unwrap();
         }
     }
 

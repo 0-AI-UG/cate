@@ -1,5 +1,6 @@
 use cate_client::{
-    DocumentConnection, DocumentConnectionIssue, MAX_DOCUMENT_CHECKPOINT_BYTES, WindowDocks,
+    DOCUMENT_CHECKPOINT_VERSION, DocumentConnection, DocumentConnectionIssue,
+    MAX_DOCUMENT_CHECKPOINT_BYTES, WindowDocks,
 };
 use cate_foundation::{
     FileLockMode, JsonStore, Load, PrivateFileLock, StoreError, prepare_private_directory,
@@ -98,6 +99,11 @@ impl DocumentRecovery {
                 |_| true,
             )
             .map_err(DocumentRecoveryError::Store)?;
+            // Edits another version of Cate had not sent yet are for a document
+            // this one does not read. They are kept, and the workspace opens.
+            store
+                .set_aside_other_format("version", DOCUMENT_CHECKPOINT_VERSION)
+                .map_err(DocumentRecoveryError::Store)?;
             let mut core = match store.load_strict().map_err(DocumentRecoveryError::Store)? {
                 None => DocumentConnection::new(client),
                 Some(value) => {

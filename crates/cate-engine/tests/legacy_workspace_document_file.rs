@@ -44,7 +44,8 @@ async fn document_owner_quarantines_missing_malformed_and_unsupported_file_envel
         serde_json::to_vec(&Document::default()).unwrap(),
         serde_json::to_vec(&serde_json::json!({
             "format": 2,
-            "sequence": 0,
+            // Without the receipt of its only edit.
+            "sequence": 1,
             "document": Document::default(),
             "clients": {},
             "receipts": []

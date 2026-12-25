@@ -2,7 +2,8 @@ use super::*;
 
 // Snapshot (at most the document bulk bound), batches (8 MiB), and metadata.
 pub const MAX_DOCUMENT_CHECKPOINT_BYTES: usize = 32 * 1024 * 1024;
-const VERSION: u32 = 1;
+/// The form of a checkpoint; it holds the document, so it changes with it.
+pub const DOCUMENT_CHECKPOINT_VERSION: u32 = 2;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
@@ -38,7 +39,7 @@ impl DocumentProjection {
             return Err(ProjectionError::InvalidCheckpoint);
         }
         let value = CheckpointRef {
-            version: VERSION,
+            version: DOCUMENT_CHECKPOINT_VERSION,
             scope,
             client: &self.client,
             confirmed: &self.confirmed,
@@ -68,7 +69,7 @@ impl DocumentProjection {
         }
         let mut saved: Checkpoint =
             serde_json::from_slice(bytes).map_err(|_| ProjectionError::InvalidCheckpoint)?;
-        if saved.version != VERSION
+        if saved.version != DOCUMENT_CHECKPOINT_VERSION
             || !valid_scope(scope)
             || saved.scope != scope
             || saved.client != client
