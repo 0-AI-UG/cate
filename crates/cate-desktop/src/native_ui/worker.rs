@@ -2676,6 +2676,9 @@ impl Owner {
                 if worktree_lifecycle.drive(client, &git_ended) {
                     repository.refresh_after_git();
                 }
+                if let Some(review) = worktree_lifecycle.take_review() {
+                    repository.review_branch(review);
+                }
                 if worktree_lifecycle.watch(client, &git_ended) {
                     repository.refresh_checkouts();
                 }

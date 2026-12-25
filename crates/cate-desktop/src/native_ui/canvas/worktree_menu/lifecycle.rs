@@ -1,8 +1,7 @@
-//! The Worktrees menu's lifecycle controls (legacy `parallelWork`): the
-//! "Create new worktree…" button, the rows' Update, Merge and Discard, the
-//! confirmation the session prepares for a merge or discard, and its last
-//! error. The canvas only asks; the workspace's worktree lifecycle session
-//! calls the runtime.
+//! The Worktrees menu and the workspace's worktree lifecycle session (Electron
+//! `parallelWork`): what the menu asks for, the question the session prepares
+//! for a merge or discard, and its last error. The canvas only asks; the
+//! session calls the runtime.
 
 use super::{
     super::{WorkspaceCanvas, detached::update_in_window},
@@ -10,22 +9,16 @@ use super::{
 };
 use crate::native_ui::{
     bind_button_action,
-    design::{self, ActiveCateTheme, Glyph},
+    design::{self, ActiveCateTheme, Glyph, ui_px},
     worker::Request,
     worktree_lifecycle::{
-        CloseAnswers, PanelAnswers, WorktreeBusy, WorktreeIntent, WorktreeLifecycleScreen,
+        CloseAnswers, Fetch, PanelAnswers, WorktreeBusy, WorktreeConfirmation, WorktreeIntent,
+        WorktreeLifecycleScreen,
     },
 };
 use cate_model::WorktreeId;
 use gpui_kit::{
-    AnyElement, Context, Role, Window,
-    base::Disableable,
-    component::{
-        Icon, Sizable,
-        button::{Button, ButtonVariants},
-    },
-    div,
-    prelude::*,
+    AnyElement, Context, PromptLevel, Role, Window, component::Sizable, div, prelude::*,
 };
 use std::sync::Arc;
 
@@ -76,11 +69,14 @@ impl WorkspaceCanvas {
         screen: &Arc<WorktreeLifecycleScreen>,
         cx: &mut Context<Self>,
     ) {
+        let view = cx.weak_entity();
         let menu = &mut self.dock_state.worktree_menu;
         if !Arc::ptr_eq(&menu.lifecycle, screen) {
             let created = menu.lifecycle.created != screen.created;
-            // The work this menu waited for is over.
-            let finished = menu.lifecycle.busy.is_some() && screen.busy.is_none();
+            // The work this menu waited for is over, or what it shows moved.
+            let finished = menu.lifecycle.busy.is_some() && screen.busy.is_none()
+                || menu.lifecycle.fetching && !screen.fetching
+                || menu.lifecycle.checkouts != screen.checkouts;
             let page = (menu.lifecycle.busy.is_some()
                 && menu.lifecycle.pull_request != screen.pull_request)
                 .then(|| screen.pull_request.as_ref().map(|(_, page)| page.clone()))
@@ -88,7 +84,22 @@ impl WorkspaceCanvas {
             let kept = (menu.lifecycle.kept_editor != screen.kept_editor)
                 .then(|| screen.kept_editor.as_ref().map(|(_, kept)| kept.clone()))
                 .flatten();
+            let question = screen.confirmation.clone();
+            let asks = question.is_some() && menu.lifecycle.confirmation != question;
+            // The session answers with a question or an error.
+            let answered = menu.lifecycle.busy.is_some() && screen.busy.is_none();
+            let asked_in = (asks || answered).then(|| menu.question.take()).flatten();
             menu.lifecycle = Arc::clone(screen);
+            if let (true, Some(question), Some(window)) = (asks, question, asked_in) {
+                cx.defer(move |cx| {
+                    let asked = window.update(cx, |_, window, cx| {
+                        view.update(cx, |view, cx| {
+                            view.ask_worktree_question(question, window, cx)
+                        })
+                    });
+                    drop(asked);
+                });
+            }
             // A created worktree closes the form, as legacy `onSubmit`.
             if created && menu.create.take().is_some() {
                 let (window, card) = (menu.window, menu.focus.clone());
@@ -105,10 +116,79 @@ impl WorkspaceCanvas {
                 cx.open_url(&page);
             }
             if finished && self.worktrees_open() {
-                self.load_worktree_reports();
+                self.load_worktree_reports(Fetch::No);
             }
             cx.notify();
         }
+    }
+
+    /// Whether the session takes something to do.
+    pub(super) fn worktrees_idle(&self) -> bool {
+        let menu = &self.dock_state.worktree_menu;
+        menu.lifecycle.busy.is_none() && !self.worktrees_ask()
+    }
+
+    /// The question the session prepares is asked in this window.
+    pub(super) fn expect_worktree_question(&mut self, window: &Window) {
+        self.dock_state.worktree_menu.question = Some(window.window_handle());
+    }
+
+    /// Has the session look at `worktrees`, then asks once about them all.
+    pub(super) fn discard_worktrees(
+        &mut self,
+        worktrees: Vec<WorktreeId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.worktrees_idle() {
+            return;
+        }
+        self.focus_worktree_menu(window, cx);
+        self.expect_worktree_question(window);
+        self.send_worktree_intent(WorktreeIntent::PrepareDiscard(worktrees));
+        cx.notify();
+    }
+
+    /// A question whose window closed before it was answered comes back.
+    pub(super) fn resume_worktree_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let menu = &self.dock_state.worktree_menu;
+        if let Some(question) = menu.lifecycle.confirmation.clone()
+            && !menu.asking
+            && !window.has_active_prompt()
+        {
+            self.ask_worktree_question(question, window, cx);
+        }
+    }
+
+    fn ask_worktree_question(
+        &mut self,
+        question: Arc<WorktreeConfirmation>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &question.message,
+            Some(&question.detail),
+            &[question.confirm, "Cancel"],
+            cx,
+        );
+        cx.spawn_in(window, async move |view, cx| {
+            let agreed = answer.await == Ok(0);
+            let _ = update_in_window(&view, cx, |view, window, cx| {
+                if !agreed {
+                    view.send_worktree_intent(WorktreeIntent::Cancel(question));
+                    return;
+                }
+                view.ask_then(question.discards(), window, cx, move |view, answers| {
+                    view.send_worktree_intent(match answers {
+                        Some(answers) => WorktreeIntent::Confirm(question, answers),
+                        None => WorktreeIntent::Cancel(question),
+                    });
+                });
+            });
+        })
+        .detach();
     }
 
     /// Asks about the panels of every one of `worktrees` before the first of
@@ -161,142 +241,47 @@ impl WorkspaceCanvas {
             .is_err();
     }
 
-    /// The session's last error and its open confirmation, above the rows.
-    pub(super) fn worktree_lifecycle_notices(&self, cx: &Context<Self>) -> Vec<AnyElement> {
-        let lifecycle = Arc::clone(&self.dock_state.worktree_menu.lifecycle);
-        let theme = &cx.cate().app;
-        let (danger, muted, border) = (theme.git_deleted, theme.text_muted, theme.border_subtle);
-        let mut notices = Vec::new();
-        if let Some(error) = lifecycle.error.clone() {
-            notices.push(
-                div()
-                    .mx_1()
-                    .mb_1()
-                    .flex()
-                    .items_start()
-                    .gap_1()
-                    .text_xs()
-                    .text_color(danger)
-                    .child(
-                        div()
-                            .id("canvas-worktree-error")
-                            .role(Role::Label)
-                            .aria_value(error.clone())
-                            .flex_1()
-                            .child(error),
-                    )
-                    .child(bind_button_action(
-                        design::Tone::Muted
-                            .of(
-                                design::icon_button(
-                                    "canvas-worktree-error-dismiss",
-                                    Glyph::Close,
-                                    "Dismiss",
-                                ),
-                                cx,
-                            )
-                            .xsmall(),
-                        cx,
-                        |view, window, cx| {
-                            cx.stop_propagation();
-                            view.focus_worktree_menu(window, cx);
-                            view.send_worktree_intent(WorktreeIntent::DismissError);
-                            cx.notify();
-                        },
-                    ))
-                    .into_any_element(),
-            );
-        }
-        if let Some(confirmation) = lifecycle.confirmation.clone() {
-            let (confirm, cancel) = (Arc::clone(&confirmation), Arc::clone(&confirmation));
-            notices.push(
-                div()
-                    .id("canvas-worktree-confirmation")
-                    .role(Role::Group)
-                    .aria_label(confirmation.message.clone())
-                    .mx_1()
-                    .mb_1()
-                    .p_2()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(border)
-                    .text_xs()
-                    .child(div().child(confirmation.message.clone()))
-                    .child(div().text_color(muted).child(confirmation.detail.clone()))
-                    .child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .gap_1()
-                            .child(bind_button_action(
-                                Button::new("canvas-worktree-confirm-cancel")
-                                    .ghost()
-                                    .xsmall()
-                                    .label("Cancel"),
-                                cx,
-                                move |view, window, cx| {
-                                    cx.stop_propagation();
-                                    view.focus_worktree_menu(window, cx);
-                                    view.send_worktree_intent(WorktreeIntent::Cancel(Arc::clone(
-                                        &cancel,
-                                    )));
-                                    cx.notify();
-                                },
-                            ))
-                            .child(bind_button_action(
-                                Button::new("canvas-worktree-confirm")
-                                    .danger()
-                                    .xsmall()
-                                    .label(confirmation.confirm)
-                                    .disabled(self.dock_state.worktree_menu.asking),
-                                cx,
-                                move |view, window, cx| {
-                                    cx.stop_propagation();
-                                    view.focus_worktree_menu(window, cx);
-                                    let confirmed = Arc::clone(&confirm);
-                                    view.ask_then(
-                                        confirm.discards(),
-                                        window,
-                                        cx,
-                                        move |view, answers| {
-                                            view.send_worktree_intent(match answers {
-                                                Some(answers) => {
-                                                    WorktreeIntent::Confirm(confirmed, answers)
-                                                }
-                                                None => WorktreeIntent::Cancel(confirmed),
-                                            });
-                                        },
-                                    );
-                                },
-                            )),
-                    )
-                    .into_any_element(),
-            );
-        }
-        notices
-    }
-
-    /// "Create new worktree…" below the rows.
-    pub(super) fn create_worktree_button(&self, cx: &Context<Self>) -> AnyElement {
-        let busy = self.dock_state.worktree_menu.lifecycle.busy.is_some();
-        bind_button_action(
-            Button::new("canvas-worktree-create")
-                .ghost()
-                .small()
-                .w_full()
-                .icon(Icon::default().path("icons/plus.svg"))
-                .label("Create new worktree…")
-                .accessibility_label("Create new worktree…")
-                .disabled(busy),
-            cx,
-            |view, window, cx| {
-                cx.stop_propagation();
-                view.begin_worktree_create(window, cx);
-            },
+    /// The session's last error, above the rows.
+    pub(super) fn worktree_error(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let error = self.dock_state.worktree_menu.lifecycle.error.clone()?;
+        Some(
+            div()
+                .px_3()
+                .pt_2()
+                .flex()
+                .items_start()
+                .gap(ui_px(6.0))
+                .text_size(ui_px(11.0))
+                .text_color(cx.cate().app.git_deleted)
+                .child(
+                    div()
+                        .id("canvas-worktree-error")
+                        .role(Role::Label)
+                        .aria_value(error.clone())
+                        .flex_1()
+                        .min_w_0()
+                        .child(error),
+                )
+                .child(bind_button_action(
+                    design::Tone::Muted
+                        .of(
+                            design::icon_button(
+                                "canvas-worktree-error-dismiss",
+                                Glyph::Close,
+                                "Dismiss",
+                            ),
+                            cx,
+                        )
+                        .xsmall(),
+                    cx,
+                    |view, window, cx| {
+                        cx.stop_propagation();
+                        view.focus_worktree_menu(window, cx);
+                        view.send_worktree_intent(WorktreeIntent::DismissError);
+                        cx.notify();
+                    },
+                ))
+                .into_any_element(),
         )
-        .into_any_element()
     }
 }

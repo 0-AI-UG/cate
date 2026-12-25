@@ -1465,6 +1465,7 @@ impl WorkspaceCanvas {
         let primary = cx.theme().primary;
         let node_background = cx.cate().app.node_active;
         let node_dim = cx.cate().app.node_dim;
+        let canvas_background = cx.cate().app.canvas;
         let document = Arc::clone(&self.document);
         let Some(canvas) = self
             .canvas
@@ -1694,8 +1695,7 @@ impl WorkspaceCanvas {
                 }
                 viewed.extend(titles.iter().map(|(panel, _)| (*panel).clone()));
                 viewed.extend(shown.into_iter().cloned());
-                let opacity =
-                    self.dock_state.node_motion.opacity(id, now) * if recedes { 0.5 } else { 1.0 };
+                let opacity = self.dock_state.node_motion.opacity(id, now);
                 let bodies = node_dock::NodeBodies {
                     terminals: &terminals,
                     browsers: &demanded_browsers,
@@ -1739,6 +1739,16 @@ impl WorkspaceCanvas {
                                 })
                                 .children(self.node_resize_handles(id, rect, cx)),
                         )
+                        // Over all of it, so that the canvas does not show
+                        // through its content. It takes no presses.
+                        .when(recedes, |frame| {
+                            frame.child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .bg(canvas_background.opacity(0.5)),
+                            )
+                        })
                         .into_any_element(),
                 )
             }));

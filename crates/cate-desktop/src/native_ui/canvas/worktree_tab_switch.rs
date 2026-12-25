@@ -252,6 +252,13 @@ impl WorkspaceCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A lens on another checkout would dim the panel that was just moved.
+        if self
+            .focused_checkout()
+            .is_some_and(|focused| focused != target)
+        {
+            self.focus_checkout(None);
+        }
         let record = self.document.panels.get(panel);
         if record.is_some_and(|record| record.kind == PanelKind::Editor) {
             let request = MoveEditorRequest {

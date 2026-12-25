@@ -76,18 +76,11 @@ fn a_detached_terminal_asks_before_it_moves_to_another_worktree() {
     const SWITCH: &str = "\u{201c}sleep\u{201d} is still running. Switch the worktree anyway?";
     let mut app = App::start("detached-worktree", &[("notes.txt", "")], None);
     super::open_worktrees_menu(&mut app);
-    app.click("AXButton", "Create new worktree\u{2026}");
-    app.wait_element("AXTextField", "What are you working on?");
-    app.text("side");
-    app.key("enter");
-    app.wait_element("AXGroup", "side");
+    app.create_worktree("side");
 
     // A row's menu leaves the Worktrees menu open, also when Escape closes it.
-    let more = app.wait_for("the actions of side", |app| {
-        app.find_in("side", "AXButton", "More actions")
-    });
-    app.press_at(MouseButton::Left, more.center());
-    app.wait_element("AXMenuItem", "Update from main");
+    app.open_row_menu("side");
+    app.wait_element("AXMenuItem", "Publish branch");
     app.key("up");
     app.wait_active("AXMenuItem", "Discard this work\u{2026}");
     app.key("escape");

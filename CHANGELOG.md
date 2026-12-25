@@ -433,6 +433,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - Update of a worktree in the Rust desktop takes the base branch as origin has it now and says how many commits it is behind. Fetch works without a remote named origin, and is no error without any remote.
 - Review branch in the Rust desktop shows what the current branch would bring into the picked one, as in Electron. Before, it showed the opposite.
+- The Worktrees menu of the Rust desktop has one line per worktree, which says the one thing that matters about its work: its pull request and checks, uncommitted files, or what there is to pull, push or publish. Pointing at a line shows its buttons, and its menu starts with the next step. The arrow keys, Enter and digits work, and merged worktrees collapse into one line that cleans them all up.
+- "New worktree…" in the Rust desktop is one field over one list: type a name for a new branch, or find a branch or pull request and open it. One that has a worktree already takes you there, and a worktree's menu starts a new one from its branch.
+- The Worktrees menu of the Rust desktop fetches from the remote when it opens, at most once a minute, and says when that failed. It can pull the base branch, show a branch's changes in Cate and copy a worktree's path.
+- Focusing a worktree on the canvas of the Rust desktop covers the other panels in the canvas color, so nothing shines through them. Moving a panel to another worktree ends the focus.
 - New worktrees in the Rust desktop get colours that differ more: green, magenta, blue, yellow, red and cyan come before any bright shade, and a freed colour comes again first.
 - Discarding worktrees in the Rust desktop counts the commits that are really lost: a commit on two of them is named when both go, and what a merged pull request holds is not, also when it was squashed.
 - A new worktree in the Rust desktop starts from the default branch of origin when no branch is picked, not from what the main checkout shows, and its branch does not follow the one it started from.

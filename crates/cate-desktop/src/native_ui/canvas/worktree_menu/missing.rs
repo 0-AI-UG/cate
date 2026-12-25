@@ -48,20 +48,16 @@ impl WorkspaceCanvas {
         missing_records(&self.document, &checkouts.missing)
     }
 
-    pub(super) fn missing_worktree_list(
-        &self,
-        missing: &[(WorktreeId, String)],
-        cx: &Context<Self>,
-    ) -> Option<AnyElement> {
+    pub(super) fn missing_worktree_list(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let missing = self.missing_worktrees();
         if missing.is_empty() {
             return None;
         }
         let theme = &cx.cate().app;
-        let menu = &self.dock_state.worktree_menu;
-        let busy = menu.lifecycle.busy.is_some() || menu.asking;
+        let busy = !self.worktrees_idle();
         let forget = |button: Button, worktrees: Vec<WorktreeId>, all: bool| {
             bind_button_action(
-                button.ghost().xsmall().disabled(busy),
+                button.xsmall().disabled(busy),
                 cx,
                 move |view, window, cx| {
                     cx.stop_propagation();
@@ -84,6 +80,7 @@ impl WorkspaceCanvas {
         };
         let clean_up = forget(
             Button::new("canvas-worktree-clean-up")
+                .ghost()
                 .label("Clean up")
                 .tip("Remove missing worktrees")
                 .accessibility_label("Remove missing worktrees"),
@@ -97,22 +94,23 @@ impl WorkspaceCanvas {
                 .id(format!("canvas-worktree-missing-{index}"))
                 .role(Role::ListItem)
                 .aria_label(name.clone())
-                .h(ui_px(24.0))
-                .px(ui_px(6.0))
+                .h(ui_px(design::metrics::ROW_HEIGHT))
+                .px_2()
                 .flex()
                 .items_center()
                 .gap_2()
                 .opacity(0.6)
                 .child(
                     div()
-                        .flex_none()
-                        .size(ui_px(8.0))
-                        .rounded_full()
-                        .bg(color.unwrap_or(theme.text_muted)),
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(color.unwrap_or(theme.text_primary))
+                        .child(name.clone()),
                 )
-                .child(div().flex_1().min_w_0().truncate().child(name.clone()))
                 .child(forget(
                     Button::new(format!("canvas-worktree-missing-remove-{index}"))
+                        .danger()
                         .label("Remove")
                         .accessibility_label(format!("Remove {name}")),
                     vec![id.clone()],
@@ -121,11 +119,6 @@ impl WorkspaceCanvas {
         });
         Some(
             div()
-                .mt_1()
-                .pt_1()
-                .border_t_1()
-                .border_color(theme.border_subtle)
-                .text_xs()
                 .child(
                     div()
                         .px_2()

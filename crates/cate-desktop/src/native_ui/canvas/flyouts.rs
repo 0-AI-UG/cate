@@ -377,6 +377,7 @@ impl WorkspaceCanvas {
         if open.is_some_and(|open| !self.flyout_enabled(open)) {
             self.close_flyout(window, cx);
         }
+        self.refill_worktree_create(window, cx);
         for flyout in [Flyout::Agents, Flyout::KeepAwake] {
             if let Some(id) = flyout.menu()
                 && design::menu_shows(id, window, cx)

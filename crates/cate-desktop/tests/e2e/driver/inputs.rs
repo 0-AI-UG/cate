@@ -111,7 +111,6 @@ fn a_window_takes_a_new_size_and_a_tab_dragged_to_it_from_another_window() {
 #[test]
 fn macos_is_told_what_is_a_dialog_what_is_selected_and_what_a_tooltip_adds() {
     let mut app = App::start("told", &[("notes.txt", "")], None);
-    git(&app.project(), &["branch", "topic"]);
     let settings = app.wait_element("AXButton", "Settings");
     assert_eq!(settings.help, "Settings");
     app.click("AXButton", "Settings");
@@ -121,12 +120,12 @@ fn macos_is_told_what_is_a_dialog_what_is_selected_and_what_a_tooltip_adds() {
     app.wait_gone("AXWindow", "Settings");
 
     super::open_worktrees_menu(&mut app);
-    app.click("AXButton", "Create new worktree\u{2026}");
-    app.click("AXButton", "based on main");
-    for (branch, selected) in [("main", true), ("topic", false)] {
-        let row = app.wait_for(branch, |app| {
-            app.find_in("Base branch or pull request", "AXStaticText", branch)
+    app.create_worktree("topic");
+    app.click("AXGroup", "topic");
+    for (row, selected) in [("main", false), ("topic", true)] {
+        app.wait_for(row, |app| {
+            app.find("AXGroup", row)
+                .filter(|row| row.selected == selected)
         });
-        assert_eq!(row.selected, selected, "{branch}");
     }
 }

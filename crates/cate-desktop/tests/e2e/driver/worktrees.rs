@@ -1,6 +1,6 @@
 //! Work in linked checkouts: where terminals and files open, and merges.
 
-use super::{App, MouseButton, git, open_worktrees_menu};
+use super::{App, git, open_worktrees_menu};
 use std::{
     fs,
     os::unix::fs::PermissionsExt,
@@ -168,11 +168,8 @@ fn the_app_stays_usable_while_a_merge_hook_waits() {
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
 
     open_worktrees_menu(&mut app);
-    let more = app.wait_for("the actions of topic", |app| {
-        app.find_in("topic", "AXButton", "More actions")
-    });
-    app.press_at(MouseButton::Left, more.center());
-    app.click("AXMenuItem", "Merge into main");
+    app.open_row_menu("topic");
+    app.click("AXMenuItem", "Merge into main locally\u{2026}");
     app.wait_labelled_part("Merge topic into main?");
     app.click("AXButton", "Merge");
     app.wait_for("the hook to wait", |_| waiting.exists().then_some(()));

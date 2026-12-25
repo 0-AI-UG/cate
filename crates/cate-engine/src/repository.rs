@@ -231,37 +231,33 @@ pub(crate) async fn call(
                     .await,
             )
         }
-        Ok(rpc::Call::ReadWorktreeBases(request)) => {
+        Ok(rpc::Call::ReadWorktreeBases(())) => {
             let git = match user_git(trust, sessions).await {
                 Ok(git) => git,
                 Err(error) => return Reply::Error(error),
             };
             let interruption = status::Interruption::default();
             let cancelled = interruption.flag();
-            let credential = credential.cloned();
-            let read = trust.read_repository(move |root| {
-                if request.fetch {
-                    let origin = rpc::FetchRemoteRequest { remote: None };
-                    fetch::fetch(root, &git, origin, credential.as_deref(), &cancelled)?;
-                }
-                let branches = worktrees::start::bases(root, &cancelled)?;
-                let default = worktrees::start::default_base(root, &git, &cancelled)?;
-                Ok((root.to_owned(), branches, default))
+            let bases = trust.read_repository(move |root| {
+                Ok(rpc::WorktreeBases {
+                    branches: worktrees::start::bases(root, &cancelled)?,
+                    default: worktrees::start::default_base(root, &git, &cancelled)?,
+                })
             });
-            let bases = match read.await {
-                // Branches are enough when GitHub has no answer.
-                Ok((root, branches, default)) => Ok(rpc::WorktreeBases {
-                    branches,
-                    default,
-                    pull_requests: match github_cli(sessions).await {
-                        Some(github) => github.open_pull_requests(&root).await,
-                        None => None,
-                    }
-                    .unwrap_or_default(),
-                }),
+            bounded_reply::<rpc::ReadWorktreeBases>(bases.await)
+        }
+        Ok(rpc::Call::OpenPullRequests(())) => {
+            // `gh` can take long; the branches do not wait for it.
+            let root = trust.read_repository(|root| Ok(root.to_owned())).await;
+            let listed = match root {
+                Ok(root) => Ok(match github_cli(sessions).await {
+                    Some(github) => github.open_pull_requests(&root).await,
+                    None => None,
+                }
+                .unwrap_or_default()),
                 Err(error) => Err(error),
             };
-            bounded_reply::<rpc::ReadWorktreeBases>(bases)
+            bounded_reply::<rpc::OpenPullRequests>(listed)
         }
         Ok(rpc::Call::StartWorktree(request)) => {
             let git = match user_git(trust, sessions).await {
@@ -352,11 +348,13 @@ pub(crate) async fn call(
             )
         }
         Ok(rpc::Call::WorktreePullRequests(request)) => {
+            let git = user_git(trust, sessions).await.ok().flatten();
+            let hosted = git.clone();
             let checkouts = trust
                 .read_repository_records(move |root, storage| {
                     Ok((
                         root.to_owned(),
-                        worktrees::overview::branches(root, storage)?,
+                        worktrees::overview::branches(root, storage, &hosted)?,
                     ))
                 })
                 .await;
@@ -384,7 +382,6 @@ pub(crate) async fn call(
                         Some(github) => {
                             let (mut report, heads) =
                                 github.checkout_pull_requests(&root, named).await;
-                            let git = user_git(trust, sessions).await.ok().flatten();
                             let interruption = status::Interruption::default();
                             let cancelled = interruption.flag();
                             trust
@@ -968,9 +965,11 @@ pub(crate) async fn call(
             let interruption = status::Interruption::default();
             let cancelled = interruption.flag();
             let credential = credential.cloned();
+            // It can wait long for the server, and moves nothing of the
+            // person's: other Git work goes on beside it.
             bounded_reply::<rpc::FetchRemote>(
                 trust
-                    .repository_index_operation(move |root, _, _| {
+                    .read_repository(move |root| {
                         fetch::fetch(root, &git, request, credential.as_deref(), &cancelled)
                     })
                     .await,

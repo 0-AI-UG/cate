@@ -17,7 +17,8 @@ crate::rpc::methods! {
     CheckoutPullRequest, CHECKOUT_PULL_REQUEST, "repository.checkoutPullRequest", CheckoutPullRequestRequest => LinkedWorktree, Workspace, 45000;
     OpenPullRequestWorktree, OPEN_PULL_REQUEST, "repository.openPullRequest", InspectPullRequestRequest => OpenedPullRequest, Workspace, 3960000;
     RemoveWorktree, REMOVE_WORKTREE, "repository.removeWorktree", RemoveWorktreeRequest => WorktreeArchive, Workspace, 30000;
-    ReadWorktreeBases, READ_WORKTREE_BASES, "repository.worktreeBases", WorktreeBasesRequest => WorktreeBases, Workspace, 3690000;
+    ReadWorktreeBases, READ_WORKTREE_BASES, "repository.worktreeBases", () => WorktreeBases, Workspace, 30000;
+    OpenPullRequests, OPEN_PULL_REQUESTS, "repository.openPullRequests", () => Vec<OpenPullRequest>, Workspace, 30000;
     StartWorktree, START_WORKTREE, "repository.startWorktree", StartWorktreeRequest => StartedWorktree, Workspace, 3660000;
     WorktreeSummary, WORKTREE_SUMMARY, "repository.worktreeSummary", WorktreeSummaryRequest => CheckoutSummary, Workspace, 15000;
     WorktreeSummaries, WORKTREE_SUMMARIES, "repository.worktreeSummaries", () => WorktreeReports, Workspace, 60000;
@@ -403,7 +404,8 @@ pub struct WorktreePullRequestReport {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorktreePullRequest {
-    /// The linked checkout it belongs to.
+    /// The checkout it belongs to. The primary has none while it is on the
+    /// branch new work starts from.
     pub path: FilePath,
     pub number: u32,
     pub state: PullRequestState,
@@ -529,13 +531,6 @@ pub struct CreateWorktreeRequest {
 /// The longest name of a new worktree, in bytes.
 pub const MAX_WORKTREE_NAME_BYTES: usize = 200;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct WorktreeBasesRequest {
-    /// Fetch from the remote first.
-    pub fetch: bool,
-}
-
 /// What a new worktree can start from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -545,11 +540,10 @@ pub struct WorktreeBases {
     /// What `WorktreeBase::Default` starts from; absent when that is the
     /// primary checkout's commit.
     pub default: Option<FilePath>,
-    /// Open pull requests of the workspace's GitHub repository. Empty when
-    /// `gh` cannot list them.
-    pub pull_requests: Vec<OpenPullRequest>,
 }
 
+/// One of the workspace's GitHub repository. None are answered when `gh`
+/// cannot list them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OpenPullRequest {
@@ -1423,6 +1417,19 @@ impl CreateBranchRequest {
             && (self.expected_head.is_some() || self.expected_branch.is_some())
             && (self.start.is_some() || self.expected_head.is_none())
     }
+}
+
+/// The branch that free text names: "fix the login bug" is
+/// `fix-the-login-bug`, and `feat/x` stays as it is.
+pub fn branch_name(typed: &str) -> String {
+    let words: Vec<_> = typed.split_whitespace().collect();
+    words
+        .join("-")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | '-'))
+        .collect::<String>()
+        .trim_matches('-')
+        .to_owned()
 }
 
 pub fn valid_branch_name(name: &str) -> bool {

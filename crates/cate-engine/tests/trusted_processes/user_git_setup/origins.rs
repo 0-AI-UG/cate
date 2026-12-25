@@ -5,7 +5,7 @@ use super::*;
 use cate_protocol::repository_rpc::{
     BaseStanding, CheckoutSummary, FetchRemote, FetchRemoteRequest, PublishBranch, PushBranch,
     PushBranchRequest, ReadWorktreeBases, StartWorktree, StartWorktreeRequest, WorktreeBase,
-    WorktreeBasesRequest, WorktreeSummaries,
+    WorktreeSummaries,
 };
 
 /// A workspace on `main`, which `origin` has too.
@@ -114,8 +114,7 @@ fn a_new_branch_starts_at_the_default_branch_of_origin_and_does_not_follow_it() 
         origin.commit("rootwork.txt");
         // The person's own Git would let every new branch follow its base.
         origin.git(&["config", "branch.autoSetupMerge", "always"]);
-        let request = WorktreeBasesRequest { fetch: false };
-        let bases = call::<ReadWorktreeBases>(&mut origin.workspace.peer, &request).await;
+        let bases = call::<ReadWorktreeBases>(&mut origin.workspace.peer, &()).await;
         let base = FilePath::Utf8("refs/remotes/origin/main".into());
         assert_eq!(bases.default, Some(base.clone()));
         for (name, from) in [

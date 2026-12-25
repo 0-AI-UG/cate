@@ -5,7 +5,7 @@ use super::{
     super::{
         files::{CreateKind, FilesSnapshot},
         files_session::FilesScreen,
-        worktree_lifecycle::{KeptEditor, WorktreeIntent},
+        worktree_lifecycle::{Fetch, KeptEditor, WorktreeIntent},
     },
     files_panel_test::{open_files_panel, open_worktree_files_panel, panel_files},
     lifecycle_test::fixture_device,
@@ -190,7 +190,7 @@ async fn bound_panel(
         folder: folder.clone(),
         intent,
     };
-    let load = ask(WorktreeIntent::LoadBases { fetch: false });
+    let load = ask(WorktreeIntent::LoadBases);
     worker.requests.send(load).await.unwrap();
     let listed = worker
         .snapshots
@@ -237,7 +237,7 @@ async fn bound_panel(
         .find(|(_, record)| managed(project, &record.path))
         .unwrap();
     let checkout = PathBuf::from(&record.path);
-    let load = ask(WorktreeIntent::LoadReports(Default::default()));
+    let load = ask(WorktreeIntent::LoadReports(Default::default(), Fetch::No));
     worker.requests.send(load).await.unwrap();
     worker
         .snapshots

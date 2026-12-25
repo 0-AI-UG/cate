@@ -12,8 +12,8 @@ use cate_protocol::{
     Reply, RpcErrorCode, RpcMethod,
     file_rpc::{self, FilePath, text},
     repository_rpc::{
-        Branches, DiscardWorktree, MergeWorktree, StartWorktree, StartWorktreeRequest, Status,
-        WorktreeBase, Worktrees,
+        Branches, DiscardWorktree, FetchRemote, FetchRemoteRequest, MergeWorktree, StartWorktree,
+        StartWorktreeRequest, Status, WorktreeBase, Worktrees,
     },
     screen_rpc::ScreenNext,
     terminal_rpc::{SessionState, TerminalAction, TerminalCommand},
@@ -135,6 +135,39 @@ async fn merging() -> (Workspace, Topic, u64, u64) {
     let request = topic.merge(&workspace);
     let merge = workspace.peer.send::<MergeWorktree>(&request).await;
     (workspace, topic, shell, merge)
+}
+
+/// The worktree menu fetches by itself each time it opens.
+#[test]
+fn a_worktree_starts_while_a_fetch_waits_for_the_server() {
+    run(async {
+        let mut workspace = Workspace::start("", true).await;
+        let server = workspace._fixture.root().join("server.git");
+        let server = server.to_str().unwrap();
+        workspace.git(&["init", "--quiet", "--bare", "-b", "main", server]);
+        workspace.git(&["remote", "add", "origin", server]);
+        workspace.git(&["push", "--quiet", "origin", "main"]);
+        let slow = format!("{HELD}; git-upload-pack");
+        workspace.git(&["config", "remote.origin.uploadpack", &slow]);
+        let origin = FetchRemoteRequest { remote: None };
+        let fetch = workspace.peer.send::<FetchRemote>(&origin).await;
+        hook_waits(&workspace).await;
+
+        let started = timeout(
+            Duration::from_secs(6),
+            call::<StartWorktree>(
+                &mut workspace.peer,
+                &StartWorktreeRequest {
+                    name: "topic".into(),
+                    from: WorktreeBase::Head,
+                },
+            ),
+        );
+        started.await.expect("nothing waits for the fetch");
+        fs::write(workspace.home.join("go"), "").unwrap();
+        answer::<FetchRemote>(&mut workspace.peer, fetch).await;
+        workspace.stop().await;
+    });
 }
 
 #[test]
