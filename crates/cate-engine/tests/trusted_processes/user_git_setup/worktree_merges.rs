@@ -235,6 +235,30 @@ fn the_main_checkout_switches_to_the_base_only_when_the_person_agreed() {
 }
 
 #[test]
+fn a_base_only_origin_has_becomes_a_local_branch_with_the_switch() {
+    run(async {
+        let mut workspace = Workspace::start("", true).await;
+        let topic = Topic::start(&mut workspace).await;
+        topic.commit(&workspace, "topic.txt", "topic\n");
+        let request = MergeWorktreeRequest {
+            switch: true,
+            ..topic.merge(&workspace)
+        };
+        workspace.git(&["remote", "add", "origin", "/nonexistent"]);
+        workspace.git(&["update-ref", "refs/remotes/origin/main", "main"]);
+        workspace.git(&["checkout", "--quiet", "-b", "rootwork"]);
+        workspace.git(&["branch", "--quiet", "-D", "main"]);
+        call::<MergeWorktree>(&mut workspace.peer, &request).await;
+        assert_eq!(workspace.git(&["branch", "--show-current"]), "main\n");
+        assert_eq!(
+            workspace.git(&["rev-parse", "main"]).trim(),
+            request.source.commit
+        );
+        workspace.stop().await;
+    });
+}
+
+#[test]
 fn a_merge_driver_of_the_user_settles_both_directions() {
     run(async {
         let mut workspace = Workspace::start(
