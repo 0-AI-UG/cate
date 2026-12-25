@@ -3,8 +3,10 @@
 
 mod agent_setup;
 mod availability;
+mod branches;
 mod browser_focus;
 mod canvas;
+mod connect;
 mod connections;
 mod detached;
 mod editor;
@@ -52,6 +54,7 @@ mod usage;
 mod wallpaper;
 mod windows;
 mod workspaces;
+mod worktrees;
 mod zoom;
 
 use super::artifact;
@@ -517,6 +520,9 @@ fn start_desktop(program: &Path, root: &Path, trusted: bool) -> (DriverClient, C
         .stdout(Stdio::null())
         .stderr(fs::File::create(root.join("desktop.log")).unwrap())
         .process_group(0);
+    if let Ok(service) = fs::read_to_string(root.join("connect-service")) {
+        launch.env("CATE_CONNECT_SERVICE", service);
+    }
     if trusted {
         launch.env("CATE_DESKTOP_DEV_TRUST", "1");
     }

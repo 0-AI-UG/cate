@@ -7849,6 +7849,14 @@
           },
           "path": "crates/cate-cli/tests/legacy_serve.rs",
           "test": "native_serve_reaches_the_runtime_installed_beside_it"
+        },
+        {
+          "source": {
+            "line": 107,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_serve.rs",
+          "test": "legacy_serve_trusts_the_workspace_and_prints_a_json_pairing"
         }
       ],
       "targets": [
@@ -40839,9 +40847,8 @@
             "line": 60,
             "column": 3
           },
-          "path": "xtask/tests/phase2_desktop_worktree_toolbar.rs",
-          "test": "the_palette_query_creates_a_terminal_in_the_selected_checkout",
-          "gap": "native-palette-worktree-selection"
+          "path": "crates/cate-desktop/tests/e2e/driver/worktrees.rs",
+          "test": "the_palette_opens_a_terminal_in_a_named_worktree"
         }
       ],
       "targets": [
@@ -56690,12 +56697,8 @@
       ],
       "foundation_tests": [
         {
-          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
-          "test": "pull_request_checkout_requires_inspection_and_retries_the_exact_head"
-        },
-        {
-          "path": "crates/cate-desktop/src/native_ui/repository_worktrees.rs",
-          "test": "pull_request_accepts_only_a_direct_https_github_url"
+          "path": "crates/cate-desktop/tests/e2e/driver/repository.rs",
+          "test": "a_pull_request_opens_in_one_worktree_with_one_terminal"
         }
       ],
       "reason": "The signed fixture verifies the mounted account list and exact fixture PR title and number. Sign-in, external opening, Open in Cate errors, repository filter changes and loading feedback still need scenario-level witnesses."
@@ -56738,7 +56741,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_repository_worktrees.rs",
-          "test": "repository_shows_local_changes_and_limits_pull_request_inspection_to_its_origin"
+          "test": "repository_shows_local_changes_after_its_worktrees"
         },
         {
           "source": {
@@ -57042,9 +57045,8 @@
             "line": 32,
             "column": 1
           },
-          "path": "xtask/tests/phase2_desktop_worktree_toolbar.rs",
-          "test": "a_terminal_tab_worktree_switch_moves_the_existing_terminal_to_another_checkout",
-          "gap": "canvas-worktree-tab-switch"
+          "path": "crates/cate-desktop/tests/e2e/driver/worktrees.rs",
+          "test": "an_idle_terminal_moves_to_another_worktree_without_a_question"
         },
         {
           "source": {
@@ -57306,16 +57308,8 @@
             "line": 53,
             "column": 3
           },
-          "path": "crates/cate-desktop/src/native_ui/repository_worktrees.rs",
-          "test": "pull_request_accepts_only_a_direct_https_github_url"
-        },
-        {
-          "source": {
-            "line": 53,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/repository_worktrees.rs",
-          "test": "pull_request_intent_rejects_a_mismatched_observation"
+          "path": "crates/cate-desktop/tests/e2e/driver/repository.rs",
+          "test": "a_pull_request_opens_in_one_worktree_with_one_terminal"
         },
         {
           "source": {
@@ -57523,8 +57517,8 @@
       ],
       "foundation_tests": [
         {
-          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
-          "test": "pull_request_checkout_requires_inspection_and_retries_the_exact_head"
+          "path": "crates/cate-desktop/tests/e2e/driver/repository.rs",
+          "test": "a_pull_request_opens_in_one_worktree_with_one_terminal"
         }
       ]
     },
@@ -68066,17 +68060,16 @@
             "line": 27,
             "column": 1
           },
-          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/phase2_repository_client_flows.rs",
-          "test": "a_confirmed_pull_request_checkout_starts_terminal_placement_for_that_checkout",
-          "gap": "repository-pr-checkout-panel-placement"
+          "path": "crates/cate-desktop/tests/e2e/driver/repository.rs",
+          "test": "a_pull_request_opens_in_one_worktree_with_one_terminal"
         },
         {
           "source": {
             "line": 53,
             "column": 1
           },
-          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/phase2_repository_client_flows.rs",
-          "test": "closing_the_inspected_pull_request_does_not_queue_checkout_terminal_or_review"
+          "path": "crates/cate-desktop/tests/e2e/driver/repository.rs",
+          "test": "a_pull_request_opens_in_one_worktree_with_one_terminal"
         },
         {
           "source": {
@@ -68099,8 +68092,8 @@
             "line": 40,
             "column": 1
           },
-          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/phase2_repository_client_flows.rs",
-          "test": "reopening_an_inspected_pull_request_reuses_its_ready_checkout_for_review"
+          "path": "crates/cate-desktop/tests/e2e/driver/repository.rs",
+          "test": "a_pull_request_opens_in_one_worktree_with_one_terminal"
         }
       ],
       "targets": [

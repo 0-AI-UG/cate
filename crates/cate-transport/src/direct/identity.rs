@@ -57,6 +57,14 @@ impl DirectIdentity {
         public_key(key).is_some()
     }
 
+    /// The pin of a raw Ed25519 key, as rendezvous messages carry it.
+    pub fn public_key_from_raw(raw: &[u8; 32]) -> [u8; 44] {
+        let mut public = [0; 44];
+        public[..SPKI_PREFIX.len()].copy_from_slice(SPKI_PREFIX);
+        public[SPKI_PREFIX.len()..].copy_from_slice(raw);
+        public
+    }
+
     pub(crate) fn client_tls(&self, runtime: [u8; 44], alpn: &[u8]) -> io::Result<ClientConfig> {
         let verifier = self.pins(&[runtime])?;
         let mut tls = ClientConfig::builder_with_provider(Arc::clone(&self.provider))
@@ -75,7 +83,7 @@ impl DirectIdentity {
     }
 
     /// `None` accepts any valid Ed25519 client key; the handshake still
-    /// verifies possession. Only a pairing listener uses it.
+    /// verifies possession. Pairing and Cate Connect listeners use it.
     pub(crate) fn server_tls(
         &self,
         clients: Option<&[[u8; 44]]>,

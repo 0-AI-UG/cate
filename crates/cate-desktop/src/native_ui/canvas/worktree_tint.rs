@@ -8,11 +8,15 @@
 //! workspace root, shown in `PRIMARY_WORKTREE_COLOR`.
 
 use super::WorkspaceCanvas;
-use crate::native_ui::design::ActiveCateTheme;
+use crate::native_ui::{
+    checkout_names::{name_at, worktree_name},
+    design::ActiveCateTheme,
+};
 use cate_model::{
     Document, PRIMARY_WORKTREE_COLOR, PanelDefinition, PanelId, PanelKind, Worktree, WorktreeId,
     WorktreeStatus,
 };
+use cate_protocol::repository_rpc::Checkouts;
 use gpui_kit::{App, Hsla, Rgba};
 
 /// Whether a worktree at `path` is the workspace folder `root`.
@@ -97,16 +101,6 @@ pub(in crate::native_ui) fn tint_key<'a>(
     checkout_key(document, &panel_checkout(document, panel, root)?, root)
 }
 
-/// The last component of `path`, or `path` itself.
-fn folder_name(path: &str) -> String {
-    path.trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .filter(|name| !name.is_empty())
-        .unwrap_or(path)
-        .to_owned()
-}
-
 /// The ready checkouts a new panel can work in, as legacy
 /// `worktreeChoices` labels them: the primary (the workspace folder, `root`;
 /// `None`, since a panel there binds no worktree, legacy
@@ -115,8 +109,9 @@ fn folder_name(path: &str) -> String {
 pub(super) fn worktree_choices(
     document: &Document,
     root: Option<&str>,
+    git: &Checkouts,
 ) -> Vec<(Option<WorktreeId>, String)> {
-    let mut choices = checkout_rows(document, root);
+    let mut choices = checkout_rows(document, root, git);
     if choices.len() < 2 {
         choices.clear();
     }
@@ -127,34 +122,15 @@ pub(super) fn worktree_choices(
 pub(super) fn checkout_rows(
     document: &Document,
     root: Option<&str>,
+    git: &Checkouts,
 ) -> Vec<(Option<WorktreeId>, String)> {
-    let mut choices: Vec<_> = root
-        .map(|root| {
-            let name = document
-                .worktrees
-                .values()
-                .find(|worktree| is_root(&worktree.path, Some(root)))
-                .and_then(|worktree| worktree.label.clone())
-                .filter(|label| !label.is_empty())
-                .unwrap_or_else(|| folder_name(root));
-            (None, format!("{name} (primary)"))
-        })
-        .into_iter()
-        .collect();
-    choices.extend(
-        linked_ready(document, root)
-            .map(|(id, worktree)| (Some(id.clone()), checkout_name(worktree))),
-    );
-    choices
-}
-
-/// A linked worktree's label, else its folder's name.
-pub(super) fn checkout_name(worktree: &Worktree) -> String {
-    worktree
-        .label
-        .clone()
-        .filter(|label| !label.is_empty())
-        .unwrap_or_else(|| folder_name(&worktree.path))
+    let primary = root.map(|root| {
+        let name = name_at(document, root, git);
+        (None, format!("{name} (primary)"))
+    });
+    let linked = linked_ready(document, root)
+        .map(|(id, worktree)| (Some(id.clone()), worktree_name(worktree, git)));
+    primary.into_iter().chain(linked).collect()
 }
 
 /// The workspace folder on its runtime machine, which the primary
@@ -167,18 +143,31 @@ pub(in crate::native_ui) fn folder_root(folder: &cate_desktop::DesktopWorkspace)
     }
 }
 
+/// The workspace folder, also of a direct workspace once its runtime told.
+fn checkout_root<'a>(
+    folder: &'a cate_desktop::DesktopWorkspace,
+    git: &'a Checkouts,
+) -> Option<&'a str> {
+    folder_root(folder).or(git.primary.as_ref().map(|primary| primary.path.as_str()))
+}
+
 /// The checkouts a new panel of `folder`'s workspace can work in, for the
 /// palette's "New … in …" rows (legacy `commandItems`).
 pub(in crate::native_ui) fn checkout_choices(
     document: &Document,
     folder: &cate_desktop::DesktopWorkspace,
+    git: &Checkouts,
 ) -> Vec<(Option<WorktreeId>, String)> {
-    worktree_choices(document, folder_root(folder))
+    worktree_choices(document, checkout_root(folder, git), git)
 }
 
 impl WorkspaceCanvas {
     pub(super) fn workspace_root(&self) -> Option<&str> {
-        folder_root(&self.folder)
+        checkout_root(&self.folder, self.git_checkouts())
+    }
+
+    pub(super) fn git_checkouts(&self) -> &Checkouts {
+        self.dock_state.worktree_menu.checkouts()
     }
 
     /// The worktree submenu of a new `definition` panel (legacy creation
@@ -191,7 +180,7 @@ impl WorkspaceCanvas {
         if !definition.in_worktree {
             return Vec::new();
         }
-        worktree_choices(&self.document, self.workspace_root())
+        worktree_choices(&self.document, self.workspace_root(), self.git_checkouts())
     }
 
     /// The theme color of `panel`'s worktree, when it shows one.
@@ -226,6 +215,7 @@ mod phase2_desktop_worktree_toolbar;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native_ui::checkout_names::folder_name;
     use cate_model::Panel;
 
     fn worktree(color: &str, status: WorktreeStatus) -> Worktree {
@@ -236,6 +226,32 @@ mod tests {
             pr_number: None,
             status,
         }
+    }
+
+    #[test]
+    fn a_paired_workspace_offers_its_primary_checkout_by_branch() {
+        let place = |path: &str, branch: &str| cate_protocol::repository_rpc::CheckoutPlace {
+            path: path.into(),
+            branch: Some(branch.into()),
+        };
+        let git = Checkouts {
+            primary: Some(place("/w/repo", "trunk")),
+            linked: vec![place("/w/cyan", "topic")],
+            missing: Default::default(),
+        };
+        let mut document = Document::default();
+        let id = WorktreeId::new("cyan").unwrap();
+        document
+            .worktrees
+            .insert(id.clone(), worktree("cyan", WorktreeStatus::Ready));
+        let folder = cate_desktop::DesktopWorkspace::Direct { scope: [1; 32] };
+        assert_eq!(
+            checkout_choices(&document, &folder, &git),
+            [
+                (None, "trunk (primary)".to_owned()),
+                (Some(id), "topic".to_owned())
+            ]
+        );
     }
 
     #[test]
@@ -325,7 +341,7 @@ mod tests {
                 },
             );
         };
-        assert!(worktree_choices(&document, Some("/repo")).is_empty());
+        assert!(worktree_choices(&document, Some("/repo"), &Checkouts::default()).is_empty());
         insert(
             &mut document,
             "a-feature",
@@ -334,7 +350,7 @@ mod tests {
         );
         // The primary checkout has no record; picking it binds no worktree.
         assert_eq!(
-            worktree_choices(&document, Some("/repo/")),
+            worktree_choices(&document, Some("/repo/"), &Checkouts::default()),
             [
                 (None, "repo (primary)".into()),
                 (
@@ -346,13 +362,16 @@ mod tests {
         // A record naming the root is the primary row, not a second one.
         insert(&mut document, "b-main", "/repo", None);
         insert(&mut document, "c-fix", "/elsewhere/fix", Some("Hotfix"));
-        let labels: Vec<_> = worktree_choices(&document, Some("/repo/"))
+        let labels: Vec<_> = worktree_choices(&document, Some("/repo/"), &Checkouts::default())
             .into_iter()
             .map(|(_, label)| label)
             .collect();
         assert_eq!(labels, ["repo (primary)", "feature", "Hotfix"]);
         // A direct workspace names no primary.
-        assert_eq!(worktree_choices(&document, None)[0].1, "feature");
+        assert_eq!(
+            worktree_choices(&document, None, &Checkouts::default())[0].1,
+            "feature"
+        );
     }
 
     #[test]
@@ -376,7 +395,7 @@ mod tests {
             );
         }
         assert_eq!(
-            worktree_choices(&document, Some("/repo")),
+            worktree_choices(&document, Some("/repo"), &Checkouts::default()),
             [
                 (None, "repo (primary)".into()),
                 (Some(feature.clone()), "feat".into()),
@@ -384,7 +403,7 @@ mod tests {
         );
         document.worktrees.get_mut(&preparing).unwrap().status = WorktreeStatus::Ready;
         assert_eq!(
-            worktree_choices(&document, Some("/repo")),
+            worktree_choices(&document, Some("/repo"), &Checkouts::default()),
             [
                 (None, "repo (primary)".into()),
                 (Some(feature), "feat".into()),

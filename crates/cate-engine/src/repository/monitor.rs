@@ -5,9 +5,9 @@ use cate_model::EpochId;
 use cate_protocol::{
     RpcError, RpcErrorCode,
     repository_rpc::{
-        RepositoryRevision, RepositoryStatus, RepositoryWatch, RepositoryWatchResult,
-        WorktreeRepositorySelection, WorktreeWatchCursor, WorktreeWatchRequest,
-        WorktreeWatchResult,
+        CheckoutsState, RepositoryRevision, RepositoryStatus, RepositoryWatch,
+        RepositoryWatchResult, WorktreeRepositorySelection, WorktreeWatchCursor,
+        WorktreeWatchRequest, WorktreeWatchResult,
     },
     trust_rpc::{TrustCursor, TrustHealth, TrustSnapshot},
 };
@@ -43,6 +43,8 @@ pub(crate) struct RepositoryMonitor {
     worktrees: RegistryMutex<Vec<(WorktreeRepositorySelection, Weak<RepositoryMonitor>)>>,
     /// Their login shell names the Git whose status this follows.
     sessions: Option<crate::TerminalSessions>,
+    /// None until they were read once.
+    pub(super) checkouts: watch::Sender<Option<CheckoutsState>>,
 }
 
 impl RepositoryMonitor {
@@ -54,6 +56,7 @@ impl RepositoryMonitor {
             refresh_interval: REFRESH_INTERVAL,
             worktrees: RegistryMutex::default(),
             sessions: None,
+            checkouts: watch::Sender::default(),
         }
     }
 

@@ -295,7 +295,6 @@ mod tests {
         let plain = WorktreeReports {
             repository_present: false,
             checkouts: Vec::new(),
-            missing: Default::default(),
         };
         requests.receive(summaries, WorktreeSummaries::reply(&plain).unwrap());
         assert_eq!(requests.take_summaries(), Some(plain));

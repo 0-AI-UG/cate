@@ -175,6 +175,7 @@ pub(super) async fn run_device(
     }
     let mut device = DesktopDevice::open_with_native_helpers(config, browser_host, bonjour).await?;
     device.set_runtime_shell(shell);
+    device.use_connect_service(cate_transport::rendezvous::configured_service());
     if settings::browser_passwords_default_keychain()? {
         device.use_default_keychain_for_browser_passwords();
     }

@@ -210,6 +210,7 @@ impl AvailabilityPeer {
                     bound: Some("127.0.0.1:43025".parse().unwrap()),
                     can_change: false,
                     unavailable: false,
+                    connect: runtime::ConnectState::NotSetUp,
                 })
                 .unwrap()
             }

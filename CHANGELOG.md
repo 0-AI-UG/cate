@@ -8,10 +8,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- A workspace in the Rust desktop can be shared with "Anywhere": a paired device then reaches it from other networks, directly where that works and through Cate Connect otherwise. What passes through the service is encrypted between the two devices. The Share dialog says when the service cannot be reached or is not set up, and the sidebar marks the workspace with a globe.
+- `cate serve` of the Rust version shares a workspace of a machine without a desktop and prints a QR code and a pairing code, or one JSON line with `--json`. `--connect` makes it reachable from other networks.
+- Joining a workspace in the Rust desktop says why it did not work, such as a code that was refused or expired, or a machine that is asleep or off.
+- The Cate Connect service of the Rust version can be run on your own server. Its page says how.
 - **Workspaces start empty.** The Rust runtime saves workspaces in a new format and does not carry older ones over: panels, layouts and connections have to be set up again. The old file is set aside, not deleted. Your project files are not touched.
 - Window layouts in the Rust desktop belong to each device. Splitting or arranging a window no longer changes it for everyone else in the workspace, and it is still split after a restart. A panel you close and bring back with Undo returns to its pane.
 - A new panel in the Rust desktop opens right after the panel you are in, when it goes into a window.
 - A connection in the Rust desktop says where context goes: an agent gets what the arrow points into its terminal, and only that. A line between a terminal and another panel points at the terminal, however it was drawn, and two terminals can have one line each way. Selecting a panel lights up what flows into it and out of it.
+- History in Changes of the Rust desktop shows the author of each commit and how long ago it was made.
+- The branch list in Changes of the Rust desktop has a filter, puts the branch with the newest commit first and shows remote branches under their own heading. A click checks a branch out, the buttons of a row review or delete it without a question, and up to 4,096 branches are listed instead of 512.
+- Worktrees made or removed in a terminal or another program appear and disappear by themselves in the Rust desktop, in every window and on every device of the workspace.
 - Changes in the Rust desktop shows the diff of a file of any size up to 8 MiB at its full height in the one list of files. A diff of more than 20,000 lines or 2 MiB waits for Load large diff.
 - Changes in the Rust desktop lists up to 20,000 changed files with the added and removed lines of each file up to 2 MiB, instead of refusing more than 512. The list starts at its first file.
 - Changes in the Rust desktop opens on the one list of changes and tells the branch, how far it is ahead and behind, and how many files changed, with Fetch, Pull, Push and Refresh beside it. An open diff stays while the list is read again. The separate Working Tree and Staged buttons are gone.
@@ -396,6 +403,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ### Changed
 
 - Everything on the canvas of the Rust desktop scales with its zoom, as in Electron: tabs, titles, icons, borders and shadows of a panel, its content, connections with their ports, and the places offered for a new panel. Text breaks its lines alike at every zoom, and menus and labels keep their size.
+- Everything in the Rust desktop that names a checkout uses its label, else its branch, else its folder, also in the Repository view and in paired workspaces.
 - A connection starts at a port in the Rust desktop: the focused canvas panel shows one round dot outside the middle of the edge nearest to the pointer, as Electron does. A click on it, or Return with the keyboard on it, lists the panels to connect to, also those in tabs and on other canvases. The icon in every tab bar is gone.
 
 - Dragging from that port in the Rust desktop draws a curve to the pointer, outlines the panel it would connect to and ends at the side facing the source. Dropping on a panel that is already connected moves the line to the sides that face each other now. Escape cancels.
@@ -501,6 +509,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Removed
 
+- The form of the Rust desktop that opened a pull request by its link. The pull request list opens them.
 - Custom model prices in the Rust desktop's Usage view, as in Electron. Costs come from what the agent recorded, then from public model rates.
 
 - Cursor, Grok and Kiro are no longer detected as agents. They still run as ordinary programs in a terminal, without status, threads, chat, context or prompts from Cate. A terminal with a saved session of one of them comes back as a plain shell. Edits they recorded stay in Review under the agent's id.

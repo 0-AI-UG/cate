@@ -263,7 +263,8 @@ async fn a_failed_pairing_keeps_the_workspace_shown_and_usable() {
                     shown.history.listed.as_slice(),
                     std::slice::from_ref(&current)
                 );
-                if shown.join_error.is_some() {
+                if let Some(error) = &shown.join_error {
+                    assert!(!error.starts_with("document transport"), "{error}");
                     break;
                 }
                 renamed_before_failure |= shown.history.name(&current) == "Renamed during pairing";

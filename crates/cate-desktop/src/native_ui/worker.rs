@@ -1054,6 +1054,16 @@ fn open_failure_of(error: io::Error) -> OpenFailure {
     }
 }
 
+/// Why pairing failed, for the inline field. The words for people come without
+/// the name of the layer that carried them.
+fn join_failure(error: &impl std::fmt::Display) -> Arc<str> {
+    let message = error.to_string();
+    message
+        .strip_prefix("document transport: ")
+        .unwrap_or(&message)
+        .into()
+}
+
 fn open_failure(problem: cate_desktop::ConnectionProblem, notice: Option<String>) -> io::Error {
     io::Error::other(OpenFailure { problem, notice })
 }
@@ -1800,7 +1810,7 @@ impl Owner {
             // not at all. Once paired, a workspace fails as any other.
             let joining = joining && self.updates.borrow().joining;
             let failure = match &result {
-                Err(error) if joining => Some(error.to_string().into()),
+                Err(error) if joining => Some(join_failure(error)),
                 _ => None,
             };
             self.updates.send_modify(|snapshot| {
@@ -2666,6 +2676,9 @@ impl Owner {
                 if worktree_lifecycle.drive(client, &git_ended) {
                     repository.refresh_after_git();
                 }
+                if worktree_lifecycle.watch(client, &git_ended) {
+                    repository.refresh_checkouts();
+                }
                 repository.drive(client, worktree_lifecycle.working(), &git_ended);
                 if admitted_epoch(client).is_some()
                     && client.session().files().attachment().is_some()
@@ -3092,7 +3105,7 @@ impl Owner {
             files.stage_editor_drafts(&folder, &self.drafts.borrow_and_update());
             if let Some(result) = paired {
                 pairing = None;
-                let failure = result.as_ref().err().map(|error| error.to_string().into());
+                let failure = result.as_ref().err().map(join_failure);
                 self.updates.send_modify(|snapshot| {
                     snapshot.joining = false;
                     snapshot.join_error = failure;

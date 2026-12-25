@@ -47,7 +47,8 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
     git(&["add", "--", "note"]);
     git(&["commit", "-m", "initial"]);
     let unowned = fixture_root.join("unowned");
-    git(&["worktree", "add", "--detach", unowned.to_str().unwrap()]);
+    // A worktree of the workspace would become one of Cate's.
+    git(&["clone", "--quiet", ".", unowned.to_str().unwrap()]);
 
     let home = fixture_root.join("provider");
     let archive = home.join("archived_sessions");

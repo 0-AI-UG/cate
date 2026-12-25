@@ -33,6 +33,8 @@ mod discards;
 mod editor_moves;
 #[path = "user_git_setup/large_files.rs"]
 mod large_files;
+#[path = "user_git_setup/outside_worktrees.rs"]
+mod outside_worktrees;
 #[path = "user_git_setup/patience.rs"]
 mod patience;
 #[path = "user_git_setup/pull_request_opening.rs"]

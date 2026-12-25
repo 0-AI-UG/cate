@@ -53,7 +53,7 @@ impl ActiveLens {
 impl WorkspaceCanvas {
     pub(super) fn focused_checkout(&self) -> Option<RowKey> {
         let focused = self.dock_state.worktree_lens.focused.as_ref()?;
-        checkout_rows(&self.document, self.workspace_root())
+        checkout_rows(&self.document, self.workspace_root(), self.git_checkouts())
             .into_iter()
             .map(|(key, _)| key)
             .find(|key| key == focused)

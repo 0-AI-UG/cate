@@ -22,6 +22,7 @@ use cate_protocol::file_rpc::{
     FileEntryKind,
     search::{MAX_SEARCH_MATCHES, Search, SearchMode},
 };
+use cate_protocol::repository_rpc::Checkouts;
 use gpui_kit::{
     AnyElement, App, Context, Entity, FocusHandle, IntoElement, KeyBinding, ParentElement, Styled,
     Task, Window, actions,
@@ -566,6 +567,7 @@ pub(super) fn sections(
     current: &DesktopWorkspace,
     workspaces: &[DesktopWorkspace],
     document: Option<&Document>,
+    git: &Checkouts,
 ) -> Vec<(&'static str, Vec<Entry>)> {
     let panels_open = document.is_some_and(|document| !document.panels.is_empty());
     let mut commands = workspace_commands(views, document);
@@ -601,7 +603,7 @@ pub(super) fn sections(
         })
         .unwrap_or_default();
     let checkouts = document
-        .map(|document| super::canvas::checkout_choices(document, current))
+        .map(|document| super::canvas::checkout_choices(document, current, git))
         .unwrap_or_default();
     let in_checkouts = [
         &cate_model::EDITOR_DEFINITION,
@@ -1091,18 +1093,24 @@ mod tests {
         let folder = local("/w/repo");
         let mut document = Document::default();
         let rows = |document: &Document| -> Vec<(PanelKind, Option<WorktreeId>, String)> {
-            sections(Views::default(), &folder, &[], Some(document))[0]
-                .1
-                .iter()
-                .filter_map(|entry| match entry {
-                    Entry::NewPanel {
-                        kind,
-                        worktree,
-                        label,
-                    } => Some((*kind, worktree.clone(), label.clone())),
-                    _ => None,
-                })
-                .collect()
+            sections(
+                Views::default(),
+                &folder,
+                &[],
+                Some(document),
+                &Checkouts::default(),
+            )[0]
+            .1
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::NewPanel {
+                    kind,
+                    worktree,
+                    label,
+                } => Some((*kind, worktree.clone(), label.clone())),
+                _ => None,
+            })
+            .collect()
         };
         assert!(rows(&document).is_empty());
         let feature = WorktreeId::new("feature").unwrap();
@@ -1144,6 +1152,7 @@ mod tests {
             &current,
             &listed,
             None,
+            &Checkouts::default(),
         );
         let labels: Vec<_> = sections.iter().map(|(label, _)| *label).collect();
         assert_eq!(labels, ["Commands", "Workspaces"]);
@@ -1310,7 +1319,13 @@ mod tests {
                 .all(|entry| { !matches!(entry, Entry::Command(ShellCommand::Canvas(_))) })
         );
 
-        let workspace = sections(Views::default(), &local("/w/a"), &[], None);
+        let workspace = sections(
+            Views::default(),
+            &local("/w/a"),
+            &[],
+            None,
+            &Checkouts::default(),
+        );
         assert!(
             workspace
                 .iter()
@@ -1373,14 +1388,20 @@ mod tests {
             claims: cate_model::EDITOR_DEFINITION.claims,
         };
         let commands = |document: &Document| -> Vec<ShellCommand> {
-            sections(views, &local("/w/a"), &[], Some(document))[0]
-                .1
-                .iter()
-                .filter_map(|entry| match entry {
-                    Entry::Command(command) => Some(*command),
-                    _ => None,
-                })
-                .collect()
+            sections(
+                views,
+                &local("/w/a"),
+                &[],
+                Some(document),
+                &Checkouts::default(),
+            )[0]
+            .1
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Command(command) => Some(*command),
+                _ => None,
+            })
+            .collect()
         };
         let listed = commands(&document);
         let mut menu = Vec::new();
@@ -1459,7 +1480,7 @@ mod tests {
     #[test]
     fn the_workspace_palette_offers_show_tutorial() {
         let current = local("/w/a");
-        let sections = sections(Views::default(), &current, &[], None);
+        let sections = sections(Views::default(), &current, &[], None, &Checkouts::default());
         let command = Entry::Command(ShellCommand::ShowTutorial);
         assert!(sections[0].1.contains(&command));
         assert_eq!(ShellCommand::ShowTutorial.title(), "Show Tutorial");

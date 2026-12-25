@@ -229,6 +229,37 @@ fn a_merge_whose_hook_refuses_it_is_aborted_with_the_hooks_reason() {
 }
 
 #[test]
+fn a_refused_merge_that_only_speaks_of_conflicts_reports_none() {
+    run(async {
+        let mut workspace = Workspace::start(HOOKED, true).await;
+        let topic = Topic::start(&mut workspace).await;
+        commit(&workspace, "primary.txt", "primary\n");
+        topic.commit(&workspace, "topic.txt", "topic\n");
+        let hook = "echo 'CONFLICT (content): Merge conflict in the rules' >&2; exit 1";
+        install_hook(&workspace, "pre-merge-commit", hook);
+        let request = topic.merge(&workspace);
+        let error = refused::<MergeWorktree>(&mut workspace.peer, &request).await;
+        assert_eq!(
+            error.message,
+            "The merge could not be committed and was aborted. \
+             CONFLICT (content): Merge conflict in the rules"
+        );
+        // A file nobody committed is in the way.
+        fs::write(workspace.root.join("topic.txt"), "mine\n").unwrap();
+        let error = refused::<MergeWorktree>(&mut workspace.peer, &request).await;
+        assert_eq!(
+            error.message,
+            "Commit or stash changes before merging into the primary checkout"
+        );
+        assert_eq!(
+            fs::read_to_string(workspace.root.join("topic.txt")).unwrap(),
+            "mine\n"
+        );
+        workspace.stop().await;
+    });
+}
+
+#[test]
 fn an_update_leaves_conflicts_and_refused_commits_in_the_worktree() {
     run(async {
         let mut workspace =

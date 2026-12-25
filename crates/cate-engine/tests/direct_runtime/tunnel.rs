@@ -37,7 +37,10 @@ async fn local_resource(
     .unwrap()
 }
 
-async fn exchange(listener: &TcpListener, application: impl AsyncRead + AsyncWrite + Unpin) {
+pub(super) async fn exchange(
+    listener: &TcpListener,
+    application: impl AsyncRead + AsyncWrite + Unpin,
+) {
     let request = vec![0x31; 96 * 1024 + 19];
     let response = vec![0x57; 80 * 1024 + 3];
     let (mut server, address) = listener.accept().await.unwrap();

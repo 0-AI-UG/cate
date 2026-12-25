@@ -1,4 +1,4 @@
-use super::{Document, Worktree, WorktreeId, WorktreeStatus, worktree_choices};
+use super::{Checkouts, Document, Worktree, WorktreeId, WorktreeStatus, worktree_choices};
 
 #[test]
 fn terminal_launch_choices_drop_a_removing_checkout_and_restore_it_if_retained() {
@@ -27,15 +27,21 @@ fn terminal_launch_choices_drop_a_removing_checkout_and_restore_it_if_retained()
         (Some(feature.clone()), "Feature A".to_owned()),
         (Some(hotfix.clone()), "Hotfix".to_owned()),
     ];
-    assert_eq!(worktree_choices(&document, root), choices);
+    assert_eq!(
+        worktree_choices(&document, root, &Checkouts::default()),
+        choices
+    );
 
     document.worktrees.get_mut(&feature).unwrap().status = WorktreeStatus::Removing;
     assert_eq!(
-        worktree_choices(&document, root),
+        worktree_choices(&document, root, &Checkouts::default()),
         [choices[0].clone(), choices[2].clone()]
     );
     assert!(document.worktrees.contains_key(&feature));
 
     document.worktrees.get_mut(&feature).unwrap().status = WorktreeStatus::Ready;
-    assert_eq!(worktree_choices(&document, root), choices);
+    assert_eq!(
+        worktree_choices(&document, root, &Checkouts::default()),
+        choices
+    );
 }

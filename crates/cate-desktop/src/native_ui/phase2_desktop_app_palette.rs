@@ -5,6 +5,8 @@ use cate_model::{
     Window, WindowId, Worktree, WorktreeId, WorktreeStatus,
 };
 
+use cate_protocol::repository_rpc::Checkouts;
+
 fn workspace() -> DesktopWorkspace {
     DesktopWorkspace::Local("/a/cate".into())
 }
@@ -18,6 +20,7 @@ fn the_palette_marks_the_current_paired_workspace_and_indexes_the_local_root() {
         &paired,
         &[local.clone(), paired.clone()],
         None,
+        &Checkouts::default(),
     );
     assert_eq!(
         sections[1],
@@ -60,7 +63,13 @@ fn the_palette_offers_a_terminal_command_for_each_available_worktree() {
     document.worktrees.insert(main_id, main);
     let local = workspace();
     let terminal_entries = |document: &Document| {
-        let sections = sections(Views::default(), &local, &[], Some(document));
+        let sections = sections(
+            Views::default(),
+            &local,
+            &[],
+            Some(document),
+            &Checkouts::default(),
+        );
         sections[0]
             .1
             .iter()
@@ -134,7 +143,13 @@ fn the_palette_lists_main_panels_before_detached_panels_and_omits_canvas_owners(
         ..Document::default()
     };
     document.validate().unwrap();
-    let sections = sections(Views::default(), &workspace(), &[], Some(&document));
+    let sections = sections(
+        Views::default(),
+        &workspace(),
+        &[],
+        Some(&document),
+        &Checkouts::default(),
+    );
     let titles: Vec<_> = sections[2]
         .1
         .iter()
@@ -234,7 +249,13 @@ fn palette_window_lookup_follows_a_canvas_child_to_its_detached_owner() {
 #[ignore = "gap: workspace-document-palette-dock-order"]
 fn palette_lists_window_dock_panels_before_canvas_node_panels_in_that_window() {
     let document = document_with_detached_canvas();
-    let groups = sections(Views::default(), &workspace(), &[], Some(&document));
+    let groups = sections(
+        Views::default(),
+        &workspace(),
+        &[],
+        Some(&document),
+        &Checkouts::default(),
+    );
     let (_, entries) = groups.iter().find(|(label, _)| *label == "Panels").unwrap();
     let titles: Vec<_> = entries
         .iter()
@@ -255,7 +276,13 @@ fn the_palette_projects_terminal_and_settings_with_their_native_action_identity(
     use crate::native_ui::app_menu;
     use gpui_kit::{KeyContext, Keymap, Keystroke, MenuItem};
 
-    let sections = sections(Views::default(), &workspace(), &[], None);
+    let sections = sections(
+        Views::default(),
+        &workspace(),
+        &[],
+        None,
+        &Checkouts::default(),
+    );
     let commands = &sections
         .iter()
         .find(|(label, _)| *label == "Commands")
@@ -298,7 +325,13 @@ fn the_palette_omits_the_canvas_navigate_up_shortcut() {
     let navigate_up = canvas_action("up", true, false, false, false).unwrap();
     assert_eq!(navigate_up.action, CanvasAction::NavigateUp);
 
-    let sections = sections(Views::default(), &workspace(), &[], None);
+    let sections = sections(
+        Views::default(),
+        &workspace(),
+        &[],
+        None,
+        &Checkouts::default(),
+    );
     let (label, commands) = &sections[0];
     assert_eq!(*label, "Commands");
     assert!(commands.iter().any(
@@ -336,7 +369,13 @@ fn the_palette_offers_the_browser_panels_reload_action() {
         ..Document::default()
     };
     document.validate().unwrap();
-    let sections = sections(Views::default(), &workspace(), &[], Some(&document));
+    let sections = sections(
+        Views::default(),
+        &workspace(),
+        &[],
+        Some(&document),
+        &Checkouts::default(),
+    );
     assert!(sections.iter().any(|(label, entries)| {
         *label == "Panels"
             && entries.iter().any(
@@ -394,7 +433,13 @@ fn the_palette_lists_panels_in_the_rendering_detached_window_first() {
     document.validate().unwrap();
 
     // The native section producer has no parameter for the rendering window.
-    let sections = sections(Views::default(), &workspace(), &[], Some(&document));
+    let sections = sections(
+        Views::default(),
+        &workspace(),
+        &[],
+        Some(&document),
+        &Checkouts::default(),
+    );
     let (_, rows) = sections
         .iter()
         .find(|(label, _)| *label == "Panels")
@@ -416,7 +461,13 @@ fn a_palette_without_canvas_lists_bound_settings_and_current_workspace() {
     use gpui_kit::{KeyContext, Keymap, Keystroke};
 
     let workspace = workspace();
-    let palette = sections(Views::default(), &workspace, &[], None);
+    let palette = sections(
+        Views::default(),
+        &workspace,
+        &[],
+        None,
+        &Checkouts::default(),
+    );
     let [("Commands", commands), ("Workspaces", workspaces)] = palette.as_slice() else {
         panic!("a workspace without a loaded canvas offers commands and workspace rows");
     };
@@ -470,7 +521,7 @@ fn shell_lists_each_available_workspace_view_and_skills() {
             repository: bits & 2 != 0,
             ..Views::default()
         };
-        let groups = sections(views, &workspace, &[], None);
+        let groups = sections(views, &workspace, &[], None, &Checkouts::default());
         let (heading, commands) = &groups[0];
         assert_eq!(*heading, "Commands");
         for (command, available) in [

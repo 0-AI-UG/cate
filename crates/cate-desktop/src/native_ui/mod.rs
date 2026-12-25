@@ -13,6 +13,7 @@ mod browser_tabs;
 mod browser_traversal;
 mod canvas;
 mod canvas_wallpaper;
+mod checkout_names;
 mod cli_settings;
 mod connection_blocker;
 mod connection_problem;
@@ -98,6 +99,7 @@ terminal_ime_probe_module!(entry);
 
 use canvas::{CanvasPorts, CompositionReset, LinkResolver, WorkspaceCanvas};
 use cate_desktop::DesktopWorkspace;
+use checkout_names::CheckoutNames;
 use files_session::FilesScreen;
 use gpui_kit::{
     AccessibleAction, Bounds, ClipboardItem, Context, Entity, InteractiveElement, Interactivity,
@@ -1169,11 +1171,17 @@ impl WorkspacesView {
         let Screen::Workspace {
             folder,
             repository: RepositoryScreen::Open(snapshot),
+            document,
+            worktree_lifecycle,
             ..
         } = &self.snapshot.screen
         else {
             self.repository = None;
             return;
+        };
+        let names = CheckoutNames {
+            document: document.as_ref().map(|shown| Arc::clone(&shown.document)),
+            git: Arc::clone(&worktree_lifecycle.checkouts),
         };
         if let Some((previous, pane)) = &self.repository
             && previous == folder
@@ -1191,7 +1199,8 @@ impl WorkspacesView {
                 });
             }
             pane.update(cx, |view, cx| {
-                view.update_snapshot(Arc::clone(snapshot), cx)
+                view.update_names(names, cx);
+                view.update_snapshot(Arc::clone(snapshot), cx);
             });
             return;
         }
@@ -1207,6 +1216,7 @@ impl WorkspacesView {
             })
             .with_folder(workspace_name(folder), workspace_label(folder))
         });
+        pane.update(cx, |view, cx| view.update_names(names, cx));
         self.repository = Some((folder.clone(), pane));
     }
 

@@ -300,6 +300,11 @@ fn a_commit_tells_its_counts_and_opens_the_working_file() {
     app.wait_element("Heading", "Changes");
     app.wait_element("AXStaticText", "1 file, +1 −0");
     app.click("AXButton", "History");
+    let row = app.wait_element("AXButton", "Second");
+    let author = git(&project, &["show", "-s", "--format=%an"]);
+    let made = format!("{}, {}, ", &hash[..7], author.trim());
+    let age = row.help.strip_prefix(&made).expect(&row.help);
+    assert!(age == "just now" || age.ends_with("m ago"), "{age}");
     app.click_settled("Second");
     app.wait_element("Heading", &format!("Commit {}", &hash[..8]));
     app.wait_element("AXStaticText", "2 files, +2 −2");
@@ -312,7 +317,7 @@ fn a_commit_tells_its_counts_and_opens_the_working_file() {
     assert!(app.find("AXButton", "Working changes").is_none());
 
     app.click("AXButton", "Branches");
-    app.click_settled("topic");
+    app.click_settled("Review branch topic");
     app.wait_element("Heading", "main → topic");
     app.wait_element("AXButton", "Open c.txt");
     app.wait_element("AXStaticText", "1 file, +1 −0");
@@ -352,7 +357,7 @@ fn the_dialog_names_the_repository_and_its_checkouts() {
     app.click("AXButton", "Changes worktree: topic");
     app.wait_element("AXButton", "there.txt");
     assert!(app.find("AXButton", "here.txt").is_none());
-    app.click("AXButton", "Changes worktree: Primary checkout");
+    app.click("AXButton", "Changes worktree: main");
     app.wait_element("AXButton", "here.txt");
 
     // The pull request list has its way to the GitHub settings, too.
@@ -374,7 +379,7 @@ impl App {
     }
 
     /// Clicks a button that others above it may still move.
-    fn click_settled(&mut self, label: &str) {
+    pub(super) fn click_settled(&mut self, label: &str) {
         let at = self.standing_still("AXButton", label);
         self.press_at(MouseButton::Left, at);
     }
@@ -761,6 +766,8 @@ fn a_pull_request_opens_in_one_worktree_with_one_terminal() {
         app.click("AXButton", "Repository");
         app.click("AXButton", "Pull Requests");
         app.wait_element("AXGroup", "Fixture pull request #42");
+        // A pull request is opened from the list, not by its link.
+        assert!(app.find("AXButton", "Open Pull Request").is_none());
         app.click("AXButton", "Open in Cate");
         app.wait_labelled("theirs.txt");
         assert!(app.elements().iter().all(|row| row.label != "newer.txt"));

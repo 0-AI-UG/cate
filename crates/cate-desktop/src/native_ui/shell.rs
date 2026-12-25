@@ -1146,6 +1146,7 @@ impl WorkspacesView {
             folder,
             document,
             repository,
+            worktree_lifecycle,
             ..
         } = &self.snapshot.screen
         else {
@@ -1176,6 +1177,7 @@ impl WorkspacesView {
             document
                 .as_deref()
                 .map(|document| document.document.as_ref()),
+            &worktree_lifecycle.checkouts,
         );
         if files_available && let Some(palette) = &self.palette {
             sections.extend(palette::file_section(
