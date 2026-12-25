@@ -195,6 +195,16 @@ export function createClientE2E(options: { canvas?: CanvasE2EHooks; extensions?:
       if (!app.pair) throw new Error('this shell cannot pair')
       const machine = await pairMachine(input, { pair: app.pair, machines: app.machines })
       const id = workspaceIdOn(machine, idOnMachine(workspaceId))
+      // The machine sends its workspaces once this device is connected.
+      await new Promise<void>((resolve) => {
+        const check = () => {
+          if (!app.machines.get(id)) return
+          off()
+          resolve()
+        }
+        const off = app.machines.subscribe(check)
+        check()
+      })
       await selectWorkspace(id)
       return id
     },

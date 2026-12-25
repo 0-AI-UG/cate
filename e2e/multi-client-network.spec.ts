@@ -50,8 +50,8 @@ test.beforeAll(async () => {
     await window.__cateE2E!.call('settings', 'set', { key: 'runtimeNetwork', value: 'sameNetwork' })
     return window.__cateE2E!.call('pairing', 'createSecret', { mode: 'sameNetwork', acknowledged: true })
   }) as { uri: string; code: string }
-  expect(secret.uri).toMatch(/^cate:\/\/pair\?/)
-  expect(secret.uri, 'the link carries LAN addresses').toMatch(/[?&]a=/)
+  expect(secret.uri).toMatch(/\/pair#/)
+  expect(secret.uri, 'the link carries LAN addresses').toMatch(/&a=/)
 
   pairedId = await b.mainWindow.evaluate(({ uri, workspaceId }) => window.__cateE2E!.connectComputer(uri, workspaceId), { uri: secret.uri, workspaceId: a.workspaceId! })
   await b.mainWindow.waitForFunction((ws) => !!window.__cateE2E!.document(ws), pairedId, { timeout: 30_000 })

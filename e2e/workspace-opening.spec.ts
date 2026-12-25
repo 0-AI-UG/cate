@@ -12,6 +12,8 @@ const OPENING = '[data-workspace-opening]'
 
 /** Records every watched selector that was ever in the DOM, in order. */
 async function watch(page: Page): Promise<void> {
+  // The window starts on a blank page, whose context goes with it.
+  await page.waitForURL((url) => url.protocol !== 'about:', { waitUntil: 'commit' })
   await page.evaluate(({ selectors }) => {
     const w = window as unknown as { __seen: string[] }
     w.__seen = []
