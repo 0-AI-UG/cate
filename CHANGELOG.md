@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- A workspace in the Rust desktop can be shared with "Anywhere": a paired device then reaches it from other networks, directly where that works and through Cate Connect otherwise. What passes through the service is encrypted between the two devices. The Share dialog says when the service cannot be reached or is not set up, and the sidebar marks the workspace with a globe.
+- `cate serve` of the Rust version shares a workspace of a machine without a desktop and prints a QR code and a pairing code, or one JSON line with `--json`. `--connect` makes it reachable from other networks.
+- Joining a workspace in the Rust desktop says why it did not work, such as a code that was refused or expired, or a machine that is asleep or off.
+- The Cate Connect service of the Rust version can be run on your own server. Its page says how.
 - Changes in the Rust desktop shows the diff of a file of any size up to 8 MiB at its full height in the one list of files. A diff of more than 20,000 lines or 2 MiB waits for Load large diff.
 - Changes in the Rust desktop lists up to 20,000 changed files with the added and removed lines of each file up to 2 MiB, instead of refusing more than 512. The list starts at its first file.
 - Changes in the Rust desktop opens on the one list of changes and tells the branch, how far it is ahead and behind, and how many files changed, with Fetch, Pull, Push and Refresh beside it. An open diff stays while the list is read again. The separate Working Tree and Staged buttons are gone.
