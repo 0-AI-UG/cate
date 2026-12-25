@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react'
+import { Settings2 } from 'lucide-react'
 import { SettingRow, Toggle } from '../../kernel/interaction'
 import { createMemoryDeviceStore } from '@kernel/state/contract'
 import { createClientSettingsStore } from '@kernel/settings/client'
 import { installClientSettings, useClientSetting, setClientSetting } from '../../kernel/settings'
 import { SettingsWindow } from './SettingsWindow'
-import { registerSettingsPage, resolveSectionId, settingsPages, visiblePages, type SettingsPage } from './registry'
+import { registerSettingsPage, resolveSectionId, settingsPages, type SettingsPage, type SettingsPageProps } from './registry'
+import { installClientApp } from '../app'
+import { installFakeApp, pairedComputer, thisComputer, type FakeAppOptions } from '../../../../../test/fakeClientApp'
+import { ComputerSettings } from './ComputerSettings'
 import { NotificationsPage } from './pages/clientPages'
 import { clientSettingsTable } from '../../../settings'
 
@@ -15,8 +19,8 @@ let root: Root
 const stops: (() => void)[] = []
 
 const page = (over: Partial<SettingsPage> & Pick<SettingsPage, 'id' | 'title'>): SettingsPage => ({
-  scope: 'client',
-  group: 'general',
+  icon: Settings2,
+  order: 0,
   component: () => <SettingRow label={`${over.title} row`}><span /></SettingRow>,
   ...over,
 })
@@ -29,7 +33,10 @@ function type(input: HTMLInputElement, value: string): void {
   })
 }
 
+const several: FakeAppOptions = { machines: [thisComputer, pairedComputer('m', 'Studio')], open: ['this/a', 'paired:m/b'] }
+
 beforeEach(() => {
+  installFakeApp()
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -40,28 +47,24 @@ afterEach(() => {
   host.remove()
   for (const stop of stops.splice(0)) stop()
   installClientSettings(null)
+  installClientApp(null)
 })
 
 describe('settings page registry', () => {
   const pages = [
     page({ id: 'appearance', title: 'Appearance' }),
-    page({ id: 'runtime', title: 'Runtime', scope: 'workspace' }),
+    page({ id: 'cli', title: 'CLI' }),
     page({ id: 'canvas', title: 'Canvas' }),
   ]
 
-  it('shows workspace pages only with a workspace', () => {
-    expect(visiblePages(pages, null).map((p) => p.id)).toEqual(['appearance', 'canvas'])
-    expect(visiblePages(pages, 'w').map((p) => p.id)).toEqual(['appearance', 'runtime', 'canvas'])
-  })
-
-  it('orders workspace pages before device pages', () => {
-    stops.push(registerSettingsPage(page({ id: 'runtime', title: 'Runtime', scope: 'workspace', order: 1 })))
+  it('lists pages in their order', () => {
     stops.push(registerSettingsPage(page({ id: 'shortcuts', title: 'Shortcuts', order: 99 })))
-    expect(settingsPages().map((p) => p.id)).toEqual(['runtime', 'shortcuts'])
+    stops.push(registerSettingsPage(page({ id: 'cli', title: 'CLI', order: 1 })))
+    expect(settingsPages().map((p) => p.id)).toEqual(['cli', 'shortcuts'])
   })
 
   it('resolves a section by id or title, falling back to the first page', () => {
-    expect(resolveSectionId('Runtime', pages)).toBe('runtime')
+    expect(resolveSectionId('CLI', pages)).toBe('cli')
     expect(resolveSectionId('canvas', pages)).toBe('canvas')
     expect(resolveSectionId('nope', pages)).toBe('appearance')
     expect(resolveSectionId(undefined, pages)).toBe('appearance')
@@ -72,37 +75,53 @@ describe('SettingsWindow', () => {
   beforeEach(() => {
     stops.push(registerSettingsPage(page({ id: 'appearance', title: 'Appearance' })))
     stops.push(registerSettingsPage(page({ id: 'notifications', title: 'Notifications' })))
-    stops.push(registerSettingsPage(page({ id: 'runtime', title: 'Runtime', scope: 'workspace' })))
+    stops.push(registerSettingsPage(page({
+      id: 'cli',
+      title: 'CLI',
+      component: ({ machine, workspaceId }: SettingsPageProps) => (
+        <ComputerSettings machine={machine}><SettingRow label={`cli of ${machine} through ${workspaceId}`}><span /></SettingRow></ComputerSettings>
+      ),
+    })))
   })
 
-  it('shows only client pages without a workspace', () => {
+  const computerPicker = () => document.body.querySelector<HTMLButtonElement>('button[aria-label="Computer"], button[aria-label^="Computer:"]')
+  const pickComputer = (name: string) => {
+    act(() => computerPicker()!.click())
+    act(() => [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === name)!.click())
+  }
+
+  it('is one list of topics, which names no computer while there is one', () => {
     act(() => root.render(<SettingsWindow workspaceId={null} onClose={() => {}} />))
-    const text = document.body.textContent ?? ''
-    expect(text).toContain('Appearance row')
-    expect(text).toContain('Notifications row')
-    expect(text).not.toContain('Runtime row')
-    expect(document.body.querySelector('[data-scope="workspace"]')).toBeNull()
+    expect([...document.body.querySelectorAll('nav button')].map((button) => button.textContent)).toEqual(['Appearance', 'Notifications', 'CLI'])
+    expect(document.body.textContent).toContain('cli of this through null')
+    expect(document.body.textContent).not.toContain('This computer')
+    expect(computerPicker()).toBeNull()
   })
 
-  it('lists the device and workspace pages together, each under its own heading', () => {
-    act(() => root.render(<SettingsWindow workspaceId="local:/p" onClose={() => {}} />))
-    expect(document.body.querySelector('[role="tab"]')).toBeNull()
-    expect(document.body.querySelector('[data-scope="client"] h1')!.textContent).toBe('This device')
-    expect(document.body.querySelector('[data-scope="workspace"] h1')!.textContent).toMatch(/^Workspace: /)
-    expect(document.body.textContent).toContain('Runtime row')
+  it('with several computers, one picker says whose settings show, starting with the shown workspace\'s', () => {
+    installFakeApp(several)
+    act(() => root.render(<SettingsWindow workspaceId="paired:m/b" onClose={() => {}} />))
+    expect(document.body.textContent).toContain('cli of paired:m through paired:m/b')
+    expect(document.body.textContent).toContain('On Studio')
+    pickComputer('This computer')
+    expect(document.body.textContent).toContain('cli of this through this/a')
+    expect(document.body.textContent).toContain('On This computer')
   })
 
-  it('has no scope headings without a workspace', () => {
-    act(() => root.render(<SettingsWindow workspaceId={null} onClose={() => {}} />))
-    expect(document.body.querySelector('[role="tab"]')).toBeNull()
-    expect(document.body.querySelector('[data-scope="workspace"]')).toBeNull()
+  it('opens for the computer it was asked for', () => {
+    installFakeApp(several)
+    act(() => root.render(<SettingsWindow workspaceId="this/a" machine="paired:m" onClose={() => {}} />))
+    expect(document.body.textContent).toContain('cli of paired:m through paired:m/b')
   })
 
-  it('searches both scopes, hiding a scope whose pages all miss', () => {
-    act(() => root.render(<SettingsWindow workspaceId="local:/p" onClose={() => {}} />))
-    type(document.body.querySelector('input[type="search"]') as HTMLInputElement, 'runtime')
-    expect((document.body.querySelector('[data-scope="client"]') as HTMLElement).hidden).toBe(true)
-    expect((document.body.querySelector('[data-scope="workspace"]') as HTMLElement).hidden).toBe(false)
+  it('shows no settings of a computer that is not connected, and connects to it', () => {
+    const app = installFakeApp({ machines: [thisComputer, { ...pairedComputer('m', 'Studio'), state: null, live: false }] })
+    act(() => root.render(<SettingsWindow workspaceId={null} machine="paired:m" onClose={() => {}} />))
+    expect(document.body.textContent).toContain('Studio is not connected.')
+    expect(document.body.textContent).not.toContain('cli of')
+    expect(document.body.textContent).toContain('Appearance row')
+    act(() => [...document.body.querySelectorAll('button')].find((button) => button.textContent === 'Connect')!.click())
+    expect(app.machines.connect).toHaveBeenCalledExactlyOnceWith('paired:m')
   })
 
   it('filters rows by the search and hides empty pages', () => {

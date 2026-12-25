@@ -1,16 +1,18 @@
-// Canvas pages: this device's (ui/client/layout's canvas slice) and the
-// workspace's (`panelRelationsEnabled` from workspace/relations).
+// Canvas page: ui/client/layout's canvas slice and the machine's
+// `panelRelationsEnabled` from workspace/relations.
 
 import { MAX_SPOTS } from '@workspace/canvas/contract'
 import { SettingRow, Select, Slider, Toggle } from '../../../kernel/interaction'
-import { setClientSetting, setWorkspaceSetting, useClientSetting, useWorkspaceSetting } from '../../../kernel/settings'
+import { setClientSetting, setMachineSetting, useClientSetting, useMachineSetting } from '../../../kernel/settings'
 import type { ClientSettings } from '../../../../settings'
+import { ComputerSettings } from '../ComputerSettings'
 import type { SettingsPageProps } from '../registry'
 
-export function CanvasPage(): JSX.Element {
+export function CanvasPage({ machine }: SettingsPageProps): JSX.Element {
   const snapToGrid = useClientSetting('snapToGrid')
   const placementSpots = useClientSetting('placementSpots')
   const gridStyle = useClientSetting('canvasGridStyle')
+  const relationsEnabled = useMachineSetting(machine, 'panelRelationsEnabled')
 
   return (
     <div className="flex flex-col gap-1">
@@ -41,24 +43,17 @@ export function CanvasPage(): JSX.Element {
           ]}
         />
       </SettingRow>
-    </div>
-  )
-}
-
-export function WorkspaceCanvasPage({ workspaceId }: SettingsPageProps): JSX.Element | null {
-  const relationsEnabled = useWorkspaceSetting(workspaceId, 'panelRelationsEnabled')
-  if (!workspaceId) return null
-  return (
-    <div className="flex flex-col gap-1">
-      <SettingRow
-        label="Context connections"
-        description="Connect panels, notes, skills and areas so their context flows into agent prompts. Existing connections are kept while off."
-      >
-        <Toggle
-          checked={relationsEnabled}
-          onChange={(v) => { void setWorkspaceSetting(workspaceId, 'panelRelationsEnabled', v).catch(() => {}) }}
-        />
-      </SettingRow>
+      <ComputerSettings machine={machine}>
+        <SettingRow
+          label="Context connections"
+          description="Connect panels, notes, skills and areas so their context flows into agent prompts. Existing connections are kept while off."
+        >
+          <Toggle
+            checked={relationsEnabled}
+            onChange={(v) => { void setMachineSetting(machine, 'panelRelationsEnabled', v).catch(() => {}) }}
+          />
+        </SettingRow>
+      </ComputerSettings>
     </div>
   )
 }

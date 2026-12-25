@@ -1,25 +1,23 @@
 // Small pages: ui/app's own slice (Notifications) and the pages
 // of slices whose owners have no page of their own yet (Editor from
 // panels/editor, Terminal from services/terminal, Browser from
-// services/browser). Terminal and Browser have a device page and a
-// workspace page each, so no page mixes the two.
+// services/browser).
 
 import { useEffect, useState } from 'react'
-import { NumberInput, SecondaryButton, Select, SettingRow, TextInput, Toggle } from '../../../kernel/interaction'
-import { errorMessage } from '@kernel/interaction'
-import type { WorkspaceSettingKey, WorkspaceSettings } from '@panels/settings'
+import { NumberInput, Select, SettingRow, TextInput, Toggle } from '../../../kernel/interaction'
+import type { MachineSettingKey, MachineSettings } from '@panels/settings'
 import type { ClientSettings } from '../../../../settings'
 import {
   setClientSetting,
-  setWorkspaceSetting,
+  setMachineSetting,
   useClientSetting,
-  useWorkspaceSettings,
+  useMachineSettings,
 } from '../../../kernel/settings'
-import { tryRuntimeFor } from '@kernel/rpc/client'
+import { ComputerSettings } from '../ComputerSettings'
 import type { SettingsPageProps } from '../registry'
 
-function setWs<K extends WorkspaceSettingKey>(workspaceId: string, key: K, value: WorkspaceSettings[K]): void {
-  void setWorkspaceSetting(workspaceId, key, value).catch(() => { /* the mirror reverts */ })
+function set<K extends MachineSettingKey>(machine: string, key: K, value: MachineSettings[K]): void {
+  void setMachineSetting(machine, key, value).catch(() => { /* the mirror reverts */ })
 }
 
 export function NotificationsPage(): JSX.Element {
@@ -52,7 +50,8 @@ export function EditorPage(): JSX.Element {
   )
 }
 
-export function TerminalPage(): JSX.Element {
+export function TerminalPage({ machine }: SettingsPageProps): JSX.Element {
+  const shared = useMachineSettings(machine)
   const fontFamily = useClientSetting('terminalFontFamily')
   const fontSize = useClientSetting('terminalFontSize')
   const cursorBlink = useClientSetting('terminalCursorBlink')
@@ -71,26 +70,20 @@ export function TerminalPage(): JSX.Element {
       <SettingRow label="Use ⌥ Option as Meta" description="On: ⌥+key sends Meta/ESC (e.g. ⌥F / ⌥B word motion). Off: ⌥ types special characters.">
         <Toggle checked={optionIsMeta} onChange={(v) => setClientSetting('terminalOptionIsMeta', v)} />
       </SettingRow>
+      <ComputerSettings machine={machine}>
+        <SettingRow label="Default shell path" description="Leave blank to auto-detect ($SHELL, then a platform default).">
+          <TextInput value={shared.defaultShellPath} onChange={(v) => set(machine, 'defaultShellPath', v)} placeholder="Auto-detect" />
+        </SettingRow>
+        <SettingRow label="Scrollback" description="Lines each terminal keeps.">
+          <NumberInput value={shared.terminalScrollback} onChange={(v) => set(machine, 'terminalScrollback', v)} min={100} max={10000} step={100} />
+        </SettingRow>
+      </ComputerSettings>
     </div>
   )
 }
 
-export function WorkspaceTerminalPage({ workspaceId }: SettingsPageProps): JSX.Element | null {
-  const ws = useWorkspaceSettings(workspaceId)
-  if (!workspaceId) return null
-  return (
-    <div className="flex flex-col gap-1">
-      <SettingRow label="Default shell path" description="Leave blank to auto-detect ($SHELL, then a platform default).">
-        <TextInput value={ws.defaultShellPath} onChange={(v) => setWs(workspaceId, 'defaultShellPath', v)} placeholder="Auto-detect" />
-      </SettingRow>
-      <SettingRow label="Scrollback" description="Lines each terminal keeps.">
-        <NumberInput value={ws.terminalScrollback} onChange={(v) => setWs(workspaceId, 'terminalScrollback', v)} min={100} max={10000} step={100} />
-      </SettingRow>
-    </div>
-  )
-}
-
-export function BrowserPage(): JSX.Element {
+export function BrowserPage({ machine }: SettingsPageProps): JSX.Element {
+  const searchEngine = useMachineSettings(machine).browserSearchEngine
   const proxyUrl = useClientSetting('browserProxyUrl')
   const linkTarget = useClientSetting('linkOpenTarget')
   const [proxyDraft, setProxyDraft] = useState(proxyUrl)
@@ -122,7 +115,7 @@ export function BrowserPage(): JSX.Element {
       </SettingRow>
       <SettingRow
         label="Proxy"
-        description="Local workspaces use your system proxy when empty. Supports authenticated HTTP/HTTPS proxies, SOCKS proxies, PAC URLs (.pac or pac+https://…), and ;bypass= lists. Remote workspaces support HTTP proxy URLs only."
+        description="Workspaces on this computer use its system proxy when empty. Supports authenticated HTTP/HTTPS proxies, SOCKS proxies, PAC URLs (.pac or pac+https://…), and ;bypass= lists. Workspaces on other computers support HTTP proxy URLs only."
       >
         <TextInput
           value={proxyDraft}
@@ -134,55 +127,20 @@ export function BrowserPage(): JSX.Element {
           className="font-mono"
         />
       </SettingRow>
-    </div>
-  )
-}
-
-export function WorkspaceBrowserPage({ workspaceId }: SettingsPageProps): JSX.Element | null {
-  const ws = useWorkspaceSettings(workspaceId)
-  const [confirmingClear, setConfirmingClear] = useState(false)
-  const [message, setMessage] = useState('')
-
-  const clearHistory = async () => {
-    if (!workspaceId) return
-    if (!confirmingClear) {
-      setConfirmingClear(true)
-      setMessage('')
-      return
-    }
-    try {
-      await tryRuntimeFor(workspaceId)?.browserData.clearHistory()
-      setMessage('History cleared.')
-    } catch (err) {
-      setMessage(errorMessage(err, 'Could not clear history.'))
-    }
-    setConfirmingClear(false)
-  }
-
-  if (!workspaceId) return null
-  return (
-    <div className="flex flex-col gap-1">
-      <SettingRow label="Search engine" keywords="Google DuckDuckGo Bing Brave">
-        <Select
-          value={ws.browserSearchEngine}
-          onChange={(v) => setWs(workspaceId, 'browserSearchEngine', v as WorkspaceSettings['browserSearchEngine'])}
-          options={[
-            { value: 'google', label: 'Google' },
-            { value: 'duckDuckGo', label: 'DuckDuckGo' },
-            { value: 'bing', label: 'Bing' },
-            { value: 'brave', label: 'Brave' },
-          ]}
-        />
-      </SettingRow>
-      <SettingRow
-        label="Clear browsing history"
-        description="The history the browser panels share."
-        hint={message ? <span className="text-xs text-muted">{message}</span> : undefined}
-      >
-        <SecondaryButton onClick={() => void clearHistory()}>
-          {confirmingClear ? 'Confirm clear' : 'Clear…'}
-        </SecondaryButton>
-      </SettingRow>
+      <ComputerSettings machine={machine}>
+        <SettingRow label="Search engine" keywords="Google DuckDuckGo Bing Brave">
+          <Select
+            value={searchEngine}
+            onChange={(v) => set(machine, 'browserSearchEngine', v as MachineSettings['browserSearchEngine'])}
+            options={[
+              { value: 'google', label: 'Google' },
+              { value: 'duckDuckGo', label: 'DuckDuckGo' },
+              { value: 'bing', label: 'Bing' },
+              { value: 'brave', label: 'Brave' },
+            ]}
+          />
+        </SettingRow>
+      </ComputerSettings>
     </div>
   )
 }

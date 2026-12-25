@@ -3,6 +3,7 @@
 // workspace views, the review and agent changes openers, file drops, native
 // window actions, the menu bar sync and the desktop settings pages.
 
+import { Download, Settings2 } from 'lucide-react'
 import { SettingRow, Toggle, keyLabel, Button } from '../ui/kernel/interaction'
 import { clientUi } from '@kernel/interaction'
 import { setClientSetting, useClientSetting } from '../ui/kernel/settings'
@@ -116,8 +117,8 @@ export function registerDesktopRenderer(api: DesktopApi): () => void {
       if (id) void revealPanel(request.workspaceId, id)
       return id !== null
     }),
-    registerSettingsPage({ id: 'general', title: 'General', scope: 'client', group: 'general', order: 0, component: GeneralPage }),
-    registerSettingsPage({ id: 'updates', title: 'Updates', scope: 'client', group: 'general', order: 90, component: UpdatesPage }),
+    registerSettingsPage({ id: 'general', title: 'General', icon: Settings2, order: 0, component: GeneralPage }),
+    registerSettingsPage({ id: 'updates', title: 'Updates', icon: Download, order: 140, component: UpdatesPage }),
   ]
   return () => {
     for (const stop of stops.splice(0)) stop()
