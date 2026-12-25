@@ -95,11 +95,8 @@ pub struct DesktopDeviceConfig {
 pub struct DesktopBrowserHostConfig {
     pub executable: PathBuf,
     pub pdf_assets: Option<PathBuf>,
-    /// The staged host and PDF assets both support bounded large previews.
-    pub bounded_pdf: bool,
     pub diagram_assets: Option<PathBuf>,
     pub routed_pages: bool,
-    pub automatic_history: bool,
 }
 
 /// Provision the macOS DNS-SD helper and its native browse scope.
@@ -459,6 +456,32 @@ impl DesktopWorkspaces {
         tokio::task::spawn_blocking(move || super::ui_state::save(&directory, &state))
             .await
             .map_err(io::Error::other)?
+    }
+
+    /// Reads the Browser's settings, and lets its pages follow them.
+    pub async fn browser_preferences(&self) -> io::Result<super::BrowserPreferences> {
+        let directory = self.data.device.clone();
+        let preferences =
+            tokio::task::spawn_blocking(move || super::browser_preferences::load(&directory))
+                .await
+                .map_err(io::Error::other)??;
+        self.browsers.set_proxy(&preferences.proxy).await;
+        Ok(preferences)
+    }
+
+    pub async fn save_browser_preferences(
+        &self,
+        preferences: super::BrowserPreferences,
+    ) -> io::Result<()> {
+        let directory = self.data.device.clone();
+        let proxy = zeroize::Zeroizing::new(preferences.proxy.clone());
+        tokio::task::spawn_blocking(move || {
+            super::browser_preferences::save(&directory, &preferences)
+        })
+        .await
+        .map_err(io::Error::other)??;
+        self.browsers.set_proxy(&proxy).await;
+        Ok(())
     }
 
     pub async fn terminal_preferences(&self) -> io::Result<super::TerminalPreferences> {

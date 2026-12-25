@@ -3,6 +3,7 @@ resolver = "3"
 members = ["crates/*", "xtask"]
 exclude = [
     "third_party/portable-pty",
+    "third_party/cef-dll-sys",
     "third_party/vte",
     "third_party/alacritty_terminal",
     "third_party/filedescriptor",
@@ -86,6 +87,7 @@ resvg = { version = "=0.50.0", default-features = false }
 
 [patch.crates-io]
 automerge = { path = "third_party/automerge" }
+cef-dll-sys = { path = "third_party/cef-dll-sys" }
 clru = { path = "third_party/clru" }
 filedescriptor = { path = "third_party/filedescriptor" }
 gix-macros = { path = "third_party/gix-macros" }
@@ -137,8 +139,8 @@ faster-hex = { path = "third_party/gpui-sources/faster-hex-0.10.1" }
 multiversion-macros = { path = "third_party/gpui-sources/multiversion-macros-0.8.1" }
 
 [workspace.lints.rust]
-# Module-level exceptions: the Desktop macOS browser broker ABI, and the test
-# driver that only the `e2e` feature compiles.
+# Module-level exceptions: the Desktop macOS browser broker ABI, the macOS side
+# of the browser host, and the test driver that only the `e2e` feature compiles.
 unsafe_code = "deny"
 unused_must_use = "deny"
 

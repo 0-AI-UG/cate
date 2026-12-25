@@ -21,7 +21,7 @@ async function characterize() {
       const span = /^bytes=(\d+)-(\d+)$/u.exec(options.headers.Range);
       require(span && Number(span[2]) - Number(span[1]) + 1 <= chunkSize, "oversized or full request");
       ranges.push([Number(span[1]), Number(span[2]) + 1]);
-      // In this fixture the real HTTP server is loopback. Servo supplies the
+      // In this fixture the real HTTP server is loopback. The browser host supplies the
       // admitted HTTPS URL directly when this transport runs in Cate.
       Object.defineProperty(response, "url", { value: url });
       return response;

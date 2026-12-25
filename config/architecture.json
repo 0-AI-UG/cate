@@ -146,8 +146,8 @@
     "gpui",
     "gpui-kit",
     "gpui-component",
-    "servo",
-    "libservo",
+    "cef",
+    "cef-dll-sys",
     "gpui-base",
     "gpui-pre",
     "gpui-pre-platform",
@@ -234,8 +234,8 @@
     "cate-desktop": [
       "cate-engine",
       "cate-browser",
-      "servo",
-      "libservo"
+      "cef",
+      "cef-dll-sys"
     ],
     "cate-browser": [
       "cate-engine",

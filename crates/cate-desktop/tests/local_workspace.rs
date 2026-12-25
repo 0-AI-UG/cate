@@ -572,10 +572,8 @@ fn browser_diagram_host_retires_a_workspace_attachment_and_reaps_on_close() {
             Some(DesktopBrowserHostConfig {
                 executable: browser.clone(),
                 pdf_assets: pdf_stage.clone(),
-                bounded_pdf: false,
                 diagram_assets: Some(stage.clone()),
                 routed_pages: false,
-                automatic_history: false,
             }),
         )
         .await

@@ -134,7 +134,7 @@ fn a_launch_connects_again_to_a_listed_workspace_that_runs() {
     // The app dies, so it leaves no workspace.
     app.desktop.kill().unwrap();
     app.desktop.wait().unwrap();
-    (app.driver, app.desktop) = start_desktop(app.fixture.root(), true);
+    (app.driver, app.desktop) = start_desktop(&app.program, app.fixture.root(), true);
     app.wait_element("AXButton", "Settings");
     app.wait_for("the workspace to be in use again", |app| {
         in_section(app, "Workspaces")
@@ -428,7 +428,7 @@ fn a_busy_older_runtime_is_updated_after_a_question() {
     app.desktop.wait().unwrap();
     let engines = installed.unwrap();
     engines.install(&artifact("CATE_E2E_ENGINE"), |_| {});
-    (app.driver, app.desktop) = start_desktop(app.fixture.root(), true);
+    (app.driver, app.desktop) = start_desktop(&app.program, app.fixture.root(), true);
     app.wait_element("AXGroup", "Update workspace runtime");
     let ours = VersionInfo::default().product;
     app.wait_element("AXStaticText", &format!("0.0.0 \u{2192} {ours}"));

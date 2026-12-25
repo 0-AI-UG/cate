@@ -169,17 +169,16 @@ async fn supervise(
     prepare_private_directory(&project)?;
     let workspace = WorkspacePaths::new(&project, &DataPaths::new(&directory)?)?;
     #[cfg(target_os = "macos")]
-    let browser_stage = desktop
-        .as_ref()
-        .map(|_| native::browser_stage())
-        .transpose()?
-        .flatten();
-    #[cfg(target_os = "macos")]
     let pdf_stage = desktop
         .as_ref()
         .map(|_| native::pdf_stage())
         .transpose()?
         .flatten();
+    #[cfg(target_os = "macos")]
+    let browser = match desktop {
+        Some(_) => crate::desktop_bundle::browser_host::build_for_development()?,
+        None => None,
+    };
     #[cfg(target_os = "macos")]
     let mut desktop_hash = desktop
         .as_deref()
@@ -194,7 +193,7 @@ async fn supervise(
                 &directory,
                 &id,
                 &path,
-                browser_stage.as_deref(),
+                browser.as_ref(),
                 pdf_stage.as_deref(),
             )
         })
@@ -295,7 +294,7 @@ async fn supervise(
                             stage,
                             &record.id,
                             &path,
-                            browser_stage.as_deref(),
+                            browser.as_ref(),
                             pdf_stage.as_deref(),
                         )?,
                     )))

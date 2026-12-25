@@ -603,6 +603,7 @@ mod tests {
             width: 800,
             height: 600,
             generation: 1,
+            scale: 1000,
         };
         let mut history = BrowserHistory::default();
         history.track_loaded_reload(owner.clone(), &demand, &navigation.url);
@@ -757,6 +758,7 @@ mod tests {
                 generation: 1,
                 width: 640,
                 height: 480,
+                scale: 1000,
             },
             target: target.clone(),
             value: String::new(),

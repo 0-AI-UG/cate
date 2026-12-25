@@ -27,7 +27,7 @@ The package-level audit checks the exact npm archives against their registry
 integrity values and identifies the license text for each source-map package
 version. Fastdom's notice is in its published README. Release packaging still
 requires distribution notices and applicable corresponding source for bundled
-components such as ELK, plus acceptance in the pinned Servo host.
+components such as ELK, plus acceptance in the browser host.
 [Browser evidence](../../reports/rewrite-mermaid-viewer.json)
 [Package notice audit](../../reports/rewrite-mermaid-license-audit.json)
 [ELK source archive and inventory](../../assets/browser/diagrams/README.md#elk-source-inventory)

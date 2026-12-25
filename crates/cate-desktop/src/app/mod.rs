@@ -10,6 +10,8 @@ mod general_preferences;
 pub use editor_preferences::{EDITOR_FONT_SIZES, EditorPreferences};
 mod shortcut_preferences;
 pub use shortcut_preferences::{ShortcutPreferences, StoredShortcut};
+mod browser_preferences;
+pub use browser_preferences::BrowserPreferences;
 mod terminal_preferences;
 pub use terminal_preferences::{LinkOpenTarget, MAX_TERMINAL_FONT_SIZE, TerminalPreferences};
 mod notification_preferences;

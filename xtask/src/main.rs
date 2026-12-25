@@ -235,9 +235,7 @@ fn help() {
   setup                         Fetch locked sources, pinned audit DB and verify assets\n\
   build [--target <triple>] [--release] [--build-id <id>] Compile workspace and the macOS desktop UI\n\
   build-desktop [--target <triple>] [--release] Build the macOS desktop executable and optional notices\n\
-  browser-host-notices --candidate <dir> --artifacts <jsonl> --metadata <json> --binary <path>  Emit notices for the audited Servo host build\n\
   assemble-desktop              Stage the macOS app and verify its build notices and covered sources\n\
-  --servo-stage <dir> --servo-receipt-sha256 <digest>  Include the independently verified Servo host and covered sources\n\
   --pdf-stage <directory>       Include verified PDF.js assets when assembling the desktop app\n\
   desktop-app-update            Replace, activate, accept or roll back pinned app bundles in a private installation root\n\
   desktop-app-update archive     Create a verified update archive from a signed macOS app\n\
@@ -309,6 +307,7 @@ fn help() {
   verify-engine-release         Verify signed binary/metadata on its native host; see CONTRIBUTING.md\n\
   retire-engine-release         Retire one unused signed build from a lease-managed Unix installation root\n\
   prune-engine-releases         Retire unused signed builds while keeping the selected build and pins\n\
+  browser-engine [--target <triple>] Download and check the pinned Chromium for the browser host\n\
   architecture [--target <triple>] Validate resolved production graph and features\n\
   perf --terminal-screen        Measure release screen redraw, echo, and scroll projection\n\
   perf --terminal-pty           Measure the admitted eight-view native PTY lifecycle\n\
@@ -457,13 +456,17 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
         "build-engine" => building::build(building::BuildScope::Engine, args),
         "build-desktop" => building::build(building::BuildScope::Desktop, args),
         #[cfg(target_os = "macos")]
-        "browser-host-notices" => building::browser_host_notices(args),
         "build-id" if args.is_empty() => {
             println!("{}", build_identity::derive(&root())?);
             Ok(())
         }
         "check" => check(target_arg(args)?.as_deref()),
         "architecture" => architecture::check(target_arg(args)?.as_deref()),
+        "browser-engine" => {
+            let target = target_arg(args)?.map(Ok).unwrap_or_else(host)?;
+            println!("{}", building::browser_engine::fetch(&target)?.display());
+            Ok(())
+        }
         "test" if args.is_empty() => testing::run(),
         "test" => match args {
             [package_flag, package, kind, target, rest @ ..]
