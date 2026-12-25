@@ -2,8 +2,8 @@
 //
 // - `local`: two Electron instances with their own userData on one HOME, so
 //   both dial the same runtime socket.
-// - `network`: B has its own HOME, pairs through the link A's "Add device"
-//   made (`pairing.createSecret`) and connects over the LAN WebSocket inside
+// - `network`: B has its own HOME, pairs through the link A's "Connect a
+//   device" made (`pairing.createSecret`) and connects over the LAN WebSocket inside
 //   the Noise layer.
 //
 // Every spec runs over both. A is the machine that holds the workspace; the
@@ -65,7 +65,7 @@ export async function launchSharedPair(transport: Transport, opts: SharedPairOpt
       await window.__cateE2E!.call('settings', 'set', { key: 'runtimeNetwork', value: 'sameNetwork' })
       return window.__cateE2E!.call('pairing', 'createSecret', { mode: 'sameNetwork', acknowledged: true })
     }) as { uri: string }
-    bWorkspace = await b.mainWindow.evaluate((uri) => window.__cateE2E!.joinWorkspace(uri), secret.uri)
+    bWorkspace = await b.mainWindow.evaluate(({ uri, workspaceId }) => window.__cateE2E!.connectComputer(uri, workspaceId), { uri: secret.uri, workspaceId: a.workspaceId! })
     await b.mainWindow.waitForFunction((ws) => !!window.__cateE2E!.document(ws), bWorkspace, { timeout: 30_000 })
   }
   const bClient: SharedClient = { app: b, page: b.mainWindow, workspaceId: bWorkspace }

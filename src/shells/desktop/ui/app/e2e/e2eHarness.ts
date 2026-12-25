@@ -9,8 +9,8 @@ import { createPanel, newId, panelDefinition } from '@client/host'
 import { documentOrder, type DocChange, type DockNode, type PanelRecord, type WorkspaceDocument } from '@workspace/document/contract'
 import type { Point } from '@workspace/canvas/contract'
 import { clientApp } from '../app'
-import { openLocalFolder, selectWorkspace } from '../navigation'
-import { joinWorkspace } from '@client/workspaces'
+import { selectWorkspace } from '../navigation'
+import { idOnMachine, pairMachine, THIS_MACHINE, workspaceIdOn } from '@client/machines'
 import { useUIStore } from '../state/uiStore'
 
 /** The canvas view's hooks (ui/client/layout/canvas `createCanvasE2E`). */
@@ -32,7 +32,7 @@ export interface ClientE2E {
   ready: true
   selectedWorkspaceId(): string | null
   selectWorkspace(id: string): Promise<void>
-  /** Adds a local folder and opens it; returns the workspace id. */
+  /** Adds a folder of this computer and opens it; returns the workspace id. */
   addWorkspace(name?: string, rootPath?: string): Promise<string>
   panels(): PanelRecord[]
   /** `options` go to client/host `createPanel` (`at`, `near`, `position`, fields). */
@@ -44,19 +44,20 @@ export interface ClientE2E {
   windowLayout(windowId: string, workspaceId?: string): DockNode | null
   /** Proposes one document change through the client's mirror. */
   propose(change: DocChange, workspaceId?: string): { ok: boolean }
-  /** One runtime capability method over the workspace's connection. */
+  /** One capability method of the workspace, or of the machine it is on. */
   call(cap: string, method: string, params?: unknown, workspaceId?: string): Promise<unknown>
   /** The panel's session snapshot, once one arrived (null after `timeoutMs`). */
   sessionSnapshot(panelId: string, workspaceId?: string, timeoutMs?: number): Promise<unknown>
   sessionOp(panelId: string, op: unknown, workspaceId?: string): Promise<unknown>
   /** Sets one of this client's per-panel view values (a browser's page zoom). */
   setPanelView(panelId: string, key: string, value: unknown, workspaceId?: string): void
-  connection(workspaceId?: string): { kind: string; state: string } | null
+  connection(workspaceId?: string): { machine: string; state: string } | null
   /** The terminal panel's screen as the runtime keeps it. */
   terminalText(panelId: string, workspaceId?: string): Promise<string>
   writeTerminal(panelId: string, data: string, workspaceId?: string): Promise<void>
-  /** Pairs with the runtime behind a pairing link or code and opens it. */
-  joinWorkspace(input: string): Promise<string>
+  /** Pairs with the machine behind a pairing link or code and opens the
+   *  workspace that is `workspaceId` on that machine's own screen. */
+  connectComputer(input: string, workspaceId: string): Promise<string>
   openApplicationOverlay(view: string, section?: string): void
   setSidebarHidden(hidden: boolean): void
   activeCanvasPanelId(): string | null
@@ -116,9 +117,11 @@ export function createClientE2E(options: { canvas?: CanvasE2EHooks; extensions?:
     async selectWorkspace(id) { await selectWorkspace(id) },
     async addWorkspace(name, rootPath) {
       if (!rootPath) throw new Error('addWorkspace needs a folder')
-      const entry = await clientApp().workspaces.addLocal(rootPath, name)
-      await openLocalFolder(rootPath)
-      return entry.id
+      const { machines } = clientApp()
+      const id = await machines.addFolder(THIS_MACHINE, rootPath)
+      if (name) await machines.rename(id, name)
+      await selectWorkspace(id)
+      return id
     },
     panels: () => panelsOf(selected()),
     createPanel(type, options) {
@@ -149,8 +152,9 @@ export function createClientE2E(options: { canvas?: CanvasE2EHooks; extensions?:
       return { ok: !!store && store.propose(change).ok }
     },
     async call(cap, method, params, workspaceId) {
-      const proxy = (connectionOf(workspaceId).runtime as unknown as Record<string, Record<string, (p: unknown) => Promise<unknown>>>)[cap]
-      const fn = proxy?.[method]
+      type Methods = Record<string, Record<string, (p: unknown) => Promise<unknown>>>
+      const connection = connectionOf(workspaceId)
+      const fn = ((connection.machine.api as unknown as Methods)[cap] ?? (connection.runtime as unknown as Methods)[cap])?.[method]
       if (!fn) throw new Error(`unknown ${cap}.${method}`)
       return fn(params)
     },
@@ -166,7 +170,7 @@ export function createClientE2E(options: { canvas?: CanvasE2EHooks; extensions?:
     connection(workspaceId) {
       const id = workspaceId ?? selected()
       const connection = id ? clientApp().connections.get(id) : undefined
-      return connection ? { kind: connection.kind, state: connection.state.kind } : null
+      return connection ? { machine: connection.machine.key, state: connection.state.kind } : null
     },
     async terminalText(panelId, workspaceId) {
       const id = await ptyOf(panelId, workspaceId)
@@ -186,12 +190,13 @@ export function createClientE2E(options: { canvas?: CanvasE2EHooks; extensions?:
       })
       setTimeout(() => attach.cancel(), 100)
     },
-    async joinWorkspace(input) {
+    async connectComputer(input, workspaceId) {
       const app = clientApp()
       if (!app.pair) throw new Error('this shell cannot pair')
-      const entry = await joinWorkspace(input, { pair: app.pair, workspaces: app.workspaces })
-      await selectWorkspace(entry.id)
-      return entry.id
+      const machine = await pairMachine(input, { pair: app.pair, machines: app.machines })
+      const id = workspaceIdOn(machine, idOnMachine(workspaceId))
+      await selectWorkspace(id)
+      return id
     },
     openApplicationOverlay: (view, section) => useUIStore.getState().openOverlay({ view, ...(section ? { section } : {}) }),
     setSidebarHidden: (hidden) => useUIStore.getState().setSidebarHidden(hidden),

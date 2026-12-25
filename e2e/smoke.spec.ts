@@ -13,7 +13,7 @@ test.afterEach(async () => closeApp(app, { home }))
 
 test('app boots with the e2e harness and a connected workspace', async () => {
   expect(await page.evaluate(() => window.__cateE2E?.ready === true)).toBe(true)
-  expect(await page.evaluate(() => window.__cateE2E!.connection())).toEqual({ kind: 'local', state: 'connected' })
+  expect(await page.evaluate(() => window.__cateE2E!.connection())).toEqual({ machine: 'this', state: 'connected' })
 })
 
 test('a canvas is mounted', async () => {
