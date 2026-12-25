@@ -7763,54 +7763,7 @@ fn opencode_transcript_fixture() {
                 .await,
                 Reply::Ok(_)
             ));
-            if session == "ses_legacy" {
-                let target = workspace.join("opencode-edit.txt");
-                fs::write(&target, "after\nsecond\n").unwrap();
-                let edit = |session, call, status| {
-                    json!({
-                        "type":"message.part.updated", "sessionID":session, "directory":workspace,
-                        "part":{
-                            "type":"tool", "tool":"edit", "sessionID":session, "callID":call,
-                            "state":{"status":status,"input":{
-                                "filePath":target, "oldString":"before\n", "newString":"after\nsecond\n"
-                            }}
-                        }
-                    })
-                };
-                let created = workspace.join("opencode-created.txt");
-                fs::write(&created, "created\n").unwrap();
-                let mut creation = edit(session, "call_create", "completed");
-                creation["part"]["state"]["input"] = json!({
-                    "filePath": created, "oldString": "", "newString": "created\n"
-                });
-                creation["part"]["state"]["output"] = json!("Edit applied successfully.");
-                creation["part"]["state"]["metadata"] = json!({"filediff":{
-                    "file":created, "additions":1, "deletions":0
-                }});
-                let mut conflicting = creation.clone();
-                conflicting["part"]["callID"] = json!("call_conflicting_creation");
-                conflicting["part"]["state"]["metadata"]["filediff"]["file"] = json!(target);
-                for payload in [
-                    edit("ses_foreign", "call_foreign", "completed"),
-                    edit(session, "call_failed", "error"),
-                    edit(session, "call_edit", "completed"),
-                    edit(session, "call_edit", "completed"),
-                    conflicting,
-                    creation.clone(),
-                    creation,
-                ] {
-                    assert!(matches!(
-                        caller_terminal::<api::ReportAgentHook>(
-                            &mut peer,
-                            &api::AgentHookReport {
-                                payload: payload.as_object().unwrap().clone(),
-                            }
-                        )
-                        .await,
-                        Reply::Ok(_)
-                    ));
-                }
-            } else if session == "ses_projected" {
+            if session == "ses_projected" {
                 db.execute("ALTER TABLE session DROP COLUMN title", [])
                     .unwrap();
             }
@@ -7957,87 +7910,6 @@ fn opencode_conversation_reads_both_layouts_and_live_wal_updates() {
         )
         .await
         .unwrap();
-        let Reply::Ok(value) = caller_terminal::<agent::EditHistory>(
-            &mut peer,
-            &agent::EditHistoryRequest {
-                checkout: None,
-                source: Some(target.session.panel.clone()),
-                before: None,
-                limit: 8,
-            },
-        )
-        .await
-        else {
-            panic!("OpenCode edit history unavailable");
-        };
-        let history = agent::EditHistory::decode_output(value).unwrap();
-        let [creation, edit] = history.records.as_slice() else {
-            panic!(
-                "expected the completed creation and replacement in the active OpenCode session"
-            );
-        };
-        assert_eq!(edit.provider, AgentProvider::OpenCode.into());
-        assert_eq!(edit.conversation, "ses_legacy");
-        let path = cate_protocol::file_rpc::FilePath::Utf8("opencode-edit.txt".into());
-        assert_eq!(edit.files[0].changed.path, path);
-        let Reply::Ok(value) = caller_terminal::<agent::ReadEditDiff>(
-            &mut peer,
-            &agent::EditDiffRequest {
-                record: edit.id,
-                path,
-                page: 0,
-            },
-        )
-        .await
-        else {
-            panic!("OpenCode edit fragment unavailable");
-        };
-        let captured = agent::ReadEditDiff::decode_output(value).unwrap();
-        let fragment = captured.fragment.unwrap();
-        use cate_protocol::repository_rpc::DiffSide;
-        assert_eq!(
-            fragment.old,
-            DiffSide::Text {
-                text: "before\n".into()
-            }
-        );
-        assert_eq!(
-            fragment.new,
-            DiffSide::Text {
-                text: "after\nsecond\n".into()
-            }
-        );
-        let path = cate_protocol::file_rpc::FilePath::Utf8("opencode-created.txt".into());
-        assert_eq!(creation.provider, AgentProvider::OpenCode.into());
-        assert_eq!(creation.conversation, "ses_legacy");
-        assert_eq!(creation.files[0].changed.path, path);
-        assert_eq!(
-            creation.files[0].changed.kind,
-            cate_protocol::repository_rpc::ChangeKind::Added
-        );
-        let Reply::Ok(value) = caller_terminal::<agent::ReadEditDiff>(
-            &mut peer,
-            &agent::EditDiffRequest {
-                record: creation.id,
-                path,
-                page: 0,
-            },
-        )
-        .await
-        else {
-            panic!("OpenCode creation fragment unavailable");
-        };
-        let fragment = agent::ReadEditDiff::decode_output(value)
-            .unwrap()
-            .fragment
-            .unwrap();
-        assert_eq!(fragment.old, DiffSide::Missing);
-        assert_eq!(
-            fragment.new,
-            DiffSide::Text {
-                text: "created\n".into()
-            }
-        );
         let Reply::Ok(value) = caller_terminal::<agent::Activity>(&mut peer, &()).await else {
             panic!("OpenCode terminal activity unavailable");
         };

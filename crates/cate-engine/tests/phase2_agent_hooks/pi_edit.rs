@@ -16,7 +16,6 @@ fn tool_report(failed: bool) -> Value {
         "toolName": "edit",
         "toolCallId": if failed { "failed-edit" } else { "successful-edit" },
         "input": {"path": "a.txt", "oldText": "old", "newText": "new"},
-        "edit": {"path": "a.txt", "edits": [{"oldText": "old", "newText": "new"}]},
         "result": {},
         "executed": true,
         "isError": failed,
@@ -76,6 +75,7 @@ async fn a_failed_pi_edit_is_a_failed_step_but_never_enters_persistent_history()
         fs::create_dir(&workspace).unwrap();
         fs::create_dir(&home).unwrap();
         fs::write(workspace.join("a.txt"), b"old\n").unwrap();
+        commit_all(&workspace, &["*pi-*"]);
         let path = transcript(&pi_home);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(

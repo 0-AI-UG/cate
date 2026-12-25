@@ -4,21 +4,18 @@ use cate_test_support::TestRun;
 use tokio::{sync::oneshot, task::JoinHandle};
 
 pub(super) async fn record_patch(peer: &mut ScreenPeer, cwd: &Path, source: &str, token: &str) {
-    let patch = if source == "patch-history" {
-        let file = cwd.join("file.txt");
-        assert_eq!(fs::read(&file).unwrap(), b"before\n");
-        fs::write(&file, b"after\n").unwrap();
-        "*** Begin Patch\n*** Update File: file.txt\n@@\n-before\n+after\n*** End Patch\n"
-    } else {
-        let file = cwd.join("one.txt");
-        assert!(!file.exists());
-        fs::write(&file, b"recorded one\n").unwrap();
-        "*** Begin Patch\n*** Add File: one.txt\n+recorded one\n*** End Patch\n"
-    };
-    assert!(matches!(
-        caller_terminal::<api::ReportAgentHook>(peer, &report(cwd, patch, "tracked-edit", 0)).await,
-        Reply::Ok(_)
-    ));
+    edit(peer, cwd, "tracked-edit", || {
+        if source == "patch-history" {
+            let file = cwd.join("file.txt");
+            assert_eq!(fs::read(&file).unwrap(), b"before\n");
+            fs::write(&file, b"after\n").unwrap();
+        } else {
+            let file = cwd.join("one.txt");
+            assert!(!file.exists());
+            fs::write(&file, b"recorded one\n").unwrap();
+        }
+    })
+    .await;
     mark_source_ready(cwd, source, token);
 }
 
@@ -33,14 +30,15 @@ struct History {
 
 impl History {
     async fn start(source: &str) -> Self {
-        Self::start_with_git(source, true).await
+        Self::start_with_commit(source, true).await
     }
 
-    async fn start_with_git(source: &str, with_git: bool) -> Self {
+    async fn start_with_commit(source: &str, with_commit: bool) -> Self {
         let (fixture, config) = config();
         let root = config.runtime.workspace();
-        if with_git {
-            init_git(root);
+        init_repository(root);
+        if with_commit {
+            commit_baseline(root);
         }
         let mut runtime = config.start_local_terminals().await.unwrap();
         let epoch = runtime.endpoint().epoch().clone();
@@ -102,7 +100,8 @@ impl History {
             panic!("expected one attributable edit: {records:?}");
         };
         assert_eq!(record.commit(), None);
-        assert!(record.files[0].uncommitted || !self.root().join(".git").exists());
+        let commits = git(self.root(), &["for-each-ref"]);
+        assert_eq!(record.files[0].uncommitted, !commits.is_empty());
         let [edit] = record.files.as_slice() else {
             panic!("expected one edited file: {record:?}");
         };
@@ -125,8 +124,8 @@ impl History {
     }
 }
 
-fn init_git(root: &Path) {
-    git(root, &["init", "-q", "-b", "main"]);
+fn commit_baseline(root: &Path) {
+    git(root, &["symbolic-ref", "HEAD", "refs/heads/main"]);
     fs::write(root.join("file.txt"), b"before\n").unwrap();
     git(root, &["add", "--", "file.txt"]);
     git(root, &["commit", "-m", "Baseline", "--", "file.txt"]);
@@ -324,11 +323,10 @@ fn rolled_back_patch_is_retained_until_its_last_branch_reference_disappears() {
 #[test]
 fn a_clean_checkout_keeps_an_unattributed_edit_without_matching_commit_bytes() {
     run(async {
-        let mut fixture = History::start_with_git("patch-add", false).await;
-        assert!(!fixture.root().join(".git").exists());
+        let mut fixture = History::start_with_commit("patch-add", false).await;
         let original = fixture.assert_pending("one.txt", ChangeKind::Added).await;
 
-        init_git(fixture.root());
+        commit_baseline(fixture.root());
         fs::write(fixture.root().join("one.txt"), b"different contents\n").unwrap();
         fixture.commit_addition();
         assert_eq!(
@@ -346,10 +344,9 @@ fn a_clean_checkout_keeps_an_unattributed_edit_without_matching_commit_bytes() {
 #[test]
 fn a_capture_without_a_git_baseline_can_find_its_later_matching_commit() {
     run(async {
-        let mut fixture = History::start_with_git("patch-add", false).await;
-        assert!(!fixture.root().join(".git").exists());
+        let mut fixture = History::start_with_commit("patch-add", false).await;
         let original = fixture.assert_pending("one.txt", ChangeKind::Added).await;
-        init_git(fixture.root());
+        commit_baseline(fixture.root());
         let hash = fixture.commit_addition();
         assert!(git(fixture.root(), &["status", "--porcelain"]).is_empty());
         let records = fixture.records().await;
