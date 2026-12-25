@@ -52,18 +52,19 @@ impl Agent {
         });
     }
 
-    /// Replaces `old` in the file, writes it, and reports that as Claude Code.
+    /// Replaces `old` in the file during a tool call of Claude Code, and waits
+    /// until that is recorded.
     fn edit(&mut self, app: &mut App, file: &str, old: &str, new: &str) {
+        let before = app.recorded_edits();
         let path = self.project.join(file);
-        let before = fs::read_to_string(&path).unwrap();
-        fs::write(&path, before.replacen(old, new, 1)).unwrap();
-        let fields = json!({
-            "tool_name": "Edit",
-            "tool_use_id": format!("edit-{}", self.reports),
-            "tool_input": {"file_path": path, "old_string": old, "new_string": new},
-            "tool_response": {"originalFile": before},
+        let call = json!({"tool_name": "Edit", "tool_use_id": format!("edit-{}", self.reports)});
+        self.report(app, "PreToolUse", call.clone());
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, text.replacen(old, new, 1)).unwrap();
+        self.report(app, "PostToolUse", call);
+        app.wait_for("the edit to be recorded", |app| {
+            (app.recorded_edits() > before).then_some(())
         });
-        self.report(app, "PostToolUse", fields);
     }
 }
 
@@ -124,6 +125,16 @@ impl App {
             (rows.len() == number).then_some(())
         });
         agent
+    }
+
+    /// How many edits the engine keeps.
+    fn recorded_edits(&self) -> usize {
+        let workspaces = fs::read_dir(self.fixture.root().join("workspaces")).unwrap();
+        workspaces
+            .flatten()
+            .filter_map(|workspace| fs::read_dir(workspace.path().join("agent-edits")).ok())
+            .map(Iterator::count)
+            .sum()
     }
 
     fn open_review(&mut self) {
@@ -231,7 +242,7 @@ fn review_shows_edits_by_terminal_file_and_edit() {
         &["commit", "--quiet", "-m", "Count to five", "a.txt"],
     );
     let hash = git(&project, &["rev-parse", "--short=7", "HEAD"]);
-    let committed = format!("{} · Count to five ", hash.trim());
+    let committed = format!("Edit · {} · Count to five ", hash.trim());
     app.wait_for("the commit of the edits", |app| {
         let rows = app.review_rows();
         let said = |index: usize, name, lines| {
@@ -640,4 +651,37 @@ fn a_new_review_goes_anywhere_and_has_its_own_layout() {
     app.wait_text_shown("1 terminal · 1 file · 1 edit");
     app.click_at_rest("AXButton", "More review options");
     assert_ne!(checked(&mut app), split);
+}
+
+#[test]
+fn an_edit_that_two_agents_could_have_made_says_so() {
+    let files = [("a.txt", "one\n"), ("b.txt", "first\n")];
+    let mut app = App::start_for_review("review-ambiguous", &files);
+    let mut first = app.start_agent(1);
+    first.edit(&mut app, "a.txt", "one\n", "1\n");
+    let mut second = app.start_agent(2);
+    let call = json!({"tool_name": "Bash", "tool_use_id": "both"});
+    first.report(&mut app, "PreToolUse", call.clone());
+    second.report(&mut app, "PreToolUse", call.clone());
+    fs::write(app.project().join("b.txt"), "1st\n").unwrap();
+    first.report(&mut app, "PostToolUse", call.clone());
+    second.report(&mut app, "PostToolUse", call);
+    app.open_review();
+    let terminal = ("Collapse Claude Code", "");
+    let own = ("Expand a.txt", "Uncommitted +1 −1");
+    let shared = ("Expand b.txt", "Uncommitted +1 −1");
+    app.wait_review_rows(&[terminal, own, shared, terminal, shared]);
+
+    // The mark is the last thing in the row.
+    let mark = app.resting_place(|app| app.review_rows().into_iter().nth(4));
+    let row = app.review_rows().remove(4);
+    let at = (row.x + row.width - 18.0, mark.1);
+    app.wait_for("what the mark says", |app| {
+        app.point_at((at.0 - 200.0, at.1));
+        app.point_at(at);
+        std::thread::sleep(Duration::from_millis(700));
+        let said = app.label()?.label;
+        (said == "Another agent was also running a tool when this was written; it is listed for both.")
+            .then_some(())
+    });
 }
