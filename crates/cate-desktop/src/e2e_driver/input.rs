@@ -9,9 +9,11 @@ use objc2::{
     msg_send,
     rc::Retained,
     runtime::{AnyObject, Bool},
+    sel,
 };
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSWindow};
 use objc2_core_foundation::CGPoint;
+use objc2_foundation::{NSRange, NSString};
 use std::ffi::{CString, c_void};
 
 #[repr(C)]
@@ -288,6 +290,31 @@ pub(super) fn text(text: &str) -> Result<(), String> {
         match key_for(character) {
             Some((code, flags)) => press(|down| keyboard_event(code, flags, down))?,
             None => press(|down| character_event(character, down))?,
+        }
+    }
+    Ok(())
+}
+
+/// Gives the first responder what an input method gives it: the text being
+/// composed (`marked`), or the text it commits.
+pub(super) fn compose(text: &str, marked: bool) -> Result<(), String> {
+    activate_text_input()?;
+    let window = application().keyWindow().ok_or("no window takes keys")?;
+    let view = window.firstResponder().ok_or("nothing takes text")?;
+    let text_length = text.encode_utf16().count();
+    let text = NSString::from_str(text);
+    // `NSNotFound` as a location stands for where the input method is.
+    let here = NSRange::new(isize::MAX as usize, 0);
+    // SAFETY: The messages of `NSTextInputClient`, which GPUI's view takes.
+    unsafe {
+        if !msg_send![&*view, respondsToSelector: sel!(insertText:replacementRange:)] {
+            return Err("the first responder takes no composed text".into());
+        }
+        if marked {
+            let selected = NSRange::new(text_length, 0);
+            let () = msg_send![&*view, setMarkedText: &*text, selectedRange: selected, replacementRange: here];
+        } else {
+            let () = msg_send![&*view, insertText: &*text, replacementRange: here];
         }
     }
     Ok(())

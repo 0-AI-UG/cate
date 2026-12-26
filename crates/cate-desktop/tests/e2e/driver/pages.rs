@@ -2,6 +2,7 @@
 //! from a site on this machine.
 
 mod canvas_rows;
+mod composed;
 mod logins;
 mod rows;
 mod site;

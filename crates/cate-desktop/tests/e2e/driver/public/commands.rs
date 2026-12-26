@@ -216,3 +216,239 @@ fn an_agent_shows_its_pointer_and_stops_when_the_person_uses_the_page() {
     public.does("click --role button --name 'Press me'", "accepted");
     public.app.wait_element("AXImage", "Agent pointer");
 }
+
+/// Opens one page in the Browser with a terminal whose `cate` drives it.
+fn opened(name: &'static str, title: &str, page: &'static str) -> Public {
+    let mut public = Public::open(name, &["agent.example"], move |_| Answer::Page(page.into()));
+    public.open_reader();
+    public.app.click("AXTextField", "Web address");
+    public
+        .app
+        .wait_for("the address to take the keyboard", |app| {
+            app.find("AXTextField", "Web address")
+                .filter(|address| address.focused)
+        });
+    public.go_to("http://agent.example/");
+    public.read(title);
+    public
+}
+
+impl Public {
+    /// The command fails and prints this.
+    fn refused(&mut self, words: &str, prints: &str) -> String {
+        let said = self.cate(words);
+        assert!(
+            said.contains(prints) && !said.ends_with("exit 0\n"),
+            "cate browser {words}: {said}"
+        );
+        said
+    }
+}
+
+const TARGETS: &str = r##"<title>Targets</title><style>
+body { margin: 8px; font: 16px monospace } button, input { height: 30px; margin: 10px }
+#moving { position: relative; animation: move 0.4s linear infinite alternate }
+@keyframes move { to { left: 300px } }
+.box { position: relative; display: inline-block } .box > div { position: absolute; inset: 0; background: #ccc }
+#narrow { width: 90px }</style>
+<button id=moving onclick="say('moved one pressed')">Moving control</button><br>
+<span class=box><button onclick="say('transient pressed')">Temporary cover target</button><div id=soon></div></span><br>
+<span class=box><button onclick="say('persistent pressed')">Persistent cover target</button><div id=consent>consent</div></span><br>
+<input type=checkbox aria-label="Prevented checkbox" onclick="event.preventDefault()">
+<div id=narrow><a href="#" onclick="say('wrapped pressed');return false">Wrapped target</a></div>
+<p id=out></p><script>
+function say(what) { out.append(what + '; '); }
+addEventListener('pointerdown', () => 0);
+function uncover() { setTimeout(() => soon.remove(), 700); }
+</script><button onclick="uncover();say('armed')">Arm</button>"##;
+
+#[test]
+fn an_agent_is_refused_a_target_that_moves_or_is_covered_and_a_check_that_does_not_take() {
+    let mut public = opened("public-targets", "Moving control", TARGETS);
+    public.refused(
+        "click --role button --name 'Moving control' --timeout 0",
+        "element-not-stable",
+    );
+    public.does(
+        "click --role link --name 'Wrapped target' --exact",
+        "accepted",
+    );
+    public.says("wrapped pressed");
+    public.does("click --role button --name Arm --exact", "accepted");
+    public.does(
+        "click --role button --name 'Temporary cover target' --timeout 3000",
+        "accepted",
+    );
+    public.says("transient pressed");
+    let said = public.refused(
+        "click --role button --name 'Persistent cover target' --timeout 300",
+        "covered by <div#consent>",
+    );
+    assert!(said.contains("dismiss"), "{said}");
+    public.refused(
+        "check --role checkbox --name 'Prevented checkbox'",
+        "browser-check-postcondition-failed",
+    );
+    let page = public.does("snapshot", "wrapped pressed");
+    assert!(!page.contains("moved one pressed"), "{page}");
+    assert!(!page.contains("persistent pressed"), "{page}");
+}
+
+const LOCATORS: &str = r##"<title>Locators</title>
+<button>Save draft</button><button>Save</button><a href="#">Saved   items</a>
+<input aria-label="Focused textbox" autofocus><input aria-label="Email">"##;
+
+/// The role and name of each line `find` printed.
+fn found(said: &str) -> Vec<String> {
+    (said.lines())
+        .filter_map(|line| line.trim_start().strip_prefix("- "))
+        .map(|line| line.split(" [").next().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn an_agent_finds_controls_by_part_of_a_name_or_exactly() {
+    let mut public = opened("public-locators", "Save draft", LOCATORS);
+    for (locator, wanted) in [
+        (
+            "--role Button --name save",
+            vec!["button \"Save draft\"", "button \"Save\""],
+        ),
+        ("--name 'saved items'", vec!["link \"Saved items\""]),
+        (
+            "--role textbox",
+            vec!["textbox \"Focused textbox\"", "textbox \"Email\""],
+        ),
+        ("--role button --name Save --exact", vec!["button \"Save\""]),
+    ] {
+        let said = public.does(&format!("find {locator}"), "id=");
+        assert_eq!(found(&said), wanted, "{said}");
+    }
+    let none = public.cate("find --role button --name save --exact");
+    assert!(found(&none).is_empty(), "{none}");
+}
+
+/// A line of a snapshot without the number of its element.
+fn without_id(line: &str) -> String {
+    let Some((label, flags)) = line.split_once(" [") else {
+        return line.to_owned();
+    };
+    let kept: Vec<&str> = (flags.trim_end_matches(']').split(", "))
+        .filter(|flag| !flag.starts_with("id="))
+        .collect();
+    match kept.is_empty() {
+        true => label.to_owned(),
+        false => format!("{label} [{}]", kept.join(", ")),
+    }
+}
+
+const STATES: &str = r##"<title>States</title>
+<div><div></div></div><a href="#">Docs</a><p>Some prose</p>
+<label><input type=checkbox autofocus> Remember me</label>
+<button aria-expanded=false aria-level=2>Menu</button>"##;
+
+#[test]
+fn a_snapshot_names_controls_with_their_states_and_leaves_out_empty_containers() {
+    let mut public = opened("public-states", "Some prose", STATES);
+    let said = public.does("snapshot", "Remember me");
+    let rows: Vec<String> = (said.lines())
+        .map(str::trim_start)
+        .filter(|line| line.starts_with("- "))
+        .map(without_id)
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            "- link \"Docs\"",
+            "- text \"Some prose\"",
+            "- checkbox \"Remember me\" [focused]",
+            "- button \"Menu\" [collapsed, level=2]",
+        ],
+        "{said}"
+    );
+}
+
+const DURABLE: &str = r##"<title>Durable</title>
+<button onclick="document.title = 'Pressed original'">Durable original</button>
+<button onclick="this.after(Object.assign(document.createElement('button'), { textContent: 'New sibling' }))">Add sibling</button>"##;
+
+#[test]
+fn an_element_id_of_an_earlier_snapshot_still_works_and_an_unknown_one_is_refused() {
+    let mut public = opened("public-durable", "Durable original", DURABLE);
+    let original = public.id("--role button --name 'Durable original'");
+    public.does(
+        "click --role button --name 'Add sibling' --exact",
+        "accepted",
+    );
+    public.does(
+        "wait --role button --name 'New sibling' --exact",
+        "accepted",
+    );
+    assert_eq!(
+        public.id("--role button --name 'Durable original'"),
+        original
+    );
+    assert_ne!(public.id("--role button --name 'New sibling'"), original);
+    public.does(&format!("click {original}"), "accepted");
+    public.does("wait --text 'Durable original'", "accepted");
+    public.app.wait_element("AXRadioButton", "Pressed original");
+    public.refused(
+        "click 999",
+        "element 999 is not in the page; take a new snapshot",
+    );
+}
+
+const UPLOADS: &str = r#"<title>Uploads</title>
+<label>Files <input type=file id=files multiple></label>
+<div role=region aria-label="Drop zone" id=zone style="width:200px;height:80px;background:#ccc">zone</div>
+<button id=choose>Choose a picture</button><button id=reset>Reset picture</button>
+<input type=file id=picture hidden>
+<p id=out>Selected files: none</p><p id=dropped></p><p id=picked>Picked files: none</p><script>
+const names = list => [...list].map(file => file.name).join(', ') || 'none';
+files.onchange = () => out.textContent = 'Selected files: ' + names(files.files);
+zone.ondragover = event => event.preventDefault();
+zone.ondrop = event => { event.preventDefault(); dropped.textContent = 'Dropped files: ' + names(event.dataTransfer.files); };
+choose.onclick = () => picture.click();
+picture.onchange = () => picked.textContent = 'Picked files: ' + names(picture.files);
+reset.onclick = () => { picture.value = ''; picked.textContent = 'Picked files: none'; };
+</script>"#;
+
+#[test]
+fn an_agent_uploads_by_field_drop_and_chooser_and_is_told_why_a_file_is_refused() {
+    let mut public = opened("public-uploads", "Drop zone", UPLOADS);
+    let project = public.app.project();
+    for (file, text) in [("first.txt", "one"), ("second.txt", "two")] {
+        fs::write(project.join(file), text).unwrap();
+    }
+    fs::write(project.join("dropped.txt"), "drop me").unwrap();
+    fs::write(project.join("picture.png"), "picture").unwrap();
+    fs::write(public.app.fixture.root().join("outside.txt"), "private").unwrap();
+
+    let outside = public.app.fixture.root().join("outside.txt");
+    public.refused(
+        &format!("upload --name Files --exact '{}'", outside.display()),
+        "outside.txt is outside the files this workspace can read",
+    );
+    public.says("Selected files: none");
+    public.does(
+        "upload --name Files --exact first.txt second.txt",
+        "accepted",
+    );
+    public.says("Selected files: first.txt, second.txt");
+    public.does(
+        "upload --role region --name 'Drop zone' --exact --drop dropped.txt",
+        "accepted",
+    );
+    public.says("Dropped files: dropped.txt");
+    let button = "--role button --name 'Choose a picture' --exact";
+    public.does(&format!("upload {button} picture.png"), "accepted");
+    public.says("Picked files: picture.png");
+    public.does(
+        "click --role button --name 'Reset picture' --exact",
+        "accepted",
+    );
+    public.says("Picked files: none");
+    public.does(&format!("click {button}"), "cate browser upload chooser");
+    public.does("upload chooser picture.png", "accepted");
+    public.says("Picked files: picture.png");
+}

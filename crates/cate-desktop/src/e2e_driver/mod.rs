@@ -136,6 +136,8 @@ fn answer(request: DriverRequest) -> Answer {
             .map(|()| DriverReply::Done),
         DriverRequest::Key(chord) => input::key(&chord).map(|()| DriverReply::Done),
         DriverRequest::Text(text) => input::text(&text).map(|()| DriverReply::Done),
+        DriverRequest::Mark(text) => input::compose(&text, true).map(|()| DriverReply::Done),
+        DriverRequest::Insert(text) => input::compose(&text, false).map(|()| DriverReply::Done),
         DriverRequest::Close { window } => find(window).map(|window| {
             window.performClose(None);
             DriverReply::Done
@@ -193,6 +195,9 @@ fn answer(request: DriverRequest) -> Answer {
         DriverRequest::Page { window, x, y } => find(window)
             .and_then(|window| page::drawn(&window, (x, y)))
             .map(DriverReply::Page),
+        DriverRequest::Over { window, x, y } => find(window)
+            .and_then(|window| page::over(&window, (x, y)))
+            .map(DriverReply::Colors),
         DriverRequest::Cursor { window } => find(window)
             .and_then(|window| cursor::shape(&window))
             .map(DriverReply::Cursor),

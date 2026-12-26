@@ -177,3 +177,41 @@ fn open_in_browser_shows_the_file_in_a_new_browser_or_a_tab_of_an_open_one() {
         (tabs == [2]).then_some(())
     });
 }
+
+#[test]
+fn open_in_browser_serves_the_file_of_the_editors_worktree() {
+    const MAIN: &str = "<!doctype html><title>Main checkout</title>\n";
+    const SIDE: &str = "<!doctype html><title>Side checkout</title>\n";
+    let mut app = App::launch_program(
+        artifact("CATE_E2E_PAGE_APP"),
+        "open-in-browser-worktree",
+        &[("page.html", MAIN)],
+        None,
+        &[],
+        true,
+        |_, _| (),
+    );
+    app.wait_workspace();
+    crate::driver::open_worktrees_menu(&mut app);
+    app.create_worktree("side");
+    app.key("escape");
+    app.wait_gone("AXMenu", "Worktrees");
+    let side = crate::driver::git(&app.project(), &["worktree", "list", "--porcelain"])
+        .lines()
+        .filter_map(|line| line.strip_prefix("worktree "))
+        .find(|folder| folder.ends_with("side"))
+        .map(std::path::PathBuf::from)
+        .expect("the side checkout");
+    std::fs::write(side.join("page.html"), SIDE).unwrap();
+    app.click("AXButton", "Add Files Panel");
+    app.click("AXButton", "Worktree");
+    app.click("AXMenuItem", "side");
+    app.wait_tab_checkout("side");
+    app.click("AXButton", "page.html");
+    app.wait_file(SIDE);
+    app.click("AXButton", "Open in browser");
+    app.click("AXButton", "Create new browser at position 1");
+    app.wait_for("the file of the side checkout", |app| {
+        app.find("AXButton", "Side checkout")
+    });
+}
