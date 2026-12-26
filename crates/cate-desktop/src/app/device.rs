@@ -1319,6 +1319,8 @@ impl DesktopWorkspaces {
             }
         };
         workspace.track_feed(self.feed_updates.clone());
+        // The daemon runs now: the list connects to it without waiting.
+        self.computers.wake(cate_client::THIS_COMPUTER);
         Ok(workspace)
     }
 }

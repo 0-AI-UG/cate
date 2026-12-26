@@ -162,6 +162,7 @@ fn every_window_notices_a_silent_runtime_after_sleep_and_comes_back_after_a_cras
         client.leave().await;
         client.persist().await.unwrap();
         drop(shown);
+        app_leaves(workspaces);
         wait_for_runtime_reaping(host).await;
         assert!(desktop.finish_exit().await.unwrap().is_empty());
     }));

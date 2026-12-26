@@ -359,10 +359,15 @@ async fn follow(
         let declaration = list.0.declaration.clone();
         drop(list);
         let before = last_seen;
-        let ended = watch_list(&shared, &key, &route, declaration, &mut last_seen).await;
-        // What was asked while this dial or connection lasted is answered.
+        // What is asked while this dial fails is still to be done.
         asked.mark_unchanged();
-        let wait = redial.after(last_seen != before);
+        let ended = watch_list(&shared, &key, &route, declaration, &mut last_seen).await;
+        let reached = last_seen != before;
+        // A connection that worked answered what was asked while it lasted.
+        if reached {
+            asked.mark_unchanged();
+        }
+        let wait = redial.after(reached);
         let Some(list) = shared.upgrade().map(ComputerList) else {
             return;
         };

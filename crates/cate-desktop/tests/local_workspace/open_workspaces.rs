@@ -160,6 +160,7 @@ fn an_open_workspace_that_is_not_shown_keeps_its_work_until_it_is_closed() {
         client.leave().await;
         client.persist().await.unwrap();
         drop(shown);
+        app_leaves(workspaces);
         wait_for_runtime_reaping(workspaces.host()).await;
         assert!(desktop.finish_exit().await.unwrap().is_empty());
     }));
@@ -213,6 +214,7 @@ fn showing_a_kept_workspace_again_finds_the_same_runtime() {
         assert_eq!(epoch(&again), before);
         Box::pin(open_workspaces.keep(again)).await.unwrap();
         open_workspaces.leave_all().await.unwrap();
+        app_leaves(workspaces);
         wait_for_runtime_reaping(workspaces.host()).await;
         assert!(desktop.finish_exit().await.unwrap().is_empty());
     }));
@@ -276,6 +278,7 @@ fn a_workspace_running_in_the_background_stops_when_asked() {
                 .await
                 .is_err()
         );
+        app_leaves(workspaces);
         wait_for_runtime_reaping(workspaces.host()).await;
         assert!(desktop.finish_exit().await.unwrap().is_empty());
     }));
@@ -355,16 +358,25 @@ fn two_workspaces_of_this_computer_share_one_daemon() {
         Box::pin(open_workspaces.keep(first)).await.unwrap();
         Box::pin(open_workspaces.keep(other)).await.unwrap();
         open_workspaces.leave_all().await.unwrap();
-        // Nothing runs in them, so the daemon goes with its clients.
-        timeout(Duration::from_secs(15), async {
-            while !daemons(&data_root).is_empty() {
+        // Nothing runs in them, but the app is still there: its list is
+        // connected, so the daemon stays past what a left daemon waits.
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        assert_eq!(daemons(&data_root).len(), 1, "{:?}", daemons(&data_root));
+        // Quitting ends that connection and waits for no daemon.
+        let mut children = timeout(Duration::from_secs(5), desktop.finish_exit())
+            .await
+            .expect("quitting hangs on its own connection")
+            .unwrap();
+        assert_eq!(children.len(), 1);
+        timeout(Duration::from_secs(10), async {
+            while children[0].try_wait().unwrap().is_none() {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
         })
         .await
         .expect("the daemon stops once nothing holds it");
-        wait_for_runtime_reaping(workspaces.host()).await;
-        assert!(desktop.finish_exit().await.unwrap().is_empty());
+        assert!(children[0].wait().unwrap().success());
+        assert!(daemons(&data_root).is_empty(), "{:?}", daemons(&data_root));
     }));
 }
 
@@ -416,6 +428,7 @@ fn a_workspace_closed_by_another_client_says_so_and_stays_closed() {
                 .is_err()
         );
         drop(first);
+        app_leaves(workspaces);
         wait_for_runtime_reaping(workspaces.host()).await;
         assert!(desktop.finish_exit().await.unwrap().is_empty());
     }));
