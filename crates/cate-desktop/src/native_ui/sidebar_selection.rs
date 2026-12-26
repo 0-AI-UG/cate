@@ -1,9 +1,9 @@
 //! The sidebar workspace list's multi-selection and drag reorder (legacy
 //! `WorkspaceList`): Command-click toggles a row, Shift-click selects the
 //! range from the last clicked row, and a plain click opens the workspace
-//! and clears the selection. A selection of two or more rows offers "Close
-//! N Workspaces" on right-click; Escape clears it, and Delete or Backspace
-//! in the focused list closes the selected rows. Without a selection a
+//! and clears the selection. A selection of two or more rows offers "Remove
+//! N Workspaces…" on right-click; Escape clears it, and Delete or Backspace
+//! in the focused list removes the selected rows. Without a selection a
 //! row drags onto another row to take its place. Clicking the shown row,
 //! double-clicking any row or Rename Workspace edits its name in place.
 
@@ -66,6 +66,10 @@ pub(super) fn reordered(
     dragged: &DesktopWorkspace,
     target: &DesktopWorkspace,
 ) -> Option<Vec<DesktopWorkspace>> {
+    // A workspace stays on its computer.
+    if dragged.computer_key() != target.computer_key() {
+        return None;
+    }
     let from = listed.iter().position(|row| row == dragged)?;
     let to = listed.iter().position(|row| row == target)?;
     if from == to {
@@ -249,7 +253,7 @@ impl WorkspacesView {
         {
             return false;
         }
-        self.close_selected_workspaces(window, cx);
+        self.remove_selected_workspaces(window, cx);
         true
     }
 
@@ -264,9 +268,8 @@ impl WorkspacesView {
         true
     }
 
-    /// "Close N Workspaces" (legacy `closeSelected`): the shown workspace
-    /// gives way to the nearest one left, else Welcome.
-    pub(super) fn close_selected_workspaces(
+    /// "Remove N Workspaces…": one question for all of them.
+    pub(super) fn remove_selected_workspaces(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -277,7 +280,7 @@ impl WorkspacesView {
         }
         self.sidebar_selection.clear();
         self.sidebar_anchor = None;
-        self.close_workspaces(selected, window, cx);
+        self.remove_workspaces(selected, window, cx);
         cx.notify();
     }
 
@@ -353,6 +356,12 @@ mod tests {
             [local("/c"), local("/a"), local("/b")]
         );
         assert_eq!(reordered(&listed, &listed[1], &listed[1]), None);
+        let elsewhere = DesktopWorkspace::Direct {
+            scope: [1; 32],
+            workspace: None,
+        };
+        let both = [listed[0].clone(), elsewhere.clone()];
+        assert_eq!(reordered(&both, &both[0], &elsewhere), None);
         assert_eq!(reordered(&listed, &local("/gone"), &listed[1]), None);
     }
 }

@@ -85,6 +85,7 @@ mod window_view;
 // Tests may look at a snapshot while they wait; the app may not.
 #[cfg_attr(test, allow(clippy::await_holding_invalid_type))]
 mod worker;
+mod workspace_list;
 mod workspace_opening;
 mod workspace_picker;
 mod workspace_power;
@@ -1813,7 +1814,7 @@ fn workspace_label(workspace: &DesktopWorkspace) -> String {
         } => {
             format!("{distribution}: {folder}")
         }
-        DesktopWorkspace::Direct { scope } => format!(
+        DesktopWorkspace::Direct { scope, .. } => format!(
             "Direct workspace {:02x}{:02x}{:02x}{:02x}",
             scope[0], scope[1], scope[2], scope[3]
         ),

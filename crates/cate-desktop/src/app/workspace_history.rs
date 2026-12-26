@@ -41,8 +41,12 @@ pub enum DesktopWorkspace {
         target: MachineTarget,
         folder: String,
     },
+    /// A workspace of a paired computer; `scope` names the computer and
+    /// `workspace` is the id it gave the folder (none for a folder's own
+    /// runtime).
     Direct {
         scope: [u8; 32],
+        workspace: Option<String>,
     },
 }
 
@@ -96,6 +100,8 @@ struct RemoteLocation {
 #[serde(deny_unknown_fields)]
 struct DirectLocation {
     scope: [u8; 32],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workspace: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -110,9 +116,10 @@ impl Location {
     fn encode(workspace: &DesktopWorkspace) -> io::Result<Self> {
         match workspace {
             DesktopWorkspace::Local(path) => Ok(Self::Local(NativePath::new(path)?)),
-            DesktopWorkspace::Direct { scope } => {
-                Ok(Self::Direct(DirectLocation { scope: *scope }))
-            }
+            DesktopWorkspace::Direct { scope, workspace } => Ok(Self::Direct(DirectLocation {
+                scope: *scope,
+                workspace: workspace.clone(),
+            })),
             DesktopWorkspace::Remote { target, folder } => {
                 target.validate()?;
                 check_remote_folder(folder)?;
@@ -141,6 +148,7 @@ impl Location {
             Self::Remote(remote) => remote.decode(),
             Self::Direct(direct) => Ok(DesktopWorkspace::Direct {
                 scope: direct.scope,
+                workspace: direct.workspace.clone(),
             }),
         }
     }
@@ -437,6 +445,11 @@ impl DeviceWorkspaceHistory {
         self.edit(move |history| Ok(history.forget(&path))).await
     }
 
+    pub(super) async fn forget_entry(&self, workspace: &DesktopWorkspace) -> io::Result<bool> {
+        let path = Location::encode(workspace)?;
+        self.edit(move |history| Ok(history.forget(&path))).await
+    }
+
     pub async fn forget_closed(&self, workspace: &DesktopWorkspace) -> io::Result<bool> {
         let path = Location::encode(workspace)?;
         require_history_only(&path)?;
@@ -452,16 +465,22 @@ impl DeviceWorkspaceHistory {
     pub(super) async fn forget_closed_direct(
         &self,
         scope: [u8; 32],
+        workspace: Option<String>,
         pairing: PathBuf,
         device: [u8; 44],
     ) -> io::Result<bool> {
-        let location = Location::Direct(DirectLocation { scope });
+        let location = Location::Direct(DirectLocation { scope, workspace });
         self.edit(move |history| {
             if history.sidebar().contains(&location) {
                 return Ok(false);
             }
             // A failed history write leaves an inert recent that can be forgotten again.
-            let removed_pin = forget_direct_pairing(&pairing, scope, &device)?;
+            // The pairing is the computer's: it goes with its last entry.
+            let others = history.recent().iter().any(|entry| {
+                *entry != location
+                    && matches!(entry, Location::Direct(other) if other.scope == scope)
+            });
+            let removed_pin = !others && forget_direct_pairing(&pairing, scope, &device)?;
             Ok(history.forget(&location) || removed_pin)
         })
         .await
@@ -528,11 +547,12 @@ impl DeviceWorkspaceHistory {
     pub(super) async fn remember_direct(
         &self,
         scope: [u8; 32],
+        workspace: Option<String>,
         pin: DirectPairingPin,
         opened: bool,
     ) -> io::Result<bool> {
         self.edit_pairing(Some(pin), move |history| {
-            let location = Location::Direct(DirectLocation { scope });
+            let location = Location::Direct(DirectLocation { scope, workspace });
             if !opened && history.recent().contains(&location) {
                 return Ok(false);
             }
@@ -788,8 +808,11 @@ mod tests {
             .unwrap();
         drop(lease);
         let pin = DirectPairingPin::capture(&directory).unwrap();
-        assert!(history.remember_direct(scope, pin, true).await.unwrap());
-        DesktopWorkspace::Direct { scope }
+        assert!(history.remember_direct(scope, None, pin, true).await.unwrap());
+        DesktopWorkspace::Direct {
+            scope,
+            workspace: None,
+        }
     }
 
     #[tokio::test]
@@ -1174,7 +1197,7 @@ mod tests {
         // A peer's text is not kept when it cannot be shown, nor for a
         // workspace this device does not list or names itself.
         assert!(history.remember_computer(&shared, "a\nb").await.is_err());
-        let unlisted = DesktopWorkspace::Direct { scope: [9; 32] };
+        let unlisted = DesktopWorkspace::Direct { scope: [9; 32], workspace: None };
         assert!(!history.remember_computer(&unlisted, "x").await.unwrap());
         let local = DesktopWorkspace::Local(fixture.root().join("a"));
         assert!(history.remember_computer(&local, "x").await.is_err());
@@ -1221,7 +1244,10 @@ mod tests {
         };
         history.remember_open(machine.clone()).await.unwrap();
         let scope = [41; 32];
-        let direct = DesktopWorkspace::Direct { scope };
+        let direct = DesktopWorkspace::Direct {
+            scope,
+            workspace: None,
+        };
         let pairing = fixture.root().join("pairing");
         cate_foundation::prepare_private_directory(&pairing).unwrap();
         let _lease =
@@ -1247,7 +1273,7 @@ mod tests {
 
         assert!(
             history
-                .remember_direct(scope, pin.clone(), false)
+                .remember_direct(scope, None, pin.clone(), false)
                 .await
                 .unwrap()
         );
@@ -1261,13 +1287,13 @@ mod tests {
         );
         assert!(
             reopened
-                .remember_direct(scope, pin.clone(), true)
+                .remember_direct(scope, None, pin.clone(), true)
                 .await
                 .unwrap()
         );
         assert!(
             !history
-                .forget_closed_direct(scope, pairing.clone(), device)
+                .forget_closed_direct(scope, None, pairing.clone(), device)
                 .await
                 .unwrap()
         );
@@ -1275,14 +1301,14 @@ mod tests {
         assert!(history.close(&direct).await.unwrap());
         assert!(
             reopened
-                .forget_closed_direct(scope, pairing.clone(), device)
+                .forget_closed_direct(scope, None, pairing.clone(), device)
                 .await
                 .unwrap()
         );
         assert!(!record.exists());
         assert_eq!(
             history
-                .remember_direct(scope, pin, true)
+                .remember_direct(scope, None, pin, true)
                 .await
                 .unwrap_err()
                 .kind(),

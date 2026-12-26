@@ -65,7 +65,8 @@ pub(in crate::native_ui::worker) async fn open_after_trust(
             unreachable!();
         };
         assert_eq!(folder, &workspace);
-        assert!(!prompt.history.listed.contains(&workspace));
+        // Its computer lists it; this device remembers it once it opened.
+        assert!(!prompt.history.stored.contains(&workspace));
         *request
     };
     if let Some(previous) = previous_prompt {
@@ -94,7 +95,7 @@ pub(in crate::native_ui::worker) async fn open_after_trust(
             .await
             .unwrap();
         assert!(matches!(declined.screen, Screen::Welcome));
-        assert!(!declined.history.listed.contains(&workspace));
+        assert!(!declined.history.stored.contains(&workspace));
         return request;
     }
     let ready = snapshots

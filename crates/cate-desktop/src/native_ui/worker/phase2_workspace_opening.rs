@@ -805,6 +805,7 @@ async fn a_window_stays_connected_to_a_workspace_it_stops_showing_until_it_is_cl
                         .send(Request::CloseWorkspaces {
                             closing: vec![alpha.clone()],
                             next: None,
+                            remove: false,
                         })
                         .await
                         .unwrap();
@@ -1231,6 +1232,7 @@ async fn close_shown_sidebar_workspace(
         .send(Request::CloseWorkspaces {
             closing: vec![closing.clone()],
             next,
+            remove: false,
         })
         .await
         .unwrap();
@@ -1644,7 +1646,7 @@ async fn opening_a_saved_sidebar_row_selects_its_live_workspace() {
 }
 
 #[tokio::test]
-async fn reordering_a_paired_sidebar_row_keeps_the_local_workspace_active() {
+async fn reordering_sidebar_rows_keeps_the_shown_workspace_active() {
     use std::os::unix::ffi::OsStrExt;
 
     tokio::time::timeout(
@@ -1689,10 +1691,13 @@ async fn reordering_a_paired_sidebar_row_keeps_the_local_workspace_active() {
 
             let alpha = DesktopWorkspace::Local(alpha_path.clone());
             let beta = DesktopWorkspace::Local(beta_path);
-            let paired = DesktopWorkspace::Direct { scope };
+            let paired = DesktopWorkspace::Direct {
+                scope,
+                workspace: None,
+            };
             let original = [alpha.clone(), beta.clone(), paired.clone()];
-            let expected = [paired.clone(), alpha.clone(), beta];
-            let (shown, before, after) = (&alpha, &original, &expected);
+            let expected = [beta.clone(), alpha.clone(), paired.clone()];
+            let (shown, dragged, before, after) = (&alpha, &beta, &original, &expected);
             drive_opening_window(
                 &device,
                 run.root(),
@@ -1701,7 +1706,7 @@ async fn reordering_a_paired_sidebar_row_keeps_the_local_workspace_active() {
                 |mut window| async move {
                     wait_for_close_sidebar(&mut window, Some(shown), before).await;
                     let order =
-                        crate::native_ui::sidebar_selection::reordered(before, &paired, shown)
+                        crate::native_ui::sidebar_selection::reordered(before, dragged, shown)
                             .unwrap();
                     assert_eq!(order, *after);
                     window

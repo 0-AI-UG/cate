@@ -552,7 +552,7 @@ async fn corrupt_workspace_history_keeps_welcome_and_fresh_local_open_available(
                     .wait_for(|snapshot| matches!(&snapshot.screen, Screen::Workspace { folder, .. } if folder == &workspace))
                     .await
                     .unwrap();
-                assert!(connected.history.listed.is_empty());
+                assert!(connected.history.stored.is_empty());
                 assert!(connected.notice.as_deref().unwrap().contains("Saving workspace history"));
             }
             assert_eq!(fs::read(history).unwrap(), malformed);

@@ -4,9 +4,10 @@
 
 use super::{
     Screen, WorkspacesView,
-    worker::{Request, WorkspaceHistory},
+    worker::Request,
+    workspace_list::WorkspaceHistory,
 };
-use cate_client::{LeaveVerb, stopping_warning};
+use cate_client::{LeaveVerb, remove_warning, stopping_warning};
 use cate_desktop::DesktopWorkspace;
 use cate_protocol::runtime_rpc::RunningWork;
 use gpui_kit::{AsyncWindowContext, Context, PromptLevel, WeakEntity, Window};
@@ -116,9 +117,78 @@ impl WorkspacesView {
                     let next = view.shown_workspace().and_then(|shown| {
                         next_after_close(&view.snapshot.history.listed, shown, &closing)
                     });
-                    view.request(Request::CloseWorkspaces { closing, next }, cx);
+                    let remove = false;
+                    view.request(
+                        Request::CloseWorkspaces {
+                            closing,
+                            next,
+                            remove,
+                        },
+                        cx,
+                    );
                 });
             }
+        })
+        .detach();
+    }
+}
+
+impl WorkspacesView {
+    /// Takes workspaces off their computers' lists, which ends what runs
+    /// there, after asking. Their files stay.
+    pub(super) fn remove_workspaces(
+        &mut self,
+        removing: Vec<DesktopWorkspace>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let history = &self.snapshot.history;
+        // One its computer lists can only be removed while that is connected.
+        let removing: Vec<_> = removing
+            .into_iter()
+            .filter(|workspace| history.changeable(workspace))
+            .collect();
+        let Some(first) = removing.first() else {
+            return;
+        };
+        let computer = history
+            .computer(first)
+            .unwrap_or_else(|| "this computer".into());
+        let stopping: Vec<_> = removing
+            .iter()
+            .map(|workspace| cate_client::StoppingWorkspace {
+                name: history.name(workspace),
+                work: history
+                    .on_computer(workspace)
+                    .map_or_else(Vec::new, |listed| listed.row.work.clone()),
+            })
+            .collect();
+        let (message, detail) = remove_warning(&computer, &stopping);
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &message,
+            Some(&detail),
+            &["Remove", "Cancel"],
+            cx,
+        );
+        cx.spawn(async move |view, cx| {
+            if answer.await != Ok(0) {
+                return;
+            }
+            let _ = view.update(cx, |view, cx| {
+                let listed = &view.snapshot.history.listed;
+                let next = view
+                    .shown_workspace()
+                    .and_then(|shown| next_after_close(listed, shown, &removing));
+                view.request(
+                    Request::CloseWorkspaces {
+                        closing: removing,
+                        next,
+                        remove: true,
+                    },
+                    cx,
+                );
+            });
         })
         .detach();
     }

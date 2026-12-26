@@ -538,6 +538,7 @@ async fn the_desktop_share_request_opens_private_workspace_controls_without_swit
                     .send(Request::CloseWorkspaces {
                         closing: vec![folder.clone()],
                         next: None,
+                        remove: false,
                     })
                     .await
                     .unwrap();

@@ -191,6 +191,19 @@ pub(super) fn share_slot(
             .collect::<Vec<_>>()
             .join(", ")
     );
+    let shown: Vec<_> = others
+        .iter()
+        .map(|entry| (entry.name.clone(), entry.attention == Attention::Active))
+        .collect();
+    slot.aria_label(SharedString::from(label.clone()))
+        .tip(label)
+        .children(avatars(&shown, cx))
+        .into_any_element()
+}
+
+/// One small avatar per device with its initials, the inattentive ones dimmed.
+fn avatars(devices: &[(String, bool)], cx: &App) -> Vec<AnyElement> {
+    let theme = cx.cate().app.clone();
     let avatar = |text: String| {
         div()
             .size(ui_px(16.0))
@@ -206,30 +219,48 @@ pub(super) fn share_slot(
             .font_weight(FontWeight::SEMIBOLD)
             .child(text)
     };
-    let extra = others.len().saturating_sub(MAX_SHOWN);
-    slot.aria_label(SharedString::from(label.clone()))
-        .tip(label)
-        .children(
-            others
-                .iter()
-                .take(MAX_SHOWN)
-                .enumerate()
-                .map(|(index, entry)| {
-                    avatar(initials(&entry.name))
-                        .when(index > 0, |avatar| avatar.ml(ui_px(-4.0)))
-                        .text_color(theme.text_secondary)
-                        .when(entry.attention != Attention::Active, |avatar| {
-                            avatar.opacity(0.6)
-                        })
-                }),
-        )
-        .when(extra > 0, |slot| {
-            slot.child(
-                avatar(format!("+{extra}"))
-                    .ml(ui_px(-4.0))
-                    .text_color(theme.text_muted),
-            )
+    let extra = devices.len().saturating_sub(MAX_SHOWN);
+    let mut shown: Vec<AnyElement> = devices
+        .iter()
+        .take(MAX_SHOWN)
+        .enumerate()
+        .map(|(index, (name, attentive))| {
+            avatar(initials(name))
+                .when(index > 0, |avatar| avatar.ml(ui_px(-4.0)))
+                .text_color(theme.text_secondary)
+                .when(!attentive, |avatar| avatar.opacity(0.6))
+                .into_any_element()
         })
+        .collect();
+    if extra > 0 {
+        shown.push(
+            avatar(format!("+{extra}"))
+                .ml(ui_px(-4.0))
+                .text_color(theme.text_muted)
+                .into_any_element(),
+        );
+    }
+    shown
+}
+
+/// Devices that are somewhere, as avatars that say who under `words`.
+pub(super) fn visitors(
+    id: SharedString,
+    words: &str,
+    devices: &[(String, bool)],
+    cx: &App,
+) -> AnyElement {
+    let names: Vec<_> = devices.iter().map(|(name, _)| name.as_str()).collect();
+    let label = SharedString::from(format!("{words}: {}", names.join(", ")));
+    div()
+        .id(id)
+        .role(Role::Image)
+        .aria_label(label.clone())
+        .flex_none()
+        .flex()
+        .items_center()
+        .tip(label)
+        .children(avatars(devices, cx))
         .into_any_element()
 }
 

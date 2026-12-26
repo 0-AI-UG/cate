@@ -67,7 +67,10 @@ async fn reopening_history_preserves_mixed_manual_order_recency_and_the_pairing_
     let beta = local(&fixture, "Beta");
     let machine = ssh("/srv/app");
     let scope = [12; 32];
-    let direct = DesktopWorkspace::Direct { scope };
+    let direct = DesktopWorkspace::Direct {
+        scope,
+        workspace: None,
+    };
     let history = DeviceWorkspaceHistory::new(fixture.root().to_owned());
     for workspace in [&alpha, &beta, &machine] {
         history.remember_open(workspace.clone()).await.unwrap();
@@ -94,7 +97,7 @@ async fn reopening_history_preserves_mixed_manual_order_recency_and_the_pairing_
     drop(pair_lock);
     let original_pin = fs::read(&path).unwrap();
     history
-        .remember_direct(scope, DirectPairingPin::capture(&pair).unwrap(), true)
+        .remember_direct(scope, None, DirectPairingPin::capture(&pair).unwrap(), true)
         .await
         .unwrap();
     assert_eq!(

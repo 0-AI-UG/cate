@@ -154,7 +154,7 @@ exec /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$home" /bin/sh -c 
                 assert!(state.notice.is_none(), "opening SSH workspace: {:?}", state.notice);
                 let Screen::Trust { request, folder } = &state.screen else { unreachable!() };
                 assert_eq!(*folder, location);
-                assert!(state.history.listed.is_empty());
+                assert!(state.history.stored.is_empty());
                 *request
             };
             eprintln!("received trust prompt");

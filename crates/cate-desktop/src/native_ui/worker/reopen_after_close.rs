@@ -91,10 +91,11 @@ async fn close_and_reopen(
         let close = Request::CloseWorkspaces {
             closing: vec![folder.clone()],
             next: None,
+            remove: false,
         };
         requests.send(close).await.unwrap();
         let closed = snapshots.wait_for(|state| {
-            matches!(state.screen, Screen::Welcome) && state.history.listed.is_empty()
+            matches!(state.screen, Screen::Welcome) && state.history.stored.is_empty()
         });
         tokio::time::timeout(Duration::from_secs(5), closed)
             .await

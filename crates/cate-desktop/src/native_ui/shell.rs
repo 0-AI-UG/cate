@@ -495,6 +495,7 @@ impl WorkspacesView {
                 panel,
                 claims,
                 canvas_shown: self.canvas_on_screen(cx),
+                unchangeable: !self.snapshot.history.changeable(folder),
             },
             folder,
             &self.snapshot.history.listed,

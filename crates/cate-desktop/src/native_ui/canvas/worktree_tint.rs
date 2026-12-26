@@ -251,7 +251,7 @@ mod tests {
         document
             .worktrees
             .insert(id.clone(), worktree("cyan", WorktreeStatus::Ready));
-        let folder = cate_desktop::DesktopWorkspace::Direct { scope: [1; 32] };
+        let folder = cate_desktop::DesktopWorkspace::Direct { scope: [1; 32], workspace: None };
         assert_eq!(
             checkout_choices(&document, &folder, &git),
             [

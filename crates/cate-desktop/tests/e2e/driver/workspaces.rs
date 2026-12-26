@@ -11,11 +11,12 @@ use std::{ffi::OsStr, net::UdpSocket, os::unix::fs::DirBuilderExt, path::Path, t
 const PAIRING: Duration = Duration::from_secs(25);
 
 impl App {
-    /// Closes the workspace from its row's menu.
+    /// Removes the workspace from its row's menu.
     fn close_workspace(&mut self, folder: &Path) {
         let row = self.wait_element("AXButton", &Self::row(folder));
         self.press_at(MouseButton::Right, row.center());
-        self.click("AXMenuItem", "Close Workspace");
+        self.click("AXMenuItem", "Remove Workspace\u{2026}");
+        self.click("AXButton", "Remove");
         self.wait_gone("AXButton", &Self::row(folder));
     }
 
@@ -152,16 +153,12 @@ fn a_joined_workspace_has_its_computers_name_and_keeps_its_own() {
     });
     app.restart_desktop();
     app.show_welcome();
-    app.wait_element("AXStaticText", "Shared with you");
+    // Under its own computer's heading.
+    let mine = app.wait_element("AXButton", "Workspaces on this computer");
     let row = app.wait_element("AXButton", "Theirs");
-    let heading = app.wait_element("AXStaticText", "Shared with you");
-    assert!(heading.y < row.y);
-    app.click("AXButton", "Remove Theirs");
-    app.wait_element(
-        "AXWindow",
-        "Remove \"Theirs\" from recents and forget its access? \
-         Joining again will need a new invite.",
-    );
+    assert!(mine.y < row.y);
+    app.press_at(MouseButton::Right, row.center());
+    app.click("AXMenuItem", "Remove Workspace\u{2026}");
     app.click("AXButton", "Cancel");
 }
 
@@ -261,7 +258,8 @@ fn closing_the_shown_workspace_with_its_neighbour_shows_the_one_left() {
     app.wait_open(&third.folder);
     let at = app.wait_element("AXButton", &rows[0]).center();
     app.press_at(MouseButton::Right, at);
-    app.click("AXMenuItem", "Close 2 Workspaces");
+    app.click("AXMenuItem", "Remove 2 Workspaces\u{2026}");
+    app.click("AXButton", "Remove");
     for row in &rows {
         app.wait_gone("AXButton", row);
     }

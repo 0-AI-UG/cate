@@ -90,6 +90,7 @@ async fn request_overlap(enclosing: bool) -> OverlapRun {
                     .send(Request::CloseWorkspaces {
                         closing: vec![blocked.clone()],
                         next: Some(original.clone()),
+                        remove: false,
                     })
                     .await
                     .unwrap();

@@ -234,6 +234,7 @@ impl Owner {
         workspaces: &DesktopWorkspaces,
         open: &mut KeptWorkspaces,
         closing: &[DesktopWorkspace],
+        remove: bool,
     ) -> Option<String> {
         let mut result = Ok(());
         for workspace in closing {
@@ -241,10 +242,17 @@ impl Owner {
             let closed = workspaces.history().close(workspace).await.map(|_| ());
             result = result.and(closed).and(left);
         }
-        result
+        let failure = result
             .and(self.refresh_history(workspaces).await)
             .err()
-            .map(|error| error.to_string())
+            .map(|error| error.to_string());
+        if remove {
+            return self
+                .remove_workspaces(workspaces, closing)
+                .await
+                .or(failure);
+        }
+        failure
     }
 
     /// Handles a request that arrives while `opening` opens. True when it
@@ -297,9 +305,16 @@ impl Owner {
                 open.answer_leaving(None, wanted, answer).await;
                 false
             }
-            Some(Request::CloseWorkspaces { closing, next }) => {
+            Some(Request::CloseWorkspaces {
+                closing,
+                next,
+                remove,
+            }) => {
                 let closes = closing.contains(opening);
-                if let Some(notice) = self.close_workspaces(workspaces, open, &closing).await {
+                if let Some(notice) = self
+                    .close_workspaces(workspaces, open, &closing, remove)
+                    .await
+                {
                     eprintln!("cate-desktop: closing workspaces: {notice}");
                 }
                 if closes {

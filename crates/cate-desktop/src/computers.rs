@@ -2,12 +2,12 @@
 //! document, and a connection to each computer that follows its workspaces
 //! while it is wanted. Nothing here starts a daemon.
 use crate::{
-    NetworkWorkspaceEndpoint,
+    DesktopWorkspace, NetworkWorkspaceEndpoint,
     this_machine::{MachineControl, MachineRoute},
 };
 use cate_client::{
-    ComputerState, ComputerTarget, Computers, ComputersFile, ListedWorkspace, computer_of,
-    id_on_computer, workspace_id_on,
+    ComputerState, ComputerTarget, Computers, ComputersFile, ListedComputer, ListedWorkspace,
+    THIS_COMPUTER, computer_of, id_on_computer, paired_key, workspace_id_on,
 };
 use cate_foundation::{FileLockMode, JsonStore, PrivateFileLock, retry_file_lock};
 use cate_protocol::{
@@ -45,6 +45,66 @@ impl Redial {
         self.0 = (wait * 2).min(MAX_REDIAL);
         wait
     }
+}
+
+/// A computer with its workspaces as this device opens them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SidebarComputer {
+    pub computer: ListedComputer,
+    /// In sidebar order. Each one's `devices` are the others that are there.
+    pub workspaces: Vec<(DesktopWorkspace, ListedWorkspace)>,
+}
+
+impl DesktopWorkspace {
+    /// The key of the computer it is on, as the computer list names it.
+    pub fn computer_key(&self) -> String {
+        match self {
+            Self::Local(_) => THIS_COMPUTER.to_owned(),
+            Self::Remote { target, .. } => machine_computer(target).map_or_else(
+                |_| String::new(),
+                |computer| computer.key(),
+            ),
+            Self::Direct { scope, .. } => paired_key(scope),
+        }
+    }
+
+    /// The workspace a computer lists, as this device opens it.
+    fn listed(target: &ComputerTarget, row: &ListedWorkspace) -> Option<Self> {
+        use cate_transport::machine::MachineTarget;
+        let folder = row.root.clone();
+        Some(match target {
+            ComputerTarget::This => Self::Local(folder.into()),
+            ComputerTarget::Ssh { command } => Self::Remote {
+                target: MachineTarget::Ssh(command.parse().ok()?),
+                folder,
+            },
+            ComputerTarget::Wsl { distribution } => Self::Remote {
+                target: MachineTarget::Wsl {
+                    distribution: distribution.clone(),
+                },
+                folder,
+            },
+            ComputerTarget::Paired { scope, .. } => Self::Direct {
+                scope: *scope,
+                workspace: Some(id_on_computer(&row.id).to_owned()),
+            },
+        })
+    }
+}
+
+/// How the computer list reaches the machine `target`.
+pub(crate) fn machine_computer(
+    target: &cate_transport::machine::MachineTarget,
+) -> io::Result<ComputerTarget> {
+    use cate_transport::machine::MachineTarget;
+    Ok(match target {
+        MachineTarget::Ssh(target) => ComputerTarget::Ssh {
+            command: target.format_command()?,
+        },
+        MachineTarget::Wsl { distribution } => ComputerTarget::Wsl {
+            distribution: distribution.clone(),
+        },
+    })
 }
 
 /// How to reach the daemon of a computer.
@@ -335,6 +395,30 @@ impl ComputerList {
         };
         self.call::<rpc::WhenLeft>(computer_of(workspace), &params)
             .await
+    }
+
+    /// Every computer with its workspaces, this computer first. `own` is this
+    /// device's id, which is left out of the devices of a workspace.
+    pub fn sidebar(&self, own: &str) -> Vec<SidebarComputer> {
+        self.read(|list| {
+            list.groups()
+                .into_iter()
+                .filter_map(|(computer, rows)| {
+                    let target = list.target(&computer.key)?;
+                    let workspaces = rows
+                        .into_iter()
+                        .filter_map(|mut row| {
+                            row.devices.retain(|device| device.id != own);
+                            Some((DesktopWorkspace::listed(target, &row)?, row))
+                        })
+                        .collect();
+                    Some(SidebarComputer {
+                        computer,
+                        workspaces,
+                    })
+                })
+                .collect()
+        })
     }
 
     /// The rows of every computer, in sidebar order.

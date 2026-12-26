@@ -214,8 +214,7 @@ impl ShellCommand {
             Self::OpenPullRequests => Glyph::GitPullRequest,
             Self::ReconnectWorkspace => Glyph::RotateCw,
             Self::ToggleKeepAwake => Glyph::Power,
-            Self::Workspace(WorkspaceCommand::Settings) => Glyph::Settings,
-            Self::Workspace(WorkspaceCommand::Close | WorkspaceCommand::CloseAllPanels) => {
+            Self::Workspace(WorkspaceCommand::Remove | WorkspaceCommand::CloseAllPanels) => {
                 Glyph::Close
             }
             Self::Workspace(_) => Glyph::FolderOpen,
@@ -254,6 +253,9 @@ pub(super) struct Views {
     pub claims: &'static [PanelClaim],
     /// The window shows a canvas, which the tour points at.
     pub canvas_shown: bool,
+    /// The shown workspace's computer is not connected, so it cannot be
+    /// renamed or removed there.
+    pub unchangeable: bool,
 }
 
 /// One palette row and what confirming it does.
@@ -588,7 +590,7 @@ pub(super) fn sections(
     commands.extend(
         WorkspaceCommand::ALL
             .into_iter()
-            .filter(|command| command.available(current, panels_open))
+            .filter(|command| command.available(current, panels_open, !views.unchangeable))
             .map(ShellCommand::Workspace),
     );
     let mut listed: Vec<&DesktopWorkspace> = vec![current];
@@ -719,7 +721,7 @@ pub(super) fn command_action(command: ShellCommand) -> Box<dyn gpui_kit::Action>
 fn item(
     entry: &Entry,
     query: Option<&str>,
-    history: &super::worker::WorkspaceHistory,
+    history: &super::workspace_list::WorkspaceHistory,
     cx: &App,
 ) -> CommandItem {
     let muted = cx.cate().app.text_muted;
@@ -1399,6 +1401,7 @@ mod tests {
             worktree: None,
         };
         let views = Views {
+            unchangeable: false,
             repository: true,
             panel: [true; PANEL_ACTION_COUNT],
             claims: cate_model::EDITOR_DEFINITION.claims,

@@ -9,9 +9,9 @@ use super::{
     canvas::{PanelAction, RunRename},
     design::{At, Menu, MenuRow, Picked, close_menu, menu_shows, show_menu},
     palette::ShellCommand,
-    shell::SettingsPage,
     sidebar_panels::OpenPanels,
     worker::{Request, Screen},
+    workspace_sections::{ComputerAction, computer_actions},
 };
 use cate_desktop::DesktopWorkspace;
 use cate_model::PanelId;
@@ -26,7 +26,7 @@ use gpui_kit::{
     div,
     prelude::*,
 };
-use std::{path::PathBuf, rc::Rc};
+use std::rc::Rc;
 
 const CARD_MENU: &str = "agent-card-menu";
 
@@ -36,8 +36,8 @@ pub(super) enum MenuTarget {
     Panel(PanelId),
     /// Two or more selected workspace rows (legacy bulk menu).
     Selection(usize),
-    /// A workspace running in the background.
-    Background(PathBuf),
+    /// A computer's heading, by its key.
+    Computer(String),
 }
 
 /// A panel row's title edited in place; Enter or leaving the field
@@ -53,14 +53,11 @@ pub(super) struct PanelRename {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Item {
-    OpenWorkspace,
     SelectWorkspace,
-    Share,
-    WorkspaceSettings,
     CopyDirectory,
     CloseAllPanels,
-    CloseWorkspace,
-    CloseSelected,
+    RemoveWorkspace,
+    RemoveSelected,
     RenameWorkspace,
 }
 
@@ -68,7 +65,6 @@ enum Item {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RowAction {
     Share,
-    Settings,
     CloseAllPanels,
 }
 
@@ -76,28 +72,25 @@ pub(super) enum RowAction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum WorkspaceCommand {
     Rename,
-    Settings,
     CopyDirectory,
     CloseAllPanels,
-    Close,
+    Remove,
 }
 
 impl WorkspaceCommand {
-    pub(super) const ALL: [Self; 5] = [
+    pub(super) const ALL: [Self; 4] = [
         Self::Rename,
-        Self::Settings,
         Self::CopyDirectory,
         Self::CloseAllPanels,
-        Self::Close,
+        Self::Remove,
     ];
 
     fn item(self) -> Item {
         match self {
             Self::Rename => Item::RenameWorkspace,
-            Self::Settings => Item::WorkspaceSettings,
             Self::CopyDirectory => Item::CopyDirectory,
             Self::CloseAllPanels => Item::CloseAllPanels,
-            Self::Close => Item::CloseWorkspace,
+            Self::Remove => Item::RemoveWorkspace,
         }
     }
 
@@ -106,8 +99,13 @@ impl WorkspaceCommand {
     }
 
     /// Whether it can run on the shown `workspace`, as its menu shows it.
-    pub(super) fn available(self, workspace: &DesktopWorkspace, panels: bool) -> bool {
-        workspace_items(true, true, working_directory(workspace).is_some(), panels)
+    pub(super) fn available(
+        self,
+        workspace: &DesktopWorkspace,
+        panels: bool,
+        changeable: bool,
+    ) -> bool {
+        workspace_items(true, true, working_directory(workspace).is_some(), panels, changeable)
             .concat()
             .contains(&(self.item(), true))
     }
@@ -116,46 +114,34 @@ impl WorkspaceCommand {
 impl Item {
     fn label(self) -> &'static str {
         match self {
-            Self::OpenWorkspace => "Open Workspace",
             Self::SelectWorkspace => "Select Workspace",
-            Self::Share => "Share Workspace…",
-            Self::WorkspaceSettings => "Workspace Settings…",
             Self::CopyDirectory => "Copy Working Directory",
             Self::CloseAllPanels => "Close All Panels",
-            Self::CloseWorkspace => "Close Workspace",
-            Self::CloseSelected => "Close Selected Workspaces",
+            Self::RemoveWorkspace => "Remove Workspace…",
+            Self::RemoveSelected => "Remove Workspaces…",
             Self::RenameWorkspace => "Rename Workspace",
-        }
-    }
-
-    /// The command whose key the row shows.
-    fn command(self) -> Option<ShellCommand> {
-        match self {
-            Self::Share => Some(ShellCommand::ShareWorkspace),
-            _ => None,
         }
     }
 }
 
 /// A workspace row's menu in Electron's order, each item with whether it is
-/// enabled. Share opens a closed workspace first; what else acts on a
-/// workspace's contents needs it `open`. All of them show it.
+/// enabled. What acts on a workspace's contents needs it `open`; its computer
+/// renames and removes it, so that has to be connected (`changeable`).
 fn workspace_items(
     shown: bool,
     open: bool,
     directory: bool,
     panels: bool,
+    changeable: bool,
 ) -> Vec<Vec<(Item, bool)>> {
     vec![
         vec![(Item::SelectWorkspace, !shown)],
         vec![
-            (Item::Share, true),
-            (Item::RenameWorkspace, true),
-            (Item::WorkspaceSettings, open),
+            (Item::RenameWorkspace, changeable),
             (Item::CopyDirectory, open && directory),
             (Item::CloseAllPanels, open && panels),
         ],
-        vec![(Item::CloseWorkspace, true)],
+        vec![(Item::RemoveWorkspace, changeable)],
     ]
 }
 
@@ -206,6 +192,42 @@ impl WorkspacesView {
         renaming
     }
 
+    /// What a computer's state lets a person do about it.
+    fn computer_menu(&self, key: &str, cx: &mut Context<Self>) -> Vec<Vec<MenuRow>> {
+        let history = &self.snapshot.history;
+        let Some(computer) = history
+            .sidebar
+            .iter()
+            .map(|one| &one.computer)
+            .find(|computer| computer.key == key)
+        else {
+            return Vec::new();
+        };
+        let rows = computer_actions(computer)
+            .into_iter()
+            .map(|action| {
+                let key = key.to_owned();
+                MenuRow::new(
+                    action.label(),
+                    action.label(),
+                    cx.listener(move |view, _: &Picked, window, cx| {
+                        match action {
+                            ComputerAction::PairAgain => {
+                                view.show_join_field(Default::default(), cx)
+                            }
+                            ComputerAction::CheckForUpdates => view.check_for_updates(window, cx),
+                            ComputerAction::Reconnect => {
+                                view.request(Request::WakeComputer(key.clone()), cx)
+                            }
+                        }
+                        cx.notify();
+                    }),
+                )
+            })
+            .collect();
+        vec![rows]
+    }
+
     fn shown_document_panels(&self) -> Vec<PanelId> {
         match &self.snapshot.screen {
             Screen::Workspace {
@@ -239,6 +261,7 @@ impl WorkspacesView {
                     self.is_open(workspace),
                     working_directory(workspace).is_some(),
                     self.has_panels(workspace),
+                    self.snapshot.history.changeable(workspace),
                 ),
             ),
             MenuTarget::Panel(panel) => {
@@ -254,22 +277,17 @@ impl WorkspacesView {
                 });
                 return ("Panel Menu", groups.unwrap_or_default());
             }
-            MenuTarget::Background(_) => {
-                ("Workspace Menu", vec![vec![(Item::OpenWorkspace, true)]])
-            }
             MenuTarget::Selection(_) => {
-                ("Workspaces Menu", vec![vec![(Item::CloseSelected, true)]])
+                ("Workspaces Menu", vec![vec![(Item::RemoveSelected, true)]])
             }
+            MenuTarget::Computer(key) => return ("Computer Menu", self.computer_menu(key, cx)),
         };
         let row = |(item, enabled): (Item, bool)| {
             let label: gpui_kit::SharedString = match &target {
-                MenuTarget::Selection(count) => format!("Close {count} Workspaces").into(),
+                MenuTarget::Selection(count) => format!("Remove {count} Workspaces…").into(),
                 _ => item.label().into(),
             };
             let target = target.clone();
-            let keys = item.command().map(|command| {
-                Box::new(super::app_menu::RunCommand(command)) as Box<dyn gpui_kit::Action>
-            });
             MenuRow::new(
                 item.label(),
                 label,
@@ -278,7 +296,6 @@ impl WorkspacesView {
                     cx.notify();
                 }),
             )
-            .keys(keys)
             .enabled(enabled)
         };
         let groups = groups
@@ -296,21 +313,12 @@ impl WorkspacesView {
         cx: &mut Context<Self>,
     ) {
         match (target, item) {
-            (MenuTarget::Background(root), Item::OpenWorkspace) => {
-                self.request(Request::Open(root.clone()), cx)
-            }
-            (MenuTarget::Selection(_), _) => self.close_selected_workspaces(window, cx),
+            (MenuTarget::Selection(_), _) => self.remove_selected_workspaces(window, cx),
             (MenuTarget::Workspace(workspace), Item::RenameWorkspace) => {
                 self.begin_workspace_rename(workspace.clone(), window, cx)
             }
             (MenuTarget::Workspace(workspace), Item::SelectWorkspace) => {
                 self.switch_workspace(workspace.clone(), cx)
-            }
-            (MenuTarget::Workspace(workspace), Item::Share) => {
-                self.run_on_row(workspace, RowAction::Share, window, cx)
-            }
-            (MenuTarget::Workspace(workspace), Item::WorkspaceSettings) => {
-                self.run_on_row(workspace, RowAction::Settings, window, cx)
             }
             (MenuTarget::Workspace(workspace), Item::CopyDirectory) => {
                 if let Some(directory) = working_directory(workspace) {
@@ -320,8 +328,8 @@ impl WorkspacesView {
             (MenuTarget::Workspace(workspace), Item::CloseAllPanels) => {
                 self.run_on_row(workspace, RowAction::CloseAllPanels, window, cx)
             }
-            (MenuTarget::Workspace(workspace), Item::CloseWorkspace) => {
-                self.close_workspaces(vec![workspace.clone()], window, cx);
+            (MenuTarget::Workspace(workspace), Item::RemoveWorkspace) => {
+                self.remove_workspaces(vec![workspace.clone()], window, cx);
             }
             _ => {}
         }
@@ -367,7 +375,6 @@ impl WorkspacesView {
             RowAction::Share => {
                 self.run_palette_entry(command(ShellCommand::ShareWorkspace), window, cx)
             }
-            RowAction::Settings => self.show_settings(Some(SettingsPage::Availability), cx),
             RowAction::CloseAllPanels => {
                 let panels = self.shown_document_panels();
                 if let Some((_, canvas)) = &self.canvas {
@@ -585,8 +592,8 @@ mod tests {
     }
 
     #[test]
-    fn workspace_menu_follows_the_legacy_order_and_acts_on_any_open_workspace() {
-        let shown = workspace_items(true, true, true, true);
+    fn workspace_menu_follows_electrons_order_and_needs_its_computer_to_change_it() {
+        let shown = workspace_items(true, true, true, true, true);
         let labels: Vec<_> = shown
             .iter()
             .map(|group| {
@@ -601,32 +608,32 @@ mod tests {
             [
                 vec!["Select Workspace"],
                 vec![
-                    "Share Workspace…",
                     "Rename Workspace",
-                    "Workspace Settings…",
                     "Copy Working Directory",
                     "Close All Panels",
                 ],
-                vec!["Close Workspace"],
+                vec!["Remove Workspace…"],
             ]
         );
         assert!(!enabled(&shown, Item::SelectWorkspace));
-        let open = workspace_items(false, true, true, true);
-        let closed = workspace_items(false, false, true, false);
-        assert!(enabled(&open, Item::Share) && enabled(&closed, Item::Share));
-        for item in [
-            Item::WorkspaceSettings,
-            Item::CopyDirectory,
-            Item::CloseAllPanels,
-        ] {
+        let open = workspace_items(false, true, true, true, true);
+        let closed = workspace_items(false, false, true, false, true);
+        for item in [Item::CopyDirectory, Item::CloseAllPanels] {
             assert!(enabled(&open, item), "{item:?}");
             assert!(!enabled(&closed, item), "{item:?}");
         }
-        assert!(enabled(&closed, Item::SelectWorkspace));
-        assert!(enabled(&closed, Item::CloseWorkspace));
-        assert!(enabled(&closed, Item::RenameWorkspace));
+        for item in [
+            Item::SelectWorkspace,
+            Item::RemoveWorkspace,
+            Item::RenameWorkspace,
+        ] {
+            assert!(enabled(&closed, item), "{item:?}");
+        }
+        let away = workspace_items(false, true, true, true, false);
+        assert!(!enabled(&away, Item::RemoveWorkspace));
+        assert!(!enabled(&away, Item::RenameWorkspace));
         assert!(!enabled(
-            &workspace_items(true, true, false, false),
+            &workspace_items(true, true, false, false, true),
             Item::CopyDirectory
         ));
     }

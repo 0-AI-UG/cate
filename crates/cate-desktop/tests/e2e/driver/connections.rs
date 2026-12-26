@@ -112,11 +112,7 @@ fn a_launch_connects_again_to_a_listed_workspace_that_runs() {
             }
         }));
     let mut runtime = start_engine(&mut serve);
-    app.wait_for("the running folder", |app| {
-        app.find_in("Running in background", "AXButton", "Open other")
-    });
-    app.click("AXButton", "Open other");
-    app.click("AXButton", "Trust and open");
+    app.trust_folder(&other);
     let in_section = |app: &mut App, section: &str| {
         let elements = app.elements();
         let start = elements.iter().position(|e| e.label == section)?;

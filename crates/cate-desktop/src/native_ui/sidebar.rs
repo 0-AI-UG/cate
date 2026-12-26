@@ -17,9 +17,9 @@ use super::{
     shell::{EmptyOverlay, SettingsPage, drag_window},
     sidebar_menu::{MenuTarget, RowAction, working_directory},
     sidebar_panels::{OpenPanels, PanelMark, folded_icons},
-    worker::{RepositoryIntent, Request, SavedWorkspaceAction, Screen, WorkspaceHistory},
+    worker::{RepositoryIntent, Request, SavedWorkspaceAction, Screen},
     workspace_label,
-    workspace_sections::{Section, sections},
+    workspace_sections::{Section, groups, window_connection},
     workspace_usage::UsageIntent,
 };
 use crate::native_ui::design::ui_px;
@@ -330,92 +330,25 @@ fn panel_icon(kind: PanelKind, mark: &PanelMark) -> AnyElement {
     }
 }
 
-/// A workspace that is not on this computer: its glyph and what its pill says.
-fn elsewhere(workspace: &DesktopWorkspace) -> Option<(Glyph, &'static str)> {
-    match workspace {
-        DesktopWorkspace::Local(_) => None,
-        DesktopWorkspace::Remote { .. } => Some((Glyph::Server, "Workspace on another computer")),
-        DesktopWorkspace::Direct { .. } => Some((
-            Glyph::Globe,
-            "Shared workspace, running on another computer",
-        )),
-    }
-}
-
-/// Legacy `WorkspaceGlyph`: a folder here, a server for another computer and
-/// a globe for a shared workspace.
-fn workspace_glyph(workspace: &DesktopWorkspace, theme: &design::Palette) -> gpui_kit::Div {
-    let shared = matches!(workspace, DesktopWorkspace::Direct { .. });
-    let glyph = elsewhere(workspace).map_or(Glyph::Folder, |(glyph, _)| glyph);
-    let slot = div()
+fn workspace_glyph(theme: &design::Palette) -> gpui_kit::Div {
+    div()
         .size(ui_px(20.0))
         .flex_none()
         .flex()
         .items_center()
-        .justify_center();
-    if shared {
-        slot.rounded(ui_px(4.0))
-            .bg(theme.text_primary.opacity(0.1))
-            .child(
-                design::icon(glyph)
-                    .size(ui_px(13.0))
-                    .text_color(theme.text_primary),
-            )
-    } else {
-        slot.child(
-            design::icon(glyph)
+        .justify_center()
+        .child(
+            design::icon(Glyph::Folder)
                 .size(ui_px(15.0))
                 .text_color(theme.text_muted),
         )
-    }
 }
 
-/// The computer a workspace runs on, beside its name.
-fn place_pill(
-    index: usize,
-    workspace: &DesktopWorkspace,
-    history: &WorkspaceHistory,
-    theme: &design::Palette,
-) -> Option<AnyElement> {
-    let (glyph, title) = elsewhere(workspace)?;
-    let name = history.computer(workspace)?;
-    let pill = div()
-        .id(("sidebar-workspace-place", index))
-        .max_w(ui_px(112.0))
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap_1()
-        .rounded_full()
-        .bg(theme.text_primary.opacity(0.08))
-        .px(ui_px(6.0))
-        .py(ui_px(2.0))
-        .text_size(ui_px(10.0))
-        .text_color(theme.text_secondary)
-        .tip(title)
-        .child(design::icon(glyph).size(ui_px(10.0)).flex_none())
-        .child(div().min_w_0().truncate().child(name));
-    Some(pill.into_any_element())
-}
-
-/// A workspace's row and what it shows below. One that runs on another
-/// computer stands out as a tinted card with a line on its left.
-fn workspace_card(
-    workspace: &DesktopWorkspace,
-    row: AnyElement,
-    expanded: Option<AnyElement>,
-    theme: &design::Palette,
-) -> AnyElement {
+/// A workspace's row and what it shows below.
+fn workspace_card(row: AnyElement, expanded: Option<AnyElement>) -> AnyElement {
     div()
         .flex()
         .flex_col()
-        .when(elsewhere(workspace).is_some(), |card| {
-            card.my(ui_px(2.0))
-                .rounded(ui_px(RADIUS))
-                .border_l_2()
-                .border_color(theme.text_primary.opacity(0.3))
-                .bg(theme.text_primary.opacity(0.04))
-        })
         .child(row)
         .children(expanded)
         .into_any_element()
@@ -688,8 +621,16 @@ impl WorkspacesView {
             .when(self.sidebar_selection.len() < 2, |row| {
                 row.on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
             })
-            .drag_over::<super::sidebar_selection::WorkspaceDrag>(move |row, _, _, _| {
-                row.border_t_2().border_color(drop_line)
+            .drag_over::<super::sidebar_selection::WorkspaceDrag>({
+                // Rows drag only within their computer.
+                let computer = workspace.computer_key();
+                move |row, drag, _, _| {
+                    if drag.workspace.computer_key() == computer {
+                        row.border_t_2().border_color(drop_line)
+                    } else {
+                        row
+                    }
+                }
             })
             .on_drop(cx.listener(
                 move |view, drag: &super::sidebar_selection::WorkspaceDrag, _, cx| {
@@ -709,7 +650,7 @@ impl WorkspacesView {
             )
             .when_some(folded, |row, folded| row.aria_expanded(!folded))
             .child(match folded {
-                None => workspace_glyph(workspace, &theme).into_any_element(),
+                None => workspace_glyph(&theme).into_any_element(),
                 Some(folded) => {
                     let workspace = workspace.clone();
                     div()
@@ -722,7 +663,7 @@ impl WorkspacesView {
                         })
                         .flex_none()
                         .cursor_pointer()
-                        .child(workspace_glyph(&workspace, &theme))
+                        .child(workspace_glyph(&theme))
                         .on_click(cx.listener(move |view, _, _, cx| {
                             cx.stop_propagation();
                             view.toggle_folded(&workspace, cx);
@@ -753,7 +694,10 @@ impl WorkspacesView {
                                 let modifiers = event.modifiers();
                                 let selecting =
                                     modifiers.shift || modifiers.platform || modifiers.control;
-                                if selecting || (!current && event.click_count() < 2) {
+                                if selecting
+                                    || (!current && event.click_count() < 2)
+                                    || !view.snapshot.history.changeable(&renamed)
+                                {
                                     return;
                                 }
                                 cx.stop_propagation();
@@ -765,8 +709,7 @@ impl WorkspacesView {
                     }),
             )
             .children(self.row_status(workspace, cx))
-            .children(place_pill(index, workspace, &self.snapshot.history, &theme))
-            .children(self.sharing_spot(index, workspace, cx))
+                        .children(self.presence_spot(index, workspace, cx))
             .child(more_button(index, workspace, cx))
             .into_any_element()
     }
@@ -776,6 +719,34 @@ impl WorkspacesView {
         let mut kept = self.snapshot.kept.values();
         self.workspace_on_canvas() == Some(workspace)
             || kept.any(|kept| kept.workspace == *workspace)
+    }
+
+    /// Who else is in a workspace: an open one's own people, with its share
+    /// button, else whom its computer says is there.
+    fn presence_spot(
+        &self,
+        index: usize,
+        workspace: &DesktopWorkspace,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        if let Some(spot) = self.sharing_spot(index, workspace, cx) {
+            return Some(spot);
+        }
+        let there: Vec<_> = self
+            .snapshot
+            .history
+            .devices(workspace)
+            .iter()
+            .map(|device| (device.name.clone(), true))
+            .collect();
+        (!there.is_empty()).then(|| {
+            super::presence_chrome::visitors(
+                SharedString::from(format!("visitors-{}", workspace_label(workspace))),
+                "Also here",
+                &there,
+                cx,
+            )
+        })
     }
 
     /// Who else is in an open workspace or can join it.
@@ -892,44 +863,33 @@ impl WorkspacesView {
         if let Some(folder) = shown.filter(|shown| !listed.contains(shown) && matches(shown)) {
             let row = self.workspace_row(listed.len(), folder, true, true, cx);
             let expanded = self.below_row(folder, cx);
-            workspaces.push(workspace_card(folder, row, expanded, &theme));
+            workspaces.push(workspace_card(row, expanded));
         }
-        // One that did not open is shown and still not in use.
-        let in_use = shown.filter(|_| {
-            !matches!(
-                self.snapshot.screen,
-                Screen::OpeningRuntimeUpdate { .. }
-                    | Screen::OpeningFailed { .. }
-                    | Screen::RuntimeStopped { .. }
-            )
-        });
-        for (section, entries) in sections(
-            listed,
-            in_use,
-            &self.snapshot.kept,
-            tokio::time::Instant::now(),
-        ) {
-            let entries: Vec<_> = entries
-                .into_iter()
-                .filter(|index| matches(&listed[*index]))
-                .collect();
-            if entries.is_empty() {
+        let groups = groups(
+            &self.snapshot.history,
+            |workspace| window_connection(&self.snapshot.screen, &self.snapshot.kept, workspace),
+            std::time::Instant::now(),
+        );
+        for mut group in groups {
+            let empty = group.rows.is_empty();
+            group.rows.retain(|index| matches(&listed[*index]));
+            // While searching, a group without a match is not there.
+            if group.rows.is_empty() && (!empty || !query.trim().is_empty()) {
                 continue;
             }
-            let in_use = section != Section::NotConnected;
+            let reached = group.section != Section::NotConnected;
             let mut rows: Vec<AnyElement> = Vec::new();
-            if !self.section_collapsed(section) {
-                for index in entries {
-                    let workspace = &listed[index];
+            if !self.section_collapsed(&group.section) {
+                for index in &group.rows {
+                    let workspace = &listed[*index];
                     let current = Some(workspace) == shown;
-                    let row = self.workspace_row(index, workspace, current, in_use, cx);
+                    let row = self.workspace_row(*index, workspace, current, reached, cx);
                     let expanded = self.below_row(workspace, cx);
-                    rows.push(workspace_card(workspace, row, expanded, &theme));
+                    rows.push(workspace_card(row, expanded));
                 }
             }
-            workspaces.push(self.section(section, rows, cx));
+            workspaces.push(self.section(&group, rows, cx));
         }
-        workspaces.extend(self.background_section(&query, cx));
         // Until the list is read there is nothing to say about it.
         let empty = shown.is_none()
             && listed.is_empty()
@@ -1541,7 +1501,7 @@ mod tests {
     use cate_transport::machine::MachineTarget;
 
     #[test]
-    fn a_workspace_on_another_computer_shows_where_it_runs() {
+    fn a_workspace_on_another_computer_is_known_by_that_computers_name() {
         let remote = |target| DesktopWorkspace::Remote {
             target,
             folder: "/srv/project".into(),
@@ -1550,26 +1510,25 @@ mod tests {
         let wsl = remote(MachineTarget::Wsl {
             distribution: "Ubuntu".into(),
         });
-        let shared = DesktopWorkspace::Direct { scope: [7; 32] };
-        let history = WorkspaceHistory {
+        let shared = DesktopWorkspace::Direct {
+            scope: [7; 32],
+            workspace: None,
+        };
+        let history = super::super::workspace_list::WorkspaceHistory {
             computers: vec![(shared.clone(), "studio".into())],
             ..Default::default()
         };
-        let shown = |workspace: DesktopWorkspace| {
-            elsewhere(&workspace)
-                .map(|(glyph, _)| glyph)
-                .zip(history.computer(&workspace))
-        };
-        assert_eq!(shown(DesktopWorkspace::Local("/project".into())), None);
+        let computer = |workspace: DesktopWorkspace| history.computer(&workspace);
+        assert_eq!(computer(DesktopWorkspace::Local("/project".into())), None);
+        assert_eq!(computer(ssh), Some("user@build.example".into()));
+        assert_eq!(computer(wsl), Some("WSL: Ubuntu".into()));
+        assert_eq!(computer(shared), Some("studio".into()));
         assert_eq!(
-            shown(ssh),
-            Some((Glyph::Server, "user@build.example".into()))
-        );
-        assert_eq!(shown(wsl), Some((Glyph::Server, "WSL: Ubuntu".into())));
-        assert_eq!(shown(shared), Some((Glyph::Globe, "studio".into())));
-        assert_eq!(
-            shown(DesktopWorkspace::Direct { scope: [8; 32] }),
-            Some((Glyph::Globe, "Remote computer".into()))
+            computer(DesktopWorkspace::Direct {
+                scope: [8; 32],
+                workspace: None,
+            }),
+            Some("Remote computer".into())
         );
     }
 
