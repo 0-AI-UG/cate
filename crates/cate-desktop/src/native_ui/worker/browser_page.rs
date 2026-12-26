@@ -237,6 +237,8 @@ pub(super) struct BrowserPages {
     /// The page operation the running job performs.
     driving: Option<u64>,
     agent_clipboard: driven_press::AgentClipboard,
+    /// Page operations whose page is not drawn yet, and until when they wait.
+    held: Vec<(cate_protocol::browser_data_rpc::PageOperation, Instant)>,
     /// Settled page operations waiting to be reported.
     reports: Vec<(u64, PageOperationOutcome)>,
     /// Results of reading page operations waiting to be reported.
@@ -1786,6 +1788,7 @@ impl BrowserPages {
                 .filter(|work| work.navigation.is_none())
                 .filter_map(|work| work.refresh.next_draw())
                 .chain(self.automated.values().copied())
+                .chain(self.held.iter().map(|(_, until)| *until))
                 .min()
         } else {
             None

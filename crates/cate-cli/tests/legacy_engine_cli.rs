@@ -55,7 +55,8 @@ fn native_help_and_version_are_available_without_a_runtime() {
 fn each_declared_command_renders_its_native_synopsis_and_summary() {
     for spec in cate_protocol::external_api::COMMANDS {
         let [group, action] = spec.words;
-        let output = cate(&[group, action, "--help"]);
+        let words: Vec<_> = action.split(' ').collect();
+        let output = cate(&[&[group], &words[..], &["--help"]].concat());
         assert!(
             output.status.success(),
             "{group} {action}: {}",
@@ -114,7 +115,7 @@ fn native_browser_tab_group_rejects_bare_numeric_handles() {
 
 #[test]
 fn native_browser_exposes_snapshot_output_in_command_help() {
-    let controls = cate(&["browser", "tabs", "--help"]);
+    let controls = cate(&["browser", "tab", "list", "--help"]);
     assert!(controls.status.success(), "{}", stderr(&controls));
     let snapshot = cate(&["browser", "snapshot", "--help"]);
     assert!(snapshot.status.success(), "{}", stderr(&snapshot));
@@ -125,7 +126,8 @@ fn native_browser_exposes_snapshot_output_in_command_help() {
 fn native_each_visible_json_option_explains_its_output() {
     for spec in cate_protocol::external_api::COMMANDS {
         let [group, action] = spec.words;
-        let output = cate(&[group, action, "--help"]);
+        let words: Vec<_> = action.split(' ').collect();
+        let output = cate(&[&[group], &words[..], &["--help"]].concat());
         assert!(output.status.success());
         let help = stdout(&output);
         let option = help
@@ -915,6 +917,7 @@ mod caller {
                 target: None,
                 action: PageAction::Click {
                     at: PagePoint { x: 40, y: 80 },
+                    options: Default::default(),
                 },
             },
             BrowserDrive::reply(&reply).unwrap(),
@@ -1021,7 +1024,7 @@ mod caller {
         };
         for arguments in [
             &["browser", "tab", "select", "t2"][..],
-            &["browser", "select-tab", "2"],
+            &["browser", "tab", "select", "2"],
         ] {
             let output =
                 exchange::<BrowserEdit>(arguments, &request, BrowserEdit::reply(&reply).unwrap());
@@ -1198,6 +1201,7 @@ mod caller {
             target: Some("browser-panel".into()),
             action: PageAction::Click {
                 at: PagePoint { x: 1200, y: 80 },
+                options: Default::default(),
             },
         };
         let reply = BrowserDriveReply {

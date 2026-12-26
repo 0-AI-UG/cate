@@ -9,7 +9,7 @@ pub use press_key::PagePress;
 
 const MAX_URL_BYTES: usize = 8192;
 const MAX_TITLE_BYTES: usize = 1024;
-const MAX_DOWNLOAD_URL_BYTES: usize = 4096;
+pub const MAX_DOWNLOAD_URL_BYTES: usize = 4096;
 pub const MAX_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
 pub const MAX_BUFFERED_DOWNLOAD_BYTES: u64 = 2 * 1024 * 1024;
 pub const MAX_DOWNLOADS: usize = 64;
@@ -404,9 +404,11 @@ pub enum PageAction {
     Back,
     Forward,
     Reload,
-    /// A single primary-button click.
+    /// A click at a viewport point.
     Click {
         at: PagePoint,
+        #[serde(default)]
+        options: PageClick,
     },
     /// Text for the focused element. No control characters.
     Type {
@@ -436,6 +438,8 @@ pub enum PageAction {
     /// Click an element (scrolled into view first).
     ClickElement {
         target: PageTarget,
+        #[serde(default)]
+        options: PageClick,
     },
     /// Replace a field's text with real typing. Empty text clears it.
     Fill {
@@ -495,6 +499,12 @@ pub enum PageAction {
         accept: bool,
         text: Option<String>,
     },
+    /// Save `url`, relative to the page's address, or the page itself.
+    Download {
+        url: Option<String>,
+    },
+    /// The files the panel's pages save on the machine that shows them.
+    Downloads,
     /// The page's newest console messages.
     Console {
         level: PageConsoleLevel,
@@ -508,6 +518,41 @@ pub enum PageAction {
         limit: u16,
         clear: bool,
     },
+}
+
+/// How `cate browser click` presses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PageClick {
+    pub button: PageClickButton,
+    /// 2 for a double click.
+    pub count: u8,
+    /// How long to wait for the element.
+    pub timeout_ms: Option<u32>,
+}
+
+impl Default for PageClick {
+    fn default() -> Self {
+        Self {
+            button: PageClickButton::Left,
+            count: 1,
+            timeout_ms: None,
+        }
+    }
+}
+
+impl PageClick {
+    pub fn valid(&self) -> bool {
+        (1..=3).contains(&self.count) && self.timeout_ms.is_none_or(|ms| ms <= MAX_PAGE_WAIT_MS)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PageClickButton {
+    Left,
+    Middle,
+    Right,
 }
 
 /// Which console messages `cate browser console` prints.
@@ -600,6 +645,10 @@ pub enum PageWait {
     Text {
         text: String,
     },
+    /// The address matches `pattern`, in which `*` stands for any text.
+    Url {
+        pattern: String,
+    },
     Element {
         target: PageTarget,
         state: PageElementState,
@@ -635,10 +684,14 @@ impl PageAction {
                     && target.as_ref().is_none_or(PageTarget::valid)
             }
             Self::Press { press } => press.valid(),
+            Self::Click { options, .. } => options.valid(),
+            Self::Download { url } => url
+                .as_deref()
+                .is_none_or(|url| bounded_text(url, MAX_DOWNLOAD_URL_BYTES)),
             Self::Back
             | Self::Forward
             | Self::Reload
-            | Self::Click { .. }
+            | Self::Downloads
             | Self::Screenshot
             | Self::Drag { .. } => true,
             Self::Hover { target } | Self::Check { target, .. } => target.valid(),
@@ -676,7 +729,7 @@ impl PageAction {
                         .is_none_or(|id| bounded_text(id, MAX_PAGE_LOCATOR_BYTES))
             }
             Self::Find { locator } => locator.valid(),
-            Self::ClickElement { target } => target.valid(),
+            Self::ClickElement { target, options } => target.valid() && options.valid(),
             Self::Fill { target, text } => {
                 target.valid()
                     && text.len() <= MAX_PAGE_TYPE_BYTES
@@ -694,6 +747,7 @@ impl PageAction {
                 (1..=MAX_PAGE_WAIT_MS).contains(timeout_ms)
                     && match condition {
                         PageWait::Text { text } => bounded_text(text, MAX_PAGE_LOCATOR_BYTES),
+                        PageWait::Url { pattern } => bounded_text(pattern, MAX_PAGE_LOCATOR_BYTES),
                         PageWait::Element { target, .. } => target.valid(),
                     }
             }

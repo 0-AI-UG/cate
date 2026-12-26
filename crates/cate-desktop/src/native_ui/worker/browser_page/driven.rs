@@ -10,12 +10,17 @@ use cate_desktop::{
 use cate_protocol::{
     browser_data_rpc::{
         DrivenPage, DrivenPages, MAX_DRIVEN_PAGES, PageAction, PageOperationOutcome,
+        PageOperationResult, PageResult,
     },
-    browser_host::{MAX_PAGE_KEY_TEXT_BYTES, PageHistoryDirection, PageKey},
+    browser_host::{
+        MAX_PAGE_KEY_TEXT_BYTES, PageDownload, PageDownloadState, PageHistoryDirection, PageKey,
+    },
 };
 use std::{io, sync::Arc, time::Duration};
 use tokio::time::{Instant, timeout, timeout_at};
 
+/// How long an operation waits for its page to be drawn.
+const DRAWN_WAIT: Duration = Duration::from_secs(3);
 const UPLOAD_PREPARE_TIMEOUT: Duration = Duration::from_secs(6);
 const UPLOAD_ACTION_TIMEOUT: Duration = Duration::from_secs(9);
 
@@ -26,6 +31,8 @@ pub(super) struct DrivenInput {
     pub action: PageAction,
     upload: Option<PreparedUpload>,
     clipboard: AgentClipboard,
+    /// The workspace is on this computer, so paths here mean something to it.
+    local: bool,
 }
 
 struct PreparedUpload {
@@ -53,10 +60,13 @@ impl BrowserPages {
                 .map(|(demand, _)| driven_page(demand))
                 .collect(),
         });
-        while let Some(operation) = connection
-            .client_mut()
-            .and_then(|client| client.take_browser_page_operation())
-        {
+        let now = Instant::now();
+        let mut queued = std::mem::take(&mut self.held);
+        queued.extend(std::iter::from_fn(|| {
+            let operation = connection.client_mut()?.take_browser_page_operation()?;
+            Some((operation, now + DRAWN_WAIT))
+        }));
+        for (operation, drawn_by) in queued {
             let id = operation.id;
             let Some((demand, url)) = shown
                 .iter()
@@ -73,12 +83,17 @@ impl BrowserPages {
                 self.reports.push((id, PageOperationOutcome::NoRenderer));
                 continue;
             };
-            if let Some(outcome) = work.drive(id, demand, url, operation.action) {
-                self.reports.push((id, outcome));
+            if let Some(outcome) = work.drive(id, demand, url, operation.action.clone()) {
+                // A page that just got another size or address is drawn soon.
+                match outcome == PageOperationOutcome::NoRenderer && now < drawn_by {
+                    true => self.held.push((operation, drawn_by)),
+                    false => self.reports.push((id, outcome)),
+                }
                 continue;
             }
             let driven = work.driven.as_mut().expect("accepted page operation");
             driven.clipboard = self.agent_clipboard.clone();
+            driven.local = matches!(connection, DesktopWorkspaceConnection::Local(_));
             self.automated.insert(
                 (demand.panel.clone(), demand.tab),
                 Instant::now() + super::AUTOMATION_DRAW_GRACE,
@@ -141,6 +156,44 @@ impl BrowserPages {
     }
 }
 
+/// `url` as the page at `page` means it, if a page may download it.
+fn download_address(page: &str, url: Option<&str>) -> Option<String> {
+    let page = url::Url::parse(page).ok()?;
+    let wanted = match url {
+        Some(url) => page.join(url).ok()?,
+        None => page,
+    };
+    matches!(wanted.scheme(), "http" | "https").then(|| wanted.into())
+}
+
+/// The newest first, as the Electron app prints them. File names are a site's.
+fn download_list<'a>(
+    downloads: impl DoubleEndedIterator<Item = &'a PageDownload>,
+    local: bool,
+) -> String {
+    let rows: Vec<_> = downloads
+        .rev()
+        .map(|download| {
+            let state = match download.state {
+                PageDownloadState::Progressing => "progressing",
+                PageDownloadState::Completed => "completed",
+                PageDownloadState::Cancelled => "cancelled",
+                PageDownloadState::Interrupted => "interrupted",
+            };
+            let clean = |text: &str| text.replace(char::is_control, " ");
+            let path = match local {
+                true => clean(&download.path),
+                false => "-".into(),
+            };
+            format!("{state}\t{}\t{path}", clean(&download.filename))
+        })
+        .collect();
+    if rows.is_empty() {
+        return "(no downloads)".into();
+    }
+    format!("STATE\tFILE\tPATH\n{}", rows.join("\n"))
+}
+
 pub(super) fn driven_page(demand: &BrowserCanvasDemand) -> DrivenPage {
     DrivenPage {
         panel: demand.panel.clone(),
@@ -175,7 +228,7 @@ impl PageWork {
         }
         let inside = |x, y| demand.contains(x, y);
         match &action {
-            PageAction::Click { at } if !inside(at.x, at.y) => {
+            PageAction::Click { at, .. } if !inside(at.x, at.y) => {
                 return Some(PageOperationOutcome::Refused);
             }
             _ => {}
@@ -187,6 +240,7 @@ impl PageWork {
             action,
             upload: None,
             clipboard: AgentClipboard::default(),
+            local: false,
         });
         None
     }
@@ -201,6 +255,38 @@ impl PageWork {
     ) -> Option<(BrowserCanvasDemand, u64, ScheduledInput)> {
         let driven = self.driven.take()?;
         let frame = driven.demand.frame(generation);
+        if let PageAction::Download { url } = &driven.action {
+            let (id, wanted) = (driven.id, download_address(&driven.url, url.as_deref()));
+            let task = async move {
+                let Some(wanted) = wanted else {
+                    return Ok(JobOutcome::Answered(
+                        id,
+                        super::semantic::failed("only http and https addresses can be downloaded"),
+                    ));
+                };
+                Ok(match source.download(&launch, &frame, wanted).await? {
+                    PageScrollOutcome::Applied => {
+                        JobOutcome::Answered(id, PageOperationResult::Done { result: None })
+                    }
+                    outcome => JobOutcome::Driven(id, outcome, false),
+                })
+            };
+            return Some((driven.demand, id, Box::pin(task)));
+        }
+        if driven.action == PageAction::Downloads {
+            let (id, local, panel) = (driven.id, driven.local, driven.demand.panel.clone());
+            let task = async move {
+                let downloads = source.downloads_of(&launch, &panel).await?;
+                let text = download_list(downloads.iter().map(|one| &one.download), local);
+                Ok(JobOutcome::Answered(
+                    id,
+                    PageOperationResult::Done {
+                        result: Some(PageResult::Text { text }),
+                    },
+                ))
+            };
+            return Some((driven.demand, id, Box::pin(task)));
+        }
         if super::semantic::is_semantic(&driven.action) {
             let (id, action) = (driven.id, driven.action);
             let (width, height) = (driven.demand.width, driven.demand.height);
@@ -286,7 +372,9 @@ async fn run(
                 .await
         }
         PageAction::Reload => source.reload(launch, frame).await,
-        PageAction::Click { at } => source.click(launch, frame, at.x, at.y).await,
+        PageAction::Click { at, options } => {
+            super::semantic::click(source, launch, frame, (at.x, at.y), options).await
+        }
         PageAction::Press { press: key } => press(source, launch, frame, key, clipboard).await,
         PageAction::Type { text } => {
             for chunk in chunks(&text) {
@@ -316,7 +404,9 @@ async fn run(
         | PageAction::Upload { .. }
         | PageAction::Dialog { .. }
         | PageAction::Console { .. }
-        | PageAction::Network { .. } => Ok(PageScrollOutcome::Busy),
+        | PageAction::Network { .. }
+        | PageAction::Download { .. }
+        | PageAction::Downloads => Ok(PageScrollOutcome::Busy),
     }
 }
 
@@ -382,6 +472,7 @@ mod tests {
         work.refresh.changed_only = true;
         let outside = PageAction::Click {
             at: PagePoint { x: 100, y: 0 },
+            options: Default::default(),
         };
         assert_eq!(
             work.drive(2, &demand, "http://localhost/", outside),
@@ -407,6 +498,7 @@ mod tests {
         let url = "http://localhost/";
         let click = PageAction::Click {
             at: PagePoint { x: 20, y: 20 },
+            options: Default::default(),
         };
         assert_eq!(work.drive(1, &demand, url, click.clone()), None);
         assert_eq!(
@@ -445,6 +537,7 @@ mod tests {
 
         let click = PageAction::Click {
             at: PagePoint { x: 570, y: 430 },
+            options: Default::default(),
         };
         assert_eq!(
             work.drive(1, &returned, url, click.clone()),
@@ -474,6 +567,7 @@ mod tests {
         work.refresh.finish(&current, PullOutcome::Frame, now);
         let click = PageAction::Click {
             at: PagePoint { x: 20, y: 20 },
+            options: Default::default(),
         };
         assert_eq!(work.drive(17, &current, url, click.clone()), None);
 

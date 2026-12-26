@@ -3,7 +3,10 @@
 //! the workspace document under a reserved author. Loading the page is the
 //! driving client's work, so the reply reports navigation intent only.
 use super::{CallerService, auth_error, error};
-use cate_model::{BrowserPanelState, BrowserTabOperation, MAX_BROWSER_TABS};
+use cate_model::{
+    Batch, BrowserPanelState, BrowserTabOperation, Document, MAX_BROWSER_TABS, Operation, PanelId,
+    node_minimum,
+};
 use cate_protocol::{
     DocumentCommandError as CommandError, Reply, RpcErrorCode, RpcMethod, external_api as api,
 };
@@ -22,6 +25,7 @@ impl CallerService {
             api::BrowserEditAction::SelectTab { .. } => api::BROWSER_SELECT_TAB,
             api::BrowserEditAction::CloseTab { .. } => api::BROWSER_CLOSE_TAB,
             api::BrowserEditAction::SetViewport { .. } => api::BROWSER_VIEWPORT,
+            api::BrowserEditAction::Resize { .. } => api::BROWSER_RESIZE,
         };
         let state = match self.trust.caller_target(&self.token, command).await {
             Ok(state) => state,
@@ -66,6 +70,31 @@ impl CallerService {
         else {
             return error(RpcErrorCode::Internal);
         };
+        if let api::BrowserEditAction::Resize { width, height } = request.action {
+            let outcome = match self
+                .resize_browser(&document.document, &panel.id, width, height)
+                .await
+            {
+                Ok(Ok(sequence)) => {
+                    return encode(
+                        &request,
+                        reply(
+                            sequence,
+                            api::BrowserEditOutcome::Applied {
+                                panel,
+                                source,
+                                tab: resolved.active_tab,
+                                active_tab: resolved.active_tab,
+                                tabs: resolved.tabs,
+                            },
+                        ),
+                    );
+                }
+                Ok(Err(reason)) => api::BrowserEditOutcome::Refused { panel, reason },
+                Err(_) => return error(RpcErrorCode::Gone),
+            };
+            return encode(&request, reply(document.sequence, outcome));
+        }
         let planned = match plan(&resolved, &request.action) {
             Ok(planned) => planned,
             Err(reason) => {
@@ -136,6 +165,42 @@ impl CallerService {
     }
 }
 
+impl CallerService {
+    /// Gives the canvas node that holds `panel` this size.
+    async fn resize_browser(
+        &self,
+        document: &Document,
+        panel: &PanelId,
+        width: u32,
+        height: u32,
+    ) -> Result<Result<u64, api::BrowserEditRefusal>, CommandError> {
+        let placed = document.canvases.iter().find_map(|(canvas, held)| {
+            held.nodes
+                .iter()
+                .find(|(_, node)| node.dock.panels().any(|held| held == panel))
+                .map(|(id, node)| (canvas.clone(), id.clone(), node))
+        });
+        let Some((canvas, node, held)) = placed else {
+            return Ok(Err(api::BrowserEditRefusal::Docked));
+        };
+        let minimum = node_minimum(&document.panels, &held.dock);
+        let size = (f64::from(width), f64::from(height));
+        if size.0 < minimum.width || size.1 < minimum.height {
+            return Ok(Err(api::BrowserEditRefusal::TooSmall));
+        }
+        let mut rect = held.rect;
+        (rect.width, rect.height) = size;
+        let applied = self
+            .document
+            .apply_as_caller(Batch {
+                operations: vec![Operation::SetNodeRect { canvas, node, rect }],
+                discard: Default::default(),
+            })
+            .await?;
+        Ok(Ok(applied.sequence))
+    }
+}
+
 /// The document operation for `action` against the resolved tabs.
 fn plan(
     state: &BrowserPanelState,
@@ -173,6 +238,7 @@ fn plan(
             expected: state.viewport,
             viewport: *viewport,
         },
+        api::BrowserEditAction::Resize { .. } => unreachable!("resizes no tab"),
     })
 }
 

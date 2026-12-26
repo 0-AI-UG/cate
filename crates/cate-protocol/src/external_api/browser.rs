@@ -126,6 +126,11 @@ pub enum BrowserEditAction {
     CloseTab {
         tab: Option<u64>,
     },
+    /// Give the panel's place on its canvas this size.
+    Resize {
+        width: u32,
+        height: u32,
+    },
     /// Lay pages out at the panel's size (compact) or a fixed viewport.
     SetViewport {
         viewport: cate_model::BrowserViewport,
@@ -145,6 +150,9 @@ impl BrowserEditRequest {
                 BrowserEditAction::OpenTab { url } => url.as_deref().is_none_or(valid_web_address),
                 BrowserEditAction::SelectTab { .. } | BrowserEditAction::CloseTab { .. } => true,
                 BrowserEditAction::SetViewport { viewport } => viewport.valid(),
+                BrowserEditAction::Resize { width, height } => {
+                    (1..=MAX_PANEL_SIDE).contains(width) && (1..=MAX_PANEL_SIDE).contains(height)
+                }
             }
     }
     pub fn panel_request(&self) -> PanelRequest {
@@ -154,6 +162,9 @@ impl BrowserEditRequest {
         }
     }
 }
+/// The longest side `cate browser resize` takes.
+pub const MAX_PANEL_SIDE: u32 = 20_000;
+
 /// Why a resolved Browser panel refused the edit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -164,6 +175,10 @@ pub enum BrowserEditRefusal {
     TabLimit,
     /// The panel changed while the edit was planned; retry against it.
     Changed,
+    /// The panel is in the window's dock and has no size of its own.
+    Docked,
+    /// Smaller than the panels of its place need.
+    TooSmall,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -236,7 +251,8 @@ impl BrowserEditReply {
                             BrowserEditAction::CloseTab { tab: wanted } => {
                                 wanted.is_none_or(|wanted| wanted == *tab) && changed.is_none()
                             }
-                            BrowserEditAction::SetViewport { .. } => *active_tab == *tab,
+                            BrowserEditAction::SetViewport { .. }
+                            | BrowserEditAction::Resize { .. } => *active_tab == *tab,
                         }
                 }
                 BrowserEditOutcome::Refused { panel, .. } => {

@@ -6,10 +6,14 @@ use super::driven::chunks;
 use cate_desktop::{DesktopBrowserPageSource, FrameDemand, PageLaunch, PageScrollOutcome};
 use cate_protocol::{
     browser_data_rpc::{
-        MAX_PAGE_FAILURE_BYTES, MAX_PAGE_IMAGE_BYTES, PageAction, PageConsoleLevel,
-        PageImageFormat, PageOperationResult, PagePoint, PageResult, PageTarget, ScrollDirection,
+        MAX_PAGE_FAILURE_BYTES, MAX_PAGE_IMAGE_BYTES, PageAction, PageClick, PageClickButton,
+        PageConsoleLevel, PageImageFormat, PageOperationResult, PagePoint, PageResult, PageTarget,
+        ScrollDirection,
     },
-    browser_host::{MAX_PAGE_SCROLL_DELTA, PageKey, PagePointer},
+    browser_host::{
+        MAX_PAGE_SCROLL_DELTA, PageKey, PageKeyModifiers, PageMouse, PageMouseAction,
+        PageMouseButton, PagePointer,
+    },
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -280,6 +284,37 @@ fn answered(reply: Reply) -> PageOperationResult {
     }
 }
 
+/// Presses as `options` say: the pointer moves there, then each press and
+/// release counts, so two of them make a double click.
+pub(super) async fn click(
+    source: &DesktopBrowserPageSource,
+    launch: &PageLaunch,
+    frame: &FrameDemand,
+    (x, y): (u16, u16),
+    options: PageClick,
+) -> io::Result<PageScrollOutcome> {
+    let button = match options.button {
+        PageClickButton::Left => PageMouseButton::Left,
+        PageClickButton::Middle => PageMouseButton::Middle,
+        PageClickButton::Right => PageMouseButton::Right,
+    };
+    if button == PageMouseButton::Left && options.count == 1 {
+        return source.click(launch, frame, x, y).await;
+    }
+    let event = |action| PageMouse {
+        action,
+        modifiers: PageKeyModifiers::default(),
+        x,
+        y,
+    };
+    let mut events = vec![event(PageMouseAction::Move)];
+    for _ in 0..options.count {
+        events.push(event(PageMouseAction::Down(button)));
+        events.push(event(PageMouseAction::Up(button)));
+    }
+    source.mouse(launch, frame, events).await
+}
+
 pub(super) async fn upload(
     source: &DesktopBrowserPageSource,
     launch: &PageLaunch,
@@ -406,9 +441,12 @@ pub(super) async fn run(
             )
             .await
         )),
-        PageAction::ClickElement { target } => {
+        PageAction::ClickElement { target, options } => {
+            let within = options
+                .timeout_ms
+                .map_or(ACTION_WAIT, |ms| Duration::from_millis(ms.into()));
             let reply = reply!(
-                page.until("locate", json!({ "target": target }), ACTION_WAIT, false)
+                page.until("locate", json!({ "target": target }), within, false)
                     .await
             );
             let (Some(x), Some(y), Some(inner)) = (reply.x, reply.y, reply.width) else {
@@ -420,7 +458,7 @@ pub(super) async fn run(
             if !(0.0..f64::from(width)).contains(&x) || !(0.0..f64::from(height)).contains(&y) {
                 return Ok(Ok(failed("the element's center is outside the viewport")));
             }
-            match source.click(launch, frame, x as u16, y as u16).await? {
+            match click(source, launch, frame, (x as u16, y as u16), options).await? {
                 PageScrollOutcome::Applied => PageOperationResult::Done {
                     result: click_notice(&page).await,
                 },

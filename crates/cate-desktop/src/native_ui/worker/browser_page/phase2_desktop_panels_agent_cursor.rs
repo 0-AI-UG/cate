@@ -95,6 +95,7 @@ async fn an_applied_browser_click_publishes_native_cursor_and_click_feedback() {
         Duration::from_secs(30),
         Box::pin(completes_driven_input_with_feedback(PageAction::Click {
             at: PagePoint { x: 80, y: 60 },
+            options: Default::default(),
         })),
     )
     .await

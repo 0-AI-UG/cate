@@ -2,6 +2,7 @@
 //! addresses are public, the sites are listeners on this machine.
 
 mod certificates;
+mod commands;
 mod web;
 
 use super::{App, artifact};
@@ -9,10 +10,10 @@ use serde_json::json;
 use std::{fs, io::Write, path::PathBuf, time::Instant};
 use web::{Answer, Request, Web};
 
-/// What a terminal runs: it reads the page as an agent does, when asked.
-const READER: &str = ": > \"$HOME/reads\"; while :; do if [ -e \"$HOME/look\" ]; then \
-     '{cli}' browser snapshot > \"$HOME/seen\" 2>&1; /bin/rm \"$HOME/look\"; \
-     fi; /bin/sleep 0.05; done";
+/// What a terminal runs: what it is asked to, as an agent does.
+const READER: &str = "export CATE='{cli}'; : > \"$HOME/reads\"; while :; do \
+     if [ -e \"$HOME/look\" ]; then /bin/sh \"$HOME/look\" > \"$HOME/seen\" 2>&1; \
+     /bin/rm \"$HOME/look\"; fi; /bin/sleep 0.05; done";
 
 /// The app on a network with one site behind these names, where every page goes
 /// through Cate. Names that start with `proxy.` are a proxy at port 3128, and
@@ -131,20 +132,30 @@ impl Public {
         self.app.click("AXRadioButton", "Browser");
     }
 
+    /// Runs this in the terminal and returns what it printed. Needs
+    /// `open_reader`.
+    fn run(&mut self, script: &str) -> String {
+        let home = self.app.fixture.root().join("home");
+        fs::write(home.join("asked"), script).unwrap();
+        fs::rename(home.join("asked"), home.join("look")).unwrap();
+        self.app.wait_for("the terminal to have run it", |_| {
+            (!home.join("look").exists()).then_some(())
+        });
+        fs::read_to_string(home.join("seen")).unwrap_or_default()
+    }
+
     /// Waits until the page has these words, and returns all it shows. Needs
     /// `open_reader`.
     fn read(&mut self, words: &str) -> String {
-        let home = self.app.fixture.root().join("home");
-        self.app
-            .wait_for(&format!("the page to say {words:?}"), |app| {
-                fs::write(home.join("look"), "").unwrap();
-                app.wait_for("the terminal to read the page", |_| {
-                    (!home.join("look").exists()).then_some(())
-                });
-                fs::read_to_string(home.join("seen"))
-                    .ok()
-                    .filter(|seen| seen.contains(words))
-            })
+        let mut seen = String::new();
+        for _ in 0..200 {
+            seen = self.run("\"$CATE\" browser snapshot\n");
+            if seen.contains(words) {
+                return seen;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("the page never said {words:?}: {seen}");
     }
 
     /// Waits until the site was asked for, or told, a line starting like this.
