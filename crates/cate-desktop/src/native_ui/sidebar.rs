@@ -1279,6 +1279,11 @@ impl WorkspacesView {
             ThreadAction::EndPeek => {}
             // The card may go away under the pointer, which then never leaves it.
             ThreadAction::Menu(..) => self.end_thread_peek(cx),
+            ThreadAction::Dismiss(workspace, panel) => {
+                self.end_thread_peek(cx);
+                self.threads.dismiss(workspace, panel);
+                cx.notify();
+            }
             ThreadAction::Reveal(workspace, _)
             | ThreadAction::AgentSettings(workspace)
             | ThreadAction::PanelMenu(workspace, ..)
@@ -1371,6 +1376,8 @@ impl WorkspacesView {
                     (CardAction::Close, None) => {}
                 }
             }
+            // Done above.
+            ThreadAction::Dismiss(..) => {}
             ThreadAction::ToggleAttention => {
                 self.toggle_tree_collapsed(ATTENTION_KEY, cx);
             }
