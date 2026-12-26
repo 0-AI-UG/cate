@@ -9,7 +9,7 @@ use cate_engine::{
 };
 use cate_model::{
     Axis, Batch, CanvasId, ClientId, Dock, DockId, NodeId, Operation, Panel, PanelId, PanelKind,
-    Placement, PlacementTarget, Rect, Relation, RelationId, WindowId,
+    Placement, PlacementTarget, Point, Rect, Relation, RelationId, WindowId,
 };
 use cate_protocol::{
     ClientDeclaration, DocumentCommandError, DocumentMutation, OperationKey,
@@ -867,7 +867,14 @@ async fn a_peer_observes_relation_creation_then_the_other_peers_label_kind_and_r
     )
     .await;
     assert_eq!(confirmed(&pair.b).document.relations[&id], context);
-    let updated = Relation { ..context.clone() };
+    // The line is bent from the other client.
+    let updated = Relation {
+        waypoint: Some(Point {
+            x: 1500.0,
+            y: 2100.0,
+        }),
+        ..context.clone()
+    };
     pair.change(
         Peer::B,
         vec![Operation::CompareRelation {
