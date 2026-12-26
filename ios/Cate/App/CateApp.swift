@@ -1,0 +1,145 @@
+// The iOS shell: native SwiftUI over the Rust client core (CoreHost). The home lists threads and
+// workspaces on one navigation stack that opens chats, workspaces and panels.
+// A pairing link (the QR code's
+// universal link scanned with the Camera app, or `cate://pair` from its web
+// page) opens the connect sheet; a notification opens its agent's chat.
+
+import SwiftUI
+
+@main
+struct CateApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+
+    var body: some Scene {
+        WindowGroup {
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--chat-scroll-fixture") {
+                ChatScrollFixture().environment(delegate.core)
+            } else {
+                appRoot
+            }
+            #else
+            appRoot
+            #endif
+        }
+    }
+
+    private var appRoot: some View {
+        RootView()
+            .environment(delegate.core)
+            .environment(delegate.notifier)
+    }
+}
+
+struct RootView: View {
+    @Environment(CoreHost.self) private var core
+    @Environment(Notifier.self) private var notifier
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var path = NavigationPath()
+    @State private var connecting: ConnectRequest?
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            HomeView(connect: connect)
+                .navigationDestination(for: String.self) { WorkspaceView(workspaceId: $0) }
+                .navigationDestination(for: DeviceSettingsRoute.self) { _ in DeviceSettingsView() }
+                .navigationDestination(for: ComputerRoute.self) { ComputerView(id: $0.id) }
+                .navigationDestination(for: SettingsRoute.self) { SettingsView(workspaceId: $0.workspaceId) }
+                .navigationDestination(for: PanelRoute.self) { PanelView(route: $0) }
+                .navigationDestination(for: CanvasPanelRoute.self) { route in
+                    PanelView(route: route.panel)
+                        .navigationTransition(.zoom(sourceID: route.panel.panelId, in: route.zoom))
+                }
+                .navigationDestination(for: AgentRoute.self) { AgentChatView(workspaceId: $0.workspaceId, panelId: $0.panelId) }
+                .navigationDestination(for: NewAgentRoute.self) { AgentChatView(workspaceId: $0.workspaceId, panelId: nil, placement: $0.placement) }
+        }
+        .environment(\.navigate) { path.append($0) }
+        .environment(\.goHome) { path = NavigationPath() }
+        .environment(\.connectComputer, connect)
+        .sheet(item: $connecting) { request in
+            ConnectView(link: request.link) {
+                connecting = nil
+                path = NavigationPath()
+            }
+        }
+        .onChange(of: notifier.route) { _, route in
+            guard let route else { return }
+            notifier.route = nil
+            var next = NavigationPath()
+            next.append(route)
+            path = next
+        }
+        .modifier(CorePrompts())
+        // The core's notification gate shows no banner while the app is in
+        // front and `notifyOnlyWhenUnfocused` is on.
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            Task { await core.call("app.setActive", ["active": phase == .active]) }
+        }
+        .onOpenURL { url in
+            guard QRScanner.isPairingLink(url.absoluteString) else { return }
+            connecting = ConnectRequest(link: url.absoluteString)
+        }
+        .onChange(of: core.computers.isEmpty, initial: true) { _, empty in if !empty { notifier.askIfNeeded() } }
+        .overlay {
+            if let failure = core.failure {
+                ContentUnavailableView("Cate could not start", systemImage: "exclamationmark.triangle", description: Text(failure))
+                    .background(.background)
+            }
+        }
+        .themed(core)
+    }
+
+    private func connect() {
+        connecting = ConnectRequest(link: nil)
+    }
+}
+
+/// What the core asks the person, wherever they are: a destructive action
+/// (closing a terminal, discarding changes), trusting a workspace, where a link opens; and a notification action that
+/// did not go through.
+private struct CorePrompts: ViewModifier {
+    @Environment(CoreHost.self) private var core
+    @Environment(Notifier.self) private var notifier
+
+    func body(content: Content) -> some View {
+        content
+            .alert(core.confirmation?.title ?? "", isPresented: Binding(get: { core.confirmation != nil }, set: { _ in }), presenting: core.confirmation) { request in
+                Button(request.confirmLabel, role: .destructive) { core.answerConfirmation(true) }
+                Button("Cancel", role: .cancel) { core.answerConfirmation(false) }
+            } message: { request in
+                Text(request.message)
+            }
+            .alert("Trust this workspace?", isPresented: Binding(get: { core.trustPrompt != nil }, set: { _ in })) {
+                Button("Trust") { Task { _ = await core.action("workspaces.answerTrust", ["trusted": true]) } }
+                Button("Not Now", role: .cancel) { Task { _ = await core.action("workspaces.answerTrust", ["trusted": false]) } }
+            } message: {
+                Text("\(core.trustPrompt?.label ?? "This workspace") runs terminals, agents and git only once it is trusted. Trusting it applies for everyone who opens it.")
+            }
+            .confirmationDialog("Open link", isPresented: Binding(get: { core.linkPrompt != nil }, set: { _ in }), titleVisibility: .visible, presenting: core.linkPrompt) { _ in
+                Button("In Cate") { core.answerLinkPrompt("cate") }
+                Button("In Safari") { core.answerLinkPrompt("external") }
+                Button("Cancel", role: .cancel) { core.answerLinkPrompt("cancel") }
+            } message: { prompt in
+                Text("\(prompt.url)\n\nYou can change this later in Settings.")
+            }
+            .alert("Not sent", isPresented: Binding(get: { notifier.failure != nil }, set: { if !$0 { notifier.failure = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(notifier.failure ?? "")
+            }
+    }
+}
+
+struct ConnectRequest: Identifiable {
+    let id = UUID()
+    let link: String?
+}
+
+extension EnvironmentValues {
+    /// Opens the connect sheet (pairing again with a computer that refuses).
+    @Entry var connectComputer: () -> Void = {}
+    /// Back to the home screen: what was on screen is gone.
+    @Entry var goHome: () -> Void = {}
+    /// Opens a route's screen on the app's navigation stack.
+    @Entry var navigate: (any Hashable) -> Void = { _ in }
+}

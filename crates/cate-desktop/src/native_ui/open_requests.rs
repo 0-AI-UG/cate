@@ -1,6 +1,6 @@
 //! Paths and links opened with the app (legacy `main/openRequests.ts`): a
 //! folder from Finder or the Dock opens as a local workspace, and a pairing
-//! link (the shared web link or `cate://pair?...`) fills in Join Workspace for the person to confirm,
+//! link (the shared web link or `cate-beta://pair?...`) fills in Join Workspace for the person to confirm,
 //! and a web URL opens in a Browser panel of the shown workspace.
 
 use std::path::PathBuf;
@@ -69,9 +69,9 @@ mod tests {
         );
         let missing = fixture.root().join("missing");
         assert_eq!(classify(&url(&missing)), Some(OpenRequest::Folder(missing)));
-        let link = "cate://pair?r=aaaabbbbccccdddd&k=eeee";
+        let link = "cate-beta://pair?r=aaaabbbbccccdddd&k=eeee";
         assert_eq!(classify(link), Some(OpenRequest::Join(link.into())));
-        let link = "https://connect.cate.cero-ai.com/pair#code";
+        let link = "https://connect-rs.cate.cero-ai.com/pair#code";
         assert_eq!(classify(link), Some(OpenRequest::Join(link.into())));
         assert_eq!(classify("cate://newtab"), None);
         assert_eq!(

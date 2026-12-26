@@ -1,20 +1,20 @@
-// Shared by the app and its notification service extension: the key this
-// device's pushes are sealed with, and opening one. The runtime seals each
-// push with ChaCha20-Poly1305 under this key (crates/cate-transport/src/push.rs),
-// so Cate Connect and the platform push service carry only ciphertext.
+// Shared by the app and its notification extension: the key this device's
+// pushes are sealed with, and opening one. The runtime seals each push with
+// ChaCha20-Poly1305 under this key (src/runtime/push/contract/seal.ts), so
+// Cate Connect and Apple only ever carry ciphertext.
 
 import CryptoKit
 import Foundation
 import Security
-import UserNotifications
 
-/// One notification event as the runtime sealed it (`PushMessage`).
-struct PushMessage: Codable, Equatable, Sendable {
-    struct Workspace: Codable, Equatable, Sendable {
+/// What a push carries (`PushMessage`): one notification event.
+struct PushMessage: Codable {
+    /// The workspace it is about: its id on the computer, and its name.
+    struct Workspace: Codable {
         let id: String
         let name: String
     }
-
+    /// The computer that sent it.
     let machineId: String
     let workspace: Workspace
     let kind: String
@@ -23,11 +23,11 @@ struct PushMessage: Codable, Equatable, Sendable {
     let body: String
 }
 
-/// How the device shows a notification event: its category's actions.
+/// How this app shows a notification event: its category's actions.
 enum NotificationCategory {
-    /// An agent waits for the person's next prompt.
+    /// An agent waits for the person's next prompt: Reply.
     static let input = "agent.input"
-    /// Anything else: opening it shows the workspace.
+    /// Anything else: opening it shows the agent.
     static let notice = "cate.notice"
 
     static func of(kind: String, panelId: String?) -> String {
@@ -35,112 +35,65 @@ enum NotificationCategory {
     }
 }
 
-/// The device push key in Keychain. Readable after first unlock, since pushes
-/// arrive while the device is locked. The service is injected so fixtures use
-/// an isolated namespace.
-struct PushKeyStore: Sendable {
-    enum Failure: Error, Equatable {
-        case invalidService
-        case securityStatus(OSStatus)
-    }
-
-    static let productionService = "com.0ai.cate.ios.push"
+enum PushKey {
+    private static let service = "com.0ai.cate.beta.ios.push"
     private static let account = "key"
 
-    let service: String
-    let accessGroup: String?
-
-    init(service: String, accessGroup: String? = nil) throws {
-        guard !service.isEmpty else { throw Failure.invalidService }
-        self.init(checked: service, accessGroup: accessGroup)
+    /// The Keychain group the app and the extension share, from Info.plist
+    /// (`$(AppIdentifierPrefix)$(CATE_BUNDLE_ID).shared`); nil in an unsigned
+    /// build, which has no team prefix.
+    private static var group: String? {
+        guard let value = Bundle.main.object(forInfoDictionaryKey: "CateSharedKeychainGroup") as? String,
+              value.range(of: "^[A-Z0-9]{10}\\.", options: .regularExpression) != nil else { return nil }
+        return value
     }
 
-    private init(checked service: String, accessGroup: String?) {
-        self.service = service
-        self.accessGroup = accessGroup
-    }
-
-    /// The store the signed app and its extension share through the Keychain
-    /// group named in Info.plist. An unsigned build has no team prefix and
-    /// keeps the key in its own Keychain.
-    static func production(bundle: Bundle = .main) -> PushKeyStore {
-        let group = (bundle.object(forInfoDictionaryKey: "CateSharedKeychainGroup") as? String)
-            .flatMap { $0.range(of: "^[A-Z0-9]{10}\\.", options: .regularExpression) != nil ? $0 : nil }
-        return PushKeyStore(checked: productionService, accessGroup: group)
-    }
-
-    private var query: [String: Any] {
+    private static func query(group: String?) -> [String: Any] {
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: Self.account,
+            kSecAttrAccount as String: account,
         ]
-        if let accessGroup { query[kSecAttrAccessGroup as String] = accessGroup }
+        if let group { query[kSecAttrAccessGroup as String] = group }
         return query
     }
 
     /// The key, or nil before the app made one.
-    func load() throws -> SymmetricKey? {
-        var search = query
-        search[kSecReturnData as String] = true
-        search[kSecMatchLimit as String] = kSecMatchLimitOne
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(search as CFDictionary, &item)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess else { throw Failure.securityStatus(status) }
-        guard let data = item as? Data, data.count == 32 else { return nil }
-        return SymmetricKey(data: data)
+    static func load() -> SymmetricKey? {
+        for candidate in [group, nil] {
+            var query = query(group: candidate)
+            query[kSecReturnData as String] = true
+            query[kSecMatchLimit as String] = kSecMatchLimitOne
+            var item: CFTypeRef?
+            if SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data, data.count == 32 {
+                return SymmetricKey(data: data)
+            }
+            if group == nil { break }
+        }
+        return nil
     }
 
-    /// The key, made and stored on first use.
-    func loadOrCreate() throws -> SymmetricKey {
-        if let key = try load() { return key }
+    /// The key, made and stored on first use. Readable after first unlock,
+    /// since pushes arrive while the phone is locked.
+    static func loadOrCreate() -> SymmetricKey {
+        if let key = load() { return key }
         let key = SymmetricKey(size: .bits256)
-        var record = query
-        record[kSecValueData as String] = key.withUnsafeBytes { Data($0) }
-        record[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let status = SecItemAdd(record as CFDictionary, nil)
-        if status == errSecDuplicateItem, let existing = try load() { return existing }
-        guard status == errSecSuccess else { throw Failure.securityStatus(status) }
+        let data = key.withUnsafeBytes { Data($0) }
+        for candidate in [group, nil] {
+            var add = query(group: candidate)
+            add[kSecValueData as String] = data
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            if SecItemAdd(add as CFDictionary, nil) == errSecSuccess { break }
+            if group == nil { break }
+        }
         return key
     }
 
-    func remove() throws {
-        let status = SecItemDelete(query as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw Failure.securityStatus(status)
-        }
-    }
-}
-
-enum SealedPush {
-    /// The payload key the sealed text travels under.
-    static let payloadKey = "s"
-
-    /// Opens a sealed push: base64 of nonce, ciphertext and tag.
+    /// Opens a sealed push (base64 of nonce, ciphertext and tag).
     static func open(_ sealed: String, with key: SymmetricKey) -> PushMessage? {
         guard let combined = Data(base64Encoded: sealed),
               let box = try? ChaChaPoly.SealedBox(combined: combined),
               let plain = try? ChaChaPoly.open(box, using: key) else { return nil }
         return try? JSONDecoder().decode(PushMessage.self, from: plain)
-    }
-
-    /// Replaces the generic alert with the opened message. Content that cannot
-    /// be opened keeps the generic alert and loses only the sealed text.
-    static func present(_ content: UNMutableNotificationContent, keys: PushKeyStore) {
-        var info = content.userInfo
-        guard let sealed = info.removeValue(forKey: payloadKey) as? String else { return }
-        content.userInfo = info
-        guard let key = try? keys.load(), let message = open(sealed, with: key) else { return }
-        content.title = message.title
-        content.subtitle = message.workspace.name
-        content.body = message.body
-        content.categoryIdentifier = NotificationCategory.of(kind: message.kind, panelId: message.panelId)
-        content.threadIdentifier = message.workspace.id
-        info["runtimeId"] = message.workspace.id
-        info["machineId"] = message.machineId
-        info["kind"] = message.kind
-        if let panelId = message.panelId { info["panelId"] = panelId }
-        content.userInfo = info
     }
 }

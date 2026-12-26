@@ -1,0 +1,120 @@
+//! A phone for host tests: it keeps what the app keeps, answers what the core
+//! asks, and records what the core tells it.
+
+use cate_mobile::{Core, Event};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+
+/// What the app keeps between launches.
+#[derive(Default)]
+pub struct Stored {
+    pub keychain: HashMap<String, String>,
+    pub files: HashMap<String, String>,
+}
+
+pub struct Phone {
+    core: Core,
+    events: mpsc::Receiver<Event>,
+    pub stored: Stored,
+    /// The last state pushed.
+    pub state: Value,
+    pub ready: bool,
+    replies: HashMap<u64, Result<String, String>>,
+    next: u64,
+}
+
+const WAIT: Duration = Duration::from_secs(60);
+
+impl Phone {
+    pub fn start(stored: Stored) -> Self {
+        let (sender, events) = mpsc::channel();
+        let core = Core::start(move |event| {
+            let _ = sender.send(event);
+        })
+        .unwrap();
+        Self {
+            core,
+            events,
+            stored,
+            state: Value::Null,
+            ready: false,
+            replies: HashMap::new(),
+            next: 1,
+        }
+    }
+
+    /// Stops the core and keeps what the app keeps.
+    pub fn stop(self) -> Stored {
+        self.stored
+    }
+
+    pub fn booted() -> Self {
+        let mut phone = Self::start(Stored::default());
+        phone.until("ready", |phone| phone.ready);
+        phone
+    }
+
+    /// Takes the core's events until `met`.
+    pub fn until(&mut self, what: &str, met: impl Fn(&Self) -> bool) {
+        let deadline = Instant::now() + WAIT;
+        while !met(self) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let event = self
+                .events
+                .recv_timeout(left)
+                .unwrap_or_else(|_| panic!("waited for {what}; state: {}", self.state));
+            self.take(event);
+        }
+    }
+
+    fn take(&mut self, event: Event) {
+        match event {
+            Event::Reply { id, result } => {
+                self.replies.insert(id, result);
+            }
+            Event::Request { id, method, params } => {
+                let text = |key: &str| params[key].as_str().unwrap_or_default().to_owned();
+                let answer = match method {
+                    "app.info" => json!({ "device": "Test phone", "features": ["webview"] }),
+                    "keychain.get" => json!(self.stored.keychain.get(&text("name"))),
+                    "keychain.set" => {
+                        self.stored.keychain.insert(text("name"), text("value"));
+                        Value::Null
+                    }
+                    "device.get" => json!(self.stored.files.get(&text("name"))),
+                    "device.set" => {
+                        self.stored.files.insert(text("name"), text("json"));
+                        Value::Null
+                    }
+                    "core.state" => {
+                        self.state = serde_json::from_str(&text("json")).unwrap();
+                        Value::Null
+                    }
+                    "core.ready" => {
+                        self.ready = true;
+                        Value::Null
+                    }
+                    "core.failed" => panic!("the core failed: {}", text("message")),
+                    other => panic!("unexpected request {other}"),
+                };
+                self.core.answer(id, Ok(&answer.to_string()));
+            }
+        }
+    }
+
+    /// Calls the core and waits for its answer.
+    pub fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        let id = self.next;
+        self.next += 1;
+        self.core.call(id, method, &params.to_string());
+        self.until(method, |phone| phone.replies.contains_key(&id));
+        self.replies
+            .remove(&id)
+            .unwrap()
+            .map(|json| serde_json::from_str(&json).unwrap())
+    }
+}

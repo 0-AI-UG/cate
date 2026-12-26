@@ -59,8 +59,8 @@ struct OpenRequestsProbe {
             }
         }
 
-        let coldLink = "cate://pair?r=abc&s=cold-fixture"
-        let warmLink = "cate://pair?r=def&s=warm-fixture"
+        let coldLink = "cate-beta://pair?r=abc&s=cold-fixture"
+        let warmLink = "cate-beta://pair?r=def&s=warm-fixture"
         let desktop = try await open(coldLink, in: bundle, with: environment, cold: true)
         guard owns(desktop) else { throw ProbeFailure("Launch Services selected a different application bundle") }
         let app = AXUIElementCreateApplication(desktop.processIdentifier)
