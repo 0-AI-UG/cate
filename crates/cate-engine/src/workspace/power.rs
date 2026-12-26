@@ -780,6 +780,60 @@ mod tests {
         wait_for_assertion(pid, false).await;
     }
 
+    #[tokio::test]
+    async fn a_keep_awake_request_that_is_turned_off_releases_its_helper() {
+        use cate_test_support::TestRun;
+        use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+
+        tokio::time::timeout(Duration::from_secs(12), async {
+            let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+            let helper = fixture.root().join("power-helper");
+            let pid = fixture.root().join("power-helper.pid");
+            let script = "#!/bin/sh\necho $$ > \"$0.new\"; /bin/mv \"$0.new\" \"$0.pid\"\nexec /bin/sleep 30\n";
+            fs::write(&helper, script).unwrap();
+            fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
+            TEST_ASSERTION_EXECUTABLE.with_borrow_mut(|path| *path = Some(helper));
+
+            let (_demand, demanded) = watch::channel(false);
+            let epoch = EpochId::new("released").unwrap();
+            let owner = PowerOwner::start(epoch.clone(), demanded, Computer::default());
+            let change = |expected_revision, mode| rpc::PowerChange {
+                epoch: epoch.clone(),
+                expected_revision,
+                mode,
+            };
+            let handle = owner.handle();
+            let on = handle
+                .change(change(0, rpc::KeepAwake::UntilStopped))
+                .await
+                .unwrap();
+            while !pid.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let pid = fs::read_to_string(&pid).unwrap().trim().to_owned();
+            let runs = || {
+                std::process::Command::new("/bin/kill")
+                    .args(["-0", &pid])
+                    .stderr(Stdio::null())
+                    .status()
+                    .unwrap()
+                    .success()
+            };
+            assert!(runs());
+            handle
+                .change(change(on.revision, rpc::KeepAwake::Off))
+                .await
+                .unwrap();
+            while runs() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            TEST_ASSERTION_EXECUTABLE.with_borrow_mut(|path| *path = None);
+            owner.shutdown().await.unwrap();
+        })
+        .await
+        .expect("isolated power-helper deadline");
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn a_failed_automatic_helper_is_not_respawned_until_keep_awake_changes() {
         use cate_test_support::TestRun;
