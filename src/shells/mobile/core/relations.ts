@@ -4,7 +4,7 @@
 import { documentStoreFor } from '@client/document'
 import { panelDefinition } from '@client/host'
 import { canvasNodeOf, itemsOf, pairedRelations, panelEnd, relationCurve, type PanelRecord, type Relation, type RelationEnd, type WorkspaceDocument } from '@workspace/document/contract'
-import { CONTEXT_MODE_LABELS, contextFlow, flowDocument, flowPanels, flowSources, relationContextMode, type RelationContextMode, type RelationRole } from '@workspace/relations/contract'
+import { CONTEXT_MODE_LABELS, contextFlow, flowDocument, flowSources, relationContextMode, type RelationContextMode, type RelationRole } from '@workspace/relations/contract'
 import { connect, disconnectSource, removeRelation, setRelationContextMode } from '@workspace/relations/client'
 import type { MobileConnected, MobileContextMode, MobileCoreMethods, MobilePanel, MobileRelation, MobileRelationCurve } from '../contract'
 
@@ -21,17 +21,16 @@ export const CONTEXT_MODES: MobileContextMode[] = (Object.keys(CONTEXT_MODE_LABE
 const roleOf = (type: string): RelationRole | undefined => panelDefinition(type)?.relation
 
 /** What the app shows of a panel's part in relations. */
-export function relationFieldsOf(doc: WorkspaceDocument, record: PanelRecord): Pick<MobilePanel, 'relatable' | 'execution' | 'contextMode' | 'contextModeLabel' | 'connected' | 'flowsTo'> {
+export function relationFieldsOf(doc: WorkspaceDocument, record: PanelRecord): Pick<MobilePanel, 'relatable' | 'execution' | 'contextMode' | 'contextModeLabel' | 'connected'> {
   const role = roleOf(record.type)
   const contextMode = relationContextMode(record.fields)
-  const flow = (direction: 'in' | 'out') => contextFlow(panelEnd(record.id), Object.values(doc.relations), direction)
+  const flow = contextFlow(panelEnd(record.id), Object.values(doc.relations), 'in')
   return {
     relatable: role !== undefined,
     execution: role?.execution === true,
     contextMode,
     contextModeLabel: CONTEXT_MODE_LABELS[contextMode],
-    connected: flowSources(flow('in'), flowDocument(doc)).map(({ end, name, direct, shared }): MobileConnected => ({ end, title: name, direct, shared })),
-    flowsTo: flowPanels(flow('out'), doc.panels).map((panel) => panel.id),
+    connected: flowSources(flow, flowDocument(doc)).map(({ end, name, direct, shared }): MobileConnected => ({ end, title: name, direct, shared })),
   }
 }
 

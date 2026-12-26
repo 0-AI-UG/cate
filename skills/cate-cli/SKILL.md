@@ -126,9 +126,8 @@ prompts you then get a `<cate-context>` block: the notes, the skills
 with the SKILL.md to read, the conversations of other agents, the files a
 review lists, a browser's open tabs. A cut or short
 entry names the command that reads the rest. A note that has no line to you is
-not sent to you; read it with `note list`. When your own context flows to
-another terminal, the block names it and how to hand work to it; that is never
-done for you.
+not sent to you; read it with `note list`. A line only carries context: one
+from you to another terminal hands it no work.
 
 ```bash
 cate canvas area list                    # * marks the area you are in

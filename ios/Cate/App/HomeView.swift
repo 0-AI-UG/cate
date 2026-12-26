@@ -1,5 +1,5 @@
 // The app's home lists threads waiting on the person, followed by the
-// computers with their workspaces, open or not. The core matches search for
+// computers with their workspaces. The core matches search for
 // both lists.
 
 import SwiftUI
@@ -10,7 +10,6 @@ struct HomeView: View {
     @Environment(\.navigate) private var navigate
     let connect: () -> Void
     @State private var query = ""
-    @State private var closing: String?
     @State private var managing: WorkspaceChange?
     @State private var choosingWorkspace = false
 
@@ -28,7 +27,6 @@ struct HomeView: View {
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search agents, terminals, workspaces")
         .onChange(of: query) { _, query in core.setSearch(query) }
-        .closeDialog($closing)
         .workspaceChange($managing)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
@@ -123,12 +121,6 @@ struct HomeView: View {
                         }
                         // By name alone, whatever state the row shows.
                         .accessibilityIdentifier(workspace.name)
-                        .swipeActions {
-                            if workspace.connection.kind != .closed {
-                                Button("Close") { closing = workspace.id }
-                                    .tint(palette.textMuted)
-                            }
-                        }
                         .contextMenu {
                             Button("Rename", systemImage: "pencil") { managing = .rename(workspace) }
                                 .disabled(!computer.connection.usable)
@@ -458,7 +450,7 @@ private extension Workspace {
         switch connection.kind {
         case .connected where connection.title.isEmpty:
             agents.isEmpty ? "No agents" : agents.count == 1 ? "1 agent" : "\(agents.count) agents"
-        case .closed: open ? "Open on the computer" : "Not open"
+        case .closed: root
         default: connection.title
         }
     }

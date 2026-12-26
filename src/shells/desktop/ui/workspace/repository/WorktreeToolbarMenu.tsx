@@ -9,7 +9,7 @@
 // subscriptions live in the popover body, mounted only while the menu is open.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Plus, Check, X } from 'lucide-react'
+import { Plus, Check } from 'lucide-react'
 import { TriangleAlert as Warning } from 'lucide-react'
 import { Split as ArrowsSplit } from 'lucide-react'
 import { useRuntime } from '../../kernel/rpc'
@@ -53,6 +53,12 @@ export const WorktreeToolbarMenu: React.FC<WorktreeToolbarMenuProps> = ({ canvas
   )
 }
 
+/** A failed action, in the error dialog every view uses: it outlives the menu,
+ *  which may be gone by the time a slow action fails. */
+function showFailure(message: string | null): void {
+  if (message) clientUi().showError(message)
+}
+
 const WorktreeMenu: React.FC<{
   flyout: ActionBarFlyoutState
   canvasPanelId: string
@@ -71,7 +77,6 @@ const WorktreeMenu: React.FC<{
   const selectionAnchor = useRef<string | null>(host.focusedWorktreeId)
   const [deleting, setDeleting] = useState(false)
   const [showMerged, setShowMerged] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   // Worktree id with a slow git op (publish / PR / update / merge / discard) in
   // flight: drives that row's inline spinner so the work is visible.
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -90,7 +95,7 @@ const WorktreeMenu: React.FC<{
   const { statusByPath, prByPath, fetching, fetchFailed, refresh } = useWorktreeStatuses(workspaceId, rootPath, live)
   const onChanged = useCallback(() => refresh(), [refresh])
   const { createWorktree, openBranch, checkoutPr, launchInWorktree, handlePrune, removeOrphan, makeCallbacks, handleDeleteSelected } = useParallelWork(
-    { setError, onChanged, setBusy: setBusyId },
+    { setError: showFailure, onChanged, setBusy: setBusyId },
   )
   const baseRef = useMemo(() => Object.values(statusByPath).find((s) => s.base)?.base?.ref ?? null, [statusByPath])
   const states = useMemo(() => Object.fromEntries(live.map((wt) => [wt.id, worktreeState(wt, statusByPath[wt.path], prByPath[wt.path])])), [live, statusByPath, prByPath])
@@ -143,23 +148,15 @@ const WorktreeMenu: React.FC<{
 
   const handleInit = useCallback(async () => {
     if (!rootPath || !runtime) return
-    setError(null)
     try {
       await runtime.vcs.init({ cwd: rootPath })
     } catch (err: unknown) {
-      setError(`Couldn’t initialize git: ${errorMessage(err, 'The operation failed.')}`)
+      showFailure(`Couldn’t initialize git: ${errorMessage(err, 'The operation failed.')}`)
     }
   }, [rootPath, runtime])
 
   return (
     <div data-worktree-menu="">
-      {error && (
-        <div className="px-3 pt-2 flex items-start gap-1.5 text-[11px] text-danger">
-          <span className="flex-1 whitespace-pre-line">{error}</span>
-          <IconButton label="Dismiss" size={18} tone="muted" onClick={() => setError(null)}><X size={11} /></IconButton>
-        </div>
-      )}
-
       {rootPath && snapshot.loading ? (
         <div className="flex items-center justify-center py-6">
           <Spinner size={18} label="Loading worktrees" className="text-muted" />

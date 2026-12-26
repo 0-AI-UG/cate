@@ -7,6 +7,7 @@
 
 import { useCallback } from 'react'
 import {
+  checkoutBase,
   checkoutPullRequest,
   createWorktree as createWorktreeIn,
   createWorktreePr,
@@ -42,6 +43,8 @@ export interface CardCallbacks {
   onUpdateFromBase: () => void
   onMerge: () => void
   onPull: () => void
+  /** Switches the base checkout back to the base branch, up to date. */
+  onCheckoutBase: () => void
   onDelete: () => void
   onRename: (label: string | undefined) => void
   onRecolor: (color: string) => void
@@ -89,6 +92,7 @@ export function worktreeMenuItems(ctx: WorktreeMenuContext, swatches: MenuEntry)
     const { state: what, checks } = prWords(pr)
     items.push({ id: 'pr-state', label: [`#${pr.number}`, what, checks].filter(Boolean).join(' · '), enabled: false })
   }
+  if (isPrimary && baseRef && stage !== 'base') add('checkoutBase', `Check out ${baseRef}`)
   switch (stage) {
     case 'base':
       add('pull', `Pull ${ctx.upstream ?? baseRef ?? ''}`.trim())
@@ -161,6 +165,7 @@ export async function runWorktreeContextMenu(opts: {
     case 'update': cb.onUpdateFromBase(); break
     case 'merge': cb.onMerge(); break
     case 'pull': cb.onPull(); break
+    case 'checkoutBase': cb.onCheckoutBase(); break
     case 'refresh': cb.onRefresh(); break
     case 'branch': opts.beginBranch(); break
     case 'rename': opts.beginRename(); break
@@ -261,6 +266,7 @@ export function useParallelWork(opts: {
       onUpdateFromBase: () => { if (deps && baseRef) void updateWorktreeFromBase(wt, baseRef, deps) },
       onMerge: () => { if (deps && baseRef) void mergeWorktree(wt, localBranchOf(baseRef), { ...deps, host }) },
       onPull: () => { if (deps) void pullBase(wt, deps) },
+      onCheckoutBase: () => { if (deps && baseRef) void checkoutBase(wt, baseRef, deps) },
       onDelete: () => { if (runtime) void discardWorktree(wt, { host, runtime, setError, setBusy }) },
       onRename: (next) => updateMeta(wt, { label: next?.trim() || undefined }),
       onRecolor: (color) => updateMeta(wt, { color }),

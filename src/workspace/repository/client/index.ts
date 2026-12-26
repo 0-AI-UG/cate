@@ -6,6 +6,7 @@ export {
   type GitStatusStore,
 } from './gitStatusStore'
 export {
+  checkoutBase,
   checkoutPullRequest,
   openBranchWorktree,
   pullBase,

@@ -1,10 +1,9 @@
 // The agent's status line inside the composer, based on the desktop's terminal
 // status line (`AgentStatusLine.tsx`): the panels, notes and skills whose context
-// flows to the agent's panel and the panels its own flows to (a menu lists
-// them; a panel opens, and one with a line of its own disconnects), how that
-// context goes with its prompts, and why its status does not reach Cate (a tap
-// explains). Everything comes from the core. The
-// desktop's "insert reference" pastes into the terminal view under the line;
+// flows to the agent's panel (a menu lists them; a panel opens, and one with a
+// line of its own disconnects), how that context goes with its prompts, and why
+// its status does not reach Cate (a tap explains). Everything comes from the
+// core. The desktop's "insert reference" pastes into the terminal view under the line;
 // the chat has none open, so it is not offered here.
 
 import SwiftUI
@@ -19,44 +18,31 @@ struct AgentStatusLine: View {
 
     var body: some View {
         let connected = panel.connected
-        let receivers = panel.flowsTo.compactMap(other)
-        let count = connected.count + receivers.count
         HStack(spacing: 10) {
-            if count > 0 {
+            if !connected.isEmpty {
                 Menu {
-                    if !connected.isEmpty {
-                        Section("Context from") {
-                            ForEach(connected) { source in
-                                let from = source.end.kind == "panel" ? other(source.end.id) : nil
-                                Menu {
-                                    if let from { open(from) }
-                                    if source.direct {
-                                        Button(source.shared ? "Disconnect the Whole List" : "Disconnect", systemImage: "link.badge.minus", role: .destructive) {
-                                            disconnect(source.end)
-                                        }
+                    Section("Context from") {
+                        ForEach(connected) { source in
+                            let from = source.end.kind == "panel" ? other(source.end.id) : nil
+                            Menu {
+                                if let from { open(from) }
+                                if source.direct {
+                                    Button(source.shared ? "Disconnect the Whole List" : "Disconnect", systemImage: "link.badge.minus", role: .destructive) {
+                                        disconnect(source.end)
                                     }
-                                } label: {
-                                    Label(source.title, systemImage: from.map { PanelIcon.symbol($0.icon) } ?? (source.end.kind == "skill" ? "puzzlepiece.extension" : "note.text"))
                                 }
-                            }
-                        }
-                    }
-                    if !receivers.isEmpty {
-                        Section("Flows to") {
-                            ForEach(receivers) { receiver in
-                                Menu { open(receiver) } label: {
-                                    Label(receiver.title, systemImage: PanelIcon.symbol(receiver.icon))
-                                }
+                            } label: {
+                                Label(source.title, systemImage: from.map { PanelIcon.symbol($0.icon) } ?? (source.end.kind == "skill" ? "puzzlepiece.extension" : "note.text"))
                             }
                         }
                     }
                 } label: {
                     ViewThatFits(in: .horizontal) {
-                        Label("\(count) connected", systemImage: "link")
-                        Label("\(count)", systemImage: "link")
+                        Label("\(connected.count) connected", systemImage: "link")
+                        Label("\(connected.count)", systemImage: "link")
                     }
                 }
-                .accessibilityLabel("\(count) connections")
+                .accessibilityLabel("\(connected.count) connections")
                 Menu {
                     Picker("Send Context", selection: Binding(get: { panel.contextMode }, set: setMode)) {
                         ForEach(core.contextModes, id: \.mode) { Text($0.label).tag($0.mode) }

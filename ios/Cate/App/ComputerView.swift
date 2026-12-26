@@ -129,7 +129,7 @@ private struct FolderPicker: View {
             isPresented: Binding(get: { overlap != nil }, set: { if !$0 { overlap = nil } }),
             presenting: overlap
         ) { other in
-            Button("Stop \(other.name)", role: .destructive) { stop(other) }
+            Button("Close \(other.name) and Add This", role: .destructive) { stop(other) }
             if other.inside {
                 Button("Open \(other.name)") { added(other.workspaceId) }
             }
@@ -158,13 +158,13 @@ private struct FolderPicker: View {
         }
     }
 
-    /// Stops the workspace in the way for everyone, then adds the folder.
+    /// Closes the workspace in the way for everyone, then adds the folder.
     private func stop(_ other: AddFolderResult.Overlap) {
         busy = true
         Task {
             let result = await core.stop(other.workspaceId)
             busy = false
-            if result.ok { add() } else { failure = OpFailure(message: result.message ?? "Could not stop \(other.name).") }
+            if result.ok { add() } else { failure = OpFailure(message: result.message ?? "Could not close \(other.name).") }
         }
     }
 }

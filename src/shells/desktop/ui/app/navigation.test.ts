@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { installClientApp } from './app'
 import { installFakeApp, pairedComputer, thisComputer, workspaceEntry } from '../../../../test/fakeClientApp'
-import { cycleWorkspace, forgetMachine, installNavigationHooks, openFolder, openUrl, removeWorkspaces } from './navigation'
+import { cycleWorkspace, forgetMachine, installNavigationHooks, openFolder, openUrl, removeWorkspaces, selectWorkspace } from './navigation'
+import { trustStore } from '@client/machines'
 import { showMessage } from '../kernel/interaction'
 import { INITIAL_UI_STATE, useUIStore } from './state/uiStore'
 import { RpcError } from '@kernel/rpc/contract'
@@ -101,6 +102,16 @@ it('opens a folder on the machine it is on', async () => {
   expect(useUIStore.getState().selectedWorkspaceId).toBe('paired:m/site')
 })
 
+it('a workspace the person does not trust leaves the window for the welcome screen', async () => {
+  const untrusted = { workspace: { getTrust: async () => ({ trusted: false }) } }
+  installFakeApp({ entries: [workspaceEntry('this/a')], runtime: { 'this/a': untrusted } })
+  vi.spyOn(trustStore, 'ensureTrusted').mockResolvedValueOnce(false)
+  const opening = selectWorkspace('this/a')
+  expect(useUIStore.getState().selectedWorkspaceId).toBe('this/a')
+  expect(await opening).toBe(false)
+  expect(useUIStore.getState().selectedWorkspaceId).toBeNull()
+})
+
 it('says once why a folder could not be opened', async () => {
   const ui = installMockClientUi()
   const app = installFakeApp()
@@ -119,7 +130,7 @@ it('says that Cate did not start instead of waiting for it to open a folder', as
   expect(app.machines.addFolder).not.toHaveBeenCalled()
 })
 
-it('a folder inside an open workspace offers to stop that one or open it', async () => {
+it('a folder inside an open workspace offers to close that one or open it', async () => {
   const outer = workspaceEntry('this/outer', { open: true })
   const nested = new RpcError('rejected', 'nested', { nested: { id: 'outer', root: '/p/outer', inside: true } })
   const app = installFakeApp({ entries: [outer], runtime: { 'this/outer': answering, 'this/in': answering } })
@@ -128,7 +139,7 @@ it('a folder inside an open workspace offers to stop that one or open it', async
   vi.mocked(showMessage).mockResolvedValueOnce(2)
   expect(await openFolder('this', '/p/outer/in')).toBe(false)
   expect(showMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-    message: 'outer is still running', detail: 'This folder is inside outer. It opens when outer stops.', buttons: ['Stop outer', 'Open outer', 'Cancel'],
+    message: 'outer is open', detail: 'This folder is inside outer. Only one of them can be open at a time.', buttons: ['Close outer and Open This', 'Open outer', 'Cancel'],
   }))
 
   app.machines.addFolder.mockRejectedValueOnce(nested)

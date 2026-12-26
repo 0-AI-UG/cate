@@ -1,14 +1,15 @@
 // The first-run tour: a few cards, some centered, some anchored to a piece of
-// the UI (canvas, toolbar, sidebar, palette) with the rest of the screen
-// dimmed around it. Starts after the welcome notice, once; "Show Tutorial"
-// replays it.
+// the UI (canvas, toolbar, palette) with the rest of the screen dimmed around
+// it. Shows once, after the welcome notice and as soon as a canvas is on
+// screen, so what it points at is there; "Show Tutorial" replays it.
 
 import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import { X } from 'lucide-react'
 import { track } from '../desktop'
 import { TELEMETRY_NOTICE_VERSION, setUiState, useUiState } from '../../kernel/state'
 import { actionSpec } from '@kernel/interaction'
-import { BACKDROP, COMPACT_DIALOG_WIDTH, ListRow, ModalCard, isMacKeyboard, trapDialogFocus, useActionKeyLabel, useEscapeLayer, IconButton } from '../../kernel/interaction'
+import { BACKDROP, COMPACT_DIALOG_WIDTH, DIALOG_TOP, ListRow, ModalCard, isMacKeyboard, trapDialogFocus, useActionKeyLabel, useEscapeLayer, IconButton } from '../../kernel/interaction'
+import { useCanvasUi } from '../../client/layout/canvas'
 import { CommandPalettePreview } from '../palette/CommandPalette'
 import { ONBOARDING_STEPS, type OnboardingStep } from './steps'
 import doneHeader from '../assets/done-header.jpg'
@@ -17,6 +18,7 @@ interface Rect { x: number; y: number; width: number; height: number }
 
 const SPOTLIGHT_PAD = 8 // px of breathing room around the highlighted element
 const HERO_WIDTH = 420 // wider card for the image-topped hero step (the finale)
+const DIALOG_TOP_SHARE = 0.12 // of the window's height, as `DIALOG_TOP`
 const CARD_GAP = 16 // gap between the spotlight and the card
 
 function sidebarRect(side: 'left' | 'right'): DOMRect | null {
@@ -62,7 +64,7 @@ function cardPosition(rect: Rect | null, pad: number, cardWidth: number): { left
   const vw = window.innerWidth
   const vh = window.innerHeight
   if (!rect) {
-    return { left: (vw - cardWidth) / 2, top: Math.max(80, vh * 0.28) }
+    return { left: (vw - cardWidth) / 2, top: vh * DIALOG_TOP_SHARE }
   }
   const spot = {
     left: rect.x - pad,
@@ -83,18 +85,18 @@ function cardPosition(rect: Rect | null, pad: number, cardWidth: number): { left
   if (roomLeft >= cardWidth + CARD_GAP) {
     return { left: clampX(spot.left - CARD_GAP - cardWidth, vw, cardWidth), top: clampY(spot.top, vh) }
   }
+  if (roomBelow >= 240 + CARD_GAP) {
+    return { left: clampX(spot.left + (spotWidth - cardWidth) / 2, vw, cardWidth), top: spot.bottom + CARD_GAP }
+  }
   if (spotWidth >= cardWidth + 48 && spotHeight >= 280) {
     // The spotlight is large (e.g. the whole visible canvas), there's no room
-    // beside it, so tuck the card into the bottom-right corner, anchored to the
+    // around it, so tuck the card into the bottom-right corner, anchored to the
     // canvas bottom so it sits flush regardless of how tall the card is.
     const margin = 24
     return {
       left: clampX(spot.right - cardWidth - margin, vw, cardWidth),
       bottom: Math.max(12, vh - spot.bottom + margin),
     }
-  }
-  if (roomBelow > 200) {
-    return { left: clampX(spot.left, vw, cardWidth), top: clampY(spot.bottom + CARD_GAP, vh) }
   }
   // Above the spotlight as the last resort.
   return { left: clampX(spot.left, vw, cardWidth), top: clampY(spot.top - CARD_GAP - 220, vh) }
@@ -137,9 +139,12 @@ export function OnboardingTour(): JSX.Element | null {
   const [step, setStep] = useState(0)
   const [rect, setRect] = useState<Rect | null>(null)
 
+  const canvasShown = useCanvasUi((s) => s.shown > 0)
+
   // Show only after settings load AND the telemetry notice was acknowledged
-  // (so the notice goes first), and only until the tour is completed/skipped.
-  const active = loaded && noticeAcknowledgedVersion >= TELEMETRY_NOTICE_VERSION && !completed
+  // (so the notice goes first), over a canvas, and only until the tour is
+  // completed/skipped.
+  const active = loaded && canvasShown && noticeAcknowledgedVersion >= TELEMETRY_NOTICE_VERSION && !completed
 
   const current = ONBOARDING_STEPS[step]
   const keyLabel = useActionKeyLabel()
@@ -217,7 +222,7 @@ export function OnboardingTour(): JSX.Element | null {
       }}
     >
       {current.previewCommandPalette && (
-        <div className="pointer-events-none absolute inset-x-6 top-[8vh] flex justify-center min-[1000px]:mx-auto min-[1000px]:max-w-[980px] min-[1000px]:justify-start">
+        <div className={`pointer-events-none absolute inset-0 flex items-start justify-center px-6 ${DIALOG_TOP}`}>
           <CommandPalettePreview />
         </div>
       )}

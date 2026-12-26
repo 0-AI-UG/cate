@@ -116,7 +116,7 @@ it('Shift-selects a range and applies the existing discard action to the selecti
   expect(worktreeRow('a').getAttribute('aria-selected')).toBe('true')
   expect(worktreeRow('b').getAttribute('aria-selected')).toBe('false')
   expect(worktreeRow('c').getAttribute('aria-selected')).toBe('false')
-  expect(document.body.textContent).toContain('locked')
+  expect(ui.showError).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('locked'))
 })
 
 it('silently completes removal when a leftover folder is preserved', async () => {

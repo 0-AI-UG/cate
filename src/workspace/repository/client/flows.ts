@@ -7,7 +7,7 @@ import { clientUi, errorMessage } from '@kernel/interaction'
 import type { DocChange, PanelId } from '@workspace/document/contract'
 import { boundWorktreeId, toBranchName, worktreeLabel, type JoinedWorktree, type PullRequestItem } from '../contract'
 import type { RepositoryHost, WorktreeLosses } from './host'
-import { commitsAtRisk } from './worktrees'
+import { commitsAtRisk, localBranchOf } from './worktrees'
 
 // "Open in Cate" for a pull request: check it out into its own worktree in
 // this workspace, make sure each worktree panel type runs there, and open a
@@ -219,11 +219,37 @@ export async function pullBase(wt: JoinedWorktree, deps: WorktreeFlowDeps): Prom
   }
 }
 
+/** Switches the checkout to the local branch of `base` (`origin/main`) and
+ *  brings that up to `base`. Uncommitted changes stay where they are: with
+ *  any, nothing happens. */
+export async function checkoutBase(wt: JoinedWorktree, base: string, deps: WorktreeFlowDeps): Promise<void> {
+  const { runtime, setError, setBusy } = deps
+  setError(null)
+  setBusy?.(wt.id)
+  try {
+    if ((await runtime.vcs.worktreeStatus({ path: wt.path }))?.dirty) {
+      setError(`Commit or stash changes before checking out ${base}.`)
+      return
+    }
+    await runtime.vcs.checkout({ cwd: wt.path, branch: localBranchOf(base) })
+    const result = await runtime.vcs.worktreeUpdateFrom({ path: wt.path, from: base })
+    if (!result.ok) {
+      setError(result.conflict
+        ? `${localBranchOf(base)} conflicts with ${base}. Open a terminal here to resolve it.`
+        : `Update from ${base}: ${errorMessage(result.message, 'The update failed.')}`)
+    }
+  } catch (err: unknown) {
+    setError(`Couldn’t check out ${base}: ${errorMessage(err, 'The checkout failed.')}`)
+  } finally {
+    setBusy?.(null)
+  }
+}
+
 /** Brings branch `base` into the worktree; conflicts are left for the person
  *  to resolve there. */
 export async function updateWorktreeFromBase(wt: JoinedWorktree, base: string, deps: WorktreeFlowDeps): Promise<void> {
   const { runtime, setError, setBusy } = deps
-  if (wt.isPrimary || !wt.branch) return
+  if (!wt.branch) return
   if (!base) {
     setError('Could not resolve the base branch. Open Source Control once to refresh.')
     return

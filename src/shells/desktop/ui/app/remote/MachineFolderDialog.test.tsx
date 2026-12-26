@@ -144,7 +144,7 @@ it('stays open when the person keeps the open workspace a folder overlaps', asyn
   const app = await show()
   app.machines.addFolder.mockRejectedValueOnce(new RpcError('rejected', 'nested', { nested: { id: 'u', root: '/home', inside: true } }))
   await act(async () => option('Open this folder').click())
-  expect(showMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ buttons: ['Stop home', 'Open home', 'Cancel'] }))
+  expect(showMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ buttons: ['Close home and Open This', 'Open home', 'Cancel'] }))
   expect(useUIStore.getState().folderMachine).toBe(KEY)
   expect(option('Open this folder')).toBeDefined()
   expect(document.querySelector('[role="alert"]')).toBeNull()

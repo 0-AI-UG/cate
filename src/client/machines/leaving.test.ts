@@ -1,15 +1,15 @@
 import { expect, it, vi } from 'vitest'
 import type { Connections, WorkspaceConnection } from '@client/connections'
 import type { LeaveOutcome, RunningWork } from '@runtime/workspaces/contract'
-import { closeWarning, forgetWarning, stopOverlapping, stopWorkspace, stoppingWarning, stoppingWorkspaces } from './leaving'
+import { forgetWarning, stopOverlapping, stopWorkspace, stoppingWarning, stoppingWorkspaces } from './leaving'
 import type { MachineList } from './machineList'
 
 const claude: RunningWork = { kind: 'agents', label: 'Claude' }
 const work: RunningWork[] = [claude, { kind: 'commands', label: 'npm' }]
 
 it('warns once for one workspace and lists several', () => {
-  const one = stoppingWarning([{ workspaceId: 'a', name: 'cate', work }], 'close')
-  expect(one.message).toBe('Closing stops cate')
+  const one = stoppingWarning([{ workspaceId: 'a', name: 'cate', work }], 'quit')
+  expect(one.message).toBe('Quitting stops cate')
   expect(one.detail).toContain('Still running: Claude and npm.')
   const two = stoppingWarning([
     { workspaceId: 'a', name: 'cate', work },
@@ -66,8 +66,7 @@ it('warns only about connected workspaces that close while work runs, on every m
   ]
   const connections = { get: (id: string) => all.find((c) => c.workspaceId === id), getSnapshot: () => all } as unknown as Connections
   const machines = { get: (id: string) => ({ name: id }) } as unknown as MachineList
-  expect(await closeWarning(machines, connections, ['idle', 'kept', 'offline', 'unknown'])).toBeNull()
-  expect((await closeWarning(machines, connections, ['idle', 'kept', 'offline', 'busy']))?.message).toBe('Closing stops busy')
+  expect(await stoppingWorkspaces(machines, connections, ['idle', 'kept', 'offline', 'unknown'])).toEqual([])
   expect((await stoppingWorkspaces(machines, connections)).map((w) => w.workspaceId)).toEqual(['busy', 'elsewhere'])
 })
 

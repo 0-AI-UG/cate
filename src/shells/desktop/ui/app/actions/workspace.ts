@@ -10,14 +10,13 @@ import { documentStoreFor } from '@client/document'
 import { machineOf } from '@client/machines'
 import { closePanels, focusedLeafPanelId, registerActions } from '@client/host'
 import { isWorkspaceOpen, tryClientApp } from '../app'
-import { removeWorkspaces, stopWorkspace } from '../navigation'
+import { removeWorkspaces } from '../navigation'
 import { useUIStore } from '../state/uiStore'
 
 export const WORKSPACE_ACTIONS = defineActions({
   renameWorkspace: { title: 'Rename Workspace', icon: 'pencil', contextMenus: ['workspace'] },
   copyWorkingDirectory: { title: 'Copy Working Directory', icon: 'copy', contextMenus: ['workspace'] },
   closeAllPanels: { title: 'Close All Panels', icon: 'panels', contextMenus: ['workspace'] },
-  stopWorkspace: { title: 'Stop Workspace', contextMenus: ['workspace'], danger: true },
   removeWorkspace: { title: 'Remove Workspace…', contextMenus: ['workspace'], danger: true },
 })
 
@@ -56,12 +55,6 @@ export function registerWorkspaceActions(): () => void {
         if (id) await closePanels(id, panelIds(id))
       },
       enabled: ({ workspaceId: id }) => !!id && isWorkspaceOpen(id) && panelIds(id).length > 0,
-    },
-    stopWorkspace: {
-      async run({ workspaceId: id }) {
-        if (id) await stopWorkspace(id)
-      },
-      enabled: ({ workspaceId: id }) => !!id && !!tryClientApp()?.machines.get(id)?.open,
     },
     removeWorkspace: {
       async run({ workspaceId: id }) {

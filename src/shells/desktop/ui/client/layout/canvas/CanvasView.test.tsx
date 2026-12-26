@@ -61,6 +61,14 @@ async function frames(n = 4) {
 }
 
 describe('CanvasView', () => {
+  it('counts as shown while it is on screen', () => {
+    expect(useCanvasUi.getState().shown).toBe(0)
+    act(() => root.render(<CanvasView workspaceId="ws" canvasId="c1" canvasPanelId="canvas-panel" />))
+    expect(useCanvasUi.getState().shown).toBe(1)
+    act(() => root.render(null))
+    expect(useCanvasUi.getState().shown).toBe(0)
+  })
+
   it('shows one relation port beside the focused node only', async () => {
     relations.uninstall()
     relations = testRelationHost({ definitions: [...PANEL_DEFINITIONS] })

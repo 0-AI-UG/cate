@@ -22,7 +22,7 @@
 import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { AlertCircle, ChevronRight } from 'lucide-react'
 import { clientUi } from '@kernel/interaction'
-import { CARD_SURFACE, DialogPlace, ListRow, ListSection, MUTED_TEXT, PlaceDialog, Spinner, useListNavigation, IconButton } from '../../kernel/interaction'
+import { CARD_SURFACE, DIALOG_TOP, DialogPlace, ListRow, ListSection, MUTED_TEXT, PlaceDialog, Spinner, useListNavigation, IconButton } from '../../kernel/interaction'
 import { connectionUsable, type ConnectionState, type WorkspaceConnection } from '@client/connections'
 import { isReconnecting, machineOf, placementChangesAt, THIS_MACHINE } from '@client/machines'
 import { useConnectionState } from '../../client/connections'
@@ -90,7 +90,7 @@ export function ConnectionBlocker({ workspaceId, children }: { workspaceId: stri
     <div className="relative h-full">
       <div ref={content} className="h-full">{children}</div>
       {blocked && (quiet ? (
-        <div className="absolute inset-0 z-[1000] flex items-center justify-center bg-transparent p-3" data-connection-blocker>
+        <div className={`absolute inset-0 z-[1000] flex items-start justify-center bg-transparent px-3 ${DIALOG_TOP}`} data-connection-blocker>
           <ConnectionStatusCard workspaceId={workspaceId} connection={connection} state={state} compact />
         </div>
       ) : (

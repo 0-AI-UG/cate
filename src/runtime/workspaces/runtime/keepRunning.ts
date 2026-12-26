@@ -1,8 +1,8 @@
 // What keeps an open workspace going (lifetime) and its machine awake (power).
-// Its agents finish what they do, a device in use keeps it, and on a machine
-// that never sleeps, a server, it runs until someone stops it. A command in a
-// terminal does not: a dev server never finishes, so a client warns before it
-// leaves one (`workspaces.whenLeft`).
+// Its agents finish what they do, and a device in use keeps it. A program in a
+// terminal keeps it only on a machine that never sleeps, a server: elsewhere a
+// dev server, which never finishes, would hold it for good, so a client warns
+// before it leaves one (`workspaces.whenLeft`).
 
 import type { BusyRegistry } from './busy'
 
@@ -20,6 +20,8 @@ export interface KeepRunningDeps {
   /** The machine never sleeps. */
   server: boolean
   work: BusyRegistry
+  /** A program runs in a terminal; an agent waiting at its prompt is one. */
+  programs: () => boolean
   /** Every connected client, as presence knows it. */
   clients: () => readonly KeepRunningClient[]
   now?: () => number
@@ -41,7 +43,7 @@ export function createKeepRunning(deps: KeepRunningDeps): KeepRunning {
   const now = deps.now ?? Date.now
   const stays = (withoutDevice?: string): boolean => {
     const at = now()
-    return deps.server || deps.clients().some((client) => client.device.publicKey !== withoutDevice && clientInUse(client, at))
+    return (deps.server && deps.programs()) || deps.clients().some((client) => client.device.publicKey !== withoutDevice && clientInUse(client, at))
   }
   return { now: () => deps.work.busy(['agents']) || stays(), without: stays }
 }

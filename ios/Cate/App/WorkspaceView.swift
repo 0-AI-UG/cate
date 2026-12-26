@@ -6,7 +6,7 @@
 // picked on its map. On a canvas the bottom bar starts a new agent there.
 // The title menu adds a surface picker to the dock, opens the selected
 // panel's agent chat, starts an agent or closes the panel. Workspace settings show who
-// else is here, and closing or stopping it.
+// else is here.
 
 import SwiftUI
 import UIKit
@@ -283,16 +283,12 @@ struct SettingsRoute: Hashable {
 }
 
 /// A workspace's settings: its connection, who else is here, its computer
-/// (`ComputerView` has what belongs to that), and closing or stopping it. This
-/// device's own are on the home screen (`DeviceSettingsView`).
+/// (`ComputerView` has what belongs to that). This device's own are on the home
+/// screen (`DeviceSettingsView`).
 struct SettingsView: View {
     @Environment(CoreHost.self) private var core
     @Environment(\.palette) private var palette
     let workspaceId: String
-    @State private var closing: String?
-    @State private var stopWarning: WorkspaceWarning?
-    @State private var failure: OpFailure?
-    @Environment(\.goHome) private var goHome
 
     var body: some View {
         let workspace = core.workspace(workspaceId)
@@ -325,16 +321,6 @@ struct SettingsView: View {
                             Text(workspace.root)
                         }
                     }
-                    Section {
-                        if workspace.connection.kind != .closed {
-                            Button("Close Workspace", systemImage: "xmark.circle") { closing = workspaceId }
-                        }
-                        if workspace.open {
-                            Button("Stop Workspace", systemImage: "stop.circle", role: .destructive) {
-                                Task { stopWarning = await core.stopWarning(workspaceId) }
-                            }
-                        }
-                    }
                 }
             }
             .listRowBackground(palette.surface)
@@ -342,26 +328,8 @@ struct SettingsView: View {
         .scrollContentBackground(.hidden)
         .background(palette.background)
         .navigationTitle("Settings")
-        .closeDialog($closing, closed: goHome)
-        .alert(item: $failure) { Alert(title: Text($0.message)) }
-        .alert(
-            stopWarning?.message ?? "",
-            isPresented: Binding(get: { stopWarning != nil }, set: { if !$0 { stopWarning = nil } }),
-            presenting: stopWarning
-        ) { _ in
-            Button("Stop", role: .destructive) { stop() }
-            Button("Cancel", role: .cancel) {}
-        } message: { warning in
-            Text(warning.detail)
-        }
     }
 
-    private func stop() {
-        Task {
-            let result = await core.stop(workspaceId)
-            if result.ok { goHome() } else { failure = OpFailure(message: result.message ?? "Could not stop the workspace.") }
-        }
-    }
 }
 
 /// Who else is here, as overlapping initials.
@@ -411,52 +379,6 @@ private struct PresenceRow: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Also here: \(others.map(\.name).joined(separator: ", "))")
-    }
-}
-
-extension View {
-    /// Closes the workspace `workspaceId` names, asking first, in the core's
-    /// words, when that stops running work (as every client closes one).
-    /// `closed` runs once it is.
-    func closeDialog(_ workspaceId: Binding<String?>, closed: @escaping () -> Void = {}) -> some View {
-        modifier(CloseDialog(workspaceId: workspaceId, closed: closed))
-    }
-}
-
-private struct CloseDialog: ViewModifier {
-    @Environment(CoreHost.self) private var core
-    @Binding var workspaceId: String?
-    let closed: () -> Void
-    @State private var warning: (id: String, warning: WorkspaceWarning)?
-
-    func body(content: Content) -> some View {
-        content
-            .onChange(of: workspaceId) { _, id in
-                guard let id else { return }
-                Task {
-                    if let found = await core.closeWarning(id) {
-                        warning = (id, found)
-                    } else {
-                        await close(id)
-                    }
-                    workspaceId = nil
-                }
-            }
-            .alert(
-                warning?.warning.message ?? "",
-                isPresented: Binding(get: { warning != nil }, set: { if !$0 { warning = nil } }),
-                presenting: warning
-            ) { pending in
-                Button("Stop and Close", role: .destructive) { Task { await close(pending.id) } }
-                Button("Cancel", role: .cancel) {}
-            } message: { pending in
-                Text(pending.warning.detail)
-            }
-    }
-
-    private func close(_ id: String) async {
-        await core.close(id)
-        closed()
     }
 }
 

@@ -194,10 +194,10 @@ applies nothing from the repository. The gate sits inside each runtime module
 that runs processes, so no caller can go around it.
 
 **Lifetime.** The daemon is nobody's child. A workspace stays open while a
-client uses it, its agents work, or the machine is kept awake or never sleeps;
-the daemon stays while a workspace is open or the network can reach it. Leaving
-is deliberate, and asks first when it would end a command. A workspace that
-fails closes alone. Workspaces never nest.
+client uses it, its agents work, the machine is kept awake, or a program runs on
+a machine that never sleeps; nobody stops one by hand. The daemon stays while a
+workspace is open or the network can reach it. Leaving asks first when it would
+end a command. A workspace that fails closes alone. Workspaces never nest.
 
 **The `cate` API.** Everything outside the UI drives Cate through one router.
 A method is declared once, in its module's contract; dispatch, permissions,
@@ -265,8 +265,8 @@ client cannot show stays in the document and keeps running.
 - Every prompt to an agent takes one path, whoever sends it. Once sent, the
   runtime owns it and its outcome is state.
 - A panel's context is compiled when its prompt goes, from what flows to it
-  through relations. Nothing flows on by itself, and position connects
-  nothing.
+  through relations. A relation carries context and nothing else. Nothing
+  flows on by itself, and position connects nothing.
 - What an agent edited comes from snapshots of the checkout during its tool
   calls. What Cate cannot know is marked as such, never guessed.
 

@@ -28,7 +28,7 @@ const isMiddleClick = (e: React.MouseEvent): boolean => e.button === 1
 interface WorkspaceRowProps {
   entry: WorkspaceEntry
   isOpen: boolean
-  /** Running (`workspacePlacement`); false: not open, or not known. */
+  /** Its machine can be reached (`workspaceReachable`). */
   available?: boolean
   /** Its machine has a heading above it, which shows the machine's state. */
   underMachine?: boolean

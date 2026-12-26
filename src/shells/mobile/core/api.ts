@@ -2,7 +2,7 @@
 
 import { runtimeFor } from '@kernel/rpc/client'
 import { errorMessage } from '@kernel/interaction'
-import { closeWarning, removeWarning, stopWorkspaceWarning, trustStore } from '@client/machines'
+import { removeWarning, trustStore } from '@client/machines'
 import { acquireSession, closePanel, createPanel, creatableDefinitions, movePanelToWorktree, pickSurface, surfaceChoices } from '@client/host'
 import { documentStoreFor, setClientAttentive } from '@client/document'
 import type { AnyPanelDefinition } from '@panels/framework/contract'
@@ -90,17 +90,6 @@ export function createCoreApi(client: MobileClient, parts: CoreParts): Handlers 
         return { ok: false, message: error instanceof Error ? error.message : 'Could not trust the workspace.' }
       }
     },
-    async 'workspaces.closeWarning'({ workspaceId }) {
-      return closeWarning(machines, connections, [workspaceId])
-    },
-    async 'workspaces.close'({ workspaceId }) {
-      opening.close(workspaceId)
-      return null
-    },
-    async 'workspaces.stopWarning'({ workspaceId }) {
-      return stopWorkspaceWarning(machines, workspaceId)
-    },
-    // The app asked before each of these (`workspaces.stopWarning`, ...).
     'workspaces.stop': ({ workspaceId }) => attempt(async () => {
       await machines.stop(workspaceId)
       opening.close(workspaceId)

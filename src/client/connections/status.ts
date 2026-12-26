@@ -34,7 +34,7 @@ export function folderName(root: string): string {
 /** What to say about a folder that overlaps an open workspace. */
 export function overlapWords({ root, inside }: { root: string; inside: boolean }): { title: string; message: string } {
   const other = folderName(root)
-  return { title: `${other} is still running`, message: `This folder ${inside ? 'is inside' : 'contains'} ${other}. It opens when ${other} stops.` }
+  return { title: `${other} is open`, message: `This folder ${inside ? 'is inside' : 'contains'} ${other}. Only one of them can be open at a time.` }
 }
 
 export interface ConnectionStatus {

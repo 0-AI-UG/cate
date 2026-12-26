@@ -1,10 +1,9 @@
-// Which workspaces this phone is in. The person opens and closes them; one
-// that is open on its computer anyway is joined without a question, so its
+// Which workspaces this phone is in. The person opens them; one that is open
+// on its computer anyway is joined without a question, so its
 // agents show in Threads. A phone sleeps for hours, and connecting to a
 // workspace opens it: while a computer is away the phone is only in the
 // workspace the person opened last, and joins the others again when they still
-// run. One the person closed here stays closed until it is opened here, or
-// was closed on its computer in between.
+// run.
 
 import { machineOf, openTrusted, pairedWorkspaceId } from '@client/machines'
 import type { MobileClient } from './boot'
@@ -12,13 +11,13 @@ import type { MobileClient } from './boot'
 export interface MobileOpening {
   /** The person opens it: asks for trust where that is missing. */
   open(workspaceId: string): Promise<void>
+  /** It was closed on its computer: leaves it. */
   close(workspaceId: string): void
 }
 
 export function createMobileOpening({ machines, connections }: Pick<MobileClient, 'machines' | 'connections'>): MobileOpening {
   let last: string | null = null
   let running = new Set<string>()
-  const closed = new Set<string>()
 
   const enter = async (workspaceId: string, ask: boolean) => {
     const connection = connections.get(workspaceId)
@@ -30,10 +29,9 @@ export function createMobileOpening({ machines, connections }: Pick<MobileClient
     for (const { workspaceId, machine } of connections.getSnapshot()) {
       if (workspaceId !== last && !machines.machine(machine.key)?.live) connections.close(workspaceId)
     }
-    for (const id of closed) if (machines.machine(machineOf(id))?.live && !machines.get(id)?.open) closed.delete(id)
     const before = running
     running = new Set(machines.getSnapshot().entries.filter((entry) => entry.open).map((entry) => entry.id))
-    for (const id of running) if (!before.has(id) && !closed.has(id)) enter(id, false).catch(() => {})
+    for (const id of running) if (!before.has(id)) enter(id, false).catch(() => {})
   }
   machines.subscribe(follow)
   follow()
@@ -41,14 +39,11 @@ export function createMobileOpening({ machines, connections }: Pick<MobileClient
   return {
     async open(workspaceId) {
       last = workspaceId
-      closed.delete(workspaceId)
       await enter(workspaceId, true)
     },
     close(workspaceId) {
       if (last === workspaceId) last = null
-      closed.add(workspaceId)
       connections.close(workspaceId)
-      follow()
     },
   }
 }

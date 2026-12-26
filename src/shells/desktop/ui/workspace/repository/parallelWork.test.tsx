@@ -216,6 +216,45 @@ describe('other actions', () => {
     expect(confirmText()).toBe('Merge feat into main?')
   })
 
+  describe('checking out the base', () => {
+    const primary: JoinedWorktree = { ...wt, id: 'main', path: '/repo', isPrimary: true, isCurrent: true }
+    const checkOut = async () => {
+      menu.mockResolvedValue('checkoutBase')
+      await render()
+      await runWorktreeContextMenu({ ctx: ctx(clean, null, { primary: true }), cb: api.makeCallbacks(primary, 'origin/main'), beginRename: vi.fn(), beginBranch: vi.fn() })
+      await vi.waitFor(() => expect(setBusy).toHaveBeenLastCalledWith(null))
+    }
+
+    it('switches the main checkout to the local base branch and brings it up to the remote', async () => {
+      rt.vcs.worktreeStatus.mockResolvedValue(clean)
+      await checkOut()
+      expect(rt.vcs.checkout).toHaveBeenCalledWith({ cwd: '/repo', branch: 'main' })
+      expect(rt.vcs.worktreeUpdateFrom).toHaveBeenCalledWith({ path: '/repo', from: 'origin/main' })
+      expect(setError).toHaveBeenLastCalledWith(null)
+    })
+
+    it('changes nothing while there are uncommitted changes', async () => {
+      rt.vcs.worktreeStatus.mockResolvedValue({ ...clean, dirty: true })
+      await checkOut()
+      expect(rt.vcs.checkout).not.toHaveBeenCalled()
+      expect(setError).toHaveBeenLastCalledWith('Commit or stash changes before checking out origin/main.')
+    })
+
+    it('says why git refused, and does not update the branch it is still on', async () => {
+      rt.vcs.worktreeStatus.mockResolvedValue(clean)
+      rt.vcs.checkout.mockRejectedValue(new Error("'main' is already used by worktree at '/other'"))
+      await checkOut()
+      expect(rt.vcs.worktreeUpdateFrom).not.toHaveBeenCalled()
+      expect(setError).toHaveBeenLastCalledWith(expect.stringContaining('already used by worktree'))
+    })
+  })
+
+  it('updates the main checkout from the base while it is on another branch', async () => {
+    await render()
+    await act(async () => { api.makeCallbacks({ ...wt, path: '/repo', isPrimary: true }, 'origin/main').onUpdateFromBase() })
+    await vi.waitFor(() => expect(rt.vcs.worktreeUpdateFrom).toHaveBeenCalledWith({ path: '/repo', from: 'origin/main' }))
+  })
+
   it('says when a local merge has to switch the main checkout', async () => {
     rt.vcs.worktreeList.mockResolvedValue([
       { path: '/repo', branch: 'rootwork', isBare: false, isCurrent: true },
@@ -307,7 +346,16 @@ describe('row menu by state', () => {
 
   it('treats the base checkout on a feature branch like any branch, without merge or discard', () => {
     const c = ctx({ ...clean, branch: 'canvas-camera' }, pr('OPEN'), { primary: true })
-    expect(ids(c)).toEqual(['review', 'openPr', 'update', 'rename'])
+    expect(ids(c)).toEqual(['checkoutBase', 'review', 'openPr', 'update', 'rename'])
+    expect(labels(c)).toContain('Check out origin/main')
+  })
+
+  it('offers checking out the base only in the base checkout, while it is on another branch', () => {
+    const offered = (c: WorktreeMenuContext) => ids(c).includes('checkoutBase')
+    for (const p of [null, 'unknown', pr('OPEN'), pr('MERGED'), pr('CLOSED')] as const) expect(offered(ctx(clean, p, { primary: true }))).toBe(true)
+    expect(offered(ctx({ ...clean, branch: 'main' }, undefined, { primary: true }))).toBe(false)
+    expect(offered(ctx(clean, null))).toBe(false)
+    expect(offered(ctx(clean, null, { primary: true, baseRef: null }))).toBe(false)
   })
 
   it('hides base actions without a base and adds copy path when the client can', () => {

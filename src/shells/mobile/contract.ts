@@ -171,9 +171,6 @@ export interface MobilePanel {
    *  walk order; empty when relations are off. The agent status line shows
    *  them and their count. */
   connected: MobileConnected[]
-  /** The panels (ids of this workspace's `panels`) its own context flows
-   *  to. */
-  flowsTo: string[]
   /** What it shows, in a few words (its type's `describe`): a terminal's
    *  directory, an editor's file, a browser's URL; null when its type says
    *  nothing. */
@@ -598,16 +595,8 @@ export interface MobileCoreMethods {
   'workspaces.pushed': { params: { machineId: string; workspace: string }; result: string | null }
   /** The person's answer to `trustPrompt`. */
   'workspaces.answerTrust': { params: { trusted: boolean }; result: { ok: boolean; message?: string } }
-  /** What to ask before closing it (`closeWarning`), or null when closing
-   *  stops no running work. */
-  'workspaces.closeWarning': { params: { workspaceId: string }; result: MobileWarning | null }
-  /** Leaves it on this phone on purpose; its computer closes it unless
-   *  something holds it. It stays in the list. */
-  'workspaces.close': { params: { workspaceId: string }; result: null }
-  /** What to ask before stopping it for everyone (`stopWorkspaceWarning`):
-   *  what still runs ends with it. */
-  'workspaces.stopWarning': { params: { workspaceId: string }; result: MobileWarning }
-  /** Closes the workspace on its computer for everyone. */
+  /** Closes the workspace on its computer for everyone, so a folder it
+   *  overlaps can be added; `machines.addFolder` said what that ends. */
   'workspaces.stop': { params: { workspaceId: string }; result: MobileActionResult }
   /** Renames it for everyone. */
   'workspaces.rename': { params: { workspaceId: string; name: string }; result: MobileActionResult }

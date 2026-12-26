@@ -15,7 +15,6 @@ export { pairMachine, pairErrorMessage, pairingMachineId, type PairDeps } from '
 export { createTrustStore, trustStore, type TrustApi, type TrustPrompt, type TrustStore } from './trust'
 export { joinRunning, openTrusted, subscribeWorkspacePhase, workspacePhase, workspacePhaseOf, type OpeningDeps, type WorkspacePhase } from './opening'
 export {
-  closeWarning,
   forgetWarning,
   overlapOf,
   overlappedWorkspace,
@@ -31,4 +30,4 @@ export {
   type Overlap,
   type StoppingWorkspace,
 } from './leaving'
-export { RECONNECT_GRACE_MS, isReconnecting, placementChangesAt, workspacePlacement, type WorkspacePlacement } from './placement'
+export { RECONNECT_GRACE_MS, isReconnecting, placementChangesAt, workspaceReachable } from './placement'

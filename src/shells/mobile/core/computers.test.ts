@@ -194,29 +194,6 @@ it('does not open a workspace again that closed on the computer while the phone 
   expect(studio.opened).toEqual(['b'])
 })
 
-it('stays out of a workspace the person closed here, until it is opened here or closed on the computer', async () => {
-  studio.open('a')
-  const phone = await connected(STUDIO)
-  await vi.waitFor(() => expect(phone.shown()[0]).toBe('studio app: connected'))
-  await phone.api['workspaces.close']({ workspaceId: phone.idOf('studio', 'app') })
-  studio.open('b')
-  const reconnect = async () => {
-    studio.goAway()
-    await vi.waitFor(() => expect(phone.computer('studio').connection.kind).toBe('offline'))
-    studio.down = false
-    await phone.api['machines.retryAll']({})
-    await vi.waitFor(() => expect(phone.shown()[1]).toBe('studio site: connected'))
-  }
-  await reconnect()
-  expect(phone.shown()[0]).toBe('studio app: closed')
-  expect(phone.state().workspaces[0].open).toBe(true)
-
-  studio.open('a', false)
-  await vi.waitFor(() => expect(phone.state().workspaces[0].open).toBe(false))
-  studio.open('a')
-  await vi.waitFor(() => expect(phone.shown()[0]).toBe('studio app: connected'))
-})
-
 it('knows the keep-awake state of a computer that refused this phone at first', async () => {
   let paired = false
   studio = new Computer(STUDIO, 'studio', () => (paired ? null : new RpcError('rejected', 'no', { unpaired: true })))
@@ -252,20 +229,20 @@ it('renames and removes a workspace for everyone', async () => {
   expect(await phone.api['workspaces.rename']({ workspaceId: app, name: 'x' })).toEqual({ ok: false, message: 'The computer is not connected.' })
 })
 
-it('says which open workspace a folder overlaps, so the person can stop or open that one', async () => {
+it('says which open workspace a folder overlaps, so the person can close or open that one', async () => {
   const phone = await connected(STUDIO)
   studio.setList(studio.list.map((w) => (w.id === 'a' ? { ...w, open: true, work: [{ kind: 'agents', label: 'Claude' }] } : w)))
   vi.spyOn(studio.list, 'find').mockImplementationOnce(() => { throw new RpcError('rejected', 'nested', { nested: { id: 'a', root: '/srv/app', inside: true } }) })
   expect(await phone.api['machines.addFolder']({ machine: phone.computer('studio').id, root: '/srv/app/in' })).toEqual({
     ok: false, message: 'nested',
     overlap: {
-      workspaceId: phone.idOf('studio', 'app'), name: 'app', inside: true, message: 'app is still running',
-      detail: 'This folder is inside app. It opens when app stops. Still running: Claude. It ends for everyone in the workspace.',
+      workspaceId: phone.idOf('studio', 'app'), name: 'app', inside: true, message: 'app is open',
+      detail: 'This folder is inside app. Only one of them can be open at a time. Still running: Claude. It ends for everyone in the workspace.',
     },
   })
 })
 
-it('stops a workspace for everyone, and opens one again that was stopped elsewhere', async () => {
+it('closes a workspace for everyone, and opens one again that was closed elsewhere', async () => {
   const phone = await connected(STUDIO)
   const workspaceId = phone.idOf('studio', 'app')
   await phone.api['workspaces.open']({ workspaceId })

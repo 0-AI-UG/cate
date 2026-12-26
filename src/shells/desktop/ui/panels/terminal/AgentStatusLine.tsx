@@ -3,14 +3,13 @@
 // already names the agent). Everything is on the line itself, each piece its
 // own control: how the context that flows here goes (a click previews it, a
 // right click opens the modes), or without an agent a preview button; each
-// panel, note and skill it comes from, through areas too, and after an arrow each
-// terminal the panel's own context flows to (a click pastes its reference,
-// the menu reveals or disconnects it); a hooks warning (opens the agent settings); and the lines
+// panel, note and skill it comes from, through areas too (a click pastes its
+// reference, the menu reveals or disconnects it); a hooks warning (opens the agent settings); and the lines
 // the agent changed (opens the agent changes). It sits in the view's layout,
 // never over the output.
 
 import { useState } from 'react'
-import { AlertTriangle, ArrowRight, FileText, GitCompareArrows, Puzzle, StickyNote, Waypoints } from 'lucide-react'
+import { AlertTriangle, FileText, GitCompareArrows, Puzzle, StickyNote, Waypoints } from 'lucide-react'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { revealPanel } from '@client/host'
 import type { PanelRecord } from '@workspace/document/contract'
@@ -42,9 +41,9 @@ export function AgentStatusLine({ workspaceId, panel }: { workspaceId: string; p
     label: AGENT_HOOKS_LABELS[issue],
     title: `${agentHooksIssueText(issue, name)} ${HOOKS_FIX[issue]}`,
   }
-  const count = connections.connected.length + connections.receivers.length
+  const connected = connections.connected.length > 0
   const lines = agent?.changedLines
-  if (!hooks && !lines && count === 0) return null
+  if (!hooks && !lines && !connected) return null
 
   return (
     <div
@@ -53,7 +52,7 @@ export function AgentStatusLine({ workspaceId, panel }: { workspaceId: string; p
       style={{ backgroundColor: 'var(--node-chrome-bg, var(--surface-1))' }}
       onMouseDown={(event) => event.stopPropagation()}
     >
-      {count > 0 && <>
+      {connected && <>
         {connections.transport ? <ContextControl connections={connections} /> : <PreviewButton connections={connections} />}
         <Connections workspaceId={workspaceId} connections={connections} />
       </>}
@@ -117,26 +116,17 @@ function PreviewButton({ connections }: { connections: PanelConnectionsState }) 
   )
 }
 
-/** What flows to the panel, then where its own context goes. A panel reads as
+/** What flows to the panel. A panel reads as
  *  every panel label does, a note by its first line, a skill by its name. More than fit scroll
  *  sideways, the faded edge showing where there are more. */
 function Connections({ workspaceId, connections }: { workspaceId: string; connections: PanelConnectionsState }) {
-  const { connected, receivers } = connections
   return (
     <div data-panel-references className="no-scrollbar scroll-fade-x flex min-w-0 shrink items-center gap-0.5 overflow-x-auto"
       onWheel={(event) => { if (event.deltaX === 0 && event.deltaY !== 0) event.currentTarget.scrollLeft += event.deltaY }}>
-      {connected.map((source) => (
+      {connections.connected.map((source) => (
         <ConnectedChip key={source.key} workspaceId={workspaceId} name={source.name} content={source.content} connections={connections}
           shared={source.shared}
           onDisconnect={source.direct ? () => connections.disconnect(source) : undefined} />
-      ))}
-      {receivers.length > 0 && (
-        <Tooltip label="The context of this panel flows to">
-          <span role="img" aria-label="Flows to" className="flex shrink-0 px-1 text-muted"><ArrowRight size={12} /></span>
-        </Tooltip>
-      )}
-      {receivers.map((panel) => (
-        <ConnectedChip key={`to:${panel.id}`} workspaceId={workspaceId} name={panel.title} content={{ panel }} connections={connections} />
       ))}
     </div>
   )

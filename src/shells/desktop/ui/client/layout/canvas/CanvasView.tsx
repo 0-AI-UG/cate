@@ -8,6 +8,7 @@ import { placementOf, type NodeId } from '@workspace/document/contract'
 import { CANVAS_REVEAL_INTENT } from '@client/host'
 import { useKeepMountedPanelIds } from '../../host/hooks'
 import { canvasViewFor } from './registry'
+import { useCanvasUi } from './uiState'
 import { focusedNodeId } from './selection'
 import { CanvasViewProvider, useCanvasView } from './context'
 import { installCanvasTargetPicker } from './targetPicker'
@@ -74,6 +75,7 @@ export function CanvasView({ workspaceId, canvasId, canvasPanelId }: CanvasViewP
   // The canvas is the focused panel until a press inside a node (which runs
   // later, on mousedown) points focus at that node's panel.
   useEffect(installCanvasTargetPicker, [])
+  useEffect(() => (store ? useCanvasUi.getState().show() : undefined), [store])
 
   // A reveal (palette, `cate`, notifications) leaves an intent on this canvas
   // panel: centre and focus the node it names.

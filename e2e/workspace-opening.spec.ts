@@ -7,7 +7,7 @@ import path from 'node:path'
 import { closeApp, launchApp, makeHome } from './fixtures/electron-app'
 
 const EMPTY_DOCK = '[data-empty-workspace-dock]'
-const WELCOME = '[data-onboarding="welcome-actions"]'
+const WELCOME = '[data-welcome-actions]'
 const OPENING = '[data-workspace-opening]'
 
 /** Records every watched selector that was ever in the DOM, in order. */
