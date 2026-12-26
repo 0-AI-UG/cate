@@ -442,6 +442,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- Dismissing a recent screenshot in the Rust desktop no longer opens it as well.
 - An Editor that opens while the workspace is busy with other files waits for it instead of showing an error.
 - Setting up another computer names a wrong Cate version there instead of a broken transfer.
 - Update of a worktree in the Rust desktop takes the base branch as origin has it now and says how many commits it is behind. Fetch works without a remote named origin, and is no error without any remote.

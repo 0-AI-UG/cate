@@ -576,8 +576,24 @@ fn preserve_fixture(source: PathBuf) -> Result<PathBuf> {
         "{name}-test-fixture{}",
         std::env::consts::EXE_SUFFIX
     ));
-    std::fs::copy(&source, &preserved)?;
+    copy_changed(&source, &preserved)?;
     Ok(preserved)
+}
+
+/// Leaves an equal file alone: macOS checks each new program for malware
+/// before its first start, and every other start waits for that.
+fn copy_changed(from: &Path, to: &Path) -> Result {
+    let same = to.is_file()
+        && std::fs::metadata(from)?.len() == std::fs::metadata(to)?.len()
+        && digest(from)? == digest(to)?;
+    if !same {
+        std::fs::copy(from, to)?;
+    }
+    Ok(())
+}
+
+fn digest(file: &Path) -> Result<[u8; 32]> {
+    Ok(cate_foundation::sha256_reader(std::fs::File::open(file)?)?.1)
 }
 
 fn isolated_fixture_build(command: &mut std::process::Command, target: &Path) {
@@ -709,14 +725,60 @@ fn page_app(app: &Path) -> Result<PathBuf> {
         .ok_or("the driven desktop has no directory")?
         .join("e2e-pages");
     let browser = crate::desktop_bundle::browser_host::build_for_development()?;
+    let pdf = native::pdf_stage()?;
+    let parts = page_app_parts(browser.as_ref(), pdf.as_deref())?;
+    let marker = directory.join("parts");
+    if std::fs::read_to_string(&marker).is_ok_and(|staged| staged == parts)
+        && let Some(executable) = native::with_program(&directory, app)?
+    {
+        return Ok(executable);
+    }
+    let _ = std::fs::remove_file(&marker);
     let desktop = native::stage(
         &directory,
         &format!("e2e-{}", std::process::id()),
         app,
         browser.as_ref(),
-        native::pdf_stage()?.as_deref(),
+        pdf.as_deref(),
     )?;
+    std::fs::write(marker, parts)?;
     Ok(desktop.executable)
+}
+
+/// Names everything in the bundle but the desktop itself. The build tool counts
+/// for how it is put together.
+#[cfg(target_os = "macos")]
+fn page_app_parts(
+    browser: Option<&crate::desktop_bundle::browser_host::Built>,
+    pdf: Option<&Path>,
+) -> Result<String> {
+    use std::fmt::Write as _;
+    fn sources(directory: &Path, files: &mut Vec<PathBuf>) -> Result {
+        for entry in std::fs::read_dir(directory)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                sources(&entry.path(), files)?;
+            } else {
+                files.push(entry.path());
+            }
+        }
+        Ok(())
+    }
+    let mut files = vec![std::env::current_exe()?];
+    if let Some(browser) = browser {
+        files.extend([browser.host.clone(), browser.helper.clone()]);
+    }
+    sources(&root().join("native"), &mut files)?;
+    if let Some(pdf) = pdf {
+        sources(pdf, &mut files)?;
+    }
+    files[1..].sort();
+    let engine = crate::building::browser_engine::directory(&crate::host()?)?;
+    let mut parts = format!("{engine:?}\n");
+    for file in files {
+        writeln!(parts, "{} {:x?}", file.display(), digest(&file)?)?;
+    }
+    Ok(parts)
 }
 
 #[cfg(unix)]
@@ -826,7 +888,7 @@ fn product_fixture_engine(
         "cate-engine-{name}{}",
         std::env::consts::EXE_SUFFIX
     ));
-    fs::copy(source, &preserved)?;
+    copy_changed(&source, &preserved)?;
     Ok(preserved)
 }
 

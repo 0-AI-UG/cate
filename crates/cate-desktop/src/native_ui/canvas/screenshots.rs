@@ -300,6 +300,8 @@ impl WorkspaceCanvas {
                         .right(ui_px(-4.0))
                         .opacity(0.0)
                         .group_hover(group, |dismiss| dismiss.opacity(1.0))
+                        // The picture below would open or be dragged.
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(dismiss),
                 )
         });

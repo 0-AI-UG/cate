@@ -418,7 +418,14 @@ impl App {
     }
 
     fn click(&mut self, role: &str, label: &str) {
-        let at = self.wait_element(role, label).center();
+        // What is still loading may move it between the look and the press.
+        let mut before = None;
+        let at = self.wait_for(&format!("{role} {label} to stand still"), |app| {
+            let found = app.find(role, label).filter(|element| element.enabled);
+            let at = found.map(|element| element.center());
+            let before = std::mem::replace(&mut before, at);
+            at.filter(|at| before == Some(*at))
+        });
         self.press_at(MouseButton::Left, at);
     }
 
