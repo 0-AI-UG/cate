@@ -52927,8 +52927,8 @@
       ],
       "foundation_tests": [
         {
-          "path": "crates/cate-desktop/src/native_ui/leaving.rs",
-          "test": "stopping_names_the_work_that_ends_for_everyone"
+          "path": "crates/cate-client/src/computers/warnings.rs",
+          "test": "closing_asks_and_names_what_runs"
         },
         {
           "path": "crates/cate-desktop/src/native_ui/workspace_power.rs",
