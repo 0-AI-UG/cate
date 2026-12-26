@@ -10,7 +10,7 @@ use cate_protocol::{
     document_rpc::{Apply, DocumentRpcResult},
 };
 use cate_test_support::TestRun;
-use cate_transport::{Frame, NegotiatedConnection, connect_local};
+use cate_transport::{Frame, NegotiatedConnection};
 use std::{fs, path::Path, time::Duration};
 
 #[path = "phase2_canvas_connection_layer.rs"]
@@ -619,14 +619,16 @@ async fn wait_for_snapshot(
 }
 
 async fn seed_canvas(paths: &WorkspacePaths, epoch: EpochId, canvas: CanvasId) {
-    let connection = NegotiatedConnection::connect_client(
-        connect_local(&paths.socket()).await.unwrap(),
+    let served = super::lifecycle_test::served(paths);
+    let connection = NegotiatedConnection::connect_workspace(
+        served.connect().await.unwrap(),
         VersionInfo::default(),
         ClientDeclaration {
             public_key: vec![1],
             name: "Canvas fixture seeder".into(),
             features: vec![],
         },
+        served.workspace().unwrap().to_owned(),
         tokio::time::Instant::now() + Duration::from_secs(5),
     )
     .await
