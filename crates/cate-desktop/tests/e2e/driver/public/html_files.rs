@@ -15,6 +15,7 @@ fn an_html_file_opens_from_the_editor_in_a_browser_with_its_links() {
     public.run("\"$CATE\" editor open 'site/a page.html'\n");
     public.app.click("AXRadioButton", "a page.html");
     public.app.click("AXButton", "Open in browser");
+    public.app.click("AXMenuItem", "New Browser");
     // The tab takes the title the page's own script sets.
     public.app.wait_element("AXButton", "With its script");
 }

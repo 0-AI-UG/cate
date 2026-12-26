@@ -19,8 +19,8 @@ use cate_model::{
     canvas::{PlacementContext, PlacementPlan, Spot as OpenSpot, nudge_to_free, plan_placement},
 };
 use gpui_kit::{
-    AnyElement, Context, CursorStyle, Hsla, KeyDownEvent, MouseButton, MouseMoveEvent, Role,
-    Window, component::ActiveTheme, div, prelude::*, px,
+    AnyElement, Context, CursorStyle, Hsla, MouseButton, MouseMoveEvent, Role, Window,
+    component::ActiveTheme, div, prelude::*, px,
 };
 use std::collections::BTreeMap;
 
@@ -97,6 +97,8 @@ pub(super) struct PendingPlacement {
     camera: Place,
     /// The canvas still has to take the keyboard.
     wants_keys: bool,
+    /// Takes the picker's keys whatever has the keyboard, for as long as it waits.
+    _keys: Option<gpui_kit::Subscription>,
 }
 
 impl PendingPlacement {
@@ -284,6 +286,17 @@ impl WorkspaceCanvas {
         // The picker has the camera: a peek does not take it back.
         self.dock_state.peek = None;
         let camera = self.here();
+        // As Electron: an editor that is ready late may take the keyboard.
+        let (view, own) = (cx.entity().downgrade(), window.window_handle());
+        let keys = cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle() == own {
+                let _ = view.update(cx, |view, cx| {
+                    if view.covered.is_none() && view.placement_waits() {
+                        view.placement_key(&event.keystroke, window, cx);
+                    }
+                });
+            }
+        });
         self.dock_state.placement = Some(PendingPlacement {
             subject,
             canvas,
@@ -296,6 +309,7 @@ impl WorkspaceCanvas {
             existing,
             camera,
             wants_keys: true,
+            _keys: Some(keys),
         });
         self.frame_placement(window);
         cx.notify();
@@ -524,7 +538,7 @@ impl WorkspaceCanvas {
     /// Escape, Enter, F and the spot numbers while a picker waits.
     pub(super) fn placement_key(
         &mut self,
-        event: &KeyDownEvent,
+        keystroke: &gpui_kit::Keystroke,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -532,11 +546,11 @@ impl WorkspaceCanvas {
         let Some(pending) = self.dock_state.placement.as_mut() else {
             return false;
         };
-        let modifiers = &event.keystroke.modifiers;
+        let modifiers = &keystroke.modifiers;
         if modifiers.platform || modifiers.control || modifiers.alt || modifiers.function {
             return false;
         }
-        match event.keystroke.key.as_str() {
+        match keystroke.key.as_str() {
             "escape" => self.cancel_placement(cx),
             "enter" => self.pick_placement(0, window, cx),
             // Only something new can go anywhere, and with nothing to pick
