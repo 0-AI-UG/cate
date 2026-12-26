@@ -1181,7 +1181,7 @@ async fn a_stopped_paired_workspace_declines_start_on_the_guest_and_stays_stoppe
                 result,
                 Err(DocumentTransportError::Io(error))
                     if error.kind() == io::ErrorKind::Unsupported
-                        && error.to_string() == "start the workspace on its runtime host"
+                        && error.to_string() == "start the workspace on its computer"
             ),
             "guest Start must fail at the native workspace action boundary"
         );
