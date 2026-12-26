@@ -183,6 +183,13 @@ wrap_app! {
                 command_line.append_switch(Some(&switch.into()));
             }
             disable_features(command_line, &ASKS_GOOGLE);
+            // Passkeys cannot work here: macOS gives them only to apps Apple
+            // entitled, and Chromium's prompts have no window to show in. A
+            // page that looks for them finds none.
+            command_line.append_switch_with_value(
+                Some(&"disable-blink-features".into()),
+                Some(&"WebAuth".into()),
+            );
             if keychain().is_none() {
                 command_line.append_switch(Some(&"use-mock-keychain".into()));
             }

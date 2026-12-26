@@ -14,6 +14,7 @@ mod browser_traversal;
 mod canvas;
 mod canvas_wallpaper;
 mod checkout_names;
+mod chrome_import;
 mod cli_settings;
 mod connection_blocker;
 mod connection_problem;
@@ -691,7 +692,7 @@ impl WorkspacesView {
                         worker::BrowserUpdate::State { demand, state } => {
                             if let Some((_, canvas)) = &view.canvas {
                                 canvas.update(cx, |canvas, cx| {
-                                    canvas.browser_page_state(&demand, state, window, cx)
+                                    canvas.browser_page_state(&demand, *state, window, cx)
                                 });
                             }
                         }
@@ -724,6 +725,13 @@ impl WorkspacesView {
                             if let Some((_, canvas)) = &view.canvas {
                                 canvas.update(cx, |canvas, cx| {
                                     canvas.browser_agent_acted(demand, at, cx);
+                                });
+                            }
+                        }
+                        worker::BrowserUpdate::SaveQuestion { sequence, question } => {
+                            if let Some((_, canvas)) = &view.canvas {
+                                canvas.update(cx, |canvas, cx| {
+                                    canvas.browser_save_question(sequence, &question, window, cx);
                                 });
                             }
                         }

@@ -341,6 +341,25 @@ impl DesktopBrowserPageSource {
             }))
     }
 
+    /// Finds or fills a login field of the page.
+    pub async fn login(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        command: cate_protocol::browser_host::LoginCommand,
+    ) -> io::Result<Result<cate_protocol::browser_host::LoginReply, PageScrollOutcome>> {
+        let answer = self
+            .browsers
+            .page_query(&self.profile, launch, demand, PageQuery::Login(command))
+            .await?;
+        Ok(answer.and_then(|answer| match answer {
+            PageAnswer::Json(json) => {
+                serde_json::from_str(&json).map_err(|_| PageScrollOutcome::Unavailable)
+            }
+            _ => Err(PageScrollOutcome::Unavailable),
+        }))
+    }
+
     /// Moves, presses or releases the primary pointer at a viewport point.
     pub async fn pointer(
         &self,

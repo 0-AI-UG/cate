@@ -1377,6 +1377,33 @@ impl LocalReconnectSession {
             .await
     }
 
+    pub async fn browser_password_offer(
+        &mut self,
+        draft: cate_protocol::browser_password_rpc::LoginDraft,
+    ) -> Result<cate_protocol::browser_password_rpc::SaveOffer, DocumentTransportError> {
+        use cate_protocol::browser_password_rpc::Offer;
+        self.session.runtime_request::<Offer>(&draft).await
+    }
+
+    pub async fn save_browser_password(
+        &mut self,
+        draft: cate_protocol::browser_password_rpc::LoginDraft,
+    ) -> Result<(), DocumentTransportError> {
+        use cate_protocol::browser_password_rpc::Save;
+        self.session.runtime_request::<Save>(&draft).await.map(drop)
+    }
+
+    pub async fn never_save_browser_password(
+        &mut self,
+        url: String,
+    ) -> Result<(), DocumentTransportError> {
+        use cate_protocol::browser_password_rpc::{LoginPage, Never};
+        self.session
+            .runtime_request::<Never>(&LoginPage { url })
+            .await
+            .map(drop)
+    }
+
     pub async fn browser_password_for_fill(
         &mut self,
         login: &cate_protocol::browser_password_rpc::SavedLogin,

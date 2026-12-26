@@ -5,6 +5,7 @@
 //! and waits for `browserData.reportPageOperation`. Nothing is queued for a
 //! tab without a driver, and an operation never moves to another client.
 use super::rpc_error;
+use crate::browser_passwords::PasswordStore;
 use cate_protocol::{
     RpcError, RpcErrorCode,
     browser_data_rpc::{
@@ -19,6 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::{Notify, oneshot};
+use zeroize::Zeroizing;
 
 /// Operations waiting for a driver report, across all connections.
 const MAX_PENDING: usize = 64;
@@ -28,6 +30,33 @@ pub(crate) const REPORT_DEADLINE: Duration = Duration::from_secs(10);
 /// not take within this window fails at once instead of waiting a full report
 /// deadline, as the legacy one-second refusal did.
 const STALLED_DELIVERY_DEADLINE: Duration = Duration::from_millis(500);
+
+const MAX_REMEMBERED: usize = 32;
+
+/// The ways a password may show in a page's text: as it is, inside JSON, and
+/// in an address or a form's body.
+fn written_forms(password: &str) -> [Zeroizing<String>; 4] {
+    let json = serde_json::to_string(password).unwrap_or_default();
+    let encode = |space: &str| {
+        let mut encoded = String::new();
+        for byte in password.bytes() {
+            if byte.is_ascii_alphanumeric() || b"-_.*".contains(&byte) {
+                encoded.push(char::from(byte));
+            } else if byte == b' ' {
+                encoded.push_str(space);
+            } else {
+                encoded.push_str(&format!("%{byte:02X}"));
+            }
+        }
+        Zeroizing::new(encoded)
+    };
+    [
+        Zeroizing::new(password.to_owned()),
+        Zeroizing::new(json.trim_matches('"').to_owned()),
+        encode("+"),
+        encode("%20"),
+    ]
+}
 
 type Reply = oneshot::Sender<Result<PageOperationResult, Refusal>>;
 
@@ -39,6 +68,12 @@ struct Router {
     next: u64,
     drivers: Vec<Driver>,
     pending: BTreeMap<u64, Pending>,
+    /// Drivers that are not on this computer.
+    away: Vec<Weak<()>>,
+    /// The saved logins, for `cate browser login` and `signup`.
+    passwords: Option<Arc<PasswordStore>>,
+    /// Passwords filled into a panel, to keep them out of what is read back.
+    filled: Vec<(cate_model::PanelId, Zeroizing<String>)>,
     /// When a client that goes on last stopped showing a panel.
     left: BTreeMap<cate_model::PanelId, Instant>,
 }
@@ -113,6 +148,65 @@ impl PageOperationRouter {
             let left = router.left.get(panel);
             left.is_some_and(|left| left.elapsed() < within)
         })
+    }
+
+    pub(crate) fn keep_passwords(&self, passwords: Option<Arc<PasswordStore>>) {
+        if let Ok(mut router) = self.0.lock() {
+            router.passwords = passwords;
+        }
+    }
+
+    pub(crate) fn passwords(&self) -> Option<Arc<PasswordStore>> {
+        self.0.lock().ok()?.passwords.clone()
+    }
+
+    /// `owner` drives from another computer: it gets no password.
+    pub(crate) fn drives_from_away(&self, owner: &Arc<()>) {
+        if let Ok(mut router) = self.0.lock() {
+            router.away.retain(|away| away.strong_count() > 0);
+            router.away.push(Arc::downgrade(owner));
+        }
+    }
+
+    /// Whether the client that renders `page` is on this computer.
+    pub(crate) fn driven_here(&self, page: &DrivenPage) -> bool {
+        self.0.lock().is_ok_and(|router| {
+            router
+                .driver_of(&page.panel, page.tab)
+                .is_some_and(|(driver, _)| {
+                    !router.away.iter().any(|away| away.ptr_eq(&driver.owner))
+                })
+        })
+    }
+
+    /// Remembers a password that went into a page of `panel`.
+    pub(crate) fn filled(&self, panel: &cate_model::PanelId, password: &str) {
+        if let Ok(mut router) = self.0.lock() {
+            if router.filled.len() >= MAX_REMEMBERED {
+                router.filled.remove(0);
+            }
+            router
+                .filled
+                .push((panel.clone(), Zeroizing::new(password.to_owned())));
+        }
+    }
+
+    /// `text` without any password that went into a page of `panel`.
+    pub(crate) fn without_passwords(
+        &self,
+        panel: &cate_model::PanelId,
+        mut text: String,
+    ) -> String {
+        if let Ok(router) = self.0.lock() {
+            for (_, password) in router.filled.iter().filter(|(of, _)| of == panel) {
+                for form in written_forms(password) {
+                    if text.contains(form.as_str()) {
+                        text = text.replace(form.as_str(), "••••");
+                    }
+                }
+            }
+        }
+        text
     }
 
     /// Route `action` to the connection that renders `page` and wait for its

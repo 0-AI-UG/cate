@@ -49,6 +49,8 @@ impl Watched {
             acts: matches!(
                 action,
                 PageAction::Click { .. }
+                    | PageAction::FillLogin { .. }
+                    | PageAction::FillSignup { .. }
                     | PageAction::ClickElement { .. }
                     | PageAction::Type { .. }
                     | PageAction::Press { .. }
@@ -170,6 +172,7 @@ impl BrowserPages {
                 }
                 continue;
             }
+            work.agent_input = true;
             let driven = work.driven.as_mut().expect("accepted page operation");
             driven.clipboard = self.agent_clipboard.clone();
             driven.local = matches!(connection, DesktopWorkspaceConnection::Local(_));
@@ -497,8 +500,13 @@ async fn run(
             }
             Ok(PageScrollOutcome::Applied)
         }
+        // The runtime turns these two into its own steps.
+        PageAction::Login { .. } | PageAction::Signup { .. } => Ok(PageScrollOutcome::Busy),
         // Semantic operations run through `semantic::run`.
-        PageAction::Snapshot { .. }
+        PageAction::FindLogin { .. }
+        | PageAction::FillLogin { .. }
+        | PageAction::FillSignup { .. }
+        | PageAction::Snapshot { .. }
         | PageAction::Scroll { .. }
         | PageAction::Find { .. }
         | PageAction::ClickElement { .. }

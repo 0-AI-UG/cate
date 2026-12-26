@@ -5,7 +5,9 @@
 use super::{CredentialInput, PasswordError, PasswordStore};
 use cate_protocol::{
     ClientFeature, Reply, RpcError, RpcErrorCode, RpcMethod,
-    browser_password_rpc::{self as rpc, RevealedPassword, SavedLoginChange},
+    browser_password_rpc::{
+        self as rpc, LoginDraft, MAX_IMPORT_LOGINS, RevealedPassword, SavedLoginChange,
+    },
 };
 use cate_transport::RpcRequest;
 use std::sync::Arc;
@@ -38,7 +40,7 @@ impl PasswordService {
             Ok(call) => call,
             Err(error) => return Reply::Error(error),
         };
-        if matches!(call, rpc::Call::Save(_)) && !self.drives_pages {
+        if matches!(call, rpc::Call::Save(_) | rpc::Call::Import(_)) && !self.drives_pages {
             return failure(RpcErrorCode::Unauthorized, "saving needs a page driver");
         }
         let Some(store) = self.store.clone() else {
@@ -64,18 +66,33 @@ fn dispatch(store: &PasswordStore, call: rpc::Call) -> Reply {
             })
         })),
         rpc::Call::Save(draft) => {
-            let input = CredentialInput {
-                origin: draft.origin,
-                username: draft.username,
-                password: Zeroizing::new(draft.password),
-                username_element: draft.username_element,
-                password_element: draft.password_element,
-            };
-            encode::<rpc::Save>(store.save(&input).map(|saved| SavedLoginChange {
+            encode::<rpc::Save>(store.save(&input(draft)).map(|saved| SavedLoginChange {
                 disposition: saved.disposition,
                 login: saved.credential,
             }))
         }
+        rpc::Call::Offer(draft) => encode::<rpc::Offer>(store.offer(&input(draft))),
+        rpc::Call::Never(page) => encode::<rpc::Never>(store.never(&page.url)),
+        rpc::Call::Allow(page) => encode::<rpc::Allow>(store.allow(&page.url)),
+        rpc::Call::NeverList(()) => encode::<rpc::NeverList>(store.never_list()),
+        rpc::Call::Clear(()) => encode::<rpc::Clear>(store.clear().map(|()| true)),
+        rpc::Call::Import(drafts) => {
+            if drafts.len() > MAX_IMPORT_LOGINS {
+                return failure(RpcErrorCode::InvalidRequest, "too many logins at once");
+            }
+            let inputs: Vec<_> = drafts.into_iter().map(input).collect();
+            encode::<rpc::Import>(store.import(&inputs))
+        }
+    }
+}
+
+fn input(draft: LoginDraft) -> CredentialInput {
+    CredentialInput {
+        origin: draft.origin,
+        username: draft.username,
+        password: Zeroizing::new(draft.password),
+        username_element: draft.username_element,
+        password_element: draft.password_element,
     }
 }
 

@@ -37,8 +37,9 @@ fn links_redirects_titles_reload_and_history_work_in_one_panel() {
     // Back shows the first document as it was left, without asking again.
     pages.app.click("AXButton", "Back");
     pages.hear_exactly("shown first 1");
-    // Input right after a page came back from the history is dropped.
-    std::thread::sleep(Duration::from_secs(1));
+    // Until it is drawn again there is nothing to press: the press would be
+    // dropped, as Chromium drops input before a page's first picture.
+    pages.picture();
     pages.app.press_at(MouseButton::Left, count);
     pages.hear_exactly("count 2");
     pages.app.click("AXButton", "Forward");

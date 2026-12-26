@@ -76,6 +76,10 @@ struct ServeOptions {
     #[cfg(target_os = "macos")]
     #[arg(long)]
     browser_passwords_default_keychain: bool,
+    /// Keep saved Browser passwords only as long as this process runs. For
+    /// tests, which never touch a keychain.
+    #[arg(long, hide = true)]
+    browser_passwords_memory: bool,
     #[cfg(unix)]
     #[command(flatten)]
     direct: direct_host::Options,

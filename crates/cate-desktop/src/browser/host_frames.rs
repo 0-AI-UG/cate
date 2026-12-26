@@ -451,6 +451,25 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, T> BrowserFrameProbe<R, W, T> 
         self.page_json(&record, MAX_PAGE_SCRIPT_RESULT_BYTES).await
     }
 
+    #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+    pub(crate) async fn page_login(
+        &mut self,
+        navigation: u64,
+        command: &cate_protocol::browser_host::LoginCommand,
+    ) -> io::Result<Result<String, PageScrollOutcome>> {
+        let command = zeroize::Zeroizing::new(
+            serde_json::to_vec(command).map_err(|_| invalid("invalid page login"))?,
+        );
+        if command.len() > cate_protocol::browser_host::MAX_PAGE_LOGIN_BYTES {
+            return Err(invalid("invalid page login"));
+        }
+        let mut header = [cate_protocol::browser_host::LOGIN_PAGE; 13];
+        header[1..9].copy_from_slice(&navigation.to_be_bytes());
+        header[9..].copy_from_slice(&(command.len() as u32).to_be_bytes());
+        let record = zeroize::Zeroizing::new([header.as_slice(), &command].concat());
+        self.page_json(&record, MAX_PAGE_SCRIPT_RESULT_BYTES).await
+    }
+
     /// What the page shows outside its picture.
     #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
     pub(crate) async fn page_state(&mut self, navigation: u64) -> io::Result<Option<PageState>> {

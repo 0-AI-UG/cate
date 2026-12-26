@@ -12,7 +12,7 @@ use std::{fs, io::Write, path::PathBuf, time::Instant};
 use web::{Answer, Request, Web};
 
 /// What a terminal runs: what it is asked to, as an agent does.
-const READER: &str = "export CATE='{cli}'; : > \"$HOME/reads\"; while :; do \
+pub(super) const READER: &str = "export CATE='{cli}'; : > \"$HOME/reads\"; while :; do \
      if [ -e \"$HOME/look\" ]; then /bin/sh \"$HOME/look\" > \"$HOME/seen\" 2>&1; \
      /bin/rm \"$HOME/look\"; fi; /bin/sleep 0.05; done";
 

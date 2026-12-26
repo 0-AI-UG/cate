@@ -47,7 +47,7 @@ path = "src/main.rs"
 default = []
 e2e = []
 signed-native-tests = ["e2e"]
-native-ui = ["dep:block2", "dep:gix-imara-diff", "dep:gpui-kit", "dep:gpui-apple", "dep:image", "dep:jiff", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-core-foundation", "dep:objc2-core-graphics", "dep:objc2-core-video", "dep:objc2-foundation", "dep:qrcodegen", "dep:raw-window-handle", "dep:resvg"]
+native-ui = ["dep:block2", "dep:gix-imara-diff", "dep:gpui-kit", "dep:gpui-apple", "dep:image", "dep:jiff", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-core-foundation", "dep:objc2-core-graphics", "dep:objc2-core-video", "dep:objc2-foundation", "dep:qrcodegen", "dep:raw-window-handle", "dep:resvg", "dep:rusqlite"]
 
 [[bin]]
 name = "cate-desktop-e2e"
@@ -65,6 +65,7 @@ path = "tests/e2e/terminal_ime_probe_main.rs"
 required-features = ["e2e", "native-ui"]
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
+rusqlite.workspace = true
 objc2-foundation = { workspace = true, features = ["NSRange", "NSString"] }
 rustls.workspace = true
 tokio-rustls.workspace = true
@@ -85,3 +86,4 @@ objc2-foundation = { workspace = true, features = ["NSString"], optional = true 
 qrcodegen = { workspace = true, optional = true }
 raw-window-handle = { workspace = true, optional = true }
 resvg = { workspace = true, optional = true }
+rusqlite = { workspace = true, optional = true }

@@ -616,6 +616,17 @@ wrap_dev_tools_message_observer! {
     }
 
     impl DevToolsMessageObserver {
+        fn on_dev_tools_message(
+            &self,
+            _browser: Option<&mut Browser>,
+            message: Option<&[u8]>,
+        ) -> std::os::raw::c_int {
+            let heard = get(self.page)
+                .zip(message)
+                .is_some_and(|(page, message)| page.heard(message));
+            heard.into()
+        }
+
         fn on_dev_tools_method_result(
             &self,
             _browser: Option<&mut Browser>,

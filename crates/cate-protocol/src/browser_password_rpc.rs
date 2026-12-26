@@ -17,6 +17,12 @@ crate::rpc::methods! {
     Delete, DELETE, "browserPasswords.delete", SavedLogin => bool, Workspace, 5000;
     Reveal, REVEAL, "browserPasswords.reveal", SavedLogin => Option<RevealedPassword>, WorkspaceHost, 5000;
     Save, SAVE, "browserPasswords.save", LoginDraft => SavedLoginChange, WorkspaceHost, 5000;
+    Offer, OFFER, "browserPasswords.offer", LoginDraft => SaveOffer, WorkspaceHost, 5000;
+    Never, NEVER, "browserPasswords.never", LoginPage => bool, Workspace, 5000;
+    Allow, ALLOW, "browserPasswords.allow", LoginPage => bool, Workspace, 5000;
+    NeverList, NEVER_LIST, "browserPasswords.neverList", () => Vec<String>, Workspace, 5000;
+    Clear, CLEAR, "browserPasswords.clear", () => bool, Workspace, 15000;
+    Import, IMPORT, "browserPasswords.import", Vec<LoginDraft> => ImportResult, WorkspaceHost, 30000;
 }
 
 /// One saved login, named by its exact origin and username.
@@ -70,6 +76,26 @@ pub enum SaveDisposition {
     Unchanged,
 }
 
+/// What saving a login that a page sent off would change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SaveOffer {
+    Create,
+    Update,
+    /// It is saved already, or the person said never to ask for this site.
+    Nothing,
+}
+
+/// One import request holds at most this many logins.
+pub const MAX_IMPORT_LOGINS: usize = 200;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportResult {
+    pub imported: u32,
+    pub skipped: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SavedLoginChange {
@@ -86,6 +112,42 @@ impl std::fmt::Debug for RevealedPassword {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("RevealedPassword(..)")
     }
+}
+
+/// A password on its way. Debug output never shows it.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Secret(pub String);
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Secret(..)")
+    }
+}
+impl Drop for Secret {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.0);
+    }
+}
+
+/// The origin of a page that may be given or asked for a password: `https`, or
+/// `http` on this machine.
+pub fn secure_login_origin(url: &str) -> Option<String> {
+    let origin = credential_origin(url)?;
+    if origin.starts_with("https://") {
+        return Some(origin);
+    }
+    let authority = origin.strip_prefix("http://")?;
+    let host = match authority.rsplit_once(':') {
+        Some((host, port)) if port.bytes().all(|byte| byte.is_ascii_digit()) => host,
+        _ => authority,
+    };
+    let local = host == "localhost"
+        || host.ends_with(".localhost")
+        || host == "[::1]"
+        || host
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|address| address.is_loopback());
+    local.then_some(origin)
 }
 
 /// The scheme, lowercase host and non-default port of an HTTP(S) URL without
@@ -159,6 +221,28 @@ mod tests {
             password: "fixture secret".into(),
         };
         assert!(!format!("{revealed:?}").contains("fixture secret"));
+    }
+
+    #[test]
+    fn passwords_go_only_to_https_or_this_machine() {
+        for good in [
+            "https://example.com/login",
+            "http://localhost:3000",
+            "http://app.localhost/x",
+            "http://127.0.0.1:81/",
+            "http://[::1]:81/",
+        ] {
+            assert!(secure_login_origin(good).is_some(), "{good}");
+        }
+        for bad in [
+            "http://example.com",
+            "http://192.168.1.2/",
+            "http://0.0.0.0/",
+            "http://localhost.example.com/",
+            "http://127.0.0.1.example.com/",
+        ] {
+            assert!(secure_login_origin(bad).is_none(), "{bad}");
+        }
     }
 
     #[test]

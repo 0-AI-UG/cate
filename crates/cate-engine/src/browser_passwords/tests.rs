@@ -402,3 +402,29 @@ fn generated_passwords_are_distinct_and_use_every_character_class() {
         }
     }
 }
+
+#[test]
+fn a_refused_site_is_never_asked_about_and_an_import_counts_what_it_takes() {
+    let (store, _) = store();
+    let login = input("https://example.com/login", "me", "made-up");
+    assert_eq!(store.offer(&login).unwrap(), SaveOffer::Create);
+    store.never("https://example.com/other").unwrap();
+    assert_eq!(store.offer(&login).unwrap(), SaveOffer::Nothing);
+    assert_eq!(store.never_list().unwrap(), ["https://example.com"]);
+    assert!(store.list().unwrap().is_empty());
+    assert!(store.allow("https://example.com").unwrap());
+
+    let result = store
+        .import(&[
+            input("https://example.com", "me", "made-up"),
+            input("ftp://example.com", "me", "made-up"),
+        ])
+        .unwrap();
+    assert_eq!((result.imported, result.skipped), (1, 1));
+    assert_eq!(store.offer(&login).unwrap(), SaveOffer::Nothing);
+    let changed = input("https://example.com", "me", "other");
+    assert_eq!(store.offer(&changed).unwrap(), SaveOffer::Update);
+    store.never("https://example.com").unwrap();
+    store.clear().unwrap();
+    assert!(store.list().unwrap().is_empty());
+}

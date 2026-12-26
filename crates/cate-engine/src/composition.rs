@@ -8,6 +8,7 @@ const LOGIN: Duration = Duration::from_secs(8);
 pub(super) struct Composition {
     github_credential: Option<PathBuf>,
     default_keychain: bool,
+    memory_passwords: bool,
     bundled_skills: Option<PathBuf>,
     github_stand_in: Option<u16>,
     profile: Option<cate_engine::TerminalShellProfile>,
@@ -52,6 +53,7 @@ impl ServeOptions {
         let composition = Composition {
             github_credential: self.github_credential_file.take(),
             default_keychain,
+            memory_passwords: self.browser_passwords_memory,
             bundled_skills: self.bundled_skills.take().or(installed_skills),
             github_stand_in: self.github_stand_in,
             login: self.login_environment_program.clone(),
@@ -116,6 +118,11 @@ impl Composition {
                 cate_engine::browser_passwords::KeychainVault::default_keychain(
                     cate_engine::browser_passwords::KEYCHAIN_SERVICE.into(),
                 )?,
+            ))?;
+        }
+        if self.memory_passwords {
+            config = config.with_browser_passwords(Box::new(
+                cate_engine::browser_passwords::MemoryVault::default(),
             ))?;
         }
         if let Some(root) = self.bundled_skills.as_ref() {

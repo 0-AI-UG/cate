@@ -738,6 +738,8 @@ fn commands() -> Command {
             | api::ApiArguments::BrowserSnapshot
             | api::ApiArguments::BrowserFind
             | api::ApiArguments::BrowserFill
+            | api::ApiArguments::BrowserLogin
+            | api::ApiArguments::BrowserSignup
             | api::ApiArguments::BrowserAttribute
             | api::ApiArguments::BrowserWait
             | api::ApiArguments::BrowserSelectText
@@ -1224,6 +1226,8 @@ fn main() -> ExitCode {
         | api::ApiArguments::BrowserSnapshot
         | api::ApiArguments::BrowserFind
         | api::ApiArguments::BrowserFill
+        | api::ApiArguments::BrowserLogin
+        | api::ApiArguments::BrowserSignup
         | api::ApiArguments::BrowserAttribute
         | api::ApiArguments::BrowserWait
         | api::ApiArguments::BrowserSelectText
