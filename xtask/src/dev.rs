@@ -189,13 +189,7 @@ async fn supervise(
     let desktop = desktop
         .map(|path| {
             native::prepare(&directory)?;
-            native::stage(
-                &directory,
-                &id,
-                &path,
-                browser.as_ref(),
-                pdf_stage.as_deref(),
-            )
+            native::stage(&directory, &path, browser.as_ref(), pdf_stage.as_deref())
         })
         .transpose()?;
     #[cfg(not(target_os = "macos"))]
@@ -290,13 +284,7 @@ async fn supervise(
                     };
                     Ok(Some((
                         hash,
-                        native::stage(
-                            stage,
-                            &record.id,
-                            &path,
-                            browser.as_ref(),
-                            pdf_stage.as_deref(),
-                        )?,
+                        native::stage(stage, &path, browser.as_ref(), pdf_stage.as_deref())?,
                     )))
                 });
                 let (hash, replacement) = match prepared {
