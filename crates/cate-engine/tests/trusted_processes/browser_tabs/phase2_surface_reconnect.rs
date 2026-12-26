@@ -171,7 +171,6 @@ fn the_same_page_driver_routes_requests_after_wire_replacement_and_reconnect() {
         let token = captured_caller(&marker, &config).await;
         let policy = CliPolicy {
             enabled: true,
-            control: true,
             ..CliPolicy::default()
         };
         assert!(matches!(change_cli(&mut peer, &policy).await, Reply::Ok(_)));

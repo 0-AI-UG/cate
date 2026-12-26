@@ -65,8 +65,7 @@ mod sidebar;
 mod sidebar_menu;
 mod sidebar_panels;
 mod sidebar_selection;
-mod skill_catalog;
-mod skill_sources;
+mod skills;
 mod ssh_prompt;
 mod status_card;
 mod terminal;
@@ -115,8 +114,6 @@ use gpui_kit::{
 };
 use repository::{RepositoryPane, RepositoryTab};
 use repository_session::RepositoryScreen;
-use skill_catalog::SkillCatalogInput;
-use skill_sources::SkillSourceInputs;
 use std::{
     cell::RefCell,
     io,
@@ -540,8 +537,6 @@ struct WorkspacesView {
     /// The tab the next Repository overlay opens on.
     repository_tab: RepositoryTab,
     files: files_views::FilesViews,
-    skill_catalog_input: Option<SkillCatalogInput>,
-    skill_source_inputs: Option<SkillSourceInputs>,
     notifications: notifications::Notifications,
     notification_updates: watch::Receiver<Snapshot>,
     notification_origin: Instant,
@@ -877,8 +872,6 @@ impl WorkspacesView {
             repository: None,
             repository_tab: RepositoryTab::default(),
             files: Default::default(),
-            skill_catalog_input: None,
-            skill_source_inputs: None,
             notifications: notifications::Notifications::default(),
             notification_updates: updates.clone(),
             notification_origin: Instant::now(),
@@ -1043,8 +1036,6 @@ impl WorkspacesView {
             snapshot.screen.folder(),
             matches!(snapshot.screen, Screen::Workspace { .. }),
         ) {
-            self.skill_catalog_input = None;
-            self.skill_source_inputs = None;
             self.settings_page = None;
             self.settings_search = None;
             self.palette = None;
@@ -1323,6 +1314,7 @@ impl WorkspacesView {
             saved_passwords,
             worktree_lifecycle,
             workspace_settings,
+            skills,
             ..
         } = &self.snapshot.screen
         {
@@ -1357,6 +1349,7 @@ impl WorkspacesView {
                     );
                     canvas.update_agents(Arc::clone(&agents), cx);
                     canvas.update_agent_activity(agent_activity.clone(), cx);
+                    canvas.update_skills(skills, cx);
                     canvas.set_presence_attachment(
                         presence.as_ref().map(|screen| screen.attachment),
                         cx,
@@ -1401,6 +1394,7 @@ impl WorkspacesView {
                     );
                     canvas.update_agents(Arc::clone(&agents), cx);
                     canvas.update_agent_activity(agent_activity.clone(), cx);
+                    canvas.update_skills(skills, cx);
                     canvas.set_presence_attachment(
                         presence.as_ref().map(|screen| screen.attachment),
                         cx,
@@ -1632,32 +1626,12 @@ impl Render for WorkspacesView {
             folder,
             document,
             share,
-            skills,
             ..
         } = &self.snapshot.screen
         {
             let usage = self.snapshot.historical_usage.as_ref();
-            let skill_catalog = skill_catalog::render(
-                &mut self.skill_catalog_input,
-                &skills.catalog,
-                folder,
-                window,
-                cx,
-            );
             let overlay = if let Some(page) = self.settings_page {
                 Some(self.settings_overlay(Some(folder), page, settings, cx))
-            } else if let Some(catalog) = skill_catalog {
-                let closing = folder.clone();
-                Some(self.overlay_sized(
-                    "skills-overlay",
-                    "Skills".into(),
-                    "Close Skills",
-                    move |view, cx| view.toggle_skill_catalog(&closing, cx),
-                    None,
-                    catalog,
-                    (620.0, 600.0),
-                    cx,
-                ))
             } else if let Some(panel) = workspace_share::render(
                 &mut self.share_local,
                 share,

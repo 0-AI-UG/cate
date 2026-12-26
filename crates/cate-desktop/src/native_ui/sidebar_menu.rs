@@ -59,7 +59,6 @@ enum Item {
     Share,
     WorkspaceSettings,
     CopyDirectory,
-    Skills,
     CloseAllPanels,
     CloseWorkspace,
     CloseSelected,
@@ -70,7 +69,6 @@ enum Item {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RowAction {
     Share,
-    Skills,
     Settings,
     CloseAllPanels,
 }
@@ -129,7 +127,6 @@ impl Item {
             Self::CloseWorkspace => "Close Workspace",
             Self::CloseSelected => "Close Selected Workspaces",
             Self::RenameWorkspace => "Rename Workspace",
-            Self::Skills => "Skills…",
         }
     }
 
@@ -137,7 +134,6 @@ impl Item {
     fn command(self) -> Option<ShellCommand> {
         match self {
             Self::Share => Some(ShellCommand::ShareWorkspace),
-            Self::Skills => Some(ShellCommand::Skills),
             _ => None,
         }
     }
@@ -156,7 +152,6 @@ fn workspace_items(
         vec![(Item::SelectWorkspace, !shown)],
         vec![
             (Item::Share, true),
-            (Item::Skills, open),
             (Item::RenameWorkspace, true),
             (Item::WorkspaceSettings, open),
             (Item::CopyDirectory, open && directory),
@@ -323,9 +318,6 @@ impl WorkspacesView {
             (MenuTarget::Workspace(workspace), Item::Share) => {
                 self.run_on_row(workspace, RowAction::Share, window, cx)
             }
-            (MenuTarget::Workspace(workspace), Item::Skills) => {
-                self.run_on_row(workspace, RowAction::Skills, window, cx)
-            }
             (MenuTarget::Workspace(workspace), Item::WorkspaceSettings) => {
                 self.run_on_row(workspace, RowAction::Settings, window, cx)
             }
@@ -384,7 +376,6 @@ impl WorkspacesView {
             RowAction::Share => {
                 self.run_palette_entry(command(ShellCommand::ShareWorkspace), window, cx)
             }
-            RowAction::Skills => self.run_palette_entry(command(ShellCommand::Skills), window, cx),
             RowAction::Settings => self.show_settings(Some(SettingsPage::Availability), cx),
             RowAction::CloseAllPanels => {
                 let panels = self.shown_document_panels();
@@ -620,7 +611,6 @@ mod tests {
                 vec!["Select Workspace"],
                 vec![
                     "Share Workspace…",
-                    "Skills…",
                     "Rename Workspace",
                     "Workspace Settings…",
                     "Copy Working Directory",
@@ -634,7 +624,6 @@ mod tests {
         let closed = workspace_items(false, false, true, false);
         assert!(enabled(&open, Item::Share) && enabled(&closed, Item::Share));
         for item in [
-            Item::Skills,
             Item::WorkspaceSettings,
             Item::CopyDirectory,
             Item::CloseAllPanels,

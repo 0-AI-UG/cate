@@ -1,50 +1,37 @@
 use cate_model::{EpochId, PanelId, PanelKind};
 use cate_protocol::{MethodScope, RpcMethod, cli_rpc::*, external_api as api};
 #[test]
-fn the_master_control_and_opt_in_switches_each_refuse_with_their_own_message() {
+fn the_one_switch_and_the_opt_in_each_refuse_with_their_own_message() {
     let passwords = Some(ApiOptIn::BrowserPasswords);
     let mut policy = CliPolicy {
         enabled: false,
-        control: true,
         passwords: true,
-        skills: true,
     };
-    for access in [ApiAccess::Read, ApiAccess::Control] {
-        for opt_in in [None, passwords] {
-            assert_eq!(policy.denial(access, opt_in), Some(CLI_DISABLED_MESSAGE));
-        }
+    for opt_in in [None, passwords] {
+        assert_eq!(policy.denial(opt_in), Some(CLI_DISABLED_MESSAGE));
     }
     policy.enabled = true;
-    policy.control = false;
-    assert!(policy.allows(ApiAccess::Read, None));
-    assert_eq!(
-        policy.denial(ApiAccess::Control, None),
-        Some("cli-control-disabled: enable Allow control in Cate Settings → CLI")
-    );
-    assert_eq!(
-        policy.denial(ApiAccess::Control, passwords),
-        Some(CLI_CONTROL_DISABLED_MESSAGE)
-    );
-    policy.control = true;
     policy.passwords = false;
-    assert!(policy.allows(ApiAccess::Control, None));
+    assert!(policy.allows(None));
     assert_eq!(
-        policy.denial(ApiAccess::Control, passwords),
-        Some("browser-passwords-disabled: enable Browser passwords in Cate Settings → CLI")
+        policy.denial(passwords),
+        Some(
+            "browser-passwords-disabled: turn on “Agents can use saved passwords” in Cate Settings → Agents"
+        )
     );
     policy.passwords = true;
-    assert!(policy.allows(ApiAccess::Control, passwords));
-    assert!(!CliPolicy::default().allows(ApiAccess::Read, None));
+    assert!(policy.allows(passwords));
+    assert!(!CliPolicy::default().allows(None));
 }
 #[test]
-fn a_fresh_workspace_allows_the_cli_and_control_but_not_passwords() {
+fn a_fresh_workspace_allows_the_cli_but_not_passwords() {
     use cate_model::settings::SettingsTable;
     let policy = CliPolicy::from_settings(&SettingsTable::workspace().defaults());
-    assert!(policy.enabled && policy.control && policy.skills && !policy.passwords);
+    assert!(policy.enabled && !policy.passwords);
     // Missing or invalid keys follow the catalog; the policy round-trips
     // through its catalog keys.
     let mut values = policy.to_settings();
-    assert_eq!(values.len(), 4);
+    assert_eq!(values.len(), 2);
     assert!(values.keys().all(|key| SettingsTable::workspace().has(key)));
     assert_eq!(CliPolicy::from_settings(&values), policy);
     values.remove("cliEnabled");

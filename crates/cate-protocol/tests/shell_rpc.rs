@@ -91,21 +91,15 @@ fn shell_metadata_is_bounded_strict_and_distinguishes_unconfigured_profiles() {
     assert!(!encoded.contains("args"));
 }
 #[test]
-fn shell_methods_need_control_and_the_profile_only_reads() {
+fn shell_methods_need_the_one_switch() {
     use cate_protocol::{cli_rpc::*, external_api as api};
     assert_eq!(Shell::SPEC.scope, MethodScope::Workspace);
     assert_eq!(api::LaunchShell::SPEC.scope, MethodScope::ExternalApi);
-    let mut policy = CliPolicy {
-        enabled: true,
-        ..CliPolicy::default()
-    };
-    assert!(!policy.allows(api::TERMINAL_SHELL.access, api::TERMINAL_SHELL.opt_in));
-    assert!(policy.allows(
-        api::TERMINAL_SHELL_PROFILE.access,
-        api::TERMINAL_SHELL_PROFILE.opt_in
-    ));
-    policy.control = true;
-    assert!(policy.allows(api::TERMINAL_SHELL.access, api::TERMINAL_SHELL.opt_in));
+    let mut policy = CliPolicy::default();
+    assert!(!policy.allows(api::TERMINAL_SHELL.opt_in));
+    policy.enabled = true;
+    assert!(policy.allows(api::TERMINAL_SHELL_PROFILE.opt_in));
+    assert!(policy.allows(api::TERMINAL_SHELL.opt_in));
     assert_eq!(
         (api::TERMINAL_SHELL.access, api::TERMINAL_SHELL.opt_in),
         (api::TERMINAL_LAUNCH.access, api::TERMINAL_LAUNCH.opt_in)

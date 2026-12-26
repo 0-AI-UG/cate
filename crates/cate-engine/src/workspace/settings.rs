@@ -603,7 +603,7 @@ mod tests {
             policy,
             CliPolicy::from_settings(&SettingsTable::workspace().defaults())
         );
-        assert!(policy.enabled && policy.control && policy.skills);
+        assert!(policy.enabled && !policy.passwords);
         assert!(!policy.passwords);
         settings
             .set(set("cliBrowserPasswordsEnabled", json!(true)))

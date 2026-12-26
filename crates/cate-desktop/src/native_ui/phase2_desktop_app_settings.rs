@@ -21,7 +21,7 @@ fn the_settings_registry_orders_device_pages_before_workspace_pages() {
 #[test]
 fn device_settings_are_still_available_after_leaving_a_workspace() {
     use super::super::palette::{Entry, ShellCommand, Views, sections, welcome_sections};
-    use super::DesktopWorkspace;
+    use cate_desktop::DesktopWorkspace;
     use cate_protocol::repository_rpc::Checkouts;
 
     let workspace = DesktopWorkspace::Local("/settings-fixture".into());
@@ -71,9 +71,4 @@ fn providers_setup_navigation_is_available_only_to_workspace_settings() {
         // "source control providers", as in Electron.
         [SettingsPage::Agents, SettingsPage::SourceControl]
     );
-}
-
-#[test]
-fn the_skills_page_shows_open_skill_sources() {
-    assert_eq!(listed("skill sources", true), [SettingsPage::Skills]);
 }

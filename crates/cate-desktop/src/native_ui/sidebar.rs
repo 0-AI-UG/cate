@@ -821,15 +821,7 @@ impl WorkspacesView {
     pub(super) fn sidebar(&self, cx: &Context<Self>) -> AnyElement {
         let theme = cx.cate().app.clone();
         let shown = self.shown_workspace();
-        // Legacy `DEFAULT_OVERLAY_BUTTONS`: Skills, Repository, then Usage.
-        let skills = bind_button_action(
-            design::icon_button("workspace-skills", Glyph::Puzzle, "Skills"),
-            cx,
-            |view, _, cx| match view.workspace_on_canvas().cloned() {
-                Some(folder) => view.toggle_skill_catalog(&folder, cx),
-                None => view.toggle_empty_overlay(EmptyOverlay::Skills, cx),
-            },
-        );
+        // Legacy `DEFAULT_OVERLAY_BUTTONS`: Repository, then Usage.
         let repository = match &self.snapshot.screen {
             Screen::Workspace {
                 folder, repository, ..
@@ -1094,7 +1086,6 @@ impl WorkspacesView {
                     .px_2()
                     .pt_1()
                     .pb_2()
-                    .child(skills)
                     .children(repository)
                     .child(usage)
                     .child(settings)

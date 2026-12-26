@@ -504,6 +504,7 @@ glyphs! {
     Laptop => "laptop",
     LayoutDashboard => "layout-dashboard",
     Library => "library",
+    ListFilter => "list-filter",
     Lock => "lock",
     LockOpen => "lock-open",
     Minus => "minus",

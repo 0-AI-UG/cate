@@ -86,6 +86,8 @@ pub(super) struct Queue {
     prepared: Option<u64>,
     /// Since when a prompt waits for that.
     unprepared: Option<Instant>,
+    /// This conversation was given the skills every agent gets.
+    pub(super) introduced: bool,
 }
 
 enum Delivery {

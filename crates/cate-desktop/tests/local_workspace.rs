@@ -1923,23 +1923,6 @@ fn fresh_desktop_cold_starts_from_its_bundled_archive_and_keeps_the_saved_releas
             assert!(finish_open_history(&mut workspace, local.host()).await);
             let client = workspace.client_mut().unwrap();
             assert_eq!(client.session().peer_version(), Some(&expected));
-            use cate_protocol::skill_rpc::{BundledSkillFileRequest, BundledSkillRequest};
-            let page = client
-                .bundled_skills(&BundledSkillRequest { after: None })
-                .await
-                .unwrap();
-            assert_eq!(page.skills.len(), 1);
-            assert_eq!(page.skills[0].id, "cate/fixture");
-            let file = client
-                .read_bundled_skill(&BundledSkillFileRequest {
-                    id: "cate/fixture".into(),
-                    path: "SKILL.md".into(),
-                    offset: 0,
-                })
-                .await
-                .unwrap();
-            assert_eq!(file.bytes, b"# Release archive fixture");
-            assert_eq!(file.next_offset, None);
             client.stop();
             client.persist().await.unwrap();
         }

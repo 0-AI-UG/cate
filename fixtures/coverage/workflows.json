@@ -6888,7 +6888,7 @@
             "column": 3
           },
           "path": "xtask/src/skills_index.rs",
-          "test": "skills_index_curates_pinned_sources_and_enforces_both_quality_floors"
+          "test": "only_vouched_sources_need_no_stars_and_all_need_a_description"
         },
         {
           "source": {
@@ -6896,7 +6896,7 @@
             "column": 3
           },
           "path": "xtask/src/skills_index.rs",
-          "test": "skills_index_curates_pinned_sources_and_enforces_both_quality_floors"
+          "test": "only_vouched_sources_need_no_stars_and_all_need_a_description"
         },
         {
           "source": {
@@ -6904,7 +6904,7 @@
             "column": 3
           },
           "path": "xtask/src/skills_index.rs",
-          "test": "skills_index_curates_pinned_sources_and_enforces_both_quality_floors"
+          "test": "only_vouched_sources_need_no_stars_and_all_need_a_description"
         },
         {
           "source": {
@@ -6912,7 +6912,7 @@
             "column": 3
           },
           "path": "xtask/src/skills_index.rs",
-          "test": "skills_index_curates_pinned_sources_and_enforces_both_quality_floors"
+          "test": "only_vouched_sources_need_no_stars_and_all_need_a_description"
         }
       ],
       "targets": [
@@ -41924,12 +41924,6 @@
           ],
           "registration": "it"
         }
-      ],
-      "foundation_tests": [
-        {
-          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_palette.rs",
-          "test": "shell_lists_each_available_workspace_view_and_skills"
-        }
       ]
     },
     {
@@ -53021,7 +53015,7 @@
           "test": "a_machine_is_named_by_its_host_without_the_local_domain"
         },
         {
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata/phase2_skill_service.rs",
+          "path": "crates/cate-engine/tests/files.rs",
           "test": "the_runtime_names_its_machine"
         }
       ]
@@ -57639,7 +57633,7 @@
     {
       "id": "src/shells/desktop/ui/workspace/skills/SkillsDialog.test.tsx",
       "source_sha256": "db8081a862e8d4977ac8dfc0893f8018da9e4847920040e1f9daaca20c32bc20",
-      "status": "pending",
+      "status": "excluded",
       "owner": "cate-desktop native Skills catalog",
       "suite": "native desktop",
       "scenarios": [
@@ -57648,50 +57642,77 @@
             "line": 34,
             "column": 1
           },
-          "path": "crates/cate-desktop/tests/e2e/driver/skills.rs",
-          "test": "a_skill_is_installed_for_agents_and_reinstalled_beside_a_file_of_the_person"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: deleted. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 42,
             "column": 1
           },
-          "path": "crates/cate-desktop/tests/e2e/driver/skills.rs",
-          "test": "the_skills_dialog_asks_for_a_workspace_on_welcome"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: deleted. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 47,
             "column": 1
           },
-          "path": "crates/cate-desktop/tests/e2e/driver/skills.rs",
-          "test": "the_skills_dialog_owns_its_actions_and_gives_way_to_its_settings"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: deleted. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 56,
             "column": 1
           },
-          "path": "crates/cate-desktop/tests/e2e/driver/skills.rs",
-          "test": "the_skills_dialog_owns_its_actions_and_gives_way_to_its_settings"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: deleted. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 64,
             "column": 1
           },
-          "path": "crates/cate-desktop/tests/e2e/driver/skills.rs",
-          "test": "the_skills_dialog_switches_between_rows_and_cards",
-          "gap": "native-skills-catalog-layout-toggle"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: deleted. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 79,
             "column": 1
           },
-          "path": "crates/cate-desktop/tests/e2e/driver/skills.rs",
-          "test": "the_skills_dialog_groups_repositories_and_returns_to_them",
-          "gap": "native-skills-catalog-repository-drilldown"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: deleted. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
+        },
+        {
+          "source": {
+            "line": 96,
+            "column": 1
+          },
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: deleted. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
+        },
+        {
+          "source": {
+            "line": 112,
+            "column": 1
+          },
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: deleted. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
+        },
+        {
+          "source": {
+            "line": 122,
+            "column": 1
+          },
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: deleted. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
+        },
+        {
+          "source": {
+            "line": 129,
+            "column": 1
+          },
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: deleted. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
+        },
+        {
+          "source": {
+            "line": 136,
+            "column": 1
+          },
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: deleted. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         }
       ],
       "source_ref": "8783aa11ecf89f16b32ff75cd8b7a7cc2a4c3944",
@@ -57774,29 +57795,13 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": [
-        {
-          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_settings.rs",
-          "test": "the_skills_page_shows_open_skill_sources"
-        },
-        {
-          "path": "crates/cate-desktop/src/native_ui/skill_catalog/tests.rs",
-          "test": "skill_catalog_replaces_queries_and_reads_every_page_of_the_current_one"
-        },
-        {
-          "path": "crates/cate-desktop/src/native_ui/skill_catalog/tests.rs",
-          "test": "skill_catalog_reconnecting_retires_the_current_result"
-        },
-        {
-          "path": "crates/cate-desktop/src/document_session/skill_catalog_requests.rs",
-          "test": "skill_catalog_requests_retire_on_deadline"
-        }
-      ]
+      "reason": "Electron PR #889 (52f4d860f) retired this source: deleted. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that.",
+      "targets": []
     },
     {
       "id": "src/shells/desktop/ui/workspace/skills/SkillsSettings.test.tsx",
       "source_sha256": "3732d7396ec504971026a9b8cf83d4e384ea525c5bebb0fd912fb8769bce9cc9",
-      "status": "pending",
+      "status": "excluded",
       "owner": "cate-desktop workspace Skill sources",
       "suite": "native desktop",
       "scenarios": [
@@ -57805,61 +57810,17 @@
             "line": 31,
             "column": 1
           },
-          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_workspace_skill_sources.rs",
-          "test": "workspace_skill_sources_list_add_and_remove_only_after_confirmation"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: deleted. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 49,
             "column": 1
           },
-          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_workspace_skill_sources.rs",
-          "test": "workspace_skill_source_add_failure_surfaces_the_runtime_reason"
-        },
-        {
-          "source": {
-            "line": 31,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/e2e/driver/skills.rs",
-          "test": "skill_sources_are_checked_added_and_removed_only_after_a_question"
-        },
-        {
-          "source": {
-            "line": 49,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/e2e/driver/skills.rs",
-          "test": "skill_sources_are_checked_added_and_removed_only_after_a_question"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: deleted. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         }
       ],
-      "targets": [
-        "admitted workspace skill source registry",
-        "macOS"
-      ],
-      "foundation_tests": [
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "workspace_skill_sources_are_admitted_validated_and_durable"
-        },
-        {
-          "path": "crates/cate-protocol/tests/runtime_machine.rs",
-          "test": "a_bundled_reinstall_names_one_skill_and_counts_its_agents"
-        },
-        {
-          "path": "crates/cate-desktop/src/native_ui/cli_settings.rs",
-          "test": "a_reinstall_says_how_many_agents_have_the_skill_or_why_not"
-        },
-        {
-          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
-          "test": "a_shown_workspace_names_its_computer_and_reports_a_refused_skill_reinstall"
-        },
-        {
-          "path": "crates/cate-desktop/tests/e2e/driver/settings.rs",
-          "test": "availability_changes_and_a_skill_reinstall_says_how_it_ended"
-        }
-      ],
-      "foundation_scope": "The native runtime lists, validates, adds and removes private workspace source records across runtime restarts. The settings UI, confirmation flow and rendered feedback remain pending.",
+      "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -57876,7 +57837,8 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "reason": "Electron PR #889 (52f4d860f) retired this source: deleted. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
     },
     {
       "id": "src/shells/desktop/ui/workspace/skills/WorkspaceSkillsTree.collapse.test.tsx",
@@ -70611,46 +70573,33 @@
     {
       "id": "src/workspace/skills/contract/catalog.test.ts",
       "source_sha256": "5c42d417ae6bd8f00725221a3b4f0070d26b925ea8b94b012e79899bd8e4fa71",
-      "status": "pending",
+      "status": "excluded",
       "owner": "cate-engine and cate-desktop skill catalog projection",
       "suite": "integration",
       "scenarios": [
         {
           "source": {
+            "line": 19,
+            "column": 3
+          },
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
+        },
+        {
+          "source": {
             "line": 28,
             "column": 3
           },
-          "path": "crates/cate-engine/src/skill_catalog/curated/remote.rs",
-          "test": "catalog_search_matches_all_terms_across_skill_name_and_description"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 36,
             "column": 1
           },
-          "path": "crates/cate-engine/src/skill_catalog/curated/remote.rs",
-          "test": "catalog_normalizes_case_variants_to_the_same_repository_identity"
-        },
-        {
-          "source": {
-            "line": 19,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/skill_catalog/curated/phase2_legacy_catalog_ranking.rs",
-          "test": "the_bundled_row_precedes_curated_entries_and_replaces_both_aliases"
-        },
-        {
-          "source": {
-            "line": 19,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/skill_catalog/curated/phase2_legacy_catalog_ranking.rs",
-          "test": "remaining_curated_skills_are_ranked_by_stars_after_the_bundled_row"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         }
       ],
-      "targets": [
-        "macOS"
-      ],
+      "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -70679,177 +70628,115 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": [
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "curated_skill_catalog_is_offline_bounded_and_prefers_bundled_entries"
-        }
-      ]
+      "reason": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
     },
     {
       "id": "src/workspace/skills/contract/contract.test.ts",
       "source_sha256": "c9dfb8f22163b6cc4081c428365b6e8c3f338f4c6f82b3805eec29937deac7a7",
-      "status": "pending",
+      "status": "excluded",
       "owner": "cate-protocol and cate-engine skill metadata",
       "suite": "unit",
       "scenarios": [
         {
           "source": {
-            "line": 103,
+            "line": 5,
             "column": 3
           },
-          "path": "crates/cate-engine/src/skill_catalog/external.rs",
-          "test": "bundle_members_require_complete_bounded_regular_files_in_the_selected_folder"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
-            "line": 103,
+            "line": 12,
             "column": 3
           },
-          "path": "crates/cate-foundation/src/engine_archive/package.rs",
-          "test": "bundled_skill_catalog_rejects_unsafe_paths_and_modified_members"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 16,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
-          "test": "a_skill_without_frontmatter_keeps_its_plain_preview_without_metadata"
-        },
-        {
-          "source": {
-            "line": 5,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
-          "test": "native_skill_catalog_projects_frontmatter_without_changing_preview_bytes",
-          "gap": "native-skill-frontmatter-catalog-projection"
-        },
-        {
-          "source": {
-            "line": 12,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
-          "test": "native_skill_catalog_projects_frontmatter_without_changing_preview_bytes",
-          "gap": "native-skill-frontmatter-catalog-projection"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 20,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
-          "test": "native_skill_catalog_projects_frontmatter_without_changing_preview_bytes",
-          "gap": "native-skill-frontmatter-catalog-projection"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 27,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
-          "test": "native_skill_catalog_projects_frontmatter_without_changing_preview_bytes",
-          "gap": "native-skill-frontmatter-catalog-projection"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 48,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
-          "test": "native_skill_catalog_projects_frontmatter_without_changing_preview_bytes",
-          "gap": "native-skill-frontmatter-catalog-projection"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 54,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
-          "test": "native_skill_catalog_projects_frontmatter_without_changing_preview_bytes",
-          "gap": "native-skill-frontmatter-catalog-projection"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 61,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
-          "test": "installed_opencode_skills_receive_the_provider_safe_frontmatter_name",
-          "gap": "native-skill-install-frontmatter-name"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 69,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
-          "test": "installed_opencode_skills_receive_the_provider_safe_frontmatter_name",
-          "gap": "native-skill-install-frontmatter-name"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 75,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
-          "test": "installed_opencode_skills_receive_the_provider_safe_frontmatter_name",
-          "gap": "native-skill-install-frontmatter-name"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 83,
             "column": 3
           },
-          "path": "crates/cate-protocol/tests/legacy_skill_sources.rs",
-          "test": "skill_source_accepts_owner_repo_and_github_urls_with_suffixes"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 89,
             "column": 3
           },
-          "path": "crates/cate-protocol/tests/legacy_skill_sources.rs",
-          "test": "skill_source_rejects_an_invalid_repository_before_registration"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 95,
             "column": 3
           },
-          "path": "crates/cate-engine/src/skill_catalog/legacy.rs",
-          "test": "legacy_skill_names_become_opencode_safe_directory_slugs"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
-            "line": 83,
+            "line": 103,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "workspace_skill_sources_are_admitted_validated_and_durable"
-        },
-        {
-          "source": {
-            "line": 89,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "workspace_skill_sources_are_admitted_validated_and_durable"
-        },
-        {
-          "source": {
-            "line": 12,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
-          "test": "a_quoted_frontmatter_name_matches_the_provider_install_directory"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         }
       ],
-      "targets": [
-        "macOS"
-      ],
+      "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -70981,12 +70868,12 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": []
+      "reason": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
     },
     {
       "id": "src/workspace/skills/runtime/installer.test.ts",
       "source_sha256": "00c986280f85d620095f13ddde27a3262ceb446b399a63e213265bfcd275d9f8",
-      "status": "pending",
+      "status": "excluded",
       "owner": "cate-engine atomic skill installation",
       "suite": "integration",
       "scenarios": [
@@ -70995,212 +70882,94 @@
             "line": 31,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_install_is_atomic_trust_gated_and_preserves_edits"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
-            "line": 31,
+            "line": 42,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_removal_keeps_edits_and_removes_clean_retired_bundles"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
-            "line": 31,
+            "line": 63,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
-          "test": "a_bundled_skill_binary_companion_is_installed_and_read_back_byte_for_byte"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
-            "line": 151,
+            "line": 75,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
-          "test": "a_bundled_skill_binary_companion_is_installed_and_read_back_byte_for_byte"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 86,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
-          "test": "a_traversing_bundle_member_cannot_reach_the_skill_install_surface"
-        },
-        {
-          "source": {
-            "line": 42,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_install_is_atomic_trust_gated_and_preserves_edits"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 113,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_install_is_atomic_trust_gated_and_preserves_edits"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 124,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_update_replaces_only_unedited_managed_files"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 139,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_update_replaces_only_unedited_managed_files"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
-            "line": 63,
+            "line": 151,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_removal_keeps_edits_and_removes_clean_retired_bundles"
-        },
-        {
-          "source": {
-            "line": 124,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_removal_keeps_edits_and_removes_clean_retired_bundles"
-        },
-        {
-          "source": {
-            "line": 164,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_removal_keeps_edits_and_removes_clean_retired_bundles"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 158,
             "column": 3
           },
-          "path": "crates/cate-engine/src/skill_catalog/phase2_installer_transaction.rs",
-          "test": "different_catalog_skill_cannot_claim_an_installed_codex_destination"
-        },
-        {
-          "source": {
-            "line": 172,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/skill_catalog/phase2_installer_transaction.rs",
-          "test": "failed_skill_intent_publication_preserves_previous_bundle_and_receipt",
-          "gap": "skill-install-intent-failure-leaves-updated-bundle"
-        },
-        {
-          "source": {
-            "line": 182,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/skill_catalog/phase2_installer_transaction.rs",
-          "test": "blocked_linked_skill_publication_rolls_back_both_consumer_roots",
-          "gap": "skill-mirror-publication-does-not-roll-back-canonical-root"
-        },
-        {
-          "source": {
-            "line": 42,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/skill_catalog/phase2_installer_transaction.rs",
-          "test": "updating_one_provider_preserves_the_other_bundle_and_seed_intents"
-        },
-        {
-          "source": {
-            "line": 63,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/skill_catalog/phase2_installer_transaction.rs",
-          "test": "an_immutable_skill_keeps_its_bytes_and_receipt_after_failed_update_and_removal"
-        },
-        {
-          "source": {
-            "line": 113,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/skill_catalog/phase2_installer_transaction.rs",
-          "test": "racing_two_installations_with_seed_intent_preserves_all_records"
-        },
-        {
-          "source": {
-            "line": 124,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/skill_catalog/phase2_installer_transaction.rs",
-          "test": "updating_a_bundle_retires_clean_resources_while_preserving_edited_and_unmanaged_files",
-          "gap": "skill-update-refuses-edited-retired-resource"
-        },
-        {
-          "source": {
-            "line": 139,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/skill_catalog/phase2_installer_transaction.rs",
-          "test": "an_immutable_skill_keeps_its_bytes_and_receipt_after_failed_update_and_removal"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 164,
             "column": 3
           },
-          "path": "crates/cate-engine/src/skill_catalog/external/phase2_skill_service.rs",
-          "test": "a_renamed_catalog_update_retires_the_previous_destination_and_uninstalls_by_receipt"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
+        },
+        {
+          "source": {
+            "line": 172,
+            "column": 3
+          },
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
+        },
+        {
+          "source": {
+            "line": 182,
+            "column": 3
+          },
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         }
       ],
-      "targets": [
-        "explicit bundled and public catalog skill installation and removal",
-        "macOS"
-      ],
-      "foundation_tests": [
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_install_is_atomic_trust_gated_and_preserves_edits"
-        },
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_removal_keeps_edits_and_removes_clean_retired_bundles"
-        },
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "catalog_skill_mutations_require_admission_and_trust"
-        },
-        {
-          "path": "crates/cate-engine/src/skill_catalog/external.rs",
-          "test": "bundle_members_require_complete_bounded_regular_files_in_the_selected_folder"
-        },
-        {
-          "path": "crates/cate-engine/src/skill_catalog/external.rs",
-          "test": "remote_ownership_is_separate_and_local_edits_survive_offline_removal"
-        },
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_update_replaces_only_unedited_managed_files"
-        },
-        {
-          "path": "crates/cate-engine/src/skill_catalog/phase2_installer_transaction.rs",
-          "test": "a_reinstall_replaces_edits_and_returns_a_removed_skill_but_keeps_other_files"
-        },
-        {
-          "path": "crates/cate-engine/src/skill_catalog/phase2_installer_transaction.rs",
-          "test": "a_reinstall_needs_trust_a_bundled_skill_and_a_free_destination"
-        }
-      ],
-      "foundation_scope": "The runtime installs and removes owned bundled and public catalog skills in trusted workspaces. Updates and removal verify ownership and preserve local edits. Removal can retire a skill absent from the catalog. Legacy external ownership adoption, multi-root installs, and external worktree mirrors remain pending.",
+      "targets": [],
       "source_ref": "95968eb956d45d11f62a737b6f014da25c3cc117",
       "source_scenarios": [
         {
@@ -71320,149 +71089,81 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "reason": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
     },
     {
       "id": "src/workspace/skills/runtime/mirror.test.ts",
       "source_sha256": "f2b9d40a9b4c9bc49a9982c0bbed3406c04fa400d35a8955fc47caaed2188165",
-      "status": "pending",
+      "status": "excluded",
       "owner": "cate-engine skill mirror ownership",
       "suite": "integration",
       "scenarios": [
         {
           "source": {
-            "line": 196,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "worktree_skill_sync_checks_registration_and_preserves_local_edits"
-        },
-        {
-          "source": {
-            "line": 225,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "managed_skill_mirrors_reconcile_after_mutations_and_restarts"
-        },
-        {
-          "source": {
-            "line": 238,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/skill_catalog/external.rs",
-          "test": "catalog_mutations_reconcile_only_owned_ready_worktree_mirrors"
-        },
-        {
-          "source": {
-            "line": 238,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "managed_skill_mirrors_reconcile_after_mutations_and_restarts"
-        },
-        {
-          "source": {
-            "line": 249,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "managed_skill_mirrors_reconcile_after_mutations_and_restarts"
-        },
-        {
-          "source": {
-            "line": 262,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "worktree_skill_sync_checks_registration_and_preserves_local_edits"
-        },
-        {
-          "source": {
             "line": 183,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
-          "test": "a_linked_skill_mirror_contains_owned_bytes_and_only_mirror_metadata"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
-            "line": 285,
+            "line": 196,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
-          "test": "a_linked_skill_mirror_contains_owned_bytes_and_only_mirror_metadata"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 207,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata/phase2_mirror_publication.rs",
-          "test": "a_refused_mirror_exchange_preserves_the_previous_tree_until_retry"
-        },
-        {
-          "source": {
-            "line": 276,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata/phase2_mirror_publication.rs",
-          "test": "mirroring_the_source_worktree_returns_unchanged_without_writing_a_mirror"
-        },
-        {
-          "source": {
-            "line": 183,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata/phase2_mirror_publication.rs",
-          "test": "generated_worktree_mirror_ownership_is_ignored_by_git",
-          "gap": "skill-mirror-ownership-is-visible-in-git"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 225,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata/phase2_mirror_publication.rs",
-          "test": "updating_a_locally_edited_mirror_relinquishes_ownership_without_overwriting",
-          "gap": "skill-mirror-keeps-ownership-after-local-edit"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
+        },
+        {
+          "source": {
+            "line": 238,
+            "column": 3
+          },
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
+        },
+        {
+          "source": {
+            "line": 249,
+            "column": 3
+          },
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 262,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata/phase2_mirror_publication.rs",
-          "test": "syncing_an_unowned_preexisting_skill_preserves_it_without_a_mirror_error"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
+        },
+        {
+          "source": {
+            "line": 276,
+            "column": 3
+          },
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 285,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata/phase2_mirror_publication.rs",
-          "test": "a_worktree_sync_without_source_ownership_is_a_quiet_noop"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         }
       ],
-      "targets": [
-        "explicit and lifecycle-driven bundled skill synchronization in verified Git worktrees",
-        "macOS"
-      ],
-      "foundation_tests": [
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "worktree_skill_sync_checks_registration_and_preserves_local_edits"
-        },
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "managed_skill_mirrors_reconcile_after_mutations_and_restarts"
-        },
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "legacy_worktree_mirror_adopts_only_a_verified_unchanged_bundle"
-        }
-      ],
-      "foundation_scope": "The native runtime copies, updates and retires managed bundled skills in linked Git worktrees. The tests cover explicit synchronization, lifecycle reconciliation, offline removal retries and adoption of unchanged legacy copies. Multiple consumer roots remain pending.",
+      "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -71546,110 +71247,60 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "reason": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
     },
     {
       "id": "src/workspace/skills/runtime/registry.test.ts",
       "source_sha256": "95db22207c084730db3fb046f39c385695901ce4e591c9890c6d88920e6cf731",
-      "status": "pending",
+      "status": "excluded",
       "owner": "cate-engine curated and registered skill sources",
       "suite": "integration",
       "scenarios": [
         {
           "source": {
-            "line": 128,
-            "column": 1
-          },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "curated_skill_catalog_is_offline_bounded_and_prefers_bundled_entries"
-        },
-        {
-          "source": {
             "line": 51,
             "column": 3
           },
-          "path": "crates/cate-engine/src/skill_catalog/registered/phase2_skill_registry.rs",
-          "test": "curated_metadata_wins_over_the_same_registered_repo_path",
-          "gap": "skill-registry-duplicate-source-precedence"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 68,
             "column": 3
           },
-          "path": "crates/cate-engine/src/skill_catalog/registered/phase2_skill_registry.rs",
-          "test": "one_curated_refresh_also_invalidates_the_registered_snapshot",
-          "gap": "skill-registry-combined-refresh"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 80,
             "column": 3
           },
-          "path": "crates/cate-engine/src/skill_catalog/registered/phase2_skill_registry.rs",
-          "test": "failed_curated_input_and_one_registered_source_keep_the_pinned_index_and_healthy_source"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 108,
             "column": 1
           },
-          "path": "crates/cate-engine/src/skill_catalog/registered/phase2_skill_registry.rs",
-          "test": "native_skill_source_and_preview_requests_accept_no_caller_credentials"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 119,
             "column": 1
           },
-          "path": "crates/cate-engine/src/skill_catalog/registered/phase2_skill_registry.rs",
-          "test": "native_skill_source_and_preview_requests_accept_no_caller_credentials"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 128,
             "column": 1
           },
-          "path": "crates/cate-engine/src/skill_catalog/curated/phase2_legacy_catalog_ranking.rs",
-          "test": "the_bundled_row_precedes_curated_entries_and_replaces_both_aliases"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         }
       ],
-      "targets": [
-        "pinned offline curated catalog with bundled precedence",
-        "registered public GitHub source discovery",
-        "macOS"
-      ],
-      "foundation_tests": [
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "curated_skill_catalog_is_offline_bounded_and_prefers_bundled_entries"
-        },
-        {
-          "path": "crates/cate-engine/src/skill_catalog/curated/remote.rs",
-          "test": "refresh_preserves_the_good_snapshot_and_invalidates_stale_catalog_cursors"
-        },
-        {
-          "path": "crates/cate-engine/src/skill_catalog/curated/remote.rs",
-          "test": "curated_download_rejects_redirects_and_oversized_bodies"
-        },
-        {
-          "path": "crates/cate-engine/src/skill_catalog/preview.rs",
-          "test": "remote_preview_resolves_known_catalog_entries_and_bounds_results"
-        },
-        {
-          "path": "crates/cate-engine/src/skill_catalog/registered.rs",
-          "test": "registered_skills_use_the_resolved_commit_and_change_catalog_cursors"
-        },
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "workspace_skill_sources_are_admitted_validated_and_durable"
-        },
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_reads_are_bounded_and_require_workspace_admission"
-        }
-      ],
-      "foundation_scope": "The native runtime discovers the offline curated snapshot, merges bundled entries with precedence, and refreshes through bounded HTTPS. It discovers public registered sources on request and resolves previews at their discovered commit. Legacy cross-source deduplication, metadata enrichment, installation, and credential-backed preview scenarios remain pending.",
+      "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -71700,12 +71351,13 @@
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "reason": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
     },
     {
       "id": "src/workspace/skills/runtime/seed.test.ts",
       "source_sha256": "ab9e8f7145f8916f54b14c2c870a49694d0e90b82b0c48640195eec9ce26cf56",
-      "status": "pending",
+      "status": "excluded",
       "owner": "cate-engine bundled workspace skill seeding",
       "suite": "integration",
       "scenarios": [
@@ -71714,138 +71366,87 @@
             "line": 66,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_seeding_respects_opt_in_edits_and_removal_across_restarts"
-        },
-        {
-          "source": {
-            "line": 80,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_seeding_respects_opt_in_edits_and_removal_across_restarts"
-        },
-        {
-          "source": {
-            "line": 88,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_seeding_respects_opt_in_edits_and_removal_across_restarts"
-        },
-        {
-          "source": {
-            "line": 125,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_seeding_respects_opt_in_edits_and_removal_across_restarts"
-        },
-        {
-          "source": {
-            "line": 139,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_seeding_respects_opt_in_edits_and_removal_across_restarts"
-        },
-        {
-          "source": {
-            "line": 150,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_update_replaces_only_unedited_managed_files"
-        },
-        {
-          "source": {
-            "line": 168,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_update_replaces_only_unedited_managed_files"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: deleted. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 72,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
-          "test": "a_later_provider_directory_is_seeded_and_records_exact_wanted_intent"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: deleted. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
-            "line": 139,
+            "line": 80,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
-          "test": "bundled_seed_upgrade_refreshes_clean_provider_and_preserves_a_dirty_other_provider"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: deleted. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
-            "line": 150,
+            "line": 88,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
-          "test": "bundled_seed_upgrade_refreshes_clean_provider_and_preserves_a_dirty_other_provider"
-        },
-        {
-          "source": {
-            "line": 168,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
-          "test": "bundled_seed_upgrade_refreshes_clean_provider_and_preserves_a_dirty_other_provider"
-        },
-        {
-          "source": {
-            "line": 178,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
-          "test": "bundled_seed_upgrade_refreshes_clean_provider_and_preserves_a_dirty_other_provider"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: deleted. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 97,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
-          "test": "manual_legacy_skill_gets_seed_intent_without_rewriting_its_bytes",
-          "gap": "native-skill-manual-legacy-seed-intent"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: deleted. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 106,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
-          "test": "legacy_seed_restores_a_missing_owned_bundle_with_current_old_or_no_marker"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: deleted. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
+        },
+        {
+          "source": {
+            "line": 125,
+            "column": 3
+          },
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: deleted. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
+        },
+        {
+          "source": {
+            "line": 139,
+            "column": 3
+          },
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: deleted. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
+        },
+        {
+          "source": {
+            "line": 150,
+            "column": 3
+          },
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: deleted. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
+        },
+        {
+          "source": {
+            "line": 168,
+            "column": 3
+          },
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: deleted. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
+        },
+        {
+          "source": {
+            "line": 178,
+            "column": 3
+          },
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: deleted. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 188,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
-          "test": "a_digestless_legacy_seed_marker_refreshes_only_verified_owned_bytes"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: deleted. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         }
       ],
-      "targets": [
-        "bundled skill seeding, updates, uninstall persistence and edit protection",
-        "macOS"
-      ],
-      "foundation_tests": [
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_update_replaces_only_unedited_managed_files"
-        },
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_seeding_respects_opt_in_edits_and_removal_across_restarts"
-        }
-      ],
-      "foundation_scope": "The trusted runtime seeds eligible providers after opt-in, refreshes verified managed copies, restores missing requested installations, and honors native and legacy removal intent. Native fixtures cover legacy adoption, uninstall persistence, and edit protection.",
+      "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -71957,173 +71558,81 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "reason": "Electron PR #889 (52f4d860f) retired this source: deleted. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
     },
     {
       "id": "src/workspace/skills/runtime/service.test.ts",
       "source_sha256": "0afba21501ac1cae62aae3c1463f5c9e73da2bbf462b8c168ee804d9adc73999",
-      "status": "pending",
+      "status": "excluded",
       "owner": "cate-engine workspace skill service",
       "suite": "integration",
       "scenarios": [
         {
           "source": {
-            "line": 96,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "curated_skill_catalog_is_offline_bounded_and_prefers_bundled_entries"
-        },
-        {
-          "source": {
-            "line": 96,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_install_is_atomic_trust_gated_and_preserves_edits"
-        },
-        {
-          "source": {
-            "line": 124,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/skill_catalog/external.rs",
-          "test": "catalog_mutations_reconcile_only_owned_ready_worktree_mirrors"
-        },
-        {
-          "source": {
-            "line": 124,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "worktree_skill_sync_checks_registration_and_preserves_local_edits"
-        },
-        {
-          "source": {
-            "line": 150,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "catalog_skill_mutations_require_admission_and_trust"
-        },
-        {
-          "source": {
-            "line": 150,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_update_replaces_only_unedited_managed_files"
-        },
-        {
-          "source": {
-            "line": 150,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_removal_keeps_edits_and_removes_clean_retired_bundles"
-        },
-        {
-          "source": {
-            "line": 150,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_seeding_respects_opt_in_edits_and_removal_across_restarts"
-        },
-        {
-          "source": {
-            "line": 150,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "worktree_skill_sync_checks_registration_and_preserves_local_edits"
-        },
-        {
-          "source": {
-            "line": 163,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "workspace_skill_sources_are_admitted_validated_and_durable"
-        },
-        {
-          "source": {
             "line": 66,
             "column": 3
           },
-          "path": "crates/cate-engine/src/skill_catalog/external/phase2_skill_service.rs",
-          "test": "catalog_skill_installs_exact_provider_files_and_removes_only_selected_ownership"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
-            "line": 134,
+            "line": 84,
             "column": 3
           },
-          "path": "crates/cate-engine/src/skill_catalog/external/phase2_skill_service.rs",
-          "test": "missing_catalog_files_emit_one_warning_without_blocking_healthy_worktree_mirrors",
-          "gap": "skill-service-deduplicated-mirror-warning"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 92,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata/phase2_skill_service.rs",
-          "test": "skill_install_rejects_an_unknown_provider_at_the_runtime_boundary"
-        },
-        {
-          "source": {
-            "line": 110,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata/phase2_skill_service.rs",
-          "test": "both_opted_in_bundles_seed_only_the_existing_tool_directory"
-        },
-        {
-          "source": {
-            "line": 110,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata/phase2_skill_service.rs",
-          "test": "explicit_bundled_reinstall_replaces_an_edited_seed_for_its_present_target"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         },
         {
           "source": {
             "line": 96,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/files/legacy_skill_metadata/phase2_skill_service.rs",
-          "test": "the_packaged_catalog_deduplicates_bundled_skills_and_installs_the_theme_schema",
-          "gap": "skill-service-cate-theme-missing-from-engine-bundle"
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
+        },
+        {
+          "source": {
+            "line": 110,
+            "column": 3
+          },
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
+        },
+        {
+          "source": {
+            "line": 124,
+            "column": 3
+          },
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
+        },
+        {
+          "source": {
+            "line": 134,
+            "column": 3
+          },
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
+        },
+        {
+          "source": {
+            "line": 150,
+            "column": 3
+          },
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
+        },
+        {
+          "source": {
+            "line": 163,
+            "column": 3
+          },
+          "exclusion": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
         }
       ],
-      "targets": [
-        "bundled skill discovery, file reads, trusted installation and legacy adoption",
-        "macOS"
-      ],
-      "foundation_tests": [
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_reads_are_bounded_and_require_workspace_admission"
-        },
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_install_is_atomic_trust_gated_and_preserves_edits"
-        },
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "legacy_bundle_adoption_verifies_ownership_and_leaves_files_in_place"
-        },
-        {
-          "path": "crates/cate-desktop/tests/local_workspace.rs",
-          "test": "fresh_desktop_cold_starts_from_its_bundled_archive_and_keeps_the_saved_release"
-        },
-        {
-          "path": "crates/cate-engine/tests/files.rs",
-          "test": "bundled_skill_seeding_respects_opt_in_edits_and_removal_across_restarts"
-        }
-      ],
-      "foundation_scope": "The native runtime lists first-party bundles, reads verified files from a signed installation and supports explicit install and legacy adoption in trusted workspaces. Bundle updates, provider mirrors and external registries remain pending.",
+      "targets": [],
       "source_ref": "95968eb956d45d11f62a737b6f014da25c3cc117",
       "source_scenarios": [
         {
@@ -72207,7 +71716,8 @@
           ],
           "registration": "it"
         }
-      ]
+      ],
+      "reason": "Electron PR #889 (52f4d860f) retired this source: rewritten without copies in the folder of each agent. One copy per project in .cate/skills replaces it; crates/cate-engine/tests/files/skills.rs, crates/cate-model/src/skills and tests/e2e/driver/skills.rs cover that."
     }
   ]
 }

@@ -14,14 +14,12 @@ use super::{
     palette,
     repository::RepositoryTab,
     repository_session::RepositoryScreen,
-    skill_catalog::SkillCatalogIntent,
     worker::Request,
     workspace_power::PowerIntent,
     workspace_share::ShareIntent,
     workspace_usage::UsageIntent,
 };
 use crate::native_ui::design::ui_px;
-use cate_desktop::DesktopWorkspace;
 use gpui_kit::{
     AnyElement, Context, Div, IntoElement, MouseButton, MouseDownEvent, ParentElement, Role,
     SharedString, Styled, Window,
@@ -49,7 +47,6 @@ pub(super) fn drag_window(event: &MouseDownEvent, window: &mut Window) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum EmptyOverlay {
     Usage,
-    Skills,
 }
 
 impl EmptyOverlay {
@@ -62,36 +59,11 @@ impl EmptyOverlay {
                 "Hide Usage",
                 "Open a workspace to see usage.",
             ],
-            Self::Skills => [
-                "skills-overlay",
-                "Skills",
-                "Hide Skills",
-                "Open a workspace to browse skills.",
-            ],
         }
     }
 }
 
 impl WorkspacesView {
-    /// Toggles the Skills overlay (legacy `skills` overlay, Option-Command-S).
-    /// It replaces the settings overlay.
-    pub(super) fn toggle_skill_catalog(
-        &mut self,
-        folder: &DesktopWorkspace,
-        cx: &mut Context<Self>,
-    ) {
-        if self.settings_page.is_some() {
-            self.show_settings(None, cx);
-        }
-        self.request(
-            Request::SkillCatalog {
-                folder: folder.clone(),
-                intent: SkillCatalogIntent::Toggle,
-            },
-            cx,
-        );
-    }
-
     /// The draggable top strip of a main column without a canvas.
     pub(super) fn title_strip(&self, cx: &Context<Self>) -> Div {
         div()
@@ -346,11 +318,6 @@ impl WorkspacesView {
                 }
                 _ => self.show_settings(None, cx),
             }
-        } else if let super::Screen::Workspace { folder, skills, .. } = &self.snapshot.screen
-            && skills.catalog.open
-        {
-            let folder = folder.clone();
-            self.toggle_skill_catalog(&folder, cx);
         } else if let super::Screen::Workspace { folder, share, .. } = &self.snapshot.screen
             && share.open
         {
@@ -407,9 +374,6 @@ impl WorkspacesView {
                     self.empty_overlay = Some(EmptyOverlay::Usage);
                     cx.notify();
                 }
-                Entry::Command(ShellCommand::Skills) => {
-                    self.toggle_empty_overlay(EmptyOverlay::Skills, cx)
-                }
                 Entry::Command(ShellCommand::ToggleSidebar) => self.toggle_sidebar(cx),
                 Entry::Workspace { workspace, .. } => self.switch_workspace(workspace, cx),
                 _ => {}
@@ -442,7 +406,6 @@ impl WorkspacesView {
                 ),
                 ShellCommand::ShareWorkspace | ShellCommand::OpenUsage => {}
                 ShellCommand::Settings => self.show_settings(Some(self.first_settings_page()), cx),
-                ShellCommand::Skills => self.toggle_skill_catalog(&folder, cx),
                 ShellCommand::ToggleSidebar => self.toggle_sidebar(cx),
                 ShellCommand::OpenWorkspace => self.toggle_workspace_picker(window, cx),
                 ShellCommand::ReconnectWorkspace => {
@@ -798,7 +761,7 @@ impl WorkspacesView {
     /// restart follows once it shows.
     pub(super) fn restart_to_update(&mut self, cx: &mut Context<Self>) {
         let at_welcome = matches!(self.snapshot.screen, super::Screen::Welcome);
-        let status = (self.app_update.as_ref()).map(|update| update.status.borrow().clone());
+        let status = (self.app_update.as_ref()).map(|update| *update.status.borrow());
         match restart_step(at_welcome, status.as_ref()) {
             RestartStep::LeaveWorkspace => {
                 self.request(Request::Back, cx);

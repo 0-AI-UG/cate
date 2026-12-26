@@ -3,7 +3,7 @@
 use super::App;
 
 #[test]
-fn availability_changes_and_a_skill_reinstall_says_how_it_ended() {
+fn availability_changes_in_the_runtime_settings() {
     let mut app = App::start("workspace-settings", &[], None);
     app.click("AXButton", "Settings");
     app.show_settings_page("Availability");
@@ -14,16 +14,6 @@ fn availability_changes_and_a_skill_reinstall_says_how_it_ended() {
     // A Mac sleeps on its own, so staying available is not recommended.
     app.click("AXMenuItem", "Keep available");
     app.wait_element("AXButton", "After closing: Keep available");
-
-    app.show_settings_page("Agents");
-    app.click("AXButton", "Reinstall skill");
-    // The fixture engine carries no bundled skills.
-    app.wait_for("the outcome", |app| {
-        app.elements().into_iter().find(|element| {
-            element.label == "Could not reinstall the skill: bundled skill is unavailable."
-        })
-    });
-    app.wait_element("AXButton", "Reinstall skill");
 }
 
 /// The value of the open list's row named `option`.

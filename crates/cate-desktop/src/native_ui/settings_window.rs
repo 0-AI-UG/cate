@@ -9,8 +9,7 @@ use super::{
         metrics::{TEXT_LG, TEXT_MD, TEXT_XS},
         ui_px,
     },
-    github_account, shortcuts, skill_sources,
-    skill_sources::SkillSourcesIntent,
+    github_account, shortcuts,
     worker::{Request, Screen},
     workspace_power,
     workspace_power::PowerIntent,
@@ -35,7 +34,6 @@ use gpui_kit::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum SettingsPage {
     Agents,
-    Skills,
     SourceControl,
     Tools,
     Sharing,
@@ -105,9 +103,8 @@ fn place(folder: Option<&DesktopWorkspace>) -> &'static str {
 }
 
 impl SettingsPage {
-    pub(super) const ALL: [Self; 10] = [
+    pub(super) const ALL: [Self; 9] = [
         Self::Agents,
-        Self::Skills,
         Self::SourceControl,
         Self::Tools,
         Self::Sharing,
@@ -121,7 +118,6 @@ impl SettingsPage {
     pub(super) fn title(self) -> &'static str {
         match self {
             Self::Agents => "Agents",
-            Self::Skills => "Skills",
             Self::SourceControl => "Source control",
             Self::Tools => "Tools",
             Self::Sharing => "Sharing",
@@ -136,7 +132,6 @@ impl SettingsPage {
     fn glyph(self) -> Glyph {
         match self {
             Self::Agents => Glyph::Bot,
-            Self::Skills => Glyph::Sparkles,
             Self::SourceControl => Glyph::GitBranch,
             Self::Tools => Glyph::Wrench,
             Self::Sharing => Glyph::ShareOut,
@@ -151,7 +146,6 @@ impl SettingsPage {
     pub(super) fn section(self) -> Section {
         match self {
             Self::Agents
-            | Self::Skills
             | Self::SourceControl
             | Self::Tools
             | Self::Sharing
@@ -173,12 +167,10 @@ impl SettingsPage {
                 "cursor",
                 "opencode",
                 "cate cli",
-                "command-line control",
+                "agents can control cate",
                 "permissions",
-                "allow control",
-                "install cate cli skill",
+                "saved passwords",
             ],
-            Self::Skills => &["skills", "skill sources", "repositories", "git"],
             Self::SourceControl => &[
                 "github",
                 "source control providers",
@@ -377,13 +369,6 @@ impl WorkspacesView {
                 },
                 cx,
             );
-            self.request(
-                Request::SkillSources {
-                    folder,
-                    intent: SkillSourcesIntent::Show(shown),
-                },
-                cx,
-            );
         }
     }
 
@@ -403,18 +388,9 @@ impl WorkspacesView {
             power,
             workspace_settings,
             github,
-            skills,
             ..
         } = &self.snapshot.screen
         {
-            // Asked also while closed, so that typed text is let go.
-            let skill_sources = skill_sources::render(
-                &mut self.skill_source_inputs,
-                &skills.sources,
-                folder,
-                window,
-                cx,
-            );
             agent_settings::watch(self, open, folder);
             github_account::watch(self, github, open, folder);
             if !open {
@@ -430,9 +406,6 @@ impl WorkspacesView {
                 .child(cli_settings::render(workspace_settings, folder, cx))
                 .into_any_element();
             bodies.push((SettingsPage::Agents, agents));
-            if let Some(body) = skill_sources {
-                bodies.push((SettingsPage::Skills, body));
-            }
             bodies.push((
                 SettingsPage::SourceControl,
                 github_account::render(github, folder, cx),
@@ -689,7 +662,6 @@ mod tests {
             titles,
             [
                 "Agents",
-                "Skills",
                 "Source control",
                 "Tools",
                 "Sharing",
@@ -711,7 +683,7 @@ mod tests {
         let blocks = column(&listed("", true));
         assert_eq!(blocks[0], Block::Heading(Section::Workspaces));
         assert_eq!(anchor(&blocks, Page::Agents), Some(0));
-        assert_eq!(anchor(&blocks, Page::Skills), Some(2));
+        assert_eq!(anchor(&blocks, Page::SourceControl), Some(2));
         let personal = blocks
             .iter()
             .position(|block| *block == Block::Heading(Section::Personal))

@@ -70,7 +70,6 @@ fn authenticated_ax_snapshot_preserves_the_reported_page_failure() {
         let token = captured_caller(&marker, &config).await;
         let policy = cate_protocol::cli_rpc::CliPolicy {
             enabled: true,
-            control: false,
             ..cate_protocol::cli_rpc::CliPolicy::default()
         };
         assert!(matches!(

@@ -59,7 +59,6 @@ alacritty_terminal = { version = "=0.26.0", default-features = false }
 automerge = { version = "=0.12.0", default-features = false, features = ["utf8-indexing"] }
 rusqlite = { version = "=0.42.0", default-features = false, features = ["bundled", "hooks"] }
 gix-discover = { version = "=0.57.1", default-features = false, features = ["sha1", "sha256"] }
-gix-hash = { version = "=0.28.1", default-features = false, features = ["sha1"] }
 gix-imara-diff = { version = "=0.3.3", default-features = false }
 gix = { version = "=0.90.0", default-features = false, features = ["revision", "sha1", "sha256", "status"] }
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls"] }

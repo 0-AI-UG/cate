@@ -31,7 +31,7 @@ use std::{
     error::Error,
     fmt, io,
     sync::{
-        Arc, Mutex, TryLockError,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -93,12 +93,31 @@ struct State {
     processes: processes::Processes,
     agent_hooks: agent_policy::Preferences,
 }
+/// A read the workspace's skills make for an agent's prompt.
+pub(crate) type SkillRead<'a, T> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Option<T>> + Send + 'a>>;
+
+/// What an agent is told of the skills every agent gets. The skills of the
+/// workspace are above trust, so they fill this.
+pub(crate) trait PromptSkills: Send + Sync {
+    /// For an agent working in `folder`; none while there are none or their
+    /// files are missing.
+    fn introduction(&self, folder: std::path::PathBuf) -> SkillRead<'_, String>;
+
+    /// The path of an installed skill's file and its description, as an
+    /// agent working in `folder` is told them; none while it is not there.
+    fn reference<'a>(
+        &'a self,
+        name: &'a str,
+        folder: Option<std::path::PathBuf>,
+    ) -> SkillRead<'a, (String, String)>;
+}
+
 struct Inner {
     state: Mutex<State>,
     changed: watch::Sender<TrustSnapshot>,
     workers: Arc<Semaphore>,
     worker_waiters: Arc<Semaphore>,
-    skill_observer: Arc<Semaphore>,
     worktree_binding_operations: Arc<tokio::sync::Mutex<()>>,
     /// Held by the one change to the repository that runs.
     repository_changes: Arc<tokio::sync::Mutex<()>>,
@@ -135,6 +154,8 @@ struct Inner {
     model_rates: std::sync::OnceLock<Arc<crate::agent_usage::ModelRates>>,
     /// True once this owner stops. Detached work ends on it.
     stopping: watch::Sender<bool>,
+    /// The skills every agent gets, once the workspace has them.
+    prompt_skills: std::sync::OnceLock<std::sync::Weak<dyn PromptSkills>>,
     _endpoint: Arc<RuntimeEndpoint>,
 }
 
@@ -185,61 +206,13 @@ impl TrustHandle {
         self.inner._endpoint.paths().workspace()
     }
 
+    /// Whether agents may use the CLI, and so get the `cate-cli` skill.
+    fn cli_enabled(&self) -> bool {
+        self.inner.settings.cli_policy().enabled
+    }
+
     pub(crate) fn skill_state_directory(&self) -> &std::path::Path {
         self.inner._endpoint.paths().directory()
-    }
-
-    pub(crate) async fn registered_skill_source(
-        &self,
-        id: String,
-    ) -> Result<cate_protocol::skill_rpc::SkillSource, cate_protocol::RpcError> {
-        use cate_protocol::{RpcError, RpcErrorCode};
-        self.process_work(move |inner, _| {
-            crate::skill_catalog::sources::list(inner._endpoint.paths().directory())?
-                .sources
-                .into_iter()
-                .find(|source| source.id.eq_ignore_ascii_case(&id))
-                .ok_or_else(|| RpcError {
-                    code: RpcErrorCode::Gone,
-                    message: "skill source is no longer registered".into(),
-                })
-        })
-        .await
-        .map_err(|cause| RpcError {
-            code: if cause == TrustError::Capacity {
-                RpcErrorCode::ResourceExhausted
-            } else {
-                RpcErrorCode::Gone
-            },
-            message: "workspace skill source worker unavailable".into(),
-        })?
-    }
-
-    pub(crate) async fn skill_sources(
-        &self,
-        call: cate_protocol::skill_rpc::Call,
-        completed: impl FnOnce(&cate_protocol::Reply) + Send + 'static,
-    ) -> cate_protocol::Reply {
-        use cate_protocol::{Reply, RpcError, RpcErrorCode};
-        match self
-            .process_work(move |inner, _| {
-                let reply =
-                    crate::skill_catalog::sources::call(inner._endpoint.paths().directory(), call);
-                completed(&reply);
-                reply
-            })
-            .await
-        {
-            Ok(reply) => reply,
-            Err(cause) => Reply::Error(RpcError {
-                code: if cause == TrustError::Capacity {
-                    RpcErrorCode::ResourceExhausted
-                } else {
-                    RpcErrorCode::Gone
-                },
-                message: "workspace skill source worker unavailable".into(),
-            }),
-        }
     }
 
     pub(crate) async fn repository_worktrees(
@@ -305,15 +278,14 @@ impl TrustHandle {
         document: &crate::DocumentHandle,
         request: cate_protocol::repository_rpc::AdoptWorktreeRequest,
     ) -> Result<cate_protocol::repository_rpc::LinkedWorktree, cate_protocol::RpcError> {
+        let cli_skill = self.cli_enabled();
         let named = Some(request.registration.clone());
         self.with_worktree_publication(
             document,
             named,
             move |root, storage, reservation, identity| {
                 let worktree = crate::repository::worktrees::adopt(root, storage, request)?;
-                crate::skill_catalog::reconcile_linked_catalog_skills(
-                    root, storage, identity, &worktree,
-                );
+                crate::skills::copy_into_worktree(root, identity, &worktree, cli_skill);
                 let publication = crate::repository::worktrees::adoption_record(
                     storage,
                     &worktree,
@@ -331,6 +303,7 @@ impl TrustHandle {
         request: cate_protocol::repository_rpc::CreateWorktreeRequest,
         cancelled: Arc<AtomicBool>,
     ) -> Result<cate_protocol::repository_rpc::LinkedWorktree, cate_protocol::RpcError> {
+        let cli_skill = self.cli_enabled();
         self.with_worktree_publication(document, None, move |root, storage, _, identity| {
             let (worktree, publication) =
                 crate::repository::worktrees::create_with_document_record(
@@ -341,9 +314,7 @@ impl TrustHandle {
                     &cancelled,
                     identity,
                 )?;
-            crate::skill_catalog::reconcile_linked_catalog_skills(
-                root, storage, identity, &worktree,
-            );
+            crate::skills::copy_into_worktree(root, identity, &worktree, cli_skill);
             Ok((worktree, publication))
         })
         .await
@@ -356,6 +327,7 @@ impl TrustHandle {
         git: crate::repository::HostedGit,
         github: Option<crate::repository::github::GitHubCli>,
     ) -> Result<cate_protocol::repository_rpc::StartedWorktree, cate_protocol::RpcError> {
+        let cli_skill = self.cli_enabled();
         let (trust, document) = (self.clone(), document.clone());
         // Once Git has started, the record follows even if the RPC is canceled.
         tokio::spawn(async move {
@@ -384,11 +356,11 @@ impl TrustHandle {
                         .as_ref()
                         .is_some_and(|git| git.limits.grant.ended().is_some())
                     {
-                        crate::skill_catalog::reconcile_linked_catalog_skills(
+                        crate::skills::copy_into_worktree(
                             root,
-                            &storage,
                             identity,
                             &started.worktree,
+                            cli_skill,
                         );
                     }
                     Ok((started, publication))
@@ -439,6 +411,7 @@ impl TrustHandle {
         cancelled: Arc<AtomicBool>,
         credential: Option<Arc<crate::repository::pull_request::GitHubCredential>>,
     ) -> Result<cate_protocol::repository_rpc::LinkedWorktree, cate_protocol::RpcError> {
+        let cli_skill = self.cli_enabled();
         use crate::repository::{pull_request, worktrees};
         let authority = self.current().cursor;
         let origin = self.read_repository(pull_request::workspace_origin).await?;
@@ -468,9 +441,7 @@ impl TrustHandle {
                 identity,
                 credential,
             )?;
-            crate::skill_catalog::reconcile_linked_catalog_skills(
-                root, storage, identity, &worktree,
-            );
+            crate::skills::copy_into_worktree(root, identity, &worktree, cli_skill);
             Ok((worktree, publication))
         })
         .await
@@ -759,6 +730,7 @@ impl TrustHandle {
         request: cate_protocol::repository_rpc::RestoreWorktreeRequest,
         cancelled: Arc<AtomicBool>,
     ) -> Result<cate_protocol::repository_rpc::LinkedWorktree, cate_protocol::RpcError> {
+        let cli_skill = self.cli_enabled();
         let named = Some(request.registration.clone());
         self.with_worktree_publication(
             document,
@@ -772,9 +744,7 @@ impl TrustHandle {
                     &cancelled,
                     identity,
                 )?;
-                crate::skill_catalog::reconcile_linked_catalog_skills(
-                    root, storage, identity, &worktree,
-                );
+                crate::skills::copy_into_worktree(root, identity, &worktree, cli_skill);
                 Ok((worktree, publication))
             },
         )
@@ -917,6 +887,10 @@ impl TrustHandle {
                 .unwrap_or(crate::repository::GIT_SILENCE),
             grant: self.inner.git_grant().clone(),
         }
+    }
+
+    pub(crate) fn set_prompt_skills(&self, skills: std::sync::Weak<dyn PromptSkills>) {
+        let _ = self.inner.prompt_skills.set(skills);
     }
 
     pub(crate) fn set_git_silence(&self, silence: std::time::Duration) {
@@ -1107,57 +1081,13 @@ impl TrustHandle {
     /// Keep project skill writes ordered with trust changes and root checks.
     pub(crate) async fn write_project_skill<T: Send + 'static>(
         &self,
-        automatic: bool,
         write: impl FnOnce(&std::path::Path, ConfinedFileWriter) -> Result<T, cate_protocol::RpcError>
         + Send
         + 'static,
     ) -> Result<T, cate_protocol::RpcError> {
-        self.process_work_with_capacity(true, move |inner, state| {
-            inner.project_skill(state, automatic, write)
-        })
-        .await
-        .map_err(skill_worker_unavailable)?
-    }
-
-    /// The single runtime observer uses the same state and trust checks and
-    /// yields to in-flight foreground work without taking its admission slot.
-    pub(crate) async fn observe_project_skills<T: Send + 'static>(
-        &self,
-        reconcile: impl FnOnce(
-            &std::path::Path,
-            ConfinedFileWriter,
-        ) -> Result<T, cate_protocol::RpcError>
-        + Send
-        + 'static,
-    ) -> Result<T, cate_protocol::RpcError> {
-        let permit = self
-            .inner
-            .skill_observer
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| skill_worker_unavailable(TrustError::Capacity))?;
-        let inner = self.inner.clone();
-        tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            let mut state = match inner.state.try_lock() {
-                Ok(state) => state,
-                Err(TryLockError::WouldBlock) => return Err(TrustError::Capacity),
-                Err(TryLockError::Poisoned(_)) => {
-                    inner.block();
-                    return Err(TrustError::Storage);
-                }
-            };
-            if !inner.accepting.load(Ordering::Acquire) {
-                return Err(TrustError::Stopped);
-            }
-            Ok(inner.project_skill(&mut state, false, reconcile))
-        })
-        .await
-        .map_err(|_| {
-            self.inner.block();
-            skill_worker_unavailable(TrustError::Work)
-        })?
-        .map_err(skill_worker_unavailable)?
+        self.process_work_with_capacity(true, move |inner, state| inner.project_skill(state, write))
+            .await
+            .map_err(skill_worker_unavailable)?
     }
 
     /// Install or remove the selected provider's workspace hook entries.
@@ -1255,7 +1185,6 @@ impl RuntimeEndpoint {
                 changed: watch::channel(initial).0,
                 workers: Arc::new(Semaphore::new(1)),
                 worker_waiters: Arc::new(Semaphore::new(MAX_TRUST_WORKER_WAITERS)),
-                skill_observer: Arc::new(Semaphore::new(1)),
                 worktree_binding_operations: Arc::new(tokio::sync::Mutex::new(())),
                 repository_changes: Arc::default(),
                 repository_work: Arc::new(Semaphore::new(MAX_REPOSITORY_WORK)),
@@ -1289,6 +1218,7 @@ impl RuntimeEndpoint {
                 root_identity,
                 settings,
                 model_rates: std::sync::OnceLock::new(),
+                prompt_skills: std::sync::OnceLock::new(),
                 stopping: watch::channel(false).0,
                 _endpoint: self,
             }),
@@ -1303,12 +1233,6 @@ impl TrustOwner {
     }
     pub async fn shutdown(&self) -> Result<(), TrustError> {
         self.inner.stop();
-        let _skill_observer = self
-            .inner
-            .skill_observer
-            .acquire()
-            .await
-            .map_err(|_| TrustError::Stopped)?;
         // Git ends with its grant. What ran it must be gone first.
         let _repository_work = self
             .inner
@@ -1357,19 +1281,15 @@ impl Inner {
     fn project_skill<T>(
         &self,
         state: &mut State,
-        automatic: bool,
         write: impl FnOnce(&std::path::Path, ConfinedFileWriter) -> Result<T, cate_protocol::RpcError>,
     ) -> Result<T, cate_protocol::RpcError> {
         use cate_protocol::{RpcError, RpcErrorCode};
         let denied = || RpcError {
             code: RpcErrorCode::Unauthorized,
-            message: "trusted workspace required to install skills".into(),
+            message: "Skills need a trusted workspace.".into(),
         };
         let current = self.verify(state).map_err(|_| denied())?;
         if !current.trusted || !current.decided || current.health != TrustHealth::Ready {
-            return Err(denied());
-        }
-        if automatic && !self.settings.cli_policy().skills {
             return Err(denied());
         }
         self.verify_process_root(state).map_err(|_| denied())?;

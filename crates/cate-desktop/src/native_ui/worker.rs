@@ -2,8 +2,7 @@ use super::agent_spawn::{AgentSpawn, AgentSpawnScreen};
 use super::notifications;
 use super::saved_passwords::{SavedPasswordsIntent, SavedPasswordsOwner, SavedPasswordsScreen};
 use super::settings;
-use super::skill_catalog::{SkillCatalog, SkillCatalogIntent, SkillCatalogScreen};
-use super::skill_sources::{SkillSources, SkillSourcesIntent, SkillSourcesScreen};
+use super::skills::{SkillsIntent, SkillsOwner, SkillsScreen};
 use super::ssh_prompt;
 use super::workspace_power::{PowerIntent, PowerScreen, WorkspacePower};
 use super::workspace_settings::{
@@ -121,8 +120,6 @@ mod runtime_update_test;
 #[cfg(test)]
 mod share_test;
 mod shown_machine;
-#[cfg(test)]
-mod skill_catalog_test;
 mod stop_question;
 mod terminal_startup_probe;
 mod windows;
@@ -433,8 +430,6 @@ pub(super) enum Request {
         folder: DesktopWorkspace,
         intent: WorkspaceSettingsIntent,
     },
-    /// Replace the workspace's installed copies of the bundled cate-cli skill.
-    ReinstallSkill(DesktopWorkspace),
     SavedPasswords {
         folder: DesktopWorkspace,
         intent: SavedPasswordsIntent,
@@ -443,17 +438,13 @@ pub(super) enum Request {
         folder: DesktopWorkspace,
         intent: ShareIntent,
     },
-    SkillCatalog {
+    Skills {
         folder: DesktopWorkspace,
-        intent: SkillCatalogIntent,
+        intent: SkillsIntent,
     },
     HistoricalUsage {
         folder: DesktopWorkspace,
         intent: UsageIntent,
-    },
-    SkillSources {
-        folder: DesktopWorkspace,
-        intent: SkillSourcesIntent,
     },
     /// Search the shown workspace's file names for the palette.
     PaletteFiles {
@@ -905,12 +896,6 @@ impl Screen {
             Self::Starting | Self::Welcome | Self::Unavailable => None,
         }
     }
-}
-
-#[derive(Clone, Default, PartialEq, Eq)]
-pub(super) struct SkillsScreen {
-    pub catalog: SkillCatalogScreen,
-    pub sources: SkillSourcesScreen,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -2396,9 +2381,8 @@ impl Owner {
         let mut published_saved_passwords = Arc::new(SavedPasswordsScreen::default());
         let mut share = WorkspaceShare::default();
         let mut published_share = Arc::new(ShareScreen::default());
-        let mut skill_catalog = SkillCatalog::default();
+        let mut skills = SkillsOwner::default();
         let mut historical_usage = WorkspaceUsage::default();
-        let mut skill_sources = SkillSources::default();
         let mut published_skills = Arc::new(SkillsScreen::default());
         let mut published_warnings = WorkspaceWarnings::default();
         let mut presence = presence::WorkspacePresence::default();
@@ -2595,7 +2579,9 @@ impl Owner {
                     let _ = self.refresh_history(workspaces).await;
                 }
             }
-            skill_catalog.reconcile(connection.client_mut());
+            if let Some(message) = skills.reconcile(connection.client(), &git_ended) {
+                notice = Some(message);
+            }
             historical_usage.reconcile(connection.client_mut());
             if let Some(message) = agent_spawn.reconcile(connection.client_mut(), &terminals) {
                 notice = Some(message);
@@ -2618,7 +2604,6 @@ impl Owner {
                 snapshot.historical_usage = Arc::new(historical_usage.screen().clone());
                 true
             });
-            skill_sources.reconcile(connection.client_mut());
             files.stage_editor_drafts(&folder, &self.drafts.borrow_and_update());
             review_watch_due &= repository.active();
             let (wanted, wanted_review, wanted_page, visible_browsers, wanted_pdf) = {
@@ -2813,8 +2798,6 @@ impl Owner {
                         .as_ref()
                         .and_then(|document| document.open_file.as_ref())
                         != canvas_file_open.as_ref());
-            let skills_changed = &published_skills.catalog != skill_catalog.screen()
-                || &published_skills.sources != skill_sources.screen();
             if canvas_changed
                 || published_status != Some(status)
                 || !Arc::ptr_eq(&published_terminals, terminals.panes())
@@ -2827,7 +2810,7 @@ impl Owner {
                 || published_workspace_settings.as_ref() != workspace_settings.screen()
                 || published_saved_passwords.as_ref() != saved_passwords.screen()
                 || published_share.as_ref() != share.screen()
-                || skills_changed
+                || published_skills.as_ref() != skills.screen()
                 || published_runtime_stop.as_deref() != runtime_stop.as_ref()
                 || published_runtime_update.as_ref() != runtime_update
                 || published_warnings != warnings
@@ -2878,11 +2861,8 @@ impl Owner {
                 if published_share.as_ref() != share.screen() {
                     published_share = Arc::new(share.screen().clone());
                 }
-                if skills_changed {
-                    published_skills = Arc::new(SkillsScreen {
-                        catalog: skill_catalog.screen().clone(),
-                        sources: skill_sources.screen().clone(),
-                    });
+                if published_skills.as_ref() != skills.screen() {
+                    published_skills = Arc::new(skills.screen().clone());
                 }
                 published_warnings = warnings;
                 published_presence = presence.screen().cloned();
@@ -3340,9 +3320,6 @@ impl Owner {
                 }) if requested == folder => {
                     workspace_settings.act(connection.client_mut(), intent);
                 }
-                Some(Request::ReinstallSkill(requested)) if requested == folder => {
-                    workspace_settings.reinstall_skill(connection.client(), &git_ended);
-                }
                 Some(Request::SavedPasswords {
                     folder: requested,
                     intent,
@@ -3355,11 +3332,11 @@ impl Owner {
                 }) if requested == folder => {
                     share.act(connection.client_mut(), intent);
                 }
-                Some(Request::SkillCatalog {
+                Some(Request::Skills {
                     folder: requested,
                     intent,
                 }) if requested == folder => {
-                    skill_catalog.act(intent);
+                    skills.act(connection.client(), intent, &git_ended);
                 }
                 Some(Request::HistoricalUsage {
                     folder: requested,
@@ -3460,12 +3437,6 @@ impl Owner {
                     if let Some(client) = connection.client_mut() {
                         notice = agent_spawn.cancel_setup(client, &terminals).err();
                     }
-                }
-                Some(Request::SkillSources {
-                    folder: requested,
-                    intent,
-                }) if requested == folder => {
-                    skill_sources.act(connection.client_mut(), intent);
                 }
                 Some(Request::Review {
                     folder: requested,

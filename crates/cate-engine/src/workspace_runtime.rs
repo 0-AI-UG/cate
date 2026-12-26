@@ -20,6 +20,7 @@ pub(crate) struct Workspace {
     pub(crate) terminals: Option<crate::terminal_sessions::TerminalOwner>,
     pub(crate) trust: crate::TrustOwner,
     pub(crate) screens: crate::screen_rpc::ScreenFeeds,
+    skills: Arc<crate::skills::Skills>,
     pub(crate) panel_registry: Option<cate_model::PanelRegistry>,
 }
 
@@ -38,14 +39,13 @@ pub(crate) struct Hosting {
     pub(crate) github_credential: Option<Arc<crate::repository::pull_request::GitHubCredential>>,
     pub(crate) git_identity: Arc<crate::repository::GitIdentity>,
     pub(crate) browser_passwords: Option<Arc<crate::browser_passwords::PasswordStore>>,
-    pub(crate) bundled_skills: Arc<crate::skill_catalog::BundledSkills>,
 }
 
 /// Owned handles of the tasks that keep an open workspace current.
 pub(crate) struct Drivers {
     text_buffers: crate::TextBuffers,
     files: Arc<crate::workspace::FileOwner>,
-    bundled_skills: Arc<crate::skill_catalog::BundledSkills>,
+    skills: Arc<crate::skills::Skills>,
     trust: crate::TrustHandle,
     repository: Arc<crate::repository::RepositoryMonitor>,
     document: crate::DocumentHandle,
@@ -75,7 +75,8 @@ impl Workspace {
         guard: Arc<dyn DocumentGuard>,
         text: crate::TextBufferOptions,
         git_silence: Option<std::time::Duration>,
-        bundled_skills: &Arc<crate::skill_catalog::BundledSkills>,
+        bundled_skills: Arc<crate::skills::Bundled>,
+        github_stand_in: Option<u16>,
     ) -> io::Result<Self> {
         // Hold writer admission through the cleanup, including if startup is canceled.
         let endpoint = tokio::task::spawn_blocking(move || {
@@ -117,12 +118,24 @@ impl Workspace {
                 .handle()
                 .recover_worktree_document(&document.handle)
                 .await;
-            bundled_skills.reconcile(&trust.handle()).await;
-            Ok::<_, io::Error>((resources, presence, files, trust, lifetime, settings))
+            let skills = crate::skills::Skills::new(
+                document.endpoint.epoch().clone(),
+                trust.handle(),
+                document.handle.clone(),
+                settings.view(),
+                bundled_skills,
+                github_stand_in,
+            )?;
+            let prompted: std::sync::Weak<crate::skills::Skills> = Arc::downgrade(&skills);
+            trust.handle().set_prompt_skills(prompted);
+            Ok::<_, io::Error>((
+                resources, presence, files, trust, lifetime, settings, skills,
+            ))
         }
         .await;
         match startup {
-            Ok((resources, presence, files, trust, lifetime, settings)) => Ok(Self {
+            Ok((resources, presence, files, trust, lifetime, settings, skills)) => Ok(Self {
+                skills,
                 screens: crate::screen_rpc::ScreenFeeds::new(trust.handle()),
                 terminals: None,
                 panel_registry: None,
@@ -163,6 +176,7 @@ impl Workspace {
             self.sessions(),
             Some(self.browser_data.page_operations()),
             self.files.text_buffers(),
+            self.skills.clone(),
         )
     }
 
@@ -188,7 +202,7 @@ impl Workspace {
         let drivers = Drivers {
             text_buffers: self.files.text_buffers(),
             files: self.files.clone(),
-            bundled_skills: hosting.bundled_skills.clone(),
+            skills: self.skills.clone(),
             trust: self.trust.handle(),
             repository: repository.clone(),
             document: self.document.handle.clone(),
@@ -208,8 +222,8 @@ impl Workspace {
             github_credential,
             git_identity,
             browser_passwords,
-            bundled_skills,
         } = hosting;
+        let skills = self.skills.clone();
         let service_document = self.document.handle.clone();
         let notifications = self.document.notifications.clone();
         let service_lifetime = self.lifetime.clone();
@@ -288,7 +302,7 @@ impl Workspace {
                     browser_passwords.clone(),
                     client.as_ref(),
                 ),
-                bundled_skills: bundled_skills.clone(),
+                skills: skills.clone(),
                 files: crate::file_rpc::FileService::new(
                     files.clone(),
                     scope.clone(),
@@ -318,6 +332,7 @@ impl Workspace {
             terminals,
             trust,
             screens: _,
+            skills: _,
             panel_registry: _,
         } = self;
         let DocumentTask { handle, task, .. } = document;
@@ -357,7 +372,7 @@ impl Drivers {
         let Self {
             text_buffers,
             files,
-            bundled_skills,
+            skills,
             trust,
             repository,
             document,
@@ -371,8 +386,8 @@ impl Drivers {
         tokio::select! {
             () = text_buffers.drive_disk() => {},
             () = files.drive_disk_watches() => {},
+            () = skills.drive() => {},
             () = files.drive_pages(trust.clone()) => {},
-            () = bundled_skills.drive_catalog_worktrees(trust.clone()) => {},
             () = async {
                 // Without terminals nothing here could use a checkout.
                 match &sessions {
@@ -382,7 +397,7 @@ impl Drivers {
                     None => std::future::pending().await,
                 }
             } => {},
-            () = follow_settings(settings_view, trust.clone(), bundled_skills.clone()) => {},
+            () = follow_settings(settings_view, trust.clone()) => {},
             result = lifetime.drive_disk() => { driven.failure = result.err(); },
             result = settings.drive_disk() => { driven.failure = result.err(); },
             result = trust.drive_processes() => { driven.failure = result.err().map(io::Error::other); },
@@ -402,25 +417,15 @@ impl Drivers {
     }
 }
 
-/// Act on changed settings: agents observe
-/// the Cate API policy and the bundled skills follow the skill install
-/// permission. Admission reads the policy on demand, so other policy changes
-/// take no trust worker.
-async fn follow_settings(
-    mut settings: crate::workspace::SettingsView,
-    trust: crate::TrustHandle,
-    skills: Arc<crate::skill_catalog::BundledSkills>,
-) {
+/// Act on changed settings: agents observe the Cate API policy. Admission
+/// reads the policy on demand, so other policy changes take no trust worker.
+async fn follow_settings(mut settings: crate::workspace::SettingsView, trust: crate::TrustHandle) {
     let mut policy = settings.cli_policy();
     while settings.changed().await.is_ok() {
         let next = settings.cli_policy();
         if next != policy {
-            let skills_changed = next.skills != policy.skills;
             policy = next;
             trust.cli_policy_changed();
-            if skills_changed {
-                skills.reconcile(&trust).await;
-            }
         }
     }
     std::future::pending().await
@@ -452,7 +457,7 @@ pub(crate) struct WorkspaceService {
     notifications: crate::workspace_notifications::NotificationService,
     browser_data: crate::browser_data_rpc::BrowserDataService,
     passwords: crate::browser_passwords::PasswordService,
-    bundled_skills: Arc<crate::skill_catalog::BundledSkills>,
+    skills: Arc<crate::skills::Skills>,
     document: DocumentService,
     presence: crate::presence_rpc::PresenceService,
     files: crate::file_rpc::FileService,
@@ -583,12 +588,7 @@ impl cate_transport::RpcService for WorkspaceService {
             .iter()
             .any(|method| method.name == request.method)
         {
-            let changed = request.method == cate_protocol::trust_rpc::CHANGE;
-            let reply = self.trust.call(request).await;
-            if changed && matches!(reply, cate_protocol::Reply::Ok(_)) {
-                self.bundled_skills.reconcile(&self.project_trust).await;
-            }
-            reply
+            self.trust.call(request).await
         } else if cate_protocol::agent_rpc::METHODS
             .iter()
             .any(|method| method.name == request.method)
@@ -598,7 +598,7 @@ impl cate_transport::RpcService for WorkspaceService {
             .iter()
             .any(|method| method.name == request.method)
         {
-            self.bundled_skills.call(&self.project_trust, request).await
+            self.skills.call(request).await
         } else if cate_protocol::repository_rpc::METHODS
             .iter()
             .any(|method| method.name == request.method)

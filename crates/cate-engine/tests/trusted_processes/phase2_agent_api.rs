@@ -116,7 +116,7 @@ fn actual_agent_api_lists_only_agents_and_distinguishes_idle_shell_from_missing_
         let mut owner = ScreenPeer::open(&config, Some(196), false).await;
         let mut policy = cli_policy(&mut owner).await;
         policy.enabled = true;
-        policy.control = true;
+        policy.enabled = true;
         assert!(matches!(
             change_cli(&mut owner, &policy).await,
             Reply::Ok(_)

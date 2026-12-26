@@ -28,7 +28,7 @@ pub enum CanvasWallpaper {
     Own(PathBuf),
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 struct CanvasPreferences {
     snap_to_grid: bool,
@@ -36,16 +36,6 @@ struct CanvasPreferences {
     /// `builtin:<id>`, or the name of the managed copy of an own image.
     #[serde(skip_serializing_if = "Option::is_none")]
     wallpaper: Option<String>,
-}
-
-impl Default for CanvasPreferences {
-    fn default() -> Self {
-        Self {
-            snap_to_grid: false,
-            grid_style: CanvasGridStyle::default(),
-            wallpaper: None,
-        }
-    }
 }
 
 fn store(directory: &Path) -> io::Result<JsonStore<CanvasPreferences>> {

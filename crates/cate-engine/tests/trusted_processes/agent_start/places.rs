@@ -98,7 +98,7 @@ impl Places {
         super::super::create_caller_panels(&mut peer, &epoch, &panels).await;
         let mut allow = cli_policy(&mut peer).await;
         allow.enabled = true;
-        allow.control = true;
+        allow.enabled = true;
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
         let caller = session(&mut peer, "caller").await.id;
         let marker = fixture.root().join("places-caller");

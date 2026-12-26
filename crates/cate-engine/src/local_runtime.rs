@@ -106,9 +106,8 @@ impl EngineConfig {
                 "invalid text buffer limits",
             ));
         }
-        let bundled_skills = Arc::new(
-            crate::skill_catalog::BundledSkills::open(self.bundled_skill_root.clone()).await?,
-        );
+        let bundled_skills =
+            Arc::new(crate::skills::Bundled::open(self.bundled_skill_root.clone()).await?);
         let deadline = Instant::now() + Duration::from_secs(3);
         let endpoint = loop {
             match self.acquire_local_endpoint_for(&crate::OsEpochSource, resume_stop.as_ref()) {
@@ -122,9 +121,16 @@ impl EngineConfig {
                 outcome => break outcome?,
             }
         };
-        let workspace =
-            Workspace::open(endpoint, guard, text, self.git_silence, &bundled_skills).await?;
-        match Machine::open(self, &workspace.document.endpoint, bundled_skills).await {
+        let workspace = Workspace::open(
+            endpoint,
+            guard,
+            text,
+            self.git_silence,
+            bundled_skills,
+            self.github_stand_in,
+        )
+        .await?;
+        match Machine::open(self, &workspace.document.endpoint).await {
             Ok(machine) => Ok(LocalRuntime {
                 resume_stop,
                 machine,

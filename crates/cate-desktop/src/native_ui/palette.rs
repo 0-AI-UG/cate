@@ -67,8 +67,6 @@ pub(super) enum ShellCommand {
     OpenUsage,
     /// Legacy `openSettings`: the Settings overlay.
     Settings,
-    /// Legacy `skills` (Option-Command-S): the Skills overlay.
-    Skills,
     ToggleSidebar,
     /// Legacy `openWorkspace`: toggles the workspace picker.
     OpenWorkspace,
@@ -152,7 +150,6 @@ impl ShellCommand {
             Self::ShareWorkspace => "Share Workspace…".into(),
             Self::OpenUsage => "Usage".into(),
             Self::Settings => "Settings…".into(),
-            Self::Skills => "Skills…".into(),
             Self::ToggleSidebar => "Toggle Sidebar".into(),
             Self::OpenWorkspace => "Open Workspace…".into(),
             Self::OpenFolder => "Open Folder…".into(),
@@ -202,7 +199,7 @@ impl ShellCommand {
             Self::ShareWorkspace => Glyph::Share,
             Self::OpenUsage => Glyph::ChartNoAxes,
             Self::Settings => Glyph::Settings,
-            Self::Skills => Glyph::Puzzle,
+            Self::Canvas(CanvasCommand::OpenSkillsMenu) => Glyph::Puzzle,
             Self::ToggleSidebar => Glyph::PanelLeft,
             Self::OpenWorkspace => Glyph::Plus,
             Self::OpenFolder => Glyph::FolderOpen,
@@ -525,7 +522,7 @@ fn workspace_commands(views: Views, document: Option<&Document>) -> Vec<ShellCom
         ShellCommand::ToggleSidebar,
         ShellCommand::Canvas(CanvasCommand::Undo),
         ShellCommand::Canvas(CanvasCommand::Redo),
-        ShellCommand::Skills,
+        ShellCommand::Canvas(CanvasCommand::OpenSkillsMenu),
         ShellCommand::Canvas(CanvasCommand::Panel(PanelAction::FitTerminal)),
         ShellCommand::Canvas(CanvasCommand::Panel(PanelAction::RestartTerminal)),
     ]);
@@ -1170,7 +1167,9 @@ mod tests {
             ]
         );
         assert!(!commands.contains(&Entry::Command(ShellCommand::OpenRepository)));
-        assert!(commands.contains(&Entry::Command(ShellCommand::Skills)));
+        assert!(commands.contains(&Entry::Command(ShellCommand::Canvas(
+            CanvasCommand::OpenSkillsMenu
+        ))));
         assert!(!commands.iter().any(|entry| matches!(
             entry,
             Entry::Command(command) if command.title().starts_with("Settings:")
