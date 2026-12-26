@@ -422,7 +422,6 @@ impl WorkspacesView {
             if power.open {
                 let body = workspace_power::render(
                     power,
-                    folder,
                     presence.map(|presence| &**presence),
                     runtime_stop.is_some(),
                     cx,

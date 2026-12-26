@@ -494,7 +494,6 @@ impl WorkspaceShare {
             return;
         };
 
-        // Availability asks through the same requests while Share does not.
         if self.takes_requests()
             && let Some(result) = client.take_direct_access_reply()
             && let Some(pending) = self.pending.take()

@@ -234,22 +234,9 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
                     reply: Reply::Ok(_)
                 }))
             ));
-            // Availability names the paired device, not this machine's user,
-            // and Share takes the same requests over again.
-            let power = || Request::Power {
-                folder: folder.clone(),
-                intent: PowerIntent::Toggle,
-            };
-            let paired = |expected: &'static [&'static str]| {
-                move |snapshot: &Snapshot| {
-                    matches!(&snapshot.screen, Screen::Workspace { power, .. }
-                        if power.paired_devices().iter().eq(expected.iter()))
-                }
-            };
+            // Share takes its requests again after it was closed.
             send(ShareIntent::Toggle).await.unwrap();
             wait_share(&mut snapshots, |share| !share.open).await;
-            requests.send(power()).await.unwrap();
-            snapshots.wait_for(paired(&["Share fixture guest"])).await.unwrap();
             send(ShareIntent::Toggle).await.unwrap();
             let scope = wait_share(&mut snapshots, |share| {
                 share.open && share.access.is_some() && share.network.is_some()
@@ -257,8 +244,6 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
             .await
             .scope
             .clone();
-            requests.send(power()).await.unwrap();
-            snapshots.wait_for(paired(&[])).await.unwrap();
             send(ShareIntent::AskRemove {
                 scope: scope.clone(),
                 key: key.clone(),

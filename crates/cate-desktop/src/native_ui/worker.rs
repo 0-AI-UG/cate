@@ -2597,7 +2597,7 @@ impl Owner {
             workspace_settings.reconcile(connection.client_mut());
             saved_passwords.reconcile(connection.client_mut());
             share.reconcile(connection.client_mut());
-            power.reconcile_devices(connection.client_mut(), share.takes_requests());
+            power.set_version(connection.client());
             if machine.reconcile(connection.client(), &git_ended) {
                 power.set_machine(machine.known());
                 if matches!(folder, DesktopWorkspace::Direct { .. })
@@ -3006,7 +3006,16 @@ impl Owner {
                         Self::check_connection(connection)?;
                         continue;
                     }
-                    _ = self.demanded_canvas.changed() => continue,
+                    changed = self.demanded_canvas.changed() => {
+                        // The window is gone with its canvas, while the app
+                        // still holds a sender of the first window's requests.
+                        // Left open, this would be ready without end and no
+                        // other window would be served.
+                        if changed.is_err() {
+                            self.incoming.close();
+                        }
+                        continue;
+                    }
                     event = browser_pages.wait() => {
                         let (current, current_pdf) = {
                             let demand = self.demanded_canvas.borrow();
@@ -3018,7 +3027,7 @@ impl Owner {
                         continue;
                     }
                     Ok(()) = self.presence_input.changed() => continue,
-                    _ = self.drafts.changed() => continue,
+                    Ok(()) = self.drafts.changed() => continue,
                     (workspace, result) = Self::wait_for_export(&mut self.exports) => {
                         if workspace == folder
                             && let Err(error) = result
@@ -3055,7 +3064,6 @@ impl Owner {
                         if agent_providers_retry.is_some() => continue,
                     _ = refresh.tick(), if !wanted.is_empty() || !wanted_review.is_empty() || repository.active() || browser.download_save_active() || share.screen().open || power.screen().open || stop_prompt.is_some() => {
                         share.refresh();
-                        power.refresh_devices();
                         if let Some(question) = &mut stop_prompt
                             && let Some(client) = connection.client()
                         {

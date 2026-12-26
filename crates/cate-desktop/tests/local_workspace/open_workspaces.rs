@@ -4,7 +4,7 @@
 use super::*;
 use cate_desktop::{OpenConnection, OpenWorkspace, OpenWorkspaces, RunningAt};
 use cate_model::{Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId};
-use cate_protocol::runtime_rpc::{LifetimeActivity, LifetimeActivityChange, WorkKind};
+use cate_protocol::runtime_rpc::WorkKind;
 
 const GRACE: Duration = Duration::from_secs(1);
 
@@ -96,19 +96,6 @@ fn an_open_workspace_that_is_not_shown_keeps_its_work_until_it_is_closed() {
         let panel = PanelId::new("work").unwrap();
         add_terminal(client, &panel).await;
         let epoch = Box::pin(launch_busy_terminal(client)).await;
-        let policy = client.runtime_lifetime_policy().await.unwrap();
-        client
-            .set_runtime_lifetime_activity(&LifetimeActivityChange {
-                epoch: policy.epoch,
-                expected_revision: policy.revision,
-                activity: LifetimeActivity {
-                    agents: false,
-                    commands: false,
-                    clients: true,
-                },
-            })
-            .await
-            .unwrap();
 
         // Show the second workspace; the first stays open.
         let mut open_workspaces = OpenWorkspaces::default();

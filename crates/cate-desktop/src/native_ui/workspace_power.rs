@@ -1,7 +1,4 @@
-use super::{
-    WorkspacesView, design,
-    worker::{PresenceScreen, Request},
-};
+use super::{WorkspacesView, design, worker::PresenceScreen};
 use cate_client::ReconnectState;
 use cate_desktop::LocalReconnectSession;
 use cate_protocol::{
@@ -11,10 +8,6 @@ use cate_protocol::{
 use gpui_kit::{AnyElement, Context, IntoElement, component::ActiveTheme, div, prelude::*};
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
-
-mod lifetime;
-mod paired;
-use lifetime::{CloseChoice, Computer, LifetimeScreen};
 
 const RETRY_DELAY: Duration = Duration::from_secs(1);
 const READ_ERROR: &str = "Could not read workspace power status. Retrying…";
@@ -29,9 +22,6 @@ pub(super) struct PowerScreen {
     /// The last keep-awake request did not go through.
     request_failed: bool,
     error: Option<&'static str>,
-    lifetime: LifetimeScreen,
-    /// Names of the paired devices, while the page is open.
-    paired: Vec<String>,
     /// The connected runtime's Cate version.
     version: Option<String>,
     /// The computer it runs on, once it answered.
@@ -88,8 +78,6 @@ pub(super) enum PowerIntent {
     SetKeepAwake(KeepAwake),
     /// The flyout's "Keep screen on" and "Run with lid closed".
     Switch(Switch),
-    /// An After closing choice.
-    Lifetime(CloseChoice),
 }
 
 #[derive(Default)]
@@ -101,7 +89,6 @@ pub(super) struct WorkspacePower {
     target: Option<KeepAwake>,
     /// A switch flipped and not yet sent.
     switch: Option<Switch>,
-    devices: paired::PairedDevices,
 }
 
 /// Progress of a keep-awake toggle requested by the shortcut.
@@ -124,16 +111,9 @@ impl WorkspacePower {
 
     pub(super) fn retry_deadline(&self) -> Option<Instant> {
         self.retry
-            .into_iter()
-            .chain(self.screen.lifetime.retry_deadline())
-            .min()
     }
 
-    pub(super) fn act(
-        &mut self,
-        mut client: Option<&mut LocalReconnectSession>,
-        intent: PowerIntent,
-    ) {
+    pub(super) fn act(&mut self, client: Option<&mut LocalReconnectSession>, intent: PowerIntent) {
         match intent {
             PowerIntent::Show(shown) => {
                 if self.screen.open != shown {
@@ -145,9 +125,6 @@ impl WorkspacePower {
                 self.screen.snapshot = None;
                 self.screen.error = None;
                 self.retry = None;
-                self.screen
-                    .lifetime
-                    .reset_observation(client.as_deref_mut());
                 // Both sides read afresh: the closed side keeps observing
                 // for the keep-awake indicator.
                 if let Some(client) = client {
@@ -170,13 +147,6 @@ impl WorkspacePower {
                 self.switch = Some(switch);
                 self.reconcile(client);
             }
-            PowerIntent::Lifetime(choice) => {
-                if self.screen.open
-                    && let Some(client) = client
-                {
-                    self.screen.lifetime.choose(client, choice);
-                }
-            }
         }
     }
 
@@ -185,22 +155,11 @@ impl WorkspacePower {
         self.screen.requesting = self.toggle != KeepAwakeToggle::Idle || self.screen.updating;
     }
 
-    /// After Share's own turn: the two share one kind of request.
-    pub(super) fn reconcile_devices(
-        &mut self,
-        client: Option<&mut LocalReconnectSession>,
-        share_open: bool,
-    ) {
+    /// The version the connected runtime runs.
+    pub(super) fn set_version(&mut self, client: Option<&LocalReconnectSession>) {
         self.screen.version = client
-            .as_deref()
             .and_then(|client| client.session().peer_version())
             .map(|version| version.product.clone());
-        self.devices.reconcile(
-            client,
-            self.screen.open,
-            share_open,
-            &mut self.screen.paired,
-        );
     }
 
     pub(super) fn set_machine(&mut self, machine: Option<&RuntimeMachine>) {
@@ -209,15 +168,7 @@ impl WorkspacePower {
         }
     }
 
-    /// The paired devices may have changed.
-    pub(super) fn refresh_devices(&mut self) {
-        self.devices.refresh();
-    }
-
-    fn step(&mut self, mut client: Option<&mut LocalReconnectSession>) {
-        self.screen
-            .lifetime
-            .reconcile(client.as_deref_mut(), self.screen.open);
+    fn step(&mut self, client: Option<&mut LocalReconnectSession>) {
         let Some(client) =
             client.filter(|client| matches!(client.state(), ReconnectState::Live { .. }))
         else {
@@ -406,11 +357,6 @@ impl PowerScreen {
         self.machine.as_ref()?.name()
     }
 
-    #[cfg(test)]
-    pub(super) fn paired_devices(&self) -> &[String] {
-        &self.paired
-    }
-
     pub(super) fn keep_awake(&self) -> KeepAwakeStatus {
         let snapshot = self.snapshot.as_deref();
         KeepAwakeStatus {
@@ -442,30 +388,20 @@ impl PowerScreen {
     }
 }
 
-/// The Availability page (Electron `AvailabilitySettings`): After closing,
-/// Include terminal commands for Finish, and the Running row. Nobody stops a
-/// workspace by hand: it closes by itself.
+/// The Availability page: where the workspace runs and who is in it. Nobody
+/// stops a workspace by hand: it closes by itself.
 pub(super) fn render(
     screen: &PowerScreen,
-    folder: &cate_desktop::DesktopWorkspace,
     presence: Option<&PresenceScreen>,
     running: bool,
     cx: &Context<WorkspacesView>,
 ) -> AnyElement {
     let theme = cx.theme();
-    let error = screen.lifetime.error().or(screen.error);
     div()
         .flex()
         .flex_col()
         .px_4()
         .py_2()
-        .children(lifetime::render(
-            &screen.lifetime,
-            &screen.paired,
-            Computer::of(screen.machine.as_ref()),
-            folder,
-            cx,
-        ))
         .when(running, |page| {
             page.child(design::setting_row(
                 running_label(screen.machine.as_ref()),
@@ -474,7 +410,7 @@ pub(super) fn render(
                 cx,
             ))
         })
-        .when_some(error, |page, error| {
+        .when_some(screen.error, |page, error| {
             page.child(
                 design::read_text("workspace-power-error", error)
                     .py_2()
@@ -490,9 +426,12 @@ fn running_label(machine: Option<&RuntimeMachine>) -> String {
     let Some(machine) = machine else {
         return "Running".into();
     };
-    let computer = Computer::of(Some(machine));
-    let server = if computer.server { " (server)" } else { "" };
-    format!("Running on {}{server}", computer.name())
+    // It does not sleep on its own.
+    let server = if machine.sleeps { "" } else { " (server)" };
+    format!(
+        "Running on {}{server}",
+        machine.name().unwrap_or("its computer")
+    )
 }
 
 /// "Connected: this device, Studio · Cate 2.1.0".

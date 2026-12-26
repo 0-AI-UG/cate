@@ -15,7 +15,6 @@ pub(crate) struct Workspace {
     pub(crate) presence: PresenceOwner,
     pub(crate) files: Arc<crate::workspace::FileOwner>,
     pub(crate) browser_data: crate::browser_data_rpc::BrowserData,
-    pub(crate) lifetime: crate::workspace::LifetimeSettings,
     pub(crate) settings: crate::workspace::WorkspaceSettings,
     pub(crate) terminals: Option<crate::terminal_sessions::TerminalOwner>,
     pub(crate) trust: crate::TrustOwner,
@@ -31,8 +30,6 @@ pub(crate) struct Hosting {
     pub(crate) power: crate::workspace::PowerHandle,
     pub(crate) departures: crate::workspace::Departures,
     /// What `runtime.whenLeft` judges by.
-    pub(crate) leaving_lifetime:
-        tokio::sync::watch::Receiver<cate_protocol::runtime_rpc::LifetimeSnapshot>,
     pub(crate) stops_when_idle: bool,
     pub(crate) server: bool,
     /// The machine serves it: stopping and updating are asked of the machine.
@@ -53,7 +50,6 @@ pub(crate) struct Drivers {
     checkout_clients: tokio::sync::watch::Receiver<usize>,
     sessions: Option<crate::TerminalSessions>,
     settings: crate::workspace::WorkspaceSettings,
-    lifetime: crate::workspace::LifetimeSettings,
 }
 
 /// Why the drivers of a workspace ended; a healthy workspace never does.
@@ -100,8 +96,6 @@ impl Workspace {
                 .open_presence()
                 .map_err(io::Error::other)?;
             let files = crate::workspace::FileOwner::open(document.endpoint.clone(), text).await?;
-            let lifetime =
-                crate::workspace::LifetimeSettings::open(document.endpoint.clone()).await?;
             let settings = crate::workspace::WorkspaceSettings::open_reporting(
                 document.endpoint.clone(),
                 document.notifications.clone(),
@@ -129,20 +123,17 @@ impl Workspace {
             )?;
             let prompted: std::sync::Weak<crate::skills::Skills> = Arc::downgrade(&skills);
             trust.handle().set_prompt_skills(prompted);
-            Ok::<_, io::Error>((
-                resources, presence, files, trust, lifetime, settings, skills,
-            ))
+            Ok::<_, io::Error>((resources, presence, files, trust, settings, skills))
         }
         .await;
         match startup {
-            Ok((resources, presence, files, trust, lifetime, settings, skills)) => Ok(Self {
+            Ok((resources, presence, files, trust, settings, skills)) => Ok(Self {
                 skills,
                 screens: crate::screen_rpc::ScreenFeeds::new(trust.handle()),
                 terminals: None,
                 panel_registry: None,
                 trust,
                 files,
-                lifetime,
                 settings,
                 browser_data: crate::browser_data_rpc::BrowserData::new(
                     document.endpoint.clone(),
@@ -210,14 +201,12 @@ impl Workspace {
             checkout_clients,
             sessions: service_sessions.clone(),
             settings: self.settings.clone(),
-            lifetime: self.lifetime.clone(),
         };
         let Hosting {
             runtime: service_runtime,
             direct: service_direct,
             power: service_power,
             departures,
-            leaving_lifetime,
             stops_when_idle,
             server,
             machine_hosted,
@@ -231,7 +220,6 @@ impl Workspace {
             .keep_passwords(browser_passwords.clone());
         let service_document = self.document.handle.clone();
         let notifications = self.document.notifications.clone();
-        let service_lifetime = self.lifetime.clone();
         let leaving_processes = self.trust.handle().process_lifetime();
         let settings = self.settings.clone();
         let screens = self.screens.clone();
@@ -268,14 +256,12 @@ impl Workspace {
                     ..service_direct.clone()
                 },
                 runtime: service_runtime.clone(),
-                lifetime: service_lifetime.clone(),
                 leaving: crate::runtime_rpc::LeavingService {
                     client: client.as_ref().map(|client| departures.connected(client)),
                     stops_when_idle,
                     server,
                     trust: service_trust.clone(),
                     document: service_document.clone(),
-                    lifetime: leaving_lifetime.clone(),
                     processes: leaving_processes.clone(),
                     power: service_power.subscribe(),
                 },
@@ -333,7 +319,6 @@ impl Workspace {
             presence,
             files,
             browser_data,
-            lifetime: _,
             settings: _,
             terminals,
             trust,
@@ -385,7 +370,6 @@ impl Drivers {
             checkout_clients,
             sessions,
             settings,
-            lifetime,
         } = self;
         let settings_view = settings.view();
         let mut driven = Driven::default();
@@ -404,7 +388,6 @@ impl Drivers {
                 }
             } => {},
             () = follow_settings(settings_view, trust.clone()) => {},
-            result = lifetime.drive_disk() => { driven.failure = result.err(); },
             result = settings.drive_disk() => { driven.failure = result.err(); },
             result = trust.drive_processes() => { driven.failure = result.err().map(io::Error::other); },
             () = trust.drive_agent_captions(document.clone()) => {},
@@ -448,7 +431,6 @@ pub(crate) struct WorkspaceService {
     tunnel_scope: Option<Arc<BulkSession>>,
     direct: crate::direct_access_rpc::DirectAccessService,
     runtime: crate::runtime_rpc::RuntimeUpdateService,
-    lifetime: crate::workspace::LifetimeSettings,
     leaving: crate::runtime_rpc::LeavingService,
     settings: crate::workspace::WorkspaceSettings,
     power: crate::workspace::PowerHandle,
@@ -547,15 +529,6 @@ impl cate_transport::RpcService for WorkspaceService {
             cate_protocol::runtime_rpc::WHEN_LEFT | cate_protocol::runtime_rpc::LEAVE
         ) {
             return self.leaving.call(request).await;
-        }
-        if matches!(
-            request.method,
-            cate_protocol::runtime_rpc::LIFETIME_POLICY
-                | cate_protocol::runtime_rpc::SET_ALWAYS_AVAILABLE
-                | cate_protocol::runtime_rpc::SET_LIFETIME_ACTIVITY
-                | cate_protocol::runtime_rpc::POLL_LIFETIME_POLICY
-        ) {
-            return self.lifetime.call(request).await;
         }
         if matches!(
             request.method,

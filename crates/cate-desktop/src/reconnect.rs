@@ -1647,14 +1647,6 @@ impl LocalReconnectSession {
         self.stop();
     }
 
-    pub async fn runtime_lifetime_policy(
-        &mut self,
-    ) -> Result<cate_protocol::runtime_rpc::LifetimeSnapshot, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::runtime_rpc::LifetimePolicy>(&())
-            .await
-    }
-
     /// The workspace file a path in terminal output names, resolved by the
     /// runtime against the terminal's working directory.
     pub async fn resolve_terminal_link(
@@ -1704,39 +1696,6 @@ impl LocalReconnectSession {
 
     pub fn cancel_power_observation(&mut self) {
         self.session.cancel_power_observation();
-    }
-
-    pub fn observe_lifetime(
-        &mut self,
-        after: Option<cate_protocol::runtime_rpc::LifetimeCursor>,
-    ) -> bool {
-        matches!(self.state(), ReconnectState::Live { .. }) && self.session.observe_lifetime(after)
-    }
-
-    pub fn change_lifetime_availability(
-        &mut self,
-        change: &cate_protocol::runtime_rpc::LifetimeChange,
-    ) -> bool {
-        matches!(self.state(), ReconnectState::Live { .. })
-            && self.session.change_lifetime_availability(change)
-    }
-
-    pub fn change_lifetime_activity(
-        &mut self,
-        change: &cate_protocol::runtime_rpc::LifetimeActivityChange,
-    ) -> bool {
-        matches!(self.state(), ReconnectState::Live { .. })
-            && self.session.change_lifetime_activity(change)
-    }
-
-    pub fn take_lifetime_reply(
-        &mut self,
-    ) -> Option<Result<cate_protocol::runtime_rpc::LifetimeSnapshot, cate_protocol::RpcError>> {
-        self.session.take_lifetime_reply()
-    }
-
-    pub fn cancel_lifetime_observation(&mut self) {
-        self.session.cancel_lifetime_observation();
     }
 
     /// Queue a workspace settings read or long poll; `None` asks for a snapshot.
@@ -1805,35 +1764,6 @@ impl LocalReconnectSession {
     ) -> Result<cate_protocol::runtime_rpc::PowerSnapshot, DocumentTransportError> {
         self.session
             .runtime_request::<cate_protocol::runtime_rpc::SetKeepAwake>(change)
-            .await
-    }
-
-    /// Wait for a newer durable policy or a heartbeat. Dropping the future
-    /// retires its request when the session next steps or sends a runtime command.
-    pub async fn poll_runtime_lifetime_policy(
-        &mut self,
-        after: &cate_protocol::runtime_rpc::LifetimeCursor,
-    ) -> Result<cate_protocol::runtime_rpc::LifetimeSnapshot, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::runtime_rpc::PollLifetimePolicy>(after)
-            .await
-    }
-
-    pub async fn set_runtime_always_available(
-        &mut self,
-        change: &cate_protocol::runtime_rpc::LifetimeChange,
-    ) -> Result<cate_protocol::runtime_rpc::LifetimeSnapshot, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::runtime_rpc::SetAlwaysAvailable>(change)
-            .await
-    }
-
-    pub async fn set_runtime_lifetime_activity(
-        &mut self,
-        change: &cate_protocol::runtime_rpc::LifetimeActivityChange,
-    ) -> Result<cate_protocol::runtime_rpc::LifetimeSnapshot, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::runtime_rpc::SetLifetimeActivity>(change)
             .await
     }
 

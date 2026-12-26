@@ -773,12 +773,11 @@ pub(crate) struct ProcessLifetime {
 }
 
 impl ProcessLifetime {
-    /// Whether running work holds the workspace under `activity`: processes
-    /// other than terminals and agents always do.
-    pub(crate) fn retains(self, activity: cate_protocol::runtime_rpc::LifetimeActivity) -> bool {
-        self.other_active
-            || (activity.agents && self.agent_active)
-            || (activity.commands && self.command_active)
+    /// Whether running work holds the workspace: processes other than
+    /// terminals and agents always do, an agent's turn when `agents` count,
+    /// a command never.
+    pub(crate) fn retains(self, agents: bool) -> bool {
+        self.other_active || (agents && self.agent_active)
     }
 }
 
@@ -3345,7 +3344,7 @@ impl TrustHandle {
                 let lifetime = state.processes.lifetime();
                 lifetime.agent_active || lifetime.command_active
             }
-            Quiet::Retaining(activity) => state.processes.lifetime().retains(activity),
+            Quiet::Retaining => state.processes.lifetime().retains(true),
             Quiet::Processes => state.processes.active() != 0,
         };
         if running {

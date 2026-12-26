@@ -1,6 +1,7 @@
 //! A small website on this machine. Its pages tell the test what happens in
 //! them with `say(...)`, which the site hears as a request.
 
+use base64::Engine as _;
 use std::{
     collections::BTreeSet,
     io::{Read, Write},
@@ -93,6 +94,21 @@ fn misbehave(mut stream: TcpStream, path: &str, trouble: &str, page: &str) {
     }
 }
 
+/// A picture given as `<content type> <base64>`.
+fn send_picture(mut stream: TcpStream, picture: &str) {
+    let (kind, data) = picture.split_once(' ').unwrap();
+    let data = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .unwrap();
+    let _ = write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n",
+        data.len()
+    );
+    let _ = stream.write_all(&data);
+}
+
 /// A file named by the site.
 fn attach(mut stream: TcpStream, file: &str, stops: bool) {
     let (name, text) = file.split_once(' ').unwrap();
@@ -151,9 +167,22 @@ fn answer(
     {
         return attach(stream, file, way == "!slow");
     }
+    if let Some((_, file)) = page
+        && let Some(picture) = file.strip_prefix("!b64 ")
+    {
+        return send_picture(stream, picture);
+    }
     if let Some((_, page)) = page
         && let Some(to) = page.strip_prefix("!to ")
     {
+        // `localhost:<path>` is another origin of the same site.
+        let to = match to.strip_prefix("localhost:") {
+            Some(path) => format!(
+                "http://localhost:{}{path}",
+                stream.local_addr().unwrap().port()
+            ),
+            None => to.to_owned(),
+        };
         let _ = write!(
             stream,
             "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\n\

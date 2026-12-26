@@ -136,7 +136,7 @@ async fn a_consumed_invitation_cannot_add_another_device_or_another_saved_worksp
                 loopback(),
                 invitation.clone(),
                 &other,
-                Instant::now() + Duration::from_millis(500),
+                Instant::now() + Duration::from_secs(10),
             )
             .await
             .is_err()
@@ -148,7 +148,7 @@ async fn a_consumed_invitation_cannot_add_another_device_or_another_saved_worksp
             loopback(),
             invitation,
             &recipient,
-            Instant::now() + Duration::from_millis(500),
+            Instant::now() + Duration::from_secs(10),
         )
         .await
         .err()

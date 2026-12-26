@@ -65,6 +65,34 @@ fn page_at(window: &Window, (x, y): (f64, f64)) -> Result<Option<(DrawnPicture, 
     )))
 }
 
+/// The solid areas GPUI draws after the page at this point, translucent ones
+/// too.
+pub(super) fn over(window: &NSWindow, at: (f64, f64)) -> Result<Vec<String>, String> {
+    super::colors::read(window, |window| over_at(window, at))?
+}
+
+fn over_at(window: &Window, (x, y): (f64, f64)) -> Result<Vec<String>, String> {
+    let scale = window.scale_factor();
+    let at = point(
+        ScaledPixels(x as f32 * scale),
+        ScaledPixels(y as f32 * scale),
+    );
+    let page = surface(window, (x, y)).ok_or("no page is drawn there")?;
+    let mut over: Vec<_> = (window.rendered_scene().quads.iter())
+        .filter(|quad| quad.order > page.order)
+        .filter(|quad| {
+            quad.bounds
+                .intersect(&quad.content_mask.bounds)
+                .contains(&at)
+        })
+        .filter_map(|quad| Some((quad.order, quad.background.as_solid()?)))
+        .filter(|(_, color)| color.a > 0.0)
+        .collect();
+    over.sort_by_key(|(order, _)| *order);
+    let color = |(_, color): (_, gpui_kit::Hsla)| format!("#{:08x}", u32::from(color.to_rgb()));
+    Ok(over.into_iter().map(color).collect())
+}
+
 fn surface(window: &Window, (x, y): (f64, f64)) -> Option<&PaintSurface> {
     let scale = window.scale_factor();
     let at = point(

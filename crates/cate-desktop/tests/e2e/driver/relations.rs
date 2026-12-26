@@ -128,7 +128,7 @@ impl App {
         })
     }
 
-    fn wait_port_shown(&mut self, when: &str) -> DrawnShape {
+    pub(super) fn wait_port_shown(&mut self, when: &str) -> DrawnShape {
         self.wait_for(&format!("the port to show {when}"), Self::port_dot)
     }
 

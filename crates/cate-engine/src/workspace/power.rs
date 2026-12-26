@@ -272,50 +272,36 @@ async fn wait_until(deadline: Option<Instant>) {
     }
 }
 
-/// Whether a workspace under `lifetime`'s rule is kept going: a turn or a
-/// command it counts, a client in use, or always. Runs until the rule ends.
+/// Whether a workspace is kept going: an agent's turn, a client in use, or on
+/// a server any program in a terminal. Runs while the workspace's presence is
+/// there.
 pub(crate) async fn follow_demand(
     mut process_lifetime: watch::Receiver<ProcessLifetime>,
     presence: PresenceOwner,
-    mut lifetime: watch::Receiver<rpc::LifetimeSnapshot>,
     demand: watch::Sender<bool>,
     server: bool,
 ) {
     let mut activity_open = true;
     let mut presence_changes = presence.changes();
     loop {
-        let (always_available, activity) = {
-            let policy = lifetime.borrow_and_update();
-            (policy.always_available, policy.activity)
-        };
-        let (command_active, agent_active, program_active) = {
+        let (agent_active, program_active) = {
             let lifetime = process_lifetime.borrow_and_update();
             (
-                activity_open && lifetime.command_active,
                 activity_open && lifetime.agent_active,
                 activity_open && lifetime.program_active,
             )
         };
-        let attentive_until = if activity.clients {
-            presence.attentive_until()
-        } else {
-            None
-        };
-        let requested = always_available
-            || (server && program_active)
-            || (activity.agents && agent_active)
-            || (activity.commands && command_active)
-            || attentive_until.is_some();
+        let attentive_until = presence.attentive_until();
+        let requested = (server && program_active) || agent_active || attentive_until.is_some();
         demand.send_if_modified(|last| std::mem::replace(last, requested) != requested);
         tokio::select! {
             changed = process_lifetime.changed(), if activity_open => {
                 activity_open = changed.is_ok();
             }
-            _ = presence_changes.changed() => {}
-            () = wait_until(attentive_until) => {}
-            changed = lifetime.changed() => {
+            changed = presence_changes.changed() => {
                 if changed.is_err() { return; }
             }
+            () = wait_until(attentive_until) => {}
         }
     }
 }
@@ -794,6 +780,60 @@ mod tests {
         wait_for_assertion(pid, false).await;
     }
 
+    #[tokio::test]
+    async fn a_keep_awake_request_that_is_turned_off_releases_its_helper() {
+        use cate_test_support::TestRun;
+        use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+
+        tokio::time::timeout(Duration::from_secs(12), async {
+            let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+            let helper = fixture.root().join("power-helper");
+            let pid = fixture.root().join("power-helper.pid");
+            let script = "#!/bin/sh\necho $$ > \"$0.new\"; /bin/mv \"$0.new\" \"$0.pid\"\nexec /bin/sleep 30\n";
+            fs::write(&helper, script).unwrap();
+            fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
+            TEST_ASSERTION_EXECUTABLE.with_borrow_mut(|path| *path = Some(helper));
+
+            let (_demand, demanded) = watch::channel(false);
+            let epoch = EpochId::new("released").unwrap();
+            let owner = PowerOwner::start(epoch.clone(), demanded, Computer::default());
+            let change = |expected_revision, mode| rpc::PowerChange {
+                epoch: epoch.clone(),
+                expected_revision,
+                mode,
+            };
+            let handle = owner.handle();
+            let on = handle
+                .change(change(0, rpc::KeepAwake::UntilStopped))
+                .await
+                .unwrap();
+            while !pid.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let pid = fs::read_to_string(&pid).unwrap().trim().to_owned();
+            let runs = || {
+                std::process::Command::new("/bin/kill")
+                    .args(["-0", &pid])
+                    .stderr(Stdio::null())
+                    .status()
+                    .unwrap()
+                    .success()
+            };
+            assert!(runs());
+            handle
+                .change(change(on.revision, rpc::KeepAwake::Off))
+                .await
+                .unwrap();
+            while runs() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            TEST_ASSERTION_EXECUTABLE.with_borrow_mut(|path| *path = None);
+            owner.shutdown().await.unwrap();
+        })
+        .await
+        .expect("isolated power-helper deadline");
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn a_failed_automatic_helper_is_not_respawned_until_keep_awake_changes() {
         use cate_test_support::TestRun;
@@ -843,25 +883,10 @@ exec /bin/sleep 30
             );
 
             let mut active = ProcessLifetime::default();
-            active.command_active = true;
+            active.agent_active = true;
             let (activity, process_lifetime) = watch::channel(active);
-            let (_policy, lifetime) = watch::channel(rpc::LifetimeSnapshot {
-                epoch: epoch.clone(),
-                revision: 0,
-                always_available: false,
-                activity: rpc::LifetimeActivity {
-                    commands: true,
-                    ..Default::default()
-                },
-            });
             let (demand, demanded) = watch::channel(false);
-            tokio::spawn(follow_demand(
-                process_lifetime,
-                presence,
-                lifetime,
-                demand,
-                false,
-            ));
+            tokio::spawn(follow_demand(process_lifetime, presence, demand, false));
             let owner = PowerOwner::start(epoch.clone(), demanded, Computer::default());
             let handle = owner.handle();
             let mut status = handle.subscribe();

@@ -104,7 +104,7 @@ async fn an_admitted_workspace_exposes_typed_runtime_calls_and_retires_them_on_c
     }));
     let mut client = desktop(config.runtime.socket());
     assert!(client.session().peer_version().is_none());
-    assert!(client.runtime_lifetime_policy().await.is_err());
+    assert!(client.runtime_power_status().await.is_err());
 
     assert!(client.enable_presence().unwrap());
     live(&mut client).await;
@@ -113,7 +113,7 @@ async fn an_admitted_workspace_exposes_typed_runtime_calls_and_retires_them_on_c
         Some(&VersionInfo::default())
     );
     assert!(client.connection_problem().is_none());
-    assert_eq!(client.runtime_lifetime_policy().await.unwrap().epoch, epoch);
+    assert_eq!(client.runtime_power_status().await.unwrap().epoch, epoch);
     client
         .publish_presence(
             PresenceView {
@@ -146,7 +146,7 @@ async fn an_admitted_workspace_exposes_typed_runtime_calls_and_retires_them_on_c
     client.stop();
     assert_eq!(client.state(), ReconnectState::Stopped);
     assert!(client.session().peer_version().is_none());
-    assert!(client.runtime_lifetime_policy().await.is_err());
+    assert!(client.runtime_power_status().await.is_err());
     assert!(!client.wake().unwrap());
     stop.send(()).unwrap();
     runtime.await.unwrap().unwrap();

@@ -26,10 +26,6 @@ crate::rpc::methods! {
     CommitConfirmedRepair, COMMIT_CONFIRMED_REPAIR, "runtime.commitConfirmedRepair", UpdateCommit => UpdateOutcome, LocalRepair, 10000;
     WhenLeft, WHEN_LEFT, "runtime.whenLeft", () => LeaveOutcome, Workspace, 2000;
     Leave, LEAVE, "runtime.leave", () => (), Workspace, 1500;
-    LifetimePolicy, LIFETIME_POLICY, "runtime.lifetimePolicy", () => LifetimeSnapshot, Workspace, 1000;
-    SetAlwaysAvailable, SET_ALWAYS_AVAILABLE, "runtime.setAlwaysAvailable", LifetimeChange => LifetimeSnapshot, Workspace, 5000;
-    SetLifetimeActivity, SET_LIFETIME_ACTIVITY, "runtime.setLifetimeActivity", LifetimeActivityChange => LifetimeSnapshot, Workspace, 5000;
-    PollLifetimePolicy, POLL_LIFETIME_POLICY, "runtime.pollLifetimePolicy", LifetimeCursor => LifetimeSnapshot, Workspace, 30000;
     WorkspaceSettings, WORKSPACE_SETTINGS, "runtime.workspaceSettings", () => WorkspaceSettingsFeed, Workspace, 1000;
     SetWorkspaceSetting, SET_WORKSPACE_SETTING, "runtime.setWorkspaceSetting", WorkspaceSettingChange => WorkspaceSettingsFeed, Workspace, 5000;
     PollWorkspaceSettings, POLL_WORKSPACE_SETTINGS, "runtime.pollWorkspaceSettings", WorkspaceSettingsCursor => WorkspaceSettingsFeed, Workspace, 30000;
@@ -327,67 +323,6 @@ pub struct LeaveOutcome {
     pub other_devices: Vec<String>,
     /// What runs now; it ends when the runtime stops.
     pub work: Vec<RunningWork>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct LifetimeSnapshot {
-    pub epoch: EpochId,
-    pub revision: u64,
-    pub always_available: bool,
-    pub activity: LifetimeActivity,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct LifetimeActivity {
-    /// An agent running a turn keeps the workspace running.
-    pub agents: bool,
-    pub commands: bool,
-    pub clients: bool,
-}
-
-/// Closing a workspace stops it, unless another client uses it.
-impl Default for LifetimeActivity {
-    fn default() -> Self {
-        Self {
-            agents: false,
-            commands: false,
-            clients: true,
-        }
-    }
-}
-
-impl LifetimeSnapshot {
-    pub fn cursor(&self) -> LifetimeCursor {
-        LifetimeCursor {
-            epoch: self.epoch.clone(),
-            revision: self.revision,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct LifetimeCursor {
-    pub epoch: EpochId,
-    pub revision: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct LifetimeChange {
-    pub epoch: EpochId,
-    pub expected_revision: u64,
-    pub always_available: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct LifetimeActivityChange {
-    pub epoch: EpochId,
-    pub expected_revision: u64,
-    pub activity: LifetimeActivity,
 }
 
 /// One reply of the generic workspace settings service. Keys and values are
