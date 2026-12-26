@@ -324,7 +324,7 @@ fn refused_inner_folder(name: &'static str) -> App {
     app.wait_element("AXGroup", "project is open");
     app.wait_element(
         "AXStaticText",
-        "This folder is inside project. It opens when project stops.",
+        "This folder is inside project. Only one of them can be open at a time.",
     );
     app
 }
@@ -363,7 +363,7 @@ fn a_folder_inside_a_running_workspace_opens_that_one_or_stops_it() {
     app.wait_element("AXGroup", "bakery is open");
     app.wait_element(
         "AXStaticText",
-        "This folder contains bakery. It opens when bakery stops.",
+        "This folder contains bakery. Only one of them can be open at a time.",
     );
     app.wait_element("AXButton", "Close bakery and open this");
     assert!(app.find("AXButton", "Open bakery").is_none());
