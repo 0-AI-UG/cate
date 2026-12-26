@@ -30,7 +30,6 @@ enum WindowMode {
     DesktopWarnings,
     DesktopLiveAgent,
     /// The worktree-integration fixture, driven from the canvas.
-    DesktopCanvasWorktrees,
     DesktopFiles,
     DesktopPdf,
     /// A native file drop onto a Files directory row, or onto the canvas.
@@ -55,10 +54,6 @@ pub(crate) fn verify_desktop(bundle: &Path) -> Result {
 
 pub(crate) fn verify_workspace(bundle: &Path) -> Result {
     verify_bundle(bundle, WindowMode::DesktopWorkspace)
-}
-
-pub(crate) fn verify_canvas_worktrees(bundle: &Path) -> Result {
-    verify_bundle(bundle, WindowMode::DesktopCanvasWorktrees)
 }
 
 pub(crate) fn verify_remote_picker(bundle: &Path) -> Result {
@@ -371,7 +366,6 @@ fn prepare_capture_helper(scratch: &Path, helper: &Path) -> Result {
         "macos_probe_pdf.swift",
         "macos_probe_file_drop.swift",
         "macos_probe_canvas_drop.swift",
-        "macos_probe_canvas_worktrees.swift",
         "macos_probe_editor_preview.swift",
         "macos_probe_editor_clients.swift",
         "macos_probe_review.swift",
@@ -435,7 +429,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
         WindowMode::DesktopBrowserLibrary => Some(workspace::FixtureKind::BrowserLibrary),
         WindowMode::DesktopRemotePicker => Some(workspace::FixtureKind::RemotePicker),
         WindowMode::DesktopLiveAgent => Some(workspace::FixtureKind::LiveAgent),
-        WindowMode::DesktopCanvasWorktrees => Some(workspace::FixtureKind::WorktreeIntegration),
         WindowMode::DesktopFiles
         | WindowMode::DesktopPdf
         | WindowMode::DesktopFileDrop { .. }
@@ -496,7 +489,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
             preflight.arg(match mode {
                 WindowMode::DesktopRemotePicker
                 | WindowMode::DesktopLiveAgent
-                | WindowMode::DesktopCanvasWorktrees
                 | WindowMode::DesktopFiles
                 | WindowMode::DesktopPdf
                 | WindowMode::DesktopFileDrop { .. }
@@ -604,7 +596,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 WindowMode::DesktopRemotePicker => "desktop-remote-picker",
                 WindowMode::DesktopWarnings => "desktop-warnings",
                 WindowMode::DesktopLiveAgent => "desktop-live-agent",
-                WindowMode::DesktopCanvasWorktrees => "desktop-canvas-worktrees",
                 WindowMode::DesktopFiles => "desktop-files",
                 WindowMode::DesktopPdf => "desktop-pdf",
                 WindowMode::DesktopFileDrop { canvas: false } => "desktop-file-drop",
@@ -642,7 +633,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 mode,
                     WindowMode::DesktopRemotePicker
                     | WindowMode::DesktopLiveAgent
-                    | WindowMode::DesktopCanvasWorktrees
                     | WindowMode::DesktopFiles
                     | WindowMode::DesktopPdf
                     | WindowMode::DesktopFileDrop { .. }
@@ -668,7 +658,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                     | WindowMode::DesktopEditorClients
                     | WindowMode::DesktopBrowserLibrary
                     | WindowMode::DesktopBrowserPanel(_)
-                    | WindowMode::DesktopCanvasWorktrees
                     | WindowMode::DesktopRemotePicker
                     | WindowMode::DesktopShell
                     | WindowMode::DesktopAppShell
@@ -720,13 +709,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                     .arg(bind);
             }
             let deadline = match mode {
-                WindowMode::DesktopCanvasWorktrees
-                    if std::env::var("CATE_NATIVE_WORKTREE_TOOLBAR_CASE").as_deref()
-                        == Ok("repository-worktree-discard-work") =>
-                {
-                    Duration::from_secs(110)
-                }
-                WindowMode::DesktopCanvasWorktrees => Duration::from_secs(60),
                 // Covers Markdown, editor actions, and the final native drop, including diagnostics.
                 WindowMode::DesktopFiles => Duration::from_secs(210),
                 WindowMode::DesktopPdf => Duration::from_secs(45),

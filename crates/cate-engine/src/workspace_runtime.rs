@@ -598,7 +598,6 @@ impl cate_transport::RpcService for WorkspaceService {
                     credential: self.github_credential.as_ref(),
                     identity: &self.git_identity,
                     sessions: self.github.sessions(),
-                    close_worktree_panels: self.settings.view().close_worktree_panels(),
                 },
                 self.files.text_buffers(),
                 request,

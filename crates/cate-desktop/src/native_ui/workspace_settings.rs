@@ -51,7 +51,6 @@ const CLOSED: &str = "The connection closed before confirming the workspace sett
 pub(super) enum SettingsViewer {
     Browser,
     Cli,
-    Worktrees,
     Terminal,
     Canvas,
 }
@@ -304,22 +303,6 @@ fn send(
         },
         cx,
     );
-}
-
-/// Settings → Worktrees.
-pub(super) fn worktrees(
-    screen: &WorkspaceSettingsScreen,
-    folder: &DesktopWorkspace,
-    cx: &mut Context<WorkspacesView>,
-) -> AnyElement {
-    switch_page(
-        screen,
-        folder,
-        "closeWorktreePanelsOnDelete",
-        "Close panels when discarding a worktree",
-        "Discarding a worktree also closes its terminals, agents, files, documents, and reviews.",
-        cx,
-    )
 }
 
 const PANEL_RELATIONS: &str = "panelRelationsEnabled";

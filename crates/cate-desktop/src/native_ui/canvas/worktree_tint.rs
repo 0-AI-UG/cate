@@ -36,14 +36,21 @@ fn primary_key<'a>(document: &'a Document, root: Option<&str>) -> Option<&'a str
     )
 }
 
-/// The ready worktree records other than the primary checkout.
+/// The ready worktree records other than the primary checkout,
+/// in the order of their paths, as Git lists them.
 fn linked_ready<'a>(
     document: &'a Document,
     root: Option<&'a str>,
 ) -> impl Iterator<Item = (&'a WorktreeId, &'a Worktree)> {
-    document.worktrees.iter().filter(move |(_, worktree)| {
-        worktree.status == WorktreeStatus::Ready && !is_root(&worktree.path, root)
-    })
+    let mut linked: Vec<_> = document
+        .worktrees
+        .iter()
+        .filter(|(_, worktree)| {
+            worktree.status == WorktreeStatus::Ready && !is_root(&worktree.path, root)
+        })
+        .collect();
+    linked.sort_by(|(_, a), (_, b)| a.path.cmp(&b.path));
+    linked.into_iter()
 }
 
 /// The number of ready checkouts: the primary one (when `root` is known)

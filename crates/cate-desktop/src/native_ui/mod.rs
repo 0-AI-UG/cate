@@ -1637,8 +1637,6 @@ impl Render for WorkspacesView {
             let open_pages = shell::OpenPages {
                 skills: skills.sources.open,
                 cli: workspace_settings.viewing(workspace_settings::SettingsViewer::Cli),
-                worktrees: workspace_settings
-                    .viewing(workspace_settings::SettingsViewer::Worktrees),
                 terminal: workspace_settings.viewing(workspace_settings::SettingsViewer::Terminal),
                 canvas: workspace_settings.viewing(workspace_settings::SettingsViewer::Canvas),
                 availability: power.open,
@@ -1658,11 +1656,6 @@ impl Render for WorkspacesView {
                     shell::SettingsPage::Cli => {
                         Some(cli_settings::render(workspace_settings, folder, cx))
                     }
-                    shell::SettingsPage::Worktrees => Some(workspace_settings::worktrees(
-                        workspace_settings,
-                        folder,
-                        cx,
-                    )),
                     shell::SettingsPage::WorkspaceCanvas => {
                         Some(workspace_settings::canvas(workspace_settings, folder, cx))
                     }

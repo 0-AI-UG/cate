@@ -52,20 +52,21 @@ fn cards_slide_out_of_the_toolbar_one_at_a_time() {
 }
 
 #[test]
-fn the_worktrees_open_on_rest_and_leave_the_keyboard_where_it_is() {
+fn the_worktrees_open_on_rest_and_give_the_keyboard_back() {
     let mut app = App::start("hover-worktrees", &[], None);
     app.key("c");
     app.click("AXButton", "Add Terminal");
     app.wait_element("AXButton", "Focus terminal");
     let focused = app.window().unwrap().focused_element;
     let (_, card) = app.wait_card(WORKTREES, "Worktrees");
-    assert_eq!(app.window().unwrap().focused_element, focused);
+    app.wait_active("AXMenu", "Worktrees");
     // The pointer travels into the card and stays there.
     app.point_at((card.x + 30.0, card.y + 10.0));
     std::thread::sleep(REST);
     app.wait_element("AXMenu", "Worktrees");
     app.point_at(AWAY);
     app.wait_gone("AXMenu", "Worktrees");
+    assert_eq!(app.window().unwrap().focused_element, focused);
     // A press shows it at once and does not close it; Escape does.
     app.click("AXButton", WORKTREES);
     app.wait_element("AXMenu", "Worktrees");
@@ -81,21 +82,14 @@ fn a_menu_and_a_question_from_the_worktrees_hold_them() {
     const DISCARD: &str = "Discard this work\u{2026}";
     let mut app = App::start("hover-hold", &[("notes.txt", "")], None);
     super::open_worktrees_menu(&mut app);
-    app.click("AXButton", "Create new worktree\u{2026}");
-    app.wait_element("AXTextField", "What are you working on?");
-    app.text("side");
-    app.key("enter");
-    app.wait_element("AXGroup", "side");
+    app.create_worktree("side");
     app.key("escape");
     app.wait_gone("AXMenu", "Worktrees");
 
     app.point_at(AWAY);
     app.wait_card(WORKTREES, "Worktrees");
     let more = |app: &mut App| {
-        let more = app.wait_for("the actions of side", |app| {
-            app.find_in("side", "AXButton", "More actions")
-        });
-        app.press_at(MouseButton::Left, more.center());
+        app.open_row_menu("side");
         app.wait_element("AXMenuItem", DISCARD)
     };
     more(&mut app);
@@ -145,7 +139,7 @@ fn the_compact_toolbar_shows_its_cards_and_labels_beside_it() {
     assert!((label.center().1 - tool.center().1).abs() < 1.0);
     for (button, name, width) in [
         ("Add Terminal", "Start an agent", 176.0),
-        (WORKTREES, "Worktrees", 256.0),
+        (WORKTREES, "Worktrees", 236.0),
         ("Keep awake: off", "Keep awake duration", 148.0),
     ] {
         let (trigger, card) = app.wait_card(button, name);

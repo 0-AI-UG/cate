@@ -49,8 +49,9 @@ impl App {
             &["worktree", "add", "--quiet", "-b", "topic", path],
         );
         open_worktrees_menu(self);
-        self.wait_element("AXGroup", "topic");
-        self.click("AXMenuItem", "New Terminal in topic");
+        let row = self.wait_element("AXGroup", "topic");
+        self.point_at((row.x + 20.0, row.center().1));
+        self.click("AXButton", "New Terminal in topic");
         self.wait_gone("AXMenu", "Worktrees");
         self.wait_element("AXButton", "Focus terminal");
         self.wait_tab_checkout("topic");
@@ -60,14 +61,9 @@ impl App {
     /// Opens the question about discarding `topic`.
     fn ask_to_discard_topic(&mut self) {
         self.key("alt-cmd-w");
-        self.standing_still("AXMenu", "Worktrees");
-        let more = self.wait_for("the actions of topic", |app| {
-            app.find_in("topic", "AXButton", "More actions")
-        });
-        self.press_at(MouseButton::Left, more.center());
+        self.open_row_menu("topic");
         self.click("AXMenuItem", "Discard this work\u{2026}");
-        self.in_worktrees("AXButton", "Discard");
-        self.wait_element("AXGroup", "Discard \u{201c}topic\u{201d}?");
+        self.wait_element("AXWindow", "Discard \u{201c}topic\u{201d}?");
     }
 
     /// Where this element of the Worktrees popup stands, opening the popup
@@ -84,7 +80,7 @@ impl App {
         })
     }
 
-    fn press_in_worktrees(&mut self, label: &str) {
+    pub(super) fn press_in_worktrees(&mut self, label: &str) {
         let at = self.in_worktrees("AXButton", label);
         self.press_at(MouseButton::Left, at);
     }
@@ -341,7 +337,7 @@ fn a_program_started_while_the_discard_question_is_open_keeps_the_worktree() {
         let pid = fs::read_to_string(home.join("pid")).ok()?.trim().to_owned();
         (!pid.is_empty() && runs(&pid)).then_some(pid)
     });
-    app.press_in_worktrees("Discard");
+    app.click("AXButton", "Discard");
     app.wait_for("the refusal", |app| {
         if app.find("AXMenu", "Worktrees").is_none() {
             app.key("alt-cmd-w");
@@ -380,29 +376,4 @@ fn cancelling_the_removal_of_a_missing_worktree_keeps_its_running_program() {
         }
     }
     app.wait_for("the program to end", |_| (!runs(&pid)).then_some(()));
-}
-
-#[test]
-fn a_worktree_goes_with_its_running_program_after_one_question() {
-    const LOST: &str = "WARNING: 1 running program will be lost.";
-    let mut app = App::start("close-worktree", &[("a.txt", "a\n")], None);
-    let linked = app.terminal_in_new_worktree();
-    let pid = app.run_program();
-
-    app.ask_to_discard_topic();
-    app.wait_labelled_part(LOST);
-    app.press_in_worktrees("Cancel");
-    app.wait_gone("AXGroup", "Discard \u{201c}topic\u{201d}?");
-    assert!(runs(&pid) && linked.exists());
-    app.key("escape");
-    app.wait_gone("AXMenu", "Worktrees");
-
-    app.ask_to_discard_topic();
-    app.wait_labelled_part(LOST);
-    assert!(runs(&pid));
-    app.press_in_worktrees("Discard");
-    // Nobody answers a second question.
-    app.wait_for("the program to end", |_| (!runs(&pid)).then_some(()));
-    app.wait_for("the checkout to go", |_| (!linked.exists()).then_some(()));
-    app.wait_gone("AXButton", "Focus terminal");
 }

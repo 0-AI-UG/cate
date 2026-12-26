@@ -41,6 +41,8 @@ mod page_driver_connection;
 pub use page_driver_connection::{PageDriverCommand, PageDriverConnection, PageDriverResult};
 mod page_operation_connection;
 pub use page_operation_connection::PageOperationConnection;
+mod worktree_work;
+pub use worktree_work::{KnownPullRequest, WorktreeStage, WorktreeWork, local_branch};
 mod workspaces;
 pub use workspaces::{
     MAX_WORKSPACE_HISTORY, WorkspaceHistory, WorkspaceHistoryError, reconcile_workspace,
