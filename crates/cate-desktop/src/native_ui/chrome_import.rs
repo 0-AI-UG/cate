@@ -349,6 +349,10 @@ fn key(secret: &str) -> Option<Key> {
 
 fn decrypt(value: &[u8], key: &Key) -> Option<String> {
     let value = value.strip_prefix(b"v10")?;
+    // CommonCrypto takes a torn last block for an empty text.
+    if value.is_empty() || value.len() % 16 != 0 {
+        return None;
+    }
     let mut plain = Zeroizing::new(vec![0; value.len() + 16]);
     let length = common_crypto::crypt(common_crypto::DECRYPT, key, &IV, value, &mut plain)?;
     std::str::from_utf8(&plain[..length])
