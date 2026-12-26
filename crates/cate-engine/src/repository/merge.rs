@@ -279,10 +279,20 @@ pub(super) fn update_worktree(
     if source == destination {
         return Err(invalid());
     }
-    let selected = SelectedIndexCheckout::open(root, storage, &request.checkout)?;
+    let select = || {
+        (request.checkout.as_ref())
+            .map(|checkout| SelectedIndexCheckout::open(root, storage, checkout))
+            .transpose()
+    };
+    let selected = select()?;
+    let linked = match &selected {
+        Some(selected) => selected.repository()?,
+        None => RepositoryRead::open(root)?
+            .ok_or_else(|| error(RpcErrorCode::Gone, "Git repository is unavailable"))?,
+    };
     let linked = RepositoryRead {
         git: git.clone(),
-        ..selected.repository()?
+        ..linked
     };
     let primary = RepositoryRead::open(root)?
         .ok_or_else(|| error(RpcErrorCode::Gone, "Git repository is unavailable"))?;
@@ -297,7 +307,9 @@ pub(super) fn update_worktree(
     let destination_short = &destination.as_os_str().as_bytes()[LOCAL_PREFIX.len()..];
     let verify = |read: &RepositoryRead<'_>, preview: Option<(gix::ObjectId, bool)>| {
         check_ready(deadline, cancelled)?;
-        selected.verify()?;
+        if let Some(selected) = &selected {
+            selected.verify()?;
+        }
         primary.verify()?;
         read.verify()?;
         verify_no_operation(read)?;
@@ -309,12 +321,16 @@ pub(super) fn update_worktree(
         let checkouts = merge_checkout_paths(root, storage, read.root)?;
         // The primary is not listed as a linked registration. An adopted
         // checkout may enclose it, so also protect that subtree explicitly.
-        let primary_path = root.strip_prefix(read.root).ok();
+        // The main checkout is what takes it when none is selected.
+        let primary_path = selected.as_ref().and(root.strip_prefix(read.root).ok());
         verify_clean_checkout(
             read,
             &checkouts,
             cancelled,
-            "Commit or stash changes in the linked checkout before updating it",
+            match selected {
+                Some(_) => "Commit or stash changes in the linked checkout before updating it",
+                None => "Commit or stash changes in the main checkout before updating it",
+            },
         )?;
         // With conflicts, native Git can retain incoming paths in its stages.
         let incoming =
@@ -332,15 +348,19 @@ pub(super) fn update_worktree(
     if let Some(git) = git {
         let merge = Merge { expected, target };
         let finished = |outcome| {
-            let (checkout, branch) = (Some(&request.checkout), Some(&request.linked.name));
+            let (checkout, branch) = (request.checkout.as_ref(), Some(&request.linked.name));
             verify_result(root, storage, checkout, &linked.layout, branch).map(|()| outcome)
         };
         let Err(ended) = merge.run(git, &linked, &source, patience, cancelled)? else {
             return finished(UpdateWorktreeOutcome::Updated);
         };
         // Conflicts change the folder's times. Open it again to look inside.
-        let current = SelectedIndexCheckout::open(root, storage, &request.checkout)?;
-        let left = merge.left(git, &current.repository()?)?;
+        let current = select()?;
+        let current = match &current {
+            Some(current) => current.repository()?,
+            None => RepositoryRead::open(root)?.ok_or_else(unverifiable)?,
+        };
+        let left = merge.left(git, &current)?;
         return match (left, &ended) {
             (Some(Left::Conflicts { .. }), Ended::Refused(_)) => {
                 finished(UpdateWorktreeOutcome::Conflicts)
@@ -363,7 +383,10 @@ pub(super) fn update_worktree(
     let source_commit = format!("{target}^{{commit}}");
     let (preview_tree, conflicts) =
         preview_merge(&linked, expected, &source_commit, deadline, cancelled)?;
-    let fresh = selected.repository()?;
+    let fresh = match &selected {
+        Some(selected) => selected.repository()?,
+        None => RepositoryRead::open(root)?.ok_or_else(unverifiable)?,
+    };
     verify(&fresh, Some((preview_tree, conflicts)))?;
     let result = run_git_mutation_status(
         merge_commit_command(&fresh, git_identity, &source_commit)?,
@@ -377,9 +400,14 @@ pub(super) fn update_worktree(
         // Native conflict publication can change the checkout directory ctime.
         // Reopen the verified registration and prove it still belongs to the
         // same checkout generation before inspecting the resulting state.
-        let current = SelectedIndexCheckout::open(root, storage, &request.checkout)?;
-        let read = current.repository()?;
-        if current.fingerprint() == selected.fingerprint()
+        let current = select()?;
+        let read = match &current {
+            Some(current) => current.repository()?,
+            None => RepositoryRead::open(root)?.ok_or_else(unverifiable)?,
+        };
+        let same =
+            current.as_ref().map(|c| c.fingerprint()) == selected.as_ref().map(|c| c.fingerprint());
+        if same
             && read.layout == linked.layout
             && read.root == linked.root
             && verify_attached_tip(&read, &request.linked, &destination, expected).is_ok()

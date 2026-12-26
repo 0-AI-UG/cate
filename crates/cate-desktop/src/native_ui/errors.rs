@@ -10,6 +10,8 @@ pub(super) struct Errors {
     waiting: VecDeque<String>,
     /// The worker's notice taken last, until the worker clears it.
     taken: Option<String>,
+    /// The same of a failed worktree action.
+    worktree: Option<String>,
 }
 
 impl Errors {
@@ -32,6 +34,18 @@ impl Errors {
             self.push(message.clone());
         }
         notice
+    }
+
+    /// Takes the worktree session's last error; true when it is a new one.
+    pub fn take_worktree(&mut self, error: Option<&String>) -> bool {
+        if self.worktree.as_ref() == error {
+            return false;
+        }
+        self.worktree = error.cloned();
+        if let Some(message) = error {
+            self.push(message.clone());
+        }
+        error.is_some()
     }
 
     pub fn is_empty(&self) -> bool {

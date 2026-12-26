@@ -1,5 +1,6 @@
 use super::*;
 use cate_model::{Panel, Worktree};
+use cate_protocol::ClosingAgent;
 
 fn document() -> (Document, WorktreeId, WorktreeId, PanelId) {
     let mut document = Document::default();
@@ -103,12 +104,26 @@ fn the_switch_waits_for_a_second_ready_checkout() {
 #[test]
 fn switching_a_busy_terminal_asks_like_legacy() {
     assert_eq!(
-        switch_question(Some("vim")),
-        "\u{201c}vim\u{201d} is still running. Switch the worktree anyway?"
+        switch_question(Some("vim"), None, "Terminal"),
+        "vim is running in Terminal. Switch the worktree anyway?"
     );
     assert_eq!(
-        switch_question(None),
-        "This terminal is still running. Switch the worktree anyway?"
+        switch_question(None, None, "Terminal"),
+        "A process is running in Terminal. Switch the worktree anyway?"
+    );
+    let agent = |resumes| ClosingAgent {
+        name: "Codex".into(),
+        ready: false,
+        resumes,
+    };
+    assert_eq!(
+        switch_question(Some("codex"), Some(&agent(true)), "Terminal"),
+        "Codex is working in Terminal. Interrupt it and continue its session in the other \
+         worktree?"
+    );
+    assert_eq!(
+        switch_question(Some("codex"), Some(&agent(false)), "Terminal"),
+        "codex is running in Terminal. Switch the worktree anyway?"
     );
 }
 

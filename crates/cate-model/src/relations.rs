@@ -256,11 +256,6 @@ pub fn context_panels(document: &Document, panel: &PanelId) -> Vec<PanelId> {
     flow_panels(document, panel, FlowDirection::In)
 }
 
-/// The panels the context of `panel` flows to.
-pub fn context_receivers(document: &Document, panel: &PanelId) -> Vec<PanelId> {
-    flow_panels(document, panel, FlowDirection::Out)
-}
-
 fn flow_panels(document: &Document, panel: &PanelId, direction: FlowDirection) -> Vec<PanelId> {
     let flow = context_flow(document, &panel.clone().into(), direction);
     let panels = flow.ends.iter().filter_map(|found| found.end.panel());

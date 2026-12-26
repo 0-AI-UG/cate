@@ -1491,6 +1491,7 @@ mod tests {
                 revision: 1,
             },
             warnings: vec![WorkspaceWarning::DocumentQuarantined],
+            reset: Vec::new(),
         };
         let mut foreign = snapshot.clone();
         foreign.cursor.epoch = EpochId::new("another-workspace").unwrap();

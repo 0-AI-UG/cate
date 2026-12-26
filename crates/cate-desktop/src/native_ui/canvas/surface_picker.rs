@@ -347,7 +347,6 @@ impl WorkspaceCanvas {
                     .flex_col()
                     .items_center()
                     .gap(px(20.0))
-                    .child(self.dock_state.tour_toolbar.track())
                     .child(design::logo(32.0, muted).opacity(0.6))
                     .child(list),
             )

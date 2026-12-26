@@ -145,7 +145,7 @@ impl Setup {
         let gathered = context_items(&self.document, &id("me")).into_iter();
         let gathered = gathered.map(|item| {
             let key = match &item {
-                ContextItem::Panel(id) | ContextItem::Receiver(id) => id.as_str(),
+                ContextItem::Panel(id) => id.as_str(),
                 ContextItem::Skill(name) => name,
                 ContextItem::Note { .. } => "",
             };
@@ -225,21 +225,12 @@ fn an_agent_gives_its_conversation_a_terminal_its_screen_an_editor_its_path() {
 }
 
 #[test]
-fn a_panel_is_told_where_its_own_context_goes() {
+fn nothing_for_a_panel_only_its_context_leaves() {
     let mut setup = Setup::new();
-    setup.connect(id("me"), id("other"));
-    assert_eq!(
-        setup.preview(),
-        block(&[
-            "Your context flows to: \"Tests\" (terminal, panel other)\nNo agent runs there. Start one with: cate agent start --panel other \"<what to do>\""
-        ])
-    );
     setup.says(&[]);
-    let hand =
-        "Claude Code runs there. Hand work to it with: cate agent send other \"<what to do>\"";
-    assert!(setup.preview().unwrap().contains(hand));
-    // What only gives context gets none.
-    assert!(context_items(&setup.document, &id("file")).is_empty());
+    setup.connect(id("me"), id("other"));
+    assert!(context_items(&setup.document, &id("me")).is_empty());
+    assert_eq!(setup.preview(), None);
 }
 
 #[test]

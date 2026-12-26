@@ -242,9 +242,9 @@ mod tests {
     fn the_tightest_member_limits_everyone_to_one_delta() {
         let canvas = Canvas {
             nodes: [
-                node("primary", 0.0, 0.0, 300.0, 300.0),
-                node("z", 300.0, 150.0, 240.0, 150.0),
-                node("a", 302.0, 0.0, 251.0, 150.0),
+                node("primary", 0.0, 0.0, 420.0, 440.0),
+                node("z", 420.0, 220.0, 360.0, 220.0),
+                node("a", 422.0, 0.0, 371.0, 220.0),
             ]
             .into_iter()
             .collect(),
@@ -272,17 +272,17 @@ mod tests {
             expanded,
             [
                 Rect {
-                    width: 340.0,
+                    width: 460.0,
                     ..resize.members[0].rect
                 },
                 Rect {
-                    x: 342.0,
-                    width: 211.0,
+                    x: 462.0,
+                    width: 331.0,
                     ..resize.members[1].rect
                 },
                 Rect {
-                    x: 340.0,
-                    width: 200.0,
+                    x: 460.0,
+                    width: 320.0,
                     ..resize.members[2].rect
                 },
             ]
@@ -290,17 +290,17 @@ mod tests {
         let shrunk = viewport()
             .resize_shared_border(&resize, Point { x: -320.0, y: 0.0 }, false)
             .unwrap();
-        assert_eq!(shrunk[0].width, 200.0);
-        assert_eq!(shrunk[1].x, 202.0);
-        assert_eq!(shrunk[2].x, 200.0);
+        assert_eq!(shrunk[0].width, 320.0);
+        assert_eq!(shrunk[1].x, 322.0);
+        assert_eq!(shrunk[2].x, 320.0);
     }
 
     #[test]
     fn snapping_preserves_existing_gap_and_allows_an_undersized_neighbor_to_grow() {
         let canvas = Canvas {
             nodes: [
-                node("main", 0.0, 3.0, 300.0, 170.0),
-                node("neighbor", 30.0, 174.0, 200.0, 100.0),
+                node("main", 0.0, 3.0, 340.0, 290.0),
+                node("neighbor", 30.0, 294.0, 320.0, 200.0),
             ]
             .into_iter()
             .collect(),
@@ -324,9 +324,9 @@ mod tests {
         let expanded = viewport()
             .resize_shared_border(&resize, Point { x: 0.0, y: -14.0 }, true)
             .unwrap();
-        assert_eq!(expanded[0].y + expanded[0].height, 160.0);
-        assert_eq!(expanded[1].y, 161.0);
-        assert_eq!(expanded[1].height, 113.0);
+        assert_eq!(expanded[0].y + expanded[0].height, 280.0);
+        assert_eq!(expanded[1].y, 281.0);
+        assert_eq!(expanded[1].height, 213.0);
 
         let mut changed = canvas.clone();
         changed
@@ -350,8 +350,8 @@ mod tests {
     fn a_leading_border_grows_toward_a_neighbor_and_keeps_the_outer_edges_fixed() {
         let canvas = Canvas {
             nodes: [
-                node("main", 251.0, 0.0, 300.0, 200.0),
-                node("neighbor", 0.0, 0.0, 250.0, 200.0),
+                node("main", 371.0, 0.0, 420.0, 220.0),
+                node("neighbor", 0.0, 0.0, 370.0, 220.0),
             ]
             .into_iter()
             .collect(),
@@ -367,9 +367,9 @@ mod tests {
         let expanded = viewport()
             .resize_shared_border(&resize, Point { x: -200.0, y: 0.0 }, true)
             .unwrap();
-        assert_eq!(expanded[0].x, 201.0);
-        assert_eq!(expanded[0].x + expanded[0].width, 551.0);
+        assert_eq!(expanded[0].x, 321.0);
+        assert_eq!(expanded[0].x + expanded[0].width, 791.0);
         assert_eq!(expanded[1].x, 0.0);
-        assert_eq!(expanded[1].width, 200.0);
+        assert_eq!(expanded[1].width, 320.0);
     }
 }

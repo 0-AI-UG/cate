@@ -477,6 +477,10 @@ impl WorkspacesView {
         if matches!(command, ShellCommand::Canvas(_)) && self.covered() {
             return false;
         }
+        // The tour points at a canvas.
+        if command == ShellCommand::ShowTutorial && !self.canvas_on_screen(cx) {
+            return false;
+        }
         match (command, &self.canvas) {
             (ShellCommand::Canvas(command), Some((_, canvas))) => {
                 canvas.read(cx).can_take(command, window, cx)
@@ -704,7 +708,6 @@ impl WorkspacesView {
         cx: &mut Context<Self>,
     ) {
         self.close_palette(window, cx);
-        // On any screen: the tour shows once a workspace does.
         if command == ShellCommand::ShowTutorial {
             self.show_tutorial(window, cx);
             return;

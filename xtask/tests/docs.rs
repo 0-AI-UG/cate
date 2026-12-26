@@ -153,3 +153,126 @@ fn code_cites_no_section_number_of_the_architecture() {
     }
     assert!(!cites_a_section("the target architecture is arm64"));
 }
+
+/// Every `name` in backticks of `text`.
+fn quoted(text: &str) -> Vec<&str> {
+    text.split('`').skip(1).step_by(2).collect()
+}
+
+/// The cells of the table rows between `from` and `to` in the architecture.
+fn rows(text: &str, from: &str, to: &str) -> Vec<(String, String)> {
+    let start = text.find(from).unwrap();
+    let end = start + text[start..].find(to).unwrap();
+    text[start..end]
+        .lines()
+        .filter(|line| line.starts_with("| "))
+        .filter_map(|line| {
+            let mut cells = line.trim_matches('|').split(" | ");
+            Some((
+                cells.next()?.trim().to_owned(),
+                cells.next()?.trim().to_owned(),
+            ))
+        })
+        .filter(|(first, _)| first != "Module" && first != "Concern")
+        .collect()
+}
+
+#[test]
+fn the_architecture_names_every_module_there_is_and_none_that_is_gone() {
+    let text = read("docs/architecture.md");
+    let files = files();
+    let exists = |name: &str| {
+        let ends = [format!("/{name}.rs"), format!("/{name}/")];
+        files.iter().any(|file| {
+            file.starts_with(&format!("crates/cate-{}/", name.replace('_', "-")))
+                || file.starts_with("crates/")
+                    && (file.ends_with(&ends[0]) || file.contains(&ends[1]))
+        })
+    };
+    let named: Vec<_> = rows(&text, "## 6. Modules", "## 7.")
+        .iter()
+        .flat_map(|(modules, _)| quoted(modules))
+        .filter(|name| !name.contains('/'))
+        .map(str::to_owned)
+        .collect();
+    assert!(named.len() > 20, "{named:?}");
+    let gone: Vec<_> = named.iter().filter(|name| !exists(name)).collect();
+    assert!(gone.is_empty(), "no such module: {gone:?}");
+    // The model's table is complete.
+    let unnamed: Vec<_> = files
+        .iter()
+        .filter_map(|file| file.strip_prefix("crates/cate-model/src/"))
+        .filter(|file| !file.contains('/'))
+        .filter_map(|file| file.strip_suffix(".rs"))
+        .filter(|module| *module != "lib" && !named.iter().any(|name| name == module))
+        .collect();
+    assert!(unnamed.is_empty(), "cate-model modules: {unnamed:?}");
+}
+
+#[test]
+fn each_home_of_a_concern_is_where_the_architecture_says() {
+    let text = read("docs/architecture.md");
+    let files = files();
+    let homes = rows(&text, "| Concern | Home |", "## 8.");
+    assert!(homes.len() > 20, "{homes:?}");
+    let mut missing = Vec::new();
+    for (concern, cell) in &homes {
+        // Each "`names` (where)" or "`path` (desktop)" of the cell, without
+        // the call parentheses of a name.
+        let cell = cell.replace("(...)", "").replace("()", "");
+        for part in cell.split(')').filter(|part| part.contains('(')) {
+            let (names, place) = part.rsplit_once('(').unwrap();
+            let names = quoted(names);
+            let (root, path) = match place.strip_prefix("desktop") {
+                Some(path) => ("crates/cate-desktop/src/", quoted(path).first().copied()),
+                None => ("crates/", quoted(place).first().copied()),
+            };
+            let path = match (path, names.first()) {
+                (Some(path), _) => path.to_owned(),
+                // "`path` (desktop)": the name is the path.
+                (None, Some(path)) if path.contains('/') => (*path).to_owned(),
+                _ => String::new(),
+            };
+            let path = match path.split_once('/') {
+                Some((krate, rest)) if krate.starts_with("cate-") => format!("{krate}/src/{rest}"),
+                _ => path,
+            };
+            let within: Vec<_> = files
+                .iter()
+                .filter(|file| {
+                    let Some(rest) = file.strip_prefix(root) else {
+                        return false;
+                    };
+                    let rest = rest.strip_prefix("native_ui/").unwrap_or(rest);
+                    path.is_empty()
+                        || rest == format!("{path}.rs")
+                        || rest.starts_with(&format!("{path}/"))
+                })
+                .collect();
+            if within.is_empty() {
+                missing.push(format!("{concern}: no `{path}`"));
+                continue;
+            }
+            let code: String = within.iter().map(|file| read(file)).collect();
+            for name in names.iter().filter(|name| !name.contains('/')) {
+                let name = name.rsplit([':', '.']).next().unwrap();
+                let name = name.split(['(', '<']).next().unwrap();
+                let declared = [
+                    "fn", "struct", "enum", "trait", "const", "static", "type", "mod",
+                ]
+                .iter()
+                .any(|kind| {
+                    let declaration = format!("{kind} {name}");
+                    code.match_indices(&declaration).any(|(at, _)| {
+                        let after = code[at + declaration.len()..].chars().next();
+                        !after.is_some_and(|c| c.is_alphanumeric() || c == '_')
+                    })
+                });
+                if !declared {
+                    missing.push(format!("{concern}: no `{name}` in `{path}`"));
+                }
+            }
+        }
+    }
+    assert!(missing.is_empty(), "{missing:#?}");
+}

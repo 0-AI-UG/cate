@@ -25,6 +25,7 @@ pub(super) enum Action {
     Push,
     PullRequest,
     Update,
+    CheckoutBase,
     Merge,
     CheckAgain,
     Review,
@@ -39,6 +40,7 @@ impl Action {
             Self::Push => "publish",
             Self::PullRequest => "pull-request",
             Self::Update => "update",
+            Self::CheckoutBase => "checkout-base",
             Self::Merge => "merge",
             Self::CheckAgain => "check-again",
             Self::Review => "review",
@@ -66,9 +68,9 @@ pub(super) fn actions(
     work: &WorktreeWork<'_>,
 ) -> Vec<(Action, String)> {
     let base = summary.and_then(|summary| summary.base.as_ref());
-    // The runtime updates and merges linked worktrees only.
+    // The runtime merges linked worktrees only.
     let linked = base.filter(|_| !primary);
-    let update = linked.and_then(|base| {
+    let update = base.and_then(|base| {
         let behind = match base.behind {
             0 => String::new(),
             behind => format!(" · {behind} behind"),
@@ -126,7 +128,12 @@ pub(super) fn actions(
         ],
         WorktreeStage::Closed => vec![open, create("Create a new pull request")],
     };
-    offered.into_iter().flatten().collect()
+    let checkout = base
+        .filter(|_| primary && work.stage != WorktreeStage::Base)
+        .and_then(|base| base_name(&base.name))
+        .map(|from| (Action::CheckoutBase, format!("Check out {from}")));
+    let offered = [checkout].into_iter().chain(offered);
+    offered.flatten().collect()
 }
 
 /// The hues whose colors differ in the theme, in palette order.
@@ -298,13 +305,14 @@ impl WorkspaceCanvas {
             (Action::Push, _) => WorktreeIntent::Publish(key),
             (Action::PullRequest, _) => WorktreeIntent::CreatePullRequest(key),
             (Action::Review, _) => WorktreeIntent::Review(key, row.label.clone()),
-            (Action::Update, Some(id)) => WorktreeIntent::Update(id),
+            (Action::Update, _) => WorktreeIntent::Update(key),
+            (Action::CheckoutBase, _) => WorktreeIntent::CheckoutBase,
             (Action::Merge, Some(id)) => {
                 self.expect_worktree_question(window);
                 WorktreeIntent::PrepareMerge(id)
             }
             (Action::Remove, Some(id)) => return self.discard_worktrees(vec![id], window, cx),
-            (Action::Update | Action::Merge | Action::Remove, None) => return,
+            (Action::Merge | Action::Remove, None) => return,
         };
         self.send_worktree_intent(intent);
         cx.notify();
@@ -415,14 +423,16 @@ mod tests {
             ..main
         };
         assert_eq!(labels(true, false, &local, none), ["Pull"]);
+        // On another branch it can go back to the base, and takes from it.
+        const CHECKOUT: &str = "Check out origin/main";
         assert_eq!(
             labels(true, false, &summary(), none),
-            ["Create pull request"]
+            [CHECKOUT, "Create pull request", "Update from origin/main"]
         );
         let merged = pull(PullRequestState::Merged, None);
         assert_eq!(
             labels(true, false, &summary(), KnownPullRequest::Found(&merged)),
-            ["Open #9 on GitHub"]
+            [CHECKOUT, "Open #9 on GitHub"]
         );
     }
 

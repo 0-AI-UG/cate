@@ -41,10 +41,10 @@ pub mod tunnel_rpc;
 pub mod workspace_rpc;
 pub mod workspaces_rpc;
 pub use document_rpc::{
-    CloseBlocker, ClosePreparation, ClosingWork, DocumentChanges, DocumentFeedFailure,
-    DocumentFeedItem, DocumentPollReply, DocumentPollRequest, DocumentResumeRequest,
-    DocumentResumeState, DocumentResumed, DocumentRpcResult, DocumentSubscribed,
-    DocumentSubscriptionRequest, DocumentUploadRequest,
+    CloseBlocker, ClosePreparation, ClosingAgent, ClosingWork, DocumentChanges,
+    DocumentFeedFailure, DocumentFeedItem, DocumentPollReply, DocumentPollRequest,
+    DocumentResumeRequest, DocumentResumeState, DocumentResumed, DocumentRpcResult,
+    DocumentSubscribed, DocumentSubscriptionRequest, DocumentUploadRequest,
 };
 mod json;
 pub use json::decode_json;

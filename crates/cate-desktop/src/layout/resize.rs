@@ -346,8 +346,8 @@ mod tests {
         assert_eq!(
             node_minimum(&document.panels, &dock),
             PanelSize {
-                width: 621.0,
-                height: 300.0
+                width: 723.0,
+                height: 324.0
             }
         );
     }

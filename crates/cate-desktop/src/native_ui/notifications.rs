@@ -6,7 +6,7 @@ use cate_model::{AgentStatus, EpochId, PanelId};
 use cate_protocol::{
     PersistenceProblem,
     external_api::TerminalResource,
-    notification_rpc::{NotificationSnapshot, WorkspaceWarning},
+    notification_rpc::{NotificationSnapshot, ResetFile, WorkspaceWarning},
 };
 use gpui_kit::SystemNotification;
 use std::{sync::Arc, time::Duration};
@@ -109,6 +109,7 @@ struct WorkspaceAlerts {
     gate: NotificationGate<()>,
     warnings_gate: NotificationGate<()>,
     observed_warnings: Vec<WorkspaceWarning>,
+    reset: Vec<ResetFile>,
     posted: Vec<(String, AlertTarget)>,
 }
 
@@ -160,10 +161,20 @@ fn warning_key(warning: WorkspaceWarning) -> &'static str {
         WorkspaceWarning::DocumentOfOtherFormat { .. } => "document-format",
         WorkspaceWarning::DocumentPersistenceBlocked { .. } => "document-persistence",
         WorkspaceWarning::SettingsQuarantined => "settings-quarantined",
+        WorkspaceWarning::AgentNotMoved { .. } => "agent-not-moved",
     }
 }
 
-fn warning_alert(warning: WorkspaceWarning) -> Alert {
+fn warning_alert(warning: WorkspaceWarning, reset: Option<&ResetFile>) -> Alert {
+    if let Some(ResetFile { file, kept, .. }) = reset {
+        return Alert {
+            target: AlertTarget::Warning(warning),
+            title: "A Cate file could not be read".into(),
+            body: format!(
+                "{file} was reset to its defaults. The unreadable file was kept as {kept}."
+            ),
+        };
+    }
     let kept;
     let (title, body) = match warning {
         WorkspaceWarning::DocumentQuarantined => (
@@ -190,6 +201,13 @@ fn warning_alert(warning: WorkspaceWarning) -> Alert {
             "Workspace settings quarantined",
             "Cate preserved the unreadable workspace settings. Cate API access stays off until the settings file is valid again.",
         ),
+        WorkspaceWarning::AgentNotMoved { provider } => {
+            kept = format!(
+                "{} could not move to the other worktree",
+                provider.definition().display_name
+            );
+            (kept.as_str(), "Its session is kept.")
+        }
     };
     Alert {
         target: AlertTarget::Warning(warning),
@@ -205,6 +223,7 @@ impl WorkspaceAlerts {
             self.gate.clear_workspace(&());
             self.warnings_gate.clear_workspace(&());
             self.observed_warnings.clear();
+            self.reset.clear();
             retired.extend(self.posted.drain(..).map(|(tag, _)| tag));
             self.epoch = feed.map(|feed| feed.epoch.clone());
             self.activity = None;
@@ -239,6 +258,7 @@ impl WorkspaceAlerts {
                 }
             }
             self.observed_warnings.clone_from(&snapshot.warnings);
+            self.reset.clone_from(&snapshot.reset);
         }
         retired
     }
@@ -270,7 +290,8 @@ impl WorkspaceAlerts {
                         (panel, title, body, AgentStatus::Idle)
                     }
                     NotificationEvent::WorkspaceWarning(warning) => {
-                        return Some(warning_alert(warning));
+                        let reset = self.reset.iter().find(|reset| reset.warning == warning);
+                        return Some(warning_alert(warning, reset));
                     }
                 };
                 let terminal = self
@@ -450,6 +471,11 @@ mod tests {
                     problem: PersistenceProblem::ExternalEdit,
                 },
             ],
+            reset: vec![ResetFile {
+                warning: WorkspaceWarning::DocumentQuarantined,
+                file: "/data/document.json".into(),
+                kept: "/data/document.json.quarantine".into(),
+            }],
         }));
         let mut view = WorkspaceAlerts::default();
         assert!(view.observe(Some(&attached), Duration::ZERO).is_empty());
@@ -457,6 +483,11 @@ mod tests {
         let now = Duration::from_millis(300);
         let due = view.take_due(now, NotificationSettings::default(), false);
         assert_eq!(due.len(), 3);
+        assert_eq!(due[0].title, "A Cate file could not be read");
+        assert_eq!(
+            due[0].body,
+            "/data/document.json was reset to its defaults. The unreadable file was kept as /data/document.json.quarantine."
+        );
         assert_eq!(due[1].title, "The workspace starts empty");
         assert_eq!(
             due[1].body,

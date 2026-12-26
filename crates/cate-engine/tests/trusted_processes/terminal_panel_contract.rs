@@ -384,7 +384,7 @@ fn rebinding_the_panel_automatically_opens_the_new_checkout_shell() {
     checkout_transition(true);
 }
 
-fn initialize_worktree_fixture_repository(workspace: &std::path::Path) {
+pub(super) fn initialize_worktree_fixture_repository(workspace: &std::path::Path) {
     let git = |args: &[&str]| {
         let output = std::process::Command::new("/usr/bin/git")
             .current_dir(workspace)

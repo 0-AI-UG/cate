@@ -2,8 +2,7 @@
 //! flows along them.
 
 use cate_model::relations::{
-    FlowContent, FlowDirection, context_flow, context_receivers, context_sources,
-    relation_highlight, relation_targets,
+    FlowContent, FlowDirection, context_flow, context_sources, relation_highlight, relation_targets,
 };
 use cate_model::{
     AreaId, AreaPort, Canvas, CanvasArea, CanvasId, CanvasNode, CanvasNote, CanvasSkill,
@@ -286,11 +285,6 @@ fn what_is_selected_lights_its_lines_and_the_far_ends() {
     };
     assert_eq!(lit("t1"), ["e2 t2 n1", "e2-a1.in a1.in-t1 t1-t2 n1-a1.in"]);
     assert_eq!(lit("n1"), ["t1", "a1.in-t1 n1-a1.in"]);
-    let t1 = PanelId::new("t1").unwrap();
-    assert_eq!(
-        context_receivers(&document, &t1),
-        [PanelId::new("t2").unwrap()]
-    );
 }
 
 fn way(document: &Document, a: &str, b: &str) -> Option<String> {

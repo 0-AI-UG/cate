@@ -336,17 +336,16 @@ fn a_program_started_while_the_discard_question_is_open_keeps_the_worktree() {
         (!pid.is_empty() && runs(&pid)).then_some(pid)
     });
     app.click("AXButton", "Discard");
+    // The refusal is said in the error dialog.
     app.wait_for("the refusal", |app| {
-        if app.find("AXMenu", "Worktrees").is_none() {
-            app.key("alt-cmd-w");
-            std::thread::sleep(std::time::Duration::from_millis(300));
-        }
         let elements = app.elements();
         elements
             .iter()
-            .any(|element| element.value == REFUSED)
+            .any(|element| element.value == REFUSED || element.label == REFUSED)
             .then_some(())
     });
+    app.click("AXButton", "OK");
+    app.wait_gone("AXButton", "OK");
     assert!(runs(&pid) && linked.exists());
 }
 
