@@ -1391,6 +1391,7 @@ fn prepare_agent(
     spec: &mut TrustedProcessSpec,
     root: &Path,
     identity: (u64, u64),
+    workspace: &Path,
 ) -> Result<bool, TrustedProcessError> {
     use cate_model::{AgentHookMode, AgentProvider};
     let mode = state
@@ -1419,6 +1420,15 @@ fn prepare_agent(
     if let Some(bridge) = bridge {
         crate::agent_hooks::configure_matching(root, identity, provider, Some(bridge))
             .map_err(TrustedProcessError::Io)?;
+        // In a linked worktree Codex reads the main checkout's. Only inside
+        // the workspace, which is all the person trusted.
+        if provider == AgentProvider::Codex
+            && let Some(main) = crate::agent_hooks::main_checkout(root)
+            && main.starts_with(workspace)
+        {
+            crate::agent_hooks::configure(&main, provider, Some(bridge))
+                .map_err(TrustedProcessError::Io)?;
+        }
     }
     Ok(bridge.is_some())
 }
@@ -2711,6 +2721,7 @@ impl TrustHandle {
                             &mut spec,
                             cwd,
                             checkout_identity.unwrap_or(inner.root_identity),
+                            inner._endpoint.paths().workspace(),
                         )?;
                         // Nor could a prompt be confirmed.
                         if prompt.is_some() && !installed {
