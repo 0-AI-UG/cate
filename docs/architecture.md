@@ -54,7 +54,7 @@ browsers and reviews on a shared canvas. Three ideas shape everything:
 | **Browser host** | The process that runs web pages and web based previews for a client |
 | **Device** | The machine a client runs on, known by its key |
 | **Document** | The shared structure of a workspace; changed only through **operations** |
-| **Panel** | A record in the document, drawn by each shell's own view |
+| **Panel** | A record in the document, drawn by each shell's own view; an area or note lies on a canvas beside panels |
 | **Session** | The live state and behaviour behind a panel, in the runtime |
 | **Relation** | A line a person drew, along which context flows to a panel |
 | **RPC method** | A typed runtime call or stream, declared once in the protocol |
@@ -216,7 +216,7 @@ reports success, and a gate that is not implemented fails.
 
 | Module | Owns |
 |---|---|
-| `document` | The schema, operations, validation, placement and closing history |
+| `document` | The schema, operations, validation, placement, closing history and what an area holds, by position alone |
 | `canvas` | Geometry: placement, drops, docks, the minimap |
 | `panels` | Panel definitions and the hooks generic code asks |
 | `relations` | What context flows where |

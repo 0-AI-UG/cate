@@ -55,16 +55,30 @@ impl WorkspaceCanvas {
                 }),
             )
         };
+        // A click in a bound area: its plain entries start in the area's
+        // worktree, and a second entry names another.
+        let point = self.viewport(window);
+        let point = point.and_then(|viewport| viewport.screen_to_canvas(at));
+        let area = self.canvas.as_ref().zip(point).and_then(|(canvas, point)| {
+            let rect = Rect {
+                x: point.x,
+                y: point.y,
+                width: 0.0,
+                height: 0.0,
+            };
+            self.ready_area_worktree(canvas, rect)
+        });
         let creation: Vec<_> = self
             .creation_rows()
             .into_iter()
-            .map(|(kind, label)| {
+            .flat_map(|(kind, label)| {
                 let id = creation_row_id(kind);
                 // Legacy: with several checkouts, the panel is created in the
                 // one picked from a submenu.
                 let worktrees = self.worktree_choices(kind.definition());
+                let area = area.clone().filter(|_| !worktrees.is_empty());
                 if worktrees.is_empty() {
-                    return create(id.into(), label.into(), kind, None);
+                    return vec![create(id.into(), label.into(), kind, None)];
                 }
                 let choices = worktrees
                     .into_iter()
@@ -73,7 +87,13 @@ impl WorkspaceCanvas {
                         create(format!("{id}-worktree-{index}"), name, kind, Some(worktree))
                     })
                     .collect();
-                MenuRow::submenu(id, label, vec![choices])
+                match area {
+                    Some(area) => vec![
+                        create(id.into(), label.into(), kind, Some(Some(area))),
+                        MenuRow::submenu(format!("{id}-in"), format!("{label} in"), vec![choices]),
+                    ],
+                    None => vec![MenuRow::submenu(id, label, vec![choices])],
+                }
             })
             .collect();
         let item = |id: &'static str, kind, action| {

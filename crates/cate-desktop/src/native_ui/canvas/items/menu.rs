@@ -1,12 +1,16 @@
 //! The menus of items, an area's worktree, and taking items off
 //! the canvas.
 
-use super::super::{WorkspaceCanvas, worktree_menu::menu_rows, worktree_tab_switch::choice_id};
+use super::super::{
+    WorkspaceCanvas, surface_picker::surface_registry, worktree_menu::menu_rows,
+    worktree_tab_switch::choice_id,
+};
 use crate::native_ui::design::{ActiveCateTheme, At, Menu, MenuRow, Picked, active_row, show_menu};
 use cate_model::{
-    AreaId, AreaPatch, CanvasItem, CanvasItemId, CanvasItemPatch, CanvasThings, Operation,
+    AreaId, AreaPatch, CanvasItem, CanvasItemId, CanvasItemPatch, CanvasThings, Operation, PanelId,
     WorktreeId,
 };
+use cate_protocol::file_rpc::FilePath;
 use gpui_kit::{Context, MouseDownEvent, PromptLevel, Stateful, Window};
 
 /// The menu of an area's worktree switch.
@@ -204,8 +208,8 @@ impl WorkspaceCanvas {
             let row = MenuRow::new(
                 id,
                 name,
-                cx.listener(move |view, _: &Picked, _, _| {
-                    view.bind_area(&area, worktree.clone());
+                cx.listener(move |view, _: &Picked, window, cx| {
+                    view.bind_area(&area, worktree.clone(), window, cx);
                 }),
             );
             if current {
@@ -228,17 +232,52 @@ impl WorkspaceCanvas {
         ]
     }
 
-    fn bind_area(&mut self, area: &AreaId, worktree: Option<WorktreeId>) {
-        if let Some(canvas) = self.canvas.clone() {
-            let patch = CanvasItemPatch::Area {
-                id: area.clone(),
-                patch: AreaPatch {
-                    worktree: Some(worktree),
-                    ..Default::default()
-                },
-            };
-            self.submit_items(vec![Operation::UpdateItem { canvas, patch }]);
+    /// Binding an area to a worktree also moves its panels there; unbinding
+    /// leaves them where they are.
+    fn bind_area(
+        &mut self,
+        area: &AreaId,
+        worktree: Option<WorktreeId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(canvas) = self.canvas.clone() else {
+            return;
+        };
+        let patch = CanvasItemPatch::Area {
+            id: area.clone(),
+            patch: AreaPatch {
+                worktree: Some(worktree.clone()),
+                ..Default::default()
+            },
+        };
+        let bound = self.submit_items(vec![Operation::UpdateItem {
+            canvas: canvas.clone(),
+            patch,
+        }]);
+        if let Some(worktree) = worktree.filter(|_| bound) {
+            let panels = self.document.area_worktree_panels(&canvas, area, &worktree);
+            let panels = panels
+                .into_iter()
+                .filter(|panel| self.moves_with_areas(panel));
+            let panels = panels.collect();
+            self.switch_area_panels(panels, worktree, window, cx);
         }
+    }
+
+    /// Whether `panel` works in a checkout that binding its area changes: not a
+    /// type without one, and not a file from outside every checkout.
+    fn moves_with_areas(&self, panel: &PanelId) -> bool {
+        let Some(record) = self.document.panels.get(panel) else {
+            return false;
+        };
+        let outside = record.worktree.is_none()
+            && matches!(
+                record.editor_file_path(),
+                Some(FilePath::Utf8(path)) if std::path::Path::new(&path).is_absolute()
+            );
+        let definition = surface_registry().get(record.kind);
+        definition.is_some_and(|definition| definition.holds_worktree()) && !outside
     }
 
     /// The worktree an area's open switch points at, which tints the area.

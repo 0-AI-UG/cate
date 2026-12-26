@@ -1,9 +1,15 @@
 //! A new node fades in and scales up from 85%. A node whose panels were
-//! closed leaves a fading frame that shrinks to 90%. Moved nodes leave at once.
+//! closed keeps its content while it fades and shrinks to 90%. Moved nodes
+//! leave at once.
 
-use cate_model::{Canvas, CanvasId, Dock, Document, NodeId, PanelId, Rect};
+use crate::native_ui::{
+    files::FilesPane, review_session::ReviewScreens, terminal_session::TerminalPanes,
+};
+use cate_model::{Canvas, CanvasId, CanvasNode, Dock, Document, NodeId, PanelId, Rect};
+use gpui_kit::{AnyView, Entity};
 use std::{
     collections::BTreeMap,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -12,23 +18,49 @@ const TRANSFORM: Duration = Duration::from_millis(200);
 const ENTER_SCALE: f64 = 0.85;
 const EXIT_SCALE: f64 = 0.9;
 
-/// An exiting node's frame as drawn now.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// What the panels showed before some of them closed.
+pub(super) struct Held {
+    pub document: Arc<Document>,
+    pub terminals: TerminalPanes,
+    pub review: Arc<ReviewScreens>,
+    pub files_views: BTreeMap<PanelId, (AnyView, bool)>,
+    pub files_sidebars: BTreeMap<PanelId, Entity<FilesPane>>,
+}
+
+/// An exiting node as drawn now.
 pub(super) struct Exit {
+    pub id: NodeId,
+    pub node: CanvasNode,
     /// Canvas rectangle, already scaled about its centre.
     pub rect: Rect,
     pub opacity: f32,
+    pub held: Option<Arc<Held>>,
+}
+
+struct Leaving {
+    id: NodeId,
+    node: CanvasNode,
+    started: Instant,
+    held: Option<Arc<Held>>,
 }
 
 #[derive(Default)]
 pub(super) struct NodeMotion {
     canvas: Option<CanvasId>,
-    known: BTreeMap<NodeId, (Rect, Vec<PanelId>)>,
+    known: BTreeMap<NodeId, CanvasNode>,
     entering: BTreeMap<NodeId, Instant>,
-    exiting: Vec<(Rect, Instant)>,
+    exiting: Vec<Leaving>,
+    /// For the nodes the next `observe` finds gone.
+    held: Option<Arc<Held>>,
 }
 
 impl NodeMotion {
+    /// Keeps what closing panels showed, until `observe` sees their nodes
+    /// gone. The first kept since then has the most.
+    pub fn hold(&mut self, held: impl FnOnce() -> Held) {
+        self.held.get_or_insert_with(|| Arc::new(held()));
+    }
+
     /// Notes the shown canvas's nodes at `now`. Nodes seen first with their
     /// canvas do not animate.
     pub fn observe(
@@ -38,15 +70,10 @@ impl NodeMotion {
         document: &Document,
         now: Instant,
     ) {
-        let current: BTreeMap<NodeId, (Rect, Vec<PanelId>)> = canvas
-            .map(|canvas| {
-                canvas
-                    .nodes
-                    .iter()
-                    .map(|(id, node)| (id.clone(), (node.rect, panels(&node.dock))))
-                    .collect()
-            })
+        let current = canvas
+            .map(|canvas| canvas.nodes.clone())
             .unwrap_or_default();
+        let held = self.held.take();
         if self.canvas.as_ref() != id {
             *self = Self {
                 canvas: id.cloned(),
@@ -60,19 +87,24 @@ impl NodeMotion {
                 self.entering.insert(node.clone(), now);
             }
         }
-        for (node, (rect, held)) in &self.known {
-            let closed = held
+        for (node, record) in &self.known {
+            let closed = panels(&record.dock)
                 .iter()
                 .all(|panel| !document.panels.contains_key(panel));
             if !current.contains_key(node) && closed {
-                self.exiting.push((*rect, now));
+                self.exiting.push(Leaving {
+                    id: node.clone(),
+                    node: record.clone(),
+                    started: now,
+                    held: held.clone(),
+                });
             }
         }
         self.known = current;
         self.entering
             .retain(|_, started| now.saturating_duration_since(*started) < TRANSFORM);
         self.exiting
-            .retain(|(_, started)| now.saturating_duration_since(*started) < TRANSFORM);
+            .retain(|leaving| now.saturating_duration_since(leaving.started) < TRANSFORM);
     }
 
     /// How opaque `node` draws now: below 1 while it fades in.
@@ -90,17 +122,20 @@ impl NodeMotion {
         })
     }
 
-    /// The frames of closed nodes still leaving.
+    /// The closed nodes still leaving.
     pub fn exits(&self, now: Instant) -> Vec<Exit> {
         self.exiting
             .iter()
-            .map(|(rect, started)| {
-                let fade = ease_out(progress(*started, now, FADE));
-                let shrink = overshoot(progress(*started, now, TRANSFORM));
+            .map(|leaving| {
+                let fade = ease_out(progress(leaving.started, now, FADE));
+                let shrink = overshoot(progress(leaving.started, now, TRANSFORM));
                 let scale = 1.0 - (1.0 - EXIT_SCALE) * shrink;
                 Exit {
-                    rect: centered_scale(*rect, scale),
+                    id: leaving.id.clone(),
+                    node: leaving.node.clone(),
+                    rect: centered_scale(leaving.node.rect, scale),
                     opacity: (1.0 - fade) as f32,
+                    held: leaving.held.clone(),
                 }
             })
             .collect()
@@ -172,7 +207,7 @@ fn cubic_bezier(x1: f64, y1: f64, x2: f64, y2: f64, t: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cate_model::{CanvasNode, DockId, Panel, PanelKind};
+    use cate_model::{DockId, Panel, PanelKind};
 
     fn rect() -> Rect {
         Rect {
@@ -280,11 +315,11 @@ mod tests {
         assert!(motion.exits(start).is_empty());
         // `b` closed: its frame fades and shrinks to 90%.
         motion.observe(Some(&id), Some(&canvas(&[])), &document(&["p"]), start);
-        let [first] = motion.exits(start)[..] else {
+        let [first] = &motion.exits(start)[..] else {
             panic!("one leaving frame");
         };
         assert_eq!((first.rect, first.opacity), (rect(), 1.0));
-        let [end] = motion.exits(start + TRANSFORM)[..] else {
+        let [end] = &motion.exits(start + TRANSFORM)[..] else {
             panic!("one leaving frame");
         };
         assert!(end.opacity == 0.0 && (end.rect.width - 180.0).abs() < 1e-6);

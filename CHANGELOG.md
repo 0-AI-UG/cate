@@ -8,13 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
-- The canvas in the Rust desktop shows areas and notes: an area with its name, color and worktree around what lies in it, a note with its text and who wrote it. The minimap and Zoom to Fit include them.
-- New Note and New Area in the Rust desktop, from the canvas menu, the toolbar, the command palette or a shortcut you choose in Settings. Notes and areas are selected, moved, resized, written in place, colored, deleted and brought back like panels. An area goes around what is selected and moves with all it holds. Deleting one asks whether what is in it goes too.
-- An area in the Rust desktop can be bound to a worktree: it takes its color, and terminals and agents started in it work there.
+- The canvas in the Rust desktop shows areas and notes: an area with its name and worktree around what lies in it, a note with its text and who wrote it. The minimap and Zoom to Fit include them.
+- New Note and New Area in the Rust desktop, from the canvas menu, the toolbar, the command palette or a shortcut you choose in Settings. Notes and areas are selected, moved, resized, written in place, deleted and brought back like panels. An area goes around what is selected and moves with all it holds. Deleting one asks whether what is in it goes too.
+- An area in the Rust desktop can be bound to a worktree: it shows the color of the worktree, its panels move there after one question about work that would be lost, and new panels and agents in it start there. Areas and notes have no color of their own.
 - An area in the Rust desktop shows how many of its agents work and wait and how many lines they changed. A click on the lines opens a Review of only this area.
 - Send to Agent in the menu of a note in the Rust desktop hands its text to an agent as a prompt.
 - New panels, notes and areas in the Rust desktop go to better spots: beside what they belong to, clear of notes, areas and connections, and into the area you work in, which grows when it is full. While you pick a spot, A puts an area around things that belong together.
-- Settings › Canvas in the Rust desktop has Recommended spots, 0 to 6: 1 takes the best spot at once, 0 lets you click where something new goes.
 - `cate canvas note add`, `list`, `edit` and `remove` and `cate canvas area list` in the Rust runtime.
 - A workspace in the Rust desktop can be shared with "Anywhere": a paired device then reaches it from other networks, directly where that works and through Cate Connect otherwise. What passes through the service is encrypted between the two devices. The Share dialog says when the service cannot be reached or is not set up, and the sidebar marks the workspace with a globe.
 - `cate serve` of the Rust version shares a workspace of a machine without a desktop and prints a QR code and a pairing code, or one JSON line with `--json`. `--connect` makes it reachable from other networks.

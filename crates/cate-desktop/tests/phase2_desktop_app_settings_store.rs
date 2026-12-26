@@ -31,7 +31,7 @@ async fn an_existing_desktop_device_reads_canvas_settings_changed_from_outside()
     let (mut device, paths) = open_device(fixture.root()).await;
     let settings = device.workspaces();
     assert!(!settings.canvas_snapping().await.unwrap());
-    assert_eq!(settings.canvas_placement_spots().await.unwrap(), 6);
+    assert!(settings.canvas_placement_picker().await.unwrap());
     let mut outside = cate_foundation::JsonStore::new(
         &paths.device.join("canvas-settings.json"),
         512,
@@ -43,7 +43,7 @@ async fn an_existing_desktop_device_reads_canvas_settings_changed_from_outside()
         .save(&serde_json::json!({"snapToGrid": true}))
         .unwrap();
     assert!(settings.canvas_snapping().await.unwrap());
-    assert_eq!(settings.canvas_placement_spots().await.unwrap(), 6);
+    assert!(settings.canvas_placement_picker().await.unwrap());
     assert!(device.finish_exit().await.unwrap().is_empty());
 }
 

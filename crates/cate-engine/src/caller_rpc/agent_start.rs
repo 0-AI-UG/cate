@@ -384,6 +384,11 @@ fn plan_reused_panel(
         .get(&id)
         .filter(|panel| panel.kind == PanelKind::Terminal)
         .ok_or_else(|| invalid("terminal-not-found"))?;
+    // An asked worktree goes first, then the area's, then the caller's.
+    let worktree = worktree.or_else(|| {
+        let (canvas, _, node) = document.canvas_node_of(&id)?;
+        worktree_there(document, &[], canvas, node.rect)
+    });
     let panel = Panel {
         worktree: agent_checkout(document, caller, worktree)?,
         ..panel.clone()
@@ -730,6 +735,19 @@ mod tests {
         let grown = next.canvases[&canvas].areas[&area].rect;
         assert!(grown.width > full.width || grown.height > full.height);
         assert!(grown.contains(next.canvases[&canvas].nodes[&node].rect));
+
+        // A terminal of the area that an agent takes over moves there too.
+        let reused = |worktree: Option<&str>| {
+            let mut moved = next.clone();
+            let caller = PanelId::new("caller").unwrap();
+            let worktree = worktree.map(|id| WorktreeId::new(id).unwrap());
+            moved.panels.get_mut(&id).unwrap().worktree = None;
+            let (_, operations) = plan_reused_panel(&moved, &caller, id.clone(), worktree).unwrap();
+            apply_all(&mut moved, operations);
+            moved.panels[&id].worktree.clone()
+        };
+        assert_eq!(reused(None), WorktreeId::new("bound").ok());
+        assert_eq!(reused(Some("picked")), WorktreeId::new("picked").ok());
 
         let (_, operations) = plan_agent_panel(
             &document,

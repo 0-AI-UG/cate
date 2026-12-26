@@ -515,6 +515,40 @@ impl WorkspaceCanvas {
         .detach();
     }
 
+    /// Moves the panels of an area into the worktree it was bound to, asking
+    /// once about all that would lose work. Those stay on a no, the others
+    /// move (Electron `switchPanelsWorktree`).
+    pub(super) fn switch_area_panels(
+        &mut self,
+        panels: Vec<PanelId>,
+        target: WorktreeId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if panels.is_empty() {
+            return;
+        }
+        let turn = Arc::clone(&self.closes.turn);
+        cx.spawn_in(window, async move |view, cx| {
+            let _turn = turn.lock().await;
+            if let Err(stop) = move_panels(&view, &panels, &target, cx).await {
+                let _ = cx.update(|window, cx| {
+                    let unconfirmed = Ending::Switch.unconfirmed();
+                    stop.show("Could not switch the worktree", unconfirmed, window, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Whether moving `panel` would leave its unsaved text behind: a draft
+    /// travels with it.
+    fn keeps_draft(&self, panel: &PanelId) -> bool {
+        let file = self.document.panels.get(panel);
+        let file = file.and_then(Panel::editor_file_path);
+        matches!(file, Some(FilePath::Utf8(path)) if path.starts_with(".cate/tmp/"))
+    }
+
     /// Shows `path` in Files `panel` instead of the file it shows now, after
     /// asking about unsaved text there (Electron `EditorView` `openFiles`).
     pub(in crate::native_ui) fn open_file_in_panel(
@@ -706,6 +740,125 @@ async fn run(
     Err(Stop::Failed(
         "The panels changed meanwhile. Try again.".into(),
     ))
+}
+
+/// The one question about the panels of `blockers` that change worktree.
+fn move_question(blockers: &[CloseBlocker]) -> Question {
+    const SWITCH: Buttons = &[("Switch", Some(Answer::Discard)), ("Cancel", None)];
+    let unsaved = blockers
+        .iter()
+        .any(|blocker| blocker.work == ClosingWork::UnsavedFile);
+    let message = match blockers {
+        [
+            CloseBlocker {
+                work: ClosingWork::Program { name },
+                ..
+            },
+        ] => switch_question(name.as_deref()),
+        [_] => "Switch the worktree anyway?".into(),
+        _ => format!("Switch these {} panels anyway?", blockers.len()),
+    };
+    Question {
+        level: if unsaved {
+            PromptLevel::Warning
+        } else {
+            PromptLevel::Critical
+        },
+        message,
+        detail: Some(format!("Open work: {}.", describe(blockers))),
+        buttons: SWITCH,
+    }
+}
+
+async fn move_panels(
+    view: &WeakEntity<WorkspaceCanvas>,
+    panels: &[PanelId],
+    target: &WorktreeId,
+    cx: &mut AsyncWindowContext,
+) -> Result<(), Stop> {
+    // None until it has asked.
+    let mut agreed: Option<BTreeMap<PanelId, Discard>> = None;
+    // Editors are moved by the runtime, once.
+    let mut sent = BTreeSet::new();
+    for _ in 0..ROUNDS {
+        let epoch = epoch(view, cx)?;
+        let left: Vec<PanelId> = view
+            .read_with(cx, |view, _| {
+                let left = panels.iter().filter(|panel| !sent.contains(*panel));
+                let records = &view.document.panels;
+                left.filter(|panel| {
+                    let record = records.get(*panel);
+                    record.is_some_and(|record| record.worktree.as_ref() != Some(target))
+                })
+                .cloned()
+                .collect()
+            })
+            .map_err(|_| Stop::Kept)?;
+        if left.is_empty() {
+            return Ok(());
+        }
+        let mut blockers = losses(view, &epoch, &left, cx).await?;
+        view.read_with(cx, |view, _| {
+            blockers.retain(|blocker| !view.keeps_draft(&blocker.panel));
+        })
+        .map_err(|_| Stop::Kept)?;
+        if agreed.is_none() && !blockers.is_empty() {
+            agreed = Some(match ask(view, move_question(&blockers), cx).await {
+                Ok(_) => blockers.iter().cloned().map(discarded).collect(),
+                Err(Stop::Kept) => BTreeMap::new(),
+                Err(stop) => return Err(stop),
+            });
+        }
+        let discard = agreed.clone().unwrap_or_default();
+        let stays: BTreeSet<_> = newer(blockers, &discard)
+            .into_iter()
+            .map(|blocker| blocker.panel)
+            .collect();
+        let window = cx.window_handle();
+        let (operations, discard) = view
+            .update(cx, |view, _| {
+                let mut operations = Vec::new();
+                let mut lost = BTreeMap::new();
+                for panel in left.iter().filter(|panel| !stays.contains(*panel)) {
+                    let Some(record) = view.document.panels.get(panel).cloned() else {
+                        continue;
+                    };
+                    let worktree = Some(target.clone());
+                    let work = discard.get(panel);
+                    if record.kind == PanelKind::Editor {
+                        sent.insert(panel.clone());
+                        view.move_editor_to(panel.clone(), worktree, work.is_some(), window);
+                    } else if let Some(work) = work {
+                        lost.insert(panel.clone(), work.clone());
+                        operations.push(Operation::ReplacePanel {
+                            id: panel.clone(),
+                            panel: Panel { worktree, ..record },
+                        });
+                    } else {
+                        operations.push(Operation::SetPanelWorktree {
+                            id: panel.clone(),
+                            worktree,
+                        });
+                    }
+                }
+                (operations, lost)
+            })
+            .map_err(|_| Stop::Kept)?;
+        if operations.is_empty() {
+            return Ok(());
+        }
+        let batch = Batch {
+            operations,
+            discard,
+        };
+        match send(view, &epoch, batch, cx).await {
+            CloseOutcome::Closed => return Ok(()),
+            CloseOutcome::Refused => {}
+            CloseOutcome::Unconfirmed => return Err(Stop::Unconfirmed),
+        }
+        cx.background_executor().timer(REFUSED_PAUSE).await;
+    }
+    Err(Stop::Failed(Ending::Switch.refused().into()))
 }
 
 /// Sends the edit that starts `panel` again, once the person let its work go.

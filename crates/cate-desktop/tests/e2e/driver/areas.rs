@@ -1,7 +1,8 @@
 //! Areas and notes on the canvas.
 
 use super::{
-    App, Element, MouseButton, MousePhase, artifact, open_worktrees_menu, zoom::empty_canvas,
+    App, Element, MouseButton, MousePhase, artifact, open_worktrees_menu, questions::runs,
+    zoom::empty_canvas,
 };
 use cate_model::{
     AreaId, Canvas, CanvasArea, CanvasId, CanvasItem, CanvasNote, NodeId, NoteId, Operation,
@@ -175,8 +176,8 @@ fn an_area_goes_around_the_selection_and_moves_with_all_it_holds() {
     let mut app = App::start("areas-move", &[], None);
     empty_canvas(&mut app);
     app.put_on_canvas(vec![
-        note("a", "In it", rect(400.0, 240.0, 240.0, 120.0), None),
-        note("b", "In it too", rect(400.0, 400.0, 240.0, 120.0), None),
+        note("a", "In it", rect(400.0, 240.0, 120.0, 60.0), None),
+        note("b", "In it too", rect(400.0, 320.0, 120.0, 60.0), None),
     ]);
     app.wait_for("both notes to show", |app| {
         let elements = app.elements();
@@ -218,8 +219,11 @@ fn an_area_goes_around_the_selection_and_moves_with_all_it_holds() {
         }
         app.standing_still("AXGroup", "Area Work");
         let shown = app.wait_element("AXGroup", "Area Work");
-        let corner = (shown.x + shown.width - 1.0, shown.y + shown.height - 1.0);
-        app.carry(corner, (40.0 * scale, 40.0 * scale));
+        // The left edge: dragging the far corner would leave the window at 200%.
+        // Inside the left edge and its border, which scale with the canvas.
+        // Dragging the far corner would leave the window at 200%.
+        let edge = (shown.x + 3.0 * scale, shown.center().1);
+        app.carry(edge, (-40.0 * scale, 0.0));
         let grown = app.wait_canvas("the area to grow", |canvas| canvas.areas != moved.areas);
         assert_eq!(
             grown.areas.values().next().unwrap().rect.width.round(),
@@ -308,6 +312,90 @@ fn a_terminal_made_in_a_bound_area_works_there_and_the_area_makes_room() {
             panel.kind != PanelKind::Terminal || panel.worktree.as_ref() == Some(&side)
         }));
     }
+}
+
+impl App {
+    /// Picks `row` in the worktree switch of the header of the one area.
+    fn switch_area(&mut self, name: &str, row: &str) {
+        let shown = self.wait_element("AXGroup", name);
+        let switch = self.wait_for("the switch of the area", |app| {
+            let buttons = app.named("AXButton", "Worktree").into_iter();
+            let mut buttons =
+                buttons.filter(|button| button.y >= shown.y && button.center().1 < shown.y + 36.0);
+            buttons.next()
+        });
+        self.press_at(MouseButton::Left, switch.center());
+        self.click("AXMenuItem", row);
+    }
+}
+
+/// Binding an area moves its panels into the worktree and asks once about
+/// those that would lose work. Unbinding leaves them there.
+#[test]
+fn binding_an_area_moves_its_panels_and_asks_once() {
+    let mut app = App::start("areas-binding", &[("a.txt", "one\n")], None);
+    open_worktrees_menu(&mut app);
+    app.click("AXButton", "Create new worktree\u{2026}");
+    app.wait_element("AXTextField", "What are you working on?");
+    app.text("side");
+    app.key("enter");
+    app.wait_element("AXGroup", "side");
+    app.key("escape");
+    app.wait_gone("AXMenu", "Worktrees");
+    let side = app.wait_for("the record of the worktree", |app| {
+        app.document().worktrees.into_keys().next()
+    });
+    app.zoom_to(100);
+    app.click("AXButton", "Add Terminal");
+    let canvas = app.wait_canvas("a terminal", |canvas| canvas.nodes.len() == 1);
+    app.wait_element("AXButton", "Focus terminal");
+    let pid = app.run_program();
+    let node = canvas.nodes.values().next().unwrap().rect;
+    app.put_on_canvas(vec![area(
+        "api",
+        "API",
+        rect(
+            node.x - 40.0,
+            node.y - 80.0,
+            node.width + 80.0,
+            node.height + 120.0,
+        ),
+    )]);
+    let terminal_in = |app: &mut App| {
+        let panels = app.document().panels.into_values();
+        let mut terminals = panels.filter(|panel| panel.kind == PanelKind::Terminal);
+        terminals.next().expect("a terminal").worktree
+    };
+    let question = "\u{201c}sleep\u{201d} is still running. Switch the worktree anyway?";
+    app.switch_area("Area API", "side");
+    app.wait_choices(
+        question,
+        Some("Open work: 1 running program."),
+        &["Switch", "Cancel"],
+    );
+    app.click("AXButton", "Cancel");
+    app.wait_canvas("a bound area", |canvas| {
+        canvas.areas.values().all(|area| area.worktree.is_some())
+    });
+    assert!(runs(&pid));
+    assert_eq!(terminal_in(&mut app), None);
+    // Unbinding leaves the panels; binding again asks again.
+    app.switch_area("Area API", "No worktree");
+    app.wait_canvas("a free area", |canvas| {
+        canvas.areas.values().all(|area| area.worktree.is_none())
+    });
+    assert!(runs(&pid));
+    app.switch_area("Area API", "side");
+    app.wait_choices(
+        question,
+        Some("Open work: 1 running program."),
+        &["Switch", "Cancel"],
+    );
+    app.click("AXButton", "Switch");
+    app.wait_for("the terminal in the worktree", |app| {
+        (terminal_in(app).as_ref() == Some(&side)).then_some(())
+    });
+    app.wait_for("the program to end", |_| (!runs(&pid)).then_some(()));
 }
 
 /// P1-C24 on: the picker offers an area around new work that belongs together.
