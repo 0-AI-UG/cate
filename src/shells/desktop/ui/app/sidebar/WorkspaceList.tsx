@@ -1,7 +1,6 @@
 // The sidebar's workspaces, in the order the person gave them: with only this
-// computer known, those running, those not open, and all others while it is not
-// connected and cannot say; with several machines, each
-// machine's under its heading. Click selects (and opens), Cmd/Ctrl and Shift
+// computer known, one list, apart from it those it cannot reach while it is not
+// connected; with several machines, each machine's under its heading. Click selects (and opens), Cmd/Ctrl and Shift
 // build a multi-selection that Delete removes, rows drag to reorder within their
 // machine, and "+" opens the Open picker.
 
@@ -18,7 +17,7 @@ import { ThreadList } from './ThreadList'
 import { MachineHeading } from './MachineHeading'
 import { SidebarGroupHeader } from './SidebarGroupHeader'
 import { useUiState } from '../../kernel/state'
-import { useWorkspacePlacements } from './placement'
+import { useReachableWorkspaces } from './placement'
 import { matchesSearch } from '@kernel/interaction/contract'
 
 /** The ids in their new order after moving `from` to insertion slot `to`
@@ -127,7 +126,7 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
     return next
   })
 
-  const placements = useWorkspacePlacements(entries, snapshot.machines)
+  const reachable = useReachableWorkspaces(entries, snapshot.machines)
   // The search narrows them by name, like the threads.
   // Reordering a filtered list is ambiguous, so rows don't drag meanwhile.
   const searching = query.trim() !== ''
@@ -136,9 +135,8 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
     ? byMachine.map((group) => ({ id: `machine:${group.machine.key}`, title: group.machine.name, machine: group.machine, empty: group.entries.length === 0, entries: group.entries.filter(isShown) }))
       .filter((group) => !searching || group.entries.length > 0)
     : [
-      { id: 'workspaces', title: 'Workspaces', machine: null, empty: false, entries: entries.filter((e) => isShown(e) && placements.get(e.id) === 'running') },
-      { id: 'notOpen', title: 'Not open', machine: null, empty: false, entries: entries.filter((e) => isShown(e) && placements.get(e.id) === 'notOpen') },
-      { id: 'unknown', title: 'Not connected', machine: null, empty: false, entries: entries.filter((e) => isShown(e) && placements.get(e.id) === 'unknown') },
+      { id: 'workspaces', title: 'Workspaces', machine: null, empty: false, entries: entries.filter((e) => isShown(e) && reachable.has(e.id)) },
+      { id: 'unknown', title: 'Not connected', machine: null, empty: false, entries: entries.filter((e) => isShown(e) && !reachable.has(e.id)) },
     ].filter((group) => group.entries.length > 0)
 
   const inLowerHalf = (e: React.DragEvent): boolean => {
@@ -221,7 +219,7 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
               <WorkspaceRow
                 entry={entry}
                 isOpen={open.includes(entry.id)}
-                available={placements.get(entry.id) === 'running'}
+                available={reachable.has(entry.id)}
                 underMachine={several}
                 isSelected={entry.id === selectedId}
                 isMultiSelected={multiSelected.has(entry.id)}

@@ -10,7 +10,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode 
 import { documentStoreFor } from '@client/document'
 import { subscribeWorkspacePhase, trustStore, workspacePhaseOf, type WorkspacePhase } from '@client/machines'
 import type { ConnectionState, WorkspaceConnection } from '@client/connections'
-import { DialogPlace } from '../../../kernel/interaction'
+import { DIALOG_TOP, DialogPlace } from '../../../kernel/interaction'
 import { useConnectionState } from '../../../client/connections'
 import { panelViewsLoaded, preloadPanelViews } from '../../../client/host/views'
 import { tryClientApp } from '../../app'
@@ -101,7 +101,7 @@ export function WorkspaceGate({ workspaceId, children }: { workspaceId: string |
   return (
     <div className="h-full overflow-y-auto" data-workspace-opening>
       {!asking && (!card || busy) && (
-        <div className="flex min-h-full flex-col items-center justify-center px-4 py-6">
+        <div className={`flex min-h-full flex-col items-center px-4 pb-6 ${DIALOG_TOP}`} data-opening-loader>
           <OpeningLoader label={busy ? `Opening ${workspaceName}` : undefined} />
         </div>
       )}
@@ -119,14 +119,14 @@ export function WorkspaceGate({ workspaceId, children }: { workspaceId: string |
 }
 
 /** The card while the workspace is not ready: the connection's status, or
- *  that it is not open here (connected and loading is the logo, above). */
+ *  that opening it failed (connected and loading is the logo, above). */
 function OpeningStatus({ workspaceId, connection, state }: { workspaceId: string; connection: WorkspaceConnection | undefined; state: ConnectionState }): JSX.Element {
   if (!connection || state.kind === 'closed') {
     return (
       <StatusCard
-        title="Not open"
-        message="This workspace is not open in this window."
-        actions={[{ label: 'Open', run: () => void selectWorkspace(workspaceId) }]}
+        title="Could not open"
+        message="This workspace did not open."
+        actions={[{ label: 'Try again', run: () => void selectWorkspace(workspaceId) }]}
       />
     )
   }

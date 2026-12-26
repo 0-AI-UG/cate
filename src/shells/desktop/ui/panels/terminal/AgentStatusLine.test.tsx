@@ -148,7 +148,7 @@ it('disconnects a connected panel from its menu', async () => {
   expect(line()).toBeNull()
 })
 
-it('shows a connected note, and after an arrow the panels its context flows to', async () => {
+it('shows a connected note', async () => {
   emit(agent)
   const R = { origin: { x: 0, y: 0 }, size: { width: 10, height: 10 } }
   act(() => {
@@ -160,13 +160,15 @@ it('shows a connected note, and after an arrow the panels its context flows to',
   })
   expect(button('Insert note Use pnpm')!.textContent).toBe('Use pnpm')
   expect(button('Connected context: Next message')).not.toBeNull()
-  expect(host.querySelector('[aria-label="Flows to"]')).toBeNull()
+})
+
+it('shows nothing for a panel only its context leaves', () => {
+  emit(agent)
   act(() => {
     documentStore().propose({ kind: 'addPanel', record: { id: 'worker', type: 'terminal', title: 'Worker', fields: {} }, at: { to: 'window', windowId: MAIN_WINDOW } })
     documentStore().propose({ kind: 'addRelation', relation: { id: 'term-worker', from: { kind: 'panel', id: 'term' }, to: { kind: 'panel', id: 'worker' } } })
   })
-  expect(host.querySelector('[aria-label="Flows to"]')).not.toBeNull()
-  expect(button('Insert reference to Worker')).not.toBeNull()
+  expect(line()).toBeNull()
 })
 
 it('offers no Disconnect for a panel that comes through an area', async () => {

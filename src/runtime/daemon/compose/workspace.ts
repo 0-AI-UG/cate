@@ -455,6 +455,7 @@ function composeWorkspace(deps: WorkspaceDeps, listed: () => ListedWorkspace, pa
     paths,
     rpc,
     busy,
+    programs: () => terminal.busy(),
     clients: () => presence.clients(),
     trust,
     files,

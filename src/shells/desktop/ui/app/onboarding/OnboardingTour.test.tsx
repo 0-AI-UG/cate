@@ -4,6 +4,8 @@ import { act } from 'react'
 import { createMemoryDeviceStore } from '@kernel/state/contract'
 import { OnboardingTour } from './OnboardingTour'
 import { ONBOARDING_STEPS } from './steps'
+import { useCanvasUi } from '../../client/layout/canvas'
+import { DIALOG_TOP } from '../../kernel/interaction'
 import { TELEMETRY_NOTICE_VERSION, UI_STATE_DOCUMENT, createUiStateStore, installUiState, type UiStateStore } from '../../kernel/state'
 import { useUIStore, INITIAL_UI_STATE } from '../state/uiStore'
 
@@ -31,6 +33,7 @@ beforeEach(async () => {
   await store.load()
   installUiState(store)
   useUIStore.setState(INITIAL_UI_STATE)
+  useCanvasUi.setState({ shown: 1 })
 })
 
 afterEach(() => {
@@ -44,6 +47,14 @@ describe('OnboardingTour', () => {
     act(() => store.set('telemetryNoticeAcknowledgedVersion', 0))
     act(() => root.render(<OnboardingTour />))
     expect(host.textContent).toBe('')
+  })
+
+  it('waits for a canvas on screen, not for a workspace to be opened', () => {
+    act(() => useCanvasUi.setState({ shown: 0 }))
+    act(() => root.render(<OnboardingTour />))
+    expect(host.textContent).toBe('')
+    act(() => useCanvasUi.setState({ shown: 1 }))
+    expect(host.textContent).toContain(ONBOARDING_STEPS[0].title)
   })
 
   it('stays hidden until the ui state is loaded', () => {
@@ -82,10 +93,34 @@ describe('OnboardingTour', () => {
     for (let i = 0; i < paletteStep; i++) clickButton((b) => b.textContent?.includes('Next') ?? false)
     const tour = host.querySelector('[role="dialog"]')!
     expect(tour.querySelector('[data-onboarding="command-palette"]')).not.toBeNull()
+    // Where the palette itself opens.
+    expect(tour.querySelector('[data-onboarding="command-palette"]')!.parentElement!.className).toContain(DIALOG_TOP)
     expect(useUIStore.getState().commandPaletteOpen).toBe(false)
     act(() => tour.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
     expect(tour.querySelector('[data-onboarding="command-palette"]')).toBeNull()
     expect(tour.textContent).toContain(ONBOARDING_STEPS[paletteStep + 1].title)
+  })
+
+  it('puts a card that points at nothing where every dialog sits', () => {
+    act(() => root.render(<OnboardingTour />))
+    const card = host.querySelector<HTMLElement>('[role="dialog"] > div:last-child')!
+    expect(`pt-[${Math.round(parseFloat(card.style.top) / window.innerHeight * 100)}vh]`).toBe(DIALOG_TOP)
+  })
+
+  it('puts the card under the palette it describes, not over it', () => {
+    const box = { x: 200, y: 90, width: window.innerWidth - 400, height: 360 }
+    const measured = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const shown = this.dataset.onboarding === 'command-palette' ? box : { x: 0, y: 0, width: 0, height: 0 }
+      return { ...shown, left: shown.x, top: shown.y, right: shown.x + shown.width, bottom: shown.y + shown.height } as DOMRect
+    })
+    try {
+      act(() => root.render(<OnboardingTour />))
+      const paletteStep = ONBOARDING_STEPS.findIndex((s) => s.previewCommandPalette)
+      for (let i = 0; i < paletteStep; i++) clickButton((b) => b.textContent?.includes('Next') ?? false)
+      const card = host.querySelector<HTMLElement>('[role="dialog"] > div:last-child')!
+      expect(parseFloat(card.style.top)).toBeGreaterThan(box.y + box.height)
+      expect(parseFloat(card.style.left) + parseFloat(card.style.width) / 2).toBe(window.innerWidth / 2)
+    } finally { measured.mockRestore() }
   })
 
   it('clips the canvas spotlight to the area right of the sidebar', () => {

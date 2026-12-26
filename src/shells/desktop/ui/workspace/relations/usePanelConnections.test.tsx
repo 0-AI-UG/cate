@@ -73,12 +73,11 @@ describe('usePanelConnections', () => {
     settings.uninstall()
   })
 
-  it('lists what flows to the panel and where it flows, and pastes either even without a running agent', async () => {
+  it('lists what flows to the panel, not where its own context goes, and pastes it even without a running agent', async () => {
     supported = false
     await render()
     expect(state.transport).toBeNull()
     expect(state.connected.map((source) => [source.key, source.direct])).toEqual([['panel:docs', true], ['note:n', false], ['panel:review', false]])
-    expect(state.receivers.map((panel) => panel.title)).toEqual(['Worker'])
     state.insert(state.connected[2].content)
     expect(pasteReference).toHaveBeenLastCalledWith('ws', 'source', '"Review" (review, panel review) ')
     state.insert(state.connected[1].content)

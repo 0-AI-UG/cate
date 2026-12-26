@@ -34,18 +34,9 @@ export const ONBOARDING_STEPS: OnboardingStep[] = [
   },
   {
     id: 'toolbar',
-    // Prefer the first-run welcome launcher; fall back to the canvas toolbar
-    // (which only appears once the canvas has panels, e.g. on replay).
-    target: '[data-onboarding="welcome-actions"], [data-onboarding="toolbar"]',
+    target: '[data-onboarding="toolbar"]',
     title: 'Add anything',
     body: 'Open panels from the toolbar, or drag them onto the canvas.',
-  },
-  {
-    id: 'sidebar',
-    target: '[data-app-sidebar="left"]',
-    tight: true,
-    title: 'Your workspaces',
-    body: 'Open and switch workspaces from the sidebar.',
   },
   {
     id: 'palette',

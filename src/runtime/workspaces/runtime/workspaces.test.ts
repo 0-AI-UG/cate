@@ -53,7 +53,7 @@ function serve(): Workspaces {
       if (failOpen) throw failOpen
       const rpc = new RpcServer({ version: '1', lifecycle: createLifecycleBus() })
       work = createBusyRegistry()
-      return { rpc, busy: work, clients: () => [], start: async () => { started.push(entry.id); await starting }, close: async () => { closed.push(entry.id); await closing } }
+      return { rpc, busy: work, programs: () => false, clients: () => [], start: async () => { started.push(entry.id); await starting }, close: async () => { closed.push(entry.id); await closing } }
     },
     server: false,
     held: () => false,

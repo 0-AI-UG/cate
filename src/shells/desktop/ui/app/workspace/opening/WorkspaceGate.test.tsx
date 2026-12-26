@@ -108,6 +108,12 @@ describe('WorkspaceGate', () => {
     expect(cover()!.className).toContain('items-start')
   })
 
+  it('shows what is opening at the height of the cards that may follow', () => {
+    doc.synced = false
+    mount(fakeConnection({ kind: 'connecting' } as ConnectionState))
+    expect(host.querySelector('[data-opening-loader]')!.className).toContain(DIALOG_TOP)
+  })
+
   it('shows neither the windows nor a card until the document is in, then the windows', async () => {
     doc.synced = false
     const connection = fakeConnection({ kind: 'connecting' } as ConnectionState)

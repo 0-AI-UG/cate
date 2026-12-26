@@ -1,11 +1,11 @@
-// What an execution panel knows about its connections: what flows to it and
-// where its own context goes, when that goes with a prompt, and whether the
-// last prompt took it.
+// What an execution panel knows about its connections: what flows to it, when
+// that goes with a prompt, and whether the last prompt took it. Where its own
+// context goes is the canvas's to show.
 // Draws nothing: the panel's own view shows it (the terminal's agent overlay).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { panelEnd, type PanelRecord } from '@workspace/document/contract'
-import { contextFlow, flowDocument, flowPanels, flowSources, panelReference, relationContextMode, type FlowSource, type RelationContextMode } from '@workspace/relations/contract'
+import { contextFlow, flowDocument, flowSources, panelReference, relationContextMode, type FlowSource, type RelationContextMode } from '@workspace/relations/contract'
 import { disconnectSource, setRelationContextMode } from './actions'
 import { relationRoleOf, useRelationCanvases, useRelationMap, useRelationPanels } from './host'
 import { relationUiPort, type RelationContextTransport } from './port'
@@ -18,8 +18,6 @@ export interface PanelConnectionsState {
   /** What flows to the panel (what its context holds), in walk order; empty
    *  when relations are off. */
   connected: ConnectedEnd[]
-  /** The panels the panel's own context flows to. */
-  receivers: PanelRecord[]
   mode: RelationContextMode
   /** How the panel's agent takes context; null when no agent runs. */
   transport: RelationContextTransport | null
@@ -46,8 +44,6 @@ export function usePanelConnections(workspaceId: string, panel: PanelRecord): Pa
   const canvases = useRelationCanvases(workspaceId)
   const connected = useMemo(() => flowSources(contextFlow(panelEnd(panel.id), Object.values(relationMap), 'in'), flowDocument({ panels: records, canvases })),
     [canvases, panel.id, records, relationMap])
-  const receivers = useMemo(() => flowPanels(contextFlow(panelEnd(panel.id), Object.values(relationMap), 'out'), records),
-    [panel.id, records, relationMap])
   const mode = relationContextMode(current.fields)
   const justSent = useJustSent(transport?.sentAt)
   const insert = useCallback((content: ConnectedEnd['content']) => {
@@ -65,7 +61,6 @@ export function usePanelConnections(workspaceId: string, panel: PanelRecord): Pa
   }, [workspaceId, panel.id])
   return {
     connected,
-    receivers,
     mode,
     transport,
     armed: mode !== 'off' && transport?.pending === true,

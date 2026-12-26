@@ -47,11 +47,11 @@ describe('relations as the app shows them', () => {
 })
 
 describe('a panel\'s part in relations', () => {
-  it('names its context mode and lists what flows to it and where it flows', () => {
+  it('names its context mode and lists what flows to it, not where its own context goes', () => {
     registerPanelDefinitions(PANEL_DEFINITIONS)
     const doc = docWith(false)
-    expect(relationFieldsOf(doc, doc.panels.a)).toEqual({ relatable: true, execution: true, contextMode: 'auto', contextModeLabel: 'Auto', connected: [], flowsTo: ['b'] })
-    expect(relationFieldsOf(doc, doc.panels.b)).toMatchObject({ connected: [{ end: { kind: 'panel', id: 'a' }, title: 'a', direct: true }], flowsTo: [] })
+    expect(relationFieldsOf(doc, doc.panels.a)).toEqual({ relatable: true, execution: true, contextMode: 'auto', contextModeLabel: 'Auto', connected: [] })
+    expect(relationFieldsOf(doc, doc.panels.b)).toMatchObject({ connected: [{ end: { kind: 'panel', id: 'a' }, title: 'a', direct: true }] })
   })
 
   it('names a note by its first line, what comes through an area as not direct, and leaves out an empty note', () => {
@@ -73,7 +73,6 @@ describe('a panel\'s part in relations', () => {
       { end: { kind: 'note', id: 'n' }, title: 'Use pnpm', direct: true, shared: false },
       { end: { kind: 'panel', id: 'a' }, title: 'a', direct: false, shared: false },
     ])
-    expect(relationFieldsOf(doc, doc.panels.a).flowsTo).toEqual(['b'])
   })
 
   it('lists a skill reached twice once, and says which share a line', () => {

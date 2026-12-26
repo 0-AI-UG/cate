@@ -8,6 +8,7 @@ import { installFakeApp, pairedComputer, thisComputer, workspaceEntry } from '..
 import { INITIAL_UI_STATE, useUIStore } from '../state/uiStore'
 import { installDesktopPort, type DesktopPort, type InstallProgressEvent } from '../desktop'
 import { removeWorkspaces } from '../navigation'
+import { DIALOG_TOP } from '../../kernel/interaction'
 import { ConnectionBlocker } from './ConnectionBlocker'
 
 vi.mock('../navigation', async (original) => ({ ...await original<object>(), removeWorkspaces: vi.fn() }))
@@ -77,6 +78,7 @@ describe('ConnectionBlocker', () => {
     expect(content().hasAttribute('inert')).toBe(true)
     act(() => { vi.advanceTimersByTime(400) })
     expect(cover()?.className).toContain('bg-transparent')
+    expect(cover()?.className).toContain(DIALOG_TOP)
     // One quiet line: reconnecting, and since when.
     expect(cover()?.textContent).toContain('Reconnecting')
     expect(cover()?.querySelector('[data-status-message]')?.textContent).toContain('Last connected just now.')
@@ -108,13 +110,13 @@ describe('ConnectionBlocker', () => {
     expect(connection.retryNow).toHaveBeenCalled()
   })
 
-  it('a folder inside a running workspace offers to stop that one, or to open it instead', () => {
+  it('a folder inside a running workspace offers to close that one, or to open it instead', () => {
     const connection = fakeConnection({ kind: 'refused', message: '/p/app is inside the workspace /p, which is already running.', overlaps: { id: 'running', root: '/p', inside: true } })
     mount(connection)
-    expect(cover()?.textContent).toContain('p is still running')
-    expect(cover()?.textContent).toContain('It opens when p stops.')
+    expect(cover()?.textContent).toContain('p is open')
+    expect(cover()?.textContent).toContain('Only one of them can be open at a time.')
     const labels = [...cover()!.querySelectorAll('[data-menu-item]')].map((b) => b.textContent)
-    expect(labels).toEqual(['Stop p', 'Open p', 'Remove Workspace…', 'Copy diagnostic', 'Show full text'])
+    expect(labels).toEqual(['Close p and open this', 'Open p', 'Remove Workspace…', 'Copy diagnostic', 'Show full text'])
     // The daemon's own sentence stays in the technical details (with Copy).
     expect(cover()?.textContent).toContain('Technical details')
     const buttons = [...cover()!.querySelectorAll('button')]
@@ -124,7 +126,7 @@ describe('ConnectionBlocker', () => {
     expect(cover()?.querySelector('pre')?.textContent).toContain('/p/app is inside the workspace /p')
   })
 
-  it('Open shows the running workspace instead; Stop stops it and opens this one', async () => {
+  it('Open shows the running workspace instead; Close closes it and opens this one', async () => {
     const connection = fakeConnection({ kind: 'refused', message: 'inside', overlaps: { id: 'running', root: '/p', inside: true } })
     connection.retryNow.mockImplementation(() => connection.set({ kind: 'connected' } as ConnectionState))
     mount(connection)
@@ -133,7 +135,7 @@ describe('ConnectionBlocker', () => {
     expect(useUIStore.getState().selectedWorkspaceId).toBe('this/running')
     useUIStore.setState(INITIAL_UI_STATE)
     expect(app.machines.stop).not.toHaveBeenCalled()
-    await act(async () => row('Stop p').click())
+    await act(async () => row('Close p and open this').click())
     expect(app.machines.stop).toHaveBeenCalledExactlyOnceWith('this/running')
     await act(() => vi.advanceTimersByTimeAsync(1_000))
     expect(cover()).toBeNull()
@@ -147,20 +149,20 @@ describe('ConnectionBlocker', () => {
     const active = () => cover()!.querySelector('[data-list-row][aria-selected="true"]')?.textContent
     expect([...cover()!.querySelectorAll<HTMLElement>('[data-list-row]')].map((row) => row.dataset.key)).toEqual(['1', '2', '3', '4', '5'])
     expect(cover()!.textContent).toContain('1–5Pick')
-    expect(active()).toBe('Stop p')
+    expect(active()).toBe('Close p and open this')
     press('ArrowUp')
     expect(active()).toBe('Show full text')
     press('Home')
-    expect(active()).toBe('Stop p')
+    expect(active()).toBe('Close p and open this')
     press('3')
     await act(async () => {})
     expect(removeWorkspaces).toHaveBeenCalledWith(['this/ws'])
   })
 
-  it('a folder containing a running workspace offers only to stop it', () => {
+  it('a folder containing a running workspace offers only to close it', () => {
     mount(fakeConnection({ kind: 'refused', message: 'contains', overlaps: { id: 'running', root: '/p/app', inside: false } }))
     const labels = [...cover()!.querySelectorAll('[data-menu-item]')].map((b) => b.textContent)
-    expect(labels).toEqual(['Stop app', 'Remove Workspace…', 'Copy diagnostic', 'Show full text'])
+    expect(labels).toEqual(['Close app and open this', 'Remove Workspace…', 'Copy diagnostic', 'Show full text'])
   })
 
   it('a folder that is gone offers to remove it', async () => {

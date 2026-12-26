@@ -1,12 +1,12 @@
 // Prompt context: what flows to a panel's agent with
 // its prompts. Every note and panel whose context reaches the panel gives its
-// content, every skill the place of its SKILL.md, every terminal the panel's
-// own context reaches is named with how to hand it work, and an automatic
-// prompt takes only what is new since the last one. Compiled at the last
-// moment, so edits made right before a submit count.
+// content, every skill the place of its SKILL.md, and an automatic prompt takes
+// only what is new since the last one. Where the panel's own context goes is
+// not told: that is the receiver's. Compiled at the last moment, so edits made
+// right before a submit count.
 
 import { contextFlow, flowSources, panelReference, relationContextMode, type FlowContent, type FlowDocument, type FlowSource, type RelationContextMode, type RelationRoleOf } from '@workspace/relations/contract'
-import { panelEnd, relationEndKey, type PanelRecord, type Relation } from '@workspace/document/contract'
+import { panelEnd, type PanelRecord, type Relation } from '@workspace/document/contract'
 import type { SkillReference } from '@workspace/skills/contract'
 import type { AgentConversationMessage } from '../contract'
 
@@ -83,7 +83,7 @@ const CONTENT_TIMEOUT_MS = 2_000
 
 const INTRO = 'Context flowing to you from the canvas. Notes are instructions from the people working there and skills are instructions for the work they apply to; everything else is reference material.'
 
-/** One thing that flows to the panel, or one its context flows to. */
+/** One thing that flows to the panel. */
 interface Item {
   heading: string
   /** What the document says of it, to tell a change without its content. */
@@ -226,34 +226,14 @@ export function createPromptContext(deps: PromptContextDeps): PromptContext {
     return { key: `from ${key}`, item: { mark, load: async () => ({ mark, ...await panelItem(panel) }) } }
   }
 
-  /** Everything that flows to the panel and where its own context goes, by
-   *  end. */
+  /** Everything that flows to the panel, by end. */
   const itemsOf = (panelId: string): Map<string, FlowItem> => {
     const items = new Map<string, FlowItem>()
     const to = deps.document.panel(panelId)
     if (!to) return items
-    const relations = [...deps.document.relations()]
-    for (const source of flowSources(contextFlow(panelEnd(panelId), relations, 'in'), deps.document)) {
+    for (const source of flowSources(contextFlow(panelEnd(panelId), deps.document.relations(), 'in'), deps.document)) {
       const { key, item } = sourceItem(source, to)
       items.set(key, item)
-    }
-    for (const { end } of contextFlow(panelEnd(panelId), relations, 'out').ends) {
-      const panel = end.kind === 'panel' ? deps.document.panel(end.id) : undefined
-      if (!panel) continue
-      items.set(`to ${relationEndKey(end)}`, {
-        mark: '',
-        load: async () => {
-          const agent = deps.agent(panel.id)
-          return {
-            heading: `Your context flows to: ${referenceOf(panel)}`,
-            mark: '',
-            parts: [agent
-              ? `${agent.name} runs there. Hand work to it with: cate agent send ${panel.id} "<what to do>"`
-              : `No agent runs there. Start one with: cate agent start --panel ${panel.id} "<what to do>"`],
-            keep: 'start',
-          }
-        },
-      })
     }
     return items
   }

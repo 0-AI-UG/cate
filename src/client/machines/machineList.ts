@@ -34,7 +34,7 @@ export interface WorkspaceEntry {
   /** Epoch ms; 0 when it was never open. */
   lastOpenedAt: number
   /** Open on its machine, here or anywhere. False while that is not known
-   *  (`workspacePlacement` tells the two apart). */
+   *  (`workspaceReachable` tells the two apart). */
   open: boolean
   work: readonly RunningWork[]
   devices: readonly DeviceInfo[]

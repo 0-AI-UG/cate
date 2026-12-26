@@ -264,17 +264,8 @@ final class CoreHost {
 
     /// Opens it on this phone, and on its computer when it is not open there.
     func open(_ workspaceId: String) async { await call("workspaces.open", ["workspaceId": workspaceId]) }
-    /// What to ask before closing it, or nil when closing stops no running work.
-    func closeWarning(_ workspaceId: String) async -> WorkspaceWarning? {
-        (try? await call("workspaces.closeWarning", ["workspaceId": workspaceId], as: WorkspaceWarning?.self)) ?? nil
-    }
-    /// Leaves it on this phone; its computer closes it unless something holds
-    /// it.
-    func close(_ workspaceId: String) async { await call("workspaces.close", ["workspaceId": workspaceId]) }
-    /// What to ask before stopping it for everyone, in the core's words.
-    func stopWarning(_ workspaceId: String) async -> WorkspaceWarning? {
-        try? await call("workspaces.stopWarning", ["workspaceId": workspaceId], as: WorkspaceWarning.self)
-    }
+    /// Closes it on its computer for everyone, so a folder it overlaps can be
+    /// added.
     func stop(_ workspaceId: String) async -> ActionResult { await action("workspaces.stop", ["workspaceId": workspaceId]) }
     /// Renames it for everyone.
     func rename(_ workspaceId: String, to name: String) async -> ActionResult { await action("workspaces.rename", ["workspaceId": workspaceId, "name": name]) }

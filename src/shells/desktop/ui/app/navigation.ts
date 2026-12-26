@@ -1,5 +1,5 @@
 // Moving between workspaces: selecting one opens its connection (and asks for
-// trust the first time), stopping or removing one does it for every device.
+// trust the first time), removing one does it for every device.
 // Revealing, renaming, moving and closing panels are client/host's; this
 // module plugs workspace selection and window raising into its reveal hooks.
 
@@ -21,7 +21,8 @@ import { openFile } from './workspace/fileActions'
 import { confirmStop } from './workspace/stopWorkspace'
 
 /** Shows a workspace in this window at once (its opening surface while it
- *  opens, WorkspaceGate) and opens it when needed. */
+ *  opens, WorkspaceGate) and opens it when needed. One the person does not
+ *  trust is left again, for the welcome screen. */
 export async function selectWorkspace(workspaceId: string): Promise<boolean> {
   const { machines, connections } = clientApp()
   const entry = machines.get(workspaceId)
@@ -31,7 +32,10 @@ export async function selectWorkspace(workspaceId: string): Promise<boolean> {
   const opening = openTrusted({ machines, connections }, workspaceId)
   useUIStore.getState().setSelectedWorkspace(workspaceId)
   try {
-    return await (await opening).trusted
+    const trusted = await (await opening).trusted
+    const ui = useUIStore.getState()
+    if (!trusted && ui.selectedWorkspaceId === workspaceId && !connections.get(workspaceId)) ui.setSelectedWorkspace(null)
+    return trusted
   } catch (err) {
     clientUi().showError(errorMessage(err, `Could not open ${entry.name}`))
     return false
@@ -52,7 +56,7 @@ function dialed(connection: MachineConnection): Promise<ConnectionState> {
 }
 
 /** Makes a folder of a machine a workspace there. When it overlaps an open
- *  workspace the person may stop that one or open it instead. Returns the id
+ *  workspace the person may close that one or open it instead. Returns the id
  *  of the workspace to open, null when they did neither. Fails, instead of
  *  waiting, while the machine does not answer. */
 export async function addFolder(machine: string, root: string): Promise<string | null> {
@@ -67,7 +71,7 @@ export async function addFolder(machine: string, root: string): Promise<string |
     const overlap = overlapOf(err, machine)
     if (!overlap) throw err
     const { name, inside, title, message } = overlap
-    const buttons = [`Stop ${name}`, ...(inside ? [`Open ${name}`] : []), 'Cancel']
+    const buttons = [`Close ${name} and Open This`, ...(inside ? [`Open ${name}`] : []), 'Cancel']
     const cancelId = buttons.length - 1
     const response = await showMessage({ type: 'warning', message: title, detail: message, buttons, defaultId: cancelId, cancelId })
     if (response === cancelId) return null
@@ -99,17 +103,6 @@ export async function pickAndOpenFolder(): Promise<boolean> {
 export async function browseMachine(machine: string): Promise<void> {
   if (machine === THIS_MACHINE) await pickAndOpenFolder()
   else useUIStore.getState().openFolderDialog(machine)
-}
-
-/** Stops a workspace for everyone, asking first when work would end. */
-export async function stopWorkspace(workspaceId: string): Promise<void> {
-  const { machines } = clientApp()
-  const name = machines.get(workspaceId)?.name ?? workspaceId
-  try {
-    await stopOnMachine(machines, workspaceId, confirmStop(name))
-  } catch (err) {
-    clientUi().showError(errorMessage(err, `Could not stop ${name}`))
-  }
 }
 
 /** Takes workspaces off their machine's list, for every device. Always asks:

@@ -116,9 +116,8 @@ struct FolderListing: Decodable {
     let dirs: [String]
 }
 
-/// What to ask before closing a workspace stops running work
-/// (`workspaces.closeWarning`) or before stopping it (`workspaces.stopWarning`),
-/// worded by the core as every client words it.
+/// What to ask before removing a workspace or forgetting a computer, worded by
+/// the core as every client words it.
 struct WorkspaceWarning: Decodable, Equatable {
     let message: String
     let detail: String
@@ -362,8 +361,6 @@ struct Panel: Decodable, Equatable, Identifiable, Hashable {
     let contextModeLabel: String
     /// The panels, notes and skills whose context flows to it, through areas too.
     let connected: [Connected]
-    /// The panels (ids of its workspace's `panels`) its own context flows to.
-    let flowsTo: [String]
     /// What it shows, in a few words: a terminal's directory, an editor's
     /// file, a browser's URL.
     let detail: String?

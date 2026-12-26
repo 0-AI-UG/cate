@@ -29,6 +29,7 @@ import { hasOverlay } from '../overlays'
 import { cycleWorkspace, pickAndOpenFolder, reconnectWorkspaces } from '../navigation'
 import { setUiState } from '../../kernel/state'
 import { canOpenWindow, moveIntoNewWindow } from '../../client/layout/windows'
+import { useCanvasUi } from '../../client/layout/canvas'
 import { useUIStore } from '../state/uiStore'
 
 const key = storedShortcut
@@ -165,7 +166,11 @@ export function registerBuiltinActions(): () => void {
       },
       // The computer in use: the shown workspace's, else this one.
       shareComputer: { run: ({ workspaceId }) => useUIStore.getState().openShareComputer(workspaceId ? machineOf(workspaceId) : THIS_MACHINE) },
-      showTutorial: { run: () => setUiState('onboardingCompleted', false) },
+      // It points at a canvas.
+      showTutorial: {
+        run: () => setUiState('onboardingCompleted', false),
+        enabled: () => useCanvasUi.getState().shown > 0,
+      },
       whatsNew: overlay('whatsNew'),
       saveFile: focusedPanelClaim('saveFile'),
       renamePanel: onPanel((workspaceId, panelId) => requestPanelRename(workspaceId, panelId)),

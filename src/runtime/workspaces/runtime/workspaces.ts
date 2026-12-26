@@ -25,6 +25,8 @@ type WorkspaceCloseReason = 'closed' | 'idle' | 'failed' | 'machine'
 export interface OpenWorkspace {
   rpc: RpcServer
   busy: BusyRegistry
+  /** A program runs in one of its terminals. */
+  programs(): boolean
   /** Its clients, as presence knows them. */
   clients(): readonly KeepRunningClient[]
   /** Restores it; served after. */
@@ -36,7 +38,8 @@ export interface OpenWorkspace {
 export interface WorkspacesDeps {
   file: JsonStateFile<WorkspacesFile>
   openWorkspace(workspace: ListedWorkspace): Promise<OpenWorkspace>
-  /** The machine never sleeps: its workspaces run until someone stops them. */
+  /** The machine never sleeps: its workspaces stay open while a program runs in
+   *  them. */
   server: boolean
   /** Something of the machine holds every open workspace (a keep-awake
    *  request). */
@@ -145,8 +148,8 @@ export function createWorkspaces(deps: WorkspacesDeps): Workspaces {
       const inside = isInside(other.root, root)
       if (!inside && !isInside(root, other.root)) continue
       throw new RpcError('rejected', inside
-        ? `${root} is inside the workspace ${other.root}, which is already open. Use that workspace instead, or stop it and try again.`
-        : `${root} contains the workspace ${other.root}, which is already open. Stop it, then try again.`,
+        ? `${root} is inside the workspace ${other.root}, which is already open. Only one of them can be open at a time.`
+        : `${root} contains the workspace ${other.root}, which is already open. Only one of them can be open at a time.`,
       { nested: { id: other.id, root: other.root, inside } } satisfies NestedRefusal)
     }
   }
@@ -157,7 +160,7 @@ export function createWorkspaces(deps: WorkspacesDeps): Workspaces {
     const workspace = await deps.openWorkspace(entry)
     state.workspace = workspace
     await workspace.start()
-    state.keepsRunning = createKeepRunning({ server: deps.server, work: workspace.busy, clients: workspace.clients })
+    state.keepsRunning = createKeepRunning({ server: deps.server, work: workspace.busy, programs: workspace.programs, clients: workspace.clients })
     workspace.rpc.lifecycle.onClientConnected(() => {
       state.leftOnPurpose = false
       state.lifetime?.check()

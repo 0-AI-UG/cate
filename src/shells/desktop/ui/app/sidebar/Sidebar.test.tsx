@@ -117,20 +117,19 @@ describe('Sidebar', () => {
     expect(rowOf('site').closest('[draggable]')!.getAttribute('draggable')).toBe('true')
   })
 
-  it('lists workspaces running on the computer, opened here or not, apart from those not open', () => {
+  it('lists every workspace of the computer in one group, running or not', () => {
     installFakeApp({ entries: [cate, site, workspaceEntry('this/served', { open: true })], open: ['this/cate'] })
     act(() => root.render(<Sidebar />))
     const groupOf = (name: string) => rowOf(name).closest('[role="group"]')!.getAttribute('aria-label')
     expect(groupOf('cate')).toBe('Workspaces')
     expect(groupOf('served')).toBe('Workspaces')
-    expect(groupOf('site')).toBe('Not open')
+    expect(groupOf('site')).toBe('Workspaces')
   })
 
-  it('does not call a workspace not open while its computer cannot say', () => {
+  it('sets workspaces apart while their computer is not connected', () => {
     installFakeApp({ machines: [{ ...thisComputer, state: { kind: 'stopped' }, live: false }], entries: [site] })
     act(() => root.render(<Sidebar />))
     expect(rowOf('site').closest('[role="group"]')!.getAttribute('aria-label')).toBe('Not connected')
-    expect(host.textContent).not.toContain('Not open')
   })
 
   it('reorders workspaces by dragging a row', () => {

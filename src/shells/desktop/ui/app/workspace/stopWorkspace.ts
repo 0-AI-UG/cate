@@ -1,5 +1,5 @@
-// What stopping ends: the one question before a workspace is stopped (its
-// row, the overlap card), and what a whole machine runs, which an update of it
+// What closing a workspace ends: the one question before it closes for one it
+// overlaps, and what a whole machine runs, which an update of it
 // ends.
 
 import { stopWarning, workSummary, type ConfirmStop } from '@client/machines'
@@ -17,7 +17,7 @@ export function confirmStop(name: string): ConfirmStop {
   return async (work) => (await showMessage({
     type: 'warning',
     ...stopWarning(name, work),
-    buttons: ['Stop', 'Cancel'],
+    buttons: ['Close', 'Cancel'],
     defaultId: 1,
     cancelId: 1,
   })) === 0

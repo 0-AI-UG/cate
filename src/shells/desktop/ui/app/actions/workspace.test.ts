@@ -22,11 +22,11 @@ afterEach(() => {
 })
 
 describe('workspace actions', () => {
-  it('are offered in the workspace menu, those that end or remove marked destructive', () => {
+  it('are offered in the workspace menu, removing marked destructive', () => {
     stop = registerWorkspaceActions()
     const offered = declaredActions().filter(({ spec }) => spec.contextMenus?.includes('workspace'))
-    expect(offered.map(({ id }) => id)).toEqual(['renameWorkspace', 'copyWorkingDirectory', 'closeAllPanels', 'stopWorkspace', 'removeWorkspace'])
-    expect(offered.filter(({ spec }) => spec.danger).map(({ id }) => id)).toEqual(['stopWorkspace', 'removeWorkspace'])
+    expect(offered.map(({ id }) => id)).toEqual(['renameWorkspace', 'copyWorkingDirectory', 'closeAllPanels', 'removeWorkspace'])
+    expect(offered.filter(({ spec }) => spec.danger).map(({ id }) => id)).toEqual(['removeWorkspace'])
   })
 
   it('rename asks the named workspace row to edit its name, showing the sidebar', async () => {

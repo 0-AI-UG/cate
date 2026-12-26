@@ -50,7 +50,7 @@ export function WelcomePage(): JSX.Element {
         <div className="flex max-h-full min-h-0 w-full max-w-md flex-col items-center">
           <CateLogo size={240} className="h-16 w-auto shrink-0 text-primary" aria-label="Cate" />
           <p className="mt-3 shrink-0 text-center text-[15px] text-secondary">An infinite canvas for your terminals, editors and browsers.</p>
-          <div ref={card} data-onboarding="welcome-actions" className={`mt-7 flex min-h-0 w-full flex-col p-2 ${CARD_SURFACE}`}>
+          <div ref={card} data-welcome-actions className={`mt-7 flex min-h-0 w-full flex-col p-2 ${CARD_SURFACE}`}>
             <WorkspacePicker autoFocus listClassName="max-h-[40vh]" />
             <MachineStatusLine machine={THIS_MACHINE} />
           </div>

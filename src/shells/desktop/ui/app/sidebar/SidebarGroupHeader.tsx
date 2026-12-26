@@ -1,4 +1,4 @@
-// The header of a collapsible sidebar section ("Needs attention", "Not open",
+// The header of a collapsible sidebar section ("Needs attention", "Not connected",
 // ...). Every section starts open; the collapsed ones are kept in the device's
 // ui-state, so they stay collapsed across restarts.
 

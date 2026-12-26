@@ -121,12 +121,12 @@ describe('what each source gives', () => {
     }
   })
 
-  it('nothing for a panel only its context leaves but where that goes', async () => {
-    connect(me, panelEnd('other'))
-    expect(await context.preview('me')).toBe(block(
-      'Your context flows to: "Tests" (terminal, panel other)\nNo agent runs there. Start one with: cate agent start --panel other "<what to do>"'))
+  it('nothing for a panel only its context leaves', async () => {
     agents.other = []
-    expect(await context.preview('me')).toContain('Claude Code runs there. Hand work to it with: cate agent send other "<what to do>"')
+    connect(me, panelEnd('other'))
+    expect(context.pending('me')).toBe(false)
+    expect(await context.preview('me')).toBeNull()
+    expect(await context.consume('me')).toBeNull()
   })
 
   it('cannot end the block early', async () => {

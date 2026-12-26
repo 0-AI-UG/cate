@@ -348,12 +348,14 @@ describe.skipIf(process.platform === 'win32')('workspaces of a machine', () => {
     expect(await whenLeft({ id })).toMatchObject({ stops: false, otherDevices: ['phone'] })
   })
 
-  it('a server keeps its workspaces when everyone leaves', async () => {
+  it('a server closes a workspace nobody is in, unless a program runs in it', async () => {
     const daemon = await start({ ...NEVER, sleeps: false })
     const client = await connectMachine(daemon.endpoint)
     const { id } = await client.openFolder(root)
-    daemon.workspace(id)!.busy.contribute('commands', () => true, () => [{ kind: 'commands', label: 'npm run dev' }])
-    expect((await client.cap(workspacesCapability).whenLeft({ id })).stops).toBe(false)
+    const { whenLeft } = client.cap(workspacesCapability)
+    expect((await whenLeft({ id })).stops).toBe(true)
+    vi.spyOn(daemon.workspace(id)!.terminal, 'busy').mockReturnValue(true)
+    expect((await whenLeft({ id })).stops).toBe(false)
   })
 
   it('refuses a folder inside or around an open one until that is closed', async () => {
@@ -364,7 +366,7 @@ describe.skipIf(process.platform === 'win32')('workspaces of a machine', () => {
     fs.mkdirSync(inner)
     const { add, close } = client.cap(workspacesCapability)
     const refused = await add({ root: inner }).then(() => null, (err: { message: string; data?: unknown }) => err)
-    expect(refused?.message).toBe(`${inner} is inside the workspace ${root}, which is already open. Use that workspace instead, or stop it and try again.`)
+    expect(refused?.message).toBe(`${inner} is inside the workspace ${root}, which is already open. Only one of them can be open at a time.`)
     expect(refused?.data).toEqual({ nested: { id, root, inside: true } })
     await expect(add({ root: tmp })).rejects.toThrow(`${tmp} contains the workspace ${root}`)
     await close({ id })

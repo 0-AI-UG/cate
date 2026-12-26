@@ -1,4 +1,4 @@
-// What leaving or stopping workspaces would end. Every machine decides for
+// What leaving or closing workspaces would end. Every machine decides for
 // itself whether a workspace closes once this device leaves it
 // (`workspaces.whenLeft`: other devices, keep-awake requests, a server); the
 // client only collects the answers, so a shell can warn before work ends.
@@ -15,7 +15,7 @@ export interface StoppingWorkspace {
   work: RunningWork[]
 }
 
-/** Asked before stopping a workspace whose work would end; true to stop. */
+/** Asked before closing a workspace whose work would end; true to close. */
 export type ConfirmStop = (work: RunningWork[]) => Promise<boolean>
 
 /** How long a machine has to answer before it is left without a warning. */
@@ -47,17 +47,6 @@ export async function stoppingWorkspaces(
     return [{ workspaceId, name: machines.get(workspaceId)?.name ?? workspaceId, work: outcome.work }]
   }))
   return found.flat()
-}
-
-/** The question to ask before this device leaves the workspaces `ids`, or
- *  null when leaving ends no running work. */
-export async function closeWarning(
-  machines: Pick<MachineList, 'get'>,
-  connections: Pick<Connections, 'get' | 'getSnapshot'>,
-  ids: readonly string[],
-): Promise<{ message: string; detail: string } | null> {
-  const stopping = await stoppingWorkspaces(machines, connections, ids)
-  return stopping.length > 0 ? stoppingWarning(stopping, 'close') : null
 }
 
 /** The question before this device forgets a machine, with the work that ends
@@ -107,7 +96,7 @@ export async function removeWarning(machines: Pick<MachineList, 'get' | 'machine
   }
 }
 
-/** Closes a workspace for everyone, open in this client or not, asking
+/** Closes a workspace for everyone, so one it overlaps can open, asking
  *  `confirm` first when work would end. Resolves once it is closed; false when
  *  the person kept it. */
 export async function stopWorkspace(machines: Pick<MachineList, 'work' | 'stop'>, workspaceId: string, confirm: ConfirmStop): Promise<boolean> {
@@ -153,12 +142,12 @@ export async function stopOverlapping(machines: Pick<MachineList, 'work' | 'stop
   return true
 }
 
-/** The question before stopping `name` for everyone: what still runs there
+/** The question before closing `name` for everyone: what still runs there
  *  ends with it. */
 export function stopWarning(name: string, work: readonly RunningWork[]): { message: string; detail: string } {
   const ends = work.length === 0 ? 'Its terminals and agents end' : work.length === 1 ? 'It ends' : 'They end'
   return {
-    message: `Stop ${name}?`,
+    message: `Close ${name}?`,
     detail: [
       ...(work.length > 0 ? [`Still running: ${workSummary(work)}.`] : []),
       `${ends} for everyone in the workspace.`,
@@ -166,7 +155,7 @@ export function stopWarning(name: string, work: readonly RunningWork[]): { messa
   }
 }
 
-/** The question before stopping the workspace `workspaceId`. */
+/** The question before closing the workspace `workspaceId`. */
 export async function stopWorkspaceWarning(machines: Pick<MachineList, 'get' | 'work'>, workspaceId: string): Promise<{ message: string; detail: string }> {
   return stopWarning(machines.get(workspaceId)?.name ?? workspaceId, await inTime(machines.work(workspaceId)) ?? [])
 }
@@ -179,11 +168,10 @@ export function workSummary(work: readonly RunningWork[], max = 3): string {
 }
 
 /** The warning before leaving `stopping`, in words every shell can show:
- *  `verb` is what the person does (close the workspaces, quit the app,
- *  forget the computer). */
-export function stoppingWarning(stopping: readonly StoppingWorkspace[], verb: 'close' | 'quit' | 'forget'): { message: string; detail: string } {
+ *  `verb` is what the person does (quit the app, forget the computer). */
+export function stoppingWarning(stopping: readonly StoppingWorkspace[], verb: 'quit' | 'forget'): { message: string; detail: string } {
   const one = stopping.length === 1 ? stopping[0] : null
-  const action = { close: 'Closing', quit: 'Quitting', forget: 'Forgetting' }[verb]
+  const action = { quit: 'Quitting', forget: 'Forgetting' }[verb]
   const lines = one ? [`Still running: ${workSummary(one.work)}.`] : ['Still running:', ...stopping.map((w) => `${w.name}: ${workSummary(w.work)}`)]
   return {
     message: one ? `${action} stops ${one.name}` : `${action} stops ${stopping.length} workspaces`,

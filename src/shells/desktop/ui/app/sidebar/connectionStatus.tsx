@@ -82,9 +82,9 @@ function workspaceAction(connection: WorkspaceConnection, state: ConnectionState
       if (state.kind !== 'refused' || !state.overlaps || !machines) return null
       const name = folderName(state.overlaps.root)
       return {
-        label: `Stop ${name}`,
+        label: `Close ${name} and open this`,
         run: () => void stopOverlapping(machines, connection, confirmStop(name))
-          .catch((err: unknown) => clientUi().showError(errorMessage(err, `Could not stop ${name}`))),
+          .catch((err: unknown) => clientUi().showError(errorMessage(err, `Could not close ${name}`))),
       }
     }
     case 'openOverlapping': {
