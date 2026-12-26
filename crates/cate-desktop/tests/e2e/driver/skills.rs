@@ -349,6 +349,12 @@ fn repositories_are_added_and_removed_in_the_menu() {
     app.wait_text_shown("Skills installed from it stay.");
     app.click("AXButton", "Remove");
     app.wait_gone("AXMenuItem", "acme/other");
+    // The answer left the pointer beside the menu, which closes it.
+    app.wait_gone("AXMenu", "Notes, areas and skills");
+    app.skills_menu();
+    app.click("AXMenuItem", "Add skill\u{2026}");
+    app.wait_element("AXMenuItem", "acme/office");
+    assert!(app.find("AXMenuItem", "acme/other").is_none());
     // Escape goes back one list after the other.
     app.click("AXMenuItem", "Add repository\u{2026}");
     app.wait_text_shown("Type or paste a repository");
