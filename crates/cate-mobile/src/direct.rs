@@ -9,10 +9,11 @@ use cate_protocol::{
     runtime_rpc::WorkspaceLocation,
     terminal_rpc::MAX_TERMINAL_TEXT_BYTES,
     terminal_screen::MAX_PACKET_BYTES,
+    workspaces_rpc,
 };
 use cate_transport::{
     BulkChannel, BulkTransferLimits, DirectConnection, DirectDialer, DirectIdentity, DirectStream,
-    Frame, FrameReader, FrameWriter,
+    Frame, FrameReader, FrameWriter, NegotiatedConnection,
 };
 use std::{future::pending, io, net::SocketAddr, time::Duration};
 use tokio::{
@@ -87,6 +88,41 @@ impl MobileDirectPairing {
     }
 }
 
+/// Which workspace of the computer behind `control` to open; None when it is
+/// no computer's connection, or of another version, which the session reports.
+async fn chosen_workspace(
+    control: NegotiatedConnection<DirectStream>,
+    deadline: Instant,
+) -> io::Result<Option<String>> {
+    if control.compatibility() != Compatibility::Compatible {
+        return Ok(None);
+    }
+    let (mut reader, mut writer) = control.into_parts();
+    let request = workspaces_rpc::List::request(1, &()).map_err(io::Error::other)?;
+    let reply = timeout_at(deadline, async {
+        writer.enqueue(&Frame::Control(request))?;
+        writer.flush().await?;
+        reader.next_frame().await
+    })
+    .await
+    .map_err(|_| deadline_expired())??;
+    let Some(Frame::Control(Message::Response { id: 1, reply })) = reply else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid workspace list reply",
+        ));
+    };
+    let Reply::Ok(value) = reply else {
+        return Ok(None);
+    };
+    let listed = workspaces_rpc::List::decode_output(value)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    let chosen = listed
+        .choose(None)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "that computer has no workspace"))?;
+    Ok(Some(chosen.to_owned()))
+}
+
 /// One negotiated Direct transport for the mobile shell's workspace controller.
 /// The shell retains its attachment ID and drops this transport on failure or close.
 pub struct MobileDirectTransport {
@@ -106,7 +142,18 @@ impl MobileDirectTransport {
         declaration: ClientDeclaration,
         deadline: Instant,
     ) -> io::Result<Self> {
-        let dialer = DirectDialer::bind(local, identity, runtime_pin)?;
+        let mut dialer = DirectDialer::bind(local, identity, runtime_pin)?;
+        // A computer is asked for its workspaces first, and the session then
+        // names one; a folder's own runtime has only its folder.
+        let chosen = {
+            let (_connection, control) = dialer
+                .connect_session(endpoint, version.clone(), declaration.clone(), deadline)
+                .await?;
+            chosen_workspace(control, deadline).await?
+        };
+        if chosen.is_some() {
+            dialer = dialer.naming(chosen);
+        }
         let (connection, control) = dialer
             .connect_session(endpoint, version, declaration, deadline)
             .await?;

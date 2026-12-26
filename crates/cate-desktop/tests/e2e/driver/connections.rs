@@ -6,10 +6,7 @@ use super::{
     sidebar::signal,
     start_desktop, start_engine,
 };
-use cate_foundation::{
-    paths::{DataPaths, WorkspacePaths},
-    prepare_private_directory,
-};
+use cate_foundation::{prepare_machine_socket, prepare_private_directory};
 use cate_protocol::VersionInfo;
 use cate_transport::{LocalListener, NegotiatedConnection};
 use std::{
@@ -139,7 +136,7 @@ fn a_launch_connects_again_to_a_listed_workspace_that_runs() {
     app.wait_for("the workspace to be in use again", |app| {
         in_section(app, "Workspaces")
     });
-    assert!(in_section(&mut app, "Not open").is_none());
+    assert!(in_section(&mut app, "Not connected").is_none());
     runtime.kill().unwrap();
 }
 
@@ -217,12 +214,11 @@ fn a_paired_workspace_that_lost_its_pairing_asks_for_a_new_code() {
     app.wait_element("AXTextField", "Pairing code");
 }
 
-/// Answers for the runtime of `project` with a newer wire version, until the
-/// returned guard goes.
+/// Answers for the engine of this computer with a newer wire version, until
+/// the returned guard goes.
 fn newer_runtime(root: &Path) -> tokio::sync::oneshot::Sender<()> {
-    let data = DataPaths::new(root).unwrap();
-    let paths = WorkspacePaths::new(&root.join("project"), &data).unwrap();
-    prepare_private_directory(paths.directory()).unwrap();
+    let socket = prepare_machine_socket(root).unwrap();
+    prepare_private_directory(socket.parent().unwrap()).unwrap();
     let (guard, gone) = tokio::sync::oneshot::channel::<()>();
     let (ready, is_ready) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -231,7 +227,7 @@ fn newer_runtime(root: &Path) -> tokio::sync::oneshot::Sender<()> {
             .build()
             .unwrap();
         runtime.block_on(async {
-            let listener = LocalListener::bind(&paths.socket()).unwrap();
+            let listener = LocalListener::bind(&socket).unwrap();
             ready.send(()).unwrap();
             let serve = async {
                 loop {
@@ -321,10 +317,10 @@ fn refused_inner_folder(name: &'static str) -> App {
         fs::set_permissions(&list, fs::Permissions::from_mode(0o600)).unwrap();
     });
     open_inner(&mut app);
-    app.wait_element("AXGroup", "project is still running");
+    app.wait_element("AXGroup", "project is open");
     app.wait_element(
         "AXStaticText",
-        "This folder is inside project. It opens when project stops.",
+        "This folder is inside project. Only one of them can be open at a time.",
     );
     app
 }
@@ -346,7 +342,7 @@ fn a_folder_inside_a_running_workspace_opens_that_one_or_stops_it() {
     app.wait_workspace();
 
     open_inner(&mut app);
-    app.wait_element("AXButton", "Stop project");
+    app.wait_element("AXButton", "Close project and open this");
     // The first answer; nothing works there, so nothing is asked.
     app.key("enter");
     app.click("AXButton", "Trust and open");
@@ -360,12 +356,12 @@ fn a_folder_inside_a_running_workspace_opens_that_one_or_stops_it() {
     });
     app.press_at(MouseButton::Left, row.center());
     app.click("AXButton", "Open Workspace");
-    app.wait_element("AXGroup", "bakery is still running");
+    app.wait_element("AXGroup", "bakery is open");
     app.wait_element(
         "AXStaticText",
-        "This folder contains bakery. It opens when bakery stops.",
+        "This folder contains bakery. Only one of them can be open at a time.",
     );
-    app.wait_element("AXButton", "Stop bakery");
+    app.wait_element("AXButton", "Close bakery and open this");
     assert!(app.find("AXButton", "Open bakery").is_none());
 }
 

@@ -83,7 +83,7 @@ fn desktop_reopens_a_persistently_trusted_workspace_without_a_second_question() 
         );
 
         let client = first.client_mut().unwrap();
-        client.stop();
+        client.leave().await;
         client.persist().await.unwrap();
         drop(first);
         wait_for_runtime_reaping(host).await;
@@ -107,7 +107,7 @@ fn desktop_reopens_a_persistently_trusted_workspace_without_a_second_question() 
             fs::read(paths.directory().join("trust.json")).unwrap(),
             saved
         );
-        client.stop();
+        client.leave().await;
         client.persist().await.unwrap();
         drop(reopened);
         wait_for_runtime_reaping(host).await;

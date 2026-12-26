@@ -423,9 +423,8 @@ impl WorkspacesView {
                 let body = workspace_power::render(
                     power,
                     folder,
-                    &self.snapshot.history.name(folder),
                     presence.map(|presence| &**presence),
-                    runtime_stop.as_deref(),
+                    runtime_stop.is_some(),
                     cx,
                 );
                 bodies.push((SettingsPage::Availability, body));

@@ -177,7 +177,11 @@ pub struct NegotiatedConnection<S> {
 impl<S: AsyncRead + AsyncWrite + Unpin> NegotiatedConnection<S> {
     /// The dialer sends first. Cancellation or failure drops the owned stream;
     /// a half-completed handshake must never be retried on the same connection.
-    pub async fn connect(stream: S, local: VersionInfo, deadline: Instant) -> io::Result<Self> {
+    pub async fn connect(
+        stream: S,
+        local: impl Into<HelloInfo>,
+        deadline: Instant,
+    ) -> io::Result<Self> {
         Self::negotiate(stream, local.into(), handshake_deadline(deadline), true).await
     }
 
@@ -185,7 +189,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> NegotiatedConnection<S> {
     /// runtime registration must succeed before workspace RPC can be dispatched.
     pub async fn connect_client(
         stream: S,
-        local: VersionInfo,
+        local: impl Into<HelloInfo>,
         client: ClientDeclaration,
         deadline: Instant,
     ) -> io::Result<Self> {
@@ -205,7 +209,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> NegotiatedConnection<S> {
     /// includes process startup and the machine's connect-or-launch phase.
     pub async fn connect_machine(
         stream: S,
-        local: VersionInfo,
+        local: impl Into<HelloInfo>,
         client: ClientDeclaration,
         deadline: Instant,
     ) -> io::Result<Self> {
@@ -225,7 +229,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> NegotiatedConnection<S> {
     /// Negotiation does not claim the ticket or authenticate the declaration.
     pub async fn connect_bulk(
         stream: S,
-        local: VersionInfo,
+        local: impl Into<HelloInfo>,
         client: ClientDeclaration,
         handle: BulkHandle,
         deadline: Instant,
@@ -252,7 +256,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> NegotiatedConnection<S> {
     /// ticket authorization and the destination connection.
     pub async fn connect_tunnel(
         stream: S,
-        local: VersionInfo,
+        local: impl Into<HelloInfo>,
         client: ClientDeclaration,
         ticket: TunnelTicket,
         deadline: Instant,

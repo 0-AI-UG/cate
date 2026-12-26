@@ -9,6 +9,7 @@ use crate::{
     ssh_askpass::machine_command,
 };
 use cate_foundation::{InstalledEngine, VerifiedEngineRelease};
+use cate_protocol::ClientDeclaration;
 use cate_protocol::{EngineMetadataError, MachineInstallStatus, verify_engine_metadata};
 use cate_transport::machine::MachineTarget;
 use std::{
@@ -109,6 +110,7 @@ impl MachineBootstrap {
         engine: InstalledEngine,
         release_key: [u8; 44],
         report: &InstallReport<'_>,
+        declaration: ClientDeclaration,
         deadline: Instant,
     ) -> io::Result<(PreparedMachine, String)> {
         let engine_target = &engine.release().manifest().target;
@@ -142,10 +144,13 @@ impl MachineBootstrap {
                 deadline,
             )
             .await?;
-        Ok((
-            self.into_prepared(bootstrap, root, selected, release_key),
-            base,
-        ))
+        let prepared = self.into_prepared(
+            (bootstrap, root, base.clone()),
+            selected,
+            release_key,
+            declaration,
+        );
+        Ok((prepared, base))
     }
 
     pub(crate) async fn prepare_catalog(
@@ -154,6 +159,7 @@ impl MachineBootstrap {
         source: EngineReleaseSource,
         assets: &EngineReleaseAssets,
         report: &InstallReport<'_>,
+        declaration: ClientDeclaration,
         deadline: Instant,
     ) -> io::Result<(PreparedMachine, String)> {
         let target = supported_target(host)?;
@@ -164,23 +170,28 @@ impl MachineBootstrap {
         let ((bootstrap, _), selected) = self
             .install_assets(&root, Arc::new(source), assets, target, report, deadline)
             .await?;
-        Ok((self.into_prepared(bootstrap, root, selected, key), base))
+        let prepared =
+            self.into_prepared((bootstrap, root, base.clone()), selected, key, declaration);
+        Ok((prepared, base))
     }
 
     fn into_prepared(
         self,
-        bootstrap: String,
-        root: String,
+        (bootstrap, install_root, data_root): (String, String, String),
         selected: MachineReleaseSelection,
         key: [u8; 44],
+        declaration: ClientDeclaration,
     ) -> PreparedMachine {
         let browser = MachineFolderBrowser {
             target: self.target,
             launcher: self.launcher,
             bootstrap,
             askpass: self.askpass,
+            data_root,
+            install_root: Some(install_root.clone()),
+            declaration,
         };
-        PreparedMachine::new(browser, root, selected, key)
+        PreparedMachine::new(browser, install_root, selected, key)
     }
 
     /// Reaching the machine is bounded on its own, so a machine that does not
@@ -286,18 +297,22 @@ impl MachineBootstrap {
     /// Prepare one machine for folder selection and workspace startup.
     pub async fn prepare_from_release(
         self,
-        root: String,
+        (root, data_root): (String, String),
         source: Arc<EngineReleaseSource>,
         select: impl FnOnce(&str) -> io::Result<EngineReleaseAssets>,
+        declaration: ClientDeclaration,
         deadline: Instant,
     ) -> io::Result<(PreparedMachine, MachineInstallOutcome)> {
         let ((bootstrap, outcome), selected) = self
             .prepare_release(&root, Arc::clone(&source), select, deadline)
             .await?;
-        Ok((
-            self.into_prepared(bootstrap, root, selected, source.public_key),
-            outcome,
-        ))
+        let prepared = self.into_prepared(
+            (bootstrap, root, data_root),
+            selected,
+            source.public_key,
+            declaration,
+        );
+        Ok((prepared, outcome))
     }
 
     async fn prepare_release(

@@ -22,10 +22,14 @@ impl DirectAccessService {
 
     async fn dispatch(&self, request: RpcRequest) -> Result<Reply, RpcError> {
         match rpc::Call::decode(request.method, request.params)? {
-            rpc::Call::DirectNetwork(()) => Ok(rpc::DirectNetwork::reply(
-                &self.network.snapshot(self.host_local),
-            )
-            .expect("Direct network snapshot serializes")),
+            // The policy is the daemon's; a connection knows it under the
+            // epoch of what it opened, a workspace or the machine.
+            rpc::Call::DirectNetwork(()) => {
+                let mut snapshot = self.network.snapshot(self.host_local);
+                snapshot.epoch = self.epoch.clone();
+                Ok(rpc::DirectNetwork::reply(&snapshot)
+                    .expect("Direct network snapshot serializes"))
+            }
             rpc::Call::SetDirectNetwork(request) => {
                 if !self.host_local {
                     return Err(error(
@@ -33,7 +37,11 @@ impl DirectAccessService {
                         "Direct network policy requires a host session",
                     ));
                 }
-                let snapshot = self.network.set(request).await?;
+                self.require_epoch(&request.epoch)?;
+                let mut request = request;
+                request.epoch = self.network.snapshot(self.host_local).epoch;
+                let mut snapshot = self.network.set(request).await?;
+                snapshot.epoch = self.epoch.clone();
                 Ok(rpc::SetDirectNetwork::reply(&snapshot)
                     .expect("Direct network snapshot serializes"))
             }

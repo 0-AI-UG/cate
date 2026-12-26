@@ -871,6 +871,8 @@ dependencies = [
 name = "cate-test-support"
 version = "2.1.0"
 dependencies = [
+ "cate-protocol",
+ "cate-transport",
  "serde_json",
  "tokio",
 ]

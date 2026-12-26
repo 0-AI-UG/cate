@@ -281,7 +281,7 @@ impl WorkspacesView {
                 let (stopping, waiting) = (running.clone(), folder.clone());
                 let stop = StatusAction::new(
                     "stop-running-workspace",
-                    format!("Stop {name}"),
+                    format!("Close {name} and open this"),
                     move |view, window, cx| {
                         view.stop_running(stopping.clone(), Some(waiting.clone()), window, cx)
                     },
@@ -409,16 +409,21 @@ impl WorkspacesView {
         control: &RuntimeUpdateControl,
     ) -> Status {
         let (folder, request) = (folder.clone(), control.request);
+        let all = control.every_workspace;
         Status {
             title: "Update Cate".into(),
             message: Some(self.snapshot.history.name(&folder)),
             lines: vec![
                 control.versions(),
-                "This stops the workspace\u{2019}s terminals and running agents for everyone."
-                    .into(),
+                if all {
+                    "This stops the terminals and running agents of every workspace on this computer."
+                } else {
+                    "This stops the workspace\u{2019}s terminals and running agents for everyone."
+                }
+                .into(),
             ],
             failure: control.failure.clone(),
-            note: Some(OTHERS_USABLE),
+            note: (!all).then_some(OTHERS_USABLE),
             // It ends everybody's work.
             deliberate: true,
             actions: vec![StatusAction::new(

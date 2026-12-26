@@ -118,6 +118,8 @@ mod selected_workspace;
 #[cfg(unix)]
 mod ssh_askpass;
 #[cfg(unix)]
+mod this_machine;
+#[cfg(unix)]
 mod workspace_connection;
 #[cfg(unix)]
 pub use runtime_shell::RuntimeShell;

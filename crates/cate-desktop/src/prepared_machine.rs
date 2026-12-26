@@ -2,10 +2,9 @@ use crate::{
     DeviceSshMachines, DocumentTransportError, LocalDocumentSession, MachineFolderBrowser,
     MachineSelectedWorkspace, MachineWorkspaceLauncher, machine_install::MachineReleaseSelection,
 };
-use cate_model::EpochId;
 use cate_protocol::{ClientDeclaration, machine_folders::FolderListing};
 use cate_transport::machine::MachineTarget;
-use std::{future, io, num::NonZeroU16};
+use std::{future, io};
 use tokio::time::Instant;
 
 /// A verified machine bootstrap and its release selection for the picker.
@@ -67,20 +66,12 @@ impl PreparedMachine {
         &self,
         workspace: String,
         data_root: String,
-        idle_timeout_seconds: NonZeroU16,
         session: LocalDocumentSession,
         declaration: ClientDeclaration,
         deadline: Instant,
     ) -> Result<MachineSelectedWorkspace, DocumentTransportError> {
-        self.open_workspace_for(
-            (workspace, None),
-            data_root,
-            idle_timeout_seconds,
-            session,
-            declaration,
-            deadline,
-        )
-        .await
+        self.open_workspace_for(workspace, data_root, session, declaration, deadline)
+            .await
     }
 
     /// Reaches a workspace that already runs on the machine.
@@ -101,9 +92,8 @@ impl PreparedMachine {
 
     pub(crate) async fn open_workspace_for(
         &self,
-        (workspace, resume): (String, Option<&EpochId>),
+        workspace: String,
         data_root: String,
-        idle_timeout_seconds: NonZeroU16,
         session: LocalDocumentSession,
         declaration: ClientDeclaration,
         deadline: Instant,
@@ -116,7 +106,6 @@ impl PreparedMachine {
             workspace,
             data_root,
             install_root: self.install_root.clone(),
-            idle_timeout_seconds,
         };
         let selected = self.selected.clone();
         launcher
@@ -126,7 +115,6 @@ impl PreparedMachine {
                 self.public_key,
                 declaration,
                 deadline,
-                resume,
             )
             .await
     }

@@ -275,7 +275,11 @@ pub(super) enum Request {
     /// Reconnect the shown workspace now, even while connected (legacy
     /// `reconnectWorkspace`): the document and sessions load again.
     ReconnectWorkspace(DesktopWorkspace),
+    // Nothing on screen asks to stop a workspace; the two requests go with the
+    // stop of a workspace connection.
+    #[cfg_attr(not(test), expect(dead_code, reason = "only tests stop by request"))]
     AskRuntimeStop(DesktopWorkspace),
+    #[cfg_attr(not(test), expect(dead_code, reason = "only tests stop by request"))]
     AnswerRuntimeStop {
         folder: DesktopWorkspace,
         request: u64,
@@ -933,6 +937,8 @@ pub(super) struct RuntimeUpdateControl {
     pub target: cate_protocol::VersionInfo,
     /// Why the last try did not work.
     pub failure: Option<String>,
+    /// The update ends the work of every workspace of this computer.
+    pub every_workspace: bool,
 }
 
 impl RuntimeUpdateControl {
@@ -945,6 +951,7 @@ impl RuntimeUpdateControl {
             request: next_request(next_prompt)?,
             current: prompt.current().cloned(),
             target: prompt.target().clone(),
+            every_workspace: prompt.every_workspace(),
             failure,
         })
     }
@@ -1153,6 +1160,9 @@ impl Worker {
         let (terminal_palette, themed) = watch::channel(super::terminal_session::default_palette());
         let thread = std::thread::Builder::new()
             .name("cate-desktop-device".into())
+            // Its futures open whole workspaces, which a thread's usual stack
+            // does not hold in a debug build.
+            .stack_size(8 * 1024 * 1024)
             .spawn(move || {
                 let _abort = super::crash_recovery::AbortOnPanic;
                 let result = tokio::runtime::Builder::new_current_thread()

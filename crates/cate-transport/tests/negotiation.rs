@@ -1,4 +1,7 @@
-use cate_protocol::{Compatibility, Message, VersionInfo};
+use cate_protocol::{
+    BulkDescriptor, BulkHandle, BulkTicket, ClientDeclaration, Compatibility, Message, VersionInfo,
+    tunnel_rpc::TunnelTicket,
+};
 use cate_transport::{Frame, NegotiatedConnection, encode};
 use std::{
     future::Future,
@@ -432,4 +435,69 @@ fn an_acceptor_reads_what_a_connection_asks_for_before_it_answers_or_refuses() {
             }
         }
     });
+}
+
+/// Every kind of stream of a workspace on a machine names it, so the machine
+/// can route it.
+#[test]
+fn resource_streams_name_their_workspace_in_the_hello() {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let device = ClientDeclaration {
+                public_key: vec![5],
+                name: "Laptop".into(),
+                features: vec![],
+            };
+            let workspace = "0".repeat(32);
+            let address = cate_transport::LocalAddress::workspace_of_machine(
+                "/machine/runtime.sock".into(),
+                workspace.clone(),
+            );
+            let handle = BulkHandle {
+                ticket: BulkTicket::from_bytes([1; 16]),
+                descriptor: BulkDescriptor {
+                    id: 1,
+                    length: 0,
+                    sha256: [0; 32],
+                },
+            };
+            let deadline = Instant::now() + Duration::from_secs(5);
+            for bulk in [true, false] {
+                let (client, server) = tokio::io::duplex(4096);
+                let acceptor = async {
+                    let greeting =
+                        cate_transport::Greeting::read(server, VersionInfo::default(), deadline)
+                            .await
+                            .unwrap();
+                    assert_eq!(greeting.hello().workspace.as_deref(), Some(&*workspace));
+                    greeting.answer(deadline).await.unwrap();
+                };
+                let dialer = async {
+                    if bulk {
+                        NegotiatedConnection::connect_bulk(
+                            client,
+                            address.hello(),
+                            device.clone(),
+                            handle.clone(),
+                            deadline,
+                        )
+                        .await
+                    } else {
+                        NegotiatedConnection::connect_tunnel(
+                            client,
+                            address.hello(),
+                            device.clone(),
+                            TunnelTicket::from_bytes([2; 16]),
+                            deadline,
+                        )
+                        .await
+                    }
+                };
+                let (connected, ()) = tokio::join!(dialer, acceptor);
+                connected.unwrap();
+            }
+        });
 }

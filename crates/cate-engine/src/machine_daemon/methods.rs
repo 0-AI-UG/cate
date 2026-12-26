@@ -1,6 +1,9 @@
 //! What a connection on the machine itself may call, and what the daemon
 //! judges by when it is asked to leave, stop or update.
-use super::workspaces::{Failure, Workspaces};
+use super::{
+    Stopping,
+    workspaces::{Failure, Workspaces},
+};
 use crate::{
     VersionService,
     direct_access_rpc::DirectAccessService,
@@ -42,8 +45,8 @@ pub(super) struct Control {
     /// The last client is taken to have dropped, so it is waited for. True
     /// until one leaves on purpose, or goes while a workspace is open.
     pub(super) dropped: AtomicBool,
-    /// Someone asked the daemon to stop.
-    pub(super) stop: watch::Sender<bool>,
+    /// Someone asked the daemon to stop, and whether clients are told.
+    pub(super) stop: watch::Sender<Option<Stopping>>,
     connected: AtomicU64,
 }
 
@@ -102,7 +105,7 @@ impl Control {
             clients: Departures::new(),
             came_or_went: watch::channel(0).0,
             dropped: AtomicBool::new(true),
-            stop: watch::channel(false).0,
+            stop: watch::channel(None).0,
             connected: AtomicU64::new(0),
         })
     }
@@ -134,7 +137,7 @@ impl Control {
         id: Option<&str>,
     ) -> Result<runtime::LeaveOutcome, Failure> {
         let open = self.workspaces.activities(id).await?;
-        let held = self.server || self.kept_awake();
+        let kept_awake = self.kept_awake();
         let mut outcome = runtime::LeaveOutcome {
             stops: false,
             other_devices: Vec::new(),
@@ -150,6 +153,7 @@ impl Control {
                 .iter()
                 .filter(|one| one.id != device)
                 .collect();
+            let held = kept_awake || (self.server && activity.programs);
             let stops = others.is_empty() && !held;
             outcome.stops |= stops;
             for other in others {
@@ -184,7 +188,9 @@ impl Control {
         let here = self.clients.devices();
         devices.extend(here.iter().map(|(id, _)| id.as_str()));
         let shared = self.connected() > own || devices.iter().any(|device| *device != asking);
-        let busy = activities.iter().any(|activity| !activity.work.is_empty());
+        let busy = activities
+            .iter()
+            .any(|activity| !activity.work.is_empty() || activity.unsaved);
         let readiness = if shared {
             Readiness::Shared
         } else if busy {
@@ -226,7 +232,7 @@ impl MachineService {
     }
 
     /// The reply, and the daemon's stop once it is sent.
-    fn stopping(&self, outcome: UpdateOutcome) -> RpcResponse {
+    fn stopping(&self, outcome: UpdateOutcome, how: Stopping) -> RpcResponse {
         let reply = runtime::CommitIdleStop::reply(&outcome).expect("stop outcome serializes");
         if outcome != UpdateOutcome::Committed {
             return reply.into();
@@ -235,13 +241,13 @@ impl MachineService {
         self.control.workspaces.freeze();
         let control = self.control.clone();
         RpcResponse::with_completion(reply, move || {
-            control.stop.send_replace(true);
+            control.stop.send_replace(Some(how));
         })
     }
 
     async fn commit_stop(&self, expected: runtime::StopStatus, confirmed: bool) -> RpcResponse {
         if expected.epoch != self.control.epoch {
-            return self.stopping(UpdateOutcome::StaleEpoch);
+            return self.stopping(UpdateOutcome::StaleEpoch, Stopping::Asked);
         }
         let asking = self.device().unwrap_or_default();
         let current = self.control.status(asking, 1).await;
@@ -254,27 +260,34 @@ impl MachineService {
             })
             .into();
         }
-        self.stopping(match current.readiness {
-            Readiness::Shared if !confirmed => UpdateOutcome::Shared,
-            // A confirmed stop that names no work ends none.
-            _ if current.busy && !(confirmed && expected.busy) => UpdateOutcome::Busy,
-            _ => UpdateOutcome::Committed,
-        })
+        self.stopping(
+            match current.readiness {
+                Readiness::Shared if !confirmed => UpdateOutcome::Shared,
+                // A confirmed stop that names no work ends none.
+                _ if current.busy && !(confirmed && expected.busy) => UpdateOutcome::Busy,
+                _ => UpdateOutcome::Committed,
+            },
+            Stopping::Asked,
+        )
     }
 
     /// An update or a repair ends the daemon for the next one. Other clients
-    /// refuse it; running work does unless the person said it may end.
+    /// refuse it; running work does unless the person said it may end. Its
+    /// connections just drop, so that clients come back to the next one.
     async fn commit_update(&self, expected: EpochId, own: u64, idle: bool) -> RpcResponse {
         if expected != self.control.epoch {
-            return self.stopping(UpdateOutcome::StaleEpoch);
+            return self.stopping(UpdateOutcome::StaleEpoch, Stopping::Dropped);
         }
         let asking = self.device().unwrap_or_default();
         let current = self.control.status(asking, own).await;
-        self.stopping(match current.readiness {
-            Readiness::Shared => UpdateOutcome::Shared,
-            _ if idle && current.busy => UpdateOutcome::Busy,
-            _ => UpdateOutcome::Committed,
-        })
+        self.stopping(
+            match current.readiness {
+                Readiness::Shared => UpdateOutcome::Shared,
+                _ if idle && current.busy => UpdateOutcome::Busy,
+                _ => UpdateOutcome::Committed,
+            },
+            Stopping::Dropped,
+        )
     }
 
     async fn answer(&self, request: RpcRequest) -> Result<RpcResponse, RpcError> {
@@ -287,7 +300,11 @@ impl MachineService {
         let workspaces = &self.control.workspaces;
         let reply = match rpc::Call::decode(request.method, request.params)? {
             rpc::Call::Version(_) => unreachable!("version dispatch"),
-            rpc::Call::List(()) => rpc::List::reply(&workspaces.list()),
+            // Asked for now, so ask each open workspace what it does now.
+            rpc::Call::List(()) => {
+                workspaces.activities(None).await.map_err(failed)?;
+                rpc::List::reply(&workspaces.list())
+            }
             rpc::Call::Poll(cursor) => {
                 let mut changes = workspaces.changes();
                 let changed = changes.wait_for(|revision| *revision != cursor.revision);

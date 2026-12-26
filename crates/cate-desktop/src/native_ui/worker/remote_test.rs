@@ -8,11 +8,7 @@ use cate_foundation::{
     paths::{DataPaths, WorkspacePaths},
     sha256_hex,
 };
-use cate_protocol::{
-    MachineInstallStatus, VersionInfo,
-    machine_folders::{FolderListing, FolderReply},
-    repository_rpc::LinkedWorktree,
-};
+use cate_protocol::{MachineInstallStatus, VersionInfo, repository_rpc::LinkedWorktree};
 use cate_transport::machine::{MachineTarget, SshTarget};
 use std::{
     fs,
@@ -48,6 +44,11 @@ impl RemoteFixture {
 
 impl Drop for RemoteFixture {
     fn drop(&mut self) {
+        // The daemon of a fixture machine lives on until it is ended.
+        let _ = std::process::Command::new("/usr/bin/pkill")
+            .arg("-f")
+            .arg(format!(" serve .*--data-root {}/", self.0.display()))
+            .status();
         let _ = fs::remove_dir_all(&self.0);
     }
 }
@@ -72,9 +73,7 @@ async fn remote_picker_cancels_inflight_browse_and_opens_exact_saved_workspace()
 shift 6
 [ "$#" -eq 4 ] && [ "$1" = -T ] && [ "$2" = -- ] && [ "$3" = fixture ] || exit 2
 home=${0%/*}
-case "$4" in
-    *" 'slow'") touch "$home/slow-started"; exec /bin/sleep 20 ;;
-esac
+if [ -f "$home/slow-next" ]; then touch "$home/slow-started"; exec /bin/sleep 20; fi
 exec /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$home" /bin/sh -c "$4"
 "#,
         )
@@ -112,11 +111,14 @@ exec /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$home" /bin/sh -c 
             requests.send(Request::OpenMachineFolder(target.clone())).await.unwrap();
             let listing = wait_machine_folder(&mut snapshots, |folder| folder.listing.is_some()).await;
             assert!(!parent_paths.socket().exists());
+            // The next command to the machine does not come back.
+            fs::write(root.join("slow-next"), "").unwrap();
             requests.send(Request::MachineFolder(listing.generation, MachineFolderAction::Browse("slow".into()))).await.unwrap();
             eprintln!("awaiting in-flight launch");
             while !marker.exists() {
                 tokio::time::sleep(Duration::from_millis(15)).await;
             }
+            fs::remove_file(root.join("slow-next")).unwrap();
             requests.send(Request::CloseMachineFolder).await.unwrap();
             snapshots.wait_for(|state| state.machine_folder.is_none()).await.unwrap();
             assert!(matches!(snapshots.borrow().screen, Screen::Welcome));
@@ -162,7 +164,10 @@ exec /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$home" /bin/sh -c 
                 assert_eq!(state.history.listed, std::slice::from_ref(&location));
             }
             eprintln!("workspace synchronized");
-            assert!(paths.socket().exists());
+            // The machine's one daemon serves it, not a runtime of the folder.
+            let daemon = cate_foundation::prepare_machine_socket(&root.join(".cate")).unwrap();
+            assert!(daemon.exists());
+            assert!(!paths.socket().exists());
             requests.send(Request::Back).await.unwrap();
             snapshots.wait_for(|state| matches!(state.screen, Screen::Welcome)).await.unwrap();
             requests.send(Request::SavedWorkspace(location.clone(), SavedWorkspaceAction::Open)).await.unwrap();
@@ -171,9 +176,6 @@ exec /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$home" /bin/sh -c 
             requests.send(Request::AskRuntimeStop(location.clone())).await.unwrap();
             snapshots.wait_for(|state| matches!(&state.screen, Screen::RuntimeStopped { folder, .. } if *folder == location)).await.unwrap();
             eprintln!("stop accepted");
-            while paths.socket().exists() {
-                tokio::time::sleep(Duration::from_millis(15)).await;
-            }
             shutdown.send_replace(true);
         };
         let (result, ()) = tokio::join!(Box::pin(owner.drive(device.workspaces())), Box::pin(actions));
@@ -465,12 +467,8 @@ async fn run_cross_target_machine_install(hold_upload: bool) {
         version: version.clone(),
     })
     .unwrap();
-    let listing = serde_json::to_string(&FolderReply::Listed(FolderListing {
-        path: root.to_str().unwrap().into(),
-        folders: vec!["Project".into()],
-        incomplete: false,
-    }))
-    .unwrap();
+    // The folders are asked from a daemon, which the built engine runs here.
+    let engine = std::env::var("CATE_TEST_ENGINE").expect("inject a fixture engine");
     let mut binary = format!(
         r#"#!/bin/sh
 set -eu
@@ -483,7 +481,7 @@ case "$1" in
             cp -p "$0" "$3/$5/cate-engine"
         fi
         printf '%s\n' '{ready}' ;;
-    machine-folder) printf '%s\n' '{listing}' ;;
+    bridge) HOME="${{3%/.cate}}/machine-home" exec '{engine}' bridge --data-root "$3" ;;
     *) exit 2 ;;
 esac
 "#
@@ -662,8 +660,9 @@ exec /bin/cat "${0%/*}/$asset"
         binary
     );
     let machines = workspaces.ssh_machines().await.unwrap();
+    fs::create_dir_all(root.join("machine-home/Project")).unwrap();
     let listed = remote.browse(&machines, None).await.unwrap();
-    assert_eq!(listed.path, root.to_str().unwrap());
+    assert_eq!(listed.path, root.join("machine-home").to_str().unwrap());
     assert_eq!(listed.folders, ["Project"]);
     fs::remove_file(root.join("binary")).unwrap();
     prepare(Some(catalog)).await.unwrap();

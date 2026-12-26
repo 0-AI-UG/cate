@@ -1,15 +1,16 @@
-//! `cate serve [<path>] [--connect] [--json]` (legacy `cli/serve.ts`): reach
-//! the runtime of a workspace on this machine through the `cate-engine`
-//! installed beside this `cate`, starting it when nothing answers.
+//! `cate serve [<folder>...] [--connect] [--json]` (Electron `cli/serve.ts`):
+//! reach this machine's daemon through the `cate-engine` installed beside this
+//! `cate`, starting it when nothing answers.
 //!
-//! It then does what Share does in the app: trusts the workspace, turns
-//! network access on and prints a pairing code. Running it by hand is the
-//! person's confirmation.
+//! It then does what Share does in the app: adds each folder as a trusted
+//! workspace, turns network access on and prints a pairing code. Running it by
+//! hand is the person's confirmation.
 use cate_foundation::SigningKey;
 use cate_protocol::{
     ClientDeclaration, Compatibility, Message, Reply, RpcMethod, VersionInfo,
     pairing::{PAIRING_WEB_LINK, format_direct_device_key},
     runtime_rpc as rpc, trust_rpc as trust,
+    workspaces_rpc::{self as workspaces, AddOutcome},
 };
 use cate_transport::{Frame, FrameReader, FrameWriter, NegotiatedConnection};
 use qrcodegen::{QrCode, QrCodeEcc};
@@ -38,12 +39,13 @@ const CODE_LIFETIME: Duration = Duration::from_secs(120);
 pub(super) fn command() -> clap::Command {
     use clap::{Arg, ArgAction};
     clap::Command::new("serve")
-        .about("Serve a workspace to paired devices and print a pairing code")
+        .about("Serve this machine to paired devices and print a pairing code")
         .arg(
-            Arg::new("root")
-                .value_name("PATH")
+            Arg::new("folder")
+                .value_name("FOLDER")
+                .action(ArgAction::Append)
                 .value_parser(clap::value_parser!(PathBuf))
-                .help("The workspace folder (default: the current directory)"),
+                .help("A folder to add as a workspace, trusted"),
         )
         .arg(
             Arg::new("connect")
@@ -62,16 +64,17 @@ pub(super) fn command() -> clap::Command {
 pub(super) fn run(args: &clap::ArgMatches) -> ExitCode {
     if std::env::var_os("CATE_TOKEN").is_some() || std::env::var_os("CATE_SOCKET").is_some() {
         eprintln!(
-            "cate serve cannot share the host from a Cate terminal; share the workspace from the app instead"
+            "cate serve cannot run inside a Cate terminal; share this machine from the app instead"
         );
         return ExitCode::FAILURE;
     }
-    let written = args
-        .get_one::<PathBuf>("root")
-        .cloned()
-        .unwrap_or_else(|| PathBuf::from("."));
-    let root = match std::env::current_dir() {
-        Ok(cwd) => cwd.join(written),
+    let folders = match std::env::current_dir() {
+        Ok(cwd) => args
+            .get_many::<PathBuf>("folder")
+            .into_iter()
+            .flatten()
+            .map(|folder| cwd.join(folder))
+            .collect::<Vec<_>>(),
         Err(error) => {
             eprintln!("cate serve: {error}");
             return ExitCode::FAILURE;
@@ -98,7 +101,7 @@ pub(super) fn run(args: &clap::ArgMatches) -> ExitCode {
             return ExitCode::from(EXIT_ENVIRONMENT);
         }
     };
-    let shared = match reach_runtime(&engine, &root, &data_root, args.get_flag("connect")) {
+    let shared = match reach_machine(&engine, &folders, &data_root, args.get_flag("connect")) {
         Ok(shared) => shared,
         Err(problem) => {
             eprintln!("cate serve: {problem}");
@@ -108,7 +111,7 @@ pub(super) fn run(args: &clap::ArgMatches) -> ExitCode {
     if let Some(problem) = shared.problem {
         eprintln!("cate serve: {problem}");
     }
-    match print(&root, &shared, args.get_flag("json")) {
+    match print(&shared, args.get_flag("json")) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("cate serve: {error}");
@@ -118,13 +121,15 @@ pub(super) fn run(args: &clap::ArgMatches) -> ExitCode {
 }
 
 struct Shared {
+    /// The folders added, as the machine names them.
+    folders: Vec<String>,
     code: String,
     expires_at: u128,
     /// Why devices elsewhere cannot use the code yet.
     problem: Option<&'static str>,
 }
 
-fn print(root: &Path, shared: &Shared, json: bool) -> io::Result<()> {
+fn print(shared: &Shared, json: bool) -> io::Result<()> {
     use std::io::Write;
     let uri = format!("{PAIRING_WEB_LINK}{}", shared.code);
     let mut out = io::stdout().lock();
@@ -133,7 +138,7 @@ fn print(root: &Path, shared: &Shared, json: bool) -> io::Result<()> {
             out,
             "{}",
             serde_json::json!({
-                "root": root,
+                "folders": shared.folders,
                 "uri": uri,
                 "code": shared.code,
                 "expiresAt": shared.expires_at,
@@ -141,10 +146,14 @@ fn print(root: &Path, shared: &Shared, json: bool) -> io::Result<()> {
         );
     }
     let qr = QrCode::encode_text(&uri, QrCodeEcc::Low).map_err(io::Error::other)?;
+    let with = if shared.folders.is_empty() {
+        String::new()
+    } else {
+        format!(" with {}", shared.folders.join(", "))
+    };
     writeln!(
         out,
-        "Serving {}\nScan this code in Cate to pair a device:\n\n{}\nOr type the pairing code: {}\nIt works once and expires in {} minutes.",
-        root.display(),
+        "Serving this machine{with}\nScan this code in Cate to pair a device:\n\n{}\nOr type the pairing code: {}\nIt works once and expires in {} minutes.",
         picture(&qr),
         shared.code,
         CODE_LIFETIME.as_secs() / 60,
@@ -188,60 +197,139 @@ fn data_root() -> Result<PathBuf, String> {
     }
 }
 
-/// Runs `cate-engine bridge` on one end of a socket pair and shares the
-/// workspace over the other: its runtime answers, started if it was not.
-fn reach_runtime(
-    engine: &Path,
-    root: &Path,
-    data_root: &Path,
-    anywhere: bool,
-) -> Result<Shared, String> {
-    use std::os::unix::{fs::DirBuilderExt, net::UnixStream};
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(data_root)
-        .map_err(|error| format!("creating {}: {error}", data_root.display()))?;
-    let (ours, theirs) = UnixStream::pair().map_err(|error| error.to_string())?;
-    let stdout = theirs.try_clone().map_err(|error| error.to_string())?;
-    let mut child = Command::new(engine)
-        .arg("bridge")
-        .arg(root)
-        .arg("--data-root")
-        .arg(data_root)
-        .stdin(Stdio::from(std::os::fd::OwnedFd::from(theirs)))
-        .stdout(Stdio::from(std::os::fd::OwnedFd::from(stdout)))
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("starting {}: {error}", engine.display()))?;
-    let shared = share(ours, anywhere);
-    let diagnostics = |child: &mut std::process::Child| {
-        let _ = child.kill();
-        let _ = child.wait();
+/// One `cate-engine bridge` and the end of the socket pair it carries.
+struct Bridge {
+    child: std::process::Child,
+    stream: Option<std::os::unix::net::UnixStream>,
+}
+
+impl Bridge {
+    fn start(engine: &Path, data_root: &Path) -> Result<Self, String> {
+        use std::os::unix::net::UnixStream;
+        let (ours, theirs) = UnixStream::pair().map_err(|error| error.to_string())?;
+        let stdout = theirs.try_clone().map_err(|error| error.to_string())?;
+        let child = Command::new(engine)
+            .arg("bridge")
+            .arg("--data-root")
+            .arg(data_root)
+            .stdin(Stdio::from(std::os::fd::OwnedFd::from(theirs)))
+            .stdout(Stdio::from(std::os::fd::OwnedFd::from(stdout)))
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("starting {}: {error}", engine.display()))?;
+        Ok(Self {
+            child,
+            stream: Some(ours),
+        })
+    }
+
+    /// What the bridge said, once it can end.
+    fn diagnostics(&mut self) -> Option<String> {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
         let mut text = String::new();
-        if let Some(mut stderr) = child.stderr.take() {
+        if let Some(mut stderr) = self.child.stderr.take() {
             let _ = stderr.read_to_string(&mut text);
         }
         text.lines()
             .rev()
             .find(|line| !line.trim().is_empty())
             .map(|line| line.trim().trim_start_matches("cate-engine: ").to_owned())
-    };
-    match shared {
-        Ok(shared) => {
-            // Closing our end ends the bridge; the runtime keeps running for
-            // its idle grace.
-            let _ = child.wait();
-            Ok(shared)
-        }
-        Err(Failure::Refused(message)) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            Err(message)
-        }
-        Err(Failure::Lost(error)) => Err(diagnostics(&mut child)
-            .unwrap_or_else(|| format!("the runtime bridge ended ({error})"))),
     }
+
+    fn explain(&mut self, failure: Failure) -> String {
+        match failure {
+            Failure::Refused(message) => message,
+            Failure::Lost(error) => self
+                .diagnostics()
+                .unwrap_or_else(|| format!("the runtime bridge ended ({error})")),
+        }
+    }
+}
+
+impl Drop for Bridge {
+    fn drop(&mut self) {
+        // Its client closed, which ends it. The daemon keeps running.
+        drop(self.stream.take());
+        let _ = self.child.wait();
+    }
+}
+
+fn reach_machine(
+    engine: &Path,
+    folders: &[PathBuf],
+    data_root: &Path,
+    anywhere: bool,
+) -> Result<Shared, String> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(data_root)
+        .map_err(|error| format!("creating {}: {error}", data_root.display()))?;
+    let folders = folders
+        .iter()
+        .map(|folder| {
+            folder
+                .canonicalize()
+                .map_err(|error| format!("{}: {error}", folder.display()))?
+                .into_os_string()
+                .into_string()
+                .map_err(|_| "a folder's name is not text".to_owned())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    // A key of this run only: Cate serve is no device of the machine.
+    let (key, _) = SigningKey::generate().map_err(|error| error.to_string())?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| error.to_string())?;
+    let mut machine = Bridge::start(engine, data_root)?;
+    let stream = machine.stream.take().expect("a new bridge");
+    let shared = runtime.block_on(async {
+        let mut control = Runtime::connect(stream, &key, None).await?;
+        let mut added = Vec::new();
+        for root in &folders {
+            match control
+                .call::<workspaces::Add>(&workspaces::AddWorkspace { root: root.clone() })
+                .await?
+            {
+                AddOutcome::Added { id } => added.push(id),
+                AddOutcome::Refused { refusal } => {
+                    return Err(Failure::Refused(refusal.to_string()));
+                }
+            }
+        }
+        for id in added {
+            let mut bridge = Bridge::start(engine, data_root).map_err(Failure::Refused)?;
+            let stream = bridge.stream.take().expect("a new bridge");
+            let trusted = async {
+                Runtime::connect(stream, &key, Some(id))
+                    .await?
+                    .trust()
+                    .await
+            }
+            .await;
+            if let Err(failure) = trusted {
+                return Err(Failure::Refused(bridge.explain(failure)));
+            }
+        }
+        let shared = control.share(anywhere).await;
+        if let Some(device_key) = format_direct_device_key(key.public_key())
+            && let Ok(access) = control.call::<rpc::DirectAccess>(&()).await
+        {
+            let forget = rpc::DirectRevokeRequest {
+                epoch: access.epoch,
+                device_key,
+            };
+            // The runtime may hang up before it answers.
+            let _ = control.call::<rpc::RevokeDirectDevice>(&forget).await;
+        }
+        shared
+    });
+    let mut shared = shared.map_err(|failure| machine.explain(failure))?;
+    shared.folders = folders;
+    Ok(shared)
 }
 
 enum Failure {
@@ -254,54 +342,6 @@ impl From<io::Error> for Failure {
     fn from(error: io::Error) -> Self {
         Self::Lost(error)
     }
-}
-
-fn share(stream: std::os::unix::net::UnixStream, anywhere: bool) -> Result<Shared, Failure> {
-    stream.set_nonblocking(true)?;
-    let bind = if anywhere { None } else { same_network() };
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?
-        .block_on(async {
-            // A key of this run only: Cate serve is no device of the workspace.
-            let (key, _) = SigningKey::generate().map_err(io::Error::other)?;
-            let connection = NegotiatedConnection::connect_client(
-                UnixStream::from_std(stream)?,
-                VersionInfo::default(),
-                ClientDeclaration {
-                    public_key: key.public_key().to_vec(),
-                    name: String::from("cate serve"),
-                    features: Vec::new(),
-                },
-                Instant::now() + READY,
-            )
-            .await?;
-            if connection.compatibility() != Compatibility::Compatible {
-                return Err(Failure::Refused(
-                    "the workspace runs with another version of Cate; open it in Cate to update it"
-                        .into(),
-                ));
-            }
-            let (read, write) = connection.into_parts();
-            let mut runtime = Runtime {
-                read,
-                write,
-                last: 0,
-                deadline: Instant::now() + REQUESTS,
-            };
-            let shared = runtime.share(anywhere, bind).await;
-            if let Some(device_key) = format_direct_device_key(key.public_key())
-                && let Ok(access) = runtime.call::<rpc::DirectAccess>(&()).await
-            {
-                let forget = rpc::DirectRevokeRequest {
-                    epoch: access.epoch,
-                    device_key,
-                };
-                // The runtime may hang up before it answers.
-                let _ = runtime.call::<rpc::RevokeDirectDevice>(&forget).await;
-            }
-            shared
-        })
 }
 
 /// Where Nearby listens; a development run may name another address.
@@ -320,11 +360,69 @@ struct Runtime {
 }
 
 impl Runtime {
-    async fn share(
-        &mut self,
-        anywhere: bool,
-        bind: Option<std::net::SocketAddr>,
-    ) -> Result<Shared, Failure> {
+    /// Speak as `key` to the machine, or into its workspace `id`.
+    async fn connect(
+        stream: std::os::unix::net::UnixStream,
+        key: &SigningKey,
+        id: Option<String>,
+    ) -> Result<Self, Failure> {
+        stream.set_nonblocking(true)?;
+        let stream = UnixStream::from_std(stream)?;
+        let declaration = ClientDeclaration {
+            public_key: key.public_key().to_vec(),
+            name: String::from("cate serve"),
+            features: Vec::new(),
+        };
+        let deadline = Instant::now() + READY;
+        let connection = match id {
+            Some(id) => {
+                NegotiatedConnection::connect_workspace(
+                    stream,
+                    VersionInfo::default(),
+                    declaration,
+                    id,
+                    deadline,
+                )
+                .await?
+            }
+            None => {
+                NegotiatedConnection::connect_client(
+                    stream,
+                    VersionInfo::default(),
+                    declaration,
+                    deadline,
+                )
+                .await?
+            }
+        };
+        if connection.compatibility() != Compatibility::Compatible {
+            return Err(Failure::Refused(
+                "this machine runs another version of Cate; open it in Cate to update it".into(),
+            ));
+        }
+        let (read, write) = connection.into_parts();
+        Ok(Self {
+            read,
+            write,
+            last: 0,
+            deadline: Instant::now() + REQUESTS,
+        })
+    }
+
+    async fn trust(&mut self) -> Result<(), Failure> {
+        let trusted = self.call::<trust::Snapshot>(&()).await?;
+        if !trusted.trusted {
+            self.call::<trust::Change>(&trust::TrustChange {
+                expected: trusted.cursor,
+                trusted: true,
+            })
+            .await?;
+        }
+        Ok(())
+    }
+
+    async fn share(&mut self, anywhere: bool) -> Result<Shared, Failure> {
+        let bind = if anywhere { None } else { same_network() };
         let mode = match (anywhere, bind) {
             (true, _) => rpc::DirectNetworkMode::Connect,
             (false, Some(bind)) => rpc::DirectNetworkMode::Direct { bind },
@@ -334,14 +432,6 @@ impl Runtime {
                 ));
             }
         };
-        let trusted = self.call::<trust::Snapshot>(&()).await?;
-        if !trusted.trusted {
-            self.call::<trust::Change>(&trust::TrustChange {
-                expected: trusted.cursor,
-                trusted: true,
-            })
-            .await?;
-        }
         let mut network = self.call::<rpc::DirectNetwork>(&()).await?;
         // Devices stay connected where access is as asked already.
         if network.bound.is_none()
@@ -380,6 +470,7 @@ impl Runtime {
             network = self.call::<rpc::DirectNetwork>(&()).await?;
         }
         Ok(Shared {
+            folders: Vec::new(),
             code: invited.code.clone(),
             expires_at: expires_at.as_millis(),
             problem: network.connect.problem().filter(|_| anywhere),

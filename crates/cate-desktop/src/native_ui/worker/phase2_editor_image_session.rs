@@ -200,8 +200,8 @@ async fn native_editor_buffers_markdown_and_previews_png_without_a_text_buffer()
                     ClientId::new("editor-catalog").unwrap(),
                 );
                 reader
-                    .connect(
-                        paths.socket().as_path(),
+                    .connect_to(
+crate::native_ui::worker::lifecycle_test::served(&paths),
                         ClientDeclaration {
                             public_key: vec![93],
                             name: "private Editor catalog observer".into(),

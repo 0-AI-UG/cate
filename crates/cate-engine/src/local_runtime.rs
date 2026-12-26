@@ -337,7 +337,7 @@ impl LocalRuntime {
             workspace,
             resume_stop: _,
         } = self;
-        let idle_grace = (!link.server).then_some(link.grace);
+        let idle_grace = Some(link.grace);
         machine
             .serve(
                 workspace,

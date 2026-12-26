@@ -250,6 +250,7 @@ fn an_update_names_both_versions_and_two_builds_of_one_version() {
         current: Some(current),
         target: version("2.0.4", "new"),
         failure: None,
+        every_workspace: false,
     };
     assert_eq!(
         control(version("2.0.3", "old")).versions(),

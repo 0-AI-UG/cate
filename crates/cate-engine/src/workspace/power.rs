@@ -279,6 +279,7 @@ pub(crate) async fn follow_demand(
     presence: PresenceOwner,
     mut lifetime: watch::Receiver<rpc::LifetimeSnapshot>,
     demand: watch::Sender<bool>,
+    server: bool,
 ) {
     let mut activity_open = true;
     let mut presence_changes = presence.changes();
@@ -287,11 +288,12 @@ pub(crate) async fn follow_demand(
             let policy = lifetime.borrow_and_update();
             (policy.always_available, policy.activity)
         };
-        let (command_active, agent_active) = {
+        let (command_active, agent_active, program_active) = {
             let lifetime = process_lifetime.borrow_and_update();
             (
                 activity_open && lifetime.command_active,
                 activity_open && lifetime.agent_active,
+                activity_open && lifetime.program_active,
             )
         };
         let attentive_until = if activity.clients {
@@ -300,6 +302,7 @@ pub(crate) async fn follow_demand(
             None
         };
         let requested = always_available
+            || (server && program_active)
             || (activity.agents && agent_active)
             || (activity.commands && command_active)
             || attentive_until.is_some();
@@ -852,7 +855,13 @@ exec /bin/sleep 30
                 },
             });
             let (demand, demanded) = watch::channel(false);
-            tokio::spawn(follow_demand(process_lifetime, presence, lifetime, demand));
+            tokio::spawn(follow_demand(
+                process_lifetime,
+                presence,
+                lifetime,
+                demand,
+                false,
+            ));
             let owner = PowerOwner::start(epoch.clone(), demanded, Computer::default());
             let handle = owner.handle();
             let mut status = handle.subscribe();
