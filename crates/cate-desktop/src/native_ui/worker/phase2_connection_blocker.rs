@@ -469,7 +469,7 @@ async fn the_workspace_worker_starts_the_exact_runtime_published_on_its_stopped_
                     matches!(&state.screen, Screen::RuntimeStopped { folder: shown, .. } if shown == &folder)))
                     .await.expect("explicit native stop did not publish the stopped screen").unwrap();
                 let Screen::RuntimeStopped { stopped, .. } = &shown.screen else { unreachable!() };
-                assert_eq!(read_workspace_stop(&paths).unwrap().as_ref(), Some(stopped));
+                assert!(open_folders(&paths).await.is_empty(), "the computer still has it open");
                 stopped.clone()
             };
             requests.send(Request::StartRuntime(folder.clone(), stopped.clone())).await.unwrap();
@@ -478,7 +478,7 @@ async fn the_workspace_worker_starts_the_exact_runtime_published_on_its_stopped_
                     if shown == &folder && document.layout.as_ref().is_some_and(|layout| layout.epoch != stopped.epoch)
             ))).await;
             assert!(reopened.is_ok(), "Start Runtime did not resume an editable workspace at a new epoch");
-            assert!(read_workspace_stop(&paths).unwrap().is_none());
+            assert_eq!(open_folders(&paths).await, [paths.workspace().to_str().unwrap()]);
             shutdown.send_replace(true);
         };
         let (finished, ()) = tokio::join!(Box::pin(owner.drive(device.workspaces())), actions);

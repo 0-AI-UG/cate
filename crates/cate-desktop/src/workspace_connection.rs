@@ -326,6 +326,11 @@ impl NetworkWorkspaceEndpoint {
         self
     }
 
+    /// The workspace of the computer that connections name.
+    pub(crate) fn named(&self) -> Option<&str> {
+        self.route.workspace.as_deref()
+    }
+
     /// The workspaces of the computer behind the pin; None when the pin is a
     /// folder's own runtime, which has only that folder.
     pub(crate) async fn machine_workspaces(

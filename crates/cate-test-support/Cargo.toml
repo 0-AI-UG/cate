@@ -12,9 +12,11 @@ description = "Dev-only isolated fixtures and process scenarios."
 workspace = true
 
 [dependencies]
+cate-protocol = { path = "../cate-protocol" }
 serde_json.workspace = true
 tokio = { workspace = true, features = ["rt", "time"] }
 
 [target.'cfg(unix)'.dependencies]
+cate-transport = { path = "../cate-transport" }
 tokio = { workspace = true, features = ["net", "process"] }
 
