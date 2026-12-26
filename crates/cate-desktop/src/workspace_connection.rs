@@ -331,6 +331,15 @@ impl NetworkWorkspaceEndpoint {
         self.route.workspace.as_deref()
     }
 
+    /// A connection to the computer itself, which names no workspace.
+    pub(crate) async fn computer(
+        &self,
+        declaration: ClientDeclaration,
+    ) -> io::Result<crate::this_machine::MachineControl> {
+        let control = self.dial(declaration).await?;
+        Ok((*control).into_machine())
+    }
+
     /// The workspaces of the computer behind the pin; None when the pin is a
     /// folder's own runtime, which has only that folder.
     pub(crate) async fn machine_workspaces(
@@ -858,6 +867,16 @@ pub(crate) struct Control {
 }
 
 impl Control {
+    fn into_machine(self) -> crate::this_machine::MachineControl {
+        crate::this_machine::MachineControl::from_parts(
+            self.compatibility,
+            self.version,
+            self.read,
+            self.write,
+            Some(Box::new((self._child, self.network, self.tunnel_lifetime))),
+        )
+    }
+
     pub(crate) fn new<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
         connection: NegotiatedConnection<S>,
         child: Option<Child>,

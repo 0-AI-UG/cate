@@ -25,6 +25,7 @@ crate::rpc::methods! {
 pub const MACHINE_METHODS: &[MethodSpec] = &{
     const RUNTIME: &[MethodSpec] = &[
         <runtime::Leave as RpcMethod>::SPEC,
+        <runtime::Machine as RpcMethod>::SPEC,
         <runtime::StopReadiness as RpcMethod>::SPEC,
         <runtime::CommitIdleStop as RpcMethod>::SPEC,
         <runtime::CommitConfirmedStop as RpcMethod>::SPEC,

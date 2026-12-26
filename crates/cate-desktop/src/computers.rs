@@ -1,0 +1,528 @@
+//! The computers of this device: the list in `cate-client` kept in its
+//! document, and a connection to each computer that follows its workspaces
+//! while it is wanted. Nothing here starts a daemon.
+use crate::{
+    NetworkWorkspaceEndpoint,
+    this_machine::{MachineControl, MachineRoute},
+};
+use cate_client::{
+    ComputerState, ComputerTarget, Computers, ComputersFile, ListedWorkspace, computer_of,
+    id_on_computer, workspace_id_on,
+};
+use cate_foundation::{FileLockMode, JsonStore, PrivateFileLock, retry_file_lock};
+use cate_protocol::{
+    ClientDeclaration, runtime_rpc,
+    workspaces_rpc::{self as rpc, WorkspaceRefusal},
+};
+use std::{
+    collections::BTreeMap,
+    io,
+    path::PathBuf,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
+};
+use tokio::{sync::watch, task::JoinHandle};
+
+const FILE: &str = "computers.json";
+const LOCK: &str = "computers.lock";
+const MAX_BYTES: usize = 4 * 1024 * 1024;
+const LOCK_WAIT: Duration = Duration::from_millis(250);
+/// The waits between the dials of a computer that does not answer: they
+/// double from the first to the longest.
+const FIRST_REDIAL: Duration = Duration::from_millis(250);
+const MAX_REDIAL: Duration = Duration::from_secs(8);
+
+struct Redial(Duration);
+
+impl Redial {
+    /// The wait before the next dial. `reached` says that the last one got
+    /// the list, so an earlier outage no longer counts.
+    fn after(&mut self, reached: bool) -> Duration {
+        if reached {
+            self.0 = FIRST_REDIAL;
+        }
+        let wait = self.0;
+        self.0 = (wait * 2).min(MAX_REDIAL);
+        wait
+    }
+}
+
+/// How to reach the daemon of a computer.
+#[derive(Clone)]
+pub struct ComputerRoute(Route);
+
+#[derive(Clone)]
+enum Route {
+    Machine(Arc<MachineRoute>),
+    Direct(NetworkWorkspaceEndpoint),
+}
+
+impl ComputerRoute {
+    /// This computer's daemon, on its socket.
+    pub fn local(socket: PathBuf) -> Self {
+        Self(Route::Machine(Arc::new(MachineRoute::Local(socket))))
+    }
+
+    /// A paired computer; the endpoint names no workspace.
+    pub fn direct(endpoint: NetworkWorkspaceEndpoint) -> Self {
+        Self(Route::Direct(endpoint))
+    }
+
+    /// A computer over SSH or WSL, through its bridge.
+    pub(crate) fn machine(route: MachineRoute) -> Self {
+        Self(Route::Machine(Arc::new(route)))
+    }
+
+    /// Whether it may be dialled again with nobody asking. SSH may ask for a
+    /// password or a host key, and a dial into WSL starts the distribution,
+    /// so a bridge waits until the person wants its computer.
+    fn redials(&self) -> bool {
+        match &self.0 {
+            Route::Machine(route) => matches!(**route, MachineRoute::Local(_)),
+            Route::Direct(_) => true,
+        }
+    }
+
+    /// What a connection this way refused to say means.
+    fn refused(&self, error: &io::Error) -> ComputerState {
+        let unpaired = matches!(self.0, Route::Direct(_));
+        ComputerState::Refused {
+            message: if unpaired {
+                error.to_string()
+            } else {
+                format!("The computer refused the connection: {error}")
+            },
+            unpaired,
+        }
+    }
+
+    async fn connect(&self, declaration: ClientDeclaration) -> io::Result<MachineControl> {
+        match &self.0 {
+            Route::Machine(route) => Box::pin(route.connect(declaration)).await,
+            Route::Direct(endpoint) => Box::pin(endpoint.computer(declaration)).await,
+        }
+    }
+}
+
+struct Follower {
+    route: ComputerRoute,
+    wake: watch::Sender<()>,
+    task: JoinHandle<()>,
+}
+
+impl Drop for Follower {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+struct Shared {
+    list: Mutex<Computers>,
+    followers: Mutex<BTreeMap<String, Follower>>,
+    changed: watch::Sender<u64>,
+    directory: PathBuf,
+    declaration: ClientDeclaration,
+    /// One write at a time, in the order of the changes.
+    writing: tokio::sync::Mutex<()>,
+}
+
+/// The computers this device knows. Clones reach the same list.
+#[derive(Clone)]
+pub struct ComputerList(Arc<Shared>);
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn store(directory: &std::path::Path) -> io::Result<JsonStore<ComputersFile>> {
+    JsonStore::new(&directory.join(FILE), MAX_BYTES, ComputersFile::valid).map_err(io::Error::other)
+}
+
+impl ComputerList {
+    /// Reads the list kept in the device directory.
+    pub async fn open(directory: PathBuf, declaration: ClientDeclaration) -> io::Result<Self> {
+        let read = directory.clone();
+        let file = tokio::task::spawn_blocking(move || {
+            cate_foundation::prepare_private_directory(&read)?;
+            // A damaged document reads as empty and is left as it is, like
+            // the other documents of the device: no write replaces it.
+            Ok::<_, io::Error>(
+                lease(&read)
+                    .and_then(|_lease| store(&read)?.load_strict().map_err(io::Error::other))
+                    .ok()
+                    .flatten(),
+            )
+        })
+        .await
+        .map_err(io::Error::other)??;
+        Ok(Self(Arc::new(Shared {
+            list: Mutex::new(Computers::new(file.unwrap_or_default(), true)),
+            followers: Mutex::default(),
+            changed: watch::channel(0).0,
+            directory,
+            declaration,
+            writing: tokio::sync::Mutex::new(()),
+        })))
+    }
+
+    /// Counts every change of what the list shows.
+    pub fn subscribe(&self) -> watch::Receiver<u64> {
+        self.0.changed.subscribe()
+    }
+
+    pub fn read<T>(&self, read: impl FnOnce(&Computers) -> T) -> T {
+        read(&locked(&self.0.list))
+    }
+
+    fn publish(&self) {
+        self.0.changed.send_modify(|revision| *revision += 1);
+    }
+
+    /// Changes the list and writes what has to stay. The change holds when
+    /// the write fails; the next change writes it.
+    pub async fn edit<T>(&self, edit: impl FnOnce(&mut Computers) -> T) -> io::Result<T> {
+        let _order = self.0.writing.lock().await;
+        let (result, written) = {
+            let mut list = locked(&self.0.list);
+            let result = edit(&mut list);
+            (result, list.take_changed())
+        };
+        self.publish();
+        if let Some(file) = written {
+            let directory = self.0.directory.clone();
+            let saved = tokio::task::spawn_blocking(move || {
+                let _lease = lease(&directory)?;
+                let mut store = store(&directory)?;
+                store.load_strict().map_err(io::Error::other)?;
+                store.save(&file).map_err(io::Error::other)
+            })
+            .await
+            .map_err(io::Error::other)
+            .and_then(|saved| saved);
+            if let Err(error) = saved {
+                locked(&self.0.list).not_written();
+                return Err(error);
+            }
+        }
+        Ok(result)
+    }
+
+    /// Adds a computer and returns its key.
+    pub async fn add(&self, target: ComputerTarget) -> String {
+        let key = target.key();
+        // Unwritten, it is still here to use; the next change writes it.
+        let _ = self.edit(|list| list.add(target)).await;
+        key
+    }
+
+    /// Leaves the computer and drops it. Its workspaces stay on it.
+    pub async fn forget(&self, key: &str) -> io::Result<bool> {
+        locked(&self.0.followers).remove(key);
+        self.edit(|list| list.forget(key)).await
+    }
+
+    /// Keeps the list of the computer `key` current over `route`. A computer
+    /// followed already dials again at once, over the new way when it changed.
+    pub fn follow(&self, key: &str, route: ComputerRoute) {
+        let mut followers = locked(&self.0.followers);
+        let (wake, asked) = watch::channel(());
+        let list = Arc::downgrade(&self.0);
+        let task = tokio::spawn(follow(list, key.to_owned(), route.clone(), asked));
+        followers.insert(key.to_owned(), Follower { route, wake, task });
+    }
+
+    /// Dials a computer that is down, because the person wants it.
+    pub fn wake(&self, key: &str) {
+        if let Some(follower) = locked(&self.0.followers).get(key) {
+            follower.wake.send_replace(());
+        }
+    }
+
+    pub fn followed(&self, key: &str) -> bool {
+        locked(&self.0.followers).contains_key(key)
+    }
+
+    fn route(&self, key: &str) -> io::Result<ComputerRoute> {
+        let list = locked(&self.0.list);
+        let followers = locked(&self.0.followers);
+        followers
+            .get(key)
+            .filter(|_| list.computer(key).is_some_and(|computer| computer.live))
+            .map(|follower| follower.route.clone())
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotConnected,
+                    "The computer is not connected.",
+                )
+            })
+    }
+
+    async fn call<M: cate_protocol::RpcMethod>(
+        &self,
+        key: &str,
+        params: &M::Params,
+    ) -> io::Result<M::Output> {
+        let route = self.route(key)?;
+        let mut machine = route.connect(self.0.declaration.clone()).await?;
+        let output = machine.call::<M>(params).await;
+        machine.leave().await;
+        output
+    }
+
+    /// Makes a folder of a computer a workspace there and returns its id here,
+    /// or why the computer does not take it.
+    pub async fn add_folder(
+        &self,
+        key: &str,
+        root: &str,
+    ) -> io::Result<Result<String, WorkspaceRefusal>> {
+        let added = self
+            .call::<rpc::Add>(key, &rpc::AddWorkspace { root: root.into() })
+            .await?;
+        self.wake(key);
+        Ok(match added {
+            rpc::AddOutcome::Added { id } => Ok(workspace_id_on(key, &id)),
+            rpc::AddOutcome::Refused { refusal } => Err(refusal),
+        })
+    }
+
+    /// Renames it for everyone, only while its computer is connected.
+    pub async fn rename(&self, workspace: &str, name: &str) -> io::Result<()> {
+        let params = rpc::RenameWorkspace {
+            id: id_on_computer(workspace).into(),
+            name: name.into(),
+        };
+        self.call::<rpc::Rename>(computer_of(workspace), &params)
+            .await
+    }
+
+    /// Closes it for everyone and takes it off its computer's list; its files
+    /// stay.
+    pub async fn remove(&self, workspace: &str) -> io::Result<()> {
+        let params = rpc::RemoveWorkspace {
+            id: id_on_computer(workspace).into(),
+            stop: true,
+        };
+        self.call::<rpc::Remove>(computer_of(workspace), &params)
+            .await
+    }
+
+    /// Closes it on its computer for everyone.
+    pub async fn stop(&self, workspace: &str) -> io::Result<()> {
+        let params = rpc::CloseWorkspace {
+            id: id_on_computer(workspace).into(),
+        };
+        self.call::<rpc::Close>(computer_of(workspace), &params)
+            .await
+    }
+
+    /// What leaving it would do for this device.
+    pub async fn when_left(&self, workspace: &str) -> io::Result<runtime_rpc::LeaveOutcome> {
+        let params = rpc::LeaveQuery {
+            id: Some(id_on_computer(workspace).into()),
+        };
+        self.call::<rpc::WhenLeft>(computer_of(workspace), &params)
+            .await
+    }
+
+    /// The rows of every computer, in sidebar order.
+    pub fn entries(&self) -> Vec<ListedWorkspace> {
+        self.read(Computers::entries)
+    }
+}
+
+fn lease(directory: &std::path::Path) -> io::Result<PrivateFileLock> {
+    retry_file_lock(LOCK_WAIT, || {
+        PrivateFileLock::try_acquire(&directory.join(LOCK), FileLockMode::Exclusive)
+    })
+}
+
+async fn follow(
+    shared: std::sync::Weak<Shared>,
+    key: String,
+    route: ComputerRoute,
+    mut asked: watch::Receiver<()>,
+) {
+    let mut redial = Redial(FIRST_REDIAL);
+    let mut last_seen = None;
+    loop {
+        let Some(list) = shared.upgrade().map(ComputerList) else {
+            return;
+        };
+        list.state(&key, ComputerState::Connecting);
+        let declaration = list.0.declaration.clone();
+        drop(list);
+        let before = last_seen;
+        let ended = watch_list(&shared, &key, &route, declaration, &mut last_seen).await;
+        // What was asked while this dial or connection lasted is answered.
+        asked.mark_unchanged();
+        let wait = redial.after(last_seen != before);
+        let Some(list) = shared.upgrade().map(ComputerList) else {
+            return;
+        };
+        let state = match ended {
+            Ok(Some(version)) => ComputerState::Incompatible { version },
+            Ok(None) => return,
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => route.refused(&error),
+            Err(error) => ComputerState::Offline {
+                last_seen,
+                error: Some(error.to_string()),
+            },
+        };
+        list.state(&key, state);
+        drop(list);
+        let woken = if route.redials() {
+            tokio::time::timeout(wait, asked.changed()).await
+        } else {
+            Ok(asked.changed().await)
+        };
+        match woken {
+            // Nothing can ask any more.
+            Ok(Err(_)) => return,
+            Ok(Ok(())) => redial = Redial(FIRST_REDIAL),
+            Err(_) => {}
+        }
+    }
+}
+
+impl ComputerList {
+    fn state(&self, key: &str, state: ComputerState) {
+        locked(&self.0.list).set_state(key, Some(state));
+        self.publish();
+    }
+}
+
+/// Reports what the computer says until the connection ends. Ok with a version
+/// when it speaks another protocol; None when the list is gone.
+async fn watch_list(
+    shared: &std::sync::Weak<Shared>,
+    key: &str,
+    route: &ComputerRoute,
+    declaration: ClientDeclaration,
+    last_seen: &mut Option<Instant>,
+) -> io::Result<Option<String>> {
+    let mut machine = route.connect(declaration).await?;
+    if !machine.compatible() {
+        return Ok(Some(machine.version().product.clone()));
+    }
+    // The list is all this connection is for: when it ends, nothing was lost
+    // that a daemon should wait for.
+    let _ = machine.try_call::<runtime_rpc::Leave>(&()).await?;
+    let host = machine.try_call::<runtime_rpc::Machine>(&()).await?;
+    let mut listed = machine.call::<rpc::List>(&()).await?;
+    loop {
+        *last_seen = Some(Instant::now());
+        let Some(list) = shared.upgrade().map(ComputerList) else {
+            return Ok(None);
+        };
+        let revision = listed.revision;
+        // A list that cannot be written is still what the computer says.
+        let _ = list
+            .edit(|list| {
+                list.set_state(key, Some(ComputerState::Connected));
+                list.learned(
+                    key,
+                    host.as_ref().and_then(runtime_rpc::RuntimeMachine::name),
+                );
+                list.received(key, &listed.workspaces);
+            })
+            .await;
+        drop(list);
+        listed = machine
+            .call::<rpc::Poll>(&rpc::WorkspaceListCursor { revision })
+            .await?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::machine_workspace::MachineWorkspaceEndpoint;
+    use cate_test_support::TestRun;
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    async fn until(mut done: impl FnMut() -> bool) {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while !done() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the follower did not get there");
+    }
+
+    #[tokio::test]
+    async fn a_computer_over_ssh_is_dialled_again_only_when_asked() {
+        let run = TestRun::new().unwrap();
+        let dials = run.root().join("dials");
+        let launcher = run.root().join("ssh");
+        fs::write(
+            &launcher,
+            format!("#!/bin/sh\necho dial >> '{}'\nexit 255\n", dials.display()),
+        )
+        .unwrap();
+        fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
+        let identity = crate::DeviceIdentity::open(run.root().join("device"))
+            .await
+            .unwrap();
+        let declaration = identity.declaration("test".into(), Vec::new()).unwrap();
+        let list = ComputerList::open(run.root().join("device"), declaration)
+            .await
+            .unwrap();
+        let key = list
+            .add(ComputerTarget::Ssh {
+                command: "ssh fixture".into(),
+            })
+            .await;
+        list.follow(
+            &key,
+            ComputerRoute::machine(MachineRoute::Bridge(Box::new(MachineWorkspaceEndpoint {
+                target: cate_transport::machine::MachineTarget::Ssh("fixture".parse().unwrap()),
+                launcher,
+                bootstrap: "/bin/sh".into(),
+                askpass: None,
+                workspace: "w".into(),
+                data_root: "/tmp".into(),
+            }))),
+        );
+        let count = || fs::read_to_string(&dials).map_or(0, |text| text.lines().count());
+        let offline = || {
+            list.read(|list| {
+                matches!(
+                    list.computer(&key).unwrap().state,
+                    Some(ComputerState::Offline { .. })
+                )
+            })
+        };
+        until(|| count() == 1 && offline()).await;
+        // Longer than the first two waits of a computer that redials.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(count(), 1);
+        list.wake(&key);
+        until(|| count() == 2 && offline()).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(count(), 2);
+    }
+
+    #[test]
+    fn redials_slow_down_until_the_list_was_received_again() {
+        let mut redial = Redial(FIRST_REDIAL);
+        let waits: Vec<_> = (0..8).map(|_| redial.after(false).as_millis()).collect();
+        assert_eq!(waits, [250, 500, 1000, 2000, 4000, 8000, 8000, 8000]);
+        assert_eq!(redial.after(true), FIRST_REDIAL);
+        assert_eq!(redial.after(false), FIRST_REDIAL * 2);
+    }
+
+    #[test]
+    fn only_a_paired_computer_is_said_to_have_unpaired() {
+        let error = io::Error::new(io::ErrorKind::PermissionDenied, "no");
+        let local = ComputerRoute::local("/tmp/none".into());
+        assert_eq!(
+            local.refused(&error),
+            ComputerState::Refused {
+                message: "The computer refused the connection: no".into(),
+                unpaired: false,
+            }
+        );
+    }
+}

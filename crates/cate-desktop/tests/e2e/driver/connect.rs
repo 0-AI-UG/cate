@@ -142,6 +142,16 @@ fn another_computer_joins_works_and_is_removed_through_the_service() {
     guest.wait_within(Duration::from_secs(30), "the joined workspace", |app| {
         app.find("AXGroup", "Open a surface")
     });
+    // The guest keeps the computer in its list, with what it says it has.
+    let kept = guest.fixture.root().join("device/computers.json");
+    guest.wait_for("the computer in the list", |_| {
+        let list: serde_json::Value = serde_json::from_slice(&fs::read(&kept).ok()?).ok()?;
+        let computers = list["computers"].as_array()?;
+        computers
+            .iter()
+            .find(|one| one["target"]["kind"] == "paired")
+            .and_then(|one| one["workspaces"].as_array()?.first().cloned())
+    });
 
     // Its terminal runs on the other machine.
     guest.click("AXButton", "Terminal");

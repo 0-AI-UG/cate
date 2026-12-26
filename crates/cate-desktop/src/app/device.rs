@@ -238,12 +238,14 @@ impl DesktopDevice {
             })
             .transpose()?;
         let history = DeviceWorkspaceHistory::new(data.device.clone());
+        let computers = crate::ComputerList::open(data.device.clone(), declaration.clone()).await?;
         let workspaces = DesktopWorkspaces {
             closed: false,
             connection_hints: super::ConnectionHints::default(),
             machine_setups: MachineSetups::default(),
             reconnects_running: Default::default(),
             history,
+            computers,
             data,
             pins,
             identity,
@@ -261,6 +263,7 @@ impl DesktopDevice {
             bundled_engine: config.bundled_engine,
             feed_updates: feed.as_ref().map(EngineFeedPoller::subscribe),
         };
+        workspaces.start_computers().await?;
         Ok(Self {
             workspaces,
             feed,
@@ -366,6 +369,7 @@ pub struct DesktopWorkspaces {
     reconnects_running: std::sync::atomic::AtomicBool,
     machine_setups: MachineSetups,
     history: DeviceWorkspaceHistory,
+    computers: crate::ComputerList,
     data: DataPaths,
     pins: DeviceEnginePins,
     identity: DeviceIdentity,
@@ -703,6 +707,11 @@ impl DesktopWorkspaces {
         scope.directory(&self.data.device)
     }
 
+    /// The computers this device knows, with their workspaces.
+    pub fn computers(&self) -> &crate::ComputerList {
+        &self.computers
+    }
+
     pub fn history(&self) -> &DeviceWorkspaceHistory {
         &self.history
     }
@@ -877,6 +886,7 @@ impl DesktopWorkspaces {
     ) -> Result<(NetworkWorkspaceEndpoint, DirectPairingPin), DocumentTransportError> {
         self.ensure_open()?;
         let scope = invitation.workspace;
+        let (runtime_key, direct) = (invitation.runtime_key, invitation.direct);
         let (endpoint, pin) = join_direct_workspace_for(
             self.direct_pairing_directory(scope),
             direct_bind(invitation.direct),
@@ -890,7 +900,89 @@ impl DesktopWorkspaces {
         self.history
             .remember_direct(scope, pin.clone(), false)
             .await?;
+        let key = self
+            .computers
+            .add(cate_client::ComputerTarget::Paired {
+                scope,
+                runtime_key: runtime_key.to_vec(),
+                direct,
+            })
+            .await;
+        self.follow_paired(&key, scope).await?;
         Ok((endpoint, pin))
+    }
+
+    /// Follows this computer and the ones this device paired with. A computer
+    /// it runs commands on may ask for a password: it is dialled when a
+    /// workspace of it is opened.
+    async fn start_computers(&self) -> io::Result<()> {
+        self.computers.follow(
+            cate_client::THIS_COMPUTER,
+            crate::ComputerRoute::local(self.data.machine_socket()),
+        );
+        let paired = self.computers.read(|list| {
+            list.file()
+                .computers
+                .iter()
+                .filter_map(|one| match one.target {
+                    cate_client::ComputerTarget::Paired { scope, .. } => {
+                        Some((one.target.key(), scope))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        });
+        for (key, scope) in paired {
+            // One whose pairing is unreadable shows its last list.
+            let _ = self.follow_paired(&key, scope).await;
+        }
+        Ok(())
+    }
+
+    /// Lists a computer it runs commands on once it answered, and follows it.
+    async fn follow_machine(
+        &self,
+        target: &cate_transport::machine::MachineTarget,
+        route: crate::machine_workspace::MachineWorkspaceEndpoint,
+    ) -> io::Result<()> {
+        use cate_transport::machine::MachineTarget;
+        let target = match target {
+            MachineTarget::Ssh(target) => cate_client::ComputerTarget::Ssh {
+                command: target.format_command()?,
+            },
+            MachineTarget::Wsl { distribution } => cate_client::ComputerTarget::Wsl {
+                distribution: distribution.clone(),
+            },
+        };
+        let key = self.computers.add(target).await;
+        if self.computers.followed(&key) {
+            self.computers.wake(&key);
+        } else {
+            self.computers.follow(
+                &key,
+                crate::ComputerRoute::machine(crate::this_machine::MachineRoute::Bridge(Box::new(
+                    route,
+                ))),
+            );
+        }
+        Ok(())
+    }
+
+    /// Follows the list of a paired computer over the way it was paired.
+    async fn follow_paired(&self, key: &str, scope: [u8; 32]) -> io::Result<()> {
+        let restored = restore_direct_workspace_for(
+            self.direct_pairing_directory(scope),
+            None,
+            scope,
+            &self.identity,
+            self.ways.clone(),
+        )
+        .await?;
+        if let Some((endpoint, _)) = restored {
+            self.computers
+                .follow(key, crate::ComputerRoute::direct(endpoint.naming(None)));
+        }
+        Ok(())
     }
 
     fn direct_pairing_directory(&self, scope: [u8; 32]) -> PathBuf {
@@ -1097,6 +1189,7 @@ impl DesktopWorkspaces {
         .map_err(|_| {
             io::Error::new(io::ErrorKind::TimedOut, "machine recovery startup deadline")
         })??;
+        let route = machine.endpoint(&folder, data_root.clone());
         let mut workspace = Box::pin(machine.open_workspace_for(
             folder,
             data_root,
@@ -1105,6 +1198,7 @@ impl DesktopWorkspaces {
             deadline,
         ))
         .await?;
+        self.follow_machine(machine.target(), route).await?;
         let history = self.history.clone();
         workspace.track_history(async move { history.remember_open(location).await });
         Ok(workspace)

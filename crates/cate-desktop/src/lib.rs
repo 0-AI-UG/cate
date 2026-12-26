@@ -64,6 +64,10 @@ pub use app::{OpenConnection, OpenSharing, OpenWorkspace, OpenWorkspaces};
 #[cfg(unix)]
 pub use app::{ShortcutPreferences, StoredShortcut};
 #[cfg(unix)]
+mod computers;
+#[cfg(unix)]
+pub use computers::{ComputerList, ComputerRoute};
+#[cfg(unix)]
 mod device_identity;
 #[cfg(unix)]
 mod engine_feed_poller;
