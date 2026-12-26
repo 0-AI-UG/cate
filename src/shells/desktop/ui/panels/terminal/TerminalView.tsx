@@ -8,8 +8,7 @@
 // The xterm and its stream outlive the view for a while (parts/liveTerminal), so
 // coming back to a workspace shows them as they are now.
 //
-// The xterm has the PTY's grid (parts/grid); a Fit button fits the PTY to
-// this view when it fits another.
+// The xterm has this view's grid (parts/grid); Fit sizes the PTY to it.
 
 import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
@@ -60,8 +59,8 @@ export default function TerminalView({
   const xtermRef = useRef<TerminalXterm | null>(null)
   const liveRef = useRef<LiveTerminal | null>(null)
   const bindingRef = useRef<TerminalBinding | null>(null)
-  /** Sizes the PTY to the panel (the grid, below). */
-  const fitRef = useRef<() => void>(() => {})
+  /** Tells the panel's grid (the grid, below). */
+  const fitRef = useRef<(take?: boolean) => void>(() => {})
   const snapshotRef = useRef(snapshot)
   snapshotRef.current = snapshot
   const [ready, setReady] = useState(false)
@@ -103,7 +102,7 @@ export default function TerminalView({
     liveRef.current = live
     xtermRef.current = xterm
     const unregister = registerTerminalView(workspaceId, panelId, {
-      fit: () => fitRef.current(),
+      fit: () => fitRef.current(true),
       resetRendering: () => xterm.resetRendering(),
     })
     const unregisterPaste = registerPanelPaste(workspaceId, panelId, (text) => {
@@ -226,8 +225,7 @@ export default function TerminalView({
   }, [zoom])
 
   // ---- The grid ----------------------------------------------------------------
-  // The xterm has the PTY's grid; the panel fits the PTY to its own grid
-  // (parts/grid). Another view's grid is scaled or letterboxed into the panel.
+  // The panel tells its grid and draws the one it is told (parts/grid).
 
   const grid = useTerminalGrid({
     ready,

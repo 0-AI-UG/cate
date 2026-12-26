@@ -78,6 +78,10 @@ it('the agent status line squeezes the view and leaves the PTY its grid', async 
     panel.size.width = area.size.width = 600
     await resize()
     await settled(() => expect(fit).toHaveBeenLastCalledWith({ cols: 60, rows: 20 }))
+
+    // Asked for by the person, the panel's grid takes the PTY.
+    await act(async () => grid.fit(true))
+    expect(fit).toHaveBeenLastCalledWith({ cols: 60, rows: 20 }, true)
   } finally {
     await act(async () => root.unmount())
   }

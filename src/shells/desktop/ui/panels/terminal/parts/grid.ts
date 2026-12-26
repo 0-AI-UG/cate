@@ -1,8 +1,9 @@
-// The terminal view's grid. The xterm always has the PTY's grid: the grid the
-// last fit asked for, from any client (services/terminal). The view fits the
-// PTY to its panel whenever the panel's grid changes, on each new PTY and on
-// request (the tab menu); when another client fitted it since, the render box
-// takes the PTY's grid, scaled down to the panel while it is bigger.
+// The terminal view's grid. The view tells the terminal service the grid its
+// panel holds (whenever it changes, on each new PTY and on request from the
+// tab menu) and draws the grid it is told back: its own, so every client sees
+// the program at its own size. Where the two differ (the agent status line, a
+// fit not yet answered) the render box takes the told grid, scaled down to the
+// panel while it is bigger.
 
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { BindTerminalOptions, TerminalBinding } from '@services/terminal/client'
@@ -53,10 +54,10 @@ export interface TerminalGridDeps {
 }
 
 export interface TerminalGrid {
-  /** What `bindTerminal` needs: the PTY's grid. */
+  /** What `bindTerminal` needs: the grid to draw. */
   bindingOptions(xterm: TerminalXterm): Required<Pick<BindTerminalOptions, 'onSize'>>
-  /** Sizes the PTY to the panel. */
-  fit(): void
+  /** Tells the panel's grid; `take` sizes the PTY to it. */
+  fit(take?: boolean): void
   /** Null while the render box fills the panel. */
   layout: GridLayout | null
 }
@@ -79,9 +80,9 @@ export function useTerminalGrid(deps: TerminalGridDeps): TerminalGrid {
     return xterm.current.gridFor({ width: box.clientWidth * scale.w, height: box.clientHeight * scale.h })
   }
 
-  const fit = (): void => {
+  const fit = (take = false): void => {
     const next = measure()
-    if (next) binding.current?.fit(next)
+    if (next) binding.current?.fit(next, take)
   }
 
   // Fit the PTY to the panel's grid when it changes.
