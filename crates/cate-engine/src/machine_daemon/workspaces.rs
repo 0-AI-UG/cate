@@ -25,13 +25,18 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::{
+    sync::{mpsc, oneshot, watch},
+    task::JoinSet,
+};
 
 /// How long whoever closes a workspace waits for it. It stays open, and its
 /// folder taken, until it did close.
 const CLOSE: Duration = Duration::from_secs(25);
 /// Connections handed to a workspace and not yet taken.
 const HANDED: usize = 64;
+/// How long an open workspace has to say what holds now.
+const ANSWER: Duration = Duration::from_millis(400);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -166,6 +171,50 @@ impl Workspaces {
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.0.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Workspaces that are open, opening or closing.
+    pub(super) fn open_count(&self) -> usize {
+        self.state().open.len()
+    }
+
+    /// What holds now in the open workspace `id`, or in each one. One too
+    /// busy to answer is taken at its last word.
+    pub(super) async fn activities(&self, id: Option<&str>) -> Result<Vec<Activity>, Failure> {
+        let open: Vec<Slot> = {
+            let state = self.state();
+            if let Some(id) = id
+                && !state.listed.workspaces.iter().any(|entry| entry.id == id)
+            {
+                return Err(Failure::NotListed);
+            }
+            state
+                .open
+                .iter()
+                .filter(|(open, _)| id.is_none_or(|id| id == open.as_str()))
+                .map(|(_, slot)| slot.clone())
+                .collect()
+        };
+        let mut asked = JoinSet::new();
+        for slot in open {
+            asked.spawn(async move {
+                let (ask, answer) = oneshot::channel();
+                let fresh = async {
+                    slot.asks.send(ask).await.ok()?;
+                    answer.await.ok()
+                };
+                match tokio::time::timeout(ANSWER, fresh).await {
+                    Ok(Some(activity)) => activity,
+                    _ => slot.activity.borrow().clone(),
+                }
+            });
+        }
+        Ok(asked.join_all().await)
+    }
+
+    /// Refuse to open anything from now on: the daemon stops.
+    pub(super) fn freeze(&self) {
+        self.state().stopped = true;
     }
 
     pub(super) fn changes(&self) -> watch::Receiver<u64> {
@@ -357,7 +406,12 @@ impl Workspaces {
             .map_err(|_| Failure::Conflict(still_closing(&name)))
     }
 
-    pub(super) async fn close_all(&self) {
+    pub(super) async fn close_all(&self, told: bool) {
+        let closing = if told {
+            Closing::Closed
+        } else {
+            Closing::Machine
+        };
         let ended: Vec<_> = {
             let mut state = self.state();
             state.stopped = true;
@@ -366,7 +420,7 @@ impl Workspaces {
                 .values()
                 .map(|slot| {
                     slot.close
-                        .send_if_modified(|closing| closing.replace(Closing::Machine).is_none());
+                        .send_if_modified(|current| current.replace(closing).is_none());
                     slot.ended.clone()
                 })
                 .collect()

@@ -305,6 +305,7 @@ impl Machine {
                 departures,
                 leaving_lifetime,
                 stops_when_idle: idle_grace.is_some(),
+                machine_hosted: hosted,
                 github_credential,
                 git_identity,
                 browser_passwords,

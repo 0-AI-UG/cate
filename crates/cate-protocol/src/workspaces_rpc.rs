@@ -1,5 +1,8 @@
 //! The workspaces of a machine, on the daemon's one socket.
-use crate::runtime_rpc::RunningWork;
+use crate::{
+    MethodSpec, RpcMethod,
+    runtime_rpc::{self as runtime, LeaveOutcome, RunningWork},
+};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -11,7 +14,39 @@ crate::rpc::methods! {
     Rename, RENAME, "workspaces.rename", RenameWorkspace => (), Workspace, 5000;
     Remove, REMOVE, "workspaces.remove", RemoveWorkspace => (), Workspace, 30000;
     Close, CLOSE, "workspaces.close", CloseWorkspace => (), Workspace, 30000;
+    WhenLeft, WHEN_LEFT, "workspaces.whenLeft", LeaveQuery => LeaveOutcome, Workspace, 5000;
 }
+
+/// Everything a connection on the machine itself may call: the workspaces,
+/// and what of the runtime belongs to the computer.
+pub const MACHINE_METHODS: &[MethodSpec] = &{
+    const RUNTIME: &[MethodSpec] = &[
+        <runtime::Leave as RpcMethod>::SPEC,
+        <runtime::StopReadiness as RpcMethod>::SPEC,
+        <runtime::CommitIdleStop as RpcMethod>::SPEC,
+        <runtime::CommitConfirmedStop as RpcMethod>::SPEC,
+        <runtime::UpdateReadiness as RpcMethod>::SPEC,
+        <runtime::CommitIdleUpdate as RpcMethod>::SPEC,
+        <runtime::CommitConfirmedUpdate as RpcMethod>::SPEC,
+        <runtime::RepairReadiness as RpcMethod>::SPEC,
+        <runtime::CommitIdleRepair as RpcMethod>::SPEC,
+        <runtime::CommitConfirmedRepair as RpcMethod>::SPEC,
+        <runtime::PowerStatus as RpcMethod>::SPEC,
+        <runtime::PollPowerStatus as RpcMethod>::SPEC,
+        <runtime::SetKeepAwake as RpcMethod>::SPEC,
+    ];
+    let mut all = [crate::api::VERSION_METHOD; METHODS.len() + RUNTIME.len()];
+    let mut index = 0;
+    while index < all.len() {
+        all[index] = if index < METHODS.len() {
+            METHODS[index]
+        } else {
+            RUNTIME[index - METHODS.len()]
+        };
+        index += 1;
+    }
+    all
+};
 
 /// The longest name of a workspace, in bytes.
 pub const MAX_WORKSPACE_NAME: usize = 255;
@@ -93,6 +128,14 @@ pub struct RemoveWorkspace {
 #[serde(deny_unknown_fields)]
 pub struct CloseWorkspace {
     pub id: String,
+}
+
+/// What leaving `id` would do for the calling device, or without it leaving
+/// every workspace that device is in.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LeaveQuery {
+    pub id: Option<String>,
 }
 
 /// A workspace's identity on its machine: 32 lowercase hex digits.

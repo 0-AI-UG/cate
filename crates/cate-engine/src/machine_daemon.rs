@@ -8,6 +8,7 @@ use crate::{
     server::{Answered, hook_peer},
     workspace::PowerOwner,
 };
+use cate_foundation::device_id;
 use cate_protocol::{Compatibility, VersionInfo, workspaces_rpc::WorkspaceRefusal};
 use cate_transport::{Admission, Greeting, RpcSession};
 use std::{
@@ -15,13 +16,14 @@ use std::{
     io,
     path::{Path, PathBuf},
     pin::Pin,
-    sync::Arc,
+    sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 use tokio::{net::UnixStream, sync::watch, task::JoinSet, time::Instant};
 
 mod methods;
 mod workspaces;
+use methods::Control;
 use workspaces::Workspaces;
 
 /// A composition under way, on the workspace's own thread.
@@ -38,6 +40,8 @@ const HELLO: Duration = Duration::from_secs(5);
 /// How long a workspace and the daemon stay once a connection dropped: it may
 /// come back after sleep, a network change or a restarting app.
 const GRACE: Duration = Duration::from_secs(5 * 60);
+/// How long the daemon stays once its last client left on purpose.
+const LEFT_GRACE: Duration = Duration::from_secs(2);
 
 /// The bound daemon. Binding is being this machine's only one.
 pub struct MachineDaemon {
@@ -77,14 +81,16 @@ impl MachineDaemon {
         self
     }
 
-    /// Serve until `shutdown`, then close every open workspace.
+    /// Serve until `shutdown`, a stop someone asked for or nothing holding
+    /// the daemon any longer, then close every open workspace.
     pub async fn serve(
         self,
         compose: ComposeWorkspace,
         shutdown: impl Future<Output = ()>,
     ) -> io::Result<()> {
         let (kept, demanded) = watch::channel(false);
-        let power = PowerOwner::start(OsEpochSource.fresh_epoch()?, demanded, self.keep_awake);
+        let epoch = OsEpochSource.fresh_epoch()?;
+        let power = PowerOwner::start(epoch.clone(), demanded, self.keep_awake);
         let link = MachineLink {
             socket: self.socket.data.machine_socket(),
             power: power.handle(),
@@ -92,18 +98,23 @@ impl MachineDaemon {
             grace: self.grace,
         };
         let workspaces = Workspaces::open(self.socket.data.clone(), compose, link, kept).await?;
-        let (stopping, stopped) = watch::channel(false);
+        let control = Control::new(workspaces.clone(), power.handle(), epoch, self.server);
+        let (stopping, stopped) = watch::channel(Stopping::No);
         let mut connections = JoinSet::new();
-        tokio::pin!(shutdown);
+        let mut stop = control.stop.subscribe();
+        let idle = idle(&control, self.grace);
+        tokio::pin!(shutdown, idle);
         let result = loop {
             tokio::select! {
                 biased;
-                () = &mut shutdown => break Ok(()),
+                () = &mut shutdown => break Ok(Stopping::Dropped),
+                Ok(_) = stop.wait_for(|stop| *stop) => break Ok(Stopping::Asked),
+                () = &mut idle => break Ok(Stopping::Dropped),
                 Some(_) = connections.join_next() => {}
                 accepted = self.socket.listener.accept() => match accepted {
                     Ok(stream) => {
                         if connections.len() < MAX_CONNECTIONS {
-                            connections.spawn(connection(stream, workspaces.clone(), stopped.clone()));
+                            connections.spawn(connection(stream, control.clone(), stopped.clone()));
                         }
                     }
                     Err(error) if matches!(error.kind(),
@@ -115,11 +126,48 @@ impl MachineDaemon {
                 },
             }
         };
-        stopping.send_replace(true);
-        workspaces.close_all().await;
+        let how = *result.as_ref().unwrap_or(&Stopping::Dropped);
+        stopping.send_replace(how);
+        workspaces.close_all(how == Stopping::Asked).await;
         while connections.join_next().await.is_some() {}
         let released = power.shutdown().await;
-        result.and(released)
+        result.map(drop).and(released)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stopping {
+    No,
+    /// Connections just end: their clients come back.
+    Dropped,
+    /// Someone asked for it, and the clients are told.
+    Asked,
+}
+
+/// Resolves once no client is on the machine, no workspace is open and no
+/// keep-awake request holds the daemon, after the grace period.
+async fn idle(control: &Control, grace: Duration) {
+    let mut clients = control.came_or_went.subscribe();
+    let mut workspaces = control.workspaces.changes();
+    let mut power = control.power.subscribe();
+    loop {
+        clients.borrow_and_update();
+        workspaces.borrow_and_update();
+        power.borrow_and_update();
+        let free = control.connected() == 0
+            && control.workspaces.open_count() == 0
+            && !control.kept_awake();
+        let grace = if control.dropped.load(Ordering::SeqCst) {
+            grace
+        } else {
+            grace.min(LEFT_GRACE)
+        };
+        tokio::select! {
+            Ok(()) = clients.changed() => {}
+            Ok(()) = workspaces.changed() => {}
+            Ok(()) = power.changed() => {}
+            () = tokio::time::sleep(grace), if free => return,
+        }
     }
 }
 
@@ -127,13 +175,14 @@ impl MachineDaemon {
 /// onto the machine.
 async fn connection(
     stream: UnixStream,
-    workspaces: Workspaces,
-    mut stopped: watch::Receiver<bool>,
+    control: Arc<Control>,
+    mut stopped: watch::Receiver<Stopping>,
 ) -> io::Result<()> {
+    let workspaces = &control.workspaces;
     let peer = hook_peer(&stream);
     let greeting = tokio::select! {
         biased;
-        _ = stopped.wait_for(|stopped| *stopped) => return Ok(()),
+        _ = stopped.wait_for(|stopped| *stopped != Stopping::No) => return Ok(()),
         greeting = Greeting::read(stream, VersionInfo::default(), Instant::now() + HELLO) => greeting?,
     };
     // A peer of another version may only read the version; it opens nothing.
@@ -178,23 +227,31 @@ async fn connection(
                     "the machine serves only its own methods",
                 ));
             }
-            let admission = if compatible && greeting.hello().client.is_some() {
-                Admission::HostWorkspaceClient
-            } else {
-                Admission::Pending
+            let declared = greeting.hello().client.clone();
+            // A newer client may only repair: replace this daemon.
+            let newer =
+                greeting.hello().version.compatibility > cate_protocol::COMPATIBILITY_VERSION;
+            let (admission, client) = match declared {
+                Some(declared) if compatible => (
+                    Admission::HostWorkspaceClient,
+                    Some(control.connect(device_id(&declared.public_key), &declared.name)),
+                ),
+                Some(_) if newer => (Admission::LocalRepair, None),
+                _ => (Admission::Pending, None),
             };
             let connection = greeting.answer(deadline).await?;
+            let epoch = control.epoch.clone();
             let ended = async move {
-                let _ = stopped.wait_for(|stopped| *stopped).await;
-                None
+                let how = stopped.wait_for(|stopped| *stopped != Stopping::No).await;
+                matches!(how.as_deref(), Ok(Stopping::Asked)).then(|| methods::stopped(&epoch))
             };
-            RpcSession::new(
-                connection,
-                admission,
-                Arc::new(methods::MachineService(workspaces)),
-            )?
-            .serve_until_runtime_stop(ended)
-            .await
+            let service = methods::MachineService {
+                control: control.clone(),
+                client,
+            };
+            RpcSession::new(connection, admission, Arc::new(service))?
+                .serve_until_runtime_stop(ended)
+                .await
         }
     }
 }

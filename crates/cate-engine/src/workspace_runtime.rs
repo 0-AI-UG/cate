@@ -33,6 +33,8 @@ pub(crate) struct Hosting {
     pub(crate) leaving_lifetime:
         tokio::sync::watch::Receiver<cate_protocol::runtime_rpc::LifetimeSnapshot>,
     pub(crate) stops_when_idle: bool,
+    /// The machine serves it: stopping and updating are asked of the machine.
+    pub(crate) machine_hosted: bool,
     pub(crate) github_credential: Option<Arc<crate::repository::pull_request::GitHubCredential>>,
     pub(crate) git_identity: Arc<crate::repository::GitIdentity>,
     pub(crate) browser_passwords: Option<Arc<crate::browser_passwords::PasswordStore>>,
@@ -202,6 +204,7 @@ impl Workspace {
             departures,
             leaving_lifetime,
             stops_when_idle,
+            machine_hosted,
             github_credential,
             git_identity,
             browser_passwords,
@@ -236,6 +239,7 @@ impl Workspace {
             }
             .with_page_titles(browser_data.title_access());
             Arc::new(WorkspaceService {
+                machine_hosted,
                 workspace_folder: workspace_folder.clone(),
                 machine: machine.clone(),
                 tunnel_scope: scope.clone(),
@@ -429,6 +433,7 @@ pub(crate) fn document_error(error: cate_protocol::DocumentCommandError) -> io::
 }
 
 pub(crate) struct WorkspaceService {
+    machine_hosted: bool,
     workspace_folder: Option<String>,
     machine: cate_protocol::runtime_rpc::RuntimeMachine,
     tunnel_scope: Option<Arc<BulkSession>>,
@@ -468,6 +473,13 @@ impl cate_transport::RpcService for WorkspaceService {
                 | cate_protocol::runtime_rpc::COMMIT_IDLE_REPAIR
                 | cate_protocol::runtime_rpc::COMMIT_CONFIRMED_REPAIR
         ) {
+            if self.machine_hosted {
+                return cate_protocol::Reply::Error(cate_protocol::RpcError {
+                    code: cate_protocol::RpcErrorCode::Unauthorized,
+                    message: "stopping and updating are asked of the machine".into(),
+                })
+                .into();
+            }
             self.runtime.commit(request).await
         } else {
             self.call(request).await.into()
