@@ -341,7 +341,7 @@ impl LocalWorkspaceStartup {
             ));
         }
         progress(Progress::Checking);
-        let session = client.update_session(&WorkspaceEndpoint::Local(endpoint.clone()))?;
+        let session = client.update_session(&WorkspaceEndpoint::Local(endpoint.clone().into()))?;
         let current = session
             .peer_version()
             .ok_or_else(|| io::Error::other("workspace version unavailable"))?;
@@ -452,7 +452,7 @@ impl LocalWorkspaceStartup {
         progress(Progress::Checking);
         let old_socket = socket_identity(&endpoint)?
             .ok_or_else(|| io::Error::other("runtime socket unavailable for repair"))?;
-        let connection = client.dial_repair(&endpoint, peer).await?;
+        let connection = client.dial_repair(&endpoint.clone().into(), peer).await?;
         let (mut read, mut write) = connection.into_parts();
         let Some(status) =
             repair_call::<rpc::RepairReadiness>(&mut read, &mut write, 1, &()).await?

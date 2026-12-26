@@ -11,7 +11,9 @@ pub use pairing::{DirectPairingAttempt, DirectPairingListener};
 pub use same_network::same_network_bind;
 
 use crate::{Greeting, NegotiatedConnection, negotiation::handshake_deadline};
-use cate_protocol::{BulkHandle, ClientDeclaration, VersionInfo, tunnel_rpc::TunnelTicket};
+use cate_protocol::{
+    BulkHandle, ClientDeclaration, HelloInfo, VersionInfo, tunnel_rpc::TunnelTicket,
+};
 use quinn::{Connection, Endpoint, Incoming, RecvStream, SendStream, TransportConfig, VarInt};
 use rustls::pki_types::CertificateDer;
 use std::{
@@ -185,6 +187,7 @@ impl DirectDialer {
                     connection,
                     client,
                     version,
+                    workspace: self.workspace.clone(),
                 },
                 control,
             ))
@@ -414,6 +417,7 @@ impl DirectListener {
                     connection,
                     client,
                     version,
+                    workspace: None,
                 },
                 greeting,
             ))
@@ -453,6 +457,8 @@ pub struct DirectConnection {
     connection: Connection,
     client: ClientDeclaration,
     version: VersionInfo,
+    /// The workspace of a machine that every stream of this connection names.
+    workspace: Option<String>,
 }
 
 impl DirectConnection {
@@ -463,6 +469,10 @@ impl DirectConnection {
     /// Resolves once either side has ended the connection.
     pub async fn closed(&self) {
         self.connection.closed().await;
+    }
+
+    fn hello(&self) -> HelloInfo {
+        HelloInfo::from(self.version.clone()).naming(self.workspace.clone())
     }
 
     /// Open a client-initiated resource stream on this workspace connection.
@@ -477,7 +487,7 @@ impl DirectConnection {
             let (send, recv) = self.connection.open_bi().await?;
             NegotiatedConnection::connect_bulk(
                 DirectStream { send, recv },
-                self.version.clone(),
+                self.hello(),
                 self.client.clone(),
                 handle,
                 deadline,
@@ -500,7 +510,7 @@ impl DirectConnection {
             let (send, recv) = self.connection.open_bi().await?;
             NegotiatedConnection::connect_tunnel(
                 DirectStream { send, recv },
-                self.version.clone(),
+                self.hello(),
                 self.client.clone(),
                 ticket,
                 deadline,

@@ -11,14 +11,13 @@ use cate_protocol::{
 use cate_transport::local_discovery::Bonjour;
 use cate_transport::{
     BulkChannel, DirectConnection, DirectDialer, DirectIdentity, FrameReader, FrameWriter,
-    LocalClientStream, NegotiatedConnection, TunnelChannel, connect_local, connect_relay_mux,
+    LocalAddress, LocalClientStream, NegotiatedConnection, TunnelChannel, connect_relay_mux,
     open_relay_route, relay_mux, rendezvous::Rendezvous,
 };
 use std::{
     future::Future,
     io,
     net::SocketAddr,
-    path::{Path, PathBuf},
     pin::Pin,
     sync::{Arc, Mutex as CacheMutex},
     time::Duration,
@@ -31,6 +30,8 @@ use tokio::{
 };
 
 const HANDSHAKE: Duration = Duration::from_secs(5);
+/// How long a machine has to open a workspace that a connection names.
+const OPENING: Duration = Duration::from_secs(60);
 const TUNNEL_OPEN: Duration = Duration::from_secs(10);
 const DIRECT_PROBE: Duration = Duration::from_secs(2);
 #[cfg(target_os = "macos")]
@@ -55,6 +56,8 @@ struct NetworkRoute {
     runtime: [u8; 44],
     direct: Option<DirectRoute>,
     relay: Option<Box<RelayDial>>,
+    /// The workspace of the machine behind the pin that connections name.
+    workspace: Option<String>,
 }
 
 struct DirectRoute {
@@ -306,8 +309,17 @@ impl NetworkWorkspaceEndpoint {
                 runtime,
                 direct,
                 relay,
+                workspace: None,
             }),
         })
+    }
+
+    /// Name the workspace of the machine; without one a connection is for
+    /// the runtime behind the pin itself. Call before the endpoint is shared.
+    pub fn naming(mut self, workspace: Option<String>) -> Self {
+        let route = Arc::get_mut(&mut self.route).expect("an endpoint names before it is shared");
+        route.workspace = workspace;
+        self
     }
 
     async fn dial(&self, declaration: ClientDeclaration) -> io::Result<Box<Control>> {
@@ -344,7 +356,7 @@ impl NetworkWorkspaceEndpoint {
             stream,
             &route.identity,
             route.runtime,
-            version,
+            cate_protocol::HelloInfo::from(version).naming(route.workspace.clone()),
             declaration,
             deadline,
         )
@@ -356,7 +368,10 @@ impl NetworkWorkspaceEndpoint {
             _ => error,
         })?;
         let mut control = Control::new(control, None);
-        control.network = Some(ResourceEndpoint::Relay(Mutex::new(connection)));
+        control.network = Some(ResourceEndpoint::Relay(
+            Mutex::new(connection),
+            route.workspace.clone(),
+        ));
         Ok(control)
     }
 }
@@ -402,7 +417,8 @@ impl DirectRoute {
             .saved
             .lock()
             .map_err(|_| io::Error::other("workspace address cache unavailable"))?;
-        let dialer = DirectDialer::bind(self.bind, &route.identity, route.runtime)?;
+        let dialer = DirectDialer::bind(self.bind, &route.identity, route.runtime)?
+            .naming(route.workspace.clone());
         let probe = |address, probe_deadline, deadline| {
             dialer.connect_session_with_probe_deadline(
                 address,
@@ -562,7 +578,7 @@ where
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum WorkspaceEndpoint {
-    Local(PathBuf),
+    Local(LocalAddress),
     Machine(MachineWorkspaceEndpoint),
     Network(NetworkWorkspaceEndpoint),
 }
@@ -609,10 +625,10 @@ pub(crate) struct DirectResources {
 }
 
 pub(crate) enum ResourceEndpoint {
-    Local(PathBuf),
+    Local(LocalAddress),
     Machine(MachineWorkspaceEndpoint),
     Direct(DirectResources),
-    Relay(Mutex<relay_mux::Connection>),
+    Relay(Mutex<relay_mux::Connection>, Option<String>),
 }
 
 impl ResourceEndpoint {
@@ -623,17 +639,24 @@ impl ResourceEndpoint {
     ) -> io::Result<(BulkChannel<Reader, Writer>, Option<Child>)> {
         let deadline = Instant::now() + HANDSHAKE;
         match self {
-            Self::Local(endpoint) => {
-                let stream = connect_local(endpoint).await?;
+            Self::Local(address) => {
+                let stream = address.connect().await?;
                 Ok((
-                    bulk_channel(stream, declaration, handle, deadline).await?,
+                    bulk_channel(stream, address.hello(), declaration, handle, deadline).await?,
                     None,
                 ))
             }
             Self::Machine(endpoint) => {
                 let (child, stream) = endpoint.spawn(deadline).await?;
                 Ok((
-                    bulk_channel(stream, declaration, handle, deadline).await?,
+                    bulk_channel(
+                        stream,
+                        VersionInfo::default(),
+                        declaration,
+                        handle,
+                        deadline,
+                    )
+                    .await?,
                     Some(child),
                 ))
             }
@@ -641,14 +664,16 @@ impl ResourceEndpoint {
                 let negotiated = connection.connection.connect_bulk(handle, deadline).await?;
                 Ok((negotiated_bulk_channel(negotiated)?, None))
             }
-            Self::Relay(connection) => {
+            Self::Relay(connection, workspace) => {
                 let stream = timeout_at(deadline, async { connection.lock().await.open().await })
                     .await
                     .map_err(|_| {
                         io::Error::new(io::ErrorKind::TimedOut, "workspace relay resource deadline")
                     })??;
+                let hello = cate_protocol::HelloInfo::from(VersionInfo::default())
+                    .naming(workspace.clone());
                 Ok((
-                    bulk_channel(stream, declaration, handle, deadline).await?,
+                    bulk_channel(stream, hello, declaration, handle, deadline).await?,
                     None,
                 ))
             }
@@ -663,17 +688,19 @@ impl ResourceEndpoint {
         let deadline = Instant::now() + TUNNEL_OPEN;
         timeout_at(deadline, async {
             let (mut channel, child) = match self {
-                Self::Local(endpoint) => {
-                    let stream = connect_local(endpoint).await?;
+                Self::Local(address) => {
+                    let stream = address.connect().await?;
                     (
-                        tunnel_channel(stream, declaration, ticket, deadline).await?,
+                        tunnel_channel(stream, address.hello(), declaration, ticket, deadline)
+                            .await?,
                         None,
                     )
                 }
                 Self::Machine(endpoint) => {
                     let (child, stream) = endpoint.spawn(deadline).await?;
+                    let version = VersionInfo::default();
                     (
-                        tunnel_channel(stream, declaration, ticket, deadline).await?,
+                        tunnel_channel(stream, version, declaration, ticket, deadline).await?,
                         Some(child),
                     )
                 }
@@ -684,10 +711,12 @@ impl ResourceEndpoint {
                         .await?;
                     (negotiated_tunnel_channel(negotiated)?, None)
                 }
-                Self::Relay(connection) => {
+                Self::Relay(connection, workspace) => {
                     let stream = connection.lock().await.open().await?;
+                    let hello = cate_protocol::HelloInfo::from(VersionInfo::default())
+                        .naming(workspace.clone());
                     (
-                        tunnel_channel(stream, declaration, ticket, deadline).await?,
+                        tunnel_channel(stream, hello, declaration, ticket, deadline).await?,
                         None,
                     )
                 }
@@ -834,7 +863,7 @@ impl Control {
 
     pub(crate) fn take_resource_route(&mut self, endpoint: &WorkspaceEndpoint) -> ResourceEndpoint {
         match endpoint {
-            WorkspaceEndpoint::Local(path) => ResourceEndpoint::Local(path.clone()),
+            WorkspaceEndpoint::Local(address) => ResourceEndpoint::Local(address.clone()),
             WorkspaceEndpoint::Machine(endpoint) => ResourceEndpoint::Machine(endpoint.clone()),
             WorkspaceEndpoint::Network(_) => self
                 .network
@@ -844,34 +873,66 @@ impl Control {
     }
 }
 
+/// What a runtime that will not serve the workspace says, in the words the
+/// connection states already have.
+pub(crate) fn refused(error: io::Error) -> DocumentTransportError {
+    use cate_protocol::workspaces_rpc::WorkspaceRefusal;
+    let refusal = error
+        .get_ref()
+        .and_then(|cause| cause.downcast_ref::<WorkspaceRefusal>());
+    match refusal {
+        Some(WorkspaceRefusal::MissingFolder { .. }) => {
+            io::Error::new(io::ErrorKind::NotFound, error.to_string()).into()
+        }
+        _ => error.into(),
+    }
+}
+
 pub(crate) async fn dial_document(
-    endpoint: &Path,
+    address: &LocalAddress,
     declaration: ClientDeclaration,
 ) -> Result<NegotiatedConnection<LocalClientStream>, DocumentTransportError> {
-    let deadline = Instant::now() + HANDSHAKE;
-    Ok(timeout_at(deadline, async {
-        let stream = connect_local(endpoint).await?;
-        NegotiatedConnection::connect_client(stream, VersionInfo::default(), declaration, deadline)
-            .await
+    // The machine answers once the workspace is open, which takes long in a
+    // large folder.
+    let wait = if address.workspace().is_some() {
+        OPENING
+    } else {
+        HANDSHAKE
+    };
+    let deadline = Instant::now() + wait;
+    let connected = timeout_at(deadline, async {
+        let stream = address.connect().await?;
+        let version = VersionInfo::default();
+        match address.workspace() {
+            Some(workspace) => {
+                NegotiatedConnection::connect_workspace(
+                    stream,
+                    version,
+                    declaration,
+                    workspace.to_owned(),
+                    deadline,
+                )
+                .await
+            }
+            None => {
+                NegotiatedConnection::connect_client(stream, version, declaration, deadline).await
+            }
+        }
     })
     .await
-    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "document connection deadline"))??)
+    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "document connection deadline"))?;
+    connected.map_err(refused)
 }
 
 async fn bulk_channel<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
     stream: S,
+    hello: impl Into<cate_protocol::HelloInfo>,
     declaration: ClientDeclaration,
     handle: BulkHandle,
     deadline: Instant,
 ) -> io::Result<BulkChannel<Reader, Writer>> {
-    let negotiated = NegotiatedConnection::connect_bulk(
-        stream,
-        VersionInfo::default(),
-        declaration,
-        handle,
-        deadline,
-    )
-    .await?;
+    let negotiated =
+        NegotiatedConnection::connect_bulk(stream, hello, declaration, handle, deadline).await?;
     negotiated_bulk_channel(negotiated)
 }
 
@@ -887,18 +948,13 @@ fn negotiated_bulk_channel<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
 
 async fn tunnel_channel<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
     stream: S,
+    hello: impl Into<cate_protocol::HelloInfo>,
     declaration: ClientDeclaration,
     ticket: TunnelTicket,
     deadline: Instant,
 ) -> io::Result<TunnelChannel<Reader, Writer>> {
-    let negotiated = NegotiatedConnection::connect_tunnel(
-        stream,
-        VersionInfo::default(),
-        declaration,
-        ticket,
-        deadline,
-    )
-    .await?;
+    let negotiated =
+        NegotiatedConnection::connect_tunnel(stream, hello, declaration, ticket, deadline).await?;
     negotiated_tunnel_channel(negotiated)
 }
 

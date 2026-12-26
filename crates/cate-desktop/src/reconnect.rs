@@ -15,6 +15,7 @@ use cate_protocol::{
     ClientDeclaration, DocumentCommandError, DocumentFeedFailure, RpcErrorCode, RpcMethod,
     VersionInfo,
 };
+use cate_transport::LocalAddress;
 use cate_transport::{LocalClientStream, NegotiatedConnection};
 use std::{
     future::{Future, pending},
@@ -296,11 +297,15 @@ impl LocalReconnectSession {
     /// Construction schedules a dial but starts no native work before `step`.
     pub fn new(
         mut session: LocalDocumentSession,
-        endpoint: PathBuf,
+        endpoint: impl Into<LocalAddress>,
         declaration: ClientDeclaration,
     ) -> Self {
         session.disconnect();
-        Self::configured(session, WorkspaceEndpoint::Local(endpoint), declaration)
+        Self::configured(
+            session,
+            WorkspaceEndpoint::Local(endpoint.into()),
+            declaration,
+        )
     }
 
     /// Schedule a pinned network dial using the same workspace projection and
@@ -375,10 +380,10 @@ impl LocalReconnectSession {
 
     pub(crate) async fn dial_repair(
         &mut self,
-        endpoint: &std::path::Path,
+        endpoint: &LocalAddress,
         peer: &VersionInfo,
     ) -> io::Result<NegotiatedConnection<LocalClientStream>> {
-        self.check_repair(&WorkspaceEndpoint::Local(endpoint.to_owned()), peer)?;
+        self.check_repair(&WorkspaceEndpoint::Local(endpoint.clone()), peer)?;
         let connection = dial_document(endpoint, self.declaration.clone())
             .await
             .map_err(io::Error::other)?;

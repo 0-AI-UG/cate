@@ -33,7 +33,7 @@ pub use rpc::{Admission, RpcRequest, RpcResponse, RpcService, RpcSession};
 #[cfg(unix)]
 mod local;
 #[cfg(unix)]
-pub use local::{LocalClientStream, LocalListener, connect_local};
+pub use local::{LocalAddress, LocalClientStream, LocalListener, connect_local};
 #[cfg(unix)]
 mod local_launcher;
 #[cfg(unix)]

@@ -208,7 +208,7 @@ pub(crate) async fn attach_local_workspace(
     let connection = negotiate(stream, &declaration).await?;
     LocalReconnectSession::adopt(
         session,
-        crate::workspace_connection::WorkspaceEndpoint::Local(paths.socket()),
+        crate::workspace_connection::WorkspaceEndpoint::Local(paths.socket().into()),
         declaration,
         crate::workspace_connection::Control::new(connection, None),
         Some(paths.clone()),
@@ -304,7 +304,7 @@ fn adopt<S: LocalLaunchSlot + ?Sized>(
     launched.check_endpoint(&paths.socket())?;
     LocalReconnectSession::adopt(
         session,
-        crate::workspace_connection::WorkspaceEndpoint::Local(paths.socket()),
+        crate::workspace_connection::WorkspaceEndpoint::Local(paths.socket().into()),
         declaration,
         crate::workspace_connection::Control::new(connection, None),
         Some(paths.clone()),

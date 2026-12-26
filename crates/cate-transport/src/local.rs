@@ -220,6 +220,52 @@ impl Drop for LocalListener {
     }
 }
 
+/// Which runtime on this computer a connection is for: the socket to dial
+/// and, on the machine's socket, the workspace its hello names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalAddress {
+    socket: PathBuf,
+    workspace: Option<String>,
+}
+
+impl LocalAddress {
+    /// A workspace of the machine whose daemon listens on `socket`.
+    pub fn workspace_of_machine(socket: PathBuf, workspace: String) -> Self {
+        Self {
+            socket,
+            workspace: Some(workspace),
+        }
+    }
+
+    pub fn socket(&self) -> &Path {
+        &self.socket
+    }
+
+    pub fn workspace(&self) -> Option<&str> {
+        self.workspace.as_deref()
+    }
+
+    /// The hello that every connection to this address starts with.
+    pub fn hello(&self) -> cate_protocol::HelloInfo {
+        cate_protocol::HelloInfo::from(cate_protocol::VersionInfo::default())
+            .naming(self.workspace.clone())
+    }
+
+    pub async fn connect(&self) -> io::Result<LocalClientStream> {
+        connect_local(&self.socket).await
+    }
+}
+
+/// A socket that serves one workspace, or the machine itself.
+impl From<PathBuf> for LocalAddress {
+    fn from(socket: PathBuf) -> Self {
+        Self {
+            socket,
+            workspace: None,
+        }
+    }
+}
+
 /// Dial only an owner-private endpoint and verify its OS peer credentials.
 /// This establishes OS-user identity; device registration remains the runtime's
 /// responsibility. Callers apply startup/deadline policy around this future.
