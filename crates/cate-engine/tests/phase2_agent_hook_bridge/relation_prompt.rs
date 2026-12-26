@@ -297,7 +297,10 @@ async fn report_typed_or_sent_claude_prompts() {
         let settings: Option<Value> = hook_settings
             .is_file()
             .then(|| serde_json::from_slice(&fs::read(hook_settings).unwrap()).unwrap());
-        let transcript = cwd.join("relation-claude-transcript.jsonl");
+        let transcript = std::env::var_os("CATE_FIXTURE_TRANSCRIPT").map_or_else(
+            || cwd.join("relation-claude-transcript.jsonl"),
+            PathBuf::from,
+        );
         let message = |role: &str, uuid: &str, parent: Option<&str>, text: &str| {
             json!({
                 "type": role, "sessionId": SESSION, "uuid": uuid, "parentUuid": parent, "cwd": cwd,
@@ -466,6 +469,13 @@ async fn connected_prompt_context(
         let home = fixture.root().join("home");
         fs::create_dir(&workspace).unwrap();
         fs::create_dir(&home).unwrap();
+        let claude = fixture.root().canonicalize().unwrap().join("claude-home");
+        let slug: String = workspace.canonicalize().unwrap().to_str().unwrap().chars()
+            .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
+            .collect();
+        let transcripts = claude.join("projects").join(slug);
+        fs::create_dir_all(&transcripts).unwrap();
+        let transcript = transcripts.join(format!("{SESSION}.jsonl"));
         let cli = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("inject Cargo-built cate CLI"));
         let executable = fixture.root().join(provider.definition().executable);
         fs::write(&executable,
@@ -487,10 +497,14 @@ async fn connected_prompt_context(
             provider,
             AgentLaunchProfile {
                 executable,
-                environment: BTreeMap::from([(
-                    "CATE_AGENT_FIXTURE".into(),
-                    std::env::current_exe().unwrap().to_str().unwrap().into(),
-                )]),
+                environment: BTreeMap::from([
+                    (
+                        "CATE_AGENT_FIXTURE".into(),
+                        std::env::current_exe().unwrap().to_str().unwrap().into(),
+                    ),
+                    ("CLAUDE_CONFIG_DIR".into(), claude.to_str().unwrap().into()),
+                    ("CATE_FIXTURE_TRANSCRIPT".into(), transcript.to_str().unwrap().into()),
+                ]),
                 hook_bridge: Some(cli),
             },
         )])).unwrap();
