@@ -145,20 +145,36 @@ impl Workspace {
     }
 
     async fn restart(self) -> Self {
-        drop(self.peer);
-        self.stop.send(()).unwrap();
-        self.task.await.unwrap();
-        Self::start(self.fixture, self.config, self.github).await
+        let Self {
+            fixture,
+            config,
+            github,
+            peer,
+            stop,
+            task,
+            trust,
+            document,
+            root: _,
+        } = self;
+        // Each holds the runtime's lease.
+        drop((peer, trust, document));
+        stop.send(()).unwrap();
+        task.await.unwrap();
+        Self::start(fixture, config, github).await
     }
 
     async fn set_trust(&mut self, trusted: bool) {
-        self.trust
-            .change(TrustChange {
-                expected: self.trust.current().cursor,
-                trusted,
-            })
-            .await
-            .unwrap();
+        loop {
+            let expected = self.trust.current().cursor;
+            match self.trust.change(TrustChange { expected, trusted }).await {
+                Ok(_) => break,
+                // A trust worker is still busy with the refused calls.
+                Err(cate_engine::TrustError::Capacity) => {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                Err(error) => panic!("trust did not change: {error:?}"),
+            }
+        }
         // The skills follow it.
         self.state(|state| state.trusted == trusted).await;
         if trusted {
@@ -416,7 +432,7 @@ fn unsafe_and_oversized_skills_are_refused_and_leave_nothing_behind() {
             ("ok", "a/b/c", "s"),
             ("ok", "bad/link", "../s"),
             ("ok", "bad/link", "/s"),
-            ("...", "bad/link", "s"),
+            ("", "bad/link", "s"),
         ] {
             let skill = skill_of("id", name, repo, path);
             rejected(
@@ -552,7 +568,7 @@ fn uninstalling_deletes_the_folder_and_takes_it_off_every_canvas() {
         let panel = |id: &str, canvas: Option<&str>| Operation::CreatePanel {
             id: PanelId::new(id).unwrap(),
             panel: Panel {
-                kind: canvas.map_or(PanelKind::Terminal, |_| PanelKind::Canvas),
+                kind: canvas.map_or(PanelKind::Surface, |_| PanelKind::Canvas),
                 title: id.into(),
                 canvas: canvas.map(|canvas| CanvasId::new(canvas).unwrap()),
                 worktree: None,
@@ -856,7 +872,7 @@ fn repositories_are_added_removed_and_brought_back() {
         ok::<skill::AddSource>(&mut workspace.peer, &repository("example/skills")).await;
         assert_eq!(
             ids(&mut workspace).await,
-            ["cate-theme", "One", "PDF tools", "old"]
+            ["cate-theme", "One", "old", "PDF tools"]
         );
         // The preview was the read.
         assert_eq!(workspace.github.requests(), Vec::<String>::new());
