@@ -21,7 +21,7 @@ use cate_foundation::{
     EngineReleaseManifest, InstalledEngine, SigningKey, VerifiedEngineRelease,
     engine_release_signing_message,
     paths::{DataPaths, WorkspacePaths},
-    prepare_private_directory, read_workspace_stop, sha256_hex_digest, sha256_reader,
+    prepare_private_directory, sha256_hex_digest, sha256_reader,
 };
 use cate_protocol::VersionInfo;
 use cate_test_support::TestRun;
@@ -596,7 +596,7 @@ async fn an_idle_workspace_stops_without_a_question_and_starts_again_on_request(
                 snapshots.wait_for(|s| matches!(&s.screen, Screen::Workspace { runtime_stop: Some(stop), .. } if **stop == RuntimeStopControl::Ready)).await.unwrap();
                 requests.send(Request::AskRuntimeStop(folder.clone())).await.unwrap();
                 let Screen::RuntimeStopped { stopped, .. } = snapshots.wait_for(|s| matches!(s.screen, Screen::RuntimeStopped { .. })).await.unwrap().screen.clone() else { unreachable!() };
-                assert_eq!(read_workspace_stop(&paths).unwrap().as_ref(), Some(&stopped));
+                assert!(open_folders(&paths).await.is_empty(), "the computer still has it open");
                 if let Some(previous) = &observed_stop {
                     assert_ne!(&stopped.epoch, previous);
                 } else {
@@ -624,6 +624,58 @@ async fn an_idle_workspace_stops_without_a_question_and_starts_again_on_request(
             assert!(exit.unwrap().success());
         }
     }).await.unwrap();
+}
+
+/// Where the daemon a window started serves the folder of `paths`.
+pub(super) fn served(paths: &WorkspacePaths) -> cate_transport::LocalAddress {
+    let socket = cate_foundation::prepare_machine_socket(paths.data_root()).unwrap();
+    cate_transport::LocalAddress::workspace_of_machine(socket, paths.runtime_id().to_owned())
+}
+
+/// The folders the daemon of `paths` has open now.
+pub(super) async fn open_folders(paths: &WorkspacePaths) -> Vec<String> {
+    use cate_protocol::{Message, Reply, RpcMethod, workspaces_rpc as rpc};
+    let socket = cate_foundation::prepare_machine_socket(paths.data_root()).unwrap();
+    let connection = cate_transport::NegotiatedConnection::connect_client(
+        cate_transport::connect_local(&socket).await.unwrap(),
+        VersionInfo::default(),
+        cate_protocol::ClientDeclaration {
+            public_key: vec![2],
+            name: "a list reader".into(),
+            features: vec![],
+        },
+        tokio::time::Instant::now() + Duration::from_secs(5),
+    )
+    .await
+    .unwrap();
+    let (mut read, mut write) = connection.into_parts();
+    write
+        .enqueue(&cate_transport::Frame::Control(
+            rpc::List::request(1, &()).unwrap(),
+        ))
+        .unwrap();
+    write.flush().await.unwrap();
+    let Some(cate_transport::Frame::Control(Message::Response {
+        id: 1,
+        reply: Reply::Ok(value),
+    })) = read.next_frame().await.unwrap()
+    else {
+        panic!("no list of workspaces");
+    };
+    // It leaves on purpose, so the daemon does not wait for it to come back.
+    let leave = cate_protocol::runtime_rpc::Leave::request(2, &()).unwrap();
+    write
+        .enqueue(&cate_transport::Frame::Control(leave))
+        .unwrap();
+    write.flush().await.unwrap();
+    read.next_frame().await.unwrap();
+    rpc::List::decode_output(value)
+        .unwrap()
+        .workspaces
+        .into_iter()
+        .filter(|entry| entry.open)
+        .map(|entry| entry.root)
+        .collect()
 }
 
 pub(super) async fn fixture_device(root: &Path, data_root: PathBuf) -> DesktopDevice {

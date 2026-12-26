@@ -6,21 +6,15 @@ use cate_model::{
 };
 use cate_protocol::{
     ClientDeclaration, DocumentMutation, Message, OperationKey, Reply, RpcMethod, VersionInfo,
-    document_rpc,
-    file_rpc::FilePath,
-    terminal_rpc as terminal,
-    terminal_screen::Size,
+    document_rpc, file_rpc::FilePath, terminal_rpc as terminal, terminal_screen::Size,
     trust_rpc as trust,
-    workspaces_rpc::{self as rpc, AddOutcome},
 };
-use cate_test_support::TestRun;
+use cate_test_support::{FixtureDaemon, TestRun};
 use cate_transport::{Frame, FrameReader, FrameWriter, NegotiatedConnection, connect_local};
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
     sync::atomic::{AtomicU64, Ordering},
-    thread,
     time::{Duration, Instant},
 };
 use tokio::{
@@ -30,50 +24,22 @@ use tokio::{
 
 /// An isolated data root with its daemon, ended with the test.
 struct Served {
+    daemon: FixtureDaemon,
     run: TestRun,
     cli: PathBuf,
 }
 
 impl Served {
-    fn data(&self) -> PathBuf {
-        self.run.root().canonicalize().unwrap().join("data")
-    }
-
-    fn start() -> Self {
-        let engine =
-            std::env::var_os("CATE_TEST_ENGINE").expect("inject the matching engine fixture");
+    async fn start() -> Self {
         // Keep the private Unix socket path below the native address limit.
         let run = TestRun::new_in(Path::new("/tmp")).unwrap();
-        fs::create_dir(run.root().join("home")).unwrap();
-        let served = Self {
+        let daemon = FixtureDaemon::start(&run.root().join("data"), |_| {})
+            .await
+            .unwrap();
+        Self {
+            daemon,
             cli: env!("CARGO_BIN_EXE_cate").into(),
             run,
-        };
-        let status = Command::new(engine)
-            .args(["serve", "--detach", "--data-root"])
-            .arg(served.run.root().join("data"))
-            .env_clear()
-            .env("HOME", served.run.root().join("home"))
-            .status()
-            .unwrap();
-        assert!(status.success());
-        served
-    }
-}
-
-impl Drop for Served {
-    fn drop(&mut self) {
-        let machine = self.data().join("machine");
-        let Ok(status) = fs::read(machine.join("runtime.json")) else {
-            return;
-        };
-        let status: serde_json::Value = serde_json::from_slice(&status).unwrap();
-        let _ = Command::new("/bin/kill")
-            .arg(status["pid"].to_string())
-            .status();
-        let started = Instant::now();
-        while machine.join("runtime.sock").exists() && started.elapsed() < Duration::from_secs(20) {
-            thread::sleep(Duration::from_millis(20));
         }
     }
 }
@@ -86,8 +52,7 @@ async fn connect(
     FrameReader<ReadHalf<UnixStream>>,
     FrameWriter<WriteHalf<UnixStream>>,
 ) {
-    let socket = fixture.data().join("machine/runtime.sock");
-    let stream = connect_local(&socket).await.unwrap();
+    let stream = connect_local(fixture.daemon.socket()).await.unwrap();
     let declaration = ClientDeclaration {
         public_key: vec![9; 44],
         name: "a window".into(),
@@ -227,20 +192,11 @@ async fn cate_in_a_terminal(fixture: &Served, id: String) -> String {
 
 #[tokio::test]
 async fn cate_in_a_terminal_reaches_its_workspace_through_the_machine() {
-    let served = Served::start();
+    let served = Served::start().await;
     let folder = served.run.root().join("project");
     fs::create_dir(&folder).unwrap();
-    let mut control = connect(&served, None).await;
-    let added = call::<rpc::Add>(
-        &mut control,
-        &rpc::AddWorkspace {
-            root: folder.canonicalize().unwrap().to_str().unwrap().into(),
-        },
-    )
-    .await;
-    let AddOutcome::Added { id } = added else {
-        panic!("{added:?}");
-    };
+    let id = served.daemon.add(&folder).await.unwrap();
+    let id = id.workspace().unwrap().to_owned();
     let mut peer = connect(&served, Some(id.clone())).await;
     let trusted = call::<trust::Snapshot>(&mut peer, &()).await;
     call::<trust::Change>(

@@ -1,5 +1,9 @@
 //! Dev-only isolated fixtures. Does not link engine, browser or desktop implementations.
 #[cfg(unix)]
+mod daemon;
+#[cfg(unix)]
+pub use daemon::{FixtureDaemon, daemon_with_folder};
+#[cfg(unix)]
 mod git;
 #[cfg(unix)]
 pub use git::commit_all;
