@@ -352,6 +352,45 @@ fn a_composed_character_reaches_the_page_once() {
 }
 
 #[test]
+fn a_connection_menu_over_a_page_takes_the_press() {
+    let mut pages = Pages::on_canvas(
+        "page-under-connections",
+        &[(
+            "/",
+            "<title>Under</title><body style='background: #1d67bb'><script>
+            addEventListener('mousedown', () => say('pressed'));</script>",
+        )],
+    );
+    add(&mut pages.app, "Add Terminal");
+    pages.app.click("AXButton", "Reveal Browser");
+    // The canvas glides back to the Browser, where a press selects it and
+    // shows its port.
+    pages.app.settled("Browser");
+    let middle = pages.app.wait_element(PAGE.0, PAGE.1).center();
+    pages.app.press_at(MouseButton::Left, middle);
+    pages.hear_exactly("pressed");
+    pages.app.settled("Browser");
+    let port = pages.app.standing_still("AXButton", "Connect panel");
+    pages.app.move_to((port.0, port.1 + 1.0));
+    pages.app.wait_port_shown("on the Browser");
+    pages.app.press_at(MouseButton::Left, port);
+    let item = pages.app.wait_element("AXMenuItem", "Terminal").center();
+    let (page, _) = pages.picture();
+    assert!(
+        item.0 > page.x && item.0 < page.x + page.width && item.1 < page.y + page.height,
+        "{item:?} is not over {page:?}"
+    );
+    pages.wait_over(item, true);
+    pages.forget();
+    pages.app.press_at(MouseButton::Left, item);
+    pages.app.wait_for("the connection", |app| {
+        app.find("AXButton", "Remove connection")
+    });
+    pages.heard.extend(pages.site.heard());
+    assert!(!pages.heard.iter().any(|line| line == "pressed"));
+}
+
+#[test]
 fn a_narrow_canvas_clips_its_page() {
     let mut pages = Pages::on_canvas(
         "page-clipped",
