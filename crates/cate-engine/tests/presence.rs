@@ -200,11 +200,7 @@ async fn start(config: &EngineConfig) -> (oneshot::Sender<()>, tokio::task::Join
 }
 
 #[cfg(target_os = "macos")]
-async fn idle_runtime_with_an_admitted_client(clients: bool, attention: Attention) -> bool {
-    use cate_protocol::runtime_rpc::{
-        LifetimeActivity, LifetimeActivityChange, LifetimePolicy, SetLifetimeActivity,
-    };
-
+async fn idle_runtime_with_an_admitted_client(attention: Attention) -> bool {
     let (_fixture, config) = fixture_config();
     let runtime = config.start_local_terminals().await.unwrap();
     let grace = Duration::from_secs(1);
@@ -215,23 +211,8 @@ async fn idle_runtime_with_an_admitted_client(clients: bool, attention: Attentio
         },
         Some(grace),
     ));
-    let mut first = Peer::open(&config, Some(declaration(1, "idle-first", &[])), false).await;
+    let first = Peer::open(&config, Some(declaration(1, "idle-first", &[])), false).await;
     let mut second = Peer::open(&config, Some(declaration(2, "idle-second", &[])), false).await;
-    let policy = first.typed::<LifetimePolicy>(&()).await;
-    assert!(!policy.always_available);
-    let change = LifetimeActivityChange {
-        epoch: policy.epoch,
-        expected_revision: policy.revision,
-        activity: LifetimeActivity {
-            agents: false,
-            clients,
-            commands: false,
-        },
-    };
-    assert_eq!(
-        first.typed::<SetLifetimeActivity>(&change).await.activity,
-        change.activity
-    );
     let mut presence = report(1);
     presence.attention = attention;
     presence.active = attention == Attention::Active;
@@ -264,28 +245,15 @@ async fn idle_runtime_with_an_admitted_client(clients: bool, attention: Attentio
 fn legacy_idle_runtime_exits_with_an_away_client_when_only_clients_can_hold_it() {
     run(async {
         assert!(
-            !idle_runtime_with_an_admitted_client(true, Attention::Away).await,
+            !idle_runtime_with_an_admitted_client(Attention::Away).await,
             "an away client kept the admitted runtime alive past the idle grace"
         );
     });
 }
 
 #[test]
-#[ignore = "gap: idle-lifetime-empty-triggers-admitted-client"]
-fn legacy_idle_runtime_exits_with_an_attentive_client_and_no_triggers() {
-    run(async {
-        assert!(
-            !idle_runtime_with_an_admitted_client(false, Attention::Active).await,
-            "an attentive client kept the admitted runtime alive with all triggers disabled"
-        );
-    });
-}
-
-#[test]
 fn attentive_clients_hold_automatic_power_until_away_or_disconnected() {
-    use cate_protocol::runtime_rpc::{
-        LifetimeActivityChange, LifetimePolicy, PowerStatus, SetLifetimeActivity,
-    };
+    use cate_protocol::runtime_rpc::PowerStatus;
 
     async fn wait_for_power(observer: &mut Peer, automatic: bool) {
         timeout(Duration::from_secs(3), async {
@@ -314,19 +282,6 @@ fn attentive_clients_hold_automatic_power_until_away_or_disconnected() {
         let mut update = report(2);
         update.active = true;
         first.typed::<rpc::Update>(&update).await;
-        wait_for_power(&mut observer, true).await;
-        let policy = observer.typed::<LifetimePolicy>(&()).await;
-        let mut change = LifetimeActivityChange {
-            epoch: policy.epoch,
-            expected_revision: policy.revision,
-            activity: policy.activity,
-        };
-        change.activity.clients = false;
-        let disabled = observer.typed::<SetLifetimeActivity>(&change).await;
-        wait_for_power(&mut observer, false).await;
-        change.expected_revision = disabled.revision;
-        change.activity.clients = true;
-        observer.typed::<SetLifetimeActivity>(&change).await;
         wait_for_power(&mut observer, true).await;
         update.active = false;
         update.report += 1;

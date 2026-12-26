@@ -587,7 +587,6 @@ mod tests {
             set("defaultShellPath", json!(7)),
             set("noSuchSetting", json!(true)),
             set("cliEnabled", json!("yes")),
-            set("keepRunningWhile", json!(["always"])),
             set("uiScale", json!(1.0)),
         ] {
             let refused = settings.set(change).await.unwrap_err();

@@ -2597,7 +2597,7 @@ impl Owner {
             workspace_settings.reconcile(connection.client_mut());
             saved_passwords.reconcile(connection.client_mut());
             share.reconcile(connection.client_mut());
-            power.reconcile_devices(connection.client_mut(), share.takes_requests());
+            power.set_version(connection.client());
             if machine.reconcile(connection.client(), &git_ended) {
                 power.set_machine(machine.known());
                 if matches!(folder, DesktopWorkspace::Direct { .. })
@@ -3064,7 +3064,6 @@ impl Owner {
                         if agent_providers_retry.is_some() => continue,
                     _ = refresh.tick(), if !wanted.is_empty() || !wanted_review.is_empty() || repository.active() || browser.download_save_active() || share.screen().open || power.screen().open || stop_prompt.is_some() => {
                         share.refresh();
-                        power.refresh_devices();
                         if let Some(question) = &mut stop_prompt
                             && let Some(client) = connection.client()
                         {

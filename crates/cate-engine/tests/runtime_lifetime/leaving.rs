@@ -91,7 +91,7 @@ async fn another_device_or_a_dropped_connection_keeps_the_full_grace_period() {
     let mut leaving = Peer::connect(&config, 1).await;
     let mut dropping = Peer::connect(&config, 2).await;
     // Its first answer proves the runtime admitted it.
-    dropping.call::<rpc::LifetimePolicy>(&()).await;
+    dropping.call::<rpc::Machine>(&()).await;
     let outcome = leaving.call::<rpc::WhenLeft>(&()).await;
     assert!(!outcome.stops);
     assert_eq!(outcome.other_devices, ["lifetime-fixture-2"]);
@@ -103,25 +103,5 @@ async fn another_device_or_a_dropped_connection_keeps_the_full_grace_period() {
         timeout(Duration::from_secs(4), &mut serving).await.is_err(),
         "a dropped connection must wait the full grace period"
     );
-    serving.abort();
-}
-
-#[tokio::test]
-async fn work_that_the_policy_keeps_survives_a_deliberate_leave() {
-    let (_fixture, config) = idle_workspace();
-    let runtime = config.start_local_terminals().await.unwrap();
-    let mut serving = tokio::spawn(runtime.serve_with_idle(pending(), Some(GRACE)));
-    let mut peer = Peer::connect(&config, 1).await;
-    let policy = peer.call::<rpc::LifetimePolicy>(&()).await;
-    peer.call::<rpc::SetAlwaysAvailable>(&rpc::LifetimeChange {
-        epoch: policy.epoch,
-        expected_revision: policy.revision,
-        always_available: true,
-    })
-    .await;
-    assert!(!peer.call::<rpc::WhenLeft>(&()).await.stops);
-    peer.call::<rpc::Leave>(&()).await;
-    drop(peer);
-    assert!(timeout(Duration::from_secs(4), &mut serving).await.is_err());
     serving.abort();
 }

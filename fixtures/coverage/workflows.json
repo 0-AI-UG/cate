@@ -6435,8 +6435,8 @@
           "test": "leaving_names_the_command_it_would_end_and_then_ends_it"
         },
         {
-          "path": "crates/cate-desktop/tests/e2e/driver/questions.rs",
-          "test": "stopping_the_workspace_names_the_running_program_first"
+          "path": "crates/cate-desktop/tests/local_workspace/open_workspaces.rs",
+          "test": "a_workspace_running_in_the_background_stops_when_asked"
         }
       ]
     },
@@ -7821,7 +7821,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/legacy_serve.rs",
-          "test": "legacy_serve_uses_its_current_directory_when_the_path_is_omitted"
+          "test": "legacy_serve_shares_the_machine_with_no_folder_or_several_in_any_option_order"
         },
         {
           "source": {
@@ -7829,7 +7829,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/legacy_serve.rs",
-          "test": "legacy_serve_accepts_relative_paths_and_connect_options_in_either_order"
+          "test": "legacy_serve_shares_the_machine_with_no_folder_or_several_in_any_option_order"
         },
         {
           "source": {
@@ -7845,7 +7845,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/legacy_serve.rs",
-          "test": "native_serve_reaches_the_runtime_installed_beside_it"
+          "test": "legacy_serve_shares_the_machine_with_no_folder_or_several_in_any_option_order"
         },
         {
           "source": {
@@ -13887,14 +13887,6 @@
             "line": 47,
             "column": 1
           },
-          "path": "crates/cate-engine/tests/runtime_lifetime.rs",
-          "test": "shared_always_available_policy_survives_a_deliberate_stop_and_controls_idle_exit"
-        },
-        {
-          "source": {
-            "line": 47,
-            "column": 1
-          },
           "path": "crates/cate-engine/src/workspace/settings.rs",
           "test": "distinct_workspace_edits_publish_one_patch_each_and_skip_duplicate_writes"
         }
@@ -14200,14 +14192,6 @@
           },
           "path": "crates/cate-foundation/src/state/tests/phase2_async_state.rs",
           "test": "a_delayed_first_publication_observation_does_not_replace_the_second_value"
-        },
-        {
-          "source": {
-            "line": 116,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/runtime_lifetime.rs",
-          "test": "lifetime_observers_receive_one_external_change_and_ignore_publication_echoes"
         },
         {
           "source": {
@@ -17623,26 +17607,14 @@
             "line": 4,
             "column": 1
           },
-          "path": "crates/cate-engine/src/workspace/lifetime.rs",
-          "test": "lifetime_settings_decode_supported_triggers_independently_of_order"
-        },
-        {
-          "source": {
-            "line": 4,
-            "column": 1
-          },
-          "path": "crates/cate-engine/src/workspace/lifetime.rs",
-          "test": "finish_without_commands_still_preserves_agents_separately_from_stop",
-          "gap": "runtime-availability-agent-only-retention"
+          "exclusion": "Cate has no choice of what keeps a workspace running: Electron origin/main removed it."
         },
         {
           "source": {
             "line": 14,
             "column": 1
           },
-          "path": "crates/cate-engine/src/workspace/lifetime.rs",
-          "test": "finish_without_commands_still_preserves_agents_separately_from_stop",
-          "gap": "runtime-availability-agent-only-retention"
+          "exclusion": "Cate has no choice of what keeps a workspace running: Electron origin/main removed it."
         }
       ],
       "targets": [
@@ -17719,7 +17691,7 @@
             "line": 132,
             "column": 3
           },
-          "path": "crates/cate-engine/src/machine_folders.rs",
+          "path": "crates/cate-engine/src/machine_daemon/folders.rs",
           "test": "remote_folder_paths_use_the_machine_home_when_relative"
         },
         {
@@ -19451,9 +19423,7 @@
             "line": 17,
             "column": 1
           },
-          "path": "crates/cate-engine/src/workspace/lifetime.rs",
-          "test": "legacy_lifetime_retains_only_the_selected_kind_of_work",
-          "gap": "runtime-lifetime-command-only-rejects-agent"
+          "exclusion": "Cate has no choice of what keeps a workspace running: Electron origin/main removed it."
         }
       ],
       "targets": [
@@ -19502,22 +19472,6 @@
         },
         {
           "source": {
-            "line": 72,
-            "column": 1
-          },
-          "path": "crates/cate-engine/tests/runtime_lifetime.rs",
-          "test": "validated_external_lifetime_settings_reach_polls_and_idle_admission"
-        },
-        {
-          "source": {
-            "line": 72,
-            "column": 1
-          },
-          "path": "crates/cate-engine/tests/runtime_lifetime.rs",
-          "test": "shared_always_available_policy_survives_a_deliberate_stop_and_controls_idle_exit"
-        },
-        {
-          "source": {
             "line": 28,
             "column": 1
           },
@@ -19539,6 +19493,13 @@
           },
           "path": "crates/cate-engine/tests/runtime_lifetime.rs",
           "test": "a_command_started_during_idle_grace_keeps_the_runtime_alive_until_a_fresh_grace"
+        },
+        {
+          "source": {
+            "line": 72,
+            "column": 1
+          },
+          "exclusion": "Cate has no choice of what keeps a workspace running: Electron origin/main removed it."
         }
       ],
       "targets": [
@@ -20497,14 +20458,6 @@
       "scenarios": [
         {
           "source": {
-            "line": 42,
-            "column": 1
-          },
-          "path": "crates/cate-engine/tests/trusted_processes.rs",
-          "test": "one_shot_terminal_commands_hold_automatic_power_until_the_last_command_exits"
-        },
-        {
-          "source": {
             "line": 60,
             "column": 1
           },
@@ -20535,6 +20488,13 @@
           "path": "crates/cate-engine/tests/runtime_lifetime.rs",
           "test": "keep_awake_rejects_the_legacy_seven_minute_request",
           "gap": "runtime-keep-awake-admits-nonpreset-duration"
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 1
+          },
+          "exclusion": "Cate has no choice of what keeps a workspace running: Electron origin/main removed it."
         }
       ],
       "targets": [
@@ -27198,8 +27158,8 @@
             "line": 59,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge.rs",
-          "test": "refreshing_native_agent_activity_reports_when_context_was_delivered"
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "typed_claude_prompt_receives_connected_browser_context_once"
         }
       ],
       "targets": [
@@ -27568,7 +27528,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
-          "test": "generated_native_prompt_only_says_where_the_context_of_a_giving_terminal_goes"
+          "test": "a_terminal_that_only_gives_context_is_told_nothing"
         }
       ],
       "targets": [
@@ -27705,8 +27665,8 @@
       ],
       "foundation_tests": [
         {
-          "path": "crates/cate-model/src/relations.rs",
-          "test": "a_prompt_names_the_panels_connected_to_its_terminal"
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "generated_native_prompt_renders_the_exact_connected_panel_reference"
         }
       ]
     },
@@ -35598,7 +35558,7 @@
       "foundation_tests": [
         {
           "path": "crates/cate-engine/tests/trusted_processes.rs",
-          "test": "interactive_foreground_job_retains_runtime_until_shell_returns_to_prompt"
+          "test": "the_catalog_names_an_interactive_foreground_job_until_the_shell_returns_to_its_prompt"
         },
         {
           "path": "crates/cate-engine/src/workspace/trust/processes/programs.rs",
@@ -51124,8 +51084,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/e2e/driver/editor_questions.rs",
-          "test": "escape_from_open_in_browser_keeps_the_editor",
-          "gap": "editor-html-browser-handoff"
+          "test": "escape_from_open_in_browser_keeps_the_editor"
         }
       ],
       "targets": [
@@ -52908,25 +52867,21 @@
             "line": 92,
             "column": 1
           },
-          "path": "crates/cate-desktop/src/native_ui/workspace_power/lifetime.rs",
-          "test": "paired_devices_are_named_unless_the_workspace_stays_available"
+          "exclusion": "Cate has no choice of what keeps a workspace running: Electron origin/main removed it."
         },
         {
           "source": {
             "line": 103,
             "column": 1
           },
-          "path": "crates/cate-desktop/tests/e2e/driver/availability.rs",
-          "test": "a_policy_written_by_hand_is_named_custom_until_another_is_picked"
+          "exclusion": "Cate has no choice of what keeps a workspace running: Electron origin/main removed it."
         },
         {
           "source": {
             "line": 112,
             "column": 1
           },
-          "path": "crates/cate-desktop/tests/e2e/driver/availability.rs",
-          "test": "power_offers_a_retry_when_the_runtime_does_not_answer",
-          "gap": "native-availability-manual-retry"
+          "exclusion": "Cate has no choice of what keeps a workspace running: Electron origin/main removed it."
         }
       ],
       "targets": [
@@ -52980,10 +52935,6 @@
           "test": "the_running_row_names_every_connected_device_once_and_the_version"
         },
         {
-          "path": "crates/cate-desktop/src/native_ui/workspace_power/lifetime.rs",
-          "test": "paired_devices_are_named_unless_the_workspace_stays_available"
-        },
-        {
           "path": "crates/cate-desktop/src/native_ui/worker/stop_question.rs",
           "test": "only_work_in_a_new_place_was_not_named"
         },
@@ -52994,10 +52945,6 @@
         {
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
           "test": "stopping_beside_an_idle_shell_and_another_device_asks_nothing"
-        },
-        {
-          "path": "crates/cate-desktop/src/native_ui/workspace_power/lifetime.rs",
-          "test": "the_page_names_a_computer_that_sleeps_and_never_talks_of_sleep_on_a_server"
         },
         {
           "path": "crates/cate-desktop/src/native_ui/workspace_power.rs",

@@ -76,7 +76,7 @@ pub use files_lanes::FilesView;
 use files_lanes::{FilesLaneIssue, FilesLanes};
 use github_requests::GitHubRequests;
 use historical_usage_requests::HistoricalUsageRequests;
-use power_requests::{LifetimeRequests, PowerRequests, WorkspaceSettingsRequests};
+use power_requests::{PowerRequests, WorkspaceSettingsRequests};
 pub use repository_requests::RepositoryRequests;
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -372,7 +372,6 @@ pub struct LocalDocumentSession {
     files_lanes: FilesLanes,
     last_device_key: Option<Vec<u8>>,
     power_requests: PowerRequests,
-    lifetime_requests: LifetimeRequests,
     workspace_settings_requests: WorkspaceSettingsRequests,
     direct_access_requests: DirectAccessRequests,
     agent_notifications: AgentNotificationRequests,
@@ -550,7 +549,6 @@ impl LocalDocumentSession {
             files_lanes: FilesLanes::default(),
             last_device_key: None,
             power_requests: PowerRequests::default(),
-            lifetime_requests: LifetimeRequests::default(),
             workspace_settings_requests: WorkspaceSettingsRequests::default(),
             direct_access_requests: DirectAccessRequests::default(),
             agent_notifications: AgentNotificationRequests::default(),
@@ -1218,32 +1216,6 @@ impl LocalDocumentSession {
     }
     pub(crate) fn cancel_power_observation(&mut self) {
         self.power_requests.cancel_observation();
-    }
-    pub(crate) fn observe_lifetime(
-        &mut self,
-        after: Option<cate_protocol::runtime_rpc::LifetimeCursor>,
-    ) -> bool {
-        self.lifetime_requests.observe(after)
-    }
-    pub(crate) fn change_lifetime_availability(
-        &mut self,
-        change: &cate_protocol::runtime_rpc::LifetimeChange,
-    ) -> bool {
-        self.lifetime_requests.change_availability(change)
-    }
-    pub(crate) fn change_lifetime_activity(
-        &mut self,
-        change: &cate_protocol::runtime_rpc::LifetimeActivityChange,
-    ) -> bool {
-        self.lifetime_requests.change_activity(change)
-    }
-    pub(crate) fn take_lifetime_reply(
-        &mut self,
-    ) -> Option<Result<cate_protocol::runtime_rpc::LifetimeSnapshot, cate_protocol::RpcError>> {
-        self.lifetime_requests.take_result()
-    }
-    pub(crate) fn cancel_lifetime_observation(&mut self) {
-        self.lifetime_requests.cancel_observation();
     }
     pub(crate) fn observe_workspace_settings(
         &mut self,
@@ -2092,8 +2064,8 @@ impl LocalDocumentSession {
             .next_alive_check
             .checked_add(1)
             .ok_or_else(|| io::Error::other("connection check IDs exhausted"))?;
-        let message = cate_protocol::runtime_rpc::LifetimePolicy::request(id, &())
-            .map_err(io::Error::other)?;
+        let message =
+            cate_protocol::runtime_rpc::Machine::request(id, &()).map_err(io::Error::other)?;
         self.queue_control(RequestOwner::Alive, message)?;
         self.next_alive_check = id;
         self.alive_by = Some(Instant::now() + ALIVE);
@@ -2142,8 +2114,7 @@ impl LocalDocumentSession {
             prepares_file_import: M::SPEC.name == cate_protocol::file_rpc::IMPORT_PREPARE,
             cancel_on_drop: matches!(
                 M::SPEC.name,
-                cate_protocol::runtime_rpc::POLL_LIFETIME_POLICY
-                    | cate_protocol::browser_data_rpc::PREPARE_FILE_UPLOAD
+                cate_protocol::browser_data_rpc::PREPARE_FILE_UPLOAD
                     | cate_protocol::runtime_rpc::POLL_POWER_STATUS
                     | cate_protocol::agent_rpc::POLL_ACTIVITY
                     | cate_protocol::agent_rpc::POLL_PROMPTS
@@ -2561,7 +2532,6 @@ impl LocalDocumentSession {
                     }
                 }
                 RequestOwner::WorkspacePower => self.power_requests.expire(origin.id),
-                RequestOwner::WorkspaceLifetime => self.lifetime_requests.expire(origin.id),
                 RequestOwner::WorkspaceSettings => {
                     self.workspace_settings_requests.expire(origin.id)
                 }
@@ -2799,7 +2769,6 @@ impl LocalDocumentSession {
         }
         self.files_lanes.connection_lost();
         self.power_requests = PowerRequests::default();
-        self.lifetime_requests = LifetimeRequests::default();
         self.workspace_settings_requests = WorkspaceSettingsRequests::default();
         self.direct_access_requests = DirectAccessRequests::default();
         self.agent_notifications = AgentNotificationRequests::default();
@@ -3034,9 +3003,6 @@ impl LocalDocumentSession {
             }
             while let Some(message) = self.power_requests.take_request() {
                 self.queue_control(RequestOwner::WorkspacePower, message)?;
-            }
-            while let Some(message) = self.lifetime_requests.take_request() {
-                self.queue_control(RequestOwner::WorkspaceLifetime, message)?;
             }
             while let Some(message) = self.workspace_settings_requests.take_request() {
                 self.queue_control(RequestOwner::WorkspaceSettings, message)?;
@@ -3524,10 +3490,6 @@ impl LocalDocumentSession {
                     }
                     RequestOwner::WorkspacePower=>{
                         self.power_requests.receive(origin.id, reply);
-                        Ok(DocumentTransportProgress::Received)
-                    }
-                    RequestOwner::WorkspaceLifetime=>{
-                        self.lifetime_requests.receive(origin.id, reply);
                         Ok(DocumentTransportProgress::Received)
                     }
                     RequestOwner::WorkspaceSettings=>{

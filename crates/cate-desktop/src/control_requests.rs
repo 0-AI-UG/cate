@@ -22,7 +22,6 @@ pub(crate) enum RequestOwner {
     Terminals,
     Sessions,
     WorkspacePower,
-    WorkspaceLifetime,
     WorkspaceSettings,
     DirectAccess,
     AgentNotifications,

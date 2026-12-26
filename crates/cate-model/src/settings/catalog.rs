@@ -130,10 +130,6 @@ pub static CATALOG: &[SettingDef] = &[
     def!("cliEnabled", Workspace, true),
     def!("cliBrowserPasswordsEnabled", Workspace, false),
     // Runtime (workspace).
-    def!("keepRunningWhile", Workspace, ["clients"], |v| every_item(
-        v,
-        |item| one_of(item, &["agents", "commands", "clients", "always"])
-    )),
     def!("runtimeNetwork", Workspace, "off", |v| one_of(
         v,
         &["off", "sameNetwork", "cateConnect"]

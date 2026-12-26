@@ -221,12 +221,12 @@ async fn a_cancelled_settings_observation_cannot_deliver_after_its_owner_leaves(
     .await;
     assert!(pending.is_err());
     pair.a.cancel_workspace_settings_observation();
-    let _ = pair.a.runtime_lifetime_policy().await.unwrap();
+    let _ = pair.a.runtime_power_status().await.unwrap();
     assert!(pair.a.take_workspace_settings_reply().is_none());
 
     let written = set(&mut pair.b, OPT_IN, json!(!before)).await.unwrap();
     assert_eq!(written.cursor().revision, cursor.revision + 1);
-    let _ = pair.a.runtime_lifetime_policy().await.unwrap();
+    let _ = pair.a.runtime_power_status().await.unwrap();
     assert!(pair.a.take_workspace_settings_reply().is_none());
     assert_eq!(snapshot(&mut pair.a, Some(cursor)).await, written);
     assert!(pair.a.take_workspace_settings_reply().is_none());
