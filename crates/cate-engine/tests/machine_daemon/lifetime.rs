@@ -85,11 +85,8 @@ fn a_server_closes_a_workspace_nobody_is_in_unless_a_program_runs_in_it() {
 
         let mut peer = machine.workspace(&second, 1).await.unwrap();
         terminals::start_command(&mut peer, &busy, "server").await;
-        control
-            .watch(&second, |entry| {
-                entry.work.iter().any(|work| work.label == "sleep")
-            })
-            .await;
+        // Its name may still be the shell's, which starts it.
+        control.watch(&second, |entry| !entry.work.is_empty()).await;
         assert!(!when_left(&mut control, Some(&second)).await.stops);
         peer.call::<runtime::Leave>(&()).await;
         drop(peer);
