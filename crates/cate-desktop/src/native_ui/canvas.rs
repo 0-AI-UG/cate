@@ -784,7 +784,7 @@ impl WorkspaceCanvas {
             cx.stop_propagation();
             return;
         }
-        if self.placement_key(event, window, cx) {
+        if self.placement_key(&event.keystroke, window, cx) {
             return;
         }
         if event.keystroke.key == "escape" && self.escape_tab_rename(window, cx) {
