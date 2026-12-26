@@ -203,9 +203,10 @@ fn notes_ports_and_terminals_are_connected_by_dragging() {
 fn a_line_is_removed_where_it_is_clicked_and_bends_where_it_is_dragged() {
     let mut app = App::start("context-line", &[], None);
     empty_canvas(&mut app);
+    // Low enough that no bar covers the line at 200%.
     app.put_items(vec![
-        area("api", "API", rect(360.0, 60.0, 120.0, 200.0)),
-        note("rule", "Use pnpm", rect(80.0, 110.0, 120.0, 100.0), None),
+        area("api", "API", rect(360.0, 200.0, 120.0, 200.0)),
+        note("rule", "Use pnpm", rect(80.0, 250.0, 120.0, 100.0), None),
     ]);
     let ends = (note_end("rule"), port_end("api", AreaPort::In));
     app.edit_document(vec![line("in", ends.0.clone(), ends.1.clone())]);
@@ -241,12 +242,14 @@ fn a_line_is_removed_where_it_is_clicked_and_bends_where_it_is_dragged() {
 
         let to = (quarter.0, quarter.1 + 50.0 * zoom);
         app.drag_and_hold(quarter, to);
-        assert!(app.mark(zoom).is_none(), "no mark while it bends");
+        app.wait_for("no mark while it bends", |app| {
+            app.mark(zoom).is_none().then_some(())
+        });
         app.let_go(to);
         let bent = app.wait_for("the bent line", |app| waypoint(app));
         // Its middle went as far as the pointer: 50 down on the canvas.
         assert!((bent.x - 280.0).abs() < 2.0, "{bent:?}");
-        assert!((bent.y - 210.0).abs() < 2.0, "{bent:?}");
+        assert!((bent.y - 350.0).abs() < 2.0, "{bent:?}");
         app.key("cmd-z");
         app.wait_for("the straight line", |app| {
             waypoint(app).is_none().then_some(())
@@ -254,11 +257,38 @@ fn a_line_is_removed_where_it_is_clicked_and_bends_where_it_is_dragged() {
 
         app.move_to((quarter.0 + 1.0, quarter.1));
         app.wait_for("the mark again", |app| app.mark(zoom));
-        app.press_at(MouseButton::Left, quarter);
+        app.mouse(MousePhase::Down, MouseButton::Left, quarter, 1);
+        // The canvas follows a press on it from the next frame on.
+        app.wait_for("the press to be taken", |app| {
+            app.mark(zoom).is_none().then_some(())
+        });
+        app.let_go(quarter);
         app.wait_for("the line to go", |app| app.lines().is_empty().then_some(()));
         app.key("cmd-z");
         app.wait_line_between(&ends.0, &ends.1);
     }
+
+    // The line follows a note while it moves.
+    app.zoom_to(100);
+    let starts_at_note = |app: &mut App| {
+        let note = app.find("AXGroup", "Note")?;
+        let edge = note.x + note.width;
+        let mut paths = app.curves("").into_iter();
+        paths.find(|path| (path.x - edge).abs() < 3.0)?;
+        Some(note)
+    };
+    let note = app.wait_for("a line at the note", starts_at_note);
+    let grip = (note.x + 30.0, note.y + 12.0);
+    app.drag_and_hold(grip, (grip.0, grip.1 + 80.0));
+    app.wait_for("the line at the moving note", |app| {
+        starts_at_note(app).filter(|moved| moved.y > note.y + 60.0)
+    });
+    app.let_go((grip.0, grip.1 + 80.0));
+    app.key("cmd-z");
+    app.wait_for("the note back", |app| {
+        let now = app.find("AXGroup", "Note")?;
+        ((now.y - note.y).abs() < 1.0).then_some(())
+    });
 
     // The right button moves the canvas there as everywhere.
     app.zoom_to(100);
@@ -268,6 +298,8 @@ fn a_line_is_removed_where_it_is_clicked_and_bends_where_it_is_dragged() {
     let to = (on_line.0 + 40.0, on_line.1 + 30.0);
     app.move_to(on_line);
     app.mouse(MousePhase::Down, MouseButton::Right, on_line, 1);
+    // A drag follows a press the canvas has drawn after.
+    std::thread::sleep(std::time::Duration::from_millis(200));
     app.mouse(MousePhase::Drag, MouseButton::Right, to, 1);
     app.wait_for("the canvas to move", |app| {
         let now = app.find("AXGroup", "Note")?.center();
@@ -324,6 +356,9 @@ fn an_agents_footer_shows_what_flows_in_what_was_sent_and_where_it_goes() {
         let text = app.find("AXTextArea", "File contents")?;
         (text.value.contains("<cate-context>") && text.value.contains("Use pnpm")).then_some(())
     });
+
+    // As text to read and change, without the file tree beside it.
+    assert!(app.find("AXTextField", "Filter files").is_none());
 
     let chip = app.standing_still("AXButton", "Insert note Use pnpm");
     app.press_at(MouseButton::Right, chip);
