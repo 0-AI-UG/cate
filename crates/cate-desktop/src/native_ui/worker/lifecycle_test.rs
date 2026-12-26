@@ -662,6 +662,13 @@ pub(super) async fn open_folders(paths: &WorkspacePaths) -> Vec<String> {
     else {
         panic!("no list of workspaces");
     };
+    // It leaves on purpose, so the daemon does not wait for it to come back.
+    let leave = cate_protocol::runtime_rpc::Leave::request(2, &()).unwrap();
+    write
+        .enqueue(&cate_transport::Frame::Control(leave))
+        .unwrap();
+    write.flush().await.unwrap();
+    read.next_frame().await.unwrap();
     rpc::List::decode_output(value)
         .unwrap()
         .workspaces
