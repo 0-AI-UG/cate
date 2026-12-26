@@ -85,15 +85,13 @@ impl App {
         self.press_at(MouseButton::Left, at);
     }
 
-    /// One more canvas in a tab beside the shown one, and shows it. Only a
-    /// pressed tab makes its canvas the one that is drawn.
+    /// One more canvas in a tab beside the shown one.
     fn another_canvas(&mut self) {
         self.new_window_tab();
         self.key("c");
         self.wait_for("two canvases", |app| {
             (app.named("AXRadioButton", "Canvas").len() == 2).then_some(())
         });
-        self.show_canvas(1);
     }
 
     /// A tab beside the canvas, not one on it: the topmost button.
@@ -376,4 +374,18 @@ fn cancelling_the_removal_of_a_missing_worktree_keeps_its_running_program() {
         }
     }
     app.wait_for("the program to end", |_| (!runs(&pid)).then_some(()));
+}
+
+#[test]
+fn a_canvas_made_in_a_new_tab_is_drawn_at_once() {
+    let mut app = App::start("canvas-new-tab", &[], None);
+    app.key("c");
+    app.click("AXButton", "Add Terminal");
+    app.wait_element("AXGroup", "Terminal output");
+    app.new_window_tab();
+    app.key("c");
+    app.wait_for("the new canvas, empty", |app| {
+        let gone = app.find("AXGroup", "Terminal output").is_none();
+        app.find("AXButton", "Add Terminal").filter(|_| gone)
+    });
 }

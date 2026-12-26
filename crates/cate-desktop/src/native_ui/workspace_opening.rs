@@ -152,7 +152,7 @@ impl WorkspacesView {
             }
             Screen::Opening { .. } if self.waiting() == Waiting::Card => Status {
                 title: "Opening workspace".into(),
-                message: Some("Connecting to the workspace.".into()),
+                message: Some("Connecting to the computer.".into()),
                 busy: true,
                 ..Status::default()
             },

@@ -31,7 +31,7 @@ import Vision
         }
 
         func connectTyped() async throws {
-            try await press("Add an SSH machine…")
+            try await press("Add an SSH computer…")
             try await replaceDesktopText("SSH command", role: kAXTextFieldRole, from: "", to: "fixture",
                 app: app, pid: pid, until: deadline, activate: true)
             try await press("Connect")

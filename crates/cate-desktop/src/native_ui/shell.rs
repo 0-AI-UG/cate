@@ -797,20 +797,27 @@ impl WorkspacesView {
     /// workspace closes first, the way the workspace list restarts; the
     /// restart follows once it shows.
     pub(super) fn restart_to_update(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.snapshot.screen, super::Screen::Welcome) {
-            self.restart_after_back = false;
-            if let Some(update) = &self.app_update {
-                if *update.status.borrow() == app_updates::Status::RestartBlocked {
+        let at_welcome = matches!(self.snapshot.screen, super::Screen::Welcome);
+        let status = (self.app_update.as_ref()).map(|update| update.status.borrow().clone());
+        match restart_step(at_welcome, status.as_ref()) {
+            RestartStep::LeaveWorkspace => {
+                self.request(Request::Back, cx);
+                self.restart_after_back = true;
+                return;
+            }
+            RestartStep::StageAgain => {
+                if let Some(update) = &self.app_update {
                     let _ = update.actions.try_send(app_updates::Action::RetryStage);
-                } else if update.request_restart() {
+                }
+            }
+            RestartStep::Restart => {
+                if (self.app_update.as_ref()).is_some_and(|update| update.request_restart()) {
                     self.update_restart_requested = true;
                 }
             }
-            cx.notify();
-        } else {
-            self.request(Request::Back, cx);
-            self.restart_after_back = true;
         }
+        self.restart_after_back = false;
+        cx.notify();
     }
 
     /// The legacy `UpdateReadyDialog`: restart now, or later.
@@ -904,6 +911,42 @@ impl WorkspacesView {
                 )
                 .into_any_element(),
         )
+    }
+}
+
+/// What "Restart now" does next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RestartStep {
+    /// The restart follows once the welcome screen shows.
+    LeaveWorkspace,
+    /// The staged update could not be applied: it is staged again.
+    StageAgain,
+    Restart,
+}
+
+fn restart_step(at_welcome: bool, status: Option<&app_updates::Status>) -> RestartStep {
+    if !at_welcome {
+        RestartStep::LeaveWorkspace
+    } else if status == Some(&app_updates::Status::RestartBlocked) {
+        RestartStep::StageAgain
+    } else {
+        RestartStep::Restart
+    }
+}
+
+#[cfg(test)]
+mod restart_tests {
+    use super::*;
+
+    #[test]
+    fn restarting_to_update_leaves_the_workspace_first_and_stages_a_blocked_update_again() {
+        use app_updates::Status;
+        let ready = Some(&Status::Ready);
+        let blocked = Some(&Status::RestartBlocked);
+        assert_eq!(restart_step(false, ready), RestartStep::LeaveWorkspace);
+        assert_eq!(restart_step(false, blocked), RestartStep::LeaveWorkspace);
+        assert_eq!(restart_step(true, ready), RestartStep::Restart);
+        assert_eq!(restart_step(true, blocked), RestartStep::StageAgain);
     }
 }
 

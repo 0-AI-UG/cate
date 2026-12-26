@@ -473,6 +473,15 @@ impl Render for WorkspaceCanvas {
         self.sync_shown_canvas();
         let mut shown = Vec::new();
         self.active_panels(dock, &mut shown);
+        // A canvas made where the drawn one stood, as a surface turned into
+        // one in a new tab, is drawn at once.
+        if !shown.iter().any(|panel| self.shows_canvas(panel))
+            && let Some(canvas) =
+                (shown.iter()).find_map(|panel| document.panels.get(*panel)?.canvas.clone())
+        {
+            self.select_canvas(Some(canvas.clone()));
+            self.dock_state.shown_canvas = Some(canvas);
+        }
         let mut demand = DockDemand::default();
         let mut canvas_shown = false;
         for panel in &shown {
