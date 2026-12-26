@@ -64,6 +64,9 @@ impl FixtureProcess {
     pub fn kill(&mut self) -> io::Result<()> {
         self.child.kill()
     }
+    pub(crate) fn exited(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(Some(_)))
+    }
     pub fn id(&self) -> u32 {
         self.child.id()
     }
