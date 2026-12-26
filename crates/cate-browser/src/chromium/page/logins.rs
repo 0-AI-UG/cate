@@ -20,9 +20,9 @@ const SCRIPT: &str = include_str!("logins.js");
 const NO_PASSKEYS: &str = include_str!("passkeys.js");
 const WORLD: &str = "cate-passwords";
 const BINDING: &str = "__cateLogin";
-/// Logins sent off and not yet told of.
 /// How long input of an agent counts whose end never comes.
 const AGENT_INPUT_AT_MOST_MS: i64 = 5_000;
+/// Logins sent off and not yet told of.
 const MAX_SUBMITTED: usize = 4;
 /// Fields handed out and still good.
 const MAX_FIELDS: usize = 64;
