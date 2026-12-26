@@ -1,7 +1,7 @@
 //! Questions a detached window asks itself. `find` reads the key window, and
 //! the question must not show in the workspace window.
 
-use super::{App, DriverRequest, fs, questions::runs};
+use super::{App, DriverRequest, MouseButton, MousePhase, fs, questions::runs};
 
 pub(super) const CLOSE: &str = "Close this window and its 1 panel?";
 
@@ -124,4 +124,80 @@ fn a_detached_terminal_asks_before_it_moves_to_another_worktree() {
         (!folder.is_empty()).then(|| folder.trim().to_owned())
     });
     assert!(side.ends_with("side"), "the new shell is in {side}");
+}
+
+#[test]
+fn the_divider_of_a_split_detached_window_takes_a_drag() {
+    let mut app = App::start("detached-divider", &[("notes.txt", "")], None);
+    let main = app.window().unwrap().id;
+    app.click("AXButton", "Files");
+    app.wait_element("AXTextField", "Filter files");
+    app.click("AXButton", "New Tab");
+    app.wait_element("AXGroup", "Open a surface");
+    app.key("b");
+    let detached = app.detach("Browser");
+    let windows = app.driver.windows().unwrap();
+    let find = |id| windows.iter().find(|window| window.id == id).unwrap();
+    let (from, to) = (find(main).clone(), find(detached).clone());
+    // Onto the right edge of the detached window, seen from the first one.
+    let elements = app.driver.elements(main).unwrap();
+    let start = super::unique(&elements, "AXRadioButton", "Untitled")
+        .unwrap()
+        .center();
+    let end = (
+        to.x - from.x + to.width - 30.0,
+        to.y - from.y + to.height / 2.0,
+    );
+    let send = |app: &mut App, window, phase, (x, y): (f64, f64)| {
+        app.driver
+            .send(&DriverRequest::Mouse {
+                window,
+                phase,
+                button: MouseButton::Left,
+                x,
+                y,
+                clicks: isize::from(phase != MousePhase::Move),
+                held: String::new(),
+            })
+            .unwrap();
+    };
+    send(&mut app, main, MousePhase::Move, start);
+    send(&mut app, main, MousePhase::Down, start);
+    for step in 1..=8 {
+        let part = f64::from(step) / 8.0;
+        let at = (
+            start.0 + (end.0 - start.0) * part,
+            start.1 + (end.1 - start.1) * part,
+        );
+        send(&mut app, main, MousePhase::Drag, at);
+    }
+    send(&mut app, main, MousePhase::Up, end);
+    // Room for both panes' smallest widths, and some to give.
+    app.driver
+        .send(&DriverRequest::Resize {
+            window: detached,
+            width: 1000.0,
+            height: 640.0,
+        })
+        .unwrap();
+    let right = |app: &mut App| {
+        let elements = app.driver.elements(detached).unwrap();
+        let tab = super::unique(&elements, "AXRadioButton", "Untitled")?;
+        Some(tab.x)
+    };
+    let before = app.wait_for("the split", |app| right(app).filter(|x| *x > 450.0));
+    let divider = (500.0, 320.0);
+    let moved = (divider.0 - 60.0, divider.1);
+    for (phase, at) in [
+        (MousePhase::Move, divider),
+        (MousePhase::Down, divider),
+        (MousePhase::Drag, (divider.0 - 30.0, divider.1)),
+        (MousePhase::Drag, moved),
+        (MousePhase::Up, moved),
+    ] {
+        send(&mut app, detached, phase, at);
+    }
+    app.wait_for("the divider to move", |app| {
+        right(app).filter(|x| *x < before - 30.0)
+    });
 }

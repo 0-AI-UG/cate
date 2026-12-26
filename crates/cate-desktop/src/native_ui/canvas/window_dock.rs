@@ -260,7 +260,6 @@ impl WorkspaceCanvas {
 
     /// The main window's stacks in dock-local coordinates.
     pub(super) fn window_frames(&self, window: &Window) -> Option<DockFrames<'_>> {
-        let dock = self.main_dock()?;
         let (width, height) = self.root_size(window);
         let full = Rect {
             x: 0.0,
@@ -268,16 +267,21 @@ impl WorkspaceCanvas {
             width,
             height,
         };
+        Some(self.frames_of(self.main_dock()?, full, self.dock_state.maximized.as_ref()))
+    }
+
+    /// A window's stacks and dividers, with a divider drag as it is now.
+    pub(super) fn frames_of<'a>(
+        &'a self,
+        dock: &'a Dock,
+        full: Rect,
+        maximized: Option<&DockId>,
+    ) -> DockFrames<'a> {
         let preview = self
             .split_drag
             .as_ref()
             .map(|drag| (&drag.split, drag.live.as_slice()));
-        Some(window_stack_frames(
-            dock,
-            full,
-            preview,
-            self.dock_state.maximized.as_ref(),
-        ))
+        window_stack_frames(dock, full, preview, maximized)
     }
 
     /// The panel shows the canvas this client draws.
