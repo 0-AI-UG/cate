@@ -1,7 +1,8 @@
 //! The panels that Review asks for by pointing. Where a review agent runs
 //! (Electron `pickReviewTerminal`): in an open terminal or a new one. Whose
 //! edits a Review panel shows: those of an open terminal. Where the changes of
-//! an agent open: in an open Review panel or a new one. A panel on the canvas
+//! an agent open: in an open Review panel or a new one. Where an HTML file of
+//! the Editor opens: in an open Browser or a new one. A panel on the canvas
 //! asks in the placement picker. A docked one asks in a menu of the docked
 //! panels, and opens a new one beside itself when there are none.
 
@@ -9,6 +10,7 @@ use super::{
     WorkspaceCanvas,
     panel_creation::StartsIn,
     placement_picker::{ExistingPanels, Spot},
+    surface_picker::panel_opening,
     tab_menu::collect_panels,
 };
 use crate::native_ui::{
@@ -17,9 +19,9 @@ use crate::native_ui::{
     worker::Request,
 };
 use cate_model::{
-    AgentProvider, AreaId, AreaPort, Document, EpochId, NodeId, Operation, PanelDefinition,
-    PanelId, PanelKind, Placement, PlacementTarget, REVIEW_DEFINITION, RelationEnd,
-    TERMINAL_DEFINITION, WorktreeId,
+    AgentProvider, AreaId, AreaPort, BrowserTabOperation, Document, EpochId, NodeId, Operation,
+    PanelDefinition, PanelId, PanelKind, PanelOpen, Placement, PlacementTarget, REVIEW_DEFINITION,
+    RelationEnd, TERMINAL_DEFINITION, WorktreeId,
     canvas::PlacementPlan,
     review::{area_review_fields, review_fields},
 };
@@ -486,6 +488,86 @@ impl WorkspaceCanvas {
             }
         }
         true
+    }
+
+    /// Asks where the page at `url`, a file of the Editor in `source`, opens:
+    /// a new Browser, or an open one, which shows it in a new tab.
+    pub(in crate::native_ui) fn open_served_page(
+        &mut self,
+        source: &PanelId,
+        url: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(definition), Some(place)) =
+            (panel_opening(PanelOpen::Url), self.place_of(source))
+        else {
+            return self.open_browser(Some(url), window, cx);
+        };
+        if self.editable_epoch().is_none() {
+            return;
+        }
+        let page = url.clone();
+        let choose = move |view: &Self, browser: &PanelId| {
+            let open = Operation::EditBrowser {
+                id: browser.clone(),
+                operation: BrowserTabOperation::Open {
+                    url: Some(page.clone()),
+                },
+            };
+            view.queue_browser(open, None, None).is_some()
+        };
+        let create = |view: &Self, operation| view.queue_browser(operation, None, None).is_some();
+        let fields: BTreeMap<_, _> =
+            [("url".into(), serde_json::Value::String(url.clone()))].into();
+        match open_panels(&self.document, &place, definition.kind) {
+            OpenPanels::Canvas(panels) if !panels.is_empty() => {
+                self.show_panel(source, window, cx);
+                let candidates = match self.plan_new_node(definition, window) {
+                    Some(PlacementPlan::Pick(candidates)) => candidates,
+                    Some(PlacementPlan::Place(spot)) => vec![spot],
+                    None => return,
+                };
+                let existing = ExistingPanels {
+                    panels,
+                    choose: Box::new(choose),
+                    reveal: true,
+                };
+                self.begin_placement(
+                    definition,
+                    fields,
+                    StartsIn::Picked(None),
+                    Box::new(create),
+                    candidates,
+                    Some(existing),
+                    window,
+                    cx,
+                );
+            }
+            OpenPanels::Docked(panels) if !panels.is_empty() => {
+                let owner = source.clone();
+                let new = cx.listener(move |view, _: &Picked, window, cx| {
+                    view.create_beside(
+                        definition,
+                        fields.clone(),
+                        None,
+                        &owner,
+                        create,
+                        window,
+                        cx,
+                    );
+                    cx.notify();
+                });
+                let mut rows = vec![MenuRow::new("new", "New Browser", new)];
+                rows.extend(self.choice_rows(panels, choose, cx));
+                show_choices("open-page-menu", "Open in browser", rows, window, cx);
+            }
+            OpenPanels::Docked(_) => {
+                self.create_beside(definition, fields, None, source, create, window, cx);
+            }
+            // None is open yet: only the spot is to be picked.
+            OpenPanels::Canvas(_) => self.open_browser(Some(url), window, cx),
+        }
     }
 
     fn place_of(&self, panel: &PanelId) -> Option<Placement> {

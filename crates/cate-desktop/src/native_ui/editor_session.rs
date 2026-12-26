@@ -256,6 +256,10 @@ impl EditorSession {
         }
     }
 
+    pub fn path(&self) -> &FilePath {
+        &self.path
+    }
+
     pub fn snapshot(&self) -> &Arc<EditorSnapshot> {
         &self.snapshot
     }
@@ -1650,6 +1654,7 @@ impl EditorSession {
             {
                 self.path = opened.path;
                 self.scoped_open = None;
+                Arc::make_mut(&mut self.snapshot).web_page = is_web_page(&self.path);
                 self.buffer = Some(opened.head.buffer);
                 self.observe_head(opened.head);
                 self.capture = true;
@@ -1705,6 +1710,9 @@ impl EditorSession {
                 ) {
                     self.buffer = Some(head.buffer);
                     self.scoped_open = None;
+                    // A file of a worktree or one handed over is served only
+                    // once it is known as a file of the workspace.
+                    Arc::make_mut(&mut self.snapshot).web_page = is_web_page(&self.path);
                 }
                 self.observe_head(head);
                 self.capture = true;

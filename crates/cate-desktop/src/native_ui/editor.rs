@@ -371,7 +371,7 @@ pub(super) struct OverwriteConfirmation {
 }
 
 /// Opens a served address in a Browser.
-type OpenPage = Rc<dyn Fn(String, &Window, &mut App)>;
+type OpenPage = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
 pub(super) enum EditorAction {
     /// Show the file as a web page: the runtime answers with its address.
@@ -479,7 +479,7 @@ impl EditorPane {
     }
 
     /// How the pane opens a served file in a Browser.
-    pub fn opening_pages(mut self, open: impl Fn(String, &Window, &mut App) + 'static) -> Self {
+    pub fn opening_pages(mut self, open: impl Fn(String, &mut Window, &mut App) + 'static) -> Self {
         self.open_page = Some(Rc::new(open));
         self
     }

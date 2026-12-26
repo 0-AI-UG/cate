@@ -173,9 +173,7 @@ fn closing_a_canvas_without_saving_drops_every_draft_and_undo_restores_the_files
     }
 }
 
-/// Not built yet: the Editor has no such button for an HTML file.
 #[test]
-#[ignore = "gap: editor-html-browser-handoff"]
 fn escape_from_open_in_browser_keeps_the_editor() {
     const PLACE: &str = "Create new browser at position 1";
     const PAGE: &str = "<!doctype html><p>page</p>\n";
