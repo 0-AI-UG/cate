@@ -80,7 +80,7 @@ impl App {
         })
     }
 
-    fn press_in_worktrees(&mut self, label: &str) {
+    pub(super) fn press_in_worktrees(&mut self, label: &str) {
         let at = self.in_worktrees("AXButton", label);
         self.press_at(MouseButton::Left, at);
     }

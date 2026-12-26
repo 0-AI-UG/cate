@@ -442,6 +442,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- Resting on another toolbar button in the Rust desktop no longer replaces the Worktrees menu while it asks a question, and its rows are in the order of their paths.
 - Discarding a worktree in the Rust desktop always closes its panels. The setting that moved them to the main checkout instead is gone.
 - Dismissing a recent screenshot in the Rust desktop no longer opens it as well.
 - An Editor that opens while the workspace is busy with other files waits for it instead of showing an error.

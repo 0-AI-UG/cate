@@ -226,20 +226,17 @@ impl WorkspaceCanvas {
             timer.await;
             let _ = update_in_window(&view, cx, |view, window, cx| match due.does {
                 // A picked menu row can leave the pointer over another button.
-                Does::Open(_) if view.worktrees_hold(window, cx) => {}
+                Does::Open(_) if view.worktrees_hold() => {}
                 Does::Open(flyout) => view.open_flyout(flyout, window, cx),
                 Does::Close => view.leave_flyout(window, cx),
             });
         }));
     }
 
-    /// The Worktrees card is open with a question or something being typed,
-    /// which resting on another button must not put away.
-    fn worktrees_hold(&self, window: &Window, cx: &Context<Self>) -> bool {
-        self.dock_state.flyouts.hover.open == Some(Flyout::Worktrees)
-            && (self.worktrees_ask()
-                || self.creates_worktree()
-                || self.typing_in_worktrees(window, cx))
+    /// The Worktrees card has a question open or on its way, which resting on
+    /// another button must not put away.
+    fn worktrees_hold(&self) -> bool {
+        self.dock_state.flyouts.hover.open == Some(Flyout::Worktrees) && self.worktrees_ask()
     }
 
     fn leave_flyout(&mut self, window: &mut Window, cx: &mut Context<Self>) {

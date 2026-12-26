@@ -27,15 +27,18 @@ impl App {
     pub(super) fn open_row_menu(&mut self, row: &str) {
         // The card grows upwards while it loads, which moves the row from
         // under the pointer.
-        let more = self.wait_for("the row's buttons", |app| {
+        let mut before = None;
+        let more = self.wait_for("the row's buttons to stand still", |app| {
             let found = app.find_in(row, "AXButton", "More actions");
             if found.is_none() {
                 let at = app.find("AXGroup", row)?;
                 app.point_at((at.x + 20.0, at.center().1));
             }
-            found
+            let at = found.map(|button| button.center());
+            let before = std::mem::replace(&mut before, at);
+            at.filter(|at| before == Some(*at))
         });
-        self.press_at(MouseButton::Left, more.center());
+        self.press_at(MouseButton::Left, more);
         self.wait_element("AXMenu", "Worktree Actions");
     }
 
@@ -271,7 +274,7 @@ fn a_new_worktree_starts_from_the_branch_of_a_row() {
     commit(&topic, "topic.txt", "topic\n");
     let tip = git(&topic, &["rev-parse", "HEAD"]);
     open_worktrees_menu(&mut app);
-    app.open_row_menu("topic");
+    app.open_row_menu_with("topic", "New worktree from this branch\u{2026}");
     app.click("AXMenuItem", "New worktree from this branch\u{2026}");
     let field = "Name a branch from topic";
     app.wait_active("AXTextField", field);
@@ -529,13 +532,14 @@ fn work_that_came_after_the_question_stops_a_discard() {
     app.wait_element("AXButton", "Cancel");
     fs::write(topic.join("late.txt"), "late\n").unwrap();
     app.click("AXButton", "Discard");
-    app.wait_element("AXButton", "Dismiss");
+    // The card closes with the question unless the pointer is on it, and has
+    // the refusal when it opens again.
+    app.press_in_worktrees("Dismiss");
     assert_eq!(
         fs::read_to_string(topic.join("late.txt")).unwrap(),
         "late\n"
     );
     git(&project, &["rev-parse", "--verify", "refs/heads/topic"]);
-    app.click("AXButton", "Dismiss");
     app.wait_gone("AXButton", "Dismiss");
     app.wait_element("AXGroup", "topic");
 }
@@ -587,6 +591,10 @@ fn discarding_a_worktree_asks_about_unsaved_text_first() {
     app.wait_checkout("topic");
     app.click("AXButton", "Add Files Panel");
     app.click("AXButton", "shared.txt");
+    app.wait_for("the file", |app| {
+        app.find("AXTextArea", "File contents")
+            .filter(|editor| editor.focused && editor.value.contains("PRIMARY"))
+    });
     app.click("AXButton", "Worktree");
     app.click("AXMenuItem", "topic");
     app.wait_tab_checkout("topic");
