@@ -6,7 +6,7 @@ use super::{
     sidebar::signal,
     start_desktop, start_engine,
 };
-use cate_foundation::prepare_machine_socket;
+use cate_foundation::{prepare_machine_socket, prepare_private_directory};
 use cate_protocol::VersionInfo;
 use cate_transport::{LocalListener, NegotiatedConnection};
 use std::{
@@ -218,6 +218,7 @@ fn a_paired_workspace_that_lost_its_pairing_asks_for_a_new_code() {
 /// the returned guard goes.
 fn newer_runtime(root: &Path) -> tokio::sync::oneshot::Sender<()> {
     let socket = prepare_machine_socket(root).unwrap();
+    prepare_private_directory(socket.parent().unwrap()).unwrap();
     let (guard, gone) = tokio::sync::oneshot::channel::<()>();
     let (ready, is_ready) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
