@@ -26,6 +26,8 @@ fn declarations_preserve_identity_and_filter_unknown_features_without_platform_i
 
             caller: None,
             tunnel: None,
+            workspace: None,
+            refused: None,
         },
     };
     assert_eq!(
@@ -104,6 +106,8 @@ fn declared_hello_keeps_the_legacy_version_recovery_envelope_readable() {
 
             caller: None,
             tunnel: None,
+            workspace: None,
+            refused: None,
         },
     };
     let bytes = serde_json::to_vec(&frame).unwrap();

@@ -184,8 +184,8 @@ fn owned_child_fixture() {
                 .args(args)
                 .output()
                 .unwrap();
-            assert!(!output.stdout.windows(12).any(|w| w == b"cate-pty-v1:"));
-            assert!(!output.stderr.windows(12).any(|w| w == b"cate-pty-v1:"));
+            assert!(!output.stdout.windows(12).any(|w| w == b"cate-pty-v2:"));
+            assert!(!output.stderr.windows(12).any(|w| w == b"cate-pty-v2:"));
             output
         };
         let decode = |output: &std::process::Output| {
@@ -478,8 +478,8 @@ fn owned_child_fixture() {
             let clear = run_cli(&["panel", "clear", "--json"]);
             let empty = run_cli(&["panel", "current", "--json"]);
             for output in [&rejected, &set, &current, &get, &explicit, &clear, &empty] {
-                assert!(!output.stdout.windows(12).any(|s| s == b"cate-pty-v1:"));
-                assert!(!output.stderr.windows(12).any(|s| s == b"cate-pty-v1:"));
+                assert!(!output.stdout.windows(12).any(|s| s == b"cate-pty-v2:"));
+                assert!(!output.stderr.windows(12).any(|s| s == b"cate-pty-v2:"));
             }
             let decode = |o: &std::process::Output| {
                 serde_json::from_slice::<serde_json::Value>(&o.stdout).expect("target CLI JSON")
@@ -492,8 +492,8 @@ fn owned_child_fixture() {
             serde_json::Value::Null
         };
         for output in [&listed, &version, &serve] {
-            assert!(!output.stdout.windows(12).any(|s| s == b"cate-pty-v1:"));
-            assert!(!output.stderr.windows(12).any(|s| s == b"cate-pty-v1:"));
+            assert!(!output.stdout.windows(12).any(|s| s == b"cate-pty-v2:"));
+            assert!(!output.stderr.windows(12).any(|s| s == b"cate-pty-v2:"));
         }
         let evidence = serde_json::json!({"panels":panels,"success":listed.status.success() && version.status.success(),"serve_refused":!serve.status.success() && String::from_utf8_lossy(&serve.stderr).contains("cannot share the host"),"targeting":targeting});
         fs::write(
@@ -10525,7 +10525,7 @@ fn caller_api_is_policy_gated_scoped_paginated_and_rechecks_open_connections() {
         );
         refused_caller(
             &config,
-            cate_protocol::CallerToken::from_bytes([0; 32]),
+            cate_protocol::CallerToken::new(&"0".repeat(32), [0; 32]).unwrap(),
             false,
         )
         .await;
@@ -10770,7 +10770,7 @@ fn session_caller_tokens_are_fresh_isolated_replace_stale_environment_and_expire
             caller_identity(&handle, &token_b).await.unwrap(),
             infos[1].id
         );
-        let forged = cate_protocol::CallerToken::from_bytes([0; 32]);
+        let forged = cate_protocol::CallerToken::new(&"0".repeat(32), [0; 32]).unwrap();
         assert!(matches!(
             caller_identity(&handle, &forged).await,
             Err(TrustedProcessError::Unknown)
@@ -11106,7 +11106,7 @@ fn raw_native_terminals_get_no_caller_credentials_and_overfull_session_environme
             }
         };
         assert_eq!(tracked, 1);
-        let forged = cate_protocol::CallerToken::from_bytes([0; 32]);
+        let forged = cate_protocol::CallerToken::new(&"0".repeat(32), [0; 32]).unwrap();
         assert!(matches!(
             caller_identity(&handle, &forged).await,
             Err(TrustedProcessError::Unknown)
@@ -11310,7 +11310,7 @@ async fn legacy_cli_socket_results(
     let allowed = legacy_cli_terminal_call(&config, &token, args).await;
     let send = ["terminal", "type", "--panel", "socket-t", "x"];
     let denied = legacy_cli_terminal_call(&config, &token, &send).await;
-    let forged = CallerToken::from_bytes([31; 32]);
+    let forged = CallerToken::new(&"0".repeat(32), [31; 32]).unwrap();
     let unknown = legacy_cli_terminal_call(&config, &forged, args).await;
     drop(peer);
     shutdown.send(()).unwrap();

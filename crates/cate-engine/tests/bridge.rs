@@ -111,6 +111,8 @@ async fn hello(read: &mut FrameReader<File>, write: &mut FrameWriter<File>) -> V
 
                 caller: None,
                 tunnel: None,
+                workspace: None,
+                refused: None,
             },
         }))
         .unwrap();
@@ -256,6 +258,8 @@ fn real_stdio_pipes_forward_admission_and_remote_close_with_stdin_still_open() {
 
                     caller: None,
                     tunnel: None,
+                    workspace: None,
+                    refused: None,
                 },
             }))
             .unwrap();

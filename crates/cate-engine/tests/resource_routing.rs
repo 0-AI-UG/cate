@@ -352,6 +352,8 @@ fn wrong_device_ticket_descriptor_version_or_missing_declaration_never_receives_
 
                     caller: None,
                     tunnel: None,
+                    workspace: None,
+                    refused: None,
                 },
             }))
             .unwrap();

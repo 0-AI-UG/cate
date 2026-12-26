@@ -2665,7 +2665,8 @@ impl TrustHandle {
                         return Err(TrustedProcessError::Closing);
                     }
                     let (token, credential) =
-                        Credential::mint(scope).map_err(TrustedProcessError::Io)?;
+                        Credential::mint(inner._endpoint.paths().runtime_id(), scope)
+                            .map_err(TrustedProcessError::Io)?;
                     // The child gets only these actual runtime values, even
                     // when the explicit native caller supplied stale ones.
                     spec.environment.insert(

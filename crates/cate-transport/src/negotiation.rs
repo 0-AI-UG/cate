@@ -1,9 +1,9 @@
 use crate::{Frame, FrameReader, FrameWriter};
 use cate_protocol::{
     BulkHandle, ClientDeclaration, Compatibility, HelloInfo, Message, VersionInfo,
-    tunnel_rpc::TunnelTicket,
+    tunnel_rpc::TunnelTicket, workspaces_rpc::WorkspaceRefusal,
 };
-use std::{io, time::Duration};
+use std::{future::Future, io, time::Duration};
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadHalf, WriteHalf, split},
     time::{Instant, timeout_at},
@@ -11,6 +11,155 @@ use tokio::{
 
 const MAX_HANDSHAKE: Duration = Duration::from_secs(5);
 const MAX_PRODUCT_BYTES: usize = 128;
+
+/// A dialer's hello that the acceptor has read and not yet answered, so that
+/// it can route the connection, open what it names or refuse it first.
+pub struct Greeting<S> {
+    reader: FrameReader<ReadHalf<S>>,
+    writer: FrameWriter<WriteHalf<S>>,
+    local: VersionInfo,
+    hello: HelloInfo,
+    compatibility: Compatibility,
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> Greeting<S> {
+    /// Read and check the dialer's hello within five seconds.
+    pub async fn read(stream: S, local: VersionInfo, deadline: Instant) -> io::Result<Self> {
+        check_local_version(&local)?;
+        let (read, write) = split(stream);
+        let mut reader = FrameReader::new(read);
+        let writer = FrameWriter::new(write);
+        let hello = within(handshake_deadline(deadline), read_peer_hello(&mut reader)).await?;
+        let resource = hello.bulk.is_some() || hello.tunnel.is_some();
+        if hello.client.as_ref().is_some_and(|client| !client.valid())
+            || hello.refused.is_some()
+            || (hello.caller.is_some() && (hello.client.is_some() || resource))
+            || (resource && hello.client.is_none())
+            || (hello.bulk.is_some() && hello.tunnel.is_some())
+            || hello
+                .bulk
+                .as_ref()
+                .is_some_and(|handle| handle.descriptor.id == 0)
+            || hello
+                .workspace
+                .as_deref()
+                .is_some_and(|id| !cate_protocol::workspaces_rpc::valid_workspace_id(id))
+        {
+            return Err(invalid_declaration());
+        }
+        let compatibility = compatibility(&local, &hello.version)?;
+        Ok(Self {
+            reader,
+            writer,
+            local,
+            hello,
+            compatibility,
+        })
+    }
+
+    /// What the dialer asked for. Nothing of it is admitted yet.
+    pub fn hello(&self) -> &HelloInfo {
+        &self.hello
+    }
+    pub fn compatibility(&self) -> Compatibility {
+        self.compatibility
+    }
+
+    async fn reply(
+        &mut self,
+        refused: Option<WorkspaceRefusal>,
+        deadline: Instant,
+    ) -> io::Result<()> {
+        let version = HelloInfo {
+            refused,
+            ..self.local.clone().into()
+        };
+        within(handshake_deadline(deadline), async {
+            self.writer
+                .enqueue(&Frame::Control(Message::Hello { version }))?;
+            self.writer.flush().await
+        })
+        .await
+    }
+
+    /// Accept the connection.
+    pub async fn answer(mut self, deadline: Instant) -> io::Result<NegotiatedConnection<S>> {
+        self.reply(None, deadline).await?;
+        Ok(NegotiatedConnection {
+            reader: self.reader,
+            writer: self.writer,
+            peer: self.hello.version,
+            compatibility: self.compatibility,
+            client: self.hello.client,
+            bulk: self.hello.bulk,
+            tunnel: self.hello.tunnel,
+            caller: self.hello.caller,
+        })
+    }
+
+    /// Say why the connection is not served and end it.
+    pub async fn refuse(mut self, refusal: WorkspaceRefusal, deadline: Instant) -> io::Result<()> {
+        self.reply(Some(refusal), deadline).await
+    }
+}
+
+fn check_local_version(local: &VersionInfo) -> io::Result<()> {
+    if local.product.len() > MAX_PRODUCT_BYTES
+        || local.compatibility_with(local).is_none()
+        || local.build.as_ref().is_some_and(|build| !build.valid())
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid local protocol version",
+        ));
+    }
+    Ok(())
+}
+
+fn invalid_declaration() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "invalid peer client declaration",
+    )
+}
+
+fn compatibility(local: &VersionInfo, peer: &VersionInfo) -> io::Result<Compatibility> {
+    if peer.product.len() > MAX_PRODUCT_BYTES
+        || peer.build.as_ref().is_some_and(|build| !build.valid())
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid peer version metadata",
+        ));
+    }
+    local
+        .compatibility_with(peer)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "foreign protocol"))
+}
+
+async fn within<T>(deadline: Instant, work: impl Future<Output = io::Result<T>>) -> io::Result<T> {
+    let expired = || io::Error::new(io::ErrorKind::TimedOut, "protocol negotiation deadline");
+    if deadline <= Instant::now() {
+        return Err(expired());
+    }
+    timeout_at(deadline, work).await.map_err(|_| expired())?
+}
+
+async fn read_peer_hello<R: AsyncRead + Unpin>(
+    reader: &mut FrameReader<R>,
+) -> io::Result<HelloInfo> {
+    match reader.next_frame().await? {
+        Some(Frame::Control(Message::Hello { version })) => Ok(version),
+        Some(_) => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "expected protocol hello",
+        )),
+        None => Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "peer closed before protocol hello",
+        )),
+    }
+}
 
 /// Version-negotiated byte stream. This does not prove device identity or grant
 /// workspace access. Admission and dispatch must enforce the compatibility scope.
@@ -178,6 +327,30 @@ impl<S: AsyncRead + AsyncWrite + Unpin> NegotiatedConnection<S> {
     pub async fn accept(stream: S, local: VersionInfo, deadline: Instant) -> io::Result<Self> {
         Self::negotiate(stream, local.into(), handshake_deadline(deadline), false).await
     }
+    /// Dial the machine's socket for one workspace. The machine answers once
+    /// the workspace is open, which takes long in a large folder, so only the
+    /// caller's deadline applies. A refusal is a [`WorkspaceRefusal`] error.
+    ///
+    /// [`WorkspaceRefusal`]: cate_protocol::workspaces_rpc::WorkspaceRefusal
+    pub async fn connect_workspace(
+        stream: S,
+        local: VersionInfo,
+        client: ClientDeclaration,
+        workspace: String,
+        deadline: Instant,
+    ) -> io::Result<Self> {
+        Self::negotiate(
+            stream,
+            HelloInfo {
+                client: Some(client),
+                workspace: Some(workspace),
+                ..local.into()
+            },
+            deadline,
+            true,
+        )
+        .await
+    }
     /// Declare an API caller bearer credential. Only runtime authentication can
     /// grant API admission; this never declares a workspace device or bulk stream.
     pub async fn connect_caller(
@@ -204,101 +377,51 @@ impl<S: AsyncRead + AsyncWrite + Unpin> NegotiatedConnection<S> {
         deadline: Instant,
         dialer: bool,
     ) -> io::Result<Self> {
+        if !dialer {
+            return Greeting::read(stream, hello.version, deadline)
+                .await?
+                .answer(deadline)
+                .await;
+        }
         if hello.client.as_ref().is_some_and(|client| !client.valid()) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "invalid client declaration",
             ));
         }
+        check_local_version(&hello.version)?;
         let local = hello.version.clone();
-        if local.product.len() > MAX_PRODUCT_BYTES
-            || local.compatibility_with(&local).is_none()
-            || local.build.as_ref().is_some_and(|build| !build.valid())
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "invalid local protocol version",
-            ));
-        }
         let (read, write) = split(stream);
         let mut reader = FrameReader::new(read);
         let mut writer = FrameWriter::new(write);
-        timeout_at(deadline, async {
-            if deadline <= Instant::now() {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "protocol negotiation deadline",
-                ));
+        within(deadline, async {
+            writer.enqueue(&Frame::Control(Message::Hello { version: hello }))?;
+            writer.flush().await?;
+            let peer = read_peer_hello(&mut reader).await?;
+            if let Some(refusal) = peer.refused {
+                return Err(io::Error::other(refusal));
             }
-            let hello = Frame::Control(Message::Hello { version: hello });
-            if dialer {
-                writer.enqueue(&hello)?;
-                writer.flush().await?;
-            }
-            let (peer, client, bulk, tunnel, caller) = match reader.next_frame().await? {
-                Some(Frame::Control(Message::Hello { version })) => (
-                    version.version,
-                    version.client,
-                    version.bulk,
-                    version.tunnel,
-                    version.caller,
-                ),
-                Some(_) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "expected protocol hello",
-                    ));
-                }
-                None => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::UnexpectedEof,
-                        "peer closed before protocol hello",
-                    ));
-                }
-            };
-            let has_resource = bulk.is_some() || tunnel.is_some();
-            if client.as_ref().is_some_and(|client| !client.valid())
-                || (dialer && (client.is_some() || has_resource || caller.is_some()))
-                || (caller.is_some() && (client.is_some() || has_resource))
-                || (has_resource && client.is_none())
-                || (bulk.is_some() && tunnel.is_some())
-                || bulk
-                    .as_ref()
-                    .is_some_and(|handle| handle.descriptor.id == 0)
+            if peer.client.is_some()
+                || peer.bulk.is_some()
+                || peer.tunnel.is_some()
+                || peer.caller.is_some()
+                || peer.workspace.is_some()
             {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "invalid peer client declaration",
-                ));
+                return Err(invalid_declaration());
             }
-            if peer.product.len() > MAX_PRODUCT_BYTES
-                || peer.build.as_ref().is_some_and(|build| !build.valid())
-            {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "invalid peer version metadata",
-                ));
-            }
-            let compatibility = local
-                .compatibility_with(&peer)
-                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "foreign protocol"))?;
-            if !dialer {
-                writer.enqueue(&hello)?;
-                writer.flush().await?;
-            }
+            let compatibility = compatibility(&local, &peer.version)?;
             Ok(Self {
                 reader,
                 writer,
-                peer,
+                peer: peer.version,
                 compatibility,
-                client,
-                bulk,
-                tunnel,
-                caller,
+                client: None,
+                bulk: None,
+                tunnel: None,
+                caller: None,
             })
         })
         .await
-        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "protocol negotiation deadline"))?
     }
 
     pub fn peer_version(&self) -> &VersionInfo {
@@ -392,7 +515,7 @@ mod tests {
             (
                 Some(device(1)),
                 None,
-                Some(CallerToken::from_bytes([9; 32])),
+                Some(CallerToken::new(&"0".repeat(32), [9; 32]).unwrap()),
             ),
         ] {
             let (dialer, acceptor) = duplex(4096);
@@ -406,6 +529,8 @@ mod tests {
                         caller,
                         bulk: bulk.map(Box::new),
                         tunnel: Some(TunnelTicket::from_bytes([2; 16])),
+                        workspace: None,
+                        refused: None,
                     },
                 }))
                 .unwrap();

@@ -108,6 +108,9 @@ mod local_runtime;
 #[cfg(unix)]
 mod machine_runtime;
 #[cfg(unix)]
+#[cfg_attr(not(test), allow(dead_code))]
+mod machine_socket;
+#[cfg(unix)]
 mod repository;
 #[cfg(unix)]
 mod skill_catalog;

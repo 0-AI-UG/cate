@@ -16,6 +16,13 @@ pub struct HelloInfo {
     pub caller: Option<crate::CallerToken>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tunnel: Option<crate::tunnel_rpc::TunnelTicket>,
+    /// The workspace a connection to the machine's socket is for; none means
+    /// the machine itself. A caller's token names its workspace instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+    /// The acceptor's reason for not serving that workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<crate::workspaces_rpc::WorkspaceRefusal>,
 }
 impl From<crate::VersionInfo> for HelloInfo {
     fn from(version: crate::VersionInfo) -> Self {
@@ -25,6 +32,8 @@ impl From<crate::VersionInfo> for HelloInfo {
             bulk: None,
             caller: None,
             tunnel: None,
+            workspace: None,
+            refused: None,
         }
     }
 }
