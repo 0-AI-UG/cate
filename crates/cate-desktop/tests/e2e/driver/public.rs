@@ -3,6 +3,7 @@
 
 mod certificates;
 mod commands;
+mod html_files;
 mod web;
 
 use super::{App, artifact};

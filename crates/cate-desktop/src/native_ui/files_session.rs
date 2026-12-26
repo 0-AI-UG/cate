@@ -776,6 +776,26 @@ impl FilesSession {
         self.pdf = None;
     }
 
+    /// Answers the Editor with the address that shows its HTML file.
+    pub async fn serve_page(
+        &mut self,
+        client: &mut LocalReconnectSession,
+        id: u64,
+        reply: tokio::sync::oneshot::Sender<String>,
+    ) {
+        let Some((current, editor)) = &self.editor else {
+            return;
+        };
+        if *current != id || !editor.snapshot().web_page {
+            return;
+        }
+        if let Some(path) = editor.snapshot().path.clone()
+            && let Ok(url) = client.serve_workspace_page(&path).await
+        {
+            let _ = reply.send(url);
+        }
+    }
+
     pub fn editor_action(
         &mut self,
         client: &mut LocalReconnectSession,

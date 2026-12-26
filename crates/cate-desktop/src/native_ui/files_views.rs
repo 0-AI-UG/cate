@@ -264,6 +264,7 @@ impl WorkspacesView {
         let (workspace, files_panel) = (folder.clone(), panel.clone());
         let editor_workspace = folder.clone();
         let owner = cx.weak_entity();
+        let pages = (cx.weak_entity(), folder.clone());
         cx.new(|_| {
             EditorPane::new(
                 Arc::clone(snapshot),
@@ -304,6 +305,16 @@ impl WorkspacesView {
                     });
                 },
             )
+            .opening_pages(move |url, window, cx| {
+                let (owner, folder) = &pages;
+                let _ = owner.update(cx, |view, cx| {
+                    if let Some((_, canvas)) = view.canvas.as_ref().filter(|(at, _)| at == folder) {
+                        canvas.update(cx, |canvas, cx| {
+                            canvas.open_browser(Some(url), window, cx);
+                        });
+                    }
+                });
+            })
         })
     }
 

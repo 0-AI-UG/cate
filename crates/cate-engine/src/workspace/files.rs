@@ -16,12 +16,14 @@ use std::{
 };
 
 mod disk_watches;
+mod page_server;
 pub(crate) use disk_watches::DirectoryEvents;
 
 pub(crate) struct FileOwner {
     directory: Arc<ConfinedDirectory>,
     texts: crate::text_buffers::TextBufferOwner,
     directory_watches: disk_watches::DirectoryWatches,
+    pages: Arc<page_server::PageServer>,
     _endpoint: Arc<RuntimeEndpoint>,
 }
 impl FileOwner {
@@ -38,6 +40,7 @@ impl FileOwner {
                 directory,
                 texts,
                 directory_watches: disk_watches::DirectoryWatches::default(),
+                pages: Arc::new(page_server::PageServer::open(endpoint.paths().directory())),
                 _endpoint: endpoint,
             }))
         })
@@ -55,6 +58,17 @@ impl FileOwner {
             self.text_buffers(),
         )
         .await;
+    }
+
+    /// Serves files to Browser pages once one was asked for.
+    pub(crate) async fn drive_pages(&self, trust: crate::TrustHandle) {
+        let trusted = move || trust.current().trusted;
+        self.pages.run(self.directory.clone(), trusted).await;
+    }
+
+    /// The address that shows the workspace file `path` in a Browser.
+    pub(crate) async fn page_url(&self, path: FilePath) -> io::Result<String> {
+        self.pages.url(&native_path(path)?).await
     }
 
     pub(crate) fn read(&self, request: FileReadRequest) -> io::Result<Vec<u8>> {

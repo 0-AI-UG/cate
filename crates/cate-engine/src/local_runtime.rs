@@ -399,6 +399,7 @@ impl LocalRuntime {
         let watched_files = files.clone();
         let watched_skills = bundled_skills.clone();
         let skill_trust = trust.handle();
+        let page_trust = trust.handle();
         let mut text_activity = text_buffers.activity();
         let checkout_clients = resources.session_activity().map_err(io::Error::other)?;
         let mut activity = resources.session_activity().map_err(io::Error::other)?;
@@ -597,6 +598,7 @@ impl LocalRuntime {
                         _ = update_requested.changed() => return update_requested.borrow_and_update().clone(),
                         () = text_buffers.drive_disk() => {},
                         () = watched_files.drive_disk_watches() => {},
+                        () = watched_files.drive_pages(page_trust) => {},
                         () = watched_skills.drive_catalog_worktrees(skill_trust) => {},
                         () = async {
                             // Without terminals nothing here could use a checkout.
