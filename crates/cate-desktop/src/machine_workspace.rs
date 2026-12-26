@@ -1,22 +1,19 @@
 use crate::{
     DocumentTransportError, IdleUpdateProgress, IdleUpdateResult, LocalDocumentSession,
     LocalReconnectSession, SshAskpassClient,
-    machine_folders::{bounded_machine_output, machine_error_message},
+    machine_folders::machine_error_message,
     machine_install::{MachineBinary, install, release_version},
     ssh_askpass::machine_command,
+    this_machine::MachineControl,
     workspace_connection::{Control, WorkspaceEndpoint},
-    workspace_host::{RepairOutcome, repair_call},
+    workspace_host::RepairOutcome,
 };
 use cate_client::{RuntimeUpdateOrder, runtime_repair_order, runtime_update_order};
-use cate_foundation::{VerifiedEngineRelease, WorkspaceStopped};
+use cate_foundation::VerifiedEngineRelease;
 use cate_model::EpochId;
 use cate_protocol::{
     ClientDeclaration, MACHINE_ENGINE_MISSING_EXIT, MACHINE_RUNTIME_MISSING_EXIT, VersionInfo,
-    machine_folders::{
-        MACHINE_WORKSPACE_OVERLAP_EXIT, MACHINE_WORKSPACE_STOPPED_EXIT, MAX_OVERLAP_REPLY_BYTES,
-        MAX_STOP_REPLY_BYTES, MachineOverlapReply, MachineStopReply, canonical_machine_path,
-    },
-    runtime_rpc as rpc,
+    machine_folders::MachineWorkspaceOverlap, runtime_rpc as rpc, workspaces_rpc::WorkspaceRefusal,
 };
 use cate_transport::{NegotiatedConnection, machine::MachineTarget};
 use std::{
@@ -41,7 +38,6 @@ pub struct MachineWorkspaceLauncher {
     pub workspace: String,
     pub data_root: String,
     pub install_root: String,
-    pub idle_timeout_seconds: std::num::NonZeroU16,
 }
 
 pub(crate) type MachineStream = Join<ChildStdout, ChildStdin>;
@@ -58,101 +54,85 @@ pub(crate) struct MachineWorkspaceEndpoint {
 }
 
 impl MachineWorkspaceEndpoint {
+    /// Reaches the daemon of the machine and starts none.
     fn existing_command(&self) -> io::Result<Command> {
         bridge_command(
             &self.target,
             &self.launcher,
             &self.bootstrap,
-            &[
-                "bridge",
-                "--existing-only",
-                "--data-root",
-                &self.data_root,
-                "--",
-                &self.workspace,
-            ],
+            &["bridge", "--existing-only", "--data-root", &self.data_root],
             self.askpass.as_ref(),
         )
     }
 
+    /// The id of the workspace of the folder on its machine.
+    pub(crate) fn id(&self) -> String {
+        cate_foundation::paths::workspace_id(Path::new(&self.workspace))
+    }
+
+    /// The hello of every further connection to the workspace.
+    pub(crate) fn hello(&self) -> cate_protocol::HelloInfo {
+        cate_protocol::HelloInfo::from(VersionInfo::default()).naming(Some(self.id()))
+    }
+
+    /// The machine itself, or None while no daemon runs there.
+    pub(crate) async fn machine(
+        &self,
+        declaration: ClientDeclaration,
+        deadline: Instant,
+    ) -> io::Result<Option<MachineControl>> {
+        Ok(Box::pin(connect_bridge(
+            self.existing_command()?,
+            declaration,
+            None,
+            deadline,
+            MACHINE_RUNTIME_MISSING_EXIT,
+            Some(&self.target),
+        ))
+        .await?
+        .map(MachineBridge::into_machine))
+    }
+
+    /// The workspace on the daemon that runs there.
     pub(crate) async fn dial(
         &self,
         declaration: ClientDeclaration,
         deadline: Instant,
     ) -> io::Result<MachineBridge> {
-        self.probe(declaration, deadline)
-            .await?
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "machine runtime absent"))
-    }
-
-    async fn probe(
-        &self,
-        declaration: ClientDeclaration,
-        deadline: Instant,
-    ) -> io::Result<Option<MachineBridge>> {
-        let result = connect_bridge(
+        Box::pin(connect_bridge(
             self.existing_command()?,
             declaration,
+            Some(self.id()),
             deadline,
             MACHINE_RUNTIME_MISSING_EXIT,
             Some(&self.target),
-        )
-        .await;
-        self.report_stop(result, deadline).await
-    }
-
-    async fn report_stop(
-        &self,
-        result: io::Result<Option<MachineBridge>>,
-        deadline: Instant,
-    ) -> io::Result<Option<MachineBridge>> {
-        let Err(error) = result else {
-            return result;
-        };
-        if !error
-            .get_ref()
-            .is_some_and(|inner| inner.is::<MachineStoppedExit>())
-        {
-            return Err(error);
-        }
-        let command = machine_command(
-            &self.target,
-            &self.launcher,
-            &self.bootstrap,
-            &[
-                "inspect",
-                "--workspace-stop",
-                "--data-root",
-                &self.data_root,
-                "--",
-                &self.workspace,
-            ],
-            self.askpass.as_ref(),
-        )?;
-        let bytes = bounded_machine_output(
-            &self.target,
-            command,
-            MAX_STOP_REPLY_BYTES,
-            deadline,
-            "machine stop",
-        )
-        .await?;
-        let invalid = || {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "invalid machine workspace stop reply",
-            )
-        };
-        let reply: MachineStopReply = cate_protocol::decode_json(&bytes).map_err(|_| invalid())?;
-        if reply.workspace != self.workspace || !canonical_machine_path(&reply.workspace) {
-            return Err(invalid());
-        }
-        let epoch = reply.stopped.ok_or(error)?;
-        Err(io::Error::other(WorkspaceStopped { epoch }))
+        ))
+        .await?
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "machine runtime absent"))
     }
 
     pub(crate) async fn spawn(&self, deadline: Instant) -> io::Result<(Child, MachineStream)> {
         spawn_bridge(self.existing_command()?, deadline).await
+    }
+
+    /// Put the folder on the machine's list, which opens nothing yet.
+    async fn add(&self, mut machine: MachineControl) -> io::Result<()> {
+        let refused = machine.add_folder(&self.workspace, &self.id()).await?;
+        machine.leave().await;
+        match refused {
+            None => Ok(()),
+            Some(WorkspaceRefusal::Nested { root, .. }) => Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                MachineWorkspaceOverlap {
+                    requested: self.workspace.clone(),
+                    active: root,
+                },
+            )),
+            Some(refusal @ WorkspaceRefusal::MissingFolder { .. }) => {
+                Err(io::Error::new(io::ErrorKind::NotFound, refusal.to_string()))
+            }
+            Some(refusal) => Err(io::Error::other(refusal)),
+        }
     }
 }
 
@@ -166,6 +146,10 @@ pub struct MachineBridge {
 impl MachineBridge {
     pub fn peer_version(&self) -> &VersionInfo {
         self.connection.peer_version()
+    }
+
+    fn into_machine(self) -> MachineControl {
+        MachineControl::adopt(self.connection, Some(self.child))
     }
 
     /// Keep the child alongside the framed connection for its full lifetime.
@@ -193,12 +177,20 @@ impl MachineWorkspaceLauncher {
         self.adopt_bridge(session, declaration, bridge)
     }
 
+    /// The workspace on a daemon that already runs, or None when none does.
     pub(crate) async fn probe(
         &self,
         declaration: ClientDeclaration,
         deadline: Instant,
     ) -> io::Result<Option<MachineBridge>> {
-        self.machine_endpoint().probe(declaration, deadline).await
+        let endpoint = self.machine_endpoint();
+        let Some(machine) = Box::pin(endpoint.machine(declaration.clone(), deadline)).await? else {
+            return Ok(None);
+        };
+        Box::pin(endpoint.add(machine)).await?;
+        Box::pin(endpoint.dial(declaration, deadline))
+            .await
+            .map(Some)
     }
 
     pub(crate) fn adopt_bridge(
@@ -251,6 +243,7 @@ impl MachineWorkspaceLauncher {
         use IdleUpdateProgress as Progress;
         use IdleUpdateResult as Result;
 
+        let client_declaration = client.declaration().clone();
         let session = client.update_session(&self.endpoint())?;
         progress(Progress::Checking);
         let current = session
@@ -284,16 +277,11 @@ impl MachineWorkspaceLauncher {
                 "runtime epoch changed since update approval",
             ));
         }
-        let readiness = timeout_at(
-            deadline,
-            session.runtime_request::<rpc::UpdateReadiness>(&()),
-        )
-        .await
-        .map_err(|_| update_timeout())?
-        .map_err(io::Error::other)?;
-        if readiness.epoch != epoch {
-            return Err(io::Error::other("runtime epoch changed during update"));
-        }
+        // The daemon judges all workspaces of the machine.
+        let mut machine = self.machine(client_declaration.clone(), deadline).await?;
+        let readiness = timeout_at(deadline, machine.call::<rpc::UpdateReadiness>(&()))
+            .await
+            .map_err(|_| update_timeout())??;
         match readiness.readiness {
             rpc::Readiness::Shared => return Ok(Result::Shared),
             rpc::Readiness::Busy if approved_epoch.is_none() => return Ok(Result::Busy),
@@ -312,22 +300,17 @@ impl MachineWorkspaceLauncher {
             return Err(update_timeout());
         }
         let commit = rpc::UpdateCommit {
-            expected_epoch: epoch.clone(),
+            expected_epoch: readiness.epoch.clone(),
         };
         let outcome = timeout_at(deadline, async {
             if approved_epoch.is_some() {
-                session
-                    .runtime_request::<rpc::CommitConfirmedUpdate>(&commit)
-                    .await
+                machine.call::<rpc::CommitConfirmedUpdate>(&commit).await
             } else {
-                session
-                    .runtime_request::<rpc::CommitIdleUpdate>(&commit)
-                    .await
+                machine.call::<rpc::CommitIdleUpdate>(&commit).await
             }
         })
         .await
-        .map_err(|_| update_timeout())?
-        .map_err(io::Error::other)?;
+        .map_err(|_| update_timeout())??;
         match outcome {
             rpc::UpdateOutcome::Shared => return Ok(Result::Shared),
             rpc::UpdateOutcome::Busy => return Ok(Result::Busy),
@@ -337,7 +320,8 @@ impl MachineWorkspaceLauncher {
             rpc::UpdateOutcome::Committed => {}
         }
 
-        Self::finish_replacement(
+        drop(machine);
+        self.finish_replacement(
             client,
             (&current, &epoch),
             &target,
@@ -368,25 +352,15 @@ impl MachineWorkspaceLauncher {
         }
         client.check_repair(&self.endpoint(), peer)?;
         progress(Progress::Checking);
-        let bridge = self
-            .machine_endpoint()
-            .dial(client.declaration().clone(), deadline)
-            .await?;
-        let (child, connection) = bridge.into_parts();
-        if connection.peer_version() != peer
-            || connection.compatibility() != cate_protocol::Compatibility::RecoveryOnly
-        {
+        let mut machine = self.machine(client.declaration().clone(), deadline).await?;
+        if machine.version() != peer || machine.compatible() {
             return Err(io::Error::other(
                 "runtime changed before repair; reconnect to inspect its version",
             ));
         }
-        let (mut read, mut write) = connection.into_parts();
-        let Some(status) = timeout_at(
-            deadline,
-            repair_call::<rpc::RepairReadiness>(&mut read, &mut write, 1, &()),
-        )
-        .await
-        .map_err(|_| update_timeout())??
+        let Some(status) = timeout_at(deadline, machine.try_call::<rpc::RepairReadiness>(&()))
+            .await
+            .map_err(|_| update_timeout())??
         else {
             return Ok(RepairOutcome::Finished(Result::RepairUnsupported));
         };
@@ -419,9 +393,11 @@ impl MachineWorkspaceLauncher {
         };
         let outcome = timeout_at(deadline, async {
             if approved_epoch.is_some() {
-                repair_call::<rpc::CommitConfirmedRepair>(&mut read, &mut write, 2, &commit).await
+                machine
+                    .try_call::<rpc::CommitConfirmedRepair>(&commit)
+                    .await
             } else {
-                repair_call::<rpc::CommitIdleRepair>(&mut read, &mut write, 2, &commit).await
+                machine.try_call::<rpc::CommitIdleRepair>(&commit).await
             }
         })
         .await
@@ -435,8 +411,8 @@ impl MachineWorkspaceLauncher {
             Some(rpc::UpdateOutcome::Committed) => {}
             None => return Ok(RepairOutcome::Finished(Result::RepairUnsupported)),
         }
-        drop((read, write, child));
-        Self::finish_replacement(
+        drop(machine);
+        self.finish_replacement(
             client,
             (peer, &status.epoch),
             &target,
@@ -446,6 +422,18 @@ impl MachineWorkspaceLauncher {
         )
         .await
         .map(RepairOutcome::Finished)
+    }
+
+    /// The daemon that runs on the machine.
+    async fn machine(
+        &self,
+        declaration: ClientDeclaration,
+        deadline: Instant,
+    ) -> io::Result<MachineControl> {
+        self.machine_endpoint()
+            .machine(declaration, deadline)
+            .await?
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "machine runtime absent"))
     }
 
     async fn stage_replacement<'a>(
@@ -469,6 +457,7 @@ impl MachineWorkspaceLauncher {
     }
 
     async fn finish_replacement(
+        &self,
         client: &mut LocalReconnectSession,
         (current, epoch): (&VersionInfo, &EpochId),
         target: &VersionInfo,
@@ -480,17 +469,18 @@ impl MachineWorkspaceLauncher {
         let declaration = client.declaration().clone();
         client.retry().map_err(io::Error::other)?;
         progress(Progress::Launching);
-        let replacement = loop {
+        let machine = loop {
             match connect_bridge(
                 bridge()?,
                 declaration.clone(),
+                None,
                 deadline,
                 MACHINE_ENGINE_MISSING_EXIT,
                 None,
             )
             .await
             {
-                Ok(Some(bridge)) if bridge.peer_version() == target => break bridge,
+                Ok(Some(bridge)) if bridge.peer_version() == target => break bridge.into_machine(),
                 Ok(Some(bridge)) if bridge.peer_version() == current => {}
                 Ok(Some(_)) => {
                     return Err(io::Error::other(
@@ -513,6 +503,9 @@ impl MachineWorkspaceLauncher {
             }
             sleep_until(deadline.min(Instant::now() + Duration::from_millis(100))).await;
         };
+        let endpoint = self.machine_endpoint();
+        endpoint.add(machine).await?;
+        let replacement = endpoint.dial(declaration, deadline).await?;
         let (child, connection) = replacement.into_parts();
         let control = Control::new(connection, Some(child));
         client.reconnect_with(Box::pin(async move { Ok(control) }))?;
@@ -538,7 +531,6 @@ impl MachineWorkspaceLauncher {
             &MachineBinary::Local(binary.to_owned()),
             declaration,
             deadline,
-            None,
         )
         .await
     }
@@ -550,94 +542,41 @@ impl MachineWorkspaceLauncher {
         binary: &MachineBinary,
         declaration: ClientDeclaration,
         deadline: Instant,
-        resume: Option<&EpochId>,
     ) -> io::Result<MachineBridge> {
         let build = &release.manifest().build;
         let key = encoded_key(release_key);
-        let bridge = || self.selected_command("bridge", build, &key, resume);
-        if let Some(open) = self
-            .connect_for_start(bridge()?, declaration.clone(), deadline)
-            .await?
-        {
-            return Ok(open);
-        }
-        install(
-            &mut self.command("install-engine", build, &key)?,
-            release,
-            binary,
-            deadline,
-        )
-        .await?;
-        self.connect_for_start(bridge()?, declaration, deadline)
-            .await?
-            .ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::NotFound,
-                    "machine engine missing after successful installation",
-                )
-            })
-    }
-
-    async fn connect_for_start(
-        &self,
-        command: Command,
-        declaration: ClientDeclaration,
-        deadline: Instant,
-    ) -> io::Result<Option<MachineBridge>> {
-        match connect_bridge(
-            command,
-            declaration,
-            deadline,
-            MACHINE_ENGINE_MISSING_EXIT,
-            Some(&self.target),
-        )
-        .await
-        {
-            Err(error)
-                if error
-                    .get_ref()
-                    .is_some_and(|inner| inner.is::<MachineOverlapExit>()) =>
-            {
-                let command = machine_command(
-                    &self.target,
-                    &self.launcher,
-                    &self.bootstrap,
-                    &[
-                        "inspect",
-                        "--workspace-overlap",
-                        "--data-root",
-                        &self.data_root,
-                        "--",
-                        &self.workspace,
-                    ],
-                    self.askpass.as_ref(),
-                )?;
-                let bytes = bounded_machine_output(
-                    &self.target,
-                    command,
-                    MAX_OVERLAP_REPLY_BYTES,
+        let start = || async {
+            connect_bridge(
+                self.command("bridge", build, &key)?,
+                declaration.clone(),
+                None,
+                deadline,
+                MACHINE_ENGINE_MISSING_EXIT,
+                Some(&self.target),
+            )
+            .await
+        };
+        let machine = match start().await? {
+            Some(machine) => machine,
+            None => {
+                install(
+                    &mut self.command("install-engine", build, &key)?,
+                    release,
+                    binary,
                     deadline,
-                    "machine overlap",
                 )
                 .await?;
-                let invalid = || {
+                start().await?.ok_or_else(|| {
                     io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "invalid machine workspace overlap reply",
+                        io::ErrorKind::NotFound,
+                        "machine engine missing after successful installation",
                     )
-                };
-                let reply: MachineOverlapReply =
-                    cate_protocol::decode_json(&bytes).map_err(|_| invalid())?;
-                let Some(overlap) = reply.overlap else {
-                    return Err(error);
-                };
-                if !overlap.valid_for(&self.workspace) {
-                    return Err(invalid());
-                }
-                Err(io::Error::new(io::ErrorKind::AlreadyExists, overlap))
+                })?
             }
-            result => self.machine_endpoint().report_stop(result, deadline).await,
-        }
+        };
+        let endpoint = self.machine_endpoint();
+        Box::pin(endpoint.add(machine.into_machine())).await?;
+        Box::pin(endpoint.dial(declaration, deadline)).await
     }
 
     fn endpoint(&self) -> WorkspaceEndpoint {
@@ -655,17 +594,8 @@ impl MachineWorkspaceLauncher {
         }
     }
 
+    /// `bridge` to the machine's daemon, or `install-engine`.
     fn command(&self, verb: &str, build: &str, key: &str) -> io::Result<Command> {
-        self.selected_command(verb, build, key, None)
-    }
-
-    fn selected_command(
-        &self,
-        verb: &str,
-        build: &str,
-        key: &str,
-        resume: Option<&EpochId>,
-    ) -> io::Result<Command> {
         if [&self.workspace, &self.data_root, &self.install_root]
             .into_iter()
             .any(|path| !path.starts_with('/'))
@@ -675,13 +605,6 @@ impl MachineWorkspaceLauncher {
                 "machine paths must be absolute",
             ));
         }
-        if self.idle_timeout_seconds.get() > 3600 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "invalid machine idle timeout",
-            ));
-        }
-        let idle = self.idle_timeout_seconds.to_string();
         let mut args = vec![
             verb,
             "--data-root",
@@ -693,16 +616,10 @@ impl MachineWorkspaceLauncher {
             "--release-key",
             key,
         ];
-        if verb == "bridge" {
-            args.extend(["--idle-timeout-seconds", &idle]);
-            if let Some(epoch) = resume {
-                args.extend(["--resume-stopped", epoch.as_str()]);
-            }
-        }
-        args.extend(["--", &self.workspace]);
         let command = if verb == "bridge" {
             bridge_command
         } else {
+            args.extend(["--", &self.workspace]);
             machine_command
         };
         command(
@@ -723,9 +640,33 @@ fn update_timeout() -> io::Error {
     io::Error::new(io::ErrorKind::TimedOut, "machine update deadline")
 }
 
+/// The daemon of a machine, started by the bridge when none runs.
+pub(crate) async fn start_machine(
+    target: &MachineTarget,
+    launcher: &Path,
+    bootstrap: &str,
+    args: &[&str],
+    askpass: Option<&SshAskpassClient>,
+    declaration: ClientDeclaration,
+    deadline: Instant,
+) -> io::Result<MachineControl> {
+    Box::pin(connect_bridge(
+        bridge_command(target, launcher, bootstrap, args, askpass)?,
+        declaration,
+        None,
+        deadline,
+        MACHINE_ENGINE_MISSING_EXIT,
+        Some(target),
+    ))
+    .await?
+    .map(MachineBridge::into_machine)
+    .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "machine engine missing"))
+}
+
 async fn connect_bridge(
     mut command: Command,
     declaration: ClientDeclaration,
+    workspace: Option<String>,
     deadline: Instant,
     missing_exit: u8,
     machine: Option<&MachineTarget>,
@@ -764,8 +705,22 @@ async fn connect_bridge(
     });
     let connected = async {
         let stream = bridge_stream(&mut child, deadline).await?;
-        NegotiatedConnection::connect_machine(stream, VersionInfo::default(), declaration, deadline)
-            .await
+        let version = VersionInfo::default();
+        match workspace {
+            Some(workspace) => {
+                NegotiatedConnection::connect_workspace(
+                    stream,
+                    version,
+                    declaration,
+                    workspace,
+                    deadline,
+                )
+                .await
+            }
+            None => {
+                NegotiatedConnection::connect_machine(stream, version, declaration, deadline).await
+            }
+        }
     };
     match connected.await {
         Ok(connection) => Ok(Some(MachineBridge { child, connection })),
@@ -780,15 +735,6 @@ async fn connect_bridge(
                 .map_err(|_| bridge_timeout())??;
             if status.code() == Some(i32::from(missing_exit)) {
                 return Ok(None);
-            }
-            if status.code() == Some(i32::from(MACHINE_WORKSPACE_OVERLAP_EXIT)) {
-                return Err(io::Error::new(
-                    io::ErrorKind::AlreadyExists,
-                    MachineOverlapExit,
-                ));
-            }
-            if status.code() == Some(i32::from(MACHINE_WORKSPACE_STOPPED_EXIT)) {
-                return Err(io::Error::other(MachineStoppedExit));
             }
             let stderr = match diagnostics {
                 Some(task) => timeout_at(deadline, task)
@@ -808,28 +754,6 @@ async fn connect_bridge(
         Err(error) => Err(error),
     }
 }
-
-#[derive(Debug)]
-struct MachineOverlapExit;
-
-impl std::fmt::Display for MachineOverlapExit {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("machine workspace startup overlaps an active root")
-    }
-}
-
-impl std::error::Error for MachineOverlapExit {}
-
-#[derive(Debug)]
-struct MachineStoppedExit;
-
-impl std::fmt::Display for MachineStoppedExit {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("machine workspace stop was reported by the bridge")
-    }
-}
-
-impl std::error::Error for MachineStoppedExit {}
 
 /// Printed by the remote shell right before it starts the engine bridge.
 /// Anything before it on stdout (an SSH login banner, MOTD or profile

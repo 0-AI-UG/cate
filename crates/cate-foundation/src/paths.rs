@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 mod workspace;
-pub use workspace::WorkspacePaths;
+pub use workspace::{WorkspacePaths, workspace_id};
 
 /// Explicit, caller-owned data locations. Never reads or changes HOME.
 #[derive(Debug, Clone)]

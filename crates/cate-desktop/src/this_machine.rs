@@ -1,25 +1,39 @@
-//! The daemon of this computer, as the desktop speaks to it: one connection
-//! for the machine's own methods, and a workspace added before it is named.
-use crate::{DocumentTransportError, workspace_connection::refused_workspace, workspace_host};
+//! The daemon of a computer, this one or one over SSH, as the desktop speaks
+//! to it: one connection for the machine's own methods, and a workspace added
+//! before it is named.
+use crate::{
+    DocumentTransportError, machine_workspace::MachineWorkspaceEndpoint,
+    workspace_connection::refused_workspace, workspace_host,
+};
 use cate_foundation::paths::WorkspacePaths;
 use cate_protocol::{
     ClientDeclaration, Compatibility, RpcMethod, VersionInfo, runtime_rpc, workspaces_rpc as rpc,
 };
 use cate_transport::{FrameReader, FrameWriter, LocalClientStream, NegotiatedConnection};
-use std::{io, path::Path, time::Duration};
+use std::{
+    io,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use tokio::{
-    io::{ReadHalf, WriteHalf},
+    io::{AsyncRead, AsyncWrite},
+    process::Child,
     time::{Instant, timeout_at},
 };
 
 const HANDSHAKE: Duration = Duration::from_secs(5);
+/// The same over SSH.
+const REACH_BRIDGE: Duration = Duration::from_secs(60);
 
 /// A connection on the machine itself.
 pub(crate) struct MachineControl {
     compatibility: Compatibility,
-    read: FrameReader<ReadHalf<LocalClientStream>>,
-    write: FrameWriter<WriteHalf<LocalClientStream>>,
+    version: VersionInfo,
+    read: FrameReader<Box<dyn AsyncRead + Send + Unpin>>,
+    write: FrameWriter<Box<dyn AsyncWrite + Send + Unpin>>,
     next: u64,
+    /// The bridge command the connection runs over.
+    _bridge: Option<Child>,
 }
 
 impl MachineControl {
@@ -40,14 +54,25 @@ impl MachineControl {
         )
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "machine connection deadline"))??;
+        Ok(Self::adopt(connection, None))
+    }
+
+    /// A connection already negotiated on the machine itself.
+    pub(crate) fn adopt<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
+        connection: NegotiatedConnection<S>,
+        bridge: Option<Child>,
+    ) -> Self {
         let compatibility = connection.compatibility();
+        let version = connection.peer_version().clone();
         let (read, write) = connection.into_parts();
-        Ok(Self {
+        Self {
             compatibility,
-            read,
-            write,
+            version,
+            read: read.map_io(|io| Box::new(io) as _),
+            write: write.map_io(|io| Box::new(io) as _),
             next: 1,
-        })
+            _bridge: bridge,
+        }
     }
 
     pub(crate) async fn connect(socket: &Path, declaration: ClientDeclaration) -> io::Result<Self> {
@@ -57,6 +82,11 @@ impl MachineControl {
     /// The daemon speaks this client's protocol.
     pub(crate) fn compatible(&self) -> bool {
         self.compatibility == Compatibility::Compatible
+    }
+
+    /// The version the daemon runs.
+    pub(crate) fn version(&self) -> &VersionInfo {
+        &self.version
     }
 
     /// None when the daemon does not know the method.
@@ -92,35 +122,70 @@ impl MachineControl {
         &mut self,
         paths: &WorkspacePaths,
     ) -> Result<(), DocumentTransportError> {
-        if !self.compatible() {
-            return Ok(());
-        }
         let root = paths.workspace().to_str().ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidInput, "unsupported workspace path")
         })?;
-        let added = self
+        match self.add_folder(root, paths.runtime_id()).await? {
+            None => Ok(()),
+            Some(refusal) => Err(refused_workspace(refusal, Some(paths.workspace()))),
+        }
+    }
+
+    /// The same for a folder by its path on that computer, whose workspace
+    /// has `id`. Some is why the computer does not take it.
+    pub(crate) async fn add_folder(
+        &mut self,
+        root: &str,
+        id: &str,
+    ) -> io::Result<Option<rpc::WorkspaceRefusal>> {
+        if !self.compatible() {
+            return Ok(None);
+        }
+        match self
             .call::<rpc::Add>(&rpc::AddWorkspace { root: root.into() })
-            .await?;
-        match added {
-            rpc::AddOutcome::Added { id } if id == paths.runtime_id() => Ok(()),
-            rpc::AddOutcome::Added { .. } => {
-                Err(io::Error::other("the workspace folder moved").into())
-            }
-            rpc::AddOutcome::Refused { refusal } => {
-                Err(refused_workspace(refusal, Some(paths.workspace())))
-            }
+            .await?
+        {
+            rpc::AddOutcome::Added { id: added } if added == id => Ok(None),
+            rpc::AddOutcome::Added { .. } => Err(io::Error::other("the workspace folder moved")),
+            rpc::AddOutcome::Refused { refusal } => Ok(Some(refusal)),
         }
     }
 }
 
-/// Call one method of the machine and leave.
-pub(crate) async fn call<M: RpcMethod>(
-    socket: &Path,
-    declaration: ClientDeclaration,
-    params: &M::Params,
-) -> io::Result<M::Output> {
-    let mut machine = MachineControl::connect(socket, declaration).await?;
-    let output = machine.call::<M>(params).await;
-    machine.leave().await;
-    output
+/// How to reach the daemon of a computer.
+pub(crate) enum MachineRoute {
+    /// This computer's, on its socket.
+    Local(PathBuf),
+    /// One over SSH or WSL, through a bridge that starts nothing.
+    Bridge(Box<MachineWorkspaceEndpoint>),
+}
+
+impl MachineRoute {
+    pub(crate) async fn connect(
+        &self,
+        declaration: ClientDeclaration,
+    ) -> io::Result<MachineControl> {
+        match self {
+            Self::Local(socket) => Box::pin(MachineControl::connect(socket, declaration)).await,
+            Self::Bridge(endpoint) => {
+                Box::pin(endpoint.machine(declaration, Instant::now() + REACH_BRIDGE))
+                    .await?
+                    .ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::NotFound, "machine runtime absent")
+                    })
+            }
+        }
+    }
+
+    /// Call one method of the machine and leave.
+    pub(crate) async fn call<M: RpcMethod>(
+        &self,
+        declaration: ClientDeclaration,
+        params: &M::Params,
+    ) -> io::Result<M::Output> {
+        let mut machine = self.connect(declaration).await?;
+        let output = machine.call::<M>(params).await;
+        machine.leave().await;
+        output
+    }
 }

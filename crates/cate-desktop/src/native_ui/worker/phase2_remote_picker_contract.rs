@@ -341,17 +341,25 @@ async fn the_native_remote_picker_lists_a_saved_machine_without_any_recent_works
             &launcher,
             br#"#!/bin/sh
 [ "$#" -eq 4 ] && [ "$1" = -T ] && [ "$2" = -- ] && [ "$3" = picker-fixture ] || exit 2
-printf '%s\n' '{"status":"listed","path":"/fixture","folders":["project"],"incomplete":false}'
+exec /usr/bin/env -i PATH=/usr/bin:/bin HOME="${0%/*}/home" /bin/sh -c "$4"
 "#,
         )
         .unwrap();
         fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::create_dir_all(root.join("home/project")).unwrap();
         let target: SshTarget = "picker-fixture".parse().unwrap();
         let browser = MachineFolderBrowser {
             target: MachineTarget::Ssh(target.clone()),
             launcher: launcher.clone(),
-            bootstrap: "/fixture/bootstrap".into(),
+            bootstrap: std::env::var("CATE_TEST_ENGINE").expect("inject a fixture engine"),
             askpass: None,
+            data_root: root.join("m").to_str().unwrap().into(),
+            install_root: None,
+            declaration: cate_protocol::ClientDeclaration {
+                public_key: vec![5],
+                name: "picker fixture".into(),
+                features: vec![],
+            },
         };
         let machines = device.workspaces().ssh_machines().await.unwrap();
         assert!(machines.list().await.unwrap().is_empty());
@@ -363,7 +371,7 @@ printf '%s\n' '{"status":"listed","path":"/fixture","folders":["project"],"incom
             )
             .await
             .unwrap();
-        assert_eq!(reply.path, "/fixture");
+        assert_eq!(reply.path, root.join("home").to_str().unwrap());
         assert_eq!(reply.folders, ["project"]);
 
         let (

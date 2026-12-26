@@ -47,6 +47,8 @@ impl std::fmt::Debug for MachineLink {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct Activity {
     pub(crate) work: Vec<RunningWork>,
+    /// Files with changes nobody saved yet.
+    pub(crate) unsaved: bool,
     pub(crate) devices: Vec<DeviceInWorkspace>,
     /// It is kept going, so the machine stays awake.
     pub(crate) kept: bool,
@@ -69,6 +71,7 @@ async fn report(
     trust: crate::TrustHandle,
     document: crate::DocumentHandle,
     mut kept: watch::Receiver<bool>,
+    mut buffers: watch::Receiver<usize>,
 ) {
     let Some(Listing { activity, mut asks }) = listing else {
         return std::future::pending().await;
@@ -83,9 +86,11 @@ async fn report(
         // A workspace too busy to say keeps what it said last.
         let work = running_work(&trust, &document).await.ok();
         let held = *kept.borrow_and_update();
+        let unsaved = *buffers.borrow_and_update() != 0;
         activity.send_if_modified(|last| {
             let next = Activity {
                 work: work.unwrap_or_else(|| last.work.clone()),
+                unsaved,
                 devices,
                 kept: held,
             };
@@ -99,6 +104,7 @@ async fn report(
         tokio::select! {
             () = tokio::time::sleep(ACTIVITY_POLL) => {}
             Ok(()) = kept.changed() => {}
+            Ok(()) = buffers.changed() => {}
             Some(next) = asks.recv() => asked = Some(next),
         }
     }
@@ -255,6 +261,7 @@ impl Machine {
             workspace.trust.handle(),
             workspace.document.handle.clone(),
             kept,
+            workspace.files.text_buffers().activity(),
         );
         let mut left_on_purpose = departures.left_on_purpose();
         let idle = async move {

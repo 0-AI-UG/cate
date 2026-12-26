@@ -2427,6 +2427,18 @@ impl LocalDocumentSession {
         generation: DocumentConnectionId,
     ) -> Result<DocumentTransportProgress, DocumentTransportError> {
         let now = Instant::now();
+        // A session nobody drove for a while has not tried its write yet: it
+        // only fails once the write does not go through now.
+        if self.writing.is_some_and(|at| at <= now)
+            && let Some(control) = self.control.as_mut()
+        {
+            let flush = std::pin::pin!(control.write.flush());
+            let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+            if let std::task::Poll::Ready(flushed) = flush.poll(&mut context) {
+                flushed?;
+                self.writing = None;
+            }
+        }
         if self.writing.is_some_and(|at| at <= now) {
             return Err(io::Error::new(io::ErrorKind::TimedOut, "document write deadline").into());
         }

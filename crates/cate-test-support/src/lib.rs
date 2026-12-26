@@ -51,24 +51,23 @@ impl TestRun {
     }
 }
 
-/// Runtimes an app under test started from the engines installed in this
-/// fixture. They live on without the app, and no test owns their process.
+/// Runtimes a test had started for data in this fixture, or from the engines
+/// installed in it. They live on without the test, and nothing owns their
+/// process.
 #[cfg(unix)]
-fn end_installed_engines(root: &Path) {
+fn end_started_runtimes(root: &Path) {
     use std::{process::Command, thread::sleep, time::Duration};
 
     let Some(name) = root.file_name().and_then(|name| name.to_str()) else {
         return;
     };
-    if !root.join("engines").is_dir() {
-        return;
-    }
-    // Only a program inside this folder, whose name no other fixture has.
-    let program = format!("^[^ ]*/{name}/engines/");
+    // Only a program inside this folder, or one serving data inside it. No
+    // other fixture has the name.
+    let programs = format!("(^[^ ]*/{name}/engines/| serve .*--data-root [^ ]*/{name}/)");
     let found = |tool: &str, signal: &[&str]| {
         Command::new(tool)
             .args(signal)
-            .args(["-f", &program])
+            .args(["-f", &programs])
             .output()
             .is_ok_and(|output| output.status.success())
     };
@@ -87,7 +86,7 @@ fn end_installed_engines(root: &Path) {
 impl Drop for TestRun {
     fn drop(&mut self) {
         #[cfg(unix)]
-        end_installed_engines(&self.root);
+        end_started_runtimes(&self.root);
         let _ = fs::remove_dir_all(&self.root);
     }
 }

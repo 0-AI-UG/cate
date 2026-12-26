@@ -3,18 +3,13 @@
 
 use super::*;
 use crate::workspace_host::LocalPlace;
-use crate::{
-    LocalDocumentSession, LocalReconnectSession, this_machine,
-    workspace_connection::{Control, WorkspaceEndpoint},
-};
+use crate::{LocalDocumentSession, LocalReconnectSession, this_machine::MachineRoute};
 use cate_model::ClientId;
 use cate_protocol::runtime_rpc::RunningWork;
 use cate_protocol::workspaces_rpc;
 
 /// How long a running runtime has to accept a connection.
 const REACH: Duration = Duration::from_secs(5);
-/// The same over SSH.
-const REACH_MACHINE: Duration = Duration::from_secs(60);
 
 /// Where a running workspace is.
 pub enum RunningAt<'a> {
@@ -53,11 +48,9 @@ impl RunningHere {
 
     /// The work that stopping that workspace would end.
     pub async fn work(&self, at: RunningAt<'_>) -> io::Result<Vec<RunningWork>> {
-        if let RunningAt::Here(root) = at
-            && let Some((socket, id)) = self.here(root).await?
-        {
+        if let Some((route, id)) = self.on_machine(&at).await? {
             let (_, entry) =
-                crate::reconnect::machine_entry(&socket, self.declaration.clone(), &id).await?;
+                crate::reconnect::machine_entry(&route, self.declaration.clone(), &id).await?;
             return Ok(entry.work);
         }
         let mut client = self.reach(at).await?;
@@ -72,51 +65,46 @@ impl RunningHere {
 
     /// Stops the workspace for everyone connected to it.
     pub async fn stop(&self, at: RunningAt<'_>) -> io::Result<()> {
-        if let RunningAt::Here(root) = at
-            && let Some((socket, id)) = self.here(root).await?
-        {
-            return this_machine::call::<workspaces_rpc::Close>(
-                &socket,
-                self.declaration.clone(),
-                &workspaces_rpc::CloseWorkspace { id },
-            )
-            .await;
+        if let Some((route, id)) = self.on_machine(&at).await? {
+            return route
+                .call::<workspaces_rpc::Close>(
+                    self.declaration.clone(),
+                    &workspaces_rpc::CloseWorkspace { id },
+                )
+                .await;
         }
         self.reach(at).await?.stop_runtime().await
     }
 
-    /// The daemon's socket and the id of the workspace of a folder here,
-    /// unless it has a runtime of its own.
-    async fn here(&self, root: &Path) -> io::Result<Option<(PathBuf, String)>> {
-        let place = LocalPlace::serving(WorkspacePaths::new(root, &self.data)?).await?;
-        Ok(place
-            .address
-            .workspace()
-            .map(|id| (place.address.socket().to_owned(), id.to_owned())))
+    /// The daemon that serves the workspace and its id there, unless it is a
+    /// folder here with a runtime of its own.
+    async fn on_machine(&self, at: &RunningAt<'_>) -> io::Result<Option<(MachineRoute, String)>> {
+        Ok(match at {
+            RunningAt::Here(root) => {
+                let place = LocalPlace::serving(WorkspacePaths::new(root, &self.data)?).await?;
+                place.address.workspace().map(|id| {
+                    (
+                        MachineRoute::Local(place.address.socket().to_owned()),
+                        id.to_owned(),
+                    )
+                })
+            }
+            RunningAt::Machine(machine, folder) => {
+                let endpoint = machine.machine.endpoint(folder, machine.data_root.clone());
+                let id = endpoint.id();
+                Some((MachineRoute::Bridge(Box::new(endpoint)), id))
+            }
+        })
     }
 
     async fn reach(&self, at: RunningAt<'_>) -> io::Result<LocalReconnectSession> {
-        let session = LocalDocumentSession::new(self.client.clone());
-        let mut client = match at {
-            RunningAt::Here(root) => {
-                let paths = WorkspacePaths::new(root, &self.data)?;
-                LocalReconnectSession::new(session, paths.socket(), self.declaration.clone())
-            }
-            RunningAt::Machine(machine, folder) => {
-                let endpoint = machine.machine.endpoint(folder, machine.data_root);
-                let deadline = Instant::now() + REACH_MACHINE;
-                let bridge = endpoint.dial(self.declaration.clone(), deadline).await?;
-                let (child, connection) = bridge.into_parts();
-                LocalReconnectSession::adopt(
-                    session,
-                    WorkspaceEndpoint::Machine(endpoint),
-                    self.declaration.clone(),
-                    Control::new(connection, Some(child)),
-                    None,
-                )
-                .map_err(io::Error::other)?
-            }
+        let RunningAt::Here(root) = at else {
+            return Err(io::ErrorKind::Unsupported.into());
         };
+        let paths = WorkspacePaths::new(root, &self.data)?;
+        let session = LocalDocumentSession::new(self.client.clone());
+        let mut client =
+            LocalReconnectSession::new(session, paths.socket(), self.declaration.clone());
         tokio::time::timeout(REACH, async {
             while !matches!(client.state(), ReconnectState::Live { .. }) {
                 // The first failure answers: nothing runs there.

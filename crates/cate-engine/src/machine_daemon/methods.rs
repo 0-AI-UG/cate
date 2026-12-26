@@ -187,7 +187,9 @@ impl Control {
         let here = self.clients.devices();
         devices.extend(here.iter().map(|(id, _)| id.as_str()));
         let shared = self.connected() > own || devices.iter().any(|device| *device != asking);
-        let busy = activities.iter().any(|activity| !activity.work.is_empty());
+        let busy = activities
+            .iter()
+            .any(|activity| !activity.work.is_empty() || activity.unsaved);
         let readiness = if shared {
             Readiness::Shared
         } else if busy {

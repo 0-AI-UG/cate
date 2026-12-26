@@ -1,6 +1,6 @@
 use crate::{
     DocumentTransportError, InstalledEngineVerifier, LocalDocumentSession, LocalReconnectSession,
-    this_machine::{self, MachineControl},
+    this_machine::{MachineControl, MachineRoute},
     workspace_connection::{Control, WorkspaceEndpoint, dial_document},
     workspace_host::LocalPlace,
 };
@@ -79,7 +79,15 @@ pub(crate) async fn open_installed_with_selection<S: LocalLaunchSlot + ?Sized>(
     idle_grace: Duration,
 ) -> Result<LocalReconnectSession, DocumentTransportError> {
     if place.on_machine() {
-        return open_on_machine(verifier, place, select, start, declaration, launched).await;
+        return Box::pin(open_on_machine(
+            verifier,
+            place,
+            select,
+            start,
+            declaration,
+            launched,
+        ))
+        .await;
     }
     let paths = &place.paths;
     launched.check_endpoint(&paths.socket())?;
@@ -158,14 +166,44 @@ async fn open_on_machine<S: LocalLaunchSlot + ?Sized>(
     declaration: ClientDeclaration,
     launched: &mut S,
 ) -> Result<LocalReconnectSession, DocumentTransportError> {
-    let paths = &place.paths;
     let socket = place.address.socket().to_owned();
     launched.check_endpoint(&socket)?;
-    validate_client(paths, &start.recovery, &declaration)?;
-    // The recovery state is checked before a process starts for it, and none
-    // is made for a folder the machine refuses.
+    validate_client(&place.paths, &start.recovery, &declaration)?;
+    // Each half is a function of its own: together their temporaries do not
+    // fit a thread's stack in a debug build.
+    let session = Box::pin(add_to_machine(
+        verifier,
+        place,
+        select,
+        &start,
+        &declaration,
+        launched,
+    ))
+    .await?;
+    Box::pin(join_on_machine(
+        place,
+        session,
+        start.recovery,
+        declaration,
+        launched,
+    ))
+    .await
+}
+
+/// Reach the daemon, starting one when none runs, and put the folder on its
+/// list. The recovery state is checked before a process starts for it, and
+/// none is made for a folder the machine refuses.
+async fn add_to_machine<S: LocalLaunchSlot + ?Sized>(
+    verifier: &InstalledEngineVerifier,
+    place: &LocalPlace,
+    select: impl Future<Output = Result<InstalledEngine, DocumentTransportError>>,
+    start: &LocalWorkspaceStart,
+    declaration: &ClientDeclaration,
+    launched: &mut S,
+) -> Result<Option<Box<LocalDocumentSession>>, DocumentTransportError> {
+    let paths = &place.paths;
     let mut session = None;
-    let mut machine = match reach_machine(place, &declaration).await? {
+    let mut machine = match Box::pin(reach_machine(place, declaration)).await? {
         Some(machine) => machine,
         None => {
             let installed = select.await?;
@@ -179,21 +217,39 @@ async fn open_on_machine<S: LocalLaunchSlot + ?Sized>(
                 start.browser_passwords_keychain,
                 start.shell.as_deref(),
             )?;
-            session = Some(open_document(paths, start.recovery.clone(), &declaration).await?);
-            let stream = connect_or_launch_local(&socket, &mut command, launched).await?;
+            session = Some(Box::new(
+                Box::pin(open_document(paths, start.recovery.clone(), declaration)).await?,
+            ));
+            let stream =
+                connect_or_launch_local(place.address.socket(), &mut command, launched).await?;
             MachineControl::over(stream, declaration.clone()).await?
         }
     };
     machine.add(paths).await?;
     machine.leave().await;
+    Ok(session)
+}
+
+async fn join_on_machine<S: LocalLaunchSlot + ?Sized>(
+    place: &LocalPlace,
+    session: Option<Box<LocalDocumentSession>>,
+    recovery: PathBuf,
+    declaration: ClientDeclaration,
+    launched: &mut S,
+) -> Result<LocalReconnectSession, DocumentTransportError> {
+    let paths = &place.paths;
     let session = match session {
         Some(session) => session,
-        None => open_document(paths, start.recovery, &declaration).await?,
+        None => Box::new(Box::pin(open_document(paths, recovery, &declaration)).await?),
     };
-    let connection =
-        dial_document(&place.address, declaration.clone(), Some(paths.workspace())).await?;
-    launched.check_endpoint(&socket)?;
-    adopt(session, place, declaration, launched, connection)
+    let connection = Box::pin(dial_document(
+        &place.address,
+        declaration.clone(),
+        Some(paths.workspace()),
+    ))
+    .await?;
+    launched.check_endpoint(place.address.socket())?;
+    adopt(*session, place, declaration, launched, connection)
 }
 
 pub(crate) fn installed_runtime_command(
@@ -291,8 +347,9 @@ pub(crate) async fn attach_local_workspace(
     let paths = &place.paths;
     let connection = if place.on_machine() {
         let socket = place.address.socket();
-        let listed =
-            this_machine::call::<workspaces_rpc::List>(socket, declaration.clone(), &()).await?;
+        let listed = MachineRoute::Local(socket.to_owned())
+            .call::<workspaces_rpc::List>(declaration.clone(), &())
+            .await?;
         if !listed
             .workspaces
             .iter()

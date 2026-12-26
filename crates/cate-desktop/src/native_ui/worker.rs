@@ -1157,6 +1157,9 @@ impl Worker {
         let (terminal_palette, themed) = watch::channel(super::terminal_session::default_palette());
         let thread = std::thread::Builder::new()
             .name("cate-desktop-device".into())
+            // Its futures open whole workspaces, which a thread's usual stack
+            // does not hold in a debug build.
+            .stack_size(8 * 1024 * 1024)
             .spawn(move || {
                 let _abort = super::crash_recovery::AbortOnPanic;
                 let result = tokio::runtime::Builder::new_current_thread()

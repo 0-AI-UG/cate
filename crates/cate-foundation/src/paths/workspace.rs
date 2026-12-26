@@ -27,7 +27,7 @@ impl WorkspacePaths {
         // DataPaths fields are caller-owned; validate the root here as well.
         let data = DataPaths::new(&data.root)?;
         let data_root = resolve_future_path(&data.root)?;
-        let runtime_id = runtime_id(&workspace);
+        let runtime_id = workspace_id(&workspace);
         let directory = resolve_future_path(&data_root.join("workspaces").join(&runtime_id))?;
         if data_root.starts_with(&workspace) || directory.starts_with(&workspace) {
             return Err(io::Error::new(
@@ -80,7 +80,9 @@ impl WorkspacePaths {
     }
 }
 
-fn runtime_id(workspace: &Path) -> String {
+/// The id of the workspace of `workspace`, the canonical path of its folder
+/// on the computer that serves it.
+pub fn workspace_id(workspace: &Path) -> String {
     let mut hash = Sha256::new();
     hash.update(b"cate-runtime-v1\0");
     // Stable native encodings avoid collisions between lossy Unicode paths.
@@ -154,7 +156,7 @@ mod tests {
     #[test]
     fn local_identity_format_stays_stable() {
         assert_eq!(
-            runtime_id(Path::new("/workspace")),
+            workspace_id(Path::new("/workspace")),
             "9b232c5c052e18fe10ec45d918c136df"
         );
     }
@@ -167,6 +169,6 @@ mod tests {
         let first = PathBuf::from(OsString::from_vec(b"/project-\xff".to_vec()));
         let second = PathBuf::from(OsString::from_vec(b"/project-\xfe".to_vec()));
         assert_eq!(first.to_string_lossy(), second.to_string_lossy());
-        assert_ne!(runtime_id(&first), runtime_id(&second));
+        assert_ne!(workspace_id(&first), workspace_id(&second));
     }
 }

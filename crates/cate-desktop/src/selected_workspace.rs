@@ -896,7 +896,6 @@ impl MachineWorkspaceLauncher {
             public_key,
             declaration,
             deadline,
-            None,
         )
         .await
     }
@@ -910,15 +909,10 @@ impl MachineWorkspaceLauncher {
         public_key: [u8; 44],
         declaration: ClientDeclaration,
         deadline: Instant,
-        resume: Option<&EpochId>,
     ) -> Result<MachineSelectedWorkspace, DocumentTransportError> {
         session.disconnect();
         let selection: MachineSelection = Arc::new(move || Box::pin(select()));
-        let existing = if resume.is_some() {
-            None
-        } else {
-            self.probe(declaration.clone(), deadline).await?
-        };
+        let existing = self.probe(declaration.clone(), deadline).await?;
         let bridge = match existing {
             Some(bridge) => bridge,
             None => {
@@ -931,7 +925,6 @@ impl MachineWorkspaceLauncher {
                     &selected.binary,
                     declaration.clone(),
                     deadline,
-                    resume,
                 )
                 .await?
             }
