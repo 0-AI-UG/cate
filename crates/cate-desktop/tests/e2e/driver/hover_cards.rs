@@ -204,9 +204,14 @@ fn recent_screenshots_slide_out_and_open_or_go() {
         shown.find(|element| element.label == "Dismiss screenshot preview")
     };
     let at = dismiss(&mut app).unwrap().center();
+    // It takes presses once the pointer has come over the picture.
+    app.point_at(at);
+    std::thread::sleep(REST);
     app.press_at(MouseButton::Left, at);
     app.wait_element("AXButton", ONE);
     assert_eq!(count(&mut app, "Open screenshot preview"), 1);
+    app.standing_still("AXGroup", SHELF);
+    assert_eq!(count(&mut app, "Close screenshot preview"), 0);
 
     // Picking the other one shows it and puts the card away.
     app.click("AXButton", "Open screenshot preview");
