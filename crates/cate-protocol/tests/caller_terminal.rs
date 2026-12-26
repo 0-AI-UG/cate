@@ -163,20 +163,17 @@ fn terminal_preparation_is_generation_scoped_and_exposes_no_content_metadata() {
 }
 
 #[test]
-fn terminal_lifecycle_catalog_requires_control_and_uses_existing_session_receipts() {
+fn terminal_lifecycle_catalog_needs_the_one_switch_and_uses_existing_session_receipts() {
     use cate_protocol::{RpcMethod, cli_rpc::*};
-    let mut policy = CliPolicy {
-        enabled: true,
-        ..CliPolicy::default()
-    };
+    let mut policy = CliPolicy::default();
     for command in [TERMINAL_PREPARE, TERMINAL_LAUNCH, TERMINAL_STOP] {
-        assert!(!policy.allows(command.access, command.opt_in));
+        assert!(!policy.allows(command.opt_in));
         assert!(command.method.name.starts_with("api.terminal."));
     }
-    assert!(policy.allows(TERMINAL_INSPECT.access, TERMINAL_INSPECT.opt_in));
-    policy.control = true;
+    policy.enabled = true;
+    assert!(policy.allows(TERMINAL_INSPECT.opt_in));
     for command in [TERMINAL_PREPARE, TERMINAL_LAUNCH, TERMINAL_STOP] {
-        assert!(policy.allows(command.access, command.opt_in));
+        assert!(policy.allows(command.opt_in));
     }
     assert_eq!(TERMINAL_LAUNCH.method.timeout_ms, Launch::SPEC.timeout_ms);
 }

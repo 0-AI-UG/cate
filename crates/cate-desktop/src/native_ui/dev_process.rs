@@ -187,10 +187,8 @@ impl DevView {
             "whats-new" => Some(Self::WhatsNew),
             _ => {
                 let page = value.strip_prefix("settings:")?;
-                // "canvas" is the device's page, the later one of that title.
                 SettingsPage::ALL
                     .into_iter()
-                    .rev()
                     .find(|candidate| candidate.title().to_lowercase().replace(' ', "-") == page)
                     .map(Self::Settings)
             }
@@ -307,8 +305,8 @@ mod tests {
     fn development_views_name_settings_pages_by_title() {
         use super::{DevView, SettingsPage};
         assert_eq!(
-            DevView::parse("settings:skills"),
-            Some(DevView::Settings(SettingsPage::Skills))
+            DevView::parse("settings:agents"),
+            Some(DevView::Settings(SettingsPage::Agents))
         );
         assert_eq!(DevView::parse("palette"), Some(DevView::Palette));
         assert_eq!(DevView::parse("settings:nope"), None);

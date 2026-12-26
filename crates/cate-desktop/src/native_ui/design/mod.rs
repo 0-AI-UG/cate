@@ -24,8 +24,8 @@ pub(super) use keys::{kbd, keys_of};
 pub(super) use list_nav::{ListKey, ListNav, digit_of};
 pub(super) use menu::{
     At, Bar, Menu, MenuButton, MenuList, MenuRow, Picked, RowIcon, active_row, close_menu,
-    in_field, install_menus, menu_covers, menu_open, menu_shows, select, show_choices, show_flyout,
-    show_menu, top_layer, update_menu,
+    close_menu_called, in_field, install_menus, menu_covers, menu_open, menu_shows, select,
+    show_choices, show_flyout, show_menu, show_menu_view, top_layer, update_menu,
 };
 #[cfg(test)]
 pub(super) use theme::catalog;

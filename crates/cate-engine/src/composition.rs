@@ -10,6 +10,7 @@ pub(super) struct Composition {
     default_keychain: bool,
     memory_passwords: bool,
     bundled_skills: Option<PathBuf>,
+    github_stand_in: Option<u16>,
     profile: Option<cate_engine::TerminalShellProfile>,
     agents: Option<BTreeMap<cate_model::AgentProvider, cate_engine::AgentLaunchProfile>>,
     login: Option<PathBuf>,
@@ -54,6 +55,7 @@ impl ServeOptions {
             default_keychain,
             memory_passwords: self.browser_passwords_memory,
             bundled_skills: self.bundled_skills.take().or(installed_skills),
+            github_stand_in: self.github_stand_in,
             login: self.login_environment_program.clone(),
             agents,
             profile: self.profile()?,
@@ -125,6 +127,9 @@ impl Composition {
         }
         if let Some(root) = self.bundled_skills.as_ref() {
             config = config.with_bundled_skill_root(root)?;
+        }
+        if let Some(port) = self.github_stand_in {
+            config = config.with_github_stand_in(port);
         }
         let mut runtime = match (resume, self.profile.clone()) {
             (Some(epoch), profile) => {

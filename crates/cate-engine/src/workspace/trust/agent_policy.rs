@@ -9,7 +9,7 @@ use std::{collections::BTreeMap, path::Path};
 #[serde(deny_unknown_fields)]
 struct Stored {
     format: u32,
-    /// Catalog `agentHookInjection`; a missing provider is `auto`.
+    /// Catalog `agentHookInjection`; a missing provider is on.
     #[serde(rename = "agentHookInjection", deserialize_with = "known_agents")]
     overrides: BTreeMap<AgentProvider, AgentHookMode>,
 }
@@ -35,13 +35,7 @@ pub(super) struct Preferences {
 
 impl Preferences {
     pub(super) fn load(path: &Path) -> Result<Self, StoreError> {
-        let mut store = JsonStore::new(path, 4096, |stored: &Stored| {
-            stored.format == 1
-                && stored
-                    .overrides
-                    .values()
-                    .all(|mode| *mode != AgentHookMode::Auto)
-        })?;
+        let mut store = JsonStore::new(path, 4096, |stored: &Stored| stored.format == 1)?;
         let stored = store.load_strict()?;
         Ok(Self {
             store,
@@ -98,10 +92,10 @@ impl Preferences {
         }
         let mut overrides = snapshot.overrides.clone();
         match request.mode {
-            AgentHookMode::Auto => {
+            AgentHookMode::On => {
                 overrides.remove(&request.provider);
             }
-            mode => {
+            mode @ AgentHookMode::Off => {
                 overrides.insert(request.provider, mode);
             }
         }
@@ -134,8 +128,8 @@ impl TrustHandle {
     }
 
     /// The agents a start in `checkout` can give a prompt (legacy
-    /// `evaluateAgentCliHooks`): their hooks are on, or set to Auto with the
-    /// agent's own folder in the checkout or the workspace root.
+    /// `evaluateAgentCliHooks`): they are on and have their own folder in the
+    /// checkout or the workspace root.
     pub(crate) async fn hook_ready_agents(
         &self,
         checkout: Option<String>,
@@ -147,9 +141,8 @@ impl TrustHandle {
                 let folder = crate::agent_hooks::folder(provider);
                 let used = |root: &Path| root.join(folder).is_dir();
                 if match state.agent_hooks.mode(provider)? {
-                    AgentHookMode::On => true,
                     AgentHookMode::Off => false,
-                    AgentHookMode::Auto => {
+                    AgentHookMode::On => {
                         used(root)
                             || checkout
                                 .as_deref()

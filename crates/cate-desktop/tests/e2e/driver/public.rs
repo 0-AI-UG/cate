@@ -175,8 +175,8 @@ const LOGIN: &str = "Basic bmFtZTp3b3Jk";
 
 /// Enters this proxy in Settings and goes back to the address field.
 fn set_proxy(app: &mut App, proxy: &str) {
-    app.open_settings("Device Tools settings", "Browser Settings");
-    app.click("AXTextField", "Proxy");
+    app.open_settings("Advanced");
+    app.click("AXTextField", "Browser proxy");
     app.key("cmd-a");
     app.text(proxy);
     app.key("enter");
@@ -189,7 +189,9 @@ fn set_proxy(app: &mut App, proxy: &str) {
     });
     app.key("escape");
     app.wait_for("Settings to close", |app| {
-        app.find("AXTextField", "Proxy").is_none().then_some(())
+        app.find("AXTextField", "Browser proxy")
+            .is_none()
+            .then_some(())
     });
     app.click("AXTextField", "Web address");
     app.wait_for("the address to take the keyboard", |app| {

@@ -95,7 +95,7 @@ impl App {
         self.driver.letters(window).unwrap()
     }
 
-    fn shown(&mut self) -> Shown {
+    pub(super) fn shown(&mut self) -> Shown {
         let window = self.window().unwrap().id;
         let place = |shape: &DrawnShape| [shape.x, shape.y, shape.width, shape.height];
         let named = |shape: &DrawnShape| format!("{:?} {}", shape.kind, shape.color);

@@ -8,6 +8,7 @@ mod edit;
 mod gesture;
 mod menu;
 mod note;
+mod skill;
 
 use super::{WorkspaceCanvas, mix, node_dock::NodeEmphasis};
 use crate::native_ui::{design::ActiveCateTheme, worker::Request};
@@ -176,15 +177,16 @@ impl WorkspaceCanvas {
 
     /// How a selected item stands out.
     fn item_glow(&self, item: &CanvasItemId, cx: &App) -> Vec<BoxShadow> {
-        let emphasis = if self.takes_drop(item) {
-            NodeEmphasis::DropTarget
-        } else if self.dock_state.items.selected.contains(item) {
-            NodeEmphasis::Selected
-        } else if self.item_connected(item) {
-            NodeEmphasis::Connected
-        } else {
-            NodeEmphasis::Idle
-        };
+        let emphasis =
+            if self.takes_drop(item) || self.skill_drops_on(item) || self.joined_by_item(item) {
+                NodeEmphasis::DropTarget
+            } else if self.dock_state.items.selected.contains(item) {
+                NodeEmphasis::Selected
+            } else if self.item_connected(item) {
+                NodeEmphasis::Connected
+            } else {
+                NodeEmphasis::Idle
+            };
         emphasis.glow(cx.theme().primary)
     }
 
@@ -200,14 +202,17 @@ impl WorkspaceCanvas {
             .collect()
     }
 
-    /// The notes of the shown canvas.
+    /// The notes and skills of the shown canvas.
     pub(super) fn render_notes(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(canvas) = self.canvas() else {
             return Vec::new();
         };
         let notes = canvas.notes.iter();
-        notes
+        let mut drawn: Vec<_> = notes
             .map(|(id, note)| self.render_note(id, note, cx))
-            .collect()
+            .collect();
+        let skills = canvas.skills.iter();
+        drawn.extend(skills.map(|(id, skill)| self.render_skill(id, skill, cx)));
+        drawn
     }
 }

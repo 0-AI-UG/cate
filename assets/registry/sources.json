@@ -1,162 +1,126 @@
 {
   "version": 1,
   "sources": [
-    {
-      "id": "cate",
-      "repo": "0-AI-UG/cate",
-      "path": "skills",
-      "firstParty": true,
-      "ref": "4ccb5120f4e92b869bfad79887470033a30c3a4b"
-    },
-    {
-      "id": "anthropic-skills",
-      "repo": "anthropics/skills",
-      "path": ""
-    },
-    {
-      "id": "superpowers",
-      "repo": "obra/superpowers",
-      "path": "skills"
-    },
-    {
-      "id": "mattpocock-skills",
-      "repo": "mattpocock/skills",
-      "path": "skills"
-    },
-    {
-      "id": "addyosmani-agent-skills",
-      "repo": "addyosmani/agent-skills",
-      "path": "skills"
-    },
-    {
-      "id": "coreyhaines-marketing-skills",
-      "repo": "coreyhaines31/marketingskills",
-      "path": "skills"
-    },
-    {
-      "id": "academic-research-skills",
-      "repo": "Imbad0202/academic-research-skills",
-      "path": ""
-    },
-    {
-      "id": "vercel-agent-skills",
-      "repo": "vercel-labs/agent-skills",
-      "path": "skills"
-    },
-    {
-      "id": "obsidian-skills",
-      "repo": "kepano/obsidian-skills",
-      "path": "skills"
-    },
-    {
-      "id": "last30days",
-      "repo": "mvanhorn/last30days-skill",
-      "path": "skills"
-    },
-    {
-      "id": "ui-ux-pro-max",
-      "repo": "nextlevelbuilder/ui-ux-pro-max-skill",
-      "path": ".claude/skills"
-    },
-    {
-      "id": "caveman",
-      "repo": "JuliusBrussee/caveman",
-      "path": "skills"
-    },
-    {
-      "id": "career-ops",
-      "repo": "career-ops-hq/career-ops",
-      "path": ".agents/skills"
-    },
-    {
-      "id": "taste-skill",
-      "repo": "Leonxlnx/taste-skill",
-      "path": "skills"
-    },
-    {
-      "id": "humanizer",
-      "repo": "blader/humanizer",
-      "path": ""
-    },
-    {
-      "id": "notebooklm",
-      "repo": "teng-lin/notebooklm-py",
-      "path": ""
-    },
-    {
-      "id": "wshobson-agents",
-      "repo": "wshobson/agents",
-      "path": "plugins"
-    },
-    {
-      "id": "karpathy-skills",
-      "repo": "multica-ai/andrej-karpathy-skills",
-      "path": "skills"
-    },
-    {
-      "id": "google-skills",
-      "repo": "google/skills",
-      "path": "skills"
-    },
-    {
-      "id": "huggingface-skills",
-      "repo": "huggingface/skills",
-      "path": "skills"
-    },
-    {
-      "id": "ponytail",
-      "repo": "DietrichGebert/ponytail",
-      "path": "skills"
-    },
-    {
-      "id": "impeccable",
-      "repo": "pbakaus/impeccable",
-      "path": ".agents/skills"
-    },
-    {
-      "id": "archify",
-      "repo": "tt-a1i/archify",
-      "path": "archify"
-    },
-    {
-      "id": "scientific-agent-skills",
-      "repo": "K-Dense-AI/scientific-agent-skills",
-      "path": "skills"
-    },
-    {
-      "id": "google-workspace-cli",
-      "repo": "googleworkspace/cli",
-      "path": "skills"
-    },
-    {
-      "id": "diagram-design",
-      "repo": "cathrynlavery/diagram-design",
-      "path": "skills"
-    },
-    {
-      "id": "emilkowalski-skills",
-      "repo": "emilkowalski/skills",
-      "path": "skills"
-    },
-    {
-      "id": "gsap-skills",
-      "repo": "greensock/gsap-skills",
-      "path": "skills"
-    },
-    {
-      "id": "cloudflare-security-audit",
-      "repo": "cloudflare/security-audit-skill",
-      "path": "skills"
-    },
-    {
-      "id": "pm-skills",
-      "repo": "phuryn/pm-skills",
-      "path": ""
-    },
-    {
-      "id": "context-engineering",
-      "repo": "muratcankoylan/Agent-Skills-for-Context-Engineering",
-      "path": "skills"
-    }
+    { "id": "cate", "repo": "0-AI-UG/cate", "path": "assets/skills", "firstParty": true },
+    { "id": "anthropic-skills", "repo": "anthropics/skills", "path": "" },
+    { "id": "superpowers", "repo": "obra/superpowers", "path": "skills" },
+    { "id": "mattpocock-skills", "repo": "mattpocock/skills", "path": "skills" },
+    { "id": "addyosmani-agent-skills", "repo": "addyosmani/agent-skills", "path": "skills" },
+    { "id": "coreyhaines-marketing-skills", "repo": "coreyhaines31/marketingskills", "path": "skills" },
+    { "id": "academic-research-skills", "repo": "Imbad0202/academic-research-skills", "path": "" },
+    { "id": "vercel-agent-skills", "repo": "vercel-labs/agent-skills", "path": "skills" },
+    { "id": "obsidian-skills", "repo": "obsidianmd/obsidian-skills", "path": "plugins/obsidian/skills" },
+    { "id": "last30days", "repo": "mvanhorn/last30days-skill", "path": "skills" },
+    { "id": "ui-ux-pro-max", "repo": "nextlevelbuilder/ui-ux-pro-max-skill", "path": ".claude/skills" },
+    { "id": "caveman", "repo": "JuliusBrussee/caveman", "path": "skills" },
+    { "id": "career-ops", "repo": "career-ops-hq/career-ops", "path": ".agents/skills" },
+    { "id": "taste-skill", "repo": "Leonxlnx/taste-skill", "path": "skills" },
+    { "id": "humanizer", "repo": "blader/humanizer", "path": "" },
+    { "id": "notebooklm", "repo": "teng-lin/notebooklm-py", "path": "" },
+    { "id": "wshobson-agents", "repo": "wshobson/agents", "path": "plugins" },
+    { "id": "karpathy-skills", "repo": "multica-ai/andrej-karpathy-skills", "path": "skills" },
+    { "id": "google-skills", "repo": "google/skills", "path": "skills" },
+    { "id": "huggingface-skills", "repo": "huggingface/skills", "path": "skills" },
+    { "id": "ponytail", "repo": "DietrichGebert/ponytail", "path": "skills" },
+    { "id": "impeccable", "repo": "pbakaus/impeccable", "path": ".agents/skills" },
+    { "id": "archify", "repo": "tt-a1i/archify", "path": "archify" },
+    { "id": "scientific-agent-skills", "repo": "K-Dense-AI/scientific-agent-skills", "path": "skills" },
+    { "id": "google-workspace-cli", "repo": "googleworkspace/cli", "path": "skills" },
+    { "id": "diagram-design", "repo": "cathrynlavery/diagram-design", "path": "skills" },
+    { "id": "emilkowalski-skills", "repo": "emilkowalski/skills", "path": "skills" },
+    { "id": "gsap-skills", "repo": "greensock/gsap-skills", "path": "skills" },
+    { "id": "cloudflare-security-audit", "repo": "cloudflare/security-audit-skill", "path": "skills" },
+    { "id": "pm-skills", "repo": "phuryn/pm-skills", "path": "" },
+    { "id": "context-engineering", "repo": "muratcankoylan/Agent-Skills-for-Context-Engineering", "path": "skills" },
+    { "id": "openai-skills", "repo": "openai/skills", "path": "skills/.curated" },
+    { "id": "android-skills", "repo": "android/skills", "path": "" },
+    { "id": "stitch-skills", "repo": "google-labs-code/stitch-skills", "path": "plugins" },
+    { "id": "awesome-copilot", "repo": "github/awesome-copilot", "path": "skills" },
+    { "id": "claude-plugins-official", "repo": "anthropics/claude-plugins-official", "path": "plugins" },
+    { "id": "knowledge-work-plugins", "repo": "anthropics/knowledge-work-plugins", "path": "" },
+    { "id": "financial-services", "repo": "anthropics/financial-services", "path": "plugins" },
+    { "id": "claude-for-legal", "repo": "anthropics/claude-for-legal", "path": "" },
+    { "id": "next-js", "repo": "vercel/next.js", "path": "skills" },
+    { "id": "shadcn-ui-ui", "repo": "shadcn-ui/ui", "path": "skills" },
+    { "id": "firecrawl", "repo": "firecrawl/firecrawl", "path": "skills" },
+    { "id": "browser-use", "repo": "browser-use/browser-use", "path": "skills" },
+    { "id": "agent-browser", "repo": "vercel-labs/agent-browser", "path": "skills" },
+    { "id": "playwright-cli", "repo": "microsoft/playwright-cli", "path": "skills" },
+    { "id": "remotion-dev-skills", "repo": "remotion-dev/skills", "path": "skills" },
+    { "id": "hyperframes", "repo": "heygen-com/hyperframes", "path": "skills" },
+    { "id": "video-use", "repo": "browser-use/video-use", "path": "skills" },
+    { "id": "ffmpeg-skill", "repo": "kajisho5/ffmpeg-skill", "path": "skills" },
+    { "id": "claude-video", "repo": "bradautomates/claude-video", "path": "skills" },
+    { "id": "graphify", "repo": "Graphify-Labs/graphify", "path": "skills" },
+    { "id": "mineru", "repo": "opendatalab/MinerU", "path": "skills" },
+    { "id": "ppt-master", "repo": "hugohe3/ppt-master", "path": "skills" },
+    { "id": "officecli", "repo": "iOfficeAI/OfficeCLI", "path": "skills" },
+    { "id": "frontend-slides", "repo": "zarazhangrui/frontend-slides", "path": "plugins/frontend-slides/skills" },
+    { "id": "guizang-ppt-skill", "repo": "op7418/guizang-ppt-skill", "path": "" },
+    { "id": "hallmark", "repo": "Nutlope/hallmark", "path": "skills" },
+    { "id": "unslop", "repo": "heydamir/unslop", "path": "skills" },
+    { "id": "huashu-design", "repo": "alchaincyf/huashu-design", "path": "" },
+    { "id": "jakubkrehel-skills", "repo": "jakubkrehel/skills", "path": "skills" },
+    { "id": "anatomy", "repo": "wheresryan22/anatomy", "path": "" },
+    { "id": "img2threejs", "repo": "img2threejs/img2threejs", "path": "" },
+    { "id": "pixelfx", "repo": "patch-gg/pixelfx", "path": "skills" },
+    { "id": "awesome-gamedev-agent-skills", "repo": "gamedev-skills/awesome-gamedev-agent-skills", "path": "skills" },
+    { "id": "openspec", "repo": "Fission-AI/OpenSpec", "path": "skills" },
+    { "id": "bmad-method", "repo": "bmad-code-org/BMAD-METHOD", "path": "skills" },
+    { "id": "compound-engineering-plugin", "repo": "EveryInc/compound-engineering-plugin", "path": "skills" },
+    { "id": "planning-with-files", "repo": "OthmanAdi/planning-with-files", "path": "skills" },
+    { "id": "open-code-review", "repo": "alibaba/open-code-review", "path": "plugins/open-code-review/skills" },
+    { "id": "elephant-goldfish-model", "repo": "google/elephant-goldfish-model", "path": "skills" },
+    { "id": "janestreet-agent-skills", "repo": "janestreet/agent_skills", "path": "" },
+    { "id": "claude-skills", "repo": "Jeffallan/claude-skills", "path": "plugin/skills" },
+    { "id": "ai-research-skills", "repo": "Orchestra-Research/AI-Research-SKILLs", "path": "" },
+    { "id": "nature-skills", "repo": "Yuan1z0825/nature-skills", "path": "skills" },
+    { "id": "claude-seo", "repo": "AgriciDaniel/claude-seo", "path": "skills" },
+    { "id": "claude-ads", "repo": "AgriciDaniel/claude-ads", "path": "plugins/paid-ads/skills" },
+    { "id": "claude-trading-skills", "repo": "tradermonty/claude-trading-skills", "path": "skills" },
+    { "id": "claude-obsidian", "repo": "AgriciDaniel/claude-obsidian", "path": "skills" },
+    { "id": "larksuite-cli", "repo": "larksuite/cli", "path": "skills" },
+    { "id": "baoyu-skills", "repo": "JimLiu/baoyu-skills", "path": "skills" },
+    { "id": "garden-skills", "repo": "ConardLi/garden-skills", "path": "skills" },
+    { "id": "book-to-skill", "repo": "virgiliojr94/book-to-skill", "path": "" },
+    { "id": "nuwa-skill", "repo": "alchaincyf/nuwa-skill", "path": "" },
+    { "id": "i-have-adhd", "repo": "ayghri/i-have-adhd", "path": "skills" },
+    { "id": "stop-slop", "repo": "hardikpandya/stop-slop", "path": "" },
+    { "id": "brag", "repo": "latent-spaces/brag", "path": "skills" },
+    { "id": "prompt-master", "repo": "nidhinjs/prompt-master", "path": "" },
+    { "id": "kami", "repo": "tw93/Kami", "path": "skills" },
+    { "id": "visual-explainer", "repo": "nicobailon/visual-explainer", "path": "plugins" },
+    { "id": "drawio-skill", "repo": "Agents365-ai/drawio-skill", "path": "skills" },
+    { "id": "fireworks-tech-graph", "repo": "yizhiyanhua-ai/fireworks-tech-graph", "path": "skills" },
+    { "id": "app-store-compliance", "repo": "mjmirza/app-store-compliance", "path": "skills" },
+    { "id": "supabase-agent-skills", "repo": "supabase/agent-skills", "path": "skills", "trusted": true },
+    { "id": "azure-skills", "repo": "microsoft/azure-skills", "path": "skills", "trusted": true },
+    { "id": "agent-toolkit-for-aws", "repo": "aws/agent-toolkit-for-aws", "path": "skills/core-skills", "trusted": true },
+    { "id": "cloudflare-skills", "repo": "cloudflare/skills", "path": "skills", "trusted": true },
+    { "id": "gemini-skills", "repo": "google-gemini/gemini-skills", "path": "skills", "trusted": true },
+    { "id": "dotnet-skills", "repo": "dotnet/skills", "path": "plugins", "trusted": true },
+    { "id": "trailofbits-skills", "repo": "trailofbits/skills", "path": "plugins", "trusted": true },
+    { "id": "expo-skills", "repo": "expo/skills", "path": "plugins/expo/skills", "trusted": true },
+    { "id": "flutter-agent-plugins", "repo": "flutter/agent-plugins", "path": "skills", "trusted": true },
+    { "id": "callstackincubator-agent-skills", "repo": "callstackincubator/agent-skills", "path": "skills", "trusted": true },
+    { "id": "angular-skills", "repo": "angular/skills", "path": "", "trusted": true },
+    { "id": "vuejs-ai-skills", "repo": "vuejs-ai/skills", "path": "skills", "trusted": true },
+    { "id": "laravel-agent-skills", "repo": "laravel/agent-skills", "path": "", "trusted": true },
+    { "id": "wordpress-agent-skills", "repo": "WordPress/agent-skills", "path": "skills", "trusted": true },
+    { "id": "shopify-ai-toolkit", "repo": "Shopify/Shopify-AI-Toolkit", "path": "skills", "trusted": true },
+    { "id": "figma-mcp-server-guide", "repo": "figma/mcp-server-guide", "path": "skills", "trusted": true },
+    { "id": "stripe-ai", "repo": "stripe/ai", "path": "providers/claude/plugin/skills", "trusted": true },
+    { "id": "hashicorp-agent-skills", "repo": "hashicorp/agent-skills", "path": "plugins", "trusted": true },
+    { "id": "langchain-skills", "repo": "langchain-ai/langchain-skills", "path": "skills", "trusted": true },
+    { "id": "getsentry-skills", "repo": "getsentry/skills", "path": "skills", "trusted": true },
+    { "id": "prisma-skills", "repo": "prisma/skills", "path": "", "trusted": true },
+    { "id": "neondatabase-agent-skills", "repo": "neondatabase/agent-skills", "path": "plugins/neon-postgres/skills", "trusted": true },
+    { "id": "mongodb-agent-skills", "repo": "mongodb/agent-skills", "path": "skills", "trusted": true },
+    { "id": "redis-agent-skills", "repo": "redis/agent-skills", "path": "skills", "trusted": true },
+    { "id": "clickhouse-agent-skills", "repo": "ClickHouse/agent-skills", "path": "skills", "trusted": true },
+    { "id": "duckdb-skills", "repo": "duckdb/duckdb-skills", "path": "skills", "trusted": true },
+    { "id": "dbt-agent-skills", "repo": "dbt-labs/dbt-agent-skills", "path": "skills", "trusted": true },
+    { "id": "elevenlabs-skills", "repo": "elevenlabs/skills", "path": "", "trusted": true },
+    { "id": "makenotion-skills", "repo": "makenotion/skills", "path": "skills", "trusted": true }
   ]
 }

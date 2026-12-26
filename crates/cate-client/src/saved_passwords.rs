@@ -398,7 +398,7 @@ mod tests {
             id,
             Reply::Error(RpcError {
                 code: RpcErrorCode::MethodNotFound,
-                message: "saved passwords are not configured on this runtime".into(),
+                message: "saved passwords are not configured on this computer".into(),
             }),
         );
         assert_eq!(saved.logins(), &SavedLogins::Unavailable);

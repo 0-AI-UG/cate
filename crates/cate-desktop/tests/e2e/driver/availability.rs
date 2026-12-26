@@ -33,8 +33,8 @@ fn write_custom_policy(root: &Path) {
 
 impl App {
     fn open_power(&mut self) {
-        self.open_settings("Runtime settings", "Power");
-        self.wait_element("AXButton", "Hide Power");
+        self.open_settings("Availability");
+        self.wait_element("AXButton", "Stop Workspace\u{2026}");
     }
 
     fn choose_after_closing(&mut self, from: &str, to: &str) {
@@ -73,7 +73,7 @@ fn terminal_commands_count_only_with_finish_and_the_choice_stays() {
     app.wait_switches(&[(COMMANDS, true, true)]);
     app.click("AXCheckBox", COMMANDS);
     app.wait_switches(&[(COMMANDS, false, true)]);
-    app.click("AXButton", "Hide Power");
+    app.click("AXButton", "Close Settings");
     app.wait_gone("AXWindow", "Settings");
     app.open_power();
     app.wait_element("AXButton", "After closing: Finish running work");

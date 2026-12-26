@@ -2136,39 +2136,11 @@ fn this_computer() -> String {
 }
 
 #[tokio::test]
-async fn a_shown_workspace_names_its_computer_and_reports_a_refused_skill_reinstall() {
+async fn a_shown_workspace_names_its_computer() {
     with_window(false, |mut window, _| async move {
         window.open_and_accept().await;
         let power = shown_power(&mut window).await;
         assert_eq!(power.computer(), Some(this_computer().as_str()));
-
-        // This engine carries no bundled skills.
-        window
-            .requests
-            .send(Request::ReinstallSkill(window.workspace()))
-            .await
-            .unwrap();
-        let state = window
-            .snapshots
-            .wait_for(|state| {
-                matches!(&state.screen, Screen::Workspace { workspace_settings, .. }
-                    if workspace_settings.reinstall.outcome.is_some())
-            })
-            .await
-            .unwrap();
-        let Screen::Workspace {
-            workspace_settings, ..
-        } = &state.screen
-        else {
-            unreachable!()
-        };
-        assert!(!workspace_settings.reinstall.running);
-        assert_eq!(
-            workspace_settings.reinstall.outcome,
-            Some(Err(
-                "Could not reinstall the skill: bundled skill is unavailable.".into()
-            ))
-        );
     })
     .await;
 }

@@ -61,7 +61,7 @@ fn finishing_and_skipping_both_request_completion_only_once() {
     for title in [
         "Your infinite canvas",
         "Add anything",
-        "Your projects",
+        "Your workspaces",
         "One shortcut for everything",
     ] {
         assert_eq!(tour.step().unwrap().title, title);

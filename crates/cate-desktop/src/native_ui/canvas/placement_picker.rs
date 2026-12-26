@@ -375,7 +375,7 @@ impl WorkspaceCanvas {
     /// something new, and only while panels are connected for context.
     fn suggested_area(&self, pending: &PendingPlacement, spot: Rect) -> Option<Rect> {
         let kind = pending.subject.kind();
-        if !self.relations_enabled || kind == PlacementSubject::Area || pending.existing.is_some() {
+        if kind == PlacementSubject::Area || pending.existing.is_some() {
             return None;
         }
         let origins = self.origins(None);

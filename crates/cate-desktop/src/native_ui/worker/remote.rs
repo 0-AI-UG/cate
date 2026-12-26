@@ -32,7 +32,7 @@ impl RemoteMachine {
         if !matches!(target, MachineTarget::Ssh(_)) {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
-                "Choose an SSH machine",
+                "Choose an SSH computer",
             ));
         }
         let (machine, data_root) = workspaces
@@ -240,7 +240,7 @@ impl Owner {
         let MachineTarget::Ssh(ssh) = &target else {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
-                "Choose an SSH machine",
+                "Choose an SSH computer",
             ));
         };
         debug_assert!(self.ssh_scope.is_none());

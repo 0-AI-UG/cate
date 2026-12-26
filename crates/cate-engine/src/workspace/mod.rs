@@ -37,3 +37,4 @@ pub use trust::{
     TrustedProcessSpec, TrustedProcessStatus,
 };
 pub(crate) use trust::{ProcessLifetime, TerminalProcessLaunch, TerminalWork};
+pub(crate) use trust::{PromptSkills, SkillRead};

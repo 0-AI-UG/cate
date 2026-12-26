@@ -7735,7 +7735,6 @@ dependencies = [
  "cate-protocol",
  "cate-test-support",
  "flate2",
- "gix-hash",
  "notify",
  "reqwest",
  "resvg",

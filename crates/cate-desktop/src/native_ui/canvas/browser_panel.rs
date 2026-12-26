@@ -2064,7 +2064,7 @@ impl WorkspaceCanvas {
                 move |_, window, cx| {
                     let open: Box<dyn gpui_kit::Action> = match &detached {
                         Some(folder) => Box::new(OpenDetachedBrowserSettings(folder.clone())),
-                        None => Box::new(OpenSettingsPage(SettingsPage::Browser)),
+                        None => Box::new(OpenSettingsPage(SettingsPage::Tools)),
                     };
                     window.dispatch_action(open, cx);
                 },

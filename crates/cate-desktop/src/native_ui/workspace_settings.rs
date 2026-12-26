@@ -1,18 +1,11 @@
 //! The shown workspace's shared settings from the runtime's generic workspace
-//! settings service. Settings → Browser shows the browser keys under the
-//! device rows, Settings → Worktrees whether discarding a worktree closes its
-//! panels, Settings → Terminal the default shell and scrollback, Settings →
-//! Canvas whether panels can be connected. The service is observed while the
+//! settings service. The Tools settings page shows the terminal shell and the
+//! search engine. The service is observed while the
 //! workspace is connected: its canvas follows a change too. Edits show at once
 //! through the optimistic client owner and roll back when the runtime refuses
 //! them.
 
-use super::{
-    WorkspacesView, bind_button_action,
-    cli_settings::{SkillReinstall, SkillReinstallScreen},
-    design,
-    worker::Request,
-};
+use super::{WorkspacesView, bind_button_action, design, worker::Request};
 use crate::native_ui::design::ui_px;
 use cate_client::{
     ReconnectState, WorkspaceSettingEdit, WorkspaceSettings, WorkspaceSettingsUpdate,
@@ -25,25 +18,24 @@ use cate_protocol::{
 };
 use gpui_kit::{
     AnyElement, Context, Entity, IntoElement, Window,
-    base::{Disableable, StyledExt},
+    base::Disableable,
     component::{
         Sizable,
         button::Button,
         input::{Input, InputState},
-        switch::Switch,
     },
     div,
     prelude::*,
 };
 use serde_json::{Map, Value, json};
-use std::{sync::Arc, time::Duration};
-use tokio::{sync::Notify, time::Instant};
+use std::time::Duration;
+use tokio::time::Instant;
 
 const RETRY_DELAY: Duration = Duration::from_secs(1);
 
 const READ_ERROR: &str = "Could not read workspace settings. Retrying…";
 const CHANGED: &str = "Workspace settings changed outside Cate. Review them and try again.";
-const SAVE_ERROR: &str = "The runtime did not confirm the workspace setting.";
+const SAVE_ERROR: &str = "The computer did not confirm the workspace setting.";
 const CLOSED: &str = "The connection closed before confirming the workspace setting.";
 
 /// A view that shows workspace settings.
@@ -52,13 +44,17 @@ pub(super) enum SettingsViewer {
     Browser,
     Cli,
     Terminal,
-    Canvas,
 }
 
 #[derive(Clone)]
 pub(super) enum WorkspaceSettingsIntent {
     Toggle(SettingsViewer),
-    Set { key: &'static str, value: Value },
+    /// Observes for the viewer, or lets go.
+    Show(SettingsViewer, bool),
+    Set {
+        key: &'static str,
+        value: Value,
+    },
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -69,7 +65,6 @@ pub(super) struct WorkspaceSettingsScreen {
     values: Option<Map<String, Value>>,
     saving: bool,
     error: Option<&'static str>,
-    pub(super) reinstall: SkillReinstallScreen,
 }
 
 impl WorkspaceSettingsScreen {
@@ -89,13 +84,6 @@ impl WorkspaceSettingsScreen {
         self.values.as_ref()?.get(key)
     }
 
-    /// Whether panels can be connected; they can until the runtime says no.
-    pub(super) fn relations_enabled(&self) -> bool {
-        self.value(PANEL_RELATIONS)
-            .and_then(Value::as_bool)
-            .unwrap_or(true)
-    }
-
     pub(super) fn saving(&self) -> bool {
         self.saving
     }
@@ -110,7 +98,6 @@ pub(super) struct WorkspaceSettingsOwner {
     settings: WorkspaceSettings,
     pending: Option<WorkspaceSettingEdit>,
     retry: Option<Instant>,
-    reinstall: SkillReinstall,
 }
 
 impl Default for WorkspaceSettingsOwner {
@@ -120,7 +107,6 @@ impl Default for WorkspaceSettingsOwner {
             settings: WorkspaceSettings::new(SettingsTable::workspace_service()),
             pending: None,
             retry: None,
-            reinstall: SkillReinstall::default(),
         }
     }
 }
@@ -134,32 +120,20 @@ impl WorkspaceSettingsOwner {
         self.retry
     }
 
-    /// Reinstall skill on Settings → CLI.
-    pub(super) fn reinstall_skill(
-        &mut self,
-        client: Option<&LocalReconnectSession>,
-        ended: &Arc<Notify>,
-    ) {
-        if let Some(client) =
-            client.filter(|client| matches!(client.state(), ReconnectState::Live { .. }))
-        {
-            self.reinstall.start(client, ended);
-            self.publish();
-        }
-    }
-
     pub(super) fn act(
         &mut self,
         client: Option<&mut LocalReconnectSession>,
         intent: WorkspaceSettingsIntent,
     ) {
         match intent {
+            WorkspaceSettingsIntent::Show(viewer, shown) => {
+                if self.screen.viewing(viewer) != shown {
+                    self.act(client, WorkspaceSettingsIntent::Toggle(viewer));
+                }
+            }
             WorkspaceSettingsIntent::Toggle(viewer) => {
                 if !self.screen.viewers.remove(&viewer) {
                     self.screen.viewers.insert(viewer);
-                }
-                if viewer == SettingsViewer::Cli {
-                    self.reinstall.clear_outcome();
                 }
                 self.screen.error = None;
                 self.retry = None;
@@ -193,7 +167,6 @@ impl WorkspaceSettingsOwner {
     }
 
     pub(super) fn reconcile(&mut self, client: Option<&mut LocalReconnectSession>) {
-        self.reinstall.update();
         let Some(client) =
             client.filter(|client| matches!(client.state(), ReconnectState::Live { .. }))
         else {
@@ -256,7 +229,6 @@ impl WorkspaceSettingsOwner {
     fn publish(&mut self) {
         self.screen.values = self.settings.is_ready().then(|| self.settings.values());
         self.screen.saving = self.pending.is_some();
-        self.screen.reinstall = self.reinstall.screen();
     }
 }
 
@@ -271,7 +243,6 @@ fn admitted_epoch(client: &LocalReconnectSession) -> Option<&cate_model::EpochId
 /// Text inputs survive renders until the runtime value they edit changes.
 #[derive(Default)]
 pub(super) struct WorkspaceSettingsInputs {
-    scrollback: Option<(Entity<InputState>, String)>,
     shell: Option<(Entity<InputState>, String)>,
 }
 
@@ -283,7 +254,11 @@ fn text_input(
     cx: &mut Context<WorkspacesView>,
 ) -> Entity<InputState> {
     if slot.as_ref().is_none_or(|(_, current)| current != shown) {
-        let state = cx.new(|cx| InputState::new(window, cx).default_value(shown.to_owned()));
+        let state = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Automatic")
+                .default_value(shown.to_owned())
+        });
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         *slot = Some((state, shown.to_owned()));
     }
@@ -305,85 +280,23 @@ fn send(
     );
 }
 
-const PANEL_RELATIONS: &str = "panelRelationsEnabled";
-
-/// Settings → Canvas of the workspace.
-pub(super) fn canvas(
+/// The search engine's row of the Tools page.
+fn search_engine(
     screen: &WorkspaceSettingsScreen,
     folder: &DesktopWorkspace,
     cx: &mut Context<WorkspacesView>,
-) -> AnyElement {
-    switch_page(
-        screen,
-        folder,
-        PANEL_RELATIONS,
-        "Context connections",
-        "Connect panels, notes, skills and areas so their context flows into agent prompts. \
-         Existing connections are kept while off.",
-        cx,
-    )
-}
-
-/// A page with one switch, for the setting `key`.
-fn switch_page(
-    screen: &WorkspaceSettingsScreen,
-    folder: &DesktopWorkspace,
-    key: &'static str,
-    label: &'static str,
-    detail: &'static str,
-    cx: &mut Context<WorkspacesView>,
-) -> AnyElement {
-    let Some(on) = screen.value(key).and_then(Value::as_bool) else {
-        return div()
-            .text_sm()
-            .child(screen.error.unwrap_or("Waiting for workspace settings…"))
-            .into_any_element();
-    };
-    let entity = cx.entity().downgrade();
-    let folder = folder.clone();
-    let switch = Switch::new(key)
-        .checked(on)
-        .disabled(screen.saving)
-        .accessibility_label(label)
-        .on_click(move |checked, _, cx| {
-            let intent = WorkspaceSettingsIntent::Set {
-                key,
-                value: json!(checked),
-            };
-            let _ = entity.update(cx, |view, cx| send(view, &folder, intent, cx));
-        });
-    div()
-        .flex()
-        .flex_col()
-        .child(design::setting_row(label, Some(detail.into()), switch, cx))
-        .when_some(screen.error, |page, error| {
-            page.child(div().text_sm().child(error))
-        })
-        .into_any_element()
-}
-
-/// The workspace rows of Settings → Browser.
-pub(super) fn render_browser(
-    screen: &WorkspaceSettingsScreen,
-    folder: &DesktopWorkspace,
-    _inputs: &mut WorkspaceSettingsInputs,
-    _window: &mut Window,
-    cx: &mut Context<WorkspacesView>,
-) -> AnyElement {
-    let Some(values) = screen.values.as_ref() else {
-        return div()
-            .text_sm()
-            .child(screen.error.unwrap_or("Waiting for workspace settings…"))
-            .into_any_element();
-    };
-    let text = |key: &str| values.get(key).and_then(Value::as_str).unwrap_or_default();
+) -> gpui_kit::Div {
+    let current = screen
+        .value("browserSearchEngine")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     let search = choice(
         screen,
         folder,
         "workspace-browser-search-engine",
         "Search engine",
         "browserSearchEngine",
-        text("browserSearchEngine"),
+        current,
         &[
             ("google", "Google"),
             ("duckDuckGo", "DuckDuckGo"),
@@ -392,63 +305,29 @@ pub(super) fn render_browser(
         ],
         cx,
     );
-    div()
-        .flex()
-        .flex_col()
-        .child(div().pt_4().font_semibold().child("This workspace"))
-        .child(design::setting_row("Search engine", None, search, cx))
-        .when_some(screen.error, |page, error| {
-            page.child(div().text_sm().child(error))
-        })
-        .into_any_element()
+    design::setting_row(
+        "Search engine",
+        Some("Used when you type a search into a browser's address bar.".into()),
+        search,
+        cx,
+    )
 }
 
-/// The workspace rows of Settings → Terminal.
-pub(super) fn render_terminal(
+/// The Tools page: the terminal shell and the search engine.
+pub(super) fn render_tools(
     screen: &WorkspaceSettingsScreen,
     folder: &DesktopWorkspace,
     inputs: &mut WorkspaceSettingsInputs,
     window: &mut Window,
     cx: &mut Context<WorkspacesView>,
 ) -> AnyElement {
-    let (Some(lines), Some(shell)) = (
-        screen.value("terminalScrollback").and_then(Value::as_u64),
-        screen.value("defaultShellPath").and_then(Value::as_str),
-    ) else {
-        inputs.scrollback = None;
+    let Some(shell) = screen.value("defaultShellPath").and_then(Value::as_str) else {
         inputs.shell = None;
         return div()
             .text_sm()
             .child(screen.error.unwrap_or("Waiting for workspace settings…"))
             .into_any_element();
     };
-    let state = text_input(&mut inputs.scrollback, &lines.to_string(), window, cx);
-    let entered = entered_scrollback(&state.read(cx).value());
-    let apply = {
-        let folder = folder.clone();
-        let state = state.clone();
-        bind_button_action(
-            Button::new("workspace-scrollback-apply")
-                .small()
-                .label("Apply")
-                .disabled(screen.saving || entered.is_none_or(|entered| entered == lines)),
-            cx,
-            move |view, _, cx| {
-                if let Some(lines) = entered_scrollback(&state.read(cx).value()) {
-                    send(
-                        view,
-                        &folder,
-                        WorkspaceSettingsIntent::Set {
-                            key: "terminalScrollback",
-                            value: json!(lines),
-                        },
-                        cx,
-                    );
-                }
-            },
-        )
-    };
-    let invalid = entered.is_none() && !state.read(cx).value().trim().is_empty();
     let shell = shell.to_owned();
     let shell_state = text_input(&mut inputs.shell, &shell, window, cx);
     let entered_shell_path = entered_shell(&shell_state.read(cx).value());
@@ -484,12 +363,10 @@ pub(super) fn render_terminal(
     div()
         .flex()
         .flex_col()
-        .child(div().pt_4().font_semibold().child("This workspace"))
         .child(design::setting_row(
-            "Default shell path",
+            "Terminal shell",
             Some(
-                "Shared by everyone in this workspace. Leave blank to auto-detect ($SHELL, then a platform default)."
-                    .into(),
+                "Path of the shell new terminals start. Blank uses the computer's default.".into(),
             ),
             div()
                 .flex()
@@ -499,44 +376,17 @@ pub(super) fn render_terminal(
                     div().w(ui_px(220.)).child(
                         Input::new(&shell_state)
                             .id("workspace-default-shell")
-                            .aria_label("Default shell path"),
+                            .aria_label("Terminal shell"),
                     ),
                 )
                 .child(apply_shell),
             cx,
         ))
-        .child(design::setting_row(
-            "Scrollback lines",
-            Some("History every terminal in this workspace keeps, 100 to 10,000 lines.".into()),
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    div().w(ui_px(120.)).child(
-                        Input::new(&state)
-                            .id("workspace-scrollback-lines")
-                            .aria_label("Scrollback lines"),
-                    ),
-                )
-                .child(apply),
-            cx,
-        ))
-        .when(invalid, |page| {
-            page.child(div().text_sm().child("Enter 100 to 10,000 lines."))
-        })
+        .child(search_engine(screen, folder, cx))
         .when_some(screen.error, |page, error| {
             page.child(div().text_sm().child(error))
         })
         .into_any_element()
-}
-
-/// Whole lines the catalog accepts for `terminalScrollback`.
-fn entered_scrollback(value: &str) -> Option<u64> {
-    let lines = design::whole_number(value)?;
-    SettingsTable::workspace_service()
-        .validate("terminalScrollback", &json!(lines))
-        .then_some(lines)
 }
 
 /// The trimmed shell path the catalog accepts for `defaultShellPath`;
@@ -713,16 +563,6 @@ mod tests {
         owner.reconcile(None);
         assert_eq!(owner.screen().value("cliEnabled"), None);
         assert_eq!(owner.settings.get("cliEnabled"), Some(json!(true)));
-    }
-
-    #[test]
-    fn scrollback_input_rounds_to_whole_lines_in_the_catalog_bounds() {
-        assert_eq!(entered_scrollback(" 100 "), Some(100));
-        assert_eq!(entered_scrollback("10000"), Some(10_000));
-        assert_eq!(entered_scrollback("100.5"), Some(101));
-        for invalid in ["", "0", "99", "10001", "99.4", "-100", "many", "65536"] {
-            assert_eq!(entered_scrollback(invalid), None, "accepted {invalid}");
-        }
     }
 
     #[test]

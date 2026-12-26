@@ -109,12 +109,7 @@ pub static CATALOG: &[SettingDef] = &[
         v,
         &["ask", "cate", "external"]
     )),
-    // Terminal (device). A font size of 0 follows the editor.
-    def!("terminalFontFamily", Device, ""),
-    def!("terminalFontSize", Device, 0, |v| number_in(
-        v, 0.0, 32.0, true
-    )),
-    def!("terminalCursorBlink", Device, false),
+    // Terminal (device).
     def!("terminalOptionIsMeta", Device, true),
     // Desktop shell (device).
     def!("warnBeforeQuit", Device, false),
@@ -126,7 +121,6 @@ pub static CATALOG: &[SettingDef] = &[
         &["dots", "lines", "none"]
     )),
     def!("snapToGrid", Device, false),
-    def!("placementPicker", Device, true),
     // Saved SSH machines (device).
     def!("sshMachines", Device, [], |v| every_item(v, ssh_machine)),
     // Notifications (device).
@@ -134,8 +128,6 @@ pub static CATALOG: &[SettingDef] = &[
     def!("notifyOnlyWhenUnfocused", Device, true),
     // Cate API permissions (workspace).
     def!("cliEnabled", Workspace, true),
-    def!("cliSkillInstallEnabled", Workspace, true),
-    def!("cliControlEnabled", Workspace, true),
     def!("cliBrowserPasswordsEnabled", Workspace, false),
     // Runtime (workspace).
     def!("keepRunningWhile", Workspace, ["clients"], |v| every_item(
@@ -146,10 +138,10 @@ pub static CATALOG: &[SettingDef] = &[
         v,
         &["off", "sameNetwork", "cateConnect"]
     )),
-    // Agents (workspace). A missing agent is `auto`.
+    // Agents (workspace). A missing agent is `on`.
     def!("agentHookInjection", Workspace, {}, |v| every_value(
         v,
-        |_, mode| one_of(mode, &["auto", "on", "off"])
+        |_, mode| one_of(mode, &["on", "off"])
     )),
     // Browser (workspace).
     def!("browserSearchEngine", Workspace, "google", |v| one_of(
@@ -158,9 +150,4 @@ pub static CATALOG: &[SettingDef] = &[
     )),
     // Terminal (workspace). An empty shell resolves at spawn time.
     def!("defaultShellPath", Workspace, ""),
-    def!("terminalScrollback", Workspace, 2000, |v| number_in(
-        v, 100.0, 10_000.0, true
-    )),
-    // Relations and repository (workspace).
-    def!("panelRelationsEnabled", Workspace, true),
 ];

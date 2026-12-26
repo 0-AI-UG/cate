@@ -1,6 +1,6 @@
 ---
 name: cate-cli
-description: Read this skill before the first `cate` command, the CLI on PATH in every Cate terminal (CATE_SOCKET and CATE_TOKEN are set) that drives the workspace the terminal belongs to. Use it whenever a task in a Cate terminal needs Cate itself, even if the person never mentions the CLI, such as looking at or testing a web page in Cate's browser panel, taking a screenshot, reading or typing into another terminal, opening a file or panel for the person, or starting other coding agents in their own panels or worktrees and waiting for their answers. It covers targeting panels, CLI permissions, and the browser and agent workflows. It is not for working on Cate's own source code.
+description: Read this skill before the first `cate` command, the CLI on PATH in every Cate terminal (CATE_SOCKET and CATE_TOKEN are set) that drives the workspace the terminal belongs to. Use it whenever a task in a Cate terminal needs Cate itself, even if the person never mentions the CLI, such as looking at or testing a web page in Cate's browser panel, taking a screenshot, reading or typing into another terminal, opening a file or panel for the person, or starting other coding agents in their own panels or worktrees and waiting for their answers. It covers targeting panels, CLI permissions, and the browser and agent workflows. It is not for working on Cate's own source code, and not for theming Cate, which has the cate-theme skill.
 ---
 
 # Cate CLI
@@ -26,11 +26,11 @@ Panels, terminals and editors are covered below.
 
 ## Permissions
 
-The workspace's Settings, CLI section, has the master switch "Command-line
-control (cate CLI)", which every call needs, and "Allow control", which every
-call that acts (creates, types, clicks, opens, starts or prompts) needs on
-top. A denied call fails with an error naming the setting: tell the person
-which one to turn on instead of working around it.
+The workspace's Settings, CLI section, has the switch "Agents can control
+Cate", which every call needs, and "Agents can use saved passwords", off by
+default, which every command that uses a saved password needs on top. A
+denied call fails with an error naming the setting: tell the person which one
+to turn on instead of working around it.
 
 ## Help, output and exit codes
 
@@ -99,11 +99,21 @@ cate editor active                       # which file the target editor shows, a
 open near the calling terminal. Only pass `--discard` when the person agreed
 to lose that work.
 
-## Canvas areas and notes
+## Canvas areas, notes and skills
 
 A canvas can be divided into areas: titled regions, each optionally bound to a
 worktree. Notes are short texts on the canvas that people use for instructions,
-decisions and open questions.
+decisions and open questions. A skill on the canvas stands for a folder in
+`.cate/skills/`.
+
+People draw lines on the canvas along which context flows to you. With your
+prompts you then get a `<cate-context>` block: the notes, the skills
+with the SKILL.md to read, the conversations of other agents, the files a
+review lists, a browser's open tabs. A cut or short
+entry names the command that reads the rest. A note that has no line to you is
+not sent to you; read it with `note list`. When your own context flows to
+another terminal, the block names it and how to hand work to it; that is never
+done for you.
 
 ```bash
 cate canvas area list                    # * marks the area you are in
@@ -111,11 +121,14 @@ cate canvas note list                    # every note on your canvas
 cate canvas note add "Auth now goes through middleware/auth.ts"
 cate canvas note edit <id> "New text"    # ids from note list, unique prefixes work
 cate canvas note remove <id>
+cate canvas skill list                   # every skill on your canvas
+cate canvas skill add <name>             # one installed in this workspace
+cate canvas skill remove <id>            # off the canvas, still installed
 ```
 
-A note you add lands next to your terminal and is signed with your panel's
-title. Add a note for a decision or finding people should keep in mind; do not
-narrate routine progress in notes.
+A note or skill you add lands next to your terminal; a note is signed with your
+panel's title. It reaches other agents only once a person draws a line from it. Add a
+note for a decision or finding people should keep in mind; do not narrate routine progress in notes.
 
 ## Reading terminals
 

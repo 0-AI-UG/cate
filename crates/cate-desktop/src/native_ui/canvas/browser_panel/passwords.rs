@@ -25,7 +25,7 @@ use gpui_kit::{
 use tokio::sync::mpsc::Sender;
 
 const LOADING: &str = "Loading saved passwords…";
-const UNAVAILABLE: &str = "Saved passwords are unavailable: this runtime keeps no password store.";
+const UNAVAILABLE: &str = "Saved passwords are unavailable: this computer keeps no password store.";
 const READ_ERROR: &str = "Could not read saved passwords.";
 const EMPTY: &str = "No saved passwords.";
 

@@ -12,7 +12,10 @@ pub const MAX_NOTE_TEXT: usize = 20_000;
 
 /// The size of an item with one skill, and the header, rows and foot of a list.
 const SKILL_SIZE: (f64, f64) = (240.0, 40.0);
-const SKILL_LIST: (f64, f64, f64) = (34.0, 30.0, 6.0);
+/// The heading of a list of skills, and each of its rows.
+pub const SKILL_HEADER: f64 = 34.0;
+pub const SKILL_ROW: f64 = 30.0;
+const SKILL_FOOT: f64 = 6.0;
 
 /// A titled region of a canvas. What is in it follows from position and is
 /// never stored.
@@ -158,11 +161,10 @@ patch!(SkillPatch of CanvasSkill {
 });
 
 impl CanvasSkill {
-    fn settle(&mut self) {
+    pub(super) fn settle(&mut self) {
         (self.rect.width, self.rect.height) = SKILL_SIZE;
         if self.names.len() > 1 {
-            let (header, row, foot) = SKILL_LIST;
-            self.rect.height = header + self.names.len() as f64 * row + foot;
+            self.rect.height = SKILL_HEADER + self.names.len() as f64 * SKILL_ROW + SKILL_FOOT;
         }
     }
 }

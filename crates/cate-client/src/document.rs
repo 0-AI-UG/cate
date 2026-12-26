@@ -943,7 +943,7 @@ impl DocumentProjection {
                 .is_some_and(|key| Some(key.counter) != expected)
             {
                 entry.status.issue = Some(EditIssue::RebaseConflict(
-                    "runtime is missing earlier client operation history".into(),
+                    "the computer is missing earlier client operation history".into(),
                 ));
                 continue;
             }

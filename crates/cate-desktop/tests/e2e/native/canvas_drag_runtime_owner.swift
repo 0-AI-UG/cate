@@ -70,7 +70,7 @@ private struct CanvasDragRuntimeProbe {
         }
         try Data(#"{"whatsNewSeenVersion":"","onboardingCompleted":true}"#.utf8)
             .write(to: device.appendingPathComponent("ui-state.json"), options: .atomic)
-        try Data(#"{"snapToGrid":false,"placementPicker":false}"#.utf8)
+        try Data(#"{"snapToGrid":false}"#.utf8)
             .write(to: device.appendingPathComponent("canvas-settings.json"), options: .atomic)
         let result = try await withDesktop(args, root: root) {
             let durable = URL(fileURLWithPath: args[4])

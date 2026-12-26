@@ -1011,7 +1011,7 @@ mod ui_scale_tests {
     #[test]
     fn terminal_cells_follow_the_device_ui_scale() {
         use crate::native_ui::terminal_settings::{font_size, row_height};
-        let preferences = cate_desktop::TerminalPreferences::default();
+        let preferences = cate_desktop::EditorPreferences::default();
         let mut kit = KitTheme::default();
         scale_text(&mut kit, 1.0);
         let plain = font_size(&preferences) * scale_of(&kit);

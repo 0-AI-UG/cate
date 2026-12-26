@@ -4,7 +4,6 @@
 
 use super::{AgentEntry, Entry, HookPeer, Inner, State, TrustHandle, agent_entry};
 use crate::{DocumentHandle, TextBuffers, repository::worktrees::editor::write_draft};
-use cate_foundation::ConfinedDirectory;
 use cate_model::{
     BROWSER_NEW_TAB_URL, BrowserPanelState, Document, FilePath, PanelId, PanelKind,
     relations::{
@@ -35,7 +34,6 @@ const SCREEN_ROWS: u32 = 40;
 const CONVERSATION_CHARS: usize = 7_000;
 /// Pages of recorded edits a Review's files are taken from.
 const REVIEW_PAGES: usize = 4;
-const MAX_SKILL_BYTES: usize = 1024 * 1024;
 
 /// What the runtime remembers of an agent's context in its conversation.
 #[derive(Default)]
@@ -69,13 +67,12 @@ pub(super) struct Request {
 }
 
 impl Request {
-    /// None while the workspace has connections turned off.
-    pub(super) fn of(inner: &Inner, agent: &AgentEntry) -> Option<Self> {
-        inner.settings.panel_relations_enabled().then(|| Self {
+    pub(super) fn of(agent: &AgentEntry) -> Self {
+        Self {
             panel: agent.session.panel.clone(),
             delivered: agent.context.delivered.clone(),
             conversation: agent.context.conversation,
-        })
+        }
     }
 }
 
@@ -162,30 +159,6 @@ fn skill_path(name: &str) -> Option<PathBuf> {
     one.then(|| Path::new(".cate/skills").join(name).join("SKILL.md"))
 }
 
-/// A skill as an agent in `checkout` reads it: its copy there, else that of
-/// the workspace itself.
-fn skill(root: &Path, checkout: Option<&Path>, name: &str) -> Gathered {
-    let read = |directory: &Path| {
-        let path = skill_path(name)?;
-        let bytes = ConfinedDirectory::open(directory).ok()?;
-        let bytes = bytes.read(&path, MAX_SKILL_BYTES).ok()?;
-        let description = crate::skill_catalog::skill_description(&String::from_utf8_lossy(&bytes));
-        Some((path, description))
-    };
-    let here = read(checkout.unwrap_or(root));
-    let found = match (here, checkout) {
-        (Some((path, description)), _) => Some((path, description)),
-        (None, Some(_)) => read(root).map(|(path, description)| (root.join(path), description)),
-        (None, None) => None,
-    };
-    found.map_or(Gathered::Nothing, |(path, description)| {
-        Gathered::Skill(SkillFile {
-            path: path.to_string_lossy().into_owned(),
-            description,
-        })
-    })
-}
-
 fn has_skill(root: &Path, name: &str) -> bool {
     skill_path(name).is_some_and(|path| root.join(path).is_file())
 }
@@ -211,24 +184,13 @@ impl TrustHandle {
             message: message.into(),
         };
         let gone = || refused(Code::Gone, "relation context is unavailable");
-        let work = |inner: &Inner, state: &mut State| {
-            (
-                trusted(inner, state),
-                inner.settings.panel_relations_enabled(),
-            )
-        };
-        let (trusted, enabled) = self.caller_work(work).await.map_err(|_| gone())?;
+        let work = |inner: &Inner, state: &mut State| trusted(inner, state);
+        let trusted = self.caller_work(work).await.map_err(|_| gone())?;
         if !trusted {
             return Err(refused(
                 Code::Unauthorized,
                 "trust the project before reading what flows to its agents",
             ));
-        }
-        if !enabled {
-            return Ok(ContextPreview {
-                text: None,
-                file: None,
-            });
         }
         let snapshot = document.snapshot().await.map_err(|_| gone())?;
         let document = &snapshot.document;
@@ -343,14 +305,9 @@ impl TrustHandle {
                     });
                 }
                 ContextItem::Skill(name) => {
-                    let (root, name) = (self.workspace_root().to_owned(), name.clone());
+                    let name = name.clone();
                     let checkout = checkout(document, panel);
-                    reads.spawn(async move {
-                        let read = move || skill(&root, checkout.as_deref(), &name);
-                        let read = timeout(CONTENT_TIMEOUT, tokio::task::spawn_blocking(read));
-                        let skill = read.await.ok().and_then(Result::ok);
-                        (index, skill.unwrap_or(Gathered::Nothing))
-                    });
+                    reads.spawn(async move { (index, trust.skill(name, checkout).await) });
                 }
                 _ => {}
             }
@@ -372,6 +329,24 @@ impl TrustHandle {
             }
         }
         gathered
+    }
+
+    /// A skill as an agent in `checkout` is told of it: the workspace's
+    /// skills fill this in, and bring the checkout's copy up to date.
+    async fn skill(&self, name: String, checkout: Option<PathBuf>) -> Gathered {
+        let Some(skills) = self
+            .inner
+            .prompt_skills
+            .get()
+            .and_then(|skills| skills.upgrade())
+        else {
+            return Gathered::Nothing;
+        };
+        let read = timeout(CONTENT_TIMEOUT, skills.reference(&name, checkout)).await;
+        match read {
+            Ok(Some((path, description))) => Gathered::Skill(SkillFile { path, description }),
+            _ => Gathered::Nothing,
+        }
     }
 
     async fn live(&self, panel: PanelId) -> Option<Option<Live>> {
@@ -472,7 +447,6 @@ impl TrustHandle {
     /// Keeps up to date which agents get context with their next prompt.
     pub(crate) async fn drive_pending_context(&self, document: DocumentHandle) {
         let mut agents = self.agent_changes();
-        let mut settings = self.inner.settings.clone();
         'subscribed: while let Ok(mut changes) = document.subscribe().await {
             loop {
                 agents.borrow_and_update();
@@ -482,7 +456,6 @@ impl TrustHandle {
                 if self.has_agents() {
                     let root = self.workspace_root().to_owned();
                     let updated = self.driver_work(move |inner, state| {
-                        let enabled = inner.settings.panel_relations_enabled();
                         let text = root.to_string_lossy();
                         let installed = |name: &str| has_skill(&root, name);
                         for entry in state.processes.entries.values_mut() {
@@ -490,8 +463,7 @@ impl TrustHandle {
                             let Some(agent) = &mut entry.agent else {
                                 continue;
                             };
-                            agent.context.pending = enabled
-                                && live
+                            agent.context.pending = live
                                 && agent.hooks_issue().is_none()
                                 && agent.context.delivered.pending(
                                     &snapshot.document,
@@ -511,7 +483,6 @@ impl TrustHandle {
                         Err(RecvError::Closed) => return,
                     },
                     changed = agents.changed() => if changed.is_err() { return },
-                    changed = settings.changed() => if changed.is_err() { return },
                 }
             }
         }

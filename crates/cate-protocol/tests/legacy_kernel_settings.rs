@@ -78,8 +78,8 @@ fn settings_keep_typed_runtime_defaults_and_reject_invalid_values() {
     assert!(serde_json::from_value::<DirectNetworkMode>(json!("lan")).is_err());
     let workspace = cate_model::settings::SettingsTable::workspace();
     assert_eq!(
-        workspace.default_value("terminalScrollback"),
-        Some(json!(2000))
+        workspace.default_value("browserSearchEngine"),
+        Some(json!("google"))
     );
-    assert!(!workspace.validate("terminalScrollback", &json!(50)));
+    assert!(!workspace.validate("browserSearchEngine", &json!("yahoo")));
 }

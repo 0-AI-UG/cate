@@ -151,11 +151,11 @@ fn apply(saved: &mut SavedPasswords, intent: SavedPasswordsIntent) {
 
 pub(super) fn failure_text(failure: &BrowserDataFailure) -> &'static str {
     match failure {
-        BrowserDataFailure::Remote(_) => "The runtime refused the request.",
-        BrowserDataFailure::InvalidReply => "The runtime sent an invalid reply.",
+        BrowserDataFailure::Remote(_) => "The computer refused the request.",
+        BrowserDataFailure::InvalidReply => "The computer sent an invalid reply.",
         BrowserDataFailure::Cancelled | BrowserDataFailure::NotSent => "The request was not sent.",
         BrowserDataFailure::Unknown => {
-            "The connection closed before the runtime answered. Check the list."
+            "The connection closed before the computer answered. Check the list."
         }
     }
 }
@@ -242,7 +242,7 @@ mod tests {
         );
         owner.publish(Some(&saved));
         let failure = owner.screen().failure.as_ref().unwrap();
-        assert_eq!(failure_text(failure), "The runtime refused the request.");
+        assert_eq!(failure_text(failure), "The computer refused the request.");
     }
 
     #[test]
@@ -292,7 +292,7 @@ mod tests {
             id,
             Reply::Error(RpcError {
                 code: RpcErrorCode::MethodNotFound,
-                message: "saved passwords are not configured on this runtime".into(),
+                message: "saved passwords are not configured on this computer".into(),
             }),
         );
         owner.publish(Some(&saved));

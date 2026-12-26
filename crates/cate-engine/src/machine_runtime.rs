@@ -112,7 +112,6 @@ pub(crate) struct Machine {
     github_credential: Option<Arc<crate::repository::pull_request::GitHubCredential>>,
     git_identity: Arc<crate::repository::GitIdentity>,
     browser_passwords: Option<Arc<crate::browser_passwords::PasswordStore>>,
-    bundled_skills: Arc<crate::skill_catalog::BundledSkills>,
 }
 
 impl Machine {
@@ -121,7 +120,6 @@ impl Machine {
     pub(crate) async fn open(
         config: &EngineConfig,
         endpoint: &Arc<RuntimeEndpoint>,
-        bundled_skills: Arc<crate::skill_catalog::BundledSkills>,
     ) -> io::Result<Self> {
         let device_directory = endpoint.paths().data_root().join("device");
         let git_identity = tokio::task::spawn_blocking(move || {
@@ -154,7 +152,6 @@ impl Machine {
             github_credential: config.github_credential.clone(),
             git_identity,
             browser_passwords: config.browser_passwords.clone(),
-            bundled_skills,
         })
     }
 
@@ -176,7 +173,6 @@ impl Machine {
             github_credential,
             git_identity,
             browser_passwords,
-            bundled_skills,
         } = self;
         let endpoint = workspace.document.endpoint.clone();
         let resources = workspace.resources.clone();
@@ -324,7 +320,6 @@ impl Machine {
                 github_credential,
                 git_identity,
                 browser_passwords,
-                bundled_skills,
             },
             checkout_clients,
         );

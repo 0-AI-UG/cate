@@ -1,5 +1,5 @@
 //! This device's editor settings (legacy `EditorPage`): the font file
-//! editors draw with, and the Settings → Editor page.
+//! editors draw with, and its rows in Appearance.
 
 use super::{WorkspacesView, design, worker::Request};
 use crate::native_ui::design::ui_px;
@@ -93,8 +93,8 @@ impl WorkspacesView {
         self.request(Request::SaveEditorPreferences(preferences), cx);
     }
 
-    /// The Editor page: this device's editor font.
-    pub(super) fn editor_page(
+    /// Appearance's rows for the font of terminals and editors.
+    pub(super) fn font_rows(
         inputs: &mut Option<EditorSettingsInputs>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -111,20 +111,20 @@ impl WorkspacesView {
             .flex()
             .flex_col()
             .child(design::setting_row(
-                "Editor font size",
-                None,
-                Self::editor_font_size_select(preferences.font_size, cx),
-                cx,
-            ))
-            .child(design::setting_row(
-                "Editor font family",
-                Some("Blank = default (Menlo, Monaco)".into()),
+                "Font",
+                Some("In terminals and editors. Blank uses Menlo or Monaco.".into()),
                 div().w(ui_px(220.0)).child(
                     Input::new(&inputs.font_family)
                         .small()
                         .id("editor-font-family")
-                        .aria_label("Editor font family"),
+                        .aria_label("Font"),
                 ),
+                cx,
+            ))
+            .child(design::setting_row(
+                "Font size",
+                None,
+                Self::editor_font_size_select(preferences.font_size, cx),
                 cx,
             ))
             .into_any_element()
@@ -134,7 +134,7 @@ impl WorkspacesView {
         let entity = cx.entity().downgrade();
         design::select(
             "editor-font-size",
-            "Editor font size",
+            "Font size",
             current.to_string(),
             current,
             EDITOR_FONT_SIZES
