@@ -813,15 +813,20 @@ pub async fn call<M: RpcMethod>(
         async {
             write.enqueue(&request)?;
             write.flush().await?;
-            let Some(Frame::Control(Message::Response {
-                id: response,
-                reply,
-            })) = read.next_frame().await?
-            else {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "runtime repair reply missing",
-                ));
+            let (response, reply) = match read.next_frame().await? {
+                Some(Frame::Control(Message::Response { id, reply })) => (id, reply),
+                // The workspace was closed for everyone.
+                Some(Frame::Control(Message::RuntimeStopped(notice))) => {
+                    return Err(io::Error::other(cate_foundation::WorkspaceStopped {
+                        epoch: notice.epoch,
+                    }));
+                }
+                _ => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "runtime repair reply missing",
+                    ));
+                }
             };
             if response != id {
                 return Err(io::Error::new(
