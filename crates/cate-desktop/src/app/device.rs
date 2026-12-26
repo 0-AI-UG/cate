@@ -872,6 +872,7 @@ impl DesktopWorkspaces {
             direct_bind(invitation.direct),
             invitation,
             &self.identity,
+            self.declaration.clone(),
             deadline,
             self.ways.clone(),
         )

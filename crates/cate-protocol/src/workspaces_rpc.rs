@@ -88,6 +88,19 @@ pub struct WorkspaceEntry {
     pub devices: Vec<DeviceInWorkspace>,
 }
 
+impl WorkspaceList {
+    /// The workspace a paired device opens: the one it opened before while the
+    /// computer still lists it, else one that is open there, else the first.
+    pub fn choose(&self, before: Option<&str>) -> Option<&str> {
+        let listed = &self.workspaces;
+        before
+            .and_then(|before| listed.iter().find(|entry| entry.id == before))
+            .or_else(|| listed.iter().find(|entry| entry.open))
+            .or_else(|| listed.first())
+            .map(|entry| entry.id.as_str())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeviceInWorkspace {
@@ -219,3 +232,33 @@ impl fmt::Display for WorkspaceRefusal {
     }
 }
 impl std::error::Error for WorkspaceRefusal {}
+
+#[cfg(test)]
+mod choose_tests {
+    use super::*;
+
+    #[test]
+    fn a_paired_device_keeps_its_workspace_and_else_takes_an_open_one() {
+        let entry = |id: &str, open| WorkspaceEntry {
+            id: id.into(),
+            root: format!("/{id}"),
+            name: id.into(),
+            open,
+            last_opened_at: 0,
+            work: Vec::new(),
+            devices: Vec::new(),
+        };
+        let listed = WorkspaceList {
+            revision: 1,
+            workspaces: vec![entry("closed", false), entry("open", true)],
+        };
+        assert_eq!(listed.choose(None), Some("open"));
+        assert_eq!(listed.choose(Some("closed")), Some("closed"));
+        assert_eq!(listed.choose(Some("removed")), Some("open"));
+        let empty = WorkspaceList {
+            revision: 1,
+            workspaces: Vec::new(),
+        };
+        assert_eq!(empty.choose(None), None);
+    }
+}

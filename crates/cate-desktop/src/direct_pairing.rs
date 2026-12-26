@@ -8,6 +8,7 @@ use cate_foundation::{
     prepare_private_directory,
 };
 use cate_protocol::{
+    ClientDeclaration,
     pairing::{DirectInvitation, InvalidDirectInvitation},
     rendezvous::ConnectService,
 };
@@ -54,6 +55,10 @@ struct PairingRecord {
     runtime_key: Vec<u8>,
     device_key: Vec<u8>,
     direct: SocketAddr,
+    /// The workspace of the computer that connections name; none for a
+    /// folder's own runtime.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    opens: Option<String>,
 }
 
 impl PairingRecord {
@@ -136,11 +141,15 @@ pub async fn join_direct_workspace(
     identity: &DeviceIdentity,
     deadline: Instant,
 ) -> io::Result<NetworkWorkspaceEndpoint> {
+    let declaration = identity
+        .declaration("Cate".into(), Vec::new())
+        .map_err(io::Error::other)?;
     join_direct_workspace_for(
         directory,
         bind,
         invitation,
         identity,
+        declaration,
         deadline,
         Ways::default(),
     )
@@ -161,6 +170,7 @@ pub(crate) async fn join_direct_workspace_for(
     bind: SocketAddr,
     invitation: DirectInvitation,
     identity: &DeviceIdentity,
+    declaration: ClientDeclaration,
     deadline: Instant,
     ways: Ways,
 ) -> io::Result<(NetworkWorkspaceEndpoint, DirectPairingPin)> {
@@ -179,7 +189,8 @@ pub(crate) async fn join_direct_workspace_for(
         invitation.workspace,
         &ways,
     )?;
-    let record = PairingRecord {
+    let mut record = PairingRecord {
+        opens: None,
         format: 1,
         workspace: invitation.workspace,
         runtime_key: invitation.runtime_key.to_vec(),
@@ -189,13 +200,14 @@ pub(crate) async fn join_direct_workspace_for(
     let workspace = invitation.workspace;
     let guest = *identity.public_key();
     let runtime = invitation.runtime_key;
-    let (mut store, lease) = tokio::task::spawn_blocking({
+    let (mut store, lease, before) = tokio::task::spawn_blocking({
         let directory = directory.clone();
         move || {
             prepare_private_directory(&directory)?;
             let lease =
                 PrivateFileLock::try_acquire(&directory.join(LOCK_FILE), FileLockMode::Exclusive)?;
             let mut store = pairing_store(&directory)?;
+            let mut before = None;
             if let Some(existing) = store.load_strict().map_err(io::Error::other)? {
                 existing.require_binding(workspace, &guest)?;
                 if existing.runtime_key != runtime.as_slice() {
@@ -204,8 +216,9 @@ pub(crate) async fn join_direct_workspace_for(
                         "stored pairing pins a different workspace runtime",
                     ));
                 }
+                before = existing.opens;
             }
-            Ok::<_, io::Error>((store, lease))
+            Ok::<_, io::Error>((store, lease, before))
         }
     })
     .await
@@ -214,6 +227,25 @@ pub(crate) async fn join_direct_workspace_for(
     redeem(bind, &device, &invitation, ways.service.as_ref(), deadline)
         .await
         .map_err(pairing_failure)?;
+
+    let listed = tokio::time::timeout_at(deadline, direct.machine_workspaces(declaration))
+        .await
+        .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))
+        .and_then(|listed| listed)
+        .map_err(pairing_failure)?;
+    let direct = match listed {
+        Some(listed) => {
+            let opens = listed.choose(before.as_deref()).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "That computer has no workspace. Open one there, then ask for a new code.",
+                )
+            })?;
+            record.opens = Some(opens.to_owned());
+            direct.naming(record.opens.clone())
+        }
+        None => direct,
+    };
 
     let pin = tokio::task::spawn_blocking(move || {
         let _lease = lease;
@@ -361,7 +393,7 @@ pub(crate) async fn restore_direct_workspace_for(
             expected_workspace,
             &ways,
         )?;
-        Ok(Some((endpoint, pin)))
+        Ok(Some((endpoint.naming(record.opens.clone()), pin)))
     })
     .await
     .map_err(io::Error::other)?
@@ -506,6 +538,7 @@ mod tests {
         assert!(store.load_strict().unwrap().is_none());
         store
             .save(&PairingRecord {
+                opens: None,
                 format: 1,
                 workspace,
                 runtime_key: runtime.public_key().to_vec(),

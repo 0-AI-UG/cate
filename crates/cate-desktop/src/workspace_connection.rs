@@ -1,11 +1,14 @@
 use crate::{
-    DocumentTransportError, local_workspace::read_stop, machine_workspace::MachineWorkspaceEndpoint,
+    DocumentTransportError, local_workspace::read_stop,
+    machine_workspace::MachineWorkspaceEndpoint, workspace_host,
 };
 use cate_foundation::paths::WorkspacePaths;
 use cate_protocol::{
     BulkHandle, ClientDeclaration, Compatibility, VersionInfo,
     rendezvous::{ConnectService, WorkspaceScope},
+    runtime_rpc,
     tunnel_rpc::TunnelTicket,
+    workspaces_rpc,
 };
 #[cfg(target_os = "macos")]
 use cate_transport::local_discovery::Bonjour;
@@ -321,6 +324,39 @@ impl NetworkWorkspaceEndpoint {
         let route = Arc::get_mut(&mut self.route).expect("an endpoint names before it is shared");
         route.workspace = workspace;
         self
+    }
+
+    /// The workspaces of the computer behind the pin; None when the pin is a
+    /// folder's own runtime, which has only that folder.
+    pub(crate) async fn machine_workspaces(
+        &self,
+        declaration: ClientDeclaration,
+    ) -> io::Result<Option<workspaces_rpc::WorkspaceList>> {
+        let mut control = self.dial(declaration).await?;
+        if control.compatibility != Compatibility::Compatible {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "that computer runs another version of Cate",
+            ));
+        }
+        let listed = workspace_host::repair_call::<workspaces_rpc::List>(
+            &mut control.read,
+            &mut control.write,
+            1,
+            &(),
+        )
+        .await?;
+        if listed.is_some() {
+            // Gone on purpose, so it does not count as a device that dropped.
+            workspace_host::repair_call::<runtime_rpc::Leave>(
+                &mut control.read,
+                &mut control.write,
+                2,
+                &(),
+            )
+            .await?;
+        }
+        Ok(listed)
     }
 
     async fn dial(&self, declaration: ClientDeclaration) -> io::Result<Box<Control>> {
