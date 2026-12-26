@@ -1,8 +1,8 @@
 //! Ports `src/kernel/settings/client/workspaceSettingsMirror.test.ts` at 4ccb5120.
 
-use cate_client::{InvalidWorkspaceSetting, WorkspaceSettings, WorkspaceSettingsUpdate as Update};
+use cate_client::{InvalidMachineSetting, MachineSettings, MachineSettingsUpdate as Update};
 use cate_model::{EpochId, settings::SettingsTable};
-use cate_protocol::runtime_rpc::{WorkspaceSettingsCursor, WorkspaceSettingsFeed as Event};
+use cate_protocol::runtime_rpc::{MachineSettingsCursor, MachineSettingsFeed as Event};
 use serde_json::{Map, Value, json};
 
 fn map(value: Value) -> Map<String, Value> {
@@ -24,12 +24,12 @@ fn snapshot(revision: u64, values: Map<String, Value>) -> Event {
     }
 }
 
-fn ready() -> WorkspaceSettings {
-    let mut settings = WorkspaceSettings::new(SettingsTable::workspace());
+fn ready() -> MachineSettings {
+    let mut settings = MachineSettings::new(SettingsTable::machine());
     assert!(!settings.is_ready());
     assert_eq!(settings.get("runtimeNetwork"), Some(json!("off")));
     assert_eq!(
-        settings.apply(snapshot(0, SettingsTable::workspace().defaults())),
+        settings.apply(snapshot(0, SettingsTable::machine().defaults())),
         Update::Unchanged
     );
     assert!(settings.is_ready());
@@ -88,7 +88,7 @@ fn invalid_values_are_refused_locally() {
     let mut settings = ready();
     assert_eq!(
         settings.edit("runtimeNetwork", json!("lan")),
-        Err(InvalidWorkspaceSetting("runtimeNetwork".into()))
+        Err(InvalidMachineSetting("runtimeNetwork".into()))
     );
     assert!(settings.edit("nope", json!(1)).is_err());
     assert_eq!(settings.get("runtimeNetwork"), Some(json!("off")));
@@ -112,7 +112,7 @@ fn remote_changes_apply_and_a_skipped_revision_resubscribes() {
         Update::Unchanged
     );
     assert_eq!(settings.get("defaultShellPath"), Some(json!("/bin/a")));
-    let mut values = SettingsTable::workspace().defaults();
+    let mut values = SettingsTable::machine().defaults();
     values.insert("defaultShellPath".into(), json!("/bin/b"));
     assert_eq!(settings.apply(snapshot(0, values)), Update::Changed);
     assert_eq!(settings.get("defaultShellPath"), Some(json!("/bin/b")));
@@ -124,7 +124,7 @@ fn remote_changes_apply_and_a_skipped_revision_resubscribes() {
 
 #[test]
 fn a_snapshot_keeps_valid_keys_beside_invalid_ones() {
-    let mut settings = WorkspaceSettings::new(SettingsTable::workspace());
+    let mut settings = MachineSettings::new(SettingsTable::machine());
     settings.apply(snapshot(
         0,
         map(json!({"cliEnabled": "no", "browserSearchEngine": "brave", "junk": 1})),
@@ -136,12 +136,12 @@ fn a_snapshot_keeps_valid_keys_beside_invalid_ones() {
 
 #[test]
 fn the_default_shell_edit_reply_and_its_echo_apply_once() {
-    let mut settings = WorkspaceSettings::new(SettingsTable::workspace_service());
+    let mut settings = MachineSettings::new(SettingsTable::machine());
     assert_eq!(settings.cursor(), None);
-    settings.apply(snapshot(4, SettingsTable::workspace_service().defaults()));
+    settings.apply(snapshot(4, SettingsTable::machine().defaults()));
     assert_eq!(
         settings.cursor(),
-        Some(WorkspaceSettingsCursor {
+        Some(MachineSettingsCursor {
             epoch: epoch(),
             revision: 4
         })
@@ -170,7 +170,7 @@ fn the_default_shell_edit_reply_and_its_echo_apply_once() {
     // The service now owns CLI permissions and still validates their type.
     assert_eq!(
         settings.edit("cliEnabled", json!("false")),
-        Err(InvalidWorkspaceSetting("cliEnabled".into()))
+        Err(InvalidMachineSetting("cliEnabled".into()))
     );
     let permission = settings.edit("cliEnabled", json!(false)).unwrap();
     assert_eq!(settings.get("cliEnabled"), Some(json!(false)));

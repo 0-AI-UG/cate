@@ -1,8 +1,7 @@
-use super::{PresenceOwner, ProcessLifetime};
+use super::{MachineSettings, PresenceOwner, ProcessLifetime};
 use cate_model::EpochId;
 use cate_protocol::{Reply, RpcError, RpcErrorCode, RpcMethod, runtime_rpc as rpc};
 use cate_transport::RpcRequest;
-use serde::{Deserialize, Serialize};
 use std::{
     future::pending,
     io,
@@ -41,20 +40,14 @@ enum Wanted {
     Lid(bool),
 }
 
-/// What is kept of the computer's power choices.
-#[derive(Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Kept {
-    keep_screen_on: bool,
-}
-
 /// What one computer brings to its power owner.
 #[derive(Default)]
 pub(crate) struct Computer {
     /// Replaces `caffeinate`.
     pub program: Option<PathBuf>,
-    /// Keeps the computer's choices; none are kept without.
-    pub file: Option<PathBuf>,
+    /// Whose `keepScreenOn` a request follows; without them the choice
+    /// lasts as long as the owner.
+    pub settings: Option<MachineSettings>,
     /// How to run with the lid closed; without it that is not offered.
     pub lid: Option<LidTools>,
 }
@@ -74,12 +67,10 @@ pub(crate) struct PowerOwner {
 impl PowerOwner {
     /// Keep the machine awake while `demand` says so, or a person asks.
     pub(crate) fn start(epoch: EpochId, demand: watch::Receiver<bool>, computer: Computer) -> Self {
-        let kept: Kept = computer
-            .file
-            .as_deref()
-            .and_then(|file| std::fs::read(file).ok())
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+        let keep_screen_on = computer
+            .settings
+            .as_ref()
+            .is_some_and(|settings| settings.view().keep_screen_on());
         let (requests, receiver) = mpsc::channel(8);
         let (publication, state) = watch::channel(rpc::PowerSnapshot {
             epoch,
@@ -88,7 +79,7 @@ impl PowerOwner {
             mode: rpc::KeepAwake::Off,
             expires_at_ms: None,
             automatic: false,
-            keep_screen_on: kept.keep_screen_on,
+            keep_screen_on,
             can_keep_screen_on: SUPPORTED,
             lid: None,
             lid_refusal: None,
@@ -399,12 +390,6 @@ fn publish(
     });
 }
 
-fn keep(file: &Path, kept: &Kept) -> io::Result<()> {
-    let next = file.with_extension("next");
-    std::fs::write(&next, serde_json::to_vec(kept)?)?;
-    std::fs::rename(next, file)
-}
-
 async fn run(
     state: watch::Sender<rpc::PowerSnapshot>,
     mut requests: mpsc::Receiver<Request>,
@@ -413,6 +398,8 @@ async fn run(
     computer: Computer,
 ) -> io::Result<()> {
     let program = computer.program;
+    let settings = computer.settings;
+    let mut screen_setting = settings.as_ref().map(MachineSettings::view);
     let mut lid = Lid::start(computer.lid);
     let mut assertion = None;
     let mut automatic = None;
@@ -429,6 +416,17 @@ async fn run(
             _ = &mut stop => break,
             changed = demand.changed() => {
                 if changed.is_err() { break; }
+            }
+            on = async {
+                if let Some(view) = screen_setting.as_mut()
+                    && view.changed().await.is_ok()
+                {
+                    return view.keep_screen_on();
+                }
+                pending().await
+            } => {
+                // An assertion that cannot start keeps the old one.
+                let _ = screen(&state, on, &mut assertion, program.as_deref()).await;
             }
             ended = ending(automatic.as_mut()) => {
                 ended?;
@@ -506,7 +504,10 @@ async fn run(
                         result.map(|_| state.borrow().clone())
                     }
                     Wanted::Screen(on) => {
-                        screen(&state, on, computer.file.as_deref(), &mut assertion, program.as_deref()).await
+                        match choose_screen(&state, on, settings.as_ref()).await {
+                            Ok(()) => screen(&state, on, &mut assertion, program.as_deref()).await,
+                            Err(refused) => Err(refused),
+                        }
                     }
                     Wanted::Lid(on) => lid.set(on, &state),
                 };
@@ -522,27 +523,42 @@ async fn run(
     Ok(())
 }
 
-/// Keeps the choice and lets a running request follow it.
-async fn screen(
+/// Keeps a person's screen choice with the computer's settings.
+async fn choose_screen(
     state: &watch::Sender<rpc::PowerSnapshot>,
     on: bool,
-    file: Option<&Path>,
-    assertion: &mut Option<Assertion>,
-    program: Option<&Path>,
-) -> PowerReply {
-    let current = state.borrow().clone();
-    if !current.can_keep_screen_on {
+    settings: Option<&MachineSettings>,
+) -> Result<(), RpcError> {
+    if !state.borrow().can_keep_screen_on {
         return Err(error(
             RpcErrorCode::Incompatible,
             "this computer cannot keep its screen on",
         ));
     }
-    if current.keep_screen_on == on {
+    if let Some(settings) = settings {
+        settings
+            .write(rpc::MachineSettingChange {
+                key: "keepScreenOn".into(),
+                value: on.into(),
+            })
+            .await?;
+    }
+    Ok(())
+}
+
+/// Lets a running request follow the screen choice.
+async fn screen(
+    state: &watch::Sender<rpc::PowerSnapshot>,
+    on: bool,
+    assertion: &mut Option<Assertion>,
+    program: Option<&Path>,
+) -> PowerReply {
+    let current = state.borrow().clone();
+    if !current.can_keep_screen_on {
         return Ok(current);
     }
-    if let Some(file) = file {
-        keep(file, &Kept { keep_screen_on: on })
-            .map_err(|_| error(RpcErrorCode::Internal, "could not keep the screen setting"))?;
+    if current.keep_screen_on == on {
+        return Ok(current);
     }
     if let Some(previous) = assertion.as_mut() {
         // A timed request keeps its end.

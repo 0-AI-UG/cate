@@ -13645,7 +13645,7 @@
             "line": 39,
             "column": 3
           },
-          "path": "crates/cate-client/tests/workspace_settings.rs",
+          "path": "crates/cate-client/tests/machine_settings.rs",
           "test": "an_edit_shows_at_once_and_survives_a_competing_remote_change_until_confirmed"
         },
         {
@@ -13653,7 +13653,7 @@
             "line": 58,
             "column": 3
           },
-          "path": "crates/cate-client/tests/workspace_settings.rs",
+          "path": "crates/cate-client/tests/machine_settings.rs",
           "test": "a_refused_edit_rolls_back_to_the_runtime_value"
         },
         {
@@ -13661,7 +13661,7 @@
             "line": 69,
             "column": 3
           },
-          "path": "crates/cate-client/tests/workspace_settings.rs",
+          "path": "crates/cate-client/tests/machine_settings.rs",
           "test": "invalid_values_are_refused_locally"
         }
       ],
@@ -13879,7 +13879,7 @@
             "line": 28,
             "column": 1
           },
-          "path": "crates/cate-engine/src/workspace/settings.rs",
+          "path": "crates/cate-engine/src/machine_settings.rs",
           "test": "the_catalog_refuses_unknown_invalid_and_typed_keys"
         },
         {
@@ -13887,7 +13887,7 @@
             "line": 47,
             "column": 1
           },
-          "path": "crates/cate-engine/src/workspace/settings.rs",
+          "path": "crates/cate-engine/src/machine_settings.rs",
           "test": "distinct_workspace_edits_publish_one_patch_each_and_skip_duplicate_writes"
         }
       ],
@@ -14206,7 +14206,7 @@
             "line": 116,
             "column": 3
           },
-          "path": "crates/cate-engine/src/workspace/settings.rs",
+          "path": "crates/cate-engine/src/machine_settings.rs",
           "test": "settings_poll_ignores_a_disk_echo_and_releases_a_cancelled_observer"
         },
         {
@@ -14214,7 +14214,7 @@
             "line": 148,
             "column": 3
           },
-          "path": "crates/cate-engine/src/workspace/settings.rs",
+          "path": "crates/cate-engine/src/machine_settings.rs",
           "test": "settings_poll_ignores_a_disk_echo_and_releases_a_cancelled_observer"
         },
         {
@@ -14222,7 +14222,7 @@
             "line": 255,
             "column": 1
           },
-          "path": "crates/cate-engine/src/workspace/settings.rs",
+          "path": "crates/cate-engine/src/machine_settings.rs",
           "test": "pending_settings_publication_preserves_outside_changes_and_ignores_old_disk_observations"
         },
         {
@@ -14230,7 +14230,7 @@
             "line": 279,
             "column": 1
           },
-          "path": "crates/cate-engine/src/workspace/settings.rs",
+          "path": "crates/cate-engine/src/machine_settings.rs",
           "test": "pending_settings_publication_preserves_outside_changes_and_ignores_old_disk_observations"
         },
         {

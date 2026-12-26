@@ -2,7 +2,7 @@ use cate_model::{AgentHookMode, AgentProvider};
 use cate_protocol::{
     RpcErrorCode,
     agent_rpc::{HookPolicy, HookPolicySnapshot},
-    runtime_rpc::{Call, DirectNetworkMode, SET_WORKSPACE_SETTING},
+    runtime_rpc::{Call, DirectNetworkMode, SET_MACHINE_SETTING},
 };
 use serde_json::json;
 
@@ -10,8 +10,8 @@ use serde_json::json;
 fn workspace_setting_commands_reject_unknown_keys_and_wrong_types() {
     let valid = json!({"key": "cliEnabled", "value": false});
     assert!(matches!(
-        Call::decode(SET_WORKSPACE_SETTING, valid.clone()),
-        Ok(Call::SetWorkspaceSetting(change)) if change.value == json!(false)
+        Call::decode(SET_MACHINE_SETTING, valid.clone()),
+        Ok(Call::SetMachineSetting(change)) if change.value == json!(false)
     ));
 
     let mut unknown = valid.clone();
@@ -20,7 +20,7 @@ fn workspace_setting_commands_reject_unknown_keys_and_wrong_types() {
     wrong_type["key"] = 14.into();
     for rejected in [unknown, wrong_type] {
         assert!(matches!(
-            Call::decode(SET_WORKSPACE_SETTING, rejected),
+            Call::decode(SET_MACHINE_SETTING, rejected),
             Err(error) if error.code == RpcErrorCode::InvalidRequest
         ));
     }
@@ -56,7 +56,7 @@ fn settings_keep_typed_runtime_defaults_and_reject_invalid_values() {
         DirectNetworkMode::Off
     );
     assert!(serde_json::from_value::<DirectNetworkMode>(json!("lan")).is_err());
-    let workspace = cate_model::settings::SettingsTable::workspace();
+    let workspace = cate_model::settings::SettingsTable::machine();
     assert_eq!(
         workspace.default_value("browserSearchEngine"),
         Some(json!("google"))

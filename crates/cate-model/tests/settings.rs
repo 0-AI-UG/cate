@@ -20,8 +20,8 @@ static FIXTURE: [SettingDef; 5] = [
         || json!("x"),
         |v| matches!(v.as_str(), Some("x" | "y")),
     ),
-    SettingDef::new("on", SettingsScope::Workspace, || json!(true), |_| true),
-    SettingDef::new("name", SettingsScope::Workspace, || json!("w"), |_| true),
+    SettingDef::new("on", SettingsScope::Machine, || json!(true), |_| true),
+    SettingDef::new("name", SettingsScope::Machine, || json!("w"), |_| true),
 ];
 
 #[test]
@@ -61,7 +61,7 @@ fn refuses_a_key_declared_twice_in_one_scope() {
 #[test]
 fn catalog_scopes_are_disjoint_and_every_default_is_valid() {
     let device = SettingsTable::device();
-    let workspace = SettingsTable::workspace();
+    let workspace = SettingsTable::machine();
     assert!(device.keys().all(|key| !workspace.has(key)));
     assert_eq!(
         device.keys().count() + workspace.keys().count(),
@@ -74,7 +74,7 @@ fn catalog_scopes_are_disjoint_and_every_default_is_valid() {
 
 #[test]
 fn catalog_defaults_runtime_keys_and_validates_hook_injection_as_one_value() {
-    let workspace = SettingsTable::workspace();
+    let workspace = SettingsTable::machine();
     assert_eq!(
         workspace.default_value("runtimeNetwork"),
         Some(json!("off"))
@@ -106,7 +106,7 @@ fn malformed_external_shortcut_values_leave_the_native_default_in_effect() {
 #[test]
 fn catalog_checks_values() {
     let device = SettingsTable::device();
-    let workspace = SettingsTable::workspace();
+    let workspace = SettingsTable::machine();
     assert_eq!(
         device.default_value("activeThemeId"),
         Some(json!("graphite"))
@@ -137,7 +137,7 @@ fn catalog_checks_values() {
 
 #[test]
 fn hand_edited_values_keep_valid_keys_beside_unknown_and_invalid_ones() {
-    let workspace = SettingsTable::workspace();
+    let workspace = SettingsTable::machine();
     let values = workspace.normalize(&json!({
         "browserSearchEngine": "yahoo",
         "defaultShellPath": "/bin/zsh",
@@ -163,31 +163,35 @@ fn hand_edited_values_keep_valid_keys_beside_unknown_and_invalid_ones() {
 }
 
 #[test]
-fn the_workspace_service_owns_every_workspace_key_without_a_typed_owner() {
-    let service = SettingsTable::workspace_service();
-    let keys = service.keys().collect::<Vec<_>>();
+fn every_machine_setting_is_one_table_and_two_have_owners_of_their_own() {
+    let table = SettingsTable::machine();
+    let keys = table.keys().collect::<Vec<_>>();
     for key in [
         "browserSearchEngine",
         "cliEnabled",
         "cliBrowserPasswordsEnabled",
         "defaultShellPath",
+        "keepScreenOn",
+        "runtimeNetwork",
+        "agentHookInjection",
     ] {
         assert!(keys.contains(&key), "{key}");
     }
-    for key in SettingsTable::workspace().keys() {
-        assert_eq!(service.has(key), !settings::has_typed_owner(key), "{key}");
-    }
-    assert!(!service.has("keepRunningWhile"));
-    assert!(!service.has("runtimeNetwork"));
-    assert!(!service.has("agentHookInjection"));
-    assert!(!service.has("uiScale"));
-    assert!(service.validate("defaultShellPath", &json!("/bin/zsh")));
-    assert!(!service.validate("defaultShellPath", &json!(3)));
+    assert_eq!(
+        keys.iter()
+            .filter(|key| settings::has_typed_owner(key))
+            .collect::<Vec<_>>(),
+        [&"runtimeNetwork", &"agentHookInjection"]
+    );
+    assert!(!table.has("keepRunningWhile"));
+    assert!(!table.has("uiScale"));
+    assert!(table.validate("defaultShellPath", &json!("/bin/zsh")));
+    assert!(!table.validate("defaultShellPath", &json!(3)));
 }
 
 #[test]
 fn relations_have_no_saved_label_library() {
     let key = "savedPanelRelationLabels";
     assert!(!SettingsTable::device().has(key));
-    assert!(!SettingsTable::workspace().has(key));
+    assert!(!SettingsTable::machine().has(key));
 }

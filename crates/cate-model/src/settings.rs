@@ -11,11 +11,12 @@ use std::fmt;
 mod catalog;
 pub use catalog::CATALOG;
 
-/// Device settings stay on the device; workspace settings are shared.
+/// Device settings stay on the device; machine settings are the computer's,
+/// for every workspace open on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsScope {
     Device,
-    Workspace,
+    Machine,
 }
 
 /// One declared setting. The default fixes the value's JSON kind.
@@ -97,19 +98,9 @@ impl SettingsTable {
         Self::compose(SettingsScope::Device, CATALOG).expect("catalog keys are unique")
     }
 
-    /// Every workspace setting in the catalog.
-    pub fn workspace() -> Self {
-        Self::compose(SettingsScope::Workspace, CATALOG).expect("catalog keys are unique")
-    }
-
-    /// The workspace settings the generic workspace settings service owns:
-    /// every workspace key without a dedicated runtime owner.
-    pub fn workspace_service() -> Self {
-        Self::compose(
-            SettingsScope::Workspace,
-            CATALOG.iter().filter(|def| !has_typed_owner(def.key)),
-        )
-        .expect("catalog keys are unique")
+    /// Every machine setting in the catalog.
+    pub fn machine() -> Self {
+        Self::compose(SettingsScope::Machine, CATALOG).expect("catalog keys are unique")
     }
 
     pub fn scope(&self) -> SettingsScope {

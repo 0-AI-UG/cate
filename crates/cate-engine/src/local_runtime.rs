@@ -129,9 +129,10 @@ impl EngineConfig {
             self.git_silence,
             bundled_skills,
             self.github_stand_in,
+            self.machine.as_ref().map(|link| link.settings.clone()),
         )
         .await?;
-        match Machine::open(self, &workspace.document.endpoint).await {
+        match Machine::open(self, &workspace.document.endpoint, &workspace.settings).await {
             Ok(machine) => Ok(LocalRuntime {
                 resume_stop,
                 machine,

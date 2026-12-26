@@ -10,7 +10,7 @@ use cate_model::{
 };
 use cate_protocol::{
     DocumentMutation, OperationKey, Reply, RpcErrorCode, repository_rpc as repo,
-    runtime_rpc::{SetWorkspaceSetting, WorkspaceSettingChange},
+    runtime_rpc::{MachineSettingChange, SetMachineSetting},
     skill_rpc as skill,
     trust_rpc::TrustChange,
 };
@@ -208,9 +208,9 @@ impl Workspace {
     }
 
     async fn setting(&mut self, key: &str, value: bool) {
-        ok::<SetWorkspaceSetting>(
+        ok::<SetMachineSetting>(
             &mut self.peer,
-            &WorkspaceSettingChange {
+            &MachineSettingChange {
                 key: key.into(),
                 value: json!(value),
             },

@@ -1,6 +1,6 @@
 //! The default catalog, matching legacy `src/kernel/settings` at 4ccb5120.
 
-use super::{SettingDef, SettingsScope::Device, SettingsScope::Workspace};
+use super::{SettingDef, SettingsScope::Device, SettingsScope::Machine};
 use serde_json::{Value, json};
 
 const fn any(_: &Value) -> bool {
@@ -126,24 +126,26 @@ pub static CATALOG: &[SettingDef] = &[
     // Notifications (device).
     def!("notificationsEnabled", Device, true),
     def!("notifyOnlyWhenUnfocused", Device, true),
-    // Cate API permissions (workspace).
-    def!("cliEnabled", Workspace, true),
-    def!("cliBrowserPasswordsEnabled", Workspace, false),
-    // Runtime (workspace).
-    def!("runtimeNetwork", Workspace, "off", |v| one_of(
+    // Cate API permissions (machine).
+    def!("cliEnabled", Machine, true),
+    def!("cliBrowserPasswordsEnabled", Machine, false),
+    // Runtime (machine).
+    def!("runtimeNetwork", Machine, "off", |v| one_of(
         v,
         &["off", "sameNetwork", "cateConnect"]
     )),
-    // Agents (workspace). A missing agent is `on`.
-    def!("agentHookInjection", Workspace, {}, |v| every_value(
+    // Agents (machine). A missing agent is `on`.
+    def!("agentHookInjection", Machine, {}, |v| every_value(
         v,
         |_, mode| one_of(mode, &["on", "off"])
     )),
-    // Browser (workspace).
-    def!("browserSearchEngine", Workspace, "google", |v| one_of(
+    // Browser (machine).
+    def!("browserSearchEngine", Machine, "google", |v| one_of(
         v,
         &["google", "duckDuckGo", "bing", "brave"]
     )),
-    // Terminal (workspace). An empty shell resolves at spawn time.
-    def!("defaultShellPath", Workspace, ""),
+    // Terminal (machine). An empty shell resolves at spawn time.
+    def!("defaultShellPath", Machine, ""),
+    // Power (machine). A keep-awake request also keeps the screen on.
+    def!("keepScreenOn", Machine, false),
 ];

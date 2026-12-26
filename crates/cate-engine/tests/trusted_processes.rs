@@ -73,9 +73,10 @@ fn config() -> (TestRun, EngineConfig) {
 }
 async fn authority(config: &EngineConfig) -> (TrustOwner, TrustHandle) {
     let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
-    let settings = cate_engine::WorkspaceSettings::open(endpoint.clone())
-        .await
-        .unwrap();
+    let settings =
+        cate_engine::MachineSettings::open(endpoint.paths().directory(), endpoint.epoch().clone())
+            .await
+            .unwrap();
     let owner = endpoint.open_trust(settings.view()).await.unwrap();
     let handle = owner.handle();
     (owner, handle)
@@ -9456,10 +9457,10 @@ async fn caller_wire_launch(
 async fn cli_policy(peer: &mut ScreenPeer) -> cate_protocol::cli_rpc::CliPolicy {
     use cate_protocol::{Reply, RpcMethod, runtime_rpc as rpc};
     loop {
-        match peer.call::<rpc::WorkspaceSettings>(&()).await {
+        match peer.call::<rpc::MachineSettings>(&()).await {
             Reply::Ok(value) => {
-                let rpc::WorkspaceSettingsFeed::Snapshot { values, .. } =
-                    rpc::WorkspaceSettings::decode_output(value).unwrap()
+                let rpc::MachineSettingsFeed::Snapshot { values, .. } =
+                    rpc::MachineSettings::decode_output(value).unwrap()
                 else {
                     panic!("workspace settings did not answer with a snapshot")
                 };
@@ -9485,9 +9486,9 @@ async fn change_cli(
         if current.get(&key) == Some(&value) {
             continue;
         }
-        let change = rpc::WorkspaceSettingChange { key, value };
+        let change = rpc::MachineSettingChange { key, value };
         reply = loop {
-            match peer.call::<rpc::SetWorkspaceSetting>(&change).await {
+            match peer.call::<rpc::SetMachineSetting>(&change).await {
                 Reply::Error(e) if e.code == cate_protocol::RpcErrorCode::ResourceExhausted => {
                     sleep(Duration::from_millis(5)).await
                 }
@@ -10236,7 +10237,7 @@ fn caller_api_is_policy_gated_scoped_paginated_and_rechecks_open_connections() {
             matches!(caller.call::<cate_protocol::document_rpc::Snapshot>(&()).await, Reply::Error(e) if e.code == RpcErrorCode::MethodNotFound)
         );
         assert!(
-            matches!(caller.call::<cate_protocol::runtime_rpc::WorkspaceSettings>(&()).await, Reply::Error(e) if e.code == RpcErrorCode::MethodNotFound)
+            matches!(caller.call::<cate_protocol::runtime_rpc::MachineSettings>(&()).await, Reply::Error(e) if e.code == RpcErrorCode::MethodNotFound)
         );
         assert!(
             matches!(caller.call::<cate_protocol::terminal_rpc::Sessions>(&()).await, Reply::Error(e) if e.code == RpcErrorCode::MethodNotFound)
@@ -10254,13 +10255,13 @@ fn caller_api_is_policy_gated_scoped_paginated_and_rechecks_open_connections() {
         refused_caller(&config, token.clone(), true).await;
         let mut pending = ScreenPeer::open(&config, None, false).await;
         assert!(
-            matches!(pending.call::<cate_protocol::runtime_rpc::SetWorkspaceSetting>(&cate_protocol::runtime_rpc::WorkspaceSettingChange {
+            matches!(pending.call::<cate_protocol::runtime_rpc::SetMachineSetting>(&cate_protocol::runtime_rpc::MachineSettingChange {
                 key: "cliEnabled".into(),
                 value: serde_json::json!(true),
             }).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized)
         );
         assert!(
-            matches!(pending.call::<cate_protocol::runtime_rpc::WorkspaceSettings>(&()).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized)
+            matches!(pending.call::<cate_protocol::runtime_rpc::MachineSettings>(&()).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized)
         );
         let state = cli_policy(&mut peer).await;
         let mut disable = state.clone();
@@ -10383,7 +10384,7 @@ fn cli_policy_is_durable_by_catalog_key_and_adopts_outside_edits() {
             let _ = stopped.await;
         }));
         let mut peer = ScreenPeer::open(&config, Some(100), false).await;
-        let settings_path = config.runtime.directory().join("workspace-settings.json");
+        let settings_path = config.runtime.directory().join("settings.json");
         assert!(!settings_path.exists());
         create_caller_panels(&mut peer, &epoch, &["policy-caller"]).await;
         let session = session_catalog(&mut peer).await.sessions.remove(0).id;

@@ -1,35 +1,41 @@
-//! The generic workspace settings service: get, set and subscribe by key.
+//! The computer's settings: get, set and subscribe by key. There are no
+//! others: every workspace open on the computer reads these.
 //!
-//! It owns every workspace key of the cate-model catalog without a dedicated
-//! runtime owner ([`SettingsTable::workspace_service`]) and stores them by
-//! their catalog names in `workspace-settings.json`. Loading is per key: an
-//! unknown or invalid hand-edited key is dropped and the others stay. Each
-//! accepted write or outside edit moves the revision by one and records the
-//! keys it moved, so a subscriber one revision behind gets only that change.
-//! Owners that act on a key, such as caller admission on the `cli*` policy or
-//! terminals on `defaultShellPath`, read it through a [`SettingsView`].
+//! They are stored by their catalog names in one `settings.json` in the
+//! machine's directory. Loading is per key: an unknown or invalid hand-edited
+//! key is dropped and the others stay. Each accepted write or outside edit
+//! moves the revision by one and records the keys it moved, so a subscriber
+//! one revision behind gets only that change. Owners that act on a key, such
+//! as caller admission on the `cli*` policy or terminals on
+//! `defaultShellPath`, read it through a [`SettingsView`]. A key with an
+//! owner of its own (`runtimeNetwork`) is not set by key from outside.
 //!
 //! A corrupt or unreadable file fails closed: it moves aside as quarantine
-//! evidence, the workspace warns, and every `cli*` API permission area is
+//! evidence, one workspace warns, and every `cli*` API permission area is
 //! refused until a valid file is read or written again. A missing file
 //! beside retained evidence stays closed too, so a restart never widens
 //! access. Other keys keep their per-key recovery or defaults.
 
-use crate::{RuntimeEndpoint, workspace_notifications::WorkspaceNotifications};
+use crate::workspace_notifications::WorkspaceNotifications;
 use cate_foundation::{JsonStore, Load, StoreError};
 use cate_model::{EpochId, settings::SettingsTable};
 use cate_protocol::{
     Reply, RpcError, RpcErrorCode, RpcMethod,
     cli_rpc::CliPolicy,
     notification_rpc::WorkspaceWarning,
-    runtime_rpc::{self as rpc, WorkspaceSettingsCursor, WorkspaceSettingsFeed},
+    runtime_rpc::{self as rpc, MachineSettingsCursor, MachineSettingsFeed},
 };
 use cate_transport::RpcRequest;
 use serde_json::{Map, Value};
-use std::{io, sync::Arc, time::Duration};
+use std::{
+    io,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::sync::{Mutex, watch};
 
-const FILE: &str = "workspace-settings.json";
+const FILE: &str = "settings.json";
 const MAX_BYTES: usize = 64 * 1024;
 const POLL_WAIT: Duration = Duration::from_secs(25);
 
@@ -45,16 +51,16 @@ struct State {
 }
 
 impl State {
-    fn snapshot(&self) -> WorkspaceSettingsFeed {
-        WorkspaceSettingsFeed::Snapshot {
+    fn snapshot(&self) -> MachineSettingsFeed {
+        MachineSettingsFeed::Snapshot {
             epoch: self.epoch.clone(),
             revision: self.revision,
             values: self.values.clone(),
         }
     }
 
-    fn change(&self) -> WorkspaceSettingsFeed {
-        WorkspaceSettingsFeed::Change {
+    fn change(&self) -> MachineSettingsFeed {
+        MachineSettingsFeed::Change {
             epoch: self.epoch.clone(),
             revision: self.revision,
             patch: self.patch.clone(),
@@ -62,7 +68,7 @@ impl State {
     }
 
     /// The change since `after` when it is exactly one revision old.
-    fn since(&self, after: &WorkspaceSettingsCursor) -> WorkspaceSettingsFeed {
+    fn since(&self, after: &MachineSettingsCursor) -> MachineSettingsFeed {
         if after.epoch == self.epoch && after.revision.checked_add(1) == Some(self.revision) {
             self.change()
         } else {
@@ -85,7 +91,7 @@ impl State {
             revision: self.revision.checked_add(1).ok_or_else(|| {
                 error(
                     RpcErrorCode::ResourceExhausted,
-                    "workspace settings revision exhausted",
+                    "machine settings revision exhausted",
                 )
             })?,
             values,
@@ -107,13 +113,13 @@ pub struct SettingsView(watch::Receiver<State>);
 
 impl SettingsView {
     /// Catalog defaults that never change, for owners opened without a
-    /// workspace settings service.
+    /// machine settings service.
     #[cfg(test)]
     pub(crate) fn defaults() -> Self {
         let (_, view) = watch::channel(State {
             epoch: EpochId::new("defaults").expect("valid epoch"),
             revision: 0,
-            values: SettingsTable::workspace_service().defaults(),
+            values: SettingsTable::machine().defaults(),
             patch: Map::new(),
             sealed: false,
         });
@@ -125,7 +131,7 @@ impl SettingsView {
         CliPolicy::from_settings(&self.0.borrow().values)
     }
 
-    /// The workspace default shell (`defaultShellPath`); empty means the
+    /// The computer's default shell (`defaultShellPath`); empty means the
     /// runtime's resolved shell.
     pub(crate) fn default_shell_path(&self) -> Option<std::path::PathBuf> {
         self.0
@@ -138,71 +144,121 @@ impl SettingsView {
             .map(Into::into)
     }
 
+    /// Whether a keep-awake request also keeps the screen on.
+    pub(crate) fn keep_screen_on(&self) -> bool {
+        self.0.borrow().values.get("keepScreenOn") == Some(&Value::Bool(true))
+    }
+
+    /// The network access chosen for this computer (`runtimeNetwork`).
+    pub(crate) fn runtime_network(&self) -> String {
+        self.0
+            .borrow()
+            .values
+            .get("runtimeNetwork")
+            .and_then(Value::as_str)
+            .unwrap_or("off")
+            .to_owned()
+    }
+
     /// Wait for the next accepted change. Fails once the service stopped.
     pub(crate) async fn changed(&mut self) -> Result<(), watch::error::RecvError> {
         self.0.changed().await
     }
 }
 
+/// What a workspace says about a file that could not be read; `None` when it
+/// was moved aside earlier.
+type Unreadable = Option<PathBuf>;
+
 #[derive(Clone)]
-pub struct WorkspaceSettings {
-    endpoint: Arc<RuntimeEndpoint>,
+pub struct MachineSettings {
+    directory: Arc<Path>,
     store: Arc<Mutex<JsonStore<Value>>>,
     state: watch::Sender<State>,
-    warnings: WorkspaceNotifications,
+    /// Set until one workspace took it up, so the person is told once.
+    untold: watch::Sender<Option<Unreadable>>,
 }
 
-impl WorkspaceSettings {
-    /// Open with warnings nobody observes, for owners tested on their own.
-    pub async fn open(endpoint: Arc<RuntimeEndpoint>) -> io::Result<Self> {
-        let warnings = WorkspaceNotifications::new(endpoint.epoch().clone());
-        Self::open_reporting(endpoint, warnings).await
-    }
-
-    /// Open and publish the quarantine warning to the workspace `warnings`.
-    pub(crate) async fn open_reporting(
-        endpoint: Arc<RuntimeEndpoint>,
-        warnings: WorkspaceNotifications,
-    ) -> io::Result<Self> {
+impl MachineSettings {
+    /// Open the settings kept in `directory`, whose only writer the caller is.
+    pub async fn open(directory: &Path, epoch: EpochId) -> io::Result<Self> {
+        let directory: Arc<Path> = directory.into();
         tokio::task::spawn_blocking(move || {
-            let mut store = store(&endpoint)?;
+            let mut store = store(&directory)?;
             // Unreadable JSON moves aside as quarantine evidence; the
-            // workspace opens with defaults and the API areas closed.
+            // computer goes on with defaults and the API areas closed.
             let mut reset = None;
-            let (stored, sealed) = match store.load().map_err(io::Error::other)? {
-                Load::Value(value) => (value, false),
-                Load::Missing => (
+            let (stored, sealed) = match store.load() {
+                Ok(Load::Value(value)) => (value, false),
+                Ok(Load::Missing) => (
                     Value::Null,
                     store.has_quarantined_artifact().map_err(io::Error::other)?,
                 ),
-                Load::Quarantined { path, .. } => {
+                Ok(Load::Quarantined { path, .. }) => {
                     reset = Some(path);
                     (Value::Null, true)
                 }
+                // A file that cannot be opened stays where it is. It closes
+                // the API areas rather than keeping the computer out of use.
+                Err(_) => (Value::Null, true),
             };
-            let values = SettingsTable::workspace_service().normalize(&stored);
+            let values = SettingsTable::machine().normalize(&stored);
             let (state, _) = watch::channel(State {
-                epoch: endpoint.epoch().clone(),
+                epoch,
                 revision: 0,
                 values: if sealed { closed(values) } else { values },
                 patch: Map::new(),
                 sealed,
             });
-            if let Some(kept) = reset {
-                let warning = WorkspaceWarning::SettingsQuarantined;
-                warnings.publish_reset(warning, FILE, &kept);
-            } else if sealed {
-                warnings.publish(WorkspaceWarning::SettingsQuarantined);
-            }
+            let (untold, _) = watch::channel(sealed.then_some(reset));
             Ok(Self {
-                endpoint,
+                directory,
                 store: Arc::new(Mutex::new(store)),
                 state,
-                warnings,
+                untold,
             })
         })
         .await
         .map_err(io::Error::other)?
+    }
+
+    /// Tell `warnings` of an unreadable file, unless another workspace
+    /// already did. Returns whether this one did.
+    pub(crate) fn tell(&self, warnings: &WorkspaceNotifications) -> bool {
+        let mut taken = None;
+        self.untold.send_if_modified(|untold| {
+            taken = untold.take();
+            false
+        });
+        let Some(kept) = taken else { return false };
+        let warning = WorkspaceWarning::SettingsQuarantined;
+        match kept {
+            Some(kept) => warnings.publish_reset(warning, FILE, &kept),
+            None => warnings.publish(warning),
+        }
+        true
+    }
+
+    /// One workspace's part in telling the person, for as long as it is open.
+    /// `told` when it did at its opening; it withdraws its warning once a
+    /// valid file is there again.
+    pub(crate) async fn follow_unreadable(&self, warnings: WorkspaceNotifications, mut told: bool) {
+        let mut untold = self.untold.subscribe();
+        let mut state = self.state.subscribe();
+        loop {
+            untold.borrow_and_update();
+            let sealed = state.borrow_and_update().sealed;
+            if told && !sealed {
+                warnings.retract(WorkspaceWarning::SettingsQuarantined);
+                told = false;
+            }
+            told |= self.tell(&warnings);
+            tokio::select! {
+                changed = untold.changed() => if changed.is_err() { break },
+                changed = state.changed() => if changed.is_err() { break },
+            }
+        }
+        std::future::pending().await
     }
 
     pub fn view(&self) -> SettingsView {
@@ -226,21 +282,15 @@ impl WorkspaceSettings {
         };
         let owner = self.clone();
         tokio::task::spawn_blocking(move || {
-            let mut fresh = store(&owner.endpoint)?;
+            let mut fresh = store(&owner.directory)?;
             let current_values = owner.state.borrow().values.clone();
             let (values, sealed) = match fresh.load() {
-                Ok(Load::Value(stored)) => {
-                    (SettingsTable::workspace_service().normalize(&stored), false)
-                }
+                Ok(Load::Value(stored)) => (SettingsTable::machine().normalize(&stored), false),
                 // Removing the file restores nothing while the seal holds.
                 Ok(Load::Missing) if owner.state.borrow().sealed => (current_values, true),
-                Ok(Load::Missing) => (
-                    SettingsTable::workspace_service().normalize(&Value::Null),
-                    false,
-                ),
+                Ok(Load::Missing) => (SettingsTable::machine().normalize(&Value::Null), false),
                 Ok(Load::Quarantined { path, .. }) => {
-                    let warning = WorkspaceWarning::SettingsQuarantined;
-                    owner.warnings.publish_reset(warning, FILE, &path);
+                    owner.untold.send_replace(Some(Some(path)));
                     (closed(current_values), true)
                 }
                 Err(StoreError::Conflict) => return Ok(false),
@@ -277,34 +327,46 @@ impl WorkspaceSettings {
             }
         }
         if !sealed {
-            self.warnings.retract(WorkspaceWarning::SettingsQuarantined);
+            self.untold.send_if_modified(|untold| {
+                *untold = None;
+                false
+            });
         }
         Ok(())
     }
 
     pub(crate) async fn set(
         &self,
-        change: rpc::WorkspaceSettingChange,
-    ) -> Result<WorkspaceSettingsFeed, RpcError> {
-        if !SettingsTable::workspace_service().validate(&change.key, &change.value) {
+        change: rpc::MachineSettingChange,
+    ) -> Result<MachineSettingsFeed, RpcError> {
+        if cate_model::settings::has_typed_owner(&change.key) {
             return Err(error(
                 RpcErrorCode::InvalidRequest,
-                "not a valid workspace setting",
+                "not a valid machine setting",
             ));
         }
-        let mut store = self.store.clone().try_lock_owned().map_err(|_| {
-            error(
-                RpcErrorCode::ResourceExhausted,
-                "workspace settings publication is busy",
-            )
-        })?;
+        self.write(change).await
+    }
+
+    /// Persist one key, also one only its own owner may set.
+    pub(crate) async fn write(
+        &self,
+        change: rpc::MachineSettingChange,
+    ) -> Result<MachineSettingsFeed, RpcError> {
+        if !SettingsTable::machine().validate(&change.key, &change.value) {
+            return Err(error(
+                RpcErrorCode::InvalidRequest,
+                "not a valid machine setting",
+            ));
+        }
+        let mut store = self.store.clone().lock_owned().await;
         let owner = self.clone();
         tokio::task::spawn_blocking(move || {
             let current = owner.state.borrow().clone();
             let mut values = current.values.clone();
             values.insert(change.key, change.value);
             let Some(next) = current.advance(values)? else {
-                return Ok(WorkspaceSettingsFeed::Change {
+                return Ok(MachineSettingsFeed::Change {
                     epoch: current.epoch,
                     revision: current.revision,
                     patch: Map::new(),
@@ -316,12 +378,12 @@ impl WorkspaceSettings {
                     if matches!(failure, StoreError::Conflict) {
                         error(
                             RpcErrorCode::Conflict,
-                            "workspace settings changed outside the runtime",
+                            "machine settings changed outside the runtime",
                         )
                     } else {
                         error(
                             RpcErrorCode::Internal,
-                            "workspace settings could not be persisted",
+                            "machine settings could not be persisted",
                         )
                     }
                 })?;
@@ -330,78 +392,69 @@ impl WorkspaceSettings {
             owner.adopt(next.values, false).map_err(|_| {
                 error(
                     RpcErrorCode::Internal,
-                    "workspace settings revision exhausted",
+                    "machine settings revision exhausted",
                 )
             })?;
             Ok(change)
         })
         .await
-        .map_err(|_| error(RpcErrorCode::Internal, "workspace settings worker failed"))?
+        .map_err(|_| error(RpcErrorCode::Internal, "machine settings worker failed"))?
     }
 
     /// Grant `policy` through the `cli*` settings.
     #[cfg(test)]
     pub(crate) async fn set_cli_policy(&self, policy: &CliPolicy) {
         for (key, value) in policy.to_settings() {
-            self.set(rpc::WorkspaceSettingChange { key, value })
+            self.set(rpc::MachineSettingChange { key, value })
                 .await
                 .expect("valid CLI policy setting");
         }
     }
 
-    async fn poll(
-        &self,
-        after: WorkspaceSettingsCursor,
-    ) -> Result<WorkspaceSettingsFeed, RpcError> {
+    async fn poll(&self, after: MachineSettingsCursor) -> Result<MachineSettingsFeed, RpcError> {
         let mut updates = self.state.subscribe();
         let current = updates.borrow_and_update().clone();
         if after.epoch == current.epoch && after.revision > current.revision {
             return Err(error(
                 RpcErrorCode::Conflict,
-                "workspace settings revision is ahead of the runtime",
+                "machine settings revision is ahead of the runtime",
             ));
         }
         if after.epoch != current.epoch || after.revision < current.revision {
             return Ok(current.since(&after));
         }
         if let Ok(Err(_)) = tokio::time::timeout(POLL_WAIT, updates.changed()).await {
-            return Err(error(
-                RpcErrorCode::Gone,
-                "workspace settings owner stopped",
-            ));
+            return Err(error(RpcErrorCode::Gone, "machine settings owner stopped"));
         }
         Ok(updates.borrow().since(&after))
     }
 
     pub(crate) async fn call(&self, request: RpcRequest) -> Reply {
         match rpc::Call::decode(request.method, request.params) {
-            Ok(rpc::Call::WorkspaceSettings(())) => {
-                reply::<rpc::WorkspaceSettings>(Ok(self.state.borrow().snapshot()))
+            Ok(rpc::Call::MachineSettings(())) => {
+                reply::<rpc::MachineSettings>(Ok(self.state.borrow().snapshot()))
             }
-            Ok(rpc::Call::SetWorkspaceSetting(change)) => {
-                reply::<rpc::SetWorkspaceSetting>(self.set(change).await)
+            Ok(rpc::Call::SetMachineSetting(change)) => {
+                reply::<rpc::SetMachineSetting>(self.set(change).await)
             }
-            Ok(rpc::Call::PollWorkspaceSettings(after)) => {
-                reply::<rpc::PollWorkspaceSettings>(self.poll(after).await)
+            Ok(rpc::Call::PollMachineSettings(after)) => {
+                reply::<rpc::PollMachineSettings>(self.poll(after).await)
             }
-            Ok(_) => unreachable!("workspace settings dispatch"),
+            Ok(_) => unreachable!("machine settings dispatch"),
             Err(error) => Reply::Error(error),
         }
     }
 }
 
-fn store(endpoint: &RuntimeEndpoint) -> io::Result<JsonStore<Value>> {
-    JsonStore::new(&endpoint.paths().directory().join(FILE), MAX_BYTES, |_| {
-        true
-    })
-    .map_err(io::Error::other)
+fn store(directory: &Path) -> io::Result<JsonStore<Value>> {
+    JsonStore::new(&directory.join(FILE), MAX_BYTES, |_| true).map_err(io::Error::other)
 }
 
-fn reply<M: RpcMethod<Output = WorkspaceSettingsFeed>>(
-    result: Result<WorkspaceSettingsFeed, RpcError>,
+fn reply<M: RpcMethod<Output = MachineSettingsFeed>>(
+    result: Result<MachineSettingsFeed, RpcError>,
 ) -> Reply {
     match result {
-        Ok(feed) => M::reply(&feed).expect("workspace settings serialize"),
+        Ok(feed) => M::reply(&feed).expect("machine settings serialize"),
         Err(error) => Reply::Error(error),
     }
 }
@@ -416,6 +469,7 @@ fn error(code: RpcErrorCode, message: &str) -> RpcError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RuntimeEndpoint;
     use cate_test_support::TestRun;
     use serde_json::json;
     use std::{
@@ -455,17 +509,17 @@ mod tests {
         }
     }
 
-    fn set(key: &str, value: Value) -> rpc::WorkspaceSettingChange {
-        rpc::WorkspaceSettingChange {
+    fn set(key: &str, value: Value) -> rpc::MachineSettingChange {
+        rpc::MachineSettingChange {
             key: key.into(),
             value,
         }
     }
 
-    fn values(feed: &WorkspaceSettingsFeed) -> &Map<String, Value> {
+    fn values(feed: &MachineSettingsFeed) -> &Map<String, Value> {
         match feed {
-            WorkspaceSettingsFeed::Snapshot { values, .. } => values,
-            WorkspaceSettingsFeed::Change { patch, .. } => patch,
+            MachineSettingsFeed::Snapshot { values, .. } => values,
+            MachineSettingsFeed::Change { patch, .. } => patch,
         }
     }
 
@@ -478,14 +532,17 @@ mod tests {
     #[tokio::test]
     async fn the_default_shell_persists_by_its_catalog_name_and_publishes_one_change() {
         let fixture = Fixture::new();
-        let settings = WorkspaceSettings::open(fixture.endpoint.clone())
-            .await
-            .unwrap();
+        let settings = MachineSettings::open(
+            fixture.endpoint.paths().directory(),
+            fixture.endpoint.epoch().clone(),
+        )
+        .await
+        .unwrap();
         let initial = settings.state.borrow().snapshot();
         assert_eq!(values(&initial)["defaultShellPath"], json!(""));
         assert_eq!(
             values(&initial).len(),
-            SettingsTable::workspace_service().keys().count()
+            SettingsTable::machine().keys().count()
         );
 
         let changed = settings
@@ -494,7 +551,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             changed,
-            WorkspaceSettingsFeed::Change {
+            MachineSettingsFeed::Change {
                 epoch: initial.cursor().epoch.clone(),
                 revision: 1,
                 patch: [("defaultShellPath".into(), json!("/bin/example"))]
@@ -507,13 +564,13 @@ mod tests {
         // A subscriber one revision behind gets only the change; an older or
         // foreign cursor gets the full snapshot.
         assert_eq!(settings.poll(initial.cursor()).await.unwrap(), changed);
-        let foreign = WorkspaceSettingsCursor {
+        let foreign = MachineSettingsCursor {
             epoch: EpochId::new("other").unwrap(),
             revision: 0,
         };
         assert!(matches!(
             settings.poll(foreign).await.unwrap(),
-            WorkspaceSettingsFeed::Snapshot { revision: 1, .. }
+            MachineSettingsFeed::Snapshot { revision: 1, .. }
         ));
         // Setting the same value again changes nothing.
         let same = settings
@@ -524,9 +581,12 @@ mod tests {
         assert_eq!(same.cursor().revision, 1);
 
         drop(settings);
-        let reopened = WorkspaceSettings::open(fixture.endpoint.clone())
-            .await
-            .unwrap();
+        let reopened = MachineSettings::open(
+            fixture.endpoint.paths().directory(),
+            fixture.endpoint.epoch().clone(),
+        )
+        .await
+        .unwrap();
         assert_eq!(
             values(&reopened.state.borrow().snapshot())["defaultShellPath"],
             json!("/bin/example")
@@ -536,9 +596,12 @@ mod tests {
     #[tokio::test]
     async fn distinct_workspace_edits_publish_one_patch_each_and_skip_duplicate_writes() {
         let fixture = Fixture::new();
-        let settings = WorkspaceSettings::open(fixture.endpoint.clone())
-            .await
-            .unwrap();
+        let settings = MachineSettings::open(
+            fixture.endpoint.paths().directory(),
+            fixture.endpoint.epoch().clone(),
+        )
+        .await
+        .unwrap();
         let initial = settings.state.borrow().snapshot();
         let revision_zero = initial.cursor();
         assert_eq!(revision_zero.revision, 0);
@@ -579,9 +642,12 @@ mod tests {
     #[tokio::test]
     async fn the_catalog_refuses_unknown_invalid_and_typed_keys() {
         let fixture = Fixture::new();
-        let settings = WorkspaceSettings::open(fixture.endpoint.clone())
-            .await
-            .unwrap();
+        let settings = MachineSettings::open(
+            fixture.endpoint.paths().directory(),
+            fixture.endpoint.epoch().clone(),
+        )
+        .await
+        .unwrap();
         for change in [
             set("browserSearchEngine", json!("altavista")),
             set("defaultShellPath", json!(7)),
@@ -599,14 +665,17 @@ mod tests {
     #[tokio::test]
     async fn a_fresh_workspace_admits_callers_under_the_catalog_policy() {
         let fixture = Fixture::new();
-        let settings = WorkspaceSettings::open(fixture.endpoint.clone())
-            .await
-            .unwrap();
+        let settings = MachineSettings::open(
+            fixture.endpoint.paths().directory(),
+            fixture.endpoint.epoch().clone(),
+        )
+        .await
+        .unwrap();
         let view = settings.view();
         let policy = view.cli_policy();
         assert_eq!(
             policy,
-            CliPolicy::from_settings(&SettingsTable::workspace().defaults())
+            CliPolicy::from_settings(&SettingsTable::machine().defaults())
         );
         assert!(policy.enabled && !policy.passwords);
         assert!(!policy.passwords);
@@ -623,9 +692,12 @@ mod tests {
     async fn hand_edits_keep_valid_keys_and_publish_while_running() {
         let fixture = Fixture::new();
         fixture.write(br#"{"defaultShellPath":"/bin/a","browserSearchEngine":"nope","junk":1}"#);
-        let settings = WorkspaceSettings::open(fixture.endpoint.clone())
-            .await
-            .unwrap();
+        let settings = MachineSettings::open(
+            fixture.endpoint.paths().directory(),
+            fixture.endpoint.epoch().clone(),
+        )
+        .await
+        .unwrap();
         let initial = settings.state.borrow().snapshot();
         assert_eq!(values(&initial)["defaultShellPath"], json!("/bin/a"));
         assert_eq!(values(&initial)["browserSearchEngine"], json!("google"));
@@ -651,9 +723,12 @@ mod tests {
     #[tokio::test]
     async fn settings_poll_ignores_a_disk_echo_and_releases_a_cancelled_observer() {
         let fixture = Fixture::new();
-        let settings = WorkspaceSettings::open(fixture.endpoint.clone())
-            .await
-            .unwrap();
+        let settings = MachineSettings::open(
+            fixture.endpoint.paths().directory(),
+            fixture.endpoint.epoch().clone(),
+        )
+        .await
+        .unwrap();
         let local = settings
             .set(set("defaultShellPath", json!("/bin/local")))
             .await
@@ -675,7 +750,7 @@ mod tests {
         assert_eq!(settings.state.receiver_count(), 0);
         assert_eq!(
             external,
-            WorkspaceSettingsFeed::Change {
+            MachineSettingsFeed::Change {
                 epoch: cursor.epoch,
                 revision: cursor.revision + 1,
                 patch: json!({"defaultShellPath": "/bin/external"})
@@ -707,9 +782,12 @@ mod tests {
             .block_on(async {
                 let fixture = Fixture::new();
                 fixture.write(br#"{"defaultShellPath":"/bin/initial"}"#);
-                let settings = WorkspaceSettings::open(fixture.endpoint.clone())
-                    .await
-                    .unwrap();
+                let settings = MachineSettings::open(
+                    fixture.endpoint.paths().directory(),
+                    fixture.endpoint.epoch().clone(),
+                )
+                .await
+                .unwrap();
                 let initial = settings.state.borrow().snapshot().cursor();
 
                 // Pause the blocking worker after set acquires the store
@@ -770,6 +848,50 @@ mod tests {
             });
     }
 
+    /// Open as a computer with one workspace does.
+    async fn reporting(fixture: &Fixture, warnings: &WorkspaceNotifications) -> MachineSettings {
+        let settings = MachineSettings::open(
+            fixture.endpoint.paths().directory(),
+            fixture.endpoint.epoch().clone(),
+        )
+        .await
+        .unwrap();
+        let (follower, warnings) = (settings.clone(), warnings.clone());
+        let told = follower.tell(&warnings);
+        tokio::spawn(async move { follower.follow_unreadable(warnings, told).await });
+        settings
+    }
+
+    async fn warned(warnings: &WorkspaceNotifications) {
+        while warnings.warnings() != [WorkspaceWarning::SettingsQuarantined] {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    async fn withdrawn(warnings: &WorkspaceNotifications) {
+        while !warnings.warnings().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn one_workspace_alone_is_told_of_an_unreadable_file() {
+        let fixture = Fixture::new();
+        fixture.write(b"{not json");
+        let settings = MachineSettings::open(
+            fixture.endpoint.paths().directory(),
+            fixture.endpoint.epoch().clone(),
+        )
+        .await
+        .unwrap();
+        let first = WorkspaceNotifications::new(fixture.endpoint.epoch().clone());
+        let second = WorkspaceNotifications::new(fixture.endpoint.epoch().clone());
+        assert!(settings.tell(&first));
+        assert!(!settings.tell(&second));
+        assert_eq!(first.warnings(), [WorkspaceWarning::SettingsQuarantined]);
+        assert!(second.warnings().is_empty());
+    }
+
     fn quarantined(fixture: &Fixture) -> usize {
         fs::read_dir(fixture.endpoint.paths().directory())
             .unwrap()
@@ -787,17 +909,14 @@ mod tests {
         // A corrupt file that would grant terminal input never widens access.
         fixture.write(br#"{"cliBrowserPasswordsEnabled":true,"defaultShellPath":"#);
         let warnings = WorkspaceNotifications::new(fixture.endpoint.epoch().clone());
-        let settings =
-            WorkspaceSettings::open_reporting(fixture.endpoint.clone(), warnings.clone())
-                .await
-                .unwrap();
+        let settings = reporting(&fixture, &warnings).await;
         let view = settings.view();
         let refused = CliPolicy::default();
         assert_eq!(view.cli_policy(), refused);
         assert_eq!(warnings.warnings(), [WorkspaceWarning::SettingsQuarantined]);
         assert!(!fixture.path().exists());
         assert_eq!(quarantined(&fixture), 1);
-        let defaults = SettingsTable::workspace_service().defaults();
+        let defaults = SettingsTable::machine().defaults();
         let values = settings.state.borrow().values.clone();
         for (key, value) in &defaults {
             if !key.starts_with("cli") {
@@ -809,9 +928,12 @@ mod tests {
         // that as a repair.
         assert!(settings.refresh_external().await.unwrap());
         assert_eq!(view.cli_policy(), refused);
-        let restarted = WorkspaceSettings::open(fixture.endpoint.clone())
-            .await
-            .unwrap();
+        let restarted = MachineSettings::open(
+            fixture.endpoint.paths().directory(),
+            fixture.endpoint.epoch().clone(),
+        )
+        .await
+        .unwrap();
         assert_eq!(restarted.view().cli_policy(), refused);
         drop(restarted);
 
@@ -820,10 +942,10 @@ mod tests {
         assert!(settings.refresh_external().await.unwrap());
         assert_eq!(
             view.cli_policy(),
-            CliPolicy::from_settings(&SettingsTable::workspace().defaults())
+            CliPolicy::from_settings(&SettingsTable::machine().defaults())
         );
         assert!(view.cli_policy().enabled);
-        assert!(warnings.warnings().is_empty());
+        withdrawn(&warnings).await;
         assert_eq!(
             settings.state.borrow().values["defaultShellPath"],
             json!("/bin/a")
@@ -835,17 +957,14 @@ mod tests {
         let fixture = Fixture::new();
         fixture.write(br#"{"cliBrowserPasswordsEnabled":true}"#);
         let warnings = WorkspaceNotifications::new(fixture.endpoint.epoch().clone());
-        let settings =
-            WorkspaceSettings::open_reporting(fixture.endpoint.clone(), warnings.clone())
-                .await
-                .unwrap();
+        let settings = reporting(&fixture, &warnings).await;
         let view = settings.view();
         assert!(view.cli_policy().passwords);
 
         fixture.write(b"{not json");
         assert!(settings.refresh_external().await.unwrap());
         assert_eq!(view.cli_policy(), CliPolicy::default());
-        assert_eq!(warnings.warnings(), [WorkspaceWarning::SettingsQuarantined]);
+        warned(&warnings).await;
         assert_eq!(quarantined(&fixture), 1);
 
         // An unrelated edit writes a valid file that keeps the areas closed.
@@ -853,11 +972,14 @@ mod tests {
             .set(set("defaultShellPath", json!("/bin/b")))
             .await
             .unwrap();
-        assert!(warnings.warnings().is_empty());
+        withdrawn(&warnings).await;
         assert_eq!(view.cli_policy(), CliPolicy::default());
-        let reopened = WorkspaceSettings::open(fixture.endpoint.clone())
-            .await
-            .unwrap();
+        let reopened = MachineSettings::open(
+            fixture.endpoint.paths().directory(),
+            fixture.endpoint.epoch().clone(),
+        )
+        .await
+        .unwrap();
         assert_eq!(reopened.view().cli_policy(), CliPolicy::default());
         assert_eq!(
             reopened.state.borrow().values["defaultShellPath"],
@@ -868,9 +990,12 @@ mod tests {
     #[tokio::test]
     async fn an_unreadable_file_closes_the_api_until_it_reads_again() {
         let fixture = Fixture::new();
-        let settings = WorkspaceSettings::open(fixture.endpoint.clone())
-            .await
-            .unwrap();
+        let settings = MachineSettings::open(
+            fixture.endpoint.paths().directory(),
+            fixture.endpoint.epoch().clone(),
+        )
+        .await
+        .unwrap();
         settings
             .set(set("cliBrowserPasswordsEnabled", json!(true)))
             .await
@@ -885,15 +1010,30 @@ mod tests {
         assert!(view.cli_policy().passwords);
     }
 
+    #[tokio::test]
+    async fn a_file_that_cannot_be_opened_still_opens_the_computer_with_the_api_closed() {
+        let fixture = Fixture::new();
+        fixture.write(br#"{"cliBrowserPasswordsEnabled":true}"#);
+        fs::set_permissions(fixture.path(), fs::Permissions::from_mode(0o644)).unwrap();
+        let warnings = WorkspaceNotifications::new(fixture.endpoint.epoch().clone());
+        let settings = reporting(&fixture, &warnings).await;
+        assert_eq!(settings.view().cli_policy(), CliPolicy::default());
+        warned(&warnings).await;
+        assert!(fixture.path().exists());
+    }
+
     #[tokio::test(start_paused = true)]
     async fn an_idle_subscription_answers_with_its_snapshot_at_the_heartbeat() {
         let fixture = Fixture::new();
-        let settings = WorkspaceSettings::open(fixture.endpoint.clone())
-            .await
-            .unwrap();
+        let settings = MachineSettings::open(
+            fixture.endpoint.paths().directory(),
+            fixture.endpoint.epoch().clone(),
+        )
+        .await
+        .unwrap();
         let initial = settings.state.borrow().snapshot();
         assert_eq!(settings.poll(initial.cursor()).await.unwrap(), initial);
-        let ahead = WorkspaceSettingsCursor {
+        let ahead = MachineSettingsCursor {
             revision: 5,
             ..initial.cursor()
         };

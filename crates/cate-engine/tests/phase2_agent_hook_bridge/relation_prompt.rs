@@ -570,9 +570,9 @@ async fn connected_prompt_context(
             }), "hooks-off provider must not publish hook-derived activity");
         }
         let first = if from_cli {
-            use cate_protocol::runtime_rpc::{SetWorkspaceSetting, WorkspaceSettingChange};
+            use cate_protocol::runtime_rpc::{SetMachineSetting, MachineSettingChange};
             for key in ["cliEnabled"] {
-                peer.call::<SetWorkspaceSetting>(&WorkspaceSettingChange {
+                peer.call::<SetMachineSetting>(&MachineSettingChange {
                     key: key.into(), value: json!(true),
                 }).await;
             }

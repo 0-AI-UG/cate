@@ -355,7 +355,7 @@ impl WorkspacesView {
                 SettingsViewer::Terminal,
             ] {
                 self.request(
-                    Request::WorkspaceSettings {
+                    Request::MachineSettings {
                         folder: folder.clone(),
                         intent: WorkspaceSettingsIntent::Show(viewer, shown),
                     },
