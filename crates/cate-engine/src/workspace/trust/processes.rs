@@ -3300,11 +3300,13 @@ impl TrustHandle {
             self.inner.process_admission.store(true, Ordering::Release);
         }
     }
+    /// Work for a request. It waits in the bounded line while the worker is
+    /// busy, so nothing a person or an agent asks for fails for that alone.
     pub(super) async fn process_work<T: Send + 'static>(
         &self,
         work: impl FnOnce(&Inner, &mut State) -> T + Send + 'static,
     ) -> Result<T, TrustError> {
-        self.process_work_with_capacity(false, work).await
+        self.process_work_with_capacity(true, work).await
     }
 
     /// Work for one `cate` command. Nobody repeats a command by itself, so it
@@ -3348,18 +3350,10 @@ impl TrustHandle {
         if !self.inner.accepting.load(Ordering::Acquire) {
             return Err(TrustError::Stopped);
         }
-        let workers = self.inner.workers.clone();
         let permit = if wait {
-            let _waiter = self
-                .inner
-                .worker_waiters
-                .try_acquire()
-                .map_err(|_| TrustError::Capacity)?;
-            workers
-                .acquire_owned()
-                .await
-                .map_err(|_| TrustError::Stopped)?
+            self.worker().await?
         } else {
+            let workers = self.inner.workers.clone();
             workers
                 .try_acquire_owned()
                 .map_err(|_| TrustError::Capacity)?

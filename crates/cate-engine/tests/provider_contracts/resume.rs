@@ -608,6 +608,8 @@ async fn check_resume(case: CodexResumeCase) {
     let bridge = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("injected CLI artifact"));
     let provider_root = fixture.root().join("codex-fixture");
     let profile = prepare_codex_fixture(&provider_root, config.runtime.workspace(), &bridge);
+    // The resumed Codex takes a prompt, however early its hooks are asked for.
+    fs::write(provider_root.join("home/hooks-trusted"), []).unwrap();
     if !matches!(case, CodexResumeCase::Resume | CodexResumeCase::Shell) {
         fs::write(provider_root.join("unverified"), []).unwrap();
     }
