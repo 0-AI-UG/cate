@@ -523,7 +523,7 @@ async fn connected_prompt_context(
         }
         let first = if from_cli {
             use cate_protocol::runtime_rpc::{SetWorkspaceSetting, WorkspaceSettingChange};
-            for key in ["cliEnabled", "cliControlEnabled"] {
+            for key in ["cliEnabled"] {
                 peer.call::<SetWorkspaceSetting>(&WorkspaceSettingChange {
                     key: key.into(), value: json!(true),
                 }).await;

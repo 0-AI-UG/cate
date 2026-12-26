@@ -182,8 +182,7 @@ fn browser_edits_need_browser_control_and_record_navigation_intent() {
 
         // Listing only reads, so it works without control.
         let mut allow = cate_protocol::cli_rpc::CliPolicy {
-            enabled: true,
-            control: false,
+            enabled: false,
             ..cate_protocol::cli_rpc::CliPolicy::default()
         };
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
@@ -193,7 +192,7 @@ fn browser_edits_need_browser_control_and_record_navigation_intent() {
             "Browser read must not grant Browser control"
         );
 
-        allow.control = true;
+        allow.enabled = true;
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
         macro_rules! edit {
             ($request:expr) => {{

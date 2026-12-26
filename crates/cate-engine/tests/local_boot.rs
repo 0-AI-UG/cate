@@ -1882,7 +1882,7 @@ fn executable_launches_a_real_terminal_retries_once_controls_it_and_returns_join
             },
         )
         .await;
-        // The catalog defaults admit the CLI with panel read and control.
+        // The catalog defaults admit the CLI.
         let cate_protocol::runtime_rpc::WorkspaceSettingsFeed::Snapshot { values, .. } =
             lifecycle_call::<cate_protocol::runtime_rpc::WorkspaceSettings>(
                 &mut read,
@@ -1895,7 +1895,7 @@ fn executable_launches_a_real_terminal_retries_once_controls_it_and_returns_join
             panic!("workspace settings did not answer with a snapshot")
         };
         let policy = cate_protocol::cli_rpc::CliPolicy::from_settings(&values);
-        assert!(policy.enabled && policy.control);
+        assert!(policy.enabled);
         let catalog =
             lifecycle_call::<terminal::Sessions>(&mut read, &mut write, &mut wire, &()).await;
         assert!(catalog.valid());

@@ -119,7 +119,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - Workspaces paired from another computer show that computer's name in the Rust desktop's sidebar and workspace list.
 
-- Settings › CLI in the Rust desktop has one switch, Tell agents about the cate CLI, on from the start. Every agent then learns of the `cate` command by itself. It replaces the switch that installed the skill, whose value is not carried over, and Reinstall skill.
+- Settings › CLI in the Rust desktop has the switch Agents can control Cate, on from the start, and Agents can use saved passwords. While it is on every agent learns of the `cate` command by itself. The switches that installed the skill and allowed control, whose values are not carried over, and Reinstall skill are gone.
 
 - A web page in the Rust desktop takes the keyboard when you go to its Browser, open an address or choose its tab, without a click in the page. A page that changes by itself leaves a field you type in alone, and an open dialog or menu keeps the keyboard.
 

@@ -58,7 +58,6 @@ fn browser_callers_keep_exact_panel_and_tab_receipts_across_open_select_and_clos
         ));
         let allow = cate_protocol::cli_rpc::CliPolicy {
             enabled: true,
-            control: true,
             ..cate_protocol::cli_rpc::CliPolicy::default()
         };
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
@@ -307,7 +306,6 @@ fn browser_file_paths_use_runtime_owned_urls_on_navigation_and_new_tabs() {
         let token = captured_caller(&marker, &config).await;
         let policy = cate_protocol::cli_rpc::CliPolicy {
             enabled: true,
-            control: true,
             ..cate_protocol::cli_rpc::CliPolicy::default()
         };
         assert!(matches!(change_cli(&mut peer, &policy).await, Reply::Ok(_)));

@@ -1324,9 +1324,7 @@ fn authorize_caller<'a>(
     inner.verify_process_root(state)?;
     if let Some(command) = command {
         let policy = inner.settings.cli_policy();
-        if !policy.enabled
-            || command.is_some_and(|command| !policy.allows(command.access, command.opt_in))
-        {
+        if !policy.enabled || command.is_some_and(|command| !policy.allows(command.opt_in)) {
             return Err(TrustedProcessError::Untrusted);
         }
     }

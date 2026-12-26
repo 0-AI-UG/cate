@@ -134,8 +134,6 @@ pub static CATALOG: &[SettingDef] = &[
     def!("notifyOnlyWhenUnfocused", Device, true),
     // Cate API permissions (workspace).
     def!("cliEnabled", Workspace, true),
-    def!("cliSkillEnabled", Workspace, true),
-    def!("cliControlEnabled", Workspace, true),
     def!("cliBrowserPasswordsEnabled", Workspace, false),
     // Runtime (workspace).
     def!("keepRunningWhile", Workspace, ["clients"], |v| every_item(

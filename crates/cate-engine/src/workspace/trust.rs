@@ -206,9 +206,9 @@ impl TrustHandle {
         self.inner._endpoint.paths().workspace()
     }
 
-    /// Whether agents get the `cate-cli` skill.
-    fn cli_skill(&self) -> bool {
-        self.inner.settings.cli_policy().cli_skill()
+    /// Whether agents may use the CLI, and so get the `cate-cli` skill.
+    fn cli_enabled(&self) -> bool {
+        self.inner.settings.cli_policy().enabled
     }
 
     pub(crate) fn skill_state_directory(&self) -> &std::path::Path {
@@ -278,7 +278,7 @@ impl TrustHandle {
         document: &crate::DocumentHandle,
         request: cate_protocol::repository_rpc::AdoptWorktreeRequest,
     ) -> Result<cate_protocol::repository_rpc::LinkedWorktree, cate_protocol::RpcError> {
-        let cli_skill = self.cli_skill();
+        let cli_skill = self.cli_enabled();
         let named = Some(request.registration.clone());
         self.with_worktree_publication(
             document,
@@ -303,7 +303,7 @@ impl TrustHandle {
         request: cate_protocol::repository_rpc::CreateWorktreeRequest,
         cancelled: Arc<AtomicBool>,
     ) -> Result<cate_protocol::repository_rpc::LinkedWorktree, cate_protocol::RpcError> {
-        let cli_skill = self.cli_skill();
+        let cli_skill = self.cli_enabled();
         self.with_worktree_publication(document, None, move |root, storage, _, identity| {
             let (worktree, publication) =
                 crate::repository::worktrees::create_with_document_record(
@@ -327,7 +327,7 @@ impl TrustHandle {
         git: crate::repository::HostedGit,
         github: Option<crate::repository::github::GitHubCli>,
     ) -> Result<cate_protocol::repository_rpc::StartedWorktree, cate_protocol::RpcError> {
-        let cli_skill = self.cli_skill();
+        let cli_skill = self.cli_enabled();
         let (trust, document) = (self.clone(), document.clone());
         // Once Git has started, the record follows even if the RPC is canceled.
         tokio::spawn(async move {
@@ -411,7 +411,7 @@ impl TrustHandle {
         cancelled: Arc<AtomicBool>,
         credential: Option<Arc<crate::repository::pull_request::GitHubCredential>>,
     ) -> Result<cate_protocol::repository_rpc::LinkedWorktree, cate_protocol::RpcError> {
-        let cli_skill = self.cli_skill();
+        let cli_skill = self.cli_enabled();
         use crate::repository::{pull_request, worktrees};
         let authority = self.current().cursor;
         let origin = self.read_repository(pull_request::workspace_origin).await?;
@@ -730,7 +730,7 @@ impl TrustHandle {
         request: cate_protocol::repository_rpc::RestoreWorktreeRequest,
         cancelled: Arc<AtomicBool>,
     ) -> Result<cate_protocol::repository_rpc::LinkedWorktree, cate_protocol::RpcError> {
-        let cli_skill = self.cli_skill();
+        let cli_skill = self.cli_enabled();
         let named = Some(request.registration.clone());
         self.with_worktree_publication(
             document,

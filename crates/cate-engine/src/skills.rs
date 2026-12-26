@@ -288,7 +288,7 @@ impl Skills {
 
     /// Whether agents get the `cate-cli` skill.
     fn cli_skill(&self) -> bool {
-        self.settings.cli_policy().cli_skill()
+        self.settings.cli_policy().enabled
     }
 
     /// The skills every agent gets, whatever it is connected to.

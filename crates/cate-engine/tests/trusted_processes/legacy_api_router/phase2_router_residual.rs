@@ -121,7 +121,7 @@ fn terminal_control_without_a_sticky_target_does_not_fall_back_to_active_presenc
         let mut workspace = WorkspaceRouter::start().await;
         let mut allow = cli_policy(&mut workspace.desktop).await;
         allow.enabled = true;
-        allow.control = true;
+        allow.enabled = true;
         assert!(matches!(
             change_cli(&mut workspace.desktop, &allow).await,
             Reply::Ok(_)

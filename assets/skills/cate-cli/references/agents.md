@@ -78,9 +78,8 @@ reported a session, use `cate terminal read` to see its screen instead.
 
 ## Typing into terminals
 
-Needs Allow control (Settings, CLI). `cate terminal type` and
-`cate terminal press` never guess their target: they need `--panel` or a
-`cate panel set` selection. Read the screen first, then send:
+`cate terminal type` and `cate terminal press` never guess their target:
+they need `--panel` or a `cate panel set` selection. Read the screen first, then send:
 
 ```bash
 cate panel set 1a2b3c4d

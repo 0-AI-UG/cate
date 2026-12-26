@@ -61,13 +61,10 @@ fn caller_continuation_metadata_and_preparation_bind_source_under_control() {
     assert_eq!(command.access, ApiAccess::Control);
     assert_eq!(command.arguments, api::ApiArguments::Continue);
     assert!(api::COMMANDS.iter().any(|c| c.method == command.method));
-    let mut policy = CliPolicy {
-        enabled: true,
-        ..CliPolicy::default()
-    };
-    assert!(!policy.allows(command.access, command.opt_in));
-    policy.control = true;
-    assert!(policy.allows(command.access, command.opt_in));
+    let mut policy = CliPolicy::default();
+    assert!(!policy.allows(command.opt_in));
+    policy.enabled = true;
+    assert!(policy.allows(command.opt_in));
     let epoch = EpochId::new("source").unwrap();
     let id = SessionId {
         epoch: epoch.clone(),

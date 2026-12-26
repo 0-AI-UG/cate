@@ -243,15 +243,12 @@ pub(crate) fn no_agent_in_terminal(panel: &cate_model::PanelId) -> RpcError {
 /// The refusal naming the setting that would allow `command`, when the
 /// current Cate API policy refuses it.
 fn policy_denial(trust: &TrustHandle, command: api::ApiCommand) -> Option<Reply> {
-    trust
-        .cli_policy()
-        .denial(command.access, command.opt_in)
-        .map(|message| {
-            Reply::Error(RpcError {
-                code: RpcErrorCode::Unauthorized,
-                message: message.into(),
-            })
+    trust.cli_policy().denial(command.opt_in).map(|message| {
+        Reply::Error(RpcError {
+            code: RpcErrorCode::Unauthorized,
+            message: message.into(),
         })
+    })
 }
 fn auth_error(cause: TrustedProcessError) -> Reply {
     error(match cause {

@@ -121,10 +121,9 @@ impl SettingsPage {
             ],
             Self::Cli => &[
                 "cli",
-                "command-line control",
+                "agents can control cate",
                 "permissions",
-                "allow control",
-                "tell agents about the cate cli",
+                "saved passwords",
             ],
             Self::GitHub => &[
                 "github",

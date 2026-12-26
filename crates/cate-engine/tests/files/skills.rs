@@ -688,16 +688,14 @@ fn cates_own_skill_is_kept_while_the_setting_is_on_and_is_no_catalog_entry() {
             .root
             .join(".cate/worktrees/side/.cate/skills/cate-cli/SKILL.md");
         assert_eq!(fs::read_to_string(&copy).unwrap(), own);
-        for key in ["cliSkillEnabled", "cliEnabled"] {
-            workspace.setting(key, false).await;
-            eventually("cate-cli is gone", || !entry.exists() && !copy.exists()).await;
-            workspace.setting(key, true).await;
-            eventually("cate-cli is back", || entry.exists() && copy.exists()).await;
-        }
+        workspace.setting("cliEnabled", false).await;
+        eventually("cate-cli is gone", || !entry.exists() && !copy.exists()).await;
+        workspace.setting("cliEnabled", true).await;
+        eventually("cate-cli is back", || entry.exists() && copy.exists()).await;
 
         // A copy a person changed is theirs.
         fs::write(&entry, "edited").unwrap();
-        workspace.setting("cliSkillEnabled", false).await;
+        workspace.setting("cliEnabled", false).await;
         eventually("the copy is gone", || !copy.exists()).await;
         assert_eq!(fs::read_to_string(&entry).unwrap(), "edited");
         // So are the folders of the old system.

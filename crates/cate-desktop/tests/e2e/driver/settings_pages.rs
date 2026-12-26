@@ -213,29 +213,18 @@ fn settings_without_a_workspace_shows_only_the_pages_of_the_device() {
 
 #[test]
 fn turning_the_cate_cli_off_disables_what_needs_it() {
-    const CLI: &str = "Command-line control (cate CLI)";
-    const CONTROL: &str = "Allow control";
-    const SKILL: &str = "Tell agents about the cate CLI";
+    const CLI: &str = "Agents can control Cate";
+    const PASSWORDS: &str = "Agents can use saved passwords";
     let mut app = App::start("cli-switches", &[], None);
     app.open_settings("Agents settings", "CLI");
-    let all_on = [
-        (CLI, true, true),
-        (CONTROL, true, true),
-        (SKILL, true, true),
-    ];
-    app.wait_switches(&all_on);
+    let start = [(CLI, true, true), (PASSWORDS, false, true)];
+    app.wait_switches(&start);
     app.click("AXCheckBox", CLI);
-    app.wait_switches(&[
-        (CLI, false, true),
-        (CONTROL, true, false),
-        (SKILL, false, false),
-    ]);
+    app.wait_switches(&[(CLI, false, true), (PASSWORDS, false, false)]);
     app.click("AXCheckBox", CLI);
-    app.wait_switches(&all_on);
-    app.click("AXCheckBox", CONTROL);
-    app.wait_switches(&[(CLI, true, true), (CONTROL, false, true)]);
-    app.click("AXCheckBox", CONTROL);
-    app.wait_switches(&all_on);
+    app.wait_switches(&start);
+    app.click("AXCheckBox", PASSWORDS);
+    app.wait_switches(&[(CLI, true, true), (PASSWORDS, true, true)]);
 }
 
 #[test]

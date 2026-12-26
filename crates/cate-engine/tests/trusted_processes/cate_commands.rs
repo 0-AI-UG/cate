@@ -93,7 +93,7 @@ fn in_workspace<F: Future<Output = ()>>(test: impl FnOnce(Workspace) -> F) {
         let mut owner = ScreenPeer::open(&config, Some(233), false).await;
         let mut policy = cli_policy(&mut owner).await;
         policy.enabled = true;
-        policy.control = true;
+        policy.enabled = true;
         assert!(matches!(
             change_cli(&mut owner, &policy).await,
             Reply::Ok(_)

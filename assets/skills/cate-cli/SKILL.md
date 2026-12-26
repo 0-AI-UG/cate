@@ -26,11 +26,11 @@ Panels, terminals and editors are covered below.
 
 ## Permissions
 
-The workspace's Settings, CLI section, has the master switch "Command-line
-control (cate CLI)", which every call needs, and "Allow control", which every
-call that acts (creates, types, clicks, opens, starts or prompts) needs on
-top. A denied call fails with an error naming the setting: tell the person
-which one to turn on instead of working around it.
+The workspace's Settings, CLI section, has the switch "Agents can control
+Cate", which every call needs, and "Agents can use saved passwords", off by
+default, which every command that uses a saved password needs on top. A
+denied call fails with an error naming the setting: tell the person which one
+to turn on instead of working around it.
 
 ## Help, output and exit codes
 

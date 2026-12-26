@@ -79,19 +79,11 @@ fn login_status_reads_and_capture_uses_actual_execution_permission_class() {
         enabled: true,
         ..CliPolicy::default()
     };
-    assert!(policy.allows(
-        api::TERMINAL_LOGIN_STATUS.access,
-        api::TERMINAL_LOGIN_STATUS.opt_in
-    ));
-    assert!(!policy.allows(
-        api::TERMINAL_LOGIN_CAPTURE.access,
-        api::TERMINAL_LOGIN_CAPTURE.opt_in
-    ));
-    policy.control = true;
-    assert!(policy.allows(
-        api::TERMINAL_LOGIN_STATUS.access,
-        api::TERMINAL_LOGIN_STATUS.opt_in
-    ));
+    assert!(policy.allows(api::TERMINAL_LOGIN_STATUS.opt_in));
+    policy.enabled = false;
+    assert!(!policy.allows(api::TERMINAL_LOGIN_CAPTURE.opt_in));
+    policy.enabled = true;
+    assert!(policy.allows(api::TERMINAL_LOGIN_STATUS.opt_in));
     assert_eq!(
         (
             api::TERMINAL_LOGIN_CAPTURE.access,
