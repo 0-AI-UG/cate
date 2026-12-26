@@ -347,6 +347,7 @@ impl DesktopDevice {
         self.workspaces.closed = true;
         self.workspaces.host.begin_exit()?;
         self.workspaces.history.close_navigation()?;
+        self.workspaces.computers.close();
         self.feed = None;
         if let Some(pruning) = self.archive_pruning.take() {
             pruning.stop().await?;
@@ -1318,6 +1319,8 @@ impl DesktopWorkspaces {
             }
         };
         workspace.track_feed(self.feed_updates.clone());
+        // The daemon runs now: the list connects to it without waiting.
+        self.computers.wake(cate_client::THIS_COMPUTER);
         Ok(workspace)
     }
 }

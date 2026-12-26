@@ -86,6 +86,7 @@ fn desktop_reopens_a_persistently_trusted_workspace_without_a_second_question() 
         client.leave().await;
         client.persist().await.unwrap();
         drop(first);
+        app_leaves(workspaces);
         wait_for_runtime_reaping(host).await;
 
         let mut reopened = Box::pin(
@@ -110,6 +111,7 @@ fn desktop_reopens_a_persistently_trusted_workspace_without_a_second_question() 
         client.leave().await;
         client.persist().await.unwrap();
         drop(reopened);
+        app_leaves(workspaces);
         wait_for_runtime_reaping(host).await;
         assert!(desktop.finish_exit().await.unwrap().is_empty());
     }));
@@ -217,6 +219,7 @@ fn concurrent_opens_of_one_workspace_share_a_single_trust_question() {
         first.persist().await.unwrap();
         second.persist().await.unwrap();
         drop((first_connection, second_connection));
+        app_leaves(workspaces);
         wait_for_runtime_reaping(host).await;
         assert!(desktop.finish_exit().await.unwrap().is_empty());
         assert!(
@@ -297,6 +300,7 @@ fn concurrent_trust_questions_for_distinct_workspaces_are_serialized() {
         first.persist().await.unwrap();
         second.persist().await.unwrap();
         drop((first_connection, second_connection));
+        app_leaves(workspaces);
         wait_for_runtime_reaping(host).await;
         assert!(desktop.finish_exit().await.unwrap().is_empty());
         assert!(
@@ -397,6 +401,7 @@ fn a_refused_trust_write_keeps_the_native_question_available_for_another_answer(
 
         observer.disconnect();
         drop(opening);
+        app_leaves(workspaces);
         wait_for_runtime_reaping(host).await;
         assert!(desktop.finish_exit().await.unwrap().is_empty());
         assert!(

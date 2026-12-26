@@ -237,6 +237,12 @@ impl ComputerList {
         followers.insert(key.to_owned(), Follower { route, wake, task });
     }
 
+    /// Drops every connection, so no daemon stays for a client that is
+    /// gone. The list itself stays.
+    pub fn close(&self) {
+        locked(&self.0.followers).clear();
+    }
+
     /// Dials a computer that is down, because the person wants it.
     pub fn wake(&self, key: &str) {
         if let Some(follower) = locked(&self.0.followers).get(key) {
@@ -359,10 +365,15 @@ async fn follow(
         let declaration = list.0.declaration.clone();
         drop(list);
         let before = last_seen;
-        let ended = watch_list(&shared, &key, &route, declaration, &mut last_seen).await;
-        // What was asked while this dial or connection lasted is answered.
+        // What is asked while this dial fails is still to be done.
         asked.mark_unchanged();
-        let wait = redial.after(last_seen != before);
+        let ended = watch_list(&shared, &key, &route, declaration, &mut last_seen).await;
+        let reached = last_seen != before;
+        // A connection that worked answered what was asked while it lasted.
+        if reached {
+            asked.mark_unchanged();
+        }
+        let wait = redial.after(reached);
         let Some(list) = shared.upgrade().map(ComputerList) else {
             return;
         };

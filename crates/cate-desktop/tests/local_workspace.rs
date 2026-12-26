@@ -1849,6 +1849,7 @@ fn desktop_device_reuses_identity_and_composes_feed_updates_and_offline_startup(
         client.persist().await.unwrap();
         drop(offline);
 
+        app_leaves(local);
         wait_for_runtime_reaping(host).await;
         wait_for_runtime_reaping(&initial.0).await;
         assert!(desktop.finish_exit().await.unwrap().is_empty());
@@ -1963,6 +1964,7 @@ fn fresh_desktop_cold_starts_from_its_bundled_archive_and_keeps_the_saved_releas
                 .join("skills/fixture/SKILL.md")
                 .is_file()
         );
+        app_leaves(local);
         wait_for_runtime_reaping(local.host()).await;
         assert!(desktop.finish_exit().await.unwrap().is_empty());
 
@@ -1983,6 +1985,7 @@ fn fresh_desktop_cold_starts_from_its_bundled_archive_and_keeps_the_saved_releas
         client.leave().await;
         client.persist().await.unwrap();
         drop(workspace);
+        app_leaves(reopened.local());
         wait_for_runtime_reaping(reopened.local().host()).await;
         let workspaces = reopened.workspaces();
         let history = workspaces.history();
@@ -2014,6 +2017,7 @@ fn fresh_desktop_cold_starts_from_its_bundled_archive_and_keeps_the_saved_releas
         client.leave().await;
         client.persist().await.unwrap();
         drop(workspace);
+        app_leaves(workspaces);
         wait_for_runtime_reaping(workspaces.host()).await;
         assert!(history.forget(&second_entry).await.unwrap());
         assert!(!history.restore(&second_entry).await.unwrap());
@@ -2077,6 +2081,7 @@ fn saved_open_withdraws_when_the_workspace_is_forgotten_during_startup() {
         client.leave().await;
         client.persist().await.unwrap();
         drop(initial);
+        app_leaves(workspaces);
         wait_for_runtime_reaping(host).await;
 
         let history = workspaces.history();
@@ -2113,6 +2118,7 @@ fn saved_open_withdraws_when_the_workspace_is_forgotten_during_startup() {
             .stop(cate_desktop::RunningAt::Here(paths.workspace()))
             .await
             .unwrap();
+        app_leaves(workspaces);
         wait_for_runtime_reaping(host).await;
         assert!(desktop.finish_exit().await.unwrap().is_empty());
     }));
@@ -2130,6 +2136,13 @@ async fn finish_open_history(
             event => panic!("unexpected workspace event before history: {event:?}"),
         }
     }
+}
+
+/// The app's own list is connected to this computer for as long as the app
+/// runs, which holds the daemon there. It stops following, as at quitting, so
+/// what is left to wait for is the daemon ending.
+fn app_leaves(workspaces: &cate_desktop::DesktopWorkspaces) {
+    workspaces.computers().close();
 }
 
 async fn wait_for_runtime_reaping(host: &LocalWorkspaceHost) {
@@ -2200,6 +2213,7 @@ fn nested_workspace_open_reports_the_active_root_without_launching() {
         client.leave().await;
         client.persist().await.unwrap();
         drop(parent);
+        app_leaves(workspaces);
         wait_for_runtime_reaping(host).await;
 
         let mut child = Box::pin(workspaces.open(&nested)).await.unwrap();
@@ -2229,6 +2243,7 @@ fn nested_workspace_open_reports_the_active_root_without_launching() {
         client.leave().await;
         client.persist().await.unwrap();
         drop(child);
+        app_leaves(workspaces);
         wait_for_runtime_reaping(host).await;
         assert!(desktop.finish_exit().await.unwrap().is_empty());
     }));
@@ -2318,6 +2333,7 @@ fn first_open_trust_belongs_to_the_current_window_operation() {
         client.leave().await;
         client.persist().await.unwrap();
         drop(connection);
+        app_leaves(workspaces);
         wait_for_runtime_reaping(host).await;
         assert!(desktop.finish_exit().await.unwrap().is_empty());
     }));
@@ -2544,6 +2560,7 @@ fn deliberate_runtime_stop_requires_a_current_window_and_respects_shared_decline
             Some(&workspace.location())
         );
         drop(workspace);
+        app_leaves(workspaces);
         wait_for_runtime_reaping(host).await;
         assert!(desktop.finish_exit().await.unwrap().is_empty());
 
@@ -2564,6 +2581,7 @@ fn deliberate_runtime_stop_requires_a_current_window_and_respects_shared_decline
         client.leave().await;
         client.persist().await.unwrap();
         drop(resumed);
+        app_leaves(workspaces);
         wait_for_runtime_reaping(workspaces.host()).await;
         assert!(reopened.finish_exit().await.unwrap().is_empty());
     }));
@@ -2780,6 +2798,7 @@ fn approved_busy_update_restarts_the_selected_build_and_decline_keeps_running() 
         );
         assert_eq!(workspace.client().unwrap().state(), ReconnectState::Stopped);
         drop(workspace);
+        app_leaves(workspaces);
         wait_for_runtime_reaping(host).await;
         wait_for_runtime_reaping(&initial.0).await;
         assert!(desktop.finish_exit().await.unwrap().is_empty());
