@@ -25,6 +25,8 @@ mod boot;
 mod caller;
 mod capture;
 mod closed_agents;
+mod connected_editors;
+mod context;
 mod conversation;
 mod directories;
 pub(crate) use closed_agents::{KEPT as KEPT_AGENT, ReturnedAgent};
@@ -325,31 +327,12 @@ struct Entry {
     /// Its closed panel's agent was kept, or had none to keep.
     kept: bool,
 }
-/// The relation context to compile for the turn `agent` starts, unless the
-/// workspace turned relations off.
-fn relation_request(
-    inner: &Inner,
-    agent: &AgentEntry,
-) -> Option<crate::workspace::RelationContextRequest> {
-    inner
-        .settings
-        .panel_relations_enabled()
-        .then(|| crate::workspace::RelationContextRequest {
-            panel: agent.session.panel.clone(),
-            workspace_root: inner
-                ._endpoint
-                .paths()
-                .workspace()
-                .to_string_lossy()
-                .into_owned(),
-            delivered: agent.prompts.relation_delivered.clone(),
-        })
-}
 
 struct AgentEntry {
     session: cate_protocol::terminal_rpc::SessionId,
     activity: cate_model::AgentActivity,
     prompts: prompts::Queue,
+    context: context::Memory,
     boot: boot::Boot,
     /// Could take a prompt when its clients were last told.
     receivable: bool,
@@ -984,6 +967,7 @@ impl Inner {
                     session: caller.session.clone(),
                     activity,
                     prompts: prompts::Queue::default(),
+                    context: context::Memory::default(),
                     boot: boot::Boot::new(provider, false, None),
                     receivable: false,
                     confirm_interrupt: None,
@@ -1121,22 +1105,23 @@ impl Inner {
                     completion,
                     permission,
                     agent.hooks_issue(),
+                    (agent.context.pending, agent.context.sent_at),
                 ))
             })
         };
         let completions = || {
-            entries().filter_map(|(session, terminal, _, _, sequence, _, _)| {
+            entries().filter_map(|(session, terminal, _, _, sequence, ..)| {
                 sequence.map(|sequence| (session, terminal, sequence))
             })
         };
         let permissions = || {
-            entries().filter_map(|(session, terminal, _, _, _, permission, _)| {
+            entries().filter_map(|(session, terminal, _, _, _, permission, ..)| {
                 permission.map(|detail| (session, terminal, detail))
             })
         };
         let hooks_issues = || {
             entries()
-                .filter_map(|(session, terminal, _, _, _, _, issue)| {
+                .filter_map(|(session, terminal, _, _, _, _, issue, _)| {
                     issue.map(|issue| AgentHooksNotice {
                         terminal: TerminalResource {
                             session: session.clone(),
@@ -1153,14 +1138,15 @@ impl Inner {
             };
             let mut observed = entries();
             let unchanged = current.entries.iter().all(|entry| {
-                observed
-                    .next()
-                    .is_some_and(|(session, terminal, provider, status, _, _, _)| {
+                observed.next().is_some_and(
+                    |(session, terminal, provider, status, _, _, _, context)| {
                         &entry.session == session
                             && entry.terminal == terminal
                             && entry.provider == provider
                             && entry.status == status
-                    })
+                            && (entry.context_pending, entry.context_sent_at) == context
+                    },
+                )
             }) && observed.next().is_none();
             let mut observed_completions = completions();
             let completions_unchanged = current.turn_completions.iter().all(|completion| {
@@ -1194,11 +1180,13 @@ impl Inner {
                 current.cursor.revision = revision;
                 current.entries = entries()
                     .map(
-                        |(session, terminal, provider, status, _, _, _)| ActivityEntry {
+                        |(session, terminal, provider, status, _, _, _, context)| ActivityEntry {
                             session: session.clone(),
                             terminal,
                             provider,
                             status,
+                            context_pending: context.0,
+                            context_sent_at: context.1,
                         },
                     )
                     .collect();
@@ -1720,7 +1708,7 @@ impl TrustHandle {
                         && let Some(prompt) = payload["prompt"].as_str()
                         && cate_protocol::agent_rpc::valid_prompt_text(prompt)
                     {
-                        relation_panel = relation_request(inner, agent);
+                        relation_panel = context::Request::of(inner, agent);
                         if agent.prompts.plugin_takes_files() {
                             agent.prompts.set_opencode_text_files(true);
                             if agent.can_receive_prompt() {
@@ -1771,7 +1759,7 @@ impl TrustHandle {
                         transcript.watch_interrupt();
                     }
                     if reset {
-                        agent.prompts.relation_delivered = None;
+                        agent.context.reset();
                         agent.steps.clear();
                         agent.steps_since = step_time();
                     }
@@ -1809,7 +1797,7 @@ impl TrustHandle {
                         && provider != AgentProvider::OpenCode
                         && (provider != AgentProvider::Pi || pi_submit)
                     {
-                        relation_panel = relation_request(inner, agent);
+                        relation_panel = context::Request::of(inner, agent);
                     }
                     let agent = entry.agent.as_ref().expect("agent launch owns activity");
                     inner.edit_captures.observe(
@@ -1884,77 +1872,6 @@ impl TrustHandle {
         Ok(reply)
     }
 
-    /// The context the panel's relation graph makes, whatever its mode and
-    /// what was delivered (legacy `previewContext`). It edits nothing.
-    pub(crate) async fn preview_relation_context(
-        &self,
-        document: &crate::DocumentHandle,
-        panel: cate_model::PanelId,
-    ) -> Result<Option<String>, cate_protocol::RpcError> {
-        let unavailable = |_| cate_protocol::RpcError {
-            code: cate_protocol::RpcErrorCode::Gone,
-            message: "relation context is unavailable".into(),
-        };
-        let (enabled, root) = self
-            .process_work(|inner, _| {
-                (
-                    inner.settings.panel_relations_enabled(),
-                    inner
-                        ._endpoint
-                        .paths()
-                        .workspace()
-                        .to_string_lossy()
-                        .into_owned(),
-                )
-            })
-            .await
-            .map_err(unavailable)?;
-        if !enabled {
-            return Ok(None);
-        }
-        let snapshot = document
-            .snapshot()
-            .await
-            .map_err(|_| cate_protocol::RpcError {
-                code: cate_protocol::RpcErrorCode::Gone,
-                message: "relation context is unavailable".into(),
-            })?;
-        Ok(cate_model::relations::relation_context(
-            &snapshot.document,
-            &panel,
-            &root,
-            false,
-        ))
-    }
-
-    /// The relation context for a prompt the agent just took, recorded as
-    /// delivered for this conversation.
-    async fn consume_relation_context(
-        &self,
-        digest: [u8; 32],
-        peer: HookPeer,
-        request: crate::workspace::RelationContextRequest,
-        document: &crate::DocumentHandle,
-    ) -> Option<String> {
-        // A document that cannot take the edit leaves the prompt without
-        // context rather than failing the hook.
-        let Ok(Some(text)) = document.consume_relation_context(request).await else {
-            return None;
-        };
-        let recorded = text.clone();
-        // Recorded only when the agent is still this caller's; a busy
-        // worker leaves the next prompt to send the same context again.
-        let _ = self
-            .process_work_with_capacity(true, move |inner, state| {
-                if let Ok(entry) = agent_entry(inner, state, digest, peer)
-                    && let Some(agent) = &mut entry.agent
-                {
-                    agent.prompts.relation_delivered = Some(recorded);
-                }
-            })
-            .await;
-        Some(text)
-    }
     async fn caller_identity(
         &self,
         token: &cate_protocol::CallerToken,
@@ -2787,6 +2704,7 @@ impl TrustHandle {
                                 session,
                                 activity: cate_model::AgentActivity::new(provider),
                                 prompts,
+                                context: context::Memory::default(),
                                 boot: boot::Boot::new(provider, installed, codex_hooks.clone()),
                                 receivable: false,
                                 confirm_interrupt: None,
@@ -3396,6 +3314,30 @@ impl TrustHandle {
         work: impl FnOnce(&Inner, &mut State) -> T + Send + 'static,
     ) -> Result<T, TrustError> {
         self.process_work_with_capacity(true, work).await
+    }
+
+    /// Work of a driver that watches the processes. It takes the state and
+    /// not the worker, which refuses a request while it is busy.
+    pub(super) async fn driver_work<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Inner, &mut State) -> T + Send + 'static,
+    ) -> Result<T, TrustError> {
+        let inner = self.inner.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut state = inner.state.lock().map_err(|_| {
+                inner.block();
+                TrustError::Storage
+            })?;
+            if !inner.accepting.load(Ordering::Acquire) {
+                return Err(TrustError::Stopped);
+            }
+            Ok(work(&inner, &mut state))
+        })
+        .await
+        .map_err(|_| {
+            self.inner.block();
+            TrustError::Work
+        })?
     }
 
     pub(super) async fn process_work_with_capacity<T: Send + 'static>(

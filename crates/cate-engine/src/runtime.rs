@@ -80,7 +80,7 @@ impl EngineConfig {
         match (
             // A stop marker belongs to the folder's own socket; the machine
             // opens a workspace whenever a client asks for it.
-            match self.machine_socket {
+            match self.machine {
                 Some(_) => None,
                 None => {
                     cate_foundation::read_workspace_stop(&self.runtime).map_err(io::Error::other)?
@@ -98,9 +98,9 @@ impl EngineConfig {
                 ));
             }
         }
-        if let Some(machine) = &self.machine_socket {
+        if let Some(machine) = &self.machine {
             let activity = registry.lease(&self.runtime)?;
-            return Ok(self.endpoint(None, machine.clone(), epoch, activity));
+            return Ok(self.endpoint(None, machine.socket.clone(), epoch, activity));
         }
         let listener = match LocalListener::bind(&self.runtime.socket()) {
             Ok(listener) => listener,
@@ -178,27 +178,10 @@ impl RuntimeEndpoint {
         &self.caller_socket
     }
 
-    /// Whether this is the lease of a workspace the machine serves.
-    pub(crate) fn machine_hosted(&self) -> bool {
-        self.listener.is_none()
-    }
-
     #[cfg(target_os = "macos")]
     pub(crate) async fn bonjour(&self) -> Option<Bonjour> {
-        let helper = self.bonjour_helper.clone()?;
-        let workspace = self.paths.workspace().to_owned();
-        tokio::task::spawn_blocking(move || {
-            let checked = resolve_bonjour_helper(&helper, &workspace).ok()?;
-            // An installation leaf replaced by an alias requires fresh
-            // provisioning instead of silently changing executables.
-            if checked != helper {
-                return None;
-            }
-            Bonjour::new(checked).ok()
-        })
-        .await
-        .ok()
-        .flatten()
+        let outside = Some(self.paths.workspace().to_owned());
+        open_bonjour(self.bonjour_helper.clone()?, outside).await
     }
 
     /// Accept an OS-user-verified connection. Protocol/device admission must
@@ -212,6 +195,25 @@ impl RuntimeEndpoint {
             )),
         }
     }
+}
+
+/// The installed helper, which may not lie in `outside`.
+#[cfg(target_os = "macos")]
+pub(crate) async fn open_bonjour(helper: PathBuf, outside: Option<PathBuf>) -> Option<Bonjour> {
+    tokio::task::spawn_blocking(move || {
+        if let Some(outside) = outside {
+            let checked = resolve_bonjour_helper(&helper, &outside).ok()?;
+            // An installation leaf replaced by an alias requires fresh
+            // provisioning instead of silently changing executables.
+            if checked != helper {
+                return None;
+            }
+        }
+        Bonjour::new(helper).ok()
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 #[cfg(target_os = "macos")]

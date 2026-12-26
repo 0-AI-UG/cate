@@ -1,7 +1,5 @@
 mod document;
-pub(crate) use document::{
-    AGENT_START_CLIENT, GUARD_BUSY, RelationContextRequest, ReservedWorktrees,
-};
+pub(crate) use document::{AGENT_START_CLIENT, GUARD_BUSY, ReservedWorktrees};
 pub use document::{
     DocumentCommit, DocumentGuard, DocumentHandle, DocumentInitial, DocumentResumeSubscription,
     DocumentSubscription, DocumentTask, WorktreeBindingReservation,
@@ -21,7 +19,7 @@ mod settings;
 pub use settings::{SettingsView, WorkspaceSettings};
 mod power;
 pub(crate) mod tunnel;
-pub(crate) use power::{PowerHandle, PowerOwner};
+pub(crate) use power::{PowerHandle, PowerOwner, follow_demand};
 mod trust;
 pub(crate) use trust::CallerScope;
 pub(crate) use trust::CallerTargetError;

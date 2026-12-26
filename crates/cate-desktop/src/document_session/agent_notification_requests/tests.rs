@@ -21,6 +21,8 @@ fn activity(epoch: &EpochId, revision: u64) -> ActivitySnapshot {
             revision,
         },
         entries: vec![ActivityEntry {
+            context_pending: false,
+            context_sent_at: None,
             session: SessionId {
                 epoch: epoch.clone(),
                 panel: PanelId::new("agent").unwrap(),

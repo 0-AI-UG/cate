@@ -3,7 +3,7 @@
 mod layout;
 pub use layout::{
     ArrangedNode, CanvasArrangement, CanvasDirection, CanvasRelation, CanvasViewport,
-    ConnectionCurve, MountLinger, ResizeEdge, SharedBorderResize, SharedResizeMember,
+    ConnectionCurve, LineEnd, MountLinger, ResizeEdge, SharedBorderResize, SharedResizeMember,
     arrange_boxes, facing_side, nearest_port, node_at_connection_end, opposite, port,
     snap_node_origin, takes_connection,
 };

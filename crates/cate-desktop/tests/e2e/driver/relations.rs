@@ -58,7 +58,7 @@ impl App {
 
     /// Where the tab `name` is once the canvas has stood still for a while: a
     /// new panel's camera may start late.
-    fn settled(&mut self, name: &str) -> At {
+    pub(super) fn settled(&mut self, name: &str) -> At {
         let (mut last, mut same) = (None, 0);
         self.wait_for("the canvas to settle", |app| {
             std::thread::sleep(std::time::Duration::from_millis(100));
@@ -73,7 +73,7 @@ impl App {
         })
     }
 
-    fn move_to(&mut self, at: At) {
+    pub(super) fn move_to(&mut self, at: At) {
         self.mouse(MousePhase::Move, MouseButton::Left, at, 0);
     }
 
@@ -81,7 +81,7 @@ impl App {
         self.wait_element("AXButton", "Connect panel")
     }
 
-    fn shapes(&mut self) -> Vec<DrawnShape> {
+    pub(super) fn shapes(&mut self) -> Vec<DrawnShape> {
         let window = self.window().expect("a key window").id;
         self.driver.shapes(window).unwrap()
     }
@@ -177,26 +177,8 @@ impl App {
         })
     }
 
-    /// The box of the control in the middle of the line, while it shows.
-    fn midpoint_box(&mut self) -> Option<DrawnShape> {
-        let control = self.find("AXButton", "Remove connection")?;
-        let (x, y) = control.center();
-        self.shapes().into_iter().find(|shape| {
-            shape.kind == ShapeKind::Area
-                && shape.color.ends_with("cc")
-                && (shape.x + shape.width / 2.0 - x).abs() < 0.6
-                && (shape.y + shape.height / 2.0 - y).abs() < 0.6
-        })
-    }
-
-    fn wait_midpoint(&mut self, shown: bool) {
-        self.wait_for(&format!("the control to show: {shown}"), |app| {
-            (app.midpoint_box().is_some() == shown).then_some(())
-        });
-    }
-
     /// The curves in this color, as drawn on the canvas.
-    fn curves(&mut self, alpha: &str) -> Vec<DrawnShape> {
+    pub(super) fn curves(&mut self, alpha: &str) -> Vec<DrawnShape> {
         let shapes = self.shapes().into_iter();
         let curves =
             shapes.filter(|shape| shape.kind == ShapeKind::Path && shape.color.ends_with(alpha));
@@ -204,7 +186,7 @@ impl App {
     }
 
     /// The glow around the panel a drop would connect to.
-    fn outlined(&mut self) -> Vec<DrawnShape> {
+    pub(super) fn outlined(&mut self) -> Vec<DrawnShape> {
         let shapes = self.shapes().into_iter();
         let glows = shapes.filter(|shape| {
             shape.kind == ShapeKind::Shadow && shape.color.ends_with(DRAGGED) && shape.width > 60.0
@@ -516,15 +498,10 @@ fn a_line_lights_up_with_its_panels_under_the_pointer_and_for_either_selected_en
     assert_eq!(app.wait_line(true), lit);
     app.move_to((on_line.0 - 20.0 * zoom, on_line.1));
     assert_eq!(app.wait_line(false), idle);
-    // What flows into a panel lights up as well. A press on the line leaves
-    // the panel selected.
+    // What flows into a panel lights up as well.
     app.click("AXRadioButton", "Terminal");
     app.port();
     assert_eq!(app.wait_line(true), lit);
-    app.move_to(on_line);
-    app.press_at(MouseButton::Left, on_line);
-    std::thread::sleep(WHILE);
-    app.port();
     // On a panel that lies over it, the pointer is not on the line.
     app.click_canvas();
     app.move_to((line.x + 1.0, line.y - 4.0 * zoom));
@@ -533,53 +510,16 @@ fn a_line_lights_up_with_its_panels_under_the_pointer_and_for_either_selected_en
 }
 
 #[test]
-fn the_control_in_the_middle_of_a_line_bends_and_removes_the_connection() {
-    let mut app = App::start_connected("relation-midpoint");
-    let control = app.wait_element("AXButton", "Remove connection");
-    assert_eq!(control.help, "Click to remove, drag to bend");
-    app.wait_midpoint(false);
-    let middle = control.center();
-    let zoom = control.width / 18.0;
-    app.move_to((middle.0, middle.1 + 23.0 * zoom));
-    app.wait_midpoint(true);
-    app.move_to((middle.0, middle.1 + 26.0 * zoom));
-    app.wait_midpoint(false);
-    let before = app.relations();
-    let bent = (middle.0 + 30.0, middle.1 - 40.0);
-    app.move_to(middle);
-    app.wait_midpoint(true);
-    app.drag_and_hold(middle, bent);
-    app.wait_for("the line to follow the pointer", |app| {
-        let (x, y) = app.find("AXButton", "Remove connection")?.center();
-        ((x - bent.0).abs() < 1.0 && (y - bent.1).abs() < 1.0).then_some(())
+fn the_keyboard_removes_a_connection_at_its_middle() {
+    let mut app = App::start_connected("relation-remove");
+    app.wait_for("Tab to reach the line", |app| {
+        app.key("tab");
+        app.find("AXButton", "Remove connection")
+            .filter(|mark| mark.focused)
     });
-    std::thread::sleep(WHILE);
-    assert_eq!(app.relations(), before);
-    app.mouse(MousePhase::Up, MouseButton::Left, bent, 1);
-    let waypoint = |app: &mut App, bent: bool| {
-        app.wait_for(&format!("a saved waypoint: {bent}"), |app| {
-            let saved = app.relations();
-            (saved.len() == 1 && saved[0]["waypoint"].is_object() == bent).then_some(())
-        });
-    };
-    waypoint(&mut app, true);
-    app.key("cmd-z");
-    waypoint(&mut app, false);
-    // A click removes it at once.
-    app.wait_for("the line to go back", |app| {
-        let (x, y) = app.find("AXButton", "Remove connection")?.center();
-        ((x - middle.0).abs() < 1.0 && (y - middle.1).abs() < 1.0).then_some(())
-    });
-    app.move_to(middle);
-    app.wait_midpoint(true);
-    app.press_at(MouseButton::Left, middle);
+    app.key("enter");
     app.wait_relations(0);
     app.wait_gone("AXButton", "Remove connection");
-    app.key("cmd-z");
-    app.wait_relations(1);
-    app.wait_element("AXButton", "Remove connection");
-    app.key("shift-cmd-z");
-    app.wait_relations(0);
 }
 
 #[test]
@@ -594,12 +534,12 @@ fn relations_switched_off_hide_their_connections() {
         let switch = app.wait_for("the switch", |app| {
             app.elements()
                 .into_iter()
-                .find(|element| element.label == "Panel relations" && element.enabled)
+                .find(|element| element.label == "Context connections" && element.enabled)
         });
         app.press_at(MouseButton::Left, switch.center());
         app.wait_for("the saved switch", |app| {
             app.elements().into_iter().find(|element| {
-                element.label == "Panel relations"
+                element.label == "Context connections"
                     && element.enabled
                     && element.value != switch.value
             })

@@ -216,6 +216,8 @@ async fn check_permission(
     };
     wait_file(&provider_root.join("ready")).await;
     let entry = |status| agent::ActivityEntry {
+        context_pending: false,
+        context_sent_at: None,
         session: session.clone(),
         terminal,
         provider: AgentProvider::Codex,

@@ -140,7 +140,7 @@ async fn probe_automatic_compaction(seed_completed_turn: bool) -> (u64, u64) {
         for marker in ["start", "before-compact", "compacted"] {
             release(&workspace, marker).await;
             let activity = owner.request::<agent::Activity>(&()).await;
-            assert_eq!(activity.entries, [agent::ActivityEntry {
+            assert_eq!(activity.entries, [agent::ActivityEntry { context_pending: false, context_sent_at: None,
                 session: target.session.clone(), terminal: target.terminal, provider, status: AgentStatus::Running,
             }], "{marker}");
             assert!(activity.turn_completions.is_empty(), "{marker} settled the active turn early");

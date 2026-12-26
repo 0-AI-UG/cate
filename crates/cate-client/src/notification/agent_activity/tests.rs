@@ -30,6 +30,8 @@ fn snapshot(session: &SessionInfo, revision: u64, status: AgentStatus) -> Activi
             revision,
         },
         entries: vec![ActivityEntry {
+            context_pending: false,
+            context_sent_at: None,
             session: session.id.clone(),
             terminal: session.terminal.unwrap(),
             provider: AgentProvider::Codex,

@@ -10,13 +10,11 @@ const EXTERNAL: &str = "Agent wrote this";
 const UPDATED: &str = "User updated this";
 
 #[tokio::test]
-#[ignore = "gap: connected-opened-editor-relation-autosave"]
 async fn context_relation_autosaves_an_open_editor_and_keeps_external_edits_live() {
     connected_editor(Some("existing.txt")).await;
 }
 
 #[tokio::test]
-#[ignore = "gap: connected-untitled-editor-relation-draft"]
 async fn context_relation_materializes_an_untitled_editor_draft_and_promotes_it() {
     connected_editor(None).await;
 }
@@ -167,13 +165,22 @@ async fn connected_editor(opened: Option<&str>) {
             let connected = wait_for_snapshot(&mut snapshots, "confirmed Context relation", |s| {
                 matches!(&s.screen, Screen::Workspace { document: Some(d), .. }
                     if d.layout.as_ref().is_some_and(|layout| !layout.settling)
-                        && d.document.relations.get(&id) == Some(&relation))
+                        && d.document.relations.get(&id) == Some(&relation)
+                        // The runtime gives an untitled editor its draft.
+                        && d.document.panels[&panel].editor_file_path().is_some()
+                        && matches!(files_panel_test::panel_files(&s.screen, &panel), Some(FilesScreen::Editor(..))))
             }).await;
             let Screen::Workspace { document: Some(document), .. } = &connected.screen else {
                 unreachable!()
             };
             let files = files_panel_test::panel_files(&connected.screen, &panel);
             let working = document.document.panels[&panel].editor_file_path();
+            // An untitled panel showed Files until the draft gave it an Editor.
+            let typed = editor.is_some();
+            let editor = editor.or(match files {
+                Some(FilesScreen::Editor(editor, _)) => Some(*editor),
+                _ => None,
+            });
             let (Some(editor), Some(FilePath::Utf8(working))) = (editor, working) else {
                 return Err(format!(
                     "the committed Context relation left the untitled panel without an editable .cate/tmp draft (showing Files: {})",
@@ -186,6 +193,12 @@ async fn connected_editor(opened: Option<&str>) {
                 assert!(working.starts_with(".cate/tmp/"), "{working}");
             }
             let working = project.join(working);
+            if !typed {
+                let view = wait_for_editor(&mut snapshots, "the draft opens", editor, |view| {
+                    !view.busy && view.draft_basis.is_some()
+                }).await;
+                edit(editor, 1, &view, DRAFT);
+            }
             let act = |action| Request::CanvasFiles {
                 folder: folder.clone(), panel: panel.clone(),
                 intent: FilesIntent::Editor(editor, action),

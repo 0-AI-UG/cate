@@ -5,7 +5,7 @@ use super::{
         ObservedSavedCopy, OverwriteConfirmation, PreviewScope,
     },
     editor_markdown::DiagramFeedback,
-    editor_preview_resources::{PreviewImages, is_markdown},
+    editor_preview_resources::{PreviewImages, is_draft, is_markdown},
     repository::file_path_label,
 };
 use cate_client::{
@@ -187,7 +187,8 @@ impl EditorSession {
                 markdown_images: Arc::default(),
                 preview_scope: None,
                 diagram_feedback: None,
-                preview_visible: line.is_none() && is_markdown(&path),
+                // A draft stands for an untitled text, which is typed in.
+                preview_visible: line.is_none() && is_markdown(&path) && !is_draft(&path),
                 line,
                 column: None,
                 reveal_generation: 0,

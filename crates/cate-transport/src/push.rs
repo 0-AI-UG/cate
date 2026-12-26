@@ -51,8 +51,11 @@ mod tests {
 
     fn message() -> PushMessage {
         PushMessage {
-            runtime_id: "r".into(),
-            workspace: "w".into(),
+            machine_id: "r".into(),
+            workspace: cate_protocol::push::PushWorkspace {
+                id: "w".into(),
+                name: "cate".into(),
+            },
             kind: "k".into(),
             panel_id: None,
             title: "t".into(),

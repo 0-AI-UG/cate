@@ -317,9 +317,9 @@ pub(super) fn canvas(
         screen,
         folder,
         PANEL_RELATIONS,
-        "Panel relations",
-        "Connect panels and include their context in agent prompts. \
-         Existing relations are kept while off.",
+        "Context connections",
+        "Connect panels, notes, skills and areas so their context flows into agent prompts. \
+         Existing connections are kept while off.",
         cx,
     )
 }

@@ -528,6 +528,7 @@ glyphs! {
     TriangleAlert => "triangle-alert",
     Undo2 => "undo-2",
     Users => "users",
+    Waypoints => "waypoints",
     Wifi => "wifi",
     Wrench => "wrench",
 }

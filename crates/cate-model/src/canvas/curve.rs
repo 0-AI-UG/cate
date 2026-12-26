@@ -1,6 +1,6 @@
 //! The curve a connection is drawn as, and that placement keeps clear of.
 
-use crate::{Point, Rect, Relation, Side};
+use crate::{AreaPort, Point, Rect, Relation, RelationEnd, Side};
 
 /// Into how many pieces a curve is cut to ask where it runs.
 const STEPS: u32 = 32;
@@ -20,8 +20,9 @@ pub struct ConnectionCurve {
 }
 
 impl ConnectionCurve {
-    /// The curve of `relation` from one rect to another, on the sides it names
-    /// or those that are nearest to each other. `project` puts canvas points
+    /// The curve of `relation` between the rects of what it joins, on the
+    /// sides it names or those that are nearest to each other. An area is
+    /// passed from left to right, at its port. `project` puts canvas points
     /// where the curve is drawn, at `scale`.
     pub fn between(
         from: Rect,
@@ -30,11 +31,17 @@ impl ConnectionCurve {
         project: impl Fn(Point) -> Option<Point>,
         scale: f64,
     ) -> Option<Self> {
+        let end = |end: &RelationEnd, rect, side, passed| match end {
+            RelationEnd::Area { port, .. } => (area_port(rect, *port), Some(passed)),
+            _ => (rect, side),
+        };
+        let (from, from_side) = end(&relation.from, from, relation.from_side, Side::Right);
+        let (to, to_side) = end(&relation.to, to, relation.to_side, Side::Left);
         if distance(from.center(), to.center()) < 1.0 {
             return None;
         }
-        let (source, target) = anchors(from, relation.from_side)
-            .flat_map(|source| anchors(to, relation.to_side).map(move |target| (source, target)))
+        let (source, target) = anchors(from, from_side)
+            .flat_map(|source| anchors(to, to_side).map(move |target| (source, target)))
             .min_by(|(a, b), (c, d)| distance(a.at, b.at).total_cmp(&distance(c.at, d.at)))?;
         let start = project(source.at)?;
         let end = project(target.at)?;
@@ -108,14 +115,21 @@ impl ConnectionCurve {
 
     /// How far `at` is from the curve.
     pub fn distance_to(&self, at: Point) -> f64 {
-        let mut nearest = f64::INFINITY;
+        distance(self.nearest_to(at), at)
+    }
+
+    /// The point of the curve that is nearest to `at`.
+    pub fn nearest_to(&self, at: Point) -> Point {
+        let mut nearest = self.start;
         let mut last = self.start;
         for next in self.points().skip(1) {
             let (x, y) = (next.x - last.x, next.y - last.y);
             let length = (x * x + y * y).max(f64::MIN_POSITIVE);
             let part = ((at.x - last.x) * x + (at.y - last.y) * y) / length;
             let nearby = offset(last, Point { x, y }, part.clamp(0.0, 1.0));
-            nearest = nearest.min(distance(nearby, at));
+            if distance(nearby, at) < distance(nearest, at) {
+                nearest = nearby;
+            }
             last = next;
         }
         nearest
@@ -191,6 +205,22 @@ pub fn normal(side: Side) -> Point {
     Point { x, y }
 }
 
+/// Where relations meet an area, as an empty rect: In halfway down its left
+/// edge, Out halfway down its right one.
+pub fn area_port(area: Rect, port: AreaPort) -> Rect {
+    let side = match port {
+        AreaPort::In => Side::Left,
+        AreaPort::Out => Side::Right,
+    };
+    let Point { x, y } = beside(area, side, 0.0);
+    Rect {
+        x,
+        y,
+        width: 0.0,
+        height: 0.0,
+    }
+}
+
 /// Where a port or a connection's end sits: `gap` outside the middle of
 /// `rect`'s edge on `side`.
 pub fn beside(rect: Rect, side: Side, gap: f64) -> Point {
@@ -253,6 +283,68 @@ fn blend(parts: [(Point, f64); 3]) -> Point {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_enters_an_area_on_its_left_and_leaves_it_on_its_right() {
+        let rect = |x, y, width, height| Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        let area = |port| RelationEnd::Area {
+            id: crate::AreaId::new("area").unwrap(),
+            port,
+        };
+        let note = RelationEnd::Note {
+            id: crate::NoteId::new("note").unwrap(),
+        };
+        // The sides a line names count for panels, notes and skills only.
+        let line = |from, to| Relation {
+            from,
+            to,
+            from_side: Some(Side::Top),
+            to_side: Some(Side::Top),
+            waypoint: None,
+        };
+        let (area_at, note_at) = (rect(100.0, 0.0, 400.0, 200.0), rect(700.0, 0.0, 40.0, 40.0));
+        let curve = |from, to, line: &Relation| {
+            ConnectionCurve::between(from, to, line, Some, 1.0).unwrap()
+        };
+        let into = curve(note_at, area_at, &line(note, area(AreaPort::In)));
+        assert_eq!(into.start, Point { x: 720.0, y: 0.0 });
+        assert_eq!(into.arrow[0], Point { x: 100.0, y: 100.0 });
+        assert!(into.arrow[1].x < 100.0);
+        // Also a line that comes from inside to the way out.
+        let out = curve(
+            area_at,
+            note_at,
+            &line(area(AreaPort::Out), area(AreaPort::In)),
+        );
+        assert_eq!(out.start, Point { x: 500.0, y: 100.0 });
+        assert!(out.segments[0][0].x > 500.0);
+    }
+
+    #[test]
+    fn the_nearest_point_of_a_curve_lies_on_it() {
+        let line = Relation {
+            from: crate::PanelId::new("a").unwrap().into(),
+            to: crate::PanelId::new("b").unwrap().into(),
+            from_side: None,
+            to_side: None,
+            waypoint: None,
+        };
+        let rect = |x| Rect {
+            x,
+            y: 0.0,
+            width: 40.0,
+            height: 40.0,
+        };
+        let curve = ConnectionCurve::between(rect(0.0), rect(200.0), &line, Some, 1.0).unwrap();
+        let near = curve.nearest_to(Point { x: 90.0, y: 26.0 });
+        assert!((near.x - 90.0).abs() < 1e-6 && (near.y - 20.0).abs() < 1e-6);
+        assert_eq!(curve.nearest_to(Point { x: -50.0, y: 20.0 }), curve.start);
+    }
 
     #[test]
     fn the_arrowhead_points_into_the_side_the_target_is_entered_by() {

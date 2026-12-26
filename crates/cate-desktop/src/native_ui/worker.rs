@@ -569,6 +569,13 @@ pub(super) enum Request {
         agent: cate_protocol::external_api::TerminalResource,
         text: String,
     },
+    /// A new editor with what the agent of `panel` would get as context.
+    PreviewContext {
+        folder: DesktopWorkspace,
+        epoch: EpochId,
+        panel: PanelId,
+        operation: Box<cate_model::Operation>,
+    },
     /// A new terminal whose agent reviews the recorded edits of `scope`.
     ReviewWithAgent {
         folder: DesktopWorkspace,
@@ -3440,6 +3447,20 @@ impl Owner {
                                 .err(),
                             Err(refused) => Some(refused),
                         };
+                    }
+                }
+                Some(Request::PreviewContext {
+                    folder: requested,
+                    epoch,
+                    panel,
+                    operation,
+                }) if requested == folder => {
+                    if let Some(client) = connection.client_mut() {
+                        notice = super::layout_session::preview_context(
+                            client, &epoch, panel, *operation,
+                        )
+                        .await
+                        .err();
                     }
                 }
                 Some(Request::WatchAgentSetup {

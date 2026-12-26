@@ -12,9 +12,13 @@ use crate::native_ui::{
 };
 use cate_desktop::AgentNotificationSnapshot;
 use cate_model::{
-    AgentProvider, AgentStatus, PanelId,
-    relations::{RelationContextMode, context_panels},
+    AgentProvider, AgentStatus, EDITOR_DEFINITION, PanelId, RelationId,
+    relations::{
+        FlowContent, FlowSource, RelationContextMode, context_receivers, context_sources,
+        panel_reference,
+    },
 };
+use cate_protocol::{agent_rpc::ActivityEntry, terminal_screen::Cursor};
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, App, Bounds, Context, Hsla, IntoElement, MouseDownEvent,
     Pixels, Point, Role, ScrollHandle, SharedString, Window, canvas,
@@ -28,8 +32,8 @@ use gpui_kit::{
 };
 use std::{sync::Arc, time::Duration};
 
-/// The terminal a connected panel's reference goes to, and its text.
-type PanelReference = (PanelId, cate_protocol::terminal_screen::Cursor, String);
+/// How long the footer says that context went.
+const SENT_SHOWN: Duration = Duration::from_secs(4);
 
 /// The overlay card's alert when Review could not open.
 const CHANGES_FAILED: &str = "Could not open agent changes";
@@ -57,6 +61,78 @@ pub(in crate::native_ui) fn panel_agent(
 const FADE: f32 = 28.0;
 
 /// A row that scrolls sideways when it does not fit, also with a plain wheel.
+/// What a click on a chip of the footer writes at the prompt.
+#[derive(Clone)]
+struct Chip {
+    /// Of its own in the footer.
+    key: String,
+    glyph: Glyph,
+    title: String,
+    label: String,
+    hint: String,
+    text: String,
+    /// "Insert reference", or "Insert text" of a note.
+    insert: &'static str,
+    /// The panel it stands for, to reveal.
+    panel: Option<PanelId>,
+    /// The line it has of its own, and whether that brings others too. What
+    /// comes through an area is disconnected there.
+    line: Option<(RelationId, bool)>,
+}
+
+impl Chip {
+    fn panel(id: &PanelId, panel: &cate_model::Panel, root: &str) -> Self {
+        let title = panel.title.clone();
+        Self {
+            key: id.as_str().to_owned(),
+            glyph: super::surface_picker::kind_glyph(panel.kind),
+            label: format!("Insert reference to {title}"),
+            hint: format!("Insert a reference to {title} at the prompt. Right-click for more."),
+            text: panel_reference(id, panel, root),
+            insert: "Insert reference",
+            panel: Some(id.clone()),
+            line: None,
+            title,
+        }
+    }
+
+    fn source(source: &FlowSource<'_>, line: Option<RelationId>, root: &str) -> Self {
+        let name = source.name().to_owned();
+        let chip = match source.content {
+            FlowContent::Panel { id, panel } => Self::panel(id, panel, root),
+            FlowContent::Note { text, .. } => Self {
+                key: source.key(),
+                glyph: Glyph::StickyNote,
+                label: format!("Insert note {name}"),
+                hint: "Insert the text of this note at the prompt. Right-click for more.".into(),
+                // A line break would send the prompt.
+                text: text.split_whitespace().collect::<Vec<_>>().join(" ") + " ",
+                insert: "Insert text",
+                panel: None,
+                line: None,
+                title: name,
+            },
+            FlowContent::Skill(skill) => Self {
+                key: source.key(),
+                glyph: Glyph::Puzzle,
+                label: format!("Insert reference to skill {skill}"),
+                hint: format!(
+                    "Insert a reference to the skill {skill} at the prompt. Right-click for more."
+                ),
+                text: format!("the skill \"{skill}\" (.cate/skills/{skill}/SKILL.md) "),
+                insert: "Insert reference",
+                panel: None,
+                line: None,
+                title: name,
+            },
+        };
+        Self {
+            line: line.map(|line| (line, source.shared)),
+            ..chip
+        }
+    }
+}
+
 /// Instead of a scrollbar, an edge that hides more fades into `surface`.
 #[derive(IntoElement)]
 struct SideScroll {
@@ -122,13 +198,14 @@ impl WorkspaceCanvas {
     /// The terminal's agent status line under its output (legacy
     /// `AgentStatusLine`), shown while the panel has something to show: how
     /// connected context goes (a click previews it, a right click opens the
-    /// modes), each panel whose context it gets (a click pastes its
-    /// reference, a right click reveals or disconnects it), a hooks warning
+    /// modes), each panel, note and skill whose context it gets and after an
+    /// arrow each terminal that gets its own (a click pastes its reference, a
+    /// right click reveals or disconnects it), a hooks warning
     /// (opens agent settings) and the lines its agent changed (opens Review).
     pub(super) fn agent_status_line(
         &self,
         panel: &PanelId,
-        surface: Option<(&PanelId, &cate_protocol::terminal_screen::Cursor)>,
+        surface: Option<(&PanelId, &Cursor)>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         use cate_protocol::agent_rpc::AgentHooksIssue;
@@ -173,12 +250,9 @@ impl WorkspaceCanvas {
                 ),
             })
         });
-        let connected = if self.relations_enabled {
-            context_panels(&self.document, panel)
-        } else {
-            Default::default()
-        };
-        if hooks.is_none() && lines.is_none() && connected.is_empty() {
+        let (connected, receivers) = self.connection_chips(panel);
+        let any = !connected.is_empty() || !receivers.is_empty();
+        if hooks.is_none() && lines.is_none() && !any {
             return None;
         }
         let mode = self
@@ -187,7 +261,6 @@ impl WorkspaceCanvas {
             .get(panel)
             .map_or(RelationContextMode::Auto, RelationContextMode::of);
         let theme = cx.cate().app.clone();
-        let preview = self.agent_context_preview.as_ref() == Some(panel);
         let id = panel.as_str().to_owned();
         let mut line = div()
             .id(format!("agent-status-line-{id}"))
@@ -207,108 +280,37 @@ impl WorkspaceCanvas {
             .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
                 cx.stop_propagation()
             });
-        if !connected.is_empty() {
-            let label = if entry.is_some() {
-                format!("Connected context: {}", mode.label())
-            } else {
-                "Preview context".into()
-            };
-            let (modes, previewed) = (panel.clone(), panel.clone());
-            line = line.child(
-                div()
-                    .on_mouse_down(
-                        gpui_kit::MouseButton::Right,
-                        cx.listener(move |view, event: &MouseDownEvent, window, cx| {
-                            view.open_context_modes(&modes, mode, event.position, window, cx);
-                        }),
-                    )
-                    .child(bind_button_action(
-                        Button::new(format!("agent-status-context-{id}"))
-                            .ghost()
-                            .xsmall()
-                            .accessibility_label(label)
-                            .tip("Preview context. Right-click for modes")
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(ui_px(5.0))
-                                    .child(
-                                        design::icon(Glyph::FileText)
-                                            .size(ui_px(12.0))
-                                            .text_color(theme.text_muted),
-                                    )
-                                    .when(entry.is_some(), |row| {
-                                        row.child(
-                                            div().text_color(theme.text_muted).child(mode.label()),
-                                        )
-                                    }),
-                            ),
-                        cx,
-                        move |view, _, cx| {
-                            cx.stop_propagation();
-                            view.agent_context_preview = Some(previewed.clone());
-                            cx.notify();
-                        },
-                    )),
-            );
-            let mut panels = SideScroll::new(format!("agent-status-panels-{id}"), theme.surface[1]);
-            for target in &connected {
-                let Some(record) = self.document.panels.get(target) else {
-                    continue;
-                };
-                let title = record.title.clone();
-                let reference = surface.map(|(terminal, cursor)| {
-                    (
-                        terminal.clone(),
-                        cursor.clone(),
-                        cate_model::relations::panel_reference(
-                            target,
-                            record,
-                            self.workspace_root().unwrap_or(""),
-                        ),
-                    )
-                });
-                let (owner, menu) = (panel.clone(), target.clone());
-                let inserted = reference.clone();
-                panels.children.push(
-                    div()
-                        .flex_none()
-                        .max_w(ui_px(160.0))
-                        .on_mouse_down(
-                            gpui_kit::MouseButton::Right,
-                            cx.listener(move |view, event: &MouseDownEvent, window, cx| {
-                                view.open_connected_menu(
-                                    &owner,
-                                    &menu,
-                                    inserted.clone(),
-                                    event.position,
-                                    window,
-                                    cx,
-                                );
-                            }),
-                        )
-                        .child(bind_button_action(
-                            Button::new(format!("agent-status-panel-{id}-{}", target.as_str()))
-                                .ghost()
-                                .xsmall()
-                                .accessibility_label(format!("Insert reference to {title}"))
-                                .tip(format!(
-                                    "Insert a reference to {title} at the prompt. Right-click for more."
-                                ))
-                                .child(div().truncate().child(title.clone())),
-                            cx,
-                            move |view, _, cx| {
-                                cx.stop_propagation();
-                                if let Some((panel, cursor, text)) = &reference {
-                                    view.insert_panel_reference(panel, cursor, text);
-                                }
-                            },
-                        ))
-                        .into_any_element(),
-                );
+        if any {
+            line = line.child(self.context_control(panel, entry, mode, cx));
+            let mut chips = SideScroll::new(format!("agent-status-panels-{id}"), theme.surface[1]);
+            let terminal = surface.map(|(terminal, cursor)| (terminal.clone(), cursor.clone()));
+            for chip in connected {
+                chips
+                    .children
+                    .push(self.connection_chip(&id, chip, terminal.clone(), cx));
             }
-            line = line.child(panels);
+            if !receivers.is_empty() {
+                let arrow = div()
+                    .id(format!("agent-status-flows-{id}"))
+                    .role(Role::Image)
+                    .aria_label("Flows to")
+                    .flex_none()
+                    .px(ui_px(4.0))
+                    .tip("The context of this panel flows to")
+                    .child(
+                        design::icon(Glyph::ArrowRight)
+                            .size(ui_px(12.0))
+                            .text_color(theme.text_muted),
+                    );
+                chips.children.push(arrow.into_any_element());
+            }
+            for mut chip in receivers {
+                chip.key = format!("to-{}", chip.key);
+                chips
+                    .children
+                    .push(self.connection_chip(&id, chip, terminal.clone(), cx));
+            }
+            line = line.child(chips);
         }
         line = line.child(div().flex_1());
         if let Some((label, tooltip)) = hooks {
@@ -384,24 +386,148 @@ impl WorkspaceCanvas {
                 },
             ));
         }
-        let card = preview.then(|| self.context_preview(panel, cx));
-        Some(
-            div()
-                .relative()
-                .flex_none()
-                .child(line)
-                .children(card)
-                .into_any_element(),
-        )
+        Some(line.into_any_element())
     }
 
-    /// Pastes a panel reference at the terminal's prompt.
-    fn insert_panel_reference(
-        &mut self,
+    /// What gives context to `panel` and the panels its own goes to; nothing
+    /// while relations are off.
+    fn connection_chips(&self, panel: &PanelId) -> (Vec<Chip>, Vec<Chip>) {
+        if !self.relations_enabled {
+            return Default::default();
+        }
+        let root = self.workspace_root().unwrap_or("");
+        let here = panel.clone().into();
+        let sources = context_sources(&self.document, panel);
+        let sources = sources.iter().map(|source| {
+            let line = self.document.relation_between(&source.end, &here);
+            Chip::source(source, line.map(|(line, _)| line.clone()), root)
+        });
+        let receivers = context_receivers(&self.document, panel).into_iter();
+        let receivers = receivers.filter_map(|id| {
+            let record = self.document.panels.get(&id)?;
+            Some(Chip::panel(&id, record, root))
+        });
+        (sources.collect(), receivers.collect())
+    }
+
+    /// How context goes with the next prompt; without an agent only the
+    /// preview of it.
+    fn context_control(
+        &self,
         panel: &PanelId,
-        cursor: &cate_protocol::terminal_screen::Cursor,
-        text: &str,
-    ) {
+        entry: Option<&ActivityEntry>,
+        mode: RelationContextMode,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.cate().app.clone();
+        let sent = entry.is_some_and(|_| self.context_sent.contains_key(panel));
+        let (text, color, mark) = if sent {
+            ("Sent", theme.git_added, theme.git_added)
+        } else if entry.is_some_and(|entry| entry.context_pending) {
+            ("Next message", theme.accent, theme.accent)
+        } else {
+            (mode.label(), theme.text_muted, theme.accent)
+        };
+        let (label, hint) = match entry {
+            Some(_) => (
+                format!("Connected context: {text}"),
+                "Preview context. Right-click for modes",
+            ),
+            None => ("Preview context".into(), "Preview context"),
+        };
+        let glyph = match entry {
+            Some(_) => design::icon(Glyph::Waypoints).text_color(mark),
+            None => design::icon(Glyph::FileText).text_color(theme.text_muted),
+        };
+        let (modes, previewed) = (panel.clone(), panel.clone());
+        div()
+            .when(entry.is_some(), |control| {
+                control.on_mouse_down(
+                    gpui_kit::MouseButton::Right,
+                    cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                        view.open_context_modes(&modes, mode, event.position, window, cx);
+                    }),
+                )
+            })
+            .child(bind_button_action(
+                Button::new(format!("agent-status-context-{}", panel.as_str()))
+                    .ghost()
+                    .xsmall()
+                    .accessibility_label(label)
+                    .tip(hint)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(ui_px(5.0))
+                            .child(glyph.size(ui_px(12.0)))
+                            .when(entry.is_some(), |row| {
+                                row.child(div().text_color(color).child(text))
+                            }),
+                    ),
+                cx,
+                move |view, window, cx| {
+                    cx.stop_propagation();
+                    view.preview_context(&previewed, window, cx);
+                },
+            ))
+            .into_any_element()
+    }
+
+    /// Something this panel is connected to: a click writes it at the prompt,
+    /// a right click has more.
+    fn connection_chip(
+        &self,
+        id: &str,
+        chip: Chip,
+        terminal: Option<(PanelId, Cursor)>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let muted = cx.cate().app.text_muted;
+        let (menu, at) = (chip.clone(), terminal.clone());
+        let text = chip.text;
+        div()
+            .flex_none()
+            .max_w(ui_px(160.0))
+            .on_mouse_down(
+                gpui_kit::MouseButton::Right,
+                cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                    view.open_connected_menu(menu.clone(), at.clone(), event.position, window, cx);
+                }),
+            )
+            .child(bind_button_action(
+                Button::new(format!("agent-status-panel-{id}-{}", chip.key))
+                    .ghost()
+                    .xsmall()
+                    .accessibility_label(chip.label)
+                    .tip(chip.hint)
+                    .child(
+                        div()
+                            .flex()
+                            .min_w_0()
+                            .items_center()
+                            .gap(ui_px(5.0))
+                            .child(
+                                design::icon(chip.glyph)
+                                    .flex_none()
+                                    .size(ui_px(12.0))
+                                    .text_color(muted),
+                            )
+                            .child(div().min_w_0().truncate().child(chip.title)),
+                    ),
+                cx,
+                move |view, _, cx| {
+                    cx.stop_propagation();
+                    if let Some((panel, cursor)) = &terminal {
+                        view.insert_at_prompt(panel, cursor, &text);
+                    }
+                },
+            ))
+            .into_any_element()
+    }
+
+    /// Pastes text at the terminal's prompt.
+    fn insert_at_prompt(&mut self, panel: &PanelId, cursor: &Cursor, text: &str) {
         if let Some(input) =
             crate::native_ui::terminal_keys::TerminalInput::paste_text(text.to_owned())
         {
@@ -452,52 +578,45 @@ impl WorkspaceCanvas {
         );
     }
 
-    /// A connected panel's menu: insert its reference, reveal it, and
-    /// disconnect a direct one.
+    /// The menu of something connected: write it at the prompt, reveal a
+    /// panel, and disconnect what has a line of its own.
     fn open_connected_menu(
         &self,
-        panel: &PanelId,
-        target: &PanelId,
-        reference: Option<PanelReference>,
+        chip: Chip,
+        terminal: Option<(PanelId, Cursor)>,
         at: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         cx.stop_propagation();
-        let reveal = target.clone();
-        let enabled = reference.is_some();
-        let mut groups = vec![vec![
-            MenuRow::new(
-                "insert",
-                "Insert reference",
-                cx.listener(move |view, _: &Picked, _, _| {
-                    if let Some((panel, cursor, text)) = &reference {
-                        view.insert_panel_reference(panel, cursor, text);
-                    }
-                }),
-            )
-            .enabled(enabled),
-            MenuRow::new(
-                "reveal",
-                "Reveal panel",
-                cx.listener(move |view, _: &Picked, window, cx| {
-                    view.reveal_panel(&reveal, window, cx);
-                }),
-            ),
-        ]];
-        // A panel reached through an area is disconnected there.
-        let (from, to) = (target.clone().into(), panel.clone().into());
-        if let Some((relation, _)) = self.document.relation_between(&from, &to) {
-            let relation = relation.clone();
+        let (enabled, text) = (terminal.is_some(), chip.text);
+        let insert = cx.listener(move |view, _: &Picked, _, _| {
+            if let Some((panel, cursor)) = &terminal {
+                view.insert_at_prompt(panel, cursor, &text);
+            }
+        });
+        let mut rows = vec![MenuRow::new("insert", chip.insert, insert).enabled(enabled)];
+        if let Some(panel) = chip.panel {
+            let reveal = cx.listener(move |view, _: &Picked, window, cx| {
+                view.reveal_panel(&panel, window, cx);
+            });
+            rows.push(MenuRow::new("reveal", "Reveal panel", reveal));
+        }
+        let mut groups = vec![rows];
+        if let Some((line, shared)) = chip.line {
+            let label = match shared {
+                true => "Disconnect the Whole List",
+                false => "Disconnect",
+            };
             groups.push(vec![MenuRow::new(
                 "disconnect",
-                "Disconnect",
-                cx.listener(move |view, _: &Picked, _, _| view.remove_connection(&relation)),
+                label,
+                cx.listener(move |view, _: &Picked, _, _| view.remove_connection(&line)),
             )]);
         }
         show_menu(
             Menu {
-                id: format!("agent-status-panel-{}", target.as_str()).into(),
+                id: format!("agent-status-panel-{}", chip.key).into(),
                 label: "Connected panel".into(),
                 groups,
                 at: At::Pointer(at),
@@ -507,46 +626,28 @@ impl WorkspaceCanvas {
         );
     }
 
-    /// What flows into the panel, as its agent would get it.
-    fn context_preview(&self, panel: &PanelId, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.cate().app.clone();
-        let text = cate_model::relations::relation_context(
-            &self.document,
-            panel,
-            self.workspace_root().unwrap_or(""),
-            false,
-        )
-        .unwrap_or_else(|| "No panels are connected.".into());
-        div()
-            .id(format!("agent-status-card-{}", panel.as_str()))
-            .absolute()
-            .bottom(ui_px(28.0))
-            .left(ui_px(4.0))
-            .max_w(ui_px(480.0))
-            .p(ui_px(5.0))
-            .rounded(ui_px(10.0))
-            .border_1()
-            .border_color(design::dialog_border())
-            .bg(theme.surface[2])
-            .text_color(theme.text_secondary)
-            .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
-                cx.stop_propagation()
-            })
-            .on_mouse_down_out(cx.listener(|view, _, _, cx| {
-                view.agent_context_preview = None;
-                cx.notify();
-            }))
-            .role(Role::Dialog)
-            .aria_label("Connected context")
-            .child(
-                div()
-                    .px_1()
-                    .font_family("Menlo")
-                    .text_size(ui_px(11.0))
-                    .whitespace_normal()
-                    .children(text.lines().map(|line| div().child(line.to_owned()))),
-            )
-            .into_any_element()
+    /// Opens what the agent of `panel` would get now in an editor beside it.
+    fn preview_context(&mut self, panel: &PanelId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(epoch) = self.editable_epoch().cloned() else {
+            return;
+        };
+        let worktree = self.ready_worktree(panel);
+        let source = panel.clone();
+        let create = move |view: &Self, mut operation: cate_model::Operation| {
+            if let cate_model::Operation::CreatePanel { panel, .. } = &mut operation {
+                panel.title = "Context.md".into();
+            }
+            let request = Request::PreviewContext {
+                folder: view.folder.clone(),
+                epoch,
+                panel: source,
+                operation: Box::new(operation),
+            };
+            view.requests.try_send(request).is_ok()
+        };
+        self.layout_send_failed =
+            !self.open_beside(&EDITOR_DEFINITION, panel, worktree, create, window, cx);
+        cx.notify();
     }
 
     fn set_relation_context_mode(&mut self, panel: &PanelId, mode: RelationContextMode) {
@@ -586,8 +687,43 @@ impl WorkspaceCanvas {
             _ => false,
         };
         if !same {
+            self.note_sent_context(activity.as_deref(), cx);
             self.agent_activity = activity;
             cx.notify();
+        }
+    }
+
+    /// Says for a moment that context went with a prompt.
+    fn note_sent_context(
+        &mut self,
+        activity: Option<&AgentNotificationSnapshot>,
+        cx: &mut Context<Self>,
+    ) {
+        let sent = |snapshot: Option<&AgentNotificationSnapshot>, panel: &PanelId| {
+            let mut entries = snapshot?.activity.entries.iter();
+            let entry = entries.find(|entry| &entry.session.panel == panel)?;
+            Some(entry.context_sent_at)
+        };
+        let entries = activity.map_or(&[][..], |activity| &activity.activity.entries);
+        for entry in entries {
+            let panel = &entry.session.panel;
+            // An agent seen for the first time got its context before.
+            let before = sent(self.agent_activity.as_deref(), panel);
+            if entry.context_sent_at.is_none()
+                || before.is_none_or(|before| before == entry.context_sent_at)
+            {
+                continue;
+            }
+            let shown = panel.clone();
+            let timer = cx.background_executor().timer(SENT_SHOWN);
+            let hide = cx.spawn(async move |view, cx| {
+                timer.await;
+                let _ = view.update(cx, |view, cx| {
+                    view.context_sent.remove(&shown);
+                    cx.notify();
+                });
+            });
+            self.context_sent.insert(panel.clone(), hide);
         }
     }
 
@@ -693,6 +829,8 @@ mod tests {
     #[test]
     fn panel_agent_follows_only_the_current_terminal() {
         let entry = |panel, terminal| ActivityEntry {
+            context_pending: false,
+            context_sent_at: None,
             session: session(panel, 1),
             terminal,
             provider: AgentProvider::Codex,
@@ -745,6 +883,8 @@ mod tests {
 
         snapshot.activity.entries.remove(0);
         snapshot.activity.entries.push(ActivityEntry {
+            context_pending: false,
+            context_sent_at: None,
             session: session("agent", 2),
             terminal: 8,
             provider: AgentProvider::ClaudeCode,

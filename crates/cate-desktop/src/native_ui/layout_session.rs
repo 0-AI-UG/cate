@@ -361,6 +361,30 @@ pub(super) fn connect_new_surface(
         .map_err(|_| "The connection could not be queued.")
 }
 
+/// Opens a new editor on a draft with the context the agent of `panel` would
+/// get. Without any nothing opens.
+pub(super) async fn preview_context(
+    client: &mut LocalReconnectSession,
+    epoch: &EpochId,
+    panel: PanelId,
+    mut operation: Operation,
+) -> Result<(), String> {
+    let file = client.preview_context(panel).await?;
+    let Some(file) = file.filter(|_| editable_epoch(client) == Some(epoch)) else {
+        return Ok(());
+    };
+    if let Operation::CreatePanel { panel, .. } = &mut operation {
+        let file = serde_json::to_value(file).map_err(|error| error.to_string())?;
+        panel.fields.insert("filePath".into(), file);
+    }
+    let batch = Batch {
+        operations: vec![operation],
+        discard: Default::default(),
+    };
+    let sent = client.submit(batch).map(drop);
+    sent.map_err(|_| "Could not open the sent context preview.".into())
+}
+
 #[cfg(test)]
 mod phase2_desktop_dock_rename;
 #[cfg(test)]

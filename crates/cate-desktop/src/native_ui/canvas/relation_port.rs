@@ -3,20 +3,21 @@
 //! the pointer shows its dot, once the pointer is within reach and no button
 //! is held. A press on it starts a connection (`relation_drag`). Every length
 //! here is in canvas units, so the port grows and shrinks with its panel.
+//! Areas show their two ports always, notes theirs under the pointer.
 
-use super::{WorkspaceCanvas, relations::list_panels};
+use super::{WorkspaceCanvas, relation_drag::port_rect, relations::list_targets};
 use crate::native_ui::design::{ActiveCateTheme, At, Tipped};
 use cate_desktop::{nearest_port, port};
-use cate_model::{NodeId, PanelId, Point, Rect, Side};
+use cate_model::{AreaPort, NodeId, Point, Rect, RelationEnd, Side, canvas::largest_first};
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, Bounds, BoxShadow, ClickEvent, Context, CursorStyle,
-    DispatchPhase, FocusHandle, MouseButton, MouseMoveEvent, Pixels, Window, base::Button, canvas,
-    div, point, prelude::*, px, size,
+    DispatchPhase, FocusHandle, MouseButton, MouseMoveEvent, Pixels, SharedString, StyleRefinement,
+    Window, base::Button, canvas, div, point, prelude::*, px, size,
 };
 use std::time::Duration;
 
 /// The port's button and the dot in it.
-const BUTTON: f32 = 20.0;
+pub(super) const BUTTON: f32 = 20.0;
 const DOT: f32 = 8.0;
 /// How much larger the dot is under the pointer or with the keyboard on it.
 const RAISED: f32 = 1.25;
@@ -34,12 +35,12 @@ pub(super) struct RelationPort {
 
 impl WorkspaceCanvas {
     /// The focused node and its panel, when a connection can start there.
-    pub(super) fn relation_source(&self) -> Option<(NodeId, PanelId)> {
+    fn relation_source(&self) -> Option<(NodeId, RelationEnd)> {
         if self.dock_state.only_selected || self.gesture_active() {
             return None;
         }
         let node = self.sole_node()?;
-        let panel = self.shown_panel_of(node)?;
+        let panel = self.shown_panel_of(node)?.into();
         self.may_connect(&panel).then(|| (node.clone(), panel))
     }
 
@@ -185,7 +186,15 @@ impl WorkspaceCanvas {
                     port.occlude()
                         .cursor(CursorStyle::Crosshair)
                         .tip(hint)
-                        .on_mouse_down(MouseButton::Left, cx.listener(Self::begin_relation_drag))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|view, event, window, cx| {
+                                if let Some((node, panel)) = view.relation_source() {
+                                    let port = view.port_bounds(&node, window);
+                                    view.begin_relation_drag(panel, port, event, window, cx);
+                                }
+                            }),
+                        )
                 })
                 .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
                     if event.is_keyboard()
@@ -204,26 +213,142 @@ impl WorkspaceCanvas {
         )
     }
 
-    /// Lists the panels `panel` can connect to under its port; nothing opens
-    /// without one.
+    /// The ports of the areas, over the lines so one with lines can still be
+    /// pressed; none while relations are off.
+    pub(super) fn render_area_ports(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+        let Some(canvas) = self.canvas() else {
+            return Vec::new();
+        };
+        let areas = largest_first(&canvas.areas).into_iter();
+        areas
+            .flat_map(|(id, area)| {
+                [AreaPort::In, AreaPort::Out].map(|port| {
+                    let end = RelationEnd::Area {
+                        id: id.clone(),
+                        port,
+                    };
+                    let label = match port {
+                        AreaPort::In => "Context into this area. Drag to or from it to connect",
+                        AreaPort::Out => "Context out of this area. Drag to or from it to connect",
+                    };
+                    let item = cate_model::CanvasItemId::Area { id: id.clone() };
+                    let rect = port_rect(self.live_item_rect(&item, area.rect), port);
+                    let at = Point {
+                        x: rect.x + rect.width / 2.0,
+                        y: rect.y + rect.height / 2.0,
+                    };
+                    self.item_port(end, label, at, at, None, cx)
+                })
+            })
+            .flatten()
+            .collect()
+    }
+
+    /// A port of an area or a note, its middle at `at` in what it is drawn in
+    /// and at `place` on the canvas. Of a note it shows while the pointer is
+    /// on `group`.
+    pub(super) fn item_port(
+        &self,
+        end: RelationEnd,
+        label: &'static str,
+        at: Point,
+        place: Point,
+        group: Option<SharedString>,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.may_connect(&end) {
+            return None;
+        }
+        let app = &cx.cate().app;
+        let (accent, idle, border) = (app.accent, app.surface[1], app.text_muted);
+        let marked = self.relation_drag_marks(&end);
+        let name = match &end {
+            RelationEnd::Panel { id } => id.as_str().to_owned(),
+            RelationEnd::Note { id } => id.as_str().to_owned(),
+            RelationEnd::Skill { id } => id.as_str().to_owned(),
+            RelationEnd::Area { id, port } => format!("{}-{port:?}", id.as_str()),
+        };
+        let own = SharedString::from(format!("item-port-{name}"));
+        let (button, dot) = (px(BUTTON), px(DOT));
+        let raise =
+            move |dot: StyleRefinement| dot.size(px(DOT * RAISED)).bg(accent).border_color(accent);
+        let mark = div()
+            .flex_none()
+            .size(dot)
+            .rounded_full()
+            .border_1()
+            .border_color(border)
+            .bg(idle)
+            .when(marked, |dot| {
+                dot.size(px(DOT * RAISED)).bg(accent).border_color(accent)
+            })
+            .group_hover(own.clone(), raise);
+        let pressed = end.clone();
+        Some(
+            Button::new(own.clone())
+                .accessibility_label(label)
+                .group(own)
+                .absolute()
+                .left(px(at.x as f32) - button / 2.0)
+                .top(px(at.y as f32) - button / 2.0)
+                .size(button)
+                .rounded_full()
+                .cursor(CursorStyle::Crosshair)
+                .tip(label)
+                .when_some(group.filter(|_| !marked), |port, group| {
+                    port.opacity(0.0)
+                        .group_hover(group, |port| port.opacity(1.0))
+                        .hover(|port| port.opacity(1.0))
+                        .focus_visible(|port| port.opacity(1.0))
+                })
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |view, event, window, cx| {
+                        let port = view.button_bounds(place, window);
+                        view.begin_relation_drag(pressed.clone(), port, event, window, cx);
+                    }),
+                )
+                .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    if event.is_keyboard()
+                        && let Some(port) = view.button_bounds(place, window)
+                    {
+                        // The place is one in the window.
+                        window.with_element_scale(1.0, |window| {
+                            view.list_connection_targets(&end, port, window, cx);
+                        });
+                    }
+                }))
+                .child(mark)
+                .into_any_element(),
+        )
+    }
+
+    /// Lists what `end` can connect to under its port; nothing opens without
+    /// anything.
     pub(super) fn list_connection_targets(
         &mut self,
-        panel: &PanelId,
+        end: &RelationEnd,
         port: Bounds<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let rows = self.connection_rows(panel, cx);
+        let rows = self.connection_rows(end, cx);
         if !rows.is_empty() {
-            list_panels(rows, At::ButtonStart(port), window, cx);
+            list_targets(rows, At::ButtonStart(port), window, cx);
         }
     }
 
     /// Where the port of `node` is in the window.
-    pub(super) fn port_bounds(&self, node: &NodeId, window: &Window) -> Option<Bounds<Pixels>> {
+    fn port_bounds(&self, node: &NodeId, window: &Window) -> Option<Bounds<Pixels>> {
         let side = self.dock_state.relation_port.as_ref()?.side;
         let rect: Rect = self.canvas()?.nodes.get(node)?.rect;
-        let at: Point = self.viewport(window)?.canvas_to_screen(port(rect, side))?;
+        self.button_bounds(port(rect, side), window)
+    }
+
+    /// Where a port whose middle is at `at` on the canvas is in the window.
+    fn button_bounds(&self, at: Point, window: &Window) -> Option<Bounds<Pixels>> {
+        let at: Point = self.viewport(window)?.canvas_to_screen(at)?;
         let button = px(BUTTON * self.zoom as f32);
         let origin = self.dock_state.scene.get().origin;
         Some(Bounds::centered_at(

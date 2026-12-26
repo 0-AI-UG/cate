@@ -147,8 +147,7 @@ impl LocalRuntime {
         address: std::net::SocketAddr,
         identity: &cate_transport::DirectIdentity,
     ) -> io::Result<crate::DirectRuntimeAccess> {
-        self.machine
-            .direct
+        self.own_network()?
             .configure_manual(address, Some(identity))
             .await
     }
@@ -158,7 +157,16 @@ impl LocalRuntime {
         &mut self,
         address: std::net::SocketAddr,
     ) -> io::Result<crate::DirectRuntimeAccess> {
-        self.machine.direct.configure_manual(address, None).await
+        self.own_network()?.configure_manual(address, None).await
+    }
+
+    fn own_network(&mut self) -> io::Result<&mut crate::direct_network::DirectNetworkOwner> {
+        self.machine.direct.as_mut().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::Unsupported,
+                "the machine listens for its workspaces",
+            )
+        })
     }
 
     /// Address published in the process readiness record, if Direct is active.
@@ -294,16 +302,24 @@ impl LocalRuntime {
             None
         };
         machine
-            .serve(workspace, Arrivals::Socket, None, shutdown, idle_grace)
+            .serve(
+                workspace,
+                Arrivals::Socket,
+                None,
+                shutdown,
+                idle_grace,
+                None,
+            )
             .await
     }
 
     /// Serve the connections the machine hands over, until it closes this
-    /// workspace. It has no idle stop of its own.
+    /// workspace or nothing keeps it.
     pub(crate) async fn serve_machine(
         self,
-        handed: tokio::sync::mpsc::Receiver<crate::server::Answered>,
-        activity: tokio::sync::watch::Sender<crate::machine_runtime::Activity>,
+        handed: tokio::sync::mpsc::Receiver<crate::server::Handed>,
+        listing: crate::machine_runtime::Listing,
+        link: crate::machine_runtime::MachineLink,
         shutdown: impl Future<Output = Option<cate_protocol::runtime_rpc::RuntimeStopped>>,
     ) -> io::Result<LocalServeReport> {
         if let Some(terminals) = &self.workspace.terminals {
@@ -314,13 +330,15 @@ impl LocalRuntime {
             workspace,
             resume_stop: _,
         } = self;
+        let idle_grace = (!link.server).then_some(link.grace);
         machine
             .serve(
                 workspace,
                 Arrivals::Machine(handed),
-                Some(activity),
+                Some(listing),
                 shutdown,
-                None,
+                idle_grace,
+                Some(link),
             )
             .await
     }

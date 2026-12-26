@@ -104,6 +104,9 @@ impl WorkspaceCanvas {
         cx: &mut Context<Self>,
     ) {
         cx.stop_propagation();
+        if self.press_line(event, window, cx) {
+            return;
+        }
         if self.gesture_active()
             || self.dock_state.items.edits(item)
             || self.editable_epoch().is_none()

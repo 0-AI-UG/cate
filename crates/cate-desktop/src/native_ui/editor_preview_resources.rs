@@ -626,6 +626,11 @@ fn collect_images(document: &FilePath, paragraph: &Paragraph, images: &mut Vec<R
     }
 }
 
+/// Whether the runtime wrote this file to hold a text for an editor.
+pub(super) fn is_draft(path: &FilePath) -> bool {
+    matches!(path, FilePath::Utf8(path) if path.starts_with(".cate/tmp/"))
+}
+
 pub(super) fn is_markdown(path: &FilePath) -> bool {
     match path {
         FilePath::Utf8(path) => path.as_bytes().last_chunk::<3>(),

@@ -10,6 +10,7 @@ mod canvas;
 mod closing;
 mod connect;
 mod connections;
+mod context_lines;
 mod detached;
 mod editor;
 mod editor_conflicts;

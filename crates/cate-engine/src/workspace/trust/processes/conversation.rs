@@ -986,6 +986,9 @@ fn first_record(bytes: &[u8]) -> Option<Value> {
     serde_json::from_slice(&bytes[..end]).ok()
 }
 
+/// How often the reader goes on to earlier pages for enough messages.
+const MAX_EARLIER_PAGES: usize = 8;
+
 struct PageData {
     messages: Vec<rpc::ConversationMessage>,
     older: Option<rpc::ConversationCursor>,
@@ -1507,6 +1510,57 @@ impl TrustHandle {
             .await?;
         let (current, state) = self.conversation_plan(target).await?;
         Self::conversation_page(initial, current, state, messages, older)
+    }
+
+    /// The latest messages of an agent for those its context flows to, at
+    /// least `enough` characters of them if it has said so much. It waits its
+    /// turn behind other readers; whoever asks limits the time.
+    pub(super) async fn latest_messages(
+        &self,
+        target: api::TerminalResource,
+        enough: usize,
+    ) -> Result<Vec<rpc::ConversationMessage>, RpcError> {
+        let plan = async |target: api::TerminalResource| {
+            self.caller_work(move |inner, state| {
+                let (session, terminal) = (target.session.clone(), target.terminal);
+                let entry = prompts::live_agent(inner, state, &session, Some(terminal))?;
+                shown_plan(entry, target).map(|(plan, _)| plan)
+            })
+            .await
+            .map_err(prompts::worker_error)?
+        };
+        let initial = plan(target.clone()).await?;
+        let readers = self.inner.conversation_readers.clone();
+        let permit = readers
+            .acquire_owned()
+            .await
+            .map_err(|_| error(Code::Gone, "transcript readers stopped"))?;
+        let read = initial.clone();
+        let messages = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let mut page = read_page(&read, None)?;
+            // A page of tool output holds few messages or none.
+            for _ in 0..MAX_EARLIER_PAGES {
+                let messages = page.messages.iter();
+                let known: usize = messages.map(|message| message.text.chars().count()).sum();
+                let Some(older) = page.older.take().filter(|_| known < enough) else {
+                    break;
+                };
+                let mut earlier = read_page(&read, Some(older))?;
+                earlier.messages.append(&mut page.messages);
+                page = earlier;
+            }
+            Ok::<_, RpcError>(page.messages)
+        })
+        .await
+        .map_err(|_| error(Code::Internal, "transcript read failed"))??;
+        if plan(target).await? != initial {
+            return Err(error(
+                Code::Conflict,
+                "the agent changed conversations during the read",
+            ));
+        }
+        Ok(messages)
     }
 
     async fn conversation_plan(

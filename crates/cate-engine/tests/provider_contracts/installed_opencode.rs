@@ -841,6 +841,8 @@ async fn verify_resumed_turn(
     .await
     .expect("OpenCode did not submit in its resumed conversation");
     let activity = agent_rpc::ActivityEntry {
+        context_pending: false,
+        context_sent_at: None,
         session: resource.session.clone(),
         terminal,
         provider,
@@ -926,7 +928,7 @@ async fn drive_fixture(scenario: Scenario) {
             }
         };
         assert_text_messages(&first_request, &[("user", &first_prompt)]);
-        let activity = agent_rpc::ActivityEntry {
+        let activity = agent_rpc::ActivityEntry { context_pending: false, context_sent_at: None,
             session: owned.id.clone(), terminal, provider, status: AgentStatus::Running,
         };
         wait_for_activity(&mut peer, &activity).await;

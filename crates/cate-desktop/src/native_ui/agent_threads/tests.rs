@@ -71,6 +71,8 @@ impl Fixture {
                 entries: agents
                     .iter()
                     .map(|(id, status)| ActivityEntry {
+                        context_pending: false,
+                        context_sent_at: None,
                         session: session(id).id,
                         terminal: 1,
                         provider: AgentProvider::Codex,

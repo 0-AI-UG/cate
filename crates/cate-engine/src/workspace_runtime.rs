@@ -29,7 +29,12 @@ pub(crate) struct Hosting {
     pub(crate) direct: crate::direct_access_rpc::DirectAccessService,
     pub(crate) power: crate::workspace::PowerHandle,
     pub(crate) departures: crate::workspace::Departures,
+    /// What `runtime.whenLeft` judges by.
+    pub(crate) leaving_lifetime:
+        tokio::sync::watch::Receiver<cate_protocol::runtime_rpc::LifetimeSnapshot>,
     pub(crate) stops_when_idle: bool,
+    /// The machine serves it: stopping and updating are asked of the machine.
+    pub(crate) machine_hosted: bool,
     pub(crate) github_credential: Option<Arc<crate::repository::pull_request::GitHubCredential>>,
     pub(crate) git_identity: Arc<crate::repository::GitIdentity>,
     pub(crate) browser_passwords: Option<Arc<crate::browser_passwords::PasswordStore>>,
@@ -197,7 +202,9 @@ impl Workspace {
             direct: service_direct,
             power: service_power,
             departures,
+            leaving_lifetime,
             stops_when_idle,
+            machine_hosted,
             github_credential,
             git_identity,
             browser_passwords,
@@ -206,7 +213,6 @@ impl Workspace {
         let service_document = self.document.handle.clone();
         let notifications = self.document.notifications.clone();
         let service_lifetime = self.lifetime.clone();
-        let leaving_lifetime = self.lifetime.subscribe();
         let leaving_processes = self.trust.handle().process_lifetime();
         let settings = self.settings.clone();
         let screens = self.screens.clone();
@@ -233,6 +239,7 @@ impl Workspace {
             }
             .with_page_titles(browser_data.title_access());
             Arc::new(WorkspaceService {
+                machine_hosted,
                 workspace_folder: workspace_folder.clone(),
                 machine: machine.clone(),
                 tunnel_scope: scope.clone(),
@@ -265,6 +272,7 @@ impl Workspace {
                     service_trust.clone(),
                     service_document.clone(),
                     service_sessions.clone(),
+                    files.text_buffers(),
                 ),
                 project_trust: service_trust.clone(),
                 github_credential: github_credential.clone(),
@@ -379,6 +387,8 @@ impl Drivers {
             result = settings.drive_disk() => { driven.failure = result.err(); },
             result = trust.drive_processes() => { driven.failure = result.err().map(io::Error::other); },
             () = trust.drive_agent_captions(document.clone()) => {},
+            () = trust.drive_pending_context(document.clone()) => {},
+            () = trust.drive_connected_editors(document.clone(), text_buffers.clone()) => {},
             () = trust.drive_edit_captures(sessions.clone(), document.clone()) => {},
             () = async {
                 match &sessions {
@@ -427,6 +437,7 @@ pub(crate) fn document_error(error: cate_protocol::DocumentCommandError) -> io::
 }
 
 pub(crate) struct WorkspaceService {
+    machine_hosted: bool,
     workspace_folder: Option<String>,
     machine: cate_protocol::runtime_rpc::RuntimeMachine,
     tunnel_scope: Option<Arc<BulkSession>>,
@@ -466,6 +477,13 @@ impl cate_transport::RpcService for WorkspaceService {
                 | cate_protocol::runtime_rpc::COMMIT_IDLE_REPAIR
                 | cate_protocol::runtime_rpc::COMMIT_CONFIRMED_REPAIR
         ) {
+            if self.machine_hosted {
+                return cate_protocol::Reply::Error(cate_protocol::RpcError {
+                    code: cate_protocol::RpcErrorCode::Unauthorized,
+                    message: "stopping and updating are asked of the machine".into(),
+                })
+                .into();
+            }
             self.runtime.commit(request).await
         } else {
             self.call(request).await.into()

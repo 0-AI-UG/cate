@@ -82,6 +82,8 @@ async fn verify_manual_compaction(succeeds: bool) {
         terminal,
     };
     let idle = agent_rpc::ActivityEntry {
+        context_pending: false,
+        context_sent_at: None,
         session: target.session.clone(),
         terminal,
         provider,

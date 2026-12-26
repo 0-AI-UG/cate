@@ -1959,6 +1959,25 @@ impl LocalReconnectSession {
             })
     }
 
+    /// The draft with the context the agent of `panel` would get, if there is
+    /// any; otherwise why it could not be read.
+    pub async fn preview_context(
+        &mut self,
+        panel: cate_model::PanelId,
+    ) -> Result<Option<cate_model::FilePath>, String> {
+        let request = cate_protocol::agent_rpc::ContextPreviewRequest { panel, draft: true };
+        self.session
+            .runtime_request::<cate_protocol::agent_rpc::PreviewContext>(&request)
+            .await
+            .map(|preview| preview.file)
+            .map_err(|error| match error {
+                DocumentTransportError::Controller(DocumentConnectionIssue::Remote(refused)) => {
+                    refused.message
+                }
+                _ => "Could not preview the context".into(),
+            })
+    }
+
     pub async fn repository_apply_command(
         &mut self,
         request: &cate_protocol::repository_rpc::ApplyCommandRequest,
