@@ -789,9 +789,9 @@ impl FilesSession {
         if *current != id || !editor.snapshot().web_page {
             return;
         }
-        if let Some(path) = editor.snapshot().path.clone()
-            && let Ok(url) = client.serve_workspace_page(&path).await
-        {
+        // The session's path: one opened from a worktree was told by the
+        // checkout's and is known by the workspace's now.
+        if let Ok(url) = client.serve_workspace_page(editor.path()).await {
             let _ = reply.send(url);
         }
     }

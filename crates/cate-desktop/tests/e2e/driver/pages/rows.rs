@@ -131,3 +131,49 @@ fn a_focused_page_takes_the_wheel_the_keys_and_copy_and_paste() {
     pages.hear("scrolled");
     assert_eq!(at(&mut pages), before, "the canvas moved under the page");
 }
+
+#[test]
+fn open_in_browser_shows_the_file_in_a_new_browser_or_a_tab_of_an_open_one() {
+    const PLACE: &str = "Create new browser at position 1";
+    const FILE: &str = "<!doctype html><title>Served</title><p>page</p>\n";
+    let mut app = App::launch_program(
+        artifact("CATE_E2E_PAGE_APP"),
+        "open-in-browser-again",
+        &[("page.html", FILE)],
+        None,
+        &[],
+        true,
+        |_, _| (),
+    );
+    app.wait_workspace();
+    app.key("c");
+    app.click("AXButton", "Add Files Panel");
+    app.click("AXButton", "page.html");
+    app.wait_file(FILE);
+    app.click("AXButton", "Open in browser");
+    app.wait_element("AXButton", PLACE);
+    app.click("AXButton", PLACE);
+    app.wait_for("the served file in the new browser", |app| {
+        let address = app.find("AXTextField", "Web address")?.value;
+        app.find("AXButton", "Served")?;
+        address.ends_with("/page.html").then_some(())
+    });
+    // The canvas went to the new Browser; go back to the Editor.
+    app.click("AXButton", "Reveal Untitled");
+    app.wait_for("the Editor to be in view", |app| {
+        let button = app.find("AXButton", "Open in browser")?;
+        (button.center().0 > 280.0).then_some(())
+    });
+    app.click("AXButton", "Open in browser");
+    app.click("AXButton", "Use Browser");
+    app.wait_for("a second tab with the file", |app| {
+        let document = app.document();
+        let tabs: Vec<usize> = document
+            .panels
+            .values()
+            .filter_map(|panel| cate_model::BrowserPanelState::from_panel(panel).ok())
+            .map(|browser| browser.tabs.len())
+            .collect();
+        (tabs == [2]).then_some(())
+    });
+}

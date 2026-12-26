@@ -14,14 +14,13 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::{Notify, watch},
     task::JoinSet,
 };
 
 const SAVED: &str = "page-server.json";
-const MAX_FILE: usize = 32 * 1024 * 1024;
 const MAX_REQUEST: usize = 8 * 1024;
 const MAX_CONNECTIONS: usize = 16;
 const MAX_FOLDERS: usize = 64;
@@ -141,8 +140,7 @@ impl PageServer {
                     let (server, directory) = (Arc::clone(self), Arc::clone(&directory));
                     let trusted = trusted.clone();
                     connections.spawn(async move {
-                        let answered = server.answer(stream, directory, trusted);
-                        let _ = tokio::time::timeout(IDLE * 3, answered).await;
+                        let _ = server.answer(stream, directory, trusted).await;
                     });
                 }
                 Some(_) = connections.join_next() => {}
@@ -156,28 +154,20 @@ impl PageServer {
         directory: Arc<ConfinedDirectory>,
         trusted: impl Fn() -> bool,
     ) -> io::Result<()> {
-        let mut request = Vec::new();
-        let mut part = [0; 1024];
-        while !request.windows(4).any(|end| end == b"\r\n\r\n") {
-            let read = stream.read(&mut part).await?;
-            if read == 0 || request.len() + read > MAX_REQUEST {
-                return Ok(());
-            }
-            request.extend_from_slice(&part[..read]);
-        }
-        let line = request.split(|byte| *byte == b'\r').next().unwrap_or(b"");
-        let line = String::from_utf8_lossy(line);
+        let Some(request) = tokio::time::timeout(IDLE, head(&mut stream)).await?? else {
+            return Ok(());
+        };
+        let request = String::from_utf8_lossy(&request);
+        let mut headers = request.split("\r\n");
+        let line = headers.next().unwrap_or("");
+        let range = headers
+            .filter_map(|header| header.split_once(':'))
+            .find(|(name, _)| name.eq_ignore_ascii_case("range"))
+            .map(|(_, value)| value.trim().to_owned());
         let mut words = line.split(' ');
         let (method, target) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
         if !matches!(method, "GET" | "HEAD") {
-            return respond(
-                &mut stream,
-                "405 Method Not Allowed",
-                "text/plain",
-                b"",
-                false,
-            )
-            .await;
+            return refuse(&mut stream, "405 Method Not Allowed", "", "").await;
         }
         let found = match self.path(target) {
             Some((folder, path, index)) => tokio::task::spawn_blocking(move || {
@@ -185,33 +175,58 @@ impl PageServer {
                     true => path.join("index.html"),
                     false => path,
                 };
-                let read = directory.read_canonical(&file, MAX_FILE)?;
+                let (path, open) = directory.open_canonical(&file)?;
                 // A link in the folder shows nothing outside of it.
-                let folder = directory.canonical(&folder)?;
-                if !read.path.starts_with(folder) {
+                if !folder.as_os_str().is_empty()
+                    && !path.starts_with(directory.canonical(&folder)?)
+                {
                     return Err(io::ErrorKind::PermissionDenied.into());
                 }
-                Ok::<_, io::Error>((read.path, read.bytes))
+                let length = open.metadata()?.len();
+                Ok::<_, io::Error>((path, open, length))
             })
             .await?
             .ok(),
             None => None,
         };
-        let Some((file, bytes)) = found else {
-            return respond(
-                &mut stream,
-                "404 Not Found",
-                "text/plain",
-                b"Not found",
-                true,
-            )
-            .await;
+        let Some((file, open, length)) = found else {
+            return refuse(&mut stream, "404 Not Found", "", "Not found").await;
         };
         let mut kind = content_type(&file);
         if !trusted() && runs_script(kind) {
             kind = "text/plain; charset=utf-8";
         }
-        respond(&mut stream, "200 OK", kind, &bytes, method == "GET").await
+        let (status, start, count, within) = match range.as_deref().and_then(part_of) {
+            None => ("200 OK", 0, length, String::new()),
+            Some(part) => match part.of(length) {
+                Some((start, end)) => (
+                    "206 Partial Content",
+                    start,
+                    end - start + 1,
+                    format!("Content-Range: bytes {start}-{end}/{length}\r\n"),
+                ),
+                None => {
+                    let within = format!("Content-Range: bytes */{length}\r\n");
+                    return refuse(&mut stream, "416 Range Not Satisfiable", &within, "").await;
+                }
+            },
+        };
+        let head = head_of(status, kind, count, &within);
+        write(&mut stream, head.as_bytes()).await?;
+        if method == "GET" {
+            let mut open = tokio::fs::File::from_std(open);
+            open.seek(io::SeekFrom::Start(start)).await?;
+            let mut open = open.take(count);
+            let mut part = vec![0; 64 * 1024];
+            loop {
+                let read = open.read(&mut part).await?;
+                if read == 0 {
+                    break;
+                }
+                write(&mut stream, &part[..read]).await?;
+            }
+        }
+        stream.shutdown().await
     }
 
     /// The folder a request's token reaches, the file it names in there, and
@@ -312,22 +327,74 @@ fn runs_script(kind: &str) -> bool {
         .any(|active| kind.starts_with(active))
 }
 
-async fn respond(
-    stream: &mut TcpStream,
-    status: &str,
-    kind: &str,
-    body: &[u8],
-    send: bool,
-) -> io::Result<()> {
-    let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
-         Cache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    stream.write_all(head.as_bytes()).await?;
-    if send {
-        stream.write_all(body).await?;
+/// A request's head, unless it is too long or the connection ends first.
+async fn head(stream: &mut TcpStream) -> io::Result<Option<Vec<u8>>> {
+    let mut request = Vec::new();
+    let mut part = [0; 1024];
+    while !request.windows(4).any(|end| end == b"\r\n\r\n") {
+        let read = stream.read(&mut part).await?;
+        if read == 0 || request.len() + read > MAX_REQUEST {
+            return Ok(None);
+        }
+        request.extend_from_slice(&part[..read]);
     }
+    Ok(Some(request))
+}
+
+/// The one range a `Range` header asks for.
+#[derive(Debug, PartialEq, Eq)]
+enum Part {
+    /// From this byte, to that one or the end.
+    From(u64, Option<u64>),
+    /// This many at the end.
+    Last(u64),
+}
+
+/// None for what is not one range of bytes: the whole file answers that.
+fn part_of(range: &str) -> Option<Part> {
+    let (first, last) = range.strip_prefix("bytes=")?.split_once('-')?;
+    let number = |text: &str| text.parse::<u64>().ok();
+    match (first, last) {
+        ("", last) => Some(Part::Last(number(last)?)),
+        (first, "") => Some(Part::From(number(first)?, None)),
+        (first, last) => {
+            let (first, last) = (number(first)?, number(last)?);
+            (first <= last).then_some(Part::From(first, Some(last)))
+        }
+    }
+}
+
+impl Part {
+    /// The first and last byte of a file this long, if it has any of them.
+    fn of(&self, length: u64) -> Option<(u64, u64)> {
+        let end = length.checked_sub(1)?;
+        match *self {
+            Self::From(first, last) => {
+                (first <= end).then(|| (first, last.map_or(end, |last| last.min(end))))
+            }
+            Self::Last(count) => (count > 0).then(|| (length.saturating_sub(count), end)),
+        }
+    }
+}
+
+fn head_of(status: &str, kind: &str, length: u64, more: &str) -> String {
+    format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\n{more}\
+         Accept-Ranges: bytes\r\nCache-Control: no-cache\r\n\
+         X-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n"
+    )
+}
+
+/// A client that stops reading for long loses the connection; a player asks
+/// again for the part it still needs.
+async fn write(stream: &mut TcpStream, bytes: &[u8]) -> io::Result<()> {
+    tokio::time::timeout(IDLE * 6, stream.write_all(bytes)).await?
+}
+
+async fn refuse(stream: &mut TcpStream, status: &str, more: &str, body: &str) -> io::Result<()> {
+    let head = head_of(status, "text/plain", body.len() as u64, more);
+    write(stream, head.as_bytes()).await?;
+    write(stream, body.as_bytes()).await?;
     stream.shutdown().await
 }
 
@@ -409,6 +476,62 @@ mod tests {
         assert_eq!(
             server.url(Path::new("site/a page.html")).await.unwrap(),
             url
+        );
+    }
+
+    #[tokio::test]
+    async fn a_large_file_is_sent_whole_or_in_the_range_asked_for() {
+        use std::io::{Seek, Write};
+        let fixture = TestRun::new().unwrap();
+        let root = fixture.root().join("w");
+        fs::create_dir_all(&root).unwrap();
+        let length = 40 * 1024 * 1024 + 3;
+        let mut film = fs::File::create(root.join("film.mp4")).unwrap();
+        film.seek(io::SeekFrom::Start(length - 3)).unwrap();
+        film.write_all(b"end").unwrap();
+        drop(film);
+        let directory =
+            Arc::new(ConfinedDirectory::open(&fs::canonicalize(&root).unwrap()).unwrap());
+        let server = Arc::new(PageServer::open(fixture.root()));
+        let serving = server.clone();
+        tokio::spawn(async move { serving.run(directory, || true).await });
+        let url = server.url(Path::new("film.mp4")).await.unwrap();
+        let (address, path) = url["http://".len()..].split_once('/').unwrap();
+        let ask = async |method: &str, range: &str| {
+            let mut stream = TcpStream::connect(address).await.unwrap();
+            let range = match range {
+                "" => String::new(),
+                range => format!("range: {range}\r\n"),
+            };
+            let request = format!("{method} /{path} HTTP/1.1\r\n{range}\r\n");
+            stream.write_all(request.as_bytes()).await.unwrap();
+            let mut reply = Vec::new();
+            stream.read_to_end(&mut reply).await.unwrap();
+            let body = reply.windows(4).position(|end| end == b"\r\n\r\n").unwrap() + 4;
+            let head = String::from_utf8(reply[..body].to_vec()).unwrap();
+            (head, reply[body..].to_vec())
+        };
+        let (head, body) = ask("GET", "").await;
+        assert!(head.starts_with("HTTP/1.1 200") && head.contains("Accept-Ranges: bytes"));
+        assert_eq!(body.len() as u64, length);
+        assert!(body.ends_with(b"end"));
+        for range in ["bytes=41943040-", "bytes=-3", "bytes=41943040-99999999"] {
+            let (head, body) = ask("GET", range).await;
+            assert!(head.starts_with("HTTP/1.1 206"), "{range}: {head}");
+            assert!(head.contains("Content-Range: bytes 41943040-41943042/41943043"));
+            assert!(head.contains("Content-Length: 3\r\n"));
+            assert_eq!(body, b"end", "{range}");
+        }
+        assert_eq!(ask("GET", "bytes=0-1").await.1, [0, 0]);
+        let (head, body) = ask("HEAD", "bytes=0-1").await;
+        assert!(head.contains("Content-Length: 2\r\n") && body.is_empty());
+        let (head, _) = ask("GET", "bytes=41943043-").await;
+        assert!(head.starts_with("HTTP/1.1 416") && head.contains("bytes */41943043"));
+        assert!(
+            ask("GET", "bytes=0-1,4-5")
+                .await
+                .0
+                .starts_with("HTTP/1.1 200")
         );
     }
 }

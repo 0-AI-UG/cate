@@ -2604,7 +2604,7 @@ impl WorkspaceCanvas {
         true
     }
 
-    fn queue_browser(
+    pub(super) fn queue_browser(
         &self,
         operation: Operation,
         source: Option<BrowserPageSource>,

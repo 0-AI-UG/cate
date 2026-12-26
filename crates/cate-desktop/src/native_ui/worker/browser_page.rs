@@ -292,8 +292,6 @@ struct PageWork {
     inputs: u64,
     autofill_offer: Option<AutofillOffer>,
     autofill: Option<PendingFill>,
-    /// The last input the page got came from an agent.
-    agent_input: bool,
     keys: VecDeque<QueuedKey>,
     pdf_actions: VecDeque<(BrowserCanvasDemand, PdfPageAction)>,
     reload: Option<QueuedReload>,
@@ -1335,7 +1333,6 @@ impl BrowserPages {
         }
         if let Some(work) = self.pages.get_mut(&demand.panel) {
             if matches!(event.action, PageMouseAction::Down(_)) {
-                work.agent_input = false;
                 work.autofill_offer = None;
                 work.autofill = None;
             }
@@ -1403,7 +1400,6 @@ impl BrowserPages {
     pub(super) async fn submitted(
         &mut self,
         connection: &mut DesktopWorkspaceConnection,
-        panel: PanelId,
         login: PageSubmitted,
         updates: Option<&mpsc::Sender<BrowserUpdate>>,
     ) {
@@ -1418,7 +1414,6 @@ impl BrowserPages {
             username_element: login.username_element.clone(),
             password_element: login.password_element.clone(),
         };
-        let automated = self.pages.get(&panel).is_some_and(|work| work.agent_input);
         let Some(client) = connection.client_mut() else {
             return;
         };
@@ -1435,7 +1430,7 @@ impl BrowserPages {
             SaveOffer::Create => "Save the password",
             SaveOffer::Update => "Update the saved password",
         };
-        if automated {
+        if login.agent {
             let _ = timeout(PASSWORD_RPC_DEADLINE, client.save_browser_password(draft)).await;
             return;
         }
@@ -1573,7 +1568,6 @@ impl BrowserPages {
         };
         self.taken_over(&demand.panel);
         if let Some(work) = self.pages.get_mut(&demand.panel) {
-            work.agent_input = false;
             work.inputs += 1;
             QueuedKey {
                 demand,

@@ -21,6 +21,8 @@ const NO_PASSKEYS: &str = include_str!("passkeys.js");
 const WORLD: &str = "cate-passwords";
 const BINDING: &str = "__cateLogin";
 /// Logins sent off and not yet told of.
+/// How long input of an agent counts whose end never comes.
+const AGENT_INPUT_AT_MOST_MS: i64 = 5_000;
 const MAX_SUBMITTED: usize = 4;
 /// Fields handed out and still good.
 const MAX_FIELDS: usize = 64;
@@ -53,6 +55,11 @@ pub(super) struct Logins {
     offering: Option<(Session, i64)>,
     submitted: VecDeque<PageSubmitted>,
     sequence: u64,
+    /// The delivery of an agent's input that is under way, by number.
+    agent: Option<u64>,
+    deliveries: u64,
+    /// Waits for the page to have handled that input.
+    ending: Option<SyncSender<LoginAnswer>>,
 }
 
 #[derive(Deserialize)]
@@ -320,6 +327,7 @@ impl Page {
                 let mut logins = self.logins.borrow_mut();
                 logins.sequence += 1;
                 let sequence = logins.sequence;
+                let agent = logins.agent.is_some();
                 // A click and the form it submits tell of the same login.
                 if let Some(last) = logins.submitted.back_mut()
                     && last.origin == origin
@@ -338,6 +346,7 @@ impl Page {
                     password,
                     username_element,
                     password_element,
+                    agent,
                 });
                 drop(logins);
                 self.changed();
@@ -488,12 +497,89 @@ impl Page {
         );
     }
 
+    fn agent_input(&self, on: bool, reply: SyncSender<LoginAnswer>) {
+        let key = self.key;
+        if on {
+            self.end_agent_input();
+            let delivery = {
+                let mut logins = self.logins.borrow_mut();
+                logins.deliveries += 1;
+                logins.agent = Some(logins.deliveries);
+                logins.deliveries
+            };
+            // Should the end never come.
+            super::super::post_later(AGENT_INPUT_AT_MOST_MS, move || {
+                if let Some(page) = get(key)
+                    && page.logins.borrow().agent == Some(delivery)
+                {
+                    page.end_agent_input();
+                }
+            });
+            return drop(reply.send(Ok(LoginReply::Done)));
+        }
+        let delivery = {
+            let mut logins = self.logins.borrow_mut();
+            logins.ending = Some(reply);
+            logins.agent
+        };
+        // A page that shows a dialog handles nothing: what it sends off
+        // after that is asked about.
+        if delivery.is_none() || self.requests.borrow().shows_dialog() {
+            return self.end_agent_input();
+        }
+        // The page handles this move after all the input sent before it, and
+        // answers a script after it has told of what that input sent off.
+        self.call(
+            "Input.dispatchMouseEvent",
+            self.still_pointer(),
+            move |_| {
+                let Some(page) = get(key) else { return };
+                let worlds: Vec<(Session, i64)> = (page.logins.borrow().worlds.iter())
+                    .map(|world| (world.session.clone(), world.context))
+                    .collect();
+                if worlds.is_empty() {
+                    return page.end_agent_input();
+                }
+                let left = Rc::new(std::cell::Cell::new(worlds.len()));
+                for (session, context) in worlds {
+                    let left = Rc::clone(&left);
+                    let params = json!({ "expression": "0", "contextId": context });
+                    page.call_in(session.as_deref(), "Runtime.evaluate", params, move |_| {
+                        left.set(left.get() - 1);
+                        if left.get() == 0
+                            && let Some(page) = get(key)
+                            && page.logins.borrow().agent == delivery
+                        {
+                            page.end_agent_input();
+                        }
+                    });
+                }
+            },
+        );
+    }
+
+    /// What the page sends off from now on is not the agent's.
+    pub(super) fn end_agent_input(&self) {
+        let ending = {
+            let mut logins = self.logins.borrow_mut();
+            logins.agent = None;
+            logins.ending.take()
+        };
+        if let Some(reply) = ending {
+            drop(reply.send(Ok(LoginReply::Done)));
+        }
+    }
+
     pub(in super::super) fn login(
         &self,
         navigation: u64,
         command: LoginCommand,
         reply: SyncSender<LoginAnswer>,
     ) {
+        // Also after the input has made the page leave.
+        if let LoginCommand::AgentInput { on } = command {
+            return self.agent_input(on, reply);
+        }
         if let Err(status) = self.current(navigation) {
             return drop(reply.send(Err(status)));
         }
@@ -550,7 +636,7 @@ impl Page {
                     filled,
                 );
             }
-            LoginCommand::Resolve { .. } => {}
+            LoginCommand::Resolve { .. } | LoginCommand::AgentInput { .. } => {}
         }
     }
 

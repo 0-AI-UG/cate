@@ -52,6 +52,10 @@ impl Requests {
         self.pending = Some((next_request(), pending));
     }
 
+    pub(super) fn shows_dialog(&self) -> bool {
+        matches!(self.pending, Some((_, Pending::Dialog(..))))
+    }
+
     pub(super) fn clear(&mut self) {
         if let Some((_, pending)) = self.pending.take() {
             pending.dismiss();

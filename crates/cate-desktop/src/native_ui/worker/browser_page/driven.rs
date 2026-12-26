@@ -172,7 +172,6 @@ impl BrowserPages {
                 }
                 continue;
             }
-            work.agent_input = true;
             let driven = work.driven.as_mut().expect("accepted page operation");
             driven.clipboard = self.agent_clipboard.clone();
             driven.local = matches!(connection, DesktopWorkspaceConnection::Local(_));
@@ -491,9 +490,8 @@ async fn run(
                 if watched.taken() {
                     return Ok(PageScrollOutcome::Busy);
                 }
-                let outcome = source
-                    .key(launch, frame, PageKey::Text(chunk.to_owned()))
-                    .await?;
+                let key = source.key(launch, frame, PageKey::Text(chunk.to_owned()));
+                let outcome = super::semantic::delivering(source, launch, frame, key).await?;
                 if outcome != PageScrollOutcome::Applied {
                     return Ok(outcome);
                 }

@@ -203,6 +203,7 @@ impl Page {
         drop(state);
         self.requests.borrow_mut().clear();
         self.keys.borrow_mut().page_left();
+        self.end_agent_input();
         if let Some(host) = self.host() {
             host.invalidate(PaintElementType::VIEW);
         }

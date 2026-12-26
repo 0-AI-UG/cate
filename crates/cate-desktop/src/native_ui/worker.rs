@@ -341,7 +341,6 @@ pub(super) enum Request {
     /// The page of `panel` sent off a login.
     BrowserSubmitted {
         folder: DesktopWorkspace,
-        panel: PanelId,
         login: cate_protocol::browser_host::PageSubmitted,
     },
     /// The person's answer to the question about that login.
@@ -3890,11 +3889,10 @@ impl Owner {
                 }
                 Some(Request::BrowserSubmitted {
                     folder: requested,
-                    panel,
                     login,
                 }) if requested == folder => {
                     browser_pages
-                        .submitted(connection, panel, login, browser_updates.as_ref())
+                        .submitted(connection, login, browser_updates.as_ref())
                         .await;
                 }
                 Some(Request::BrowserSaveAnswer {

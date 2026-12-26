@@ -32,7 +32,7 @@ notify.workspace = true
 reqwest.workspace = true
 rusqlite.workspace = true
 rustix = { workspace = true, features = ["event", "fs", "process", "system"] }
-tokio = { workspace = true, features = ["net", "rt", "sync", "time", "macros", "signal", "process"] }
+tokio = { workspace = true, features = ["net", "rt", "sync", "time", "macros", "signal", "process", "fs"] }
 zeroize.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
