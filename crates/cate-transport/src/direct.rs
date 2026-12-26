@@ -10,7 +10,7 @@ pub use identity::DirectIdentity;
 pub use pairing::{DirectPairingAttempt, DirectPairingListener};
 pub use same_network::same_network_bind;
 
-use crate::{NegotiatedConnection, negotiation::handshake_deadline};
+use crate::{Greeting, NegotiatedConnection, negotiation::handshake_deadline};
 use cate_protocol::{BulkHandle, ClientDeclaration, VersionInfo, tunnel_rpc::TunnelTicket};
 use quinn::{Connection, Endpoint, Incoming, RecvStream, SendStream, TransportConfig, VarInt};
 use rustls::pki_types::CertificateDer;
@@ -37,6 +37,8 @@ const ALPN: &[u8] = b"cate-workspace-quic/1";
 pub struct DirectDialer {
     endpoint: Endpoint,
     public_key: [u8; 44],
+    /// The workspace of a machine that control sessions name in their hello.
+    workspace: Option<String>,
 }
 
 impl DirectDialer {
@@ -55,7 +57,14 @@ impl DirectDialer {
         Ok(Self {
             endpoint,
             public_key: *identity.public_key(),
+            workspace: None,
         })
+    }
+
+    /// Name the workspace to join; without one a session is the machine's.
+    pub fn naming(mut self, workspace: Option<String>) -> Self {
+        self.workspace = workspace;
+        self
     }
 
     /// Connect to the pinned runtime and negotiate one workspace control stream.
@@ -149,13 +158,28 @@ impl DirectDialer {
         timeout_at(deadline, async {
             require_time(deadline)?;
             let (send, recv) = connection.open_bi().await?;
-            let control = NegotiatedConnection::connect_client(
-                DirectStream { send, recv },
-                version.clone(),
-                client.clone(),
-                deadline,
-            )
-            .await?;
+            let stream = DirectStream { send, recv };
+            let control = match self.workspace.clone() {
+                Some(workspace) => {
+                    NegotiatedConnection::connect_workspace(
+                        stream,
+                        version.clone(),
+                        client.clone(),
+                        workspace,
+                        deadline,
+                    )
+                    .await?
+                }
+                None => {
+                    NegotiatedConnection::connect_client(
+                        stream,
+                        version.clone(),
+                        client.clone(),
+                        deadline,
+                    )
+                    .await?
+                }
+            };
             Ok((
                 DirectConnection {
                     connection,
@@ -348,6 +372,18 @@ impl DirectListener {
         version: VersionInfo,
         deadline: Instant,
     ) -> io::Result<(DirectConnection, NegotiatedConnection<DirectStream>)> {
+        let (connection, greeting) = self.greet_session(version, deadline).await?;
+        let control = greeting.answer(deadline).await?;
+        Ok((connection, control))
+    }
+
+    /// As `accept_session`, but leave the hello for the caller to answer or
+    /// refuse once it knows where the session goes.
+    pub async fn greet_session(
+        &self,
+        version: VersionInfo,
+        deadline: Instant,
+    ) -> io::Result<(DirectConnection, Greeting<DirectStream>)> {
         let deadline = handshake_deadline(deadline);
         timeout_at(deadline, async {
             require_time(deadline)?;
@@ -355,18 +391,16 @@ impl DirectListener {
             let connection = self.accept_incoming(deadline).await?.await?;
             let authenticated_key = peer_key(&connection)?;
             let (send, recv) = connection.accept_bi().await?;
-            let control = NegotiatedConnection::accept(
-                DirectStream { send, recv },
-                version.clone(),
-                deadline,
-            )
-            .await?;
-            let client = control
-                .peer_client()
+            let greeting =
+                Greeting::read(DirectStream { send, recv }, version.clone(), deadline).await?;
+            let hello = greeting.hello();
+            let client = hello
+                .client
+                .as_ref()
                 .filter(|client| {
                     client.public_key == authenticated_key
-                        && control.peer_bulk().is_none()
-                        && control.peer_tunnel().is_none()
+                        && hello.bulk.is_none()
+                        && hello.tunnel.is_none()
                 })
                 .ok_or_else(|| {
                     io::Error::new(
@@ -381,7 +415,7 @@ impl DirectListener {
                     client,
                     version,
                 },
-                control,
+                greeting,
             ))
         })
         .await
@@ -425,6 +459,11 @@ impl DirectConnection {
     /// Two file transfers and the sixteen connections that the runtime grants
     /// the pages of one session.
     pub const MAX_RESOURCE_STREAMS: usize = 2 + 16;
+
+    /// Resolves once either side has ended the connection.
+    pub async fn closed(&self) {
+        self.connection.closed().await;
+    }
 
     /// Open a client-initiated resource stream on this workspace connection.
     pub async fn connect_bulk(

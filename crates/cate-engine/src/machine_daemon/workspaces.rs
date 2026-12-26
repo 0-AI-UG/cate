@@ -3,7 +3,7 @@ use super::ComposeWorkspace;
 use crate::{
     EngineConfig,
     machine_runtime::{Activity, Listing, MachineLink},
-    server::Answered,
+    server::Handed,
     workspace_thread::run_on_own_thread,
 };
 use cate_foundation::{
@@ -69,7 +69,7 @@ impl Stored {
 struct Slot {
     /// Which opening of the workspace this is.
     opening: u64,
-    handed: mpsc::Sender<Answered>,
+    handed: mpsc::Sender<Handed>,
     /// Unset until the composition succeeded or failed.
     opened: watch::Receiver<Option<Result<(), WorkspaceRefusal>>>,
     close: Arc<watch::Sender<Option<Closing>>>,
@@ -433,7 +433,7 @@ impl Workspaces {
 
     /// Join the workspace, opening it if it is closed. Concurrent joins share
     /// one opening.
-    pub(super) async fn join(&self, id: &str) -> Result<mpsc::Sender<Answered>, WorkspaceRefusal> {
+    pub(super) async fn join(&self, id: &str) -> Result<mpsc::Sender<Handed>, WorkspaceRefusal> {
         loop {
             let slot = {
                 let mut state = self.state();
@@ -460,7 +460,7 @@ impl Workspaces {
     pub(super) async fn join_open(
         &self,
         id: &str,
-    ) -> Result<mpsc::Sender<Answered>, WorkspaceRefusal> {
+    ) -> Result<mpsc::Sender<Handed>, WorkspaceRefusal> {
         let slot = self.state().open.get(id).cloned();
         match slot {
             Some(slot) if !slot.closing() => self.opened(id, slot).await,
@@ -472,7 +472,7 @@ impl Workspaces {
         &self,
         id: &str,
         mut slot: Slot,
-    ) -> Result<mpsc::Sender<Answered>, WorkspaceRefusal> {
+    ) -> Result<mpsc::Sender<Handed>, WorkspaceRefusal> {
         let outcome = slot
             .opened
             .wait_for(Option::is_some)

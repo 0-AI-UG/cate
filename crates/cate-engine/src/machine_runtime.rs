@@ -29,6 +29,10 @@ pub(crate) struct MachineLink {
     pub(crate) server: bool,
     /// How long a workspace stays once its last client's connection dropped.
     pub(crate) grace: Duration,
+    /// The machine's one network access.
+    pub(crate) network: crate::direct_network::DirectNetwork,
+    /// The machine's known and paired devices.
+    pub(crate) devices: LocalDeviceRegistry,
 }
 
 impl std::fmt::Debug for MachineLink {
@@ -101,7 +105,8 @@ async fn report(
 }
 
 pub(crate) struct Machine {
-    pub(crate) direct: crate::direct_network::DirectNetworkOwner,
+    /// None for a workspace of the machine, which listens for all of them.
+    pub(crate) direct: Option<crate::direct_network::DirectNetworkOwner>,
     pub(crate) direct_state: crate::direct_network::DirectNetwork,
     devices: LocalDeviceRegistry,
     github_credential: Option<Arc<crate::repository::pull_request::GitHubCredential>>,
@@ -124,14 +129,24 @@ impl Machine {
         })
         .await
         .map_err(io::Error::other)?;
-        let devices = endpoint
-            .clone()
-            .open_local_devices()
-            .await
-            .map_err(io::Error::other)?;
-        let (direct, direct_state) =
-            crate::direct_network::DirectNetworkOwner::open(endpoint.clone(), devices.clone())
-                .await;
+        let (devices, direct, direct_state) = match &config.machine {
+            Some(link) => (
+                link.devices.for_workspace(endpoint.clone()),
+                None,
+                link.network.clone(),
+            ),
+            None => {
+                let devices = endpoint
+                    .clone()
+                    .open_local_devices()
+                    .await
+                    .map_err(io::Error::other)?;
+                let home = crate::network_home::NetworkHome::workspace(endpoint.clone());
+                let (direct, state) =
+                    crate::direct_network::DirectNetworkOwner::open(home, devices.clone()).await;
+                (devices, Some(direct), state)
+            }
+        };
         Ok(Self {
             direct,
             direct_state,
@@ -315,7 +330,6 @@ impl Machine {
         );
         // Network access belongs to the folder's own socket until it belongs
         // to the machine.
-        let direct = (!endpoint.machine_hosted()).then_some(direct);
         let DocumentTask { task, .. } = &mut workspace.document;
         let mut driven = Driven::default();
         let mut idle_failure = None;

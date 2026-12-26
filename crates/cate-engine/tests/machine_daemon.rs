@@ -28,6 +28,8 @@ use tokio::{
 
 #[path = "machine_daemon/lifetime.rs"]
 mod lifetime;
+#[path = "machine_daemon/network.rs"]
+mod network;
 #[path = "machine_daemon/terminals.rs"]
 mod terminals;
 
@@ -51,6 +53,8 @@ struct Machine {
     /// The machine never sleeps.
     server: bool,
     grace: Duration,
+    /// Where paired devices reach it; nowhere unless set.
+    direct: Option<std::net::SocketAddr>,
     daemon: Option<(oneshot::Sender<()>, JoinHandle<io::Result<()>>)>,
 }
 
@@ -61,6 +65,7 @@ impl Machine {
             composed: Arc::default(),
             server: false,
             grace: Duration::from_secs(300),
+            direct: None,
             daemon: None,
         }
     }
@@ -118,6 +123,10 @@ impl Machine {
             .with_server(self.server)
             .with_idle_grace(self.grace)
             .with_keep_awake_program(self.keep_awake_program());
+        let daemon = match self.direct {
+            Some(address) => daemon.with_direct(address),
+            None => daemon,
+        };
         let (stop, stopped) = oneshot::channel();
         let serving = tokio::spawn(daemon.serve(compose, async {
             let _ = stopped.await;
@@ -191,14 +200,14 @@ fn deadline() -> Instant {
     Instant::now() + Duration::from_secs(30)
 }
 
-struct Peer {
-    read: FrameReader<ReadHalf<UnixStream>>,
-    write: FrameWriter<WriteHalf<UnixStream>>,
+struct Peer<S = UnixStream> {
+    read: FrameReader<ReadHalf<S>>,
+    write: FrameWriter<WriteHalf<S>>,
     next: u64,
 }
 
-impl Peer {
-    fn new(connection: NegotiatedConnection<UnixStream>) -> Self {
+impl<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin> Peer<S> {
+    fn new(connection: NegotiatedConnection<S>) -> Self {
         let (read, write) = connection.into_parts();
         Self {
             read,

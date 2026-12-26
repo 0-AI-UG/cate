@@ -6,8 +6,8 @@
 use cate_foundation::{JsonStore, StoreError};
 pub use cate_protocol::push::ConnectPush;
 use cate_protocol::push::{
-    ConnectPushResult, PushBlocked, PushMessage, PushStatus, decode_push_key, push_collapse_id,
-    valid_push_target,
+    ConnectPushResult, PushBlocked, PushMessage, PushStatus, PushWorkspace, decode_push_key,
+    push_collapse_id, valid_push_target,
 };
 use cate_transport::push::seal_push;
 use serde::{Deserialize, Serialize};
@@ -118,25 +118,18 @@ struct State {
 #[derive(Clone)]
 pub struct PushService {
     state: Arc<Mutex<State>>,
-    runtime_id: String,
-    workspace: String,
+    machine_id: String,
     clock: fn() -> u64,
 }
 
 impl PushService {
     /// Opens the registration store. `clock` names panel-less notices.
-    pub fn open(
-        path: &Path,
-        runtime_id: String,
-        workspace: String,
-        clock: fn() -> u64,
-    ) -> Result<Self, StoreError> {
+    pub fn open(path: &Path, machine_id: String, clock: fn() -> u64) -> Result<Self, StoreError> {
         let mut store = JsonStore::new(path, MAX_BYTES, PushFile::valid)?;
         let file = store.load_strict()?.unwrap_or_default();
         Ok(Self {
             state: Arc::new(Mutex::new(State { store, file })),
-            runtime_id,
-            workspace,
+            machine_id,
             clock,
         })
     }
@@ -207,7 +200,12 @@ impl PushService {
 
     /// Seals the event for every registered device and sends it. Removes a
     /// target the service reports it no longer delivers to.
-    pub async fn notify(&self, event: &PushEvent, sender: Option<&impl PushSender>) {
+    pub async fn notify(
+        &self,
+        workspace: &PushWorkspace,
+        event: &PushEvent,
+        sender: Option<&impl PushSender>,
+    ) {
         let Some(sender) = sender.filter(|sender| sender.available()) else {
             return;
         };
@@ -216,15 +214,15 @@ impl PushService {
             return;
         }
         let message = PushMessage::bounded(
-            self.runtime_id.clone(),
-            self.workspace.clone(),
+            self.machine_id.clone(),
+            workspace.clone(),
             event.kind.clone(),
             event.panel_id.clone(),
             &event.title,
             &event.body,
         );
         let collapse_id =
-            push_collapse_id(&self.runtime_id, event.panel_id.as_deref(), (self.clock)());
+            push_collapse_id(&workspace.id, event.panel_id.as_deref(), (self.clock)());
         for entry in targets {
             let Some(sealed) =
                 decode_push_key(&entry.key).and_then(|key| seal_push(&key, &message))
@@ -304,11 +302,17 @@ mod tests {
     fn service(directory: &Path) -> PushService {
         PushService::open(
             &directory.join("push.json"),
-            "aaaaaaaaaaaaaaaa".into(),
-            "cate".into(),
+            "bbbbbbbbbbbbbbbb".into(),
             || 5,
         )
         .unwrap()
+    }
+
+    fn workspace() -> PushWorkspace {
+        PushWorkspace {
+            id: "aaaaaaaaaaaaaaaa".into(),
+            name: "cate".into(),
+        }
     }
 
     fn target(token: &str) -> String {
@@ -332,6 +336,7 @@ mod tests {
         push.register("phone", &target("cd"), &key, Some(&sender))
             .unwrap();
         push.notify(
+            &workspace(),
             &PushEvent {
                 kind: "agent.needsInput".into(),
                 panel_id: Some("claude".into()),
@@ -342,6 +347,7 @@ mod tests {
         )
         .await;
         push.notify(
+            &workspace(),
             &PushEvent {
                 kind: "runtime.warning".into(),
                 panel_id: None,
@@ -364,8 +370,8 @@ mod tests {
         assert_eq!(
             open_push(&KEY, &sent[0].sealed),
             Some(PushMessage {
-                runtime_id: "aaaaaaaaaaaaaaaa".into(),
-                workspace: "cate".into(),
+                machine_id: "bbbbbbbbbbbbbbbb".into(),
+                workspace: workspace(),
                 kind: "agent.needsInput".into(),
                 panel_id: Some("claude".into()),
                 title: "Claude Code needs input".into(),
@@ -388,6 +394,7 @@ mod tests {
         push.register("phone", &target("ab"), &key, Some(&gone))
             .unwrap();
         push.notify(
+            &workspace(),
             &PushEvent {
                 kind: "runtime.warning".into(),
                 panel_id: None,

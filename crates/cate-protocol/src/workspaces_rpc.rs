@@ -34,6 +34,15 @@ pub const MACHINE_METHODS: &[MethodSpec] = &{
         <runtime::PowerStatus as RpcMethod>::SPEC,
         <runtime::PollPowerStatus as RpcMethod>::SPEC,
         <runtime::SetKeepAwake as RpcMethod>::SPEC,
+        <runtime::DirectNetwork as RpcMethod>::SPEC,
+        <runtime::SetDirectNetwork as RpcMethod>::SPEC,
+        <runtime::DirectAccess as RpcMethod>::SPEC,
+        <runtime::InviteDirectDevice as RpcMethod>::SPEC,
+        <runtime::CancelDirectInvitation as RpcMethod>::SPEC,
+        <runtime::RevokeDirectDevice as RpcMethod>::SPEC,
+        <runtime::DevicePushStatus as RpcMethod>::SPEC,
+        <runtime::RegisterDevicePush as RpcMethod>::SPEC,
+        <runtime::UnregisterDevicePush as RpcMethod>::SPEC,
     ];
     let mut all = [crate::api::VERSION_METHOD; METHODS.len() + RUNTIME.len()];
     let mut index = 0;

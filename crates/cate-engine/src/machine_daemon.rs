@@ -2,18 +2,25 @@
 //! open ones. A workspace opens when a connection names it and runs on its own
 //! thread, so one that fails to open, serve or close never reaches another.
 use crate::{
-    EngineConfig, EpochSource, LocalRuntime, OsEpochSource,
+    EngineConfig, EpochSource, LocalDeviceRegistry, LocalRuntime, OsEpochSource,
+    direct_network::DirectNetworkOwner,
     machine_runtime::MachineLink,
     machine_socket::MachineSocket,
-    server::{Answered, hook_peer},
+    network_home::NetworkHome,
+    server::{Answered, Arrival, Handed, hook_peer},
     workspace::PowerOwner,
 };
 use cate_foundation::device_id;
-use cate_protocol::{Compatibility, VersionInfo, workspaces_rpc::WorkspaceRefusal};
+use cate_protocol::{
+    Compatibility, VersionInfo,
+    runtime_rpc::{DirectNetworkMode, RuntimeStopped},
+    workspaces_rpc::WorkspaceRefusal,
+};
 use cate_transport::{Admission, Greeting, RpcSession};
 use std::{
     future::Future,
     io,
+    net::SocketAddr,
     path::{Path, PathBuf},
     pin::Pin,
     sync::{Arc, atomic::Ordering},
@@ -49,6 +56,8 @@ pub struct MachineDaemon {
     server: bool,
     grace: Duration,
     keep_awake: Option<PathBuf>,
+    direct: Option<SocketAddr>,
+    bonjour_helper: Option<PathBuf>,
 }
 
 impl MachineDaemon {
@@ -60,6 +69,8 @@ impl MachineDaemon {
             server: !crate::workspace::this_machine().sleeps,
             grace: GRACE,
             keep_awake: None,
+            direct: None,
+            bonjour_helper: None,
         })
     }
 
@@ -81,6 +92,19 @@ impl MachineDaemon {
         self
     }
 
+    /// Listen for paired devices at `address` for as long as the daemon
+    /// runs, whatever network access the machine chose.
+    pub fn with_direct(mut self, address: SocketAddr) -> Self {
+        self.direct = Some(address);
+        self
+    }
+
+    /// Announce same-network access with this installed helper.
+    pub fn with_bonjour_helper(mut self, helper: PathBuf) -> Self {
+        self.bonjour_helper = Some(helper);
+        self
+    }
+
     /// Serve until `shutdown`, a stop someone asked for or nothing holding
     /// the daemon any longer, then close every open workspace.
     pub async fn serve(
@@ -91,16 +115,50 @@ impl MachineDaemon {
         let (kept, demanded) = watch::channel(false);
         let epoch = OsEpochSource.fresh_epoch()?;
         let power = PowerOwner::start(epoch.clone(), demanded, self.keep_awake);
+        let directory = self.socket.data.machine.clone();
+        let (loading, bonjour) = (directory.clone(), self.bonjour_helper);
+        let home_epoch = epoch.clone();
+        let home = tokio::task::spawn_blocking(move || {
+            NetworkHome::machine(&loading, home_epoch, bonjour)
+        })
+        .await
+        .map_err(io::Error::other)??;
+        // The machine's lock makes this daemon their only writer.
+        let devices = LocalDeviceRegistry::open(directory, Box::new(()))
+            .await
+            .map_err(io::Error::other)?;
+        let (mut listeners, network) = DirectNetworkOwner::open(home, devices.clone()).await;
+        if let Some(address) = self.direct {
+            listeners.configure_manual(address, None).await?;
+        }
         let link = MachineLink {
             socket: self.socket.data.machine_socket(),
             power: power.handle(),
             server: self.server,
             grace: self.grace,
+            network: network.clone(),
+            devices: devices.clone(),
         };
         let workspaces = Workspaces::open(self.socket.data.clone(), compose, link, kept).await?;
-        let control = Control::new(workspaces.clone(), power.handle(), epoch, self.server);
+        let control = Control::new(
+            workspaces.clone(),
+            power.handle(),
+            epoch,
+            self.server,
+            network,
+        );
         let (stopping, stopped) = watch::channel(Stopping::No);
         let mut connections = JoinSet::new();
+        let (net_stop, net_stopped) = watch::channel(None);
+        let routing = control.clone();
+        let listening = tokio::spawn(listeners.serve(
+            move |listener, stop| {
+                let control = routing.clone();
+                let host = move |arrival, stopped| arrive(arrival, control.clone(), stopped);
+                tokio::spawn(listener.serve(host, stop))
+            },
+            net_stopped,
+        ));
         let mut stop = control.stop.subscribe();
         let idle = idle(&control, self.grace);
         tokio::pin!(shutdown, idle);
@@ -128,10 +186,22 @@ impl MachineDaemon {
         };
         let how = *result.as_ref().unwrap_or(&Stopping::Dropped);
         stopping.send_replace(how);
+        // The workspaces close first, while their devices are still connected
+        // to be told.
         workspaces.close_all(how == Stopping::Asked).await;
+        if how == Stopping::Asked {
+            net_stop.send_replace(Some(methods::stopped(&control.epoch)));
+        }
+        drop(net_stop);
+        let listened = listening.await.map_err(io::Error::other).flatten();
         while connections.join_next().await.is_some() {}
         let released = power.shutdown().await;
-        result.map(drop).and(released)
+        let drained = devices.shutdown().await.map_err(io::Error::other);
+        result
+            .map(drop)
+            .and(listened.map(drop))
+            .and(released)
+            .and(drained)
     }
 }
 
@@ -151,12 +221,14 @@ async fn idle(control: &Control, grace: Duration) {
     let mut workspaces = control.workspaces.changes();
     let mut power = control.power.subscribe();
     loop {
+        let network = control.network.changes();
         clients.borrow_and_update();
         workspaces.borrow_and_update();
         power.borrow_and_update();
         let free = control.connected() == 0
             && control.workspaces.open_count() == 0
-            && !control.kept_awake();
+            && !control.kept_awake()
+            && control.network.snapshot(false).mode == DirectNetworkMode::Off;
         let grace = if control.dropped.load(Ordering::SeqCst) {
             grace
         } else {
@@ -166,9 +238,44 @@ async fn idle(control: &Control, grace: Duration) {
             Ok(()) = clients.changed() => {}
             Ok(()) = workspaces.changed() => {}
             Ok(()) = power.changed() => {}
+            () = network => {}
             () = tokio::time::sleep(grace), if free => return,
         }
     }
+}
+
+/// Route one paired device as a connection on the socket is routed: into the
+/// workspace its hello names, or onto the machine. Callers never arrive here.
+async fn arrive(
+    arrival: Arrival,
+    control: Arc<Control>,
+    stopped: watch::Receiver<Option<RuntimeStopped>>,
+) -> io::Result<()> {
+    let workspace = arrival
+        .compatible()
+        .then(|| arrival.workspace().map(str::to_owned))
+        .flatten();
+    if let Some(workspace) = workspace {
+        return match control.workspaces.join(&workspace).await {
+            Ok(handed) => {
+                let peer = arrival.admit().await?;
+                // A workspace that closed meanwhile drops the connection.
+                let _ = handed.send(Handed::Network(Box::new(peer))).await;
+                Ok(())
+            }
+            Err(refusal) => arrival.refuse(refusal).await,
+        };
+    }
+    let peer = arrival.admit().await?;
+    let declared = peer.declaration();
+    let client = control.connect(device_id(&declared.public_key), &declared.name);
+    let service = methods::MachineService {
+        control: control.clone(),
+        client: Some(client),
+        host_local: false,
+    };
+    peer.serve_control_only(control.clone(), Arc::new(service), stopped)
+        .await
 }
 
 /// Route one connection: into the workspace its hello or its token names, or
@@ -213,7 +320,8 @@ async fn connection(
         Some(Ok(handed)) => {
             let connection = greeting.answer(deadline).await?;
             // A workspace that closed meanwhile drops the connection.
-            let _ = handed.send(Answered { connection, peer }).await;
+            let local = Box::new(Answered { connection, peer });
+            let _ = handed.send(Handed::Local(local)).await;
             Ok(())
         }
         Some(Err(refusal)) => greeting.refuse(refusal, deadline).await,
@@ -248,6 +356,7 @@ async fn connection(
             let service = methods::MachineService {
                 control: control.clone(),
                 client,
+                host_local: true,
             };
             RpcSession::new(connection, admission, Arc::new(service))?
                 .serve_until_runtime_stop(ended)

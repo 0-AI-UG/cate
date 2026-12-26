@@ -3,6 +3,8 @@
 use super::workspaces::{Failure, Workspaces};
 use crate::{
     VersionService,
+    direct_access_rpc::DirectAccessService,
+    direct_network::DirectNetwork,
     workspace::{ClientConnection, Departures, PowerHandle},
 };
 use cate_model::EpochId;
@@ -31,6 +33,7 @@ pub(super) struct Control {
     pub(super) epoch: EpochId,
     /// Never sleeps.
     pub(super) server: bool,
+    pub(super) network: DirectNetwork,
     /// The clients on the machine itself.
     pub(super) clients: Departures,
     /// Counts their comings and goings.
@@ -75,12 +78,14 @@ impl Control {
         power: PowerHandle,
         epoch: EpochId,
         server: bool,
+        network: DirectNetwork,
     ) -> Arc<Self> {
         Arc::new(Self {
             workspaces,
             power,
             epoch,
             server,
+            network,
             clients: Departures::new(),
             came_or_went: watch::channel(0).0,
             dropped: AtomicBool::new(true),
@@ -192,6 +197,8 @@ pub(super) struct MachineService {
     pub(super) control: Arc<Control>,
     /// None for a peer that declared no client, or may only repair.
     pub(super) client: Option<Client>,
+    /// On this machine, not a paired device.
+    pub(super) host_local: bool,
 }
 
 impl MachineService {
@@ -309,6 +316,26 @@ impl MachineService {
             runtime::POWER_STATUS | runtime::POLL_POWER_STATUS | runtime::SET_KEEP_AWAKE
         ) {
             return Ok(self.control.power.call(request).await.into());
+        }
+        if matches!(
+            request.method,
+            runtime::DIRECT_NETWORK
+                | runtime::SET_DIRECT_NETWORK
+                | runtime::DIRECT_ACCESS
+                | runtime::INVITE_DIRECT_DEVICE
+                | runtime::CANCEL_DIRECT_INVITATION
+                | runtime::REVOKE_DIRECT_DEVICE
+                | runtime::DEVICE_PUSH_STATUS
+                | runtime::REGISTER_DEVICE_PUSH
+                | runtime::UNREGISTER_DEVICE_PUSH
+        ) {
+            let access = DirectAccessService {
+                epoch: self.control.epoch.clone(),
+                network: self.control.network.clone(),
+                host_local: self.host_local,
+                device: self.client.as_ref().map(|client| client.device.clone()),
+            };
+            return Ok(access.call(request).await.into());
         }
         // A newer client that may only repair is not counted among them.
         let own = u64::from(self.client.is_some());

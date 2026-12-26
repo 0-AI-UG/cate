@@ -10,8 +10,13 @@ import UserNotifications
 
 /// One notification event as the runtime sealed it (`PushMessage`).
 struct PushMessage: Codable, Equatable, Sendable {
-    let runtimeId: String
-    let workspace: String
+    struct Workspace: Codable, Equatable, Sendable {
+        let id: String
+        let name: String
+    }
+
+    let machineId: String
+    let workspace: Workspace
     let kind: String
     let panelId: String?
     let title: String
@@ -128,11 +133,12 @@ enum SealedPush {
         content.userInfo = info
         guard let key = try? keys.load(), let message = open(sealed, with: key) else { return }
         content.title = message.title
-        content.subtitle = message.workspace
+        content.subtitle = message.workspace.name
         content.body = message.body
         content.categoryIdentifier = NotificationCategory.of(kind: message.kind, panelId: message.panelId)
-        content.threadIdentifier = message.runtimeId
-        info["runtimeId"] = message.runtimeId
+        content.threadIdentifier = message.workspace.id
+        info["runtimeId"] = message.workspace.id
+        info["machineId"] = message.machineId
         info["kind"] = message.kind
         if let panelId = message.panelId { info["panelId"] = panelId }
         content.userInfo = info

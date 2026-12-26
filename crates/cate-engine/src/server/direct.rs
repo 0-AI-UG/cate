@@ -1,16 +1,18 @@
 use super::{LeasedService, LocalServeReport, MAX_CONNECTIONS};
 use crate::{
     BulkResources, BulkSession, LocalClient, RuntimeEndpoint, bulk_resources::BulkTransfer,
+    network_home::NetworkHome,
 };
 use cate_protocol::{
     ClientDeclaration, Compatibility, MethodSpec, Reply, RpcError, RpcErrorCode, VersionInfo,
     rendezvous::{ConnectService, WorkspaceScope},
     runtime_rpc::{ConnectState, RuntimeStopped},
+    workspaces_rpc::WorkspaceRefusal,
 };
 use cate_transport::{
     Admission, BulkChannel, BulkTransferLimits, DirectConnection, DirectIdentity, DirectListener,
-    DirectStream, NegotiatedConnection, RpcRequest, RpcResponse, RpcService, RpcSession,
-    accept_relay, accept_relay_mux, relay_mux,
+    DirectStream, Greeting, NegotiatedConnection, RpcRequest, RpcResponse, RpcService, RpcSession,
+    greet_relay, greet_relay_mux, relay_mux,
 };
 use std::{
     collections::BTreeMap,
@@ -273,15 +275,12 @@ impl DirectRuntimeAccess {
 }
 
 /// Removes a saved grant while no listener runs. Blocking.
-pub(crate) fn revoke_stored_grant(
-    paths: &cate_foundation::paths::WorkspacePaths,
-    key: &DeviceKey,
-) -> io::Result<bool> {
-    if !approvals::saved(paths.directory())? {
+pub(crate) fn revoke_stored_grant(home: &NetworkHome, key: &DeviceKey) -> io::Result<bool> {
+    if !approvals::saved(&home.directory)? {
         return Ok(false);
     }
-    let runtime_key = crate::read_direct_host_key(paths.directory())?;
-    ApprovalRegistry::open(paths.directory(), paths.runtime_id(), runtime_key)?.change(key, false)
+    let runtime_key = crate::read_direct_host_key(&home.directory)?;
+    ApprovalRegistry::open(&home.directory, &home.id, runtime_key)?.change(key, false)
 }
 
 fn stopped_approval() -> io::Error {
@@ -316,9 +315,11 @@ struct DirectPolicy {
     // A revoked device's push registration goes with its grant.
     push: Option<crate::PushService>,
     devices: crate::LocalDeviceRegistry,
+    /// Where invitations are answered, whoever asks for one.
+    executor: tokio::runtime::Handle,
     // A cancelled host waiter can drop its future while the save still owns
-    // the workspace lease. The next runtime may start only after it finishes.
-    workspace_lease: Arc<RuntimeEndpoint>,
+    // the lease. The next runtime may start only after it finishes.
+    home: Arc<NetworkHome>,
 }
 
 impl DirectPolicy {
@@ -398,7 +399,7 @@ impl Drop for DirectEndpoint {
 
 impl DirectEndpoint {
     pub(crate) async fn bind(
-        endpoint: Arc<RuntimeEndpoint>,
+        home: Arc<NetworkHome>,
         address: SocketAddr,
         identity: &DirectIdentity,
         invitation_ids: Arc<AtomicU64>,
@@ -406,14 +407,12 @@ impl DirectEndpoint {
         devices: crate::LocalDeviceRegistry,
         managed: bool,
     ) -> io::Result<(Self, DirectRuntimeAccess)> {
-        let loading_endpoint = endpoint.clone();
+        let loading = home.clone();
         let runtime_key = *identity.public_key();
         let recorded = devices.clone();
         let (link, registry) = tokio::task::spawn_blocking(move || {
-            let paths = loading_endpoint.paths();
             let link = managed.then(|| LinkScope::discover(address)).transpose()?;
-            let registry =
-                ApprovalRegistry::open(paths.directory(), paths.runtime_id(), runtime_key)?;
+            let registry = ApprovalRegistry::open(&loading.directory, &loading.id, runtime_key)?;
             recorded.hide_host(runtime_key).map_err(io::Error::other)?;
             // Devices granted access before records named them.
             let _ = recorded.paired(&registry.keys());
@@ -449,7 +448,8 @@ impl DirectEndpoint {
             pairing_scope: OnceLock::new(),
             push,
             devices,
-            workspace_lease: endpoint,
+            executor: tokio::runtime::Handle::current(),
+            home,
         });
         let access = DirectRuntimeAccess {
             address,
@@ -470,17 +470,19 @@ impl DirectEndpoint {
         self.access.clone()
     }
 
-    pub(super) async fn serve<H, F>(
+    /// Accept until `stopped`, handing each arrival to `host`, which answers
+    /// or refuses its hello.
+    pub(crate) async fn serve<S, F>(
         mut self,
-        endpoint: Arc<RuntimeEndpoint>,
-        resources: BulkResources,
-        factory: Arc<F>,
+        host: S,
         mut stopped: watch::Receiver<Option<RuntimeStopped>>,
     ) -> LocalServeReport
     where
-        H: RpcService,
-        F: Fn(Option<LocalClient>, Option<BulkSession>) -> Arc<H> + Send + Sync + 'static,
+        S: Fn(Arrival, watch::Receiver<Option<RuntimeStopped>>) -> F + Send + Sync + 'static,
+        F: Future<Output = io::Result<()>> + Send + 'static,
     {
+        let host = Arc::new(host);
+        let home = self.policy.home.clone();
         let mut report = LocalServeReport::default();
         let mut peers = JoinSet::new();
         let mut relayed = JoinSet::new();
@@ -508,7 +510,7 @@ impl DirectEndpoint {
             {
                 let publish = async {
                     if let (Some(link), Some(port)) = (link, port)
-                        && let Some(bonjour) = endpoint.bonjour().await
+                        && let Some(bonjour) = home.bonjour().await
                         && let Ok(_lease) = bonjour
                             .advertise(link.bonjour_interface(), port, &runtime_pin)
                             .await
@@ -535,7 +537,7 @@ impl DirectEndpoint {
             let accepting = self
                 .policy
                 .listener
-                .accept_session(VersionInfo::default(), Instant::now() + STREAM_TIMEOUT);
+                .greet_session(VersionInfo::default(), Instant::now() + STREAM_TIMEOUT);
             tokio::pin!(accepting);
             let accepted = loop {
                 tokio::select! {
@@ -556,19 +558,23 @@ impl DirectEndpoint {
                             report.rejected_at_capacity = report.rejected_at_capacity.saturating_add(1);
                             continue;
                         }
-                        relayed.spawn(serve_relay(
+                        let greeting = greet_attachment(
                             stream,
                             self.identity.clone(),
-                            endpoint.clone(),
-                            resources.clone(),
-                            factory.clone(),
                             (self.policy.approved.subscribe(), self.policy.devices.clone()),
                             stopped.clone(),
-                        ));
+                        );
+                        let (host, stopped) = (host.clone(), stopped.clone());
+                        relayed.spawn(async move {
+                            match greeting.await? {
+                                Some(arrival) => host(arrival, stopped).await,
+                                None => Ok(()),
+                            }
+                        });
                     }
                 }
             };
-            let connection = match accepted {
+            let (connection, greeting) = match accepted {
                 Ok(connection) => connection,
                 Err(error) if error.kind() == io::ErrorKind::TimedOut => continue,
                 Err(_) => {
@@ -580,18 +586,14 @@ impl DirectEndpoint {
                 report.rejected_at_capacity = report.rejected_at_capacity.saturating_add(1);
                 continue;
             }
-            peers.spawn(serve_peer(
-                connection,
-                endpoint.clone(),
-                resources.clone(),
-                factory.clone(),
-                (
-                    self.policy.approved.subscribe(),
-                    self.policy.devices.clone(),
-                ),
-                stopped.clone(),
+            let arrival = Arrival {
+                greeted: Greeted::Direct(connection, greeting),
+                approved: self.policy.approved.subscribe(),
+                grants: None,
+                devices: self.policy.devices.clone(),
                 link,
-            ));
+            };
+            peers.spawn(host(arrival, stopped.clone()));
         }
         drop(lan);
         self.policy.accepting.send_replace(false);
@@ -620,69 +622,234 @@ impl DirectEndpoint {
     }
 }
 
-async fn serve_peer<H, F>(
-    (connection, control): (DirectConnection, NegotiatedConnection<DirectStream>),
-    endpoint: Arc<RuntimeEndpoint>,
-    resources: BulkResources,
-    factory: Arc<F>,
-    (approved, devices): (watch::Receiver<ApprovedDevices>, crate::LocalDeviceRegistry),
-    stopped: watch::Receiver<Option<RuntimeStopped>>,
-    link: Option<LinkScope>,
-) -> io::Result<()>
-where
-    H: RpcService,
-    F: Fn(Option<LocalClient>, Option<BulkSession>) -> Arc<H> + Send + Sync + 'static,
-{
-    if let Some(link) = link
-        && !link.verify().await
-    {
-        return Err(denied());
-    }
-    let (client, admission) = admit_control(&control, &endpoint, approved, None)?;
-    record(&devices, control.peer_client().cloned()).await;
-    let scope = resources
-        .direct_session(&client)
-        .map_err(io::Error::other)?;
-    let session = scope.id();
-    let control = serve_control(
-        control,
-        endpoint,
-        factory(Some(client), Some(scope)),
-        admission.clone(),
-        stopped.clone(),
-    );
-    tokio::pin!(control);
-    let mut transfers = JoinSet::new();
-    let result = loop {
-        tokio::select! {
-            result = &mut control => break result,
-            _ = transfers.join_next(), if !transfers.is_empty() => {},
-            incoming = connection.accept_bulk_stream(), if transfers.len() < DirectConnection::MAX_RESOURCE_STREAMS => {
-                let Ok(stream) = incoming else { break control.await };
-                transfers.spawn(serve_resource(
-                    stream.accept_resource(Instant::now() + STREAM_TIMEOUT),
-                    resources.clone(), session, admission.clone(), stopped.clone(),
-                ));
-            }
-        }
-    };
-    transfers.shutdown().await;
-    result
+type Stopped = watch::Receiver<Option<RuntimeStopped>>;
+type RelayedStream = cate_transport::RelayStream<RelayStream>;
+
+/// A paired device whose hello was read and not yet answered.
+enum Greeted {
+    Direct(DirectConnection, Greeting<DirectStream>),
+    Mux(relay_mux::Connection, Greeting<relay_mux::Substream>),
+    Relay(Box<Greeting<RelayedStream>>),
 }
 
-async fn serve_relay<H, F>(
+enum Joined {
+    Direct(DirectConnection, NegotiatedConnection<DirectStream>),
+    Mux(
+        relay_mux::Connection,
+        NegotiatedConnection<relay_mux::Substream>,
+    ),
+    Relay(Box<NegotiatedConnection<RelayedStream>>),
+}
+
+/// One paired device at the door: what it asks for, and nothing of it admitted.
+pub(crate) struct Arrival {
+    greeted: Greeted,
+    approved: watch::Receiver<ApprovedDevices>,
+    /// The keys its handshake was checked against, when not the live ones.
+    grants: Option<ApprovedDevices>,
+    devices: crate::LocalDeviceRegistry,
+    link: Option<LinkScope>,
+}
+
+impl Arrival {
+    fn hello(&self) -> &cate_protocol::HelloInfo {
+        match &self.greeted {
+            Greeted::Direct(_, greeting) => greeting.hello(),
+            Greeted::Mux(_, greeting) => greeting.hello(),
+            Greeted::Relay(greeting) => greeting.hello(),
+        }
+    }
+
+    /// Whether it speaks this version.
+    pub(crate) fn compatible(&self) -> bool {
+        match &self.greeted {
+            Greeted::Direct(_, greeting) => greeting.compatibility(),
+            Greeted::Mux(_, greeting) => greeting.compatibility(),
+            Greeted::Relay(greeting) => greeting.compatibility(),
+        }
+        .eq(&Compatibility::Compatible)
+    }
+
+    /// The workspace its hello names; without one it asks for the machine.
+    pub(crate) fn workspace(&self) -> Option<&str> {
+        self.hello().workspace.as_deref()
+    }
+
+    pub(crate) async fn refuse(self, refusal: WorkspaceRefusal) -> io::Result<()> {
+        let deadline = Instant::now() + STREAM_TIMEOUT;
+        match self.greeted {
+            Greeted::Direct(connection, greeting) => {
+                greeting.refuse(refusal, deadline).await?;
+                // Ending the connection at once would lose the reason.
+                let _ = tokio::time::timeout_at(deadline, connection.closed()).await;
+                Ok(())
+            }
+            Greeted::Mux(connection, greeting) => {
+                greeting.refuse(refusal, deadline).await?;
+                connection.close().await
+            }
+            Greeted::Relay(greeting) => greeting.refuse(refusal, deadline).await,
+        }
+    }
+
+    /// Answer its hello, and admit it if its grant still stands.
+    pub(crate) async fn admit(self) -> io::Result<NetworkPeer> {
+        if let Some(link) = self.link
+            && !link.verify().await
+        {
+            return Err(denied());
+        }
+        let deadline = Instant::now() + STREAM_TIMEOUT;
+        let (joined, compatibility, declaration) = match self.greeted {
+            Greeted::Direct(connection, greeting) => {
+                let control = greeting.answer(deadline).await?;
+                let (compatibility, client) =
+                    (control.compatibility(), control.peer_client().cloned());
+                (Joined::Direct(connection, control), compatibility, client)
+            }
+            Greeted::Mux(connection, greeting) => {
+                let control = greeting.answer(deadline).await?;
+                let (compatibility, client) =
+                    (control.compatibility(), control.peer_client().cloned());
+                (Joined::Mux(connection, control), compatibility, client)
+            }
+            Greeted::Relay(greeting) => {
+                let control = greeting.answer(deadline).await?;
+                let (compatibility, client) =
+                    (control.compatibility(), control.peer_client().cloned());
+                (Joined::Relay(Box::new(control)), compatibility, client)
+            }
+        };
+        let declaration = declaration.ok_or_else(denied)?;
+        let admission = admit(
+            compatibility,
+            &declaration,
+            self.approved,
+            self.grants.as_ref(),
+        )?;
+        record(&self.devices, declaration.clone()).await;
+        Ok(NetworkPeer {
+            joined,
+            declaration,
+            admission,
+        })
+    }
+}
+
+/// An admitted device's session.
+pub(crate) struct NetworkPeer {
+    joined: Joined,
+    declaration: ClientDeclaration,
+    admission: NetworkAdmission,
+}
+
+impl NetworkPeer {
+    pub(crate) fn declaration(&self) -> &ClientDeclaration {
+        &self.declaration
+    }
+
+    /// Serve it as a client of the workspace behind `endpoint`, with the
+    /// resource streams its connection opens.
+    pub(crate) async fn serve<H, F>(
+        self,
+        endpoint: Arc<RuntimeEndpoint>,
+        resources: BulkResources,
+        factory: Arc<F>,
+        stopped: Stopped,
+    ) -> io::Result<()>
+    where
+        H: RpcService,
+        F: Fn(Option<LocalClient>, Option<BulkSession>) -> Arc<H> + Send + Sync + 'static,
+    {
+        let client = LocalClient::from_admitted_declaration(&endpoint, &self.declaration);
+        let scope = resources
+            .direct_session(&client)
+            .map_err(io::Error::other)?;
+        let session = scope.id();
+        let admission = self.admission;
+        match self.joined {
+            Joined::Direct(connection, control) => {
+                let control = serve_control(
+                    control,
+                    endpoint,
+                    factory(Some(client), Some(scope)),
+                    admission.clone(),
+                    stopped.clone(),
+                );
+                tokio::pin!(control);
+                let mut transfers = JoinSet::new();
+                let result = loop {
+                    tokio::select! {
+                        result = &mut control => break result,
+                        _ = transfers.join_next(), if !transfers.is_empty() => {},
+                        incoming = connection.accept_bulk_stream(), if transfers.len() < DirectConnection::MAX_RESOURCE_STREAMS => {
+                            let Ok(stream) = incoming else { break control.await };
+                            transfers.spawn(serve_resource(
+                                stream.accept_resource(Instant::now() + STREAM_TIMEOUT),
+                                resources.clone(), session, admission.clone(), stopped.clone(),
+                            ));
+                        }
+                    }
+                };
+                transfers.shutdown().await;
+                result
+            }
+            Joined::Mux(connection, control) => {
+                serve_relay_resources(
+                    (connection, control),
+                    endpoint,
+                    factory(Some(client), Some(scope)),
+                    resources,
+                    session,
+                    admission,
+                    stopped,
+                )
+                .await
+            }
+            // The control-only relay has no resource stream on which to claim
+            // a ticket.
+            Joined::Relay(control) => {
+                let workspace = factory(Some(client), None);
+                serve_control(*control, endpoint, workspace, admission, stopped).await
+            }
+        }
+    }
+
+    /// Serve it a service that has no resource streams, as the machine's.
+    pub(crate) async fn serve_control_only<H, L>(
+        self,
+        lease: Arc<L>,
+        service: Arc<H>,
+        stopped: Stopped,
+    ) -> io::Result<()>
+    where
+        H: RpcService,
+        L: Send + Sync + 'static,
+    {
+        match self.joined {
+            Joined::Direct(connection, control) => {
+                let result = serve_control(control, lease, service, self.admission, stopped).await;
+                drop(connection);
+                result
+            }
+            Joined::Mux(connection, control) => {
+                let result = serve_control(control, lease, service, self.admission, stopped).await;
+                let closed = connection.close().await;
+                result.and(closed)
+            }
+            Joined::Relay(control) => {
+                serve_control(*control, lease, service, self.admission, stopped).await
+            }
+        }
+    }
+}
+
+async fn greet_attachment(
     stream: RelayAttachment,
     identity: DirectIdentity,
-    endpoint: Arc<RuntimeEndpoint>,
-    resources: BulkResources,
-    factory: Arc<F>,
     (approved, devices): (watch::Receiver<ApprovedDevices>, crate::LocalDeviceRegistry),
-    mut stopped: watch::Receiver<Option<RuntimeStopped>>,
-) -> io::Result<()>
-where
-    H: RpcService,
-    F: Fn(Option<LocalClient>, Option<BulkSession>) -> Arc<H> + Send + Sync + 'static,
-{
+    mut stopped: Stopped,
+) -> io::Result<Option<Arrival>> {
     let grants = if let RelayAttachment::Multiplexed {
         offer: Some(offer), ..
     } = &stream
@@ -692,57 +859,38 @@ where
         approved.borrow().clone()
     };
     let keys: Vec<_> = grants.keys().copied().collect();
-    let stream = match stream {
-        RelayAttachment::Control(stream) => stream,
+    let deadline = Instant::now() + STREAM_TIMEOUT;
+    let greeted = match stream {
         RelayAttachment::Multiplexed { stream, mut offer } => {
-            let (connection, control) = tokio::select! {
+            let (connection, greeting) = tokio::select! {
                 biased;
-                _ = stopped.changed() => return Ok(()),
+                _ = stopped.changed() => return Ok(None),
                 _ = async {
                     match &mut offer {
                         Some(offer) => offer.revoked().await,
                         None => std::future::pending().await,
                     }
-                } => return Ok(()),
-                result = accept_relay_mux(stream, &identity, &keys, VersionInfo::default(), Instant::now() + STREAM_TIMEOUT) => result?,
+                } => return Ok(None),
+                result = greet_relay_mux(stream, &identity, &keys, VersionInfo::default(), deadline) => result?,
             };
-            let (client, admission) = admit_control(&control, &endpoint, approved, Some(&grants))?;
-            record(&devices, control.peer_client().cloned()).await;
-            let scope = resources
-                .direct_session(&client)
-                .map_err(io::Error::other)?;
-            let session = scope.id();
-            return serve_relay_resources(
-                (connection, control),
-                endpoint,
-                factory(Some(client), Some(scope)),
-                resources,
-                session,
-                admission,
-                stopped,
-            )
-            .await;
+            Greeted::Mux(connection, greeting)
+        }
+        RelayAttachment::Control(stream) => {
+            let greeting = tokio::select! {
+                biased;
+                _ = stopped.changed() => return Ok(None),
+                result = greet_relay(stream, &identity, &keys, VersionInfo::default(), deadline) => result?,
+            };
+            Greeted::Relay(Box::new(greeting))
         }
     };
-    let control = tokio::select! {
-        biased;
-        _ = stopped.changed() => return Ok(()),
-        result = accept_relay(stream, &identity, &keys, VersionInfo::default(), Instant::now() + STREAM_TIMEOUT) => result?,
-    };
-    let (client, admission) = admit_control(&control, &endpoint, approved, Some(&grants))?;
-    record(&devices, control.peer_client().cloned()).await;
-    let _lease = resources
-        .direct_session(&client)
-        .map_err(io::Error::other)?;
-    // The control-only relay has no resource stream on which to claim a ticket.
-    serve_control(
-        control,
-        endpoint,
-        factory(Some(client), None),
-        admission,
-        stopped,
-    )
-    .await
+    Ok(Some(Arrival {
+        greeted,
+        approved,
+        grants: Some(grants),
+        devices,
+        link: None,
+    }))
 }
 
 async fn serve_relay_resources<H: RpcService>(
@@ -791,25 +939,22 @@ async fn serve_relay_resources<H: RpcService>(
 }
 
 /// Notes the admitted device's name and time. The grant alone admits it.
-async fn record(devices: &crate::LocalDeviceRegistry, declaration: Option<ClientDeclaration>) {
-    if let Some(declaration) = declaration {
-        let _ = devices.seen(declaration).await;
-    }
+async fn record(devices: &crate::LocalDeviceRegistry, declaration: ClientDeclaration) {
+    let _ = devices.seen(declaration).await;
 }
 
-fn admit_control<S: AsyncRead + AsyncWrite + Unpin>(
-    control: &NegotiatedConnection<S>,
-    endpoint: &Arc<RuntimeEndpoint>,
+fn admit(
+    compatibility: Compatibility,
+    declaration: &ClientDeclaration,
     approved: watch::Receiver<ApprovedDevices>,
     handshake_grants: Option<&ApprovedDevices>,
-) -> io::Result<(LocalClient, NetworkAdmission)> {
-    if control.compatibility() != Compatibility::Compatible {
+) -> io::Result<NetworkAdmission> {
+    if compatibility != Compatibility::Compatible {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "network workspace peer is incompatible",
         ));
     }
-    let declaration = control.peer_client().ok_or_else(denied)?;
     let key: DeviceKey = declaration
         .public_key
         .as_slice()
@@ -828,13 +973,12 @@ fn admit_control<S: AsyncRead + AsyncWrite + Unpin>(
     if !admission.active() {
         return Err(denied());
     }
-    let client = LocalClient::from_admitted_declaration(endpoint, declaration);
-    Ok((client, admission))
+    Ok(admission)
 }
 
-async fn serve_control<S, H>(
+async fn serve_control<S, H, L>(
     control: NegotiatedConnection<S>,
-    endpoint: Arc<RuntimeEndpoint>,
+    lease: Arc<L>,
     workspace: Arc<H>,
     mut admission: NetworkAdmission,
     mut stopped: watch::Receiver<Option<RuntimeStopped>>,
@@ -842,9 +986,10 @@ async fn serve_control<S, H>(
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     H: RpcService,
+    L: Send + Sync + 'static,
 {
     let service = Arc::new(LeasedService {
-        _endpoint: endpoint,
+        _endpoint: lease,
         service: Arc::new(NetworkService {
             workspace,
             admission: admission.clone(),

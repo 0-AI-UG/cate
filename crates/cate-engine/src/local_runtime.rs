@@ -147,8 +147,7 @@ impl LocalRuntime {
         address: std::net::SocketAddr,
         identity: &cate_transport::DirectIdentity,
     ) -> io::Result<crate::DirectRuntimeAccess> {
-        self.machine
-            .direct
+        self.own_network()?
             .configure_manual(address, Some(identity))
             .await
     }
@@ -158,7 +157,16 @@ impl LocalRuntime {
         &mut self,
         address: std::net::SocketAddr,
     ) -> io::Result<crate::DirectRuntimeAccess> {
-        self.machine.direct.configure_manual(address, None).await
+        self.own_network()?.configure_manual(address, None).await
+    }
+
+    fn own_network(&mut self) -> io::Result<&mut crate::direct_network::DirectNetworkOwner> {
+        self.machine.direct.as_mut().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::Unsupported,
+                "the machine listens for its workspaces",
+            )
+        })
     }
 
     /// Address published in the process readiness record, if Direct is active.
@@ -309,7 +317,7 @@ impl LocalRuntime {
     /// workspace or nothing keeps it.
     pub(crate) async fn serve_machine(
         self,
-        handed: tokio::sync::mpsc::Receiver<crate::server::Answered>,
+        handed: tokio::sync::mpsc::Receiver<crate::server::Handed>,
         listing: crate::machine_runtime::Listing,
         link: crate::machine_runtime::MachineLink,
         shutdown: impl Future<Output = Option<cate_protocol::runtime_rpc::RuntimeStopped>>,
