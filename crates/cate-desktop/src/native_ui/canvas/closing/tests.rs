@@ -174,7 +174,14 @@ fn blocker(panel: &str, work: ClosingWork, stamp: &str) -> CloseBlocker {
 }
 
 fn program(panel: &str, stamp: &str) -> CloseBlocker {
-    blocker(panel, ClosingWork::Program { name: None }, stamp)
+    blocker(
+        panel,
+        ClosingWork::Program {
+            name: None,
+            agent: None,
+        },
+        stamp,
+    )
 }
 
 fn labels(question: &Question) -> Vec<&'static str> {

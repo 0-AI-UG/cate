@@ -22,7 +22,7 @@ use cate_model::{
     Batch, CanvasId, CanvasItemId, CanvasThings, Discard, Document, EpochId, FilePath, Operation,
     Panel, PanelId, PanelKind, Placement, PlacementTarget, WindowId, WorktreeId,
 };
-use cate_protocol::{CloseBlocker, ClosingWork};
+use cate_protocol::{CloseBlocker, ClosingAgent, ClosingWork};
 use gpui_kit::{App, AsyncApp, AsyncWindowContext, Context, PromptLevel, Task, WeakEntity, Window};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -338,21 +338,28 @@ enum Ending {
 }
 
 impl Ending {
-    /// The question, its detail and its buttons.
-    fn question(self, program: Option<&str>) -> (String, &'static str, Buttons) {
+    /// The question about `program` in the terminal called `title`, its
+    /// detail and its buttons.
+    fn question(
+        self,
+        program: Option<&str>,
+        agent: Option<&ClosingAgent>,
+        title: &str,
+    ) -> (String, Option<&'static str>, Buttons) {
         match self {
             Self::Close => {
                 let (message, detail) = close_question(program);
-                (message, detail, CLOSE)
+                (message, Some(detail), CLOSE)
             }
             Self::Switch => (
-                switch_question(program),
-                "The process running in this terminal will be terminated.",
+                switch_question(program, agent, title),
+                (!agent.is_some_and(|agent| agent.resumes))
+                    .then_some("The process running in this terminal will be terminated."),
                 &[("Switch", Some(Answer::Discard)), ("Cancel", None)],
             ),
             Self::Restart => (
                 restart_question(program),
-                "This stops the running process.",
+                Some("This stops the running process."),
                 &[("Restart", Some(Answer::Discard)), ("Cancel", None)],
             ),
         }
@@ -539,6 +546,11 @@ impl WorkspaceCanvas {
             }
         })
         .detach();
+    }
+
+    fn panel_title(&self, panel: &PanelId) -> String {
+        let record = self.document.panels.get(panel);
+        record.map_or_else(String::new, |record| record.title.clone())
     }
 
     /// Whether moving `panel` would leave its unsaved text behind: a draft
@@ -743,18 +755,25 @@ async fn run(
 }
 
 /// The one question about the panels of `blockers` that change worktree.
-fn move_question(blockers: &[CloseBlocker]) -> Question {
+fn move_question(blockers: &[CloseBlocker], only_title: &str) -> Question {
     const SWITCH: Buttons = &[("Switch", Some(Answer::Discard)), ("Cancel", None)];
     let unsaved = blockers
         .iter()
         .any(|blocker| blocker.work == ClosingWork::UnsavedFile);
+    let resumes = blockers.iter().any(|blocker| {
+        matches!(&blocker.work, ClosingWork::Program { agent: Some(agent), .. } if agent.resumes)
+    });
+    let note = match resumes && blockers.len() > 1 {
+        true => " Interrupted agents continue their session in the other worktree.",
+        false => "",
+    };
     let message = match blockers {
         [
             CloseBlocker {
-                work: ClosingWork::Program { name },
+                work: ClosingWork::Program { name, agent },
                 ..
             },
-        ] => switch_question(name.as_deref()),
+        ] => switch_question(name.as_deref(), agent.as_ref(), only_title),
         [_] => "Switch the worktree anyway?".into(),
         _ => format!("Switch these {} panels anyway?", blockers.len()),
     };
@@ -765,7 +784,7 @@ fn move_question(blockers: &[CloseBlocker]) -> Question {
             PromptLevel::Critical
         },
         message,
-        detail: Some(format!("Open work: {}.", describe(blockers))),
+        detail: Some(format!("Open work: {}.{note}", describe(blockers))),
         buttons: SWITCH,
     }
 }
@@ -803,11 +822,20 @@ async fn move_panels(
         })
         .map_err(|_| Stop::Kept)?;
         if agreed.is_none() && !blockers.is_empty() {
-            agreed = Some(match ask(view, move_question(&blockers), cx).await {
-                Ok(_) => blockers.iter().cloned().map(discarded).collect(),
-                Err(Stop::Kept) => BTreeMap::new(),
-                Err(stop) => return Err(stop),
-            });
+            // An agent at its prompt goes along without a question.
+            let (quiet, asked): (Vec<_>, Vec<_>) = blockers.iter().cloned().partition(at_prompt);
+            let mut yes: BTreeMap<_, _> = quiet.into_iter().map(discarded).collect();
+            if let Some(first) = asked.first() {
+                let title = view
+                    .read_with(cx, |view, _| view.panel_title(&first.panel))
+                    .map_err(|_| Stop::Kept)?;
+                match ask(view, move_question(&asked, &title), cx).await {
+                    Ok(_) => yes.extend(asked.into_iter().map(discarded)),
+                    Err(Stop::Kept) => {}
+                    Err(stop) => return Err(stop),
+                }
+            }
+            agreed = Some(yes);
         }
         let discard = agreed.clone().unwrap_or_default();
         let stays: BTreeSet<_> = newer(blockers, &discard)
@@ -1008,6 +1036,17 @@ async fn ask(
     answer.ok_or(Stop::Kept)
 }
 
+/// Whether the program is an agent waiting at its prompt.
+fn at_prompt(blocker: &CloseBlocker) -> bool {
+    matches!(
+        &blocker.work,
+        ClosingWork::Program {
+            agent: Some(agent),
+            ..
+        } if agent.ready
+    )
+}
+
 /// The question about one program or file, when nothing else is lost.
 async fn ask_own(
     view: &WeakEntity<WorkspaceCanvas>,
@@ -1016,12 +1055,21 @@ async fn ask_own(
     cx: &mut AsyncWindowContext,
 ) -> Result<Answer, Stop> {
     let question = match &blocker.work {
-        ClosingWork::Program { name } => {
-            let (message, detail, buttons) = ending.question(name.as_deref());
+        ClosingWork::Program { name, agent } => {
+            // Switching a terminal whose agent is at its prompt interrupts
+            // nothing.
+            if matches!(ending, Ending::Switch) && at_prompt(blocker) {
+                return Ok(Answer::Discard);
+            }
+            let title = view
+                .read_with(cx, |view, _| view.panel_title(&blocker.panel))
+                .map_err(|_| Stop::Kept)?;
+            let (message, detail, buttons) =
+                ending.question(name.as_deref(), agent.as_ref(), &title);
             Question {
                 level: PromptLevel::Critical,
                 message,
-                detail: Some(detail.into()),
+                detail: detail.map(Into::into),
                 buttons,
             }
         }

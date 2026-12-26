@@ -7,7 +7,7 @@ use cate_model::{
     AgentProvider, Change, Discard, Document, DocumentError, Panel, PanelId, PanelKind,
     TERMINAL_DEFINITION, WorktreeId, WorktreeStatus,
 };
-use cate_protocol::{CloseBlocker, ClosingWork, trust_rpc::TrustHealth};
+use cate_protocol::{CloseBlocker, ClosingAgent, ClosingWork, trust_rpc::TrustHealth};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
@@ -25,6 +25,7 @@ mod agent_limits;
 mod agent_setup;
 mod continuation;
 mod login;
+mod moves;
 mod retention;
 mod returns;
 pub use login::{
@@ -106,6 +107,8 @@ struct Slot {
     returning: AtomicBool,
     /// An agent's installer or sign-in, whose end Settings reads.
     setup: AtomicBool,
+    /// An agent that ran in the panel's previous checkout and starts here.
+    moving: Mutex<Option<moves::Moving>>,
 }
 impl Slot {
     fn caller(&self) -> crate::workspace::CallerScope {
@@ -134,6 +137,7 @@ impl Slot {
             agent_reserved: AtomicBool::new(false),
             returning: AtomicBool::new(false),
             setup: AtomicBool::new(false),
+            moving: Mutex::new(None),
             status: Mutex::new(if unsupported {
                 Status::Unsupported
             } else {
@@ -196,6 +200,7 @@ struct State {
     overflow: bool,
     /// A shell follows every command and agent that ends.
     continues: bool,
+    notifications: Option<crate::workspace_notifications::WorkspaceNotifications>,
 }
 impl State {
     /// The host catalog, or the providers last discovered on the shell's PATH.
@@ -596,6 +601,15 @@ impl TerminalSessions {
         if let Some(action) = request.setup {
             return self.launch_agent_setup(request, action).await;
         }
+        self.launch_agent_with(request, Vec::new()).await
+    }
+
+    /// Starts the agent with `args` after its command.
+    async fn launch_agent_with(
+        &self,
+        request: rpc::AgentLaunchRequest,
+        args: Vec<String>,
+    ) -> Result<rpc::LaunchReply, TerminalSessionError> {
         let awaits_login = {
             let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
             ready(&state)?;
@@ -630,7 +644,7 @@ impl TerminalSessions {
                     .expect("validated provider executable")
                     .into(),
             ),
-            args: Vec::new(),
+            args,
             environment: profile.environment,
             size: request.terminal.size,
             history_lines: request.terminal.history_lines,
@@ -779,6 +793,7 @@ impl TerminalSessions {
             stopped: false,
             overflow: false,
             continues: false,
+            notifications: None,
         })))
     }
     pub(crate) fn bind(&self, trust: TrustHandle, document: &Document) {
@@ -807,6 +822,15 @@ impl TerminalSessions {
             }
         }
         state.trust = Some(trust);
+    }
+    pub(crate) fn report_to(
+        &self,
+        notifications: crate::workspace_notifications::WorkspaceNotifications,
+    ) {
+        self.0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .notifications = Some(notifications);
     }
     pub(crate) fn continue_automatically(&self) {
         self.0.lock().unwrap_or_else(|p| p.into_inner()).continues = true;
@@ -1013,6 +1037,13 @@ impl TerminalSessions {
                             }
                         }
                     }
+                };
+                // Not for a viewer to start a shell in.
+                let kind = match kind {
+                    TerminalSessionState::Idle if slot.is_moving() => {
+                        TerminalSessionState::Starting
+                    }
+                    kind => kind,
                 };
                 let can_continue = kind == TerminalSessionState::Exited
                     && !slot.stop_requested.load(Ordering::Acquire)
@@ -1647,6 +1678,56 @@ fn slot_work(trust: &TrustHandle, slot: &Slot) -> Result<TerminalWork, TrustErro
 /// Names the program `slot` runs. A second run of the same program in the
 /// same terminal is the same work: a shell loop starts one every moment, and
 /// its terminal could otherwise never be closed.
+/// The agent that goes along when a person switches the terminal of `left`
+/// to another checkout, which they agreed to by naming its program.
+fn moving_agent(
+    state: &State,
+    change: &Change<'_>,
+    id: &PanelId,
+    left: &Slot,
+) -> Result<Option<moves::Moving>, DocumentError> {
+    let switched = matches!(change.discard.get(id), Some(Discard::Work(_)))
+        && !change.removed.contains(id)
+        && terminal_binding_changed(change, id);
+    let Some(trust) = state.trust.as_ref().filter(|_| switched) else {
+        return Ok(None);
+    };
+    let process = match &*left.status.lock().unwrap_or_else(|p| p.into_inner()) {
+        Status::Resource(process) => process.id(),
+        _ => return Ok(None),
+    };
+    let agent = trust
+        .moving_agent(process)
+        .map_err(|_| DocumentError::InvalidOperation(GUARD_BUSY))?;
+    let to = change
+        .after
+        .panels
+        .get(id)
+        .and_then(|panel| terminal_binding(change.after, panel))
+        .and_then(|(_, path)| path)
+        .map(Into::into);
+    Ok(agent.map(|agent| moves::Moving {
+        left: process,
+        to,
+        agent,
+    }))
+}
+
+/// What a question about the program of `slot` says of its agent; `None`
+/// outside while the runtime is busy.
+fn closing_agent(trust: &TrustHandle, slot: &Slot) -> Option<Option<ClosingAgent>> {
+    let process = match &*slot.status.lock().unwrap_or_else(|p| p.into_inner()) {
+        Status::Resource(process) => process.id(),
+        _ => return Some(None),
+    };
+    let agent = trust.moving_agent(process).ok()?;
+    Some(agent.map(|agent| ClosingAgent {
+        name: agent.provider.definition().display_name.to_owned(),
+        ready: agent.ready,
+        resumes: agent.conversation.is_some(),
+    }))
+}
+
 fn program_stamp(slot: &Slot, name: &Option<String>) -> String {
     format!(
         "program {} {}",
@@ -1868,6 +1949,8 @@ struct Prepared {
     overflow: bool,
     committed: bool,
     retention: Option<retention::Retention>,
+    /// Terminals whose agent comes along from the previous checkout.
+    moving: Vec<Arc<Slot>>,
 }
 impl Drop for Prepared {
     fn drop(&mut self) {
@@ -1902,6 +1985,7 @@ impl DocumentCommit for Prepared {
             .cloned()
             .collect();
         self.owner.continue_returned(returned);
+        self.owner.move_agents(std::mem::take(&mut self.moving));
         state.sessions = std::mem::take(&mut self.next);
         state.next = self.generation;
         state.overflow = self.overflow;
@@ -1936,7 +2020,10 @@ impl DocumentGuard for TerminalSessions {
                 TerminalWork::Program(name) => blockers.push(CloseBlocker {
                     panel: id.clone(),
                     stamp: program_stamp(slot, &name),
-                    work: ClosingWork::Program { name },
+                    work: ClosingWork::Program {
+                        agent: closing_agent(trust, slot)?,
+                        name,
+                    },
                 }),
             }
         }
@@ -1968,6 +2055,7 @@ impl TerminalSessions {
             .epoch;
         let mut next = BTreeMap::new();
         let mut generation = state.next;
+        let mut moving = Vec::new();
         let overflow = change
             .after
             .panels
@@ -2018,7 +2106,17 @@ impl TerminalSessions {
                     slot.returning = AtomicBool::new(true);
                     slot.restored_command = true;
                 }
-                Arc::new(slot)
+                if let Some(left) = state.sessions.get(id)
+                    && let Some(agent) = moving_agent(&state, &change, id, left)?
+                {
+                    slot.moving = Mutex::new(Some(agent));
+                    slot.agent_reserved = AtomicBool::new(true);
+                }
+                let slot = Arc::new(slot);
+                if slot.is_moving() {
+                    moving.push(Arc::clone(&slot));
+                }
+                slot
             };
             next.insert(id.clone(), slot);
         }
@@ -2038,6 +2136,7 @@ impl TerminalSessions {
             overflow,
             committed: false,
             retention,
+            moving,
         }))
     }
 }

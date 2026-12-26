@@ -160,6 +160,7 @@ fn warning_key(warning: WorkspaceWarning) -> &'static str {
         WorkspaceWarning::DocumentOfOtherFormat { .. } => "document-format",
         WorkspaceWarning::DocumentPersistenceBlocked { .. } => "document-persistence",
         WorkspaceWarning::SettingsQuarantined => "settings-quarantined",
+        WorkspaceWarning::AgentNotMoved { .. } => "agent-not-moved",
     }
 }
 
@@ -190,6 +191,13 @@ fn warning_alert(warning: WorkspaceWarning) -> Alert {
             "Workspace settings quarantined",
             "Cate preserved the unreadable workspace settings. Cate API access stays off until the settings file is valid again.",
         ),
+        WorkspaceWarning::AgentNotMoved { provider } => {
+            kept = format!(
+                "{} could not move to the other worktree",
+                provider.definition().display_name
+            );
+            (kept.as_str(), "Its session is kept.")
+        }
     };
     Alert {
         target: AlertTarget::Warning(warning),

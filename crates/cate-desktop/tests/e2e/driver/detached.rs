@@ -71,7 +71,7 @@ fn a_detached_window_asks_about_its_running_program_itself() {
 /// The menu and the question both open in the window of the tab.
 #[test]
 fn a_detached_terminal_asks_before_it_moves_to_another_worktree() {
-    const SWITCH: &str = "\u{201c}sleep\u{201d} is still running. Switch the worktree anyway?";
+    const SWITCH: &str = "sleep is running in Terminal. Switch the worktree anyway?";
     let mut app = App::start("detached-worktree", &[("notes.txt", "")], None);
     super::open_worktrees_menu(&mut app);
     app.create_worktree("side");

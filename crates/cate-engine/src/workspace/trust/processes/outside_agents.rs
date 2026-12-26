@@ -152,6 +152,7 @@ impl Processes {
                 steps: Default::default(),
                 steps_since: step_time(),
                 codex_hooks: None,
+                moved: None,
             });
         }
     }

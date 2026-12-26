@@ -20,6 +20,8 @@ use tokio::time::{sleep, timeout};
 mod agent_discovery;
 #[path = "trusted_processes/agent_edit_history.rs"]
 mod agent_edit_history;
+#[path = "trusted_processes/agent_move.rs"]
+mod agent_move;
 #[path = "trusted_processes/agent_start.rs"]
 mod agent_start;
 #[path = "trusted_processes/agent_steps.rs"]
@@ -9081,7 +9083,8 @@ fn shell_links_resolve_in_its_directory_and_only_a_running_program_guards_close(
             assert_eq!(
                 blocker.work,
                 cate_protocol::ClosingWork::Program {
-                    name: Some("sleep".into())
+                    name: Some("sleep".into()),
+                    agent: None,
                 }
             );
             let stale = panel_change(

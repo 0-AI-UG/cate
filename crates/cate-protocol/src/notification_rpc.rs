@@ -39,6 +39,11 @@ pub enum WorkspaceWarning {
     /// The workspace settings file was corrupt or unreadable and moved aside;
     /// Cate API access stays refused until the file is valid again.
     SettingsQuarantined,
+    /// An agent whose conversation could not move to the other checkout of
+    /// its terminal. The conversation is kept where it was.
+    AgentNotMoved {
+        provider: cate_model::AgentProvider,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
