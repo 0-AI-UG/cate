@@ -185,6 +185,9 @@ enum Command {
         /// Start a detached daemon unless one answers, and return once it does.
         #[arg(long, conflicts_with_all = ["root", "new_session", "installed_build_lease"])]
         detach: bool,
+        /// Keep the machine's daemon also while nothing holds it.
+        #[arg(long, hide = true, conflicts_with = "root")]
+        stay: bool,
         /// Stop after this many seconds without admitted clients.
         #[arg(long, requires = "root", value_parser = clap::value_parser!(u64).range(1..=3600))]
         idle_timeout_seconds: Option<u64>,
@@ -361,6 +364,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             installed_build_lease,
             resume_stopped,
             options,
+            stay,
         } => {
             #[cfg(unix)]
             {
@@ -383,7 +387,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         resume_stopped,
                         prepared,
                     )?,
-                    None => machine::serve(&data_root, new_session, prepared)?,
+                    None => machine::serve(&data_root, new_session, stay, prepared)?,
                 }
             }
             #[cfg(not(unix))]
@@ -397,6 +401,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     installed_build_lease,
                     resume_stopped,
                     options,
+                    stay,
                 );
                 return Err(
                     "native local runtime serving is not implemented on this platform".into(),

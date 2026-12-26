@@ -3,20 +3,23 @@ use crate::{
     LocalRuntimeJobs, RuntimeJob, RuntimeJobEvent, RuntimeJobId,
     local_workspace::{
         LocalWorkspaceStart, check_workspace_stop, installed_runtime_command,
-        open_installed_with_selection, overlap,
+        open_installed_with_selection, overlap, reach_machine,
     },
     machine_install::release_version,
-    workspace_connection::{Control, WorkspaceEndpoint},
+    this_machine::MachineControl,
+    workspace_connection::{Control, WorkspaceEndpoint, dial_document},
 };
 use cate_client::{RuntimeUpdateOrder, runtime_repair_order, runtime_update_order};
-use cate_foundation::{InstalledEngine, check_local_runtime_configuration, paths::WorkspacePaths};
+use cate_foundation::{
+    InstalledEngine, InstalledEngineUse, check_local_runtime_configuration, paths::WorkspacePaths,
+};
 use cate_model::EpochId;
 use cate_protocol::{
     ClientDeclaration, Message, Reply, RpcErrorCode, RpcMethod, VersionInfo, runtime_rpc as rpc,
 };
 use cate_transport::{
-    Frame, FrameReader, FrameWriter, LocalLaunchSlot, NegotiatedConnection, connect_local,
-    connect_or_launch_local, probe_local_runtime,
+    Frame, FrameReader, FrameWriter, LocalAddress, LocalLaunchSlot, NegotiatedConnection,
+    connect_local, connect_or_launch_local, probe_local_runtime,
 };
 use std::{
     collections::BTreeMap,
@@ -51,6 +54,31 @@ pub enum IdleUpdateResult {
     Busy,
     RepairUnsupported,
     Updated,
+}
+
+/// A folder of this computer and the runtime that serves it: the machine's
+/// daemon, or a runtime of the folder's own.
+#[derive(Clone)]
+pub(crate) struct LocalPlace {
+    pub paths: WorkspacePaths,
+    pub address: LocalAddress,
+}
+
+impl LocalPlace {
+    pub(crate) fn folder(paths: WorkspacePaths) -> Self {
+        let address = paths.socket().into();
+        Self { paths, address }
+    }
+
+    pub(crate) fn machine(paths: WorkspacePaths) -> io::Result<Self> {
+        let socket = cate_foundation::prepare_machine_socket(paths.data_root())?;
+        let address = LocalAddress::workspace_of_machine(socket, paths.runtime_id().to_owned());
+        Ok(Self { paths, address })
+    }
+
+    pub(crate) fn on_machine(&self) -> bool {
+        self.address.workspace().is_some()
+    }
 }
 
 pub(crate) enum RepairOutcome {
@@ -106,7 +134,12 @@ impl LocalWorkspaceHost {
         host
     }
     pub fn reserve(&self, paths: &WorkspacePaths) -> io::Result<LocalWorkspaceStartup> {
-        let endpoint = paths.socket();
+        self.reserve_at(&LocalPlace::folder(paths.clone()))
+    }
+    pub(crate) fn reserve_at(&self, place: &LocalPlace) -> io::Result<LocalWorkspaceStartup> {
+        // One start at a time per socket: all workspaces of the machine
+        // share its one daemon.
+        let endpoint = place.address.socket().to_owned();
         let mut startups = self
             .startups
             .lock()
@@ -117,13 +150,13 @@ impl LocalWorkspaceHost {
             .and_then(Weak::upgrade)
             .unwrap_or_else(|| {
                 let startup = Arc::new(AsyncMutex::new(()));
-                startups.insert(endpoint, Arc::downgrade(&startup));
+                startups.insert(endpoint.clone(), Arc::downgrade(&startup));
                 startup
             });
         Ok(LocalWorkspaceStartup {
-            paths: paths.clone(),
+            place: place.clone(),
             startup,
-            job: self.jobs.reserve(paths)?,
+            job: self.jobs.reserve_endpoint(endpoint)?,
             verifier: self.verifier.clone(),
             bonjour_helper: self.bonjour_helper.clone(),
             browser_passwords_keychain: self
@@ -182,7 +215,7 @@ impl Drop for LocalWorkspaceHost {
 /// Unique lease for one configured workspace. Dropping a cancelled startup
 /// leaves its actual candidate with the host's reaper.
 pub struct LocalWorkspaceStartup {
-    paths: WorkspacePaths,
+    place: LocalPlace,
     job: RuntimeJob,
     verifier: InstalledEngineVerifier,
     bonjour_helper: Option<PathBuf>,
@@ -207,9 +240,33 @@ impl LocalWorkspaceStartup {
         idle_grace: Duration,
     ) -> Result<Box<Control>, DocumentTransportError> {
         let _startup = self.startup.lock().await;
-        let endpoint = self.paths.socket();
+        let endpoint = self.place.address.socket().to_owned();
         self.job.check_endpoint(&endpoint)?;
-        check_workspace_stop(&self.paths, None).await?;
+        if self.place.on_machine() {
+            let paths = &self.place.paths;
+            let mut machine = match reach_machine(&self.place, &declaration).await? {
+                Some(machine) => machine,
+                None => {
+                    let installed = installed.await?;
+                    paths.external_data_directory(installed.installation_root())?;
+                    let lease = self.verifier.verify_for_start(&installed).await?;
+                    let mut command = self.command(&lease, idle_grace)?;
+                    let stream =
+                        connect_or_launch_local(&endpoint, &mut command, &mut self.job).await?;
+                    MachineControl::over(stream, declaration.clone()).await?
+                }
+            };
+            machine.add(paths).await?;
+            machine.leave().await;
+            let connection = dial_document(
+                &self.place.address,
+                declaration,
+                Some(self.place.paths.workspace()),
+            )
+            .await?;
+            return Ok(Control::new(connection, None));
+        }
+        check_workspace_stop(&self.place.paths, None).await?;
         let stream =
             match probe_local_runtime(&endpoint, Instant::now() + Duration::from_secs(5)).await {
                 Ok(()) => connect_local(&endpoint).await?,
@@ -219,28 +276,22 @@ impl LocalWorkspaceStartup {
                         io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
                     ) =>
                 {
-                    check_local_runtime_configuration(&self.paths, idle_grace)?;
-                    if let Some(overlap) = overlap(&self.paths).await? {
+                    check_local_runtime_configuration(&self.place.paths, idle_grace)?;
+                    if let Some(overlap) = overlap(&self.place.paths).await? {
                         return Err(DocumentTransportError::WorkspaceOverlap(overlap));
                     }
                     let installed = installed.await?;
-                    self.paths
+                    self.place
+                        .paths
                         .external_data_directory(installed.installation_root())?;
                     let lease = self.verifier.verify_for_start(&installed).await?;
-                    let mut command = installed_runtime_command(
-                        &lease,
-                        &self.paths,
-                        idle_grace,
-                        self.bonjour_helper.as_deref(),
-                        self.browser_passwords_keychain,
-                        self.shell.as_deref(),
-                    )?;
+                    let mut command = self.command(&lease, idle_grace)?;
                     // Stop may have completed while we were verifying the build.
-                    check_workspace_stop(&self.paths, None).await?;
+                    check_workspace_stop(&self.place.paths, None).await?;
                     match connect_or_launch_local(&endpoint, &mut command, &mut self.job).await {
                         Ok(stream) => stream,
                         Err(error) => {
-                            check_workspace_stop(&self.paths, None).await?;
+                            check_workspace_stop(&self.place.paths, None).await?;
                             return Err(error.into());
                         }
                     }
@@ -258,7 +309,7 @@ impl LocalWorkspaceStartup {
     }
 
     pub(crate) fn require_vacant_recovery_endpoint(&self) -> io::Result<()> {
-        let endpoint = self.paths.socket();
+        let endpoint = self.place.address.socket().to_owned();
         self.job.check_endpoint(&endpoint)?;
         if socket_identity(&endpoint)?.is_some() {
             return Err(io::Error::new(
@@ -276,30 +327,18 @@ impl LocalWorkspaceStartup {
         old_epoch: &EpochId,
         idle_grace: Duration,
     ) -> io::Result<()> {
-        self.paths
+        self.place
+            .paths
             .external_data_directory(installed.installation_root())?;
         let lease = self
             .verifier
             .verify_for_start(installed)
             .await
             .map_err(io::Error::other)?;
-        let mut command = installed_runtime_command(
-            &lease,
-            &self.paths,
-            idle_grace,
-            self.bonjour_helper.as_deref(),
-            self.browser_passwords_keychain,
-            self.shell.as_deref(),
-        )?;
+        let mut command = self.command(&lease, idle_grace)?;
         self.require_vacant_recovery_endpoint()?;
         client.retry().map_err(io::Error::other)?;
-        let stream = cate_transport::connect_or_launch_local(
-            &self.paths.socket(),
-            &mut command,
-            &mut self.job,
-        )
-        .await?;
-        client.reconnect_on(stream)?;
+        self.launch(client, &mut command).await?;
         client
             .wait_for_replacement(
                 old_epoch,
@@ -332,7 +371,7 @@ impl LocalWorkspaceStartup {
     ) -> io::Result<IdleUpdateResult> {
         use IdleUpdateProgress as Progress;
         use IdleUpdateResult as Result;
-        let endpoint = self.paths.socket();
+        let endpoint = self.place.address.socket().to_owned();
         self.job.check_endpoint(&endpoint)?;
         if self.job.has_candidate()? {
             return Err(io::Error::new(
@@ -341,7 +380,9 @@ impl LocalWorkspaceStartup {
             ));
         }
         progress(Progress::Checking);
-        let session = client.update_session(&WorkspaceEndpoint::Local(endpoint.clone().into()))?;
+        let workspace = WorkspaceEndpoint::Local(self.place.address.clone());
+        let declaration = client.declaration().clone();
+        let session = client.update_session(&workspace)?;
         let current = session
             .peer_version()
             .ok_or_else(|| io::Error::other("workspace version unavailable"))?;
@@ -372,34 +413,39 @@ impl LocalWorkspaceStartup {
                 "requested engine is incompatible with this client",
             ));
         }
-        let readiness = session
-            .runtime_request::<rpc::UpdateReadiness>(&())
-            .await
-            .map_err(io::Error::other)?;
-        if readiness.epoch != epoch {
-            return Err(io::Error::other("runtime epoch changed during update"));
-        }
+        // The daemon of the computer judges all its workspaces; a runtime of
+        // the folder's own judges itself.
+        let mut machine = None;
+        let readiness = if self.place.on_machine() {
+            let mut connection = MachineControl::connect(&endpoint, declaration.clone()).await?;
+            let readiness = connection.call::<rpc::UpdateReadiness>(&()).await?;
+            machine = Some(connection);
+            readiness
+        } else {
+            let readiness = session
+                .runtime_request::<rpc::UpdateReadiness>(&())
+                .await
+                .map_err(io::Error::other)?;
+            if readiness.epoch != epoch {
+                return Err(io::Error::other("runtime epoch changed during update"));
+            }
+            readiness
+        };
         match readiness.readiness {
             rpc::Readiness::Shared => return Ok(Result::Shared),
             rpc::Readiness::Busy if confirmed_epoch.is_none() => return Ok(Result::Busy),
             rpc::Readiness::Idle | rpc::Readiness::Busy => {}
         }
         progress(Progress::Verifying);
-        self.paths
+        self.place
+            .paths
             .external_data_directory(installed.installation_root())?;
         let lease = self
             .verifier
             .verify_for_start(installed)
             .await
             .map_err(io::Error::other)?;
-        let mut command = installed_runtime_command(
-            &lease,
-            &self.paths,
-            idle_grace,
-            self.bonjour_helper.as_deref(),
-            self.browser_passwords_keychain,
-            self.shell.as_deref(),
-        )?;
+        let mut command = self.command(&lease, idle_grace)?;
         let old_socket = socket_identity(&endpoint)?.ok_or_else(|| {
             io::Error::new(io::ErrorKind::NotFound, "live runtime socket unavailable")
         })?;
@@ -407,18 +453,22 @@ impl LocalWorkspaceStartup {
         self.job.check_endpoint(&endpoint)?;
         progress(Progress::Stopping);
         let commit = rpc::UpdateCommit {
-            expected_epoch: epoch.clone(),
+            expected_epoch: readiness.epoch.clone(),
         };
-        let outcome = if confirmed_epoch.is_some() {
-            session
+        let confirmed = confirmed_epoch.is_some();
+        let outcome = match &mut machine {
+            Some(machine) if confirmed => machine.call::<rpc::CommitConfirmedUpdate>(&commit).await,
+            Some(machine) => machine.call::<rpc::CommitIdleUpdate>(&commit).await,
+            None if confirmed => session
                 .runtime_request::<rpc::CommitConfirmedUpdate>(&commit)
                 .await
-        } else {
-            session
+                .map_err(io::Error::other),
+            None => session
                 .runtime_request::<rpc::CommitIdleUpdate>(&commit)
                 .await
+                .map_err(io::Error::other),
         };
-        match outcome.map_err(io::Error::other)? {
+        match outcome? {
             rpc::UpdateOutcome::Shared => return Ok(Result::Shared),
             rpc::UpdateOutcome::Busy => return Ok(Result::Busy),
             rpc::UpdateOutcome::StaleEpoch => {
@@ -441,7 +491,7 @@ impl LocalWorkspaceStartup {
     ) -> io::Result<RepairOutcome> {
         use IdleUpdateProgress as Progress;
         use IdleUpdateResult as Result;
-        let endpoint = self.paths.socket();
+        let endpoint = self.place.address.socket().to_owned();
         self.job.check_endpoint(&endpoint)?;
         let target = installed_version(installed);
         if target.compatibility != cate_protocol::COMPATIBILITY_VERSION
@@ -452,7 +502,7 @@ impl LocalWorkspaceStartup {
         progress(Progress::Checking);
         let old_socket = socket_identity(&endpoint)?
             .ok_or_else(|| io::Error::other("runtime socket unavailable for repair"))?;
-        let connection = client.dial_repair(&endpoint.clone().into(), peer).await?;
+        let connection = client.dial_repair(&self.place.address, peer).await?;
         let (mut read, mut write) = connection.into_parts();
         let Some(status) =
             repair_call::<rpc::RepairReadiness>(&mut read, &mut write, 1, &()).await?
@@ -472,21 +522,15 @@ impl LocalWorkspaceStartup {
             rpc::Readiness::Idle | rpc::Readiness::Busy => {}
         }
         progress(Progress::Verifying);
-        self.paths
+        self.place
+            .paths
             .external_data_directory(installed.installation_root())?;
         let lease = self
             .verifier
             .verify_for_start(installed)
             .await
             .map_err(io::Error::other)?;
-        let mut command = installed_runtime_command(
-            &lease,
-            &self.paths,
-            idle_grace,
-            self.bonjour_helper.as_deref(),
-            self.browser_passwords_keychain,
-            self.shell.as_deref(),
-        )?;
+        let mut command = self.command(&lease, idle_grace)?;
         client.persist().await.map_err(io::Error::other)?;
         self.job.check_endpoint(&endpoint)?;
         if socket_identity(&endpoint)? != Some(old_socket) {
@@ -533,7 +577,7 @@ impl LocalWorkspaceStartup {
         mut progress: impl FnMut(IdleUpdateProgress),
     ) -> io::Result<IdleUpdateResult> {
         use IdleUpdateProgress as Progress;
-        let endpoint = self.paths.socket();
+        let endpoint = self.place.address.socket().to_owned();
         client.retry().map_err(io::Error::other)?;
         tokio::time::timeout(Duration::from_secs(10), async {
             while socket_identity(&endpoint)? == Some(old_socket) {
@@ -544,10 +588,7 @@ impl LocalWorkspaceStartup {
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "old runtime release deadline"))??;
         progress(Progress::Launching);
-        let stream =
-            cate_transport::connect_or_launch_local(&endpoint, command, &mut self.job).await?;
-        self.job.check_endpoint(&endpoint)?;
-        client.reconnect_on(stream)?;
+        self.launch(client, command).await?;
         progress(Progress::Synchronizing);
         client
             .wait_for_replacement(
@@ -558,6 +599,47 @@ impl LocalWorkspaceStartup {
             .await?;
         Ok(IdleUpdateResult::Updated)
     }
+    fn command(&self, lease: &InstalledEngineUse, idle_grace: Duration) -> io::Result<Command> {
+        installed_runtime_command(
+            lease,
+            &self.place,
+            idle_grace,
+            self.bonjour_helper.as_deref(),
+            self.browser_passwords_keychain,
+            self.shell.as_deref(),
+        )
+    }
+
+    /// Start the replacement runtime and hand the client its connection.
+    async fn launch(
+        &mut self,
+        client: &mut LocalReconnectSession,
+        command: &mut Command,
+    ) -> io::Result<()> {
+        let endpoint = self.place.address.socket().to_owned();
+        let stream =
+            cate_transport::connect_or_launch_local(&endpoint, command, &mut self.job).await?;
+        self.job.check_endpoint(&endpoint)?;
+        if !self.place.on_machine() {
+            return client.reconnect_on(stream);
+        }
+        let declaration = client.declaration().clone();
+        let mut machine = MachineControl::over(stream, declaration.clone()).await?;
+        machine
+            .add(&self.place.paths)
+            .await
+            .map_err(io::Error::other)?;
+        machine.leave().await;
+        let connection = dial_document(
+            &self.place.address,
+            declaration,
+            Some(self.place.paths.workspace()),
+        )
+        .await
+        .map_err(io::Error::other)?;
+        client.reconnect_with(Box::pin(async move { Ok(Control::new(connection, None)) }))
+    }
+
     pub async fn open(
         &mut self,
         installed: &InstalledEngine,
@@ -567,7 +649,7 @@ impl LocalWorkspaceStartup {
     ) -> Result<LocalReconnectSession, DocumentTransportError> {
         open_installed_with_selection(
             &self.verifier,
-            &self.paths,
+            &self.place,
             async { Ok(installed.clone()) },
             LocalWorkspaceStart {
                 recovery,
@@ -622,7 +704,7 @@ impl LocalWorkspaceStartup {
         start.shell = self.shell.clone();
         open_installed_with_selection(
             &self.verifier,
-            &self.paths,
+            &self.place,
             async move { Ok(pins.await?.selected_installation(public_key).await?) },
             start,
             declaration,

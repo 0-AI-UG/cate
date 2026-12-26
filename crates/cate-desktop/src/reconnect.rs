@@ -1,3 +1,4 @@
+use crate::this_machine;
 use crate::{
     DocumentTransportError, DocumentTransportProgress, LocalDocumentSession, WorkspaceTunnel,
     WorkspaceTunnelOpening,
@@ -11,12 +12,14 @@ use cate_client::{
 };
 use cate_foundation::{WorkspaceStopped, fill_random, paths::WorkspacePaths};
 use cate_model::{Batch, EpochId};
+use cate_protocol::workspaces_rpc;
 use cate_protocol::{
     ClientDeclaration, DocumentCommandError, DocumentFeedFailure, RpcErrorCode, RpcMethod,
     VersionInfo,
 };
 use cate_transport::LocalAddress;
 use cate_transport::{LocalClientStream, NegotiatedConnection};
+use std::path::Path;
 use std::{
     future::{Future, pending},
     io,
@@ -257,6 +260,21 @@ impl std::fmt::Display for ConnectionProblem {
 
 impl std::error::Error for ConnectionProblem {}
 
+/// The list revision of the machine and its entry of the open workspace `id`.
+pub(crate) async fn machine_entry(
+    socket: &Path,
+    declaration: ClientDeclaration,
+    id: &str,
+) -> io::Result<(u64, workspaces_rpc::WorkspaceEntry)> {
+    let list = this_machine::call::<workspaces_rpc::List>(socket, declaration, &()).await?;
+    let entry = list
+        .workspaces
+        .into_iter()
+        .find(|entry| entry.open && entry.id == id)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "the workspace is closed"))?;
+    Ok((list.revision, entry))
+}
+
 /// Native driver for the shared bounded reconnect policy. It connects only to
 /// the injected existing endpoint and leaves engine launches to workspace
 /// startup, which may hand it the next dial. The document/storage owner stays
@@ -384,7 +402,7 @@ impl LocalReconnectSession {
         peer: &VersionInfo,
     ) -> io::Result<NegotiatedConnection<LocalClientStream>> {
         self.check_repair(&WorkspaceEndpoint::Local(endpoint.clone()), peer)?;
-        let connection = dial_document(endpoint, self.declaration.clone())
+        let connection = dial_document(endpoint, self.declaration.clone(), None)
             .await
             .map_err(io::Error::other)?;
         if connection.peer_version() != peer
@@ -1510,14 +1528,74 @@ impl LocalReconnectSession {
         if !matches!(self.state(), ReconnectState::Live { .. }) {
             return None;
         }
-        tokio::time::timeout(
-            LEAVE_OUTCOME,
-            self.session
-                .runtime_request::<cate_protocol::runtime_rpc::WhenLeft>(&()),
-        )
-        .await
-        .ok()?
-        .ok()
+        let machine = self.on_machine();
+        let declaration = self.declaration.clone();
+        let asked = async {
+            match machine {
+                // The machine knows what keeps a workspace open.
+                Some((socket, id)) => this_machine::call::<workspaces_rpc::WhenLeft>(
+                    &socket,
+                    declaration,
+                    &workspaces_rpc::LeaveQuery { id: Some(id) },
+                )
+                .await
+                .ok(),
+                None => self
+                    .session
+                    .runtime_request::<cate_protocol::runtime_rpc::WhenLeft>(&())
+                    .await
+                    .ok(),
+            }
+        };
+        tokio::time::timeout(LEAVE_OUTCOME, asked).await.ok()?
+    }
+
+    /// The daemon's socket and the workspace's id, for a workspace of this
+    /// computer's daemon.
+    fn on_machine(&self) -> Option<(PathBuf, String)> {
+        match &self.endpoint {
+            WorkspaceEndpoint::Local(address) => address
+                .workspace()
+                .map(|id| (address.socket().to_owned(), id.to_owned())),
+            _ => None,
+        }
+    }
+
+    /// What runs in the workspace and ends when it stops.
+    pub(crate) async fn stop_work(&mut self) -> Vec<cate_protocol::runtime_rpc::RunningWork> {
+        if let Some((socket, id)) = self.on_machine() {
+            return machine_entry(&socket, self.declaration.clone(), &id)
+                .await
+                .map_or_else(|_| Vec::new(), |(_, entry)| entry.work);
+        }
+        self.leave_outcome()
+            .await
+            .map_or_else(Vec::new, |outcome| outcome.work)
+    }
+
+    /// How stopping a workspace of the machine stands.
+    async fn machine_stop_status(
+        &mut self,
+        socket: &Path,
+        id: &str,
+        epoch: EpochId,
+    ) -> io::Result<cate_protocol::runtime_rpc::StopStatus> {
+        use cate_protocol::runtime_rpc::{Readiness, StopStatus};
+        let (revision, entry) = machine_entry(socket, self.declaration.clone(), id).await?;
+        let device = cate_foundation::device_id(&self.declaration.public_key);
+        let shared = entry.devices.iter().any(|other| other.id != device);
+        let busy = !entry.work.is_empty();
+        Ok(StopStatus {
+            epoch,
+            readiness: match (shared, busy) {
+                (true, _) => Readiness::Shared,
+                (false, true) => Readiness::Busy,
+                (false, false) => Readiness::Idle,
+            },
+            clients: u32::try_from(entry.devices.len()).unwrap_or(u32::MAX),
+            membership_revision: revision,
+            busy,
+        })
     }
 
     /// Disconnects after telling the runtime that this device leaves on
@@ -2488,6 +2566,9 @@ impl LocalReconnectSession {
         &mut self,
     ) -> io::Result<cate_protocol::runtime_rpc::StopStatus> {
         let epoch = self.stoppable_epoch()?.clone();
+        if let Some((socket, id)) = self.on_machine() {
+            return self.machine_stop_status(&socket, &id, epoch).await;
+        }
         let status = self
             .session
             .runtime_request::<cate_protocol::runtime_rpc::StopReadiness>(&())
@@ -2525,6 +2606,25 @@ impl LocalReconnectSession {
         &mut self,
         status: &cate_protocol::runtime_rpc::StopStatus,
     ) -> io::Result<cate_protocol::runtime_rpc::UpdateOutcome> {
+        // A workspace of the machine is closed, its daemon stays.
+        if let Some((socket, id)) = self.on_machine() {
+            let now = self
+                .machine_stop_status(&socket, &id, status.epoch.clone())
+                .await?;
+            if now.clients != status.clients {
+                return Err(stale_stop());
+            }
+            if now.busy && !status.busy {
+                return Ok(cate_protocol::runtime_rpc::UpdateOutcome::Busy);
+            }
+            this_machine::call::<workspaces_rpc::Close>(
+                &socket,
+                self.declaration.clone(),
+                &workspaces_rpc::CloseWorkspace { id },
+            )
+            .await?;
+            return Ok(cate_protocol::runtime_rpc::UpdateOutcome::Committed);
+        }
         self.session
             .runtime_request::<cate_protocol::runtime_rpc::CommitConfirmedStop>(status)
             .await

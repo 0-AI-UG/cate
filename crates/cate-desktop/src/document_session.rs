@@ -2660,7 +2660,7 @@ impl LocalDocumentSession {
     ) -> Result<(), DocumentTransportError> {
         self.disconnect();
         let address = LocalAddress::from(endpoint.to_owned());
-        let connection = dial_document(&address, declaration.clone()).await?;
+        let connection = dial_document(&address, declaration.clone(), None).await?;
         self.attach_negotiated(address, declaration, connection)
     }
     pub(crate) fn attach_negotiated(

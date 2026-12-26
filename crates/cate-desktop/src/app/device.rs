@@ -2,6 +2,7 @@ use super::{
     DesktopNavigation, DesktopWindowRequest, DesktopWorkspace, DeviceWorkspaceHistory,
     workspace_history::{check_remote_folder, machine_recovery_key},
 };
+use crate::workspace_host::LocalPlace;
 use crate::{
     BusyUpdatePrompt, DeviceEnginePins, DeviceIdentity, DeviceSshMachines, DocumentTransportError,
     EngineArchivePruning, EngineFeedPoller, EngineReleaseAssets, EngineReleaseFeed,
@@ -1174,6 +1175,7 @@ impl DesktopWorkspaces {
         open: LocalOpen,
     ) -> Result<LocalSelectedWorkspace, DocumentTransportError> {
         let recovery = self.data.device.join("documents").join(paths.runtime_id());
+        let place = LocalPlace::machine(paths.clone())?;
         let pins = self.pins.clone();
         let bundled = self.bundled_engine.clone();
         let release_key = self.release_key;
@@ -1215,7 +1217,7 @@ impl DesktopWorkspaces {
                 let mut workspace = self
                     .host
                     .open_selected_for(
-                        &paths,
+                        &place,
                         selection,
                         release_key,
                         start,
@@ -1234,7 +1236,7 @@ impl DesktopWorkspaces {
             // Nobody opened it, so it does not become the latest one.
             LocalOpen::Attach => {
                 LocalSelectedWorkspace::attach_selected(
-                    &paths,
+                    &place,
                     selection,
                     release_key,
                     recovery,

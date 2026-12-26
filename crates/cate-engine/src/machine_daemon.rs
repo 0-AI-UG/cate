@@ -70,6 +70,7 @@ pub struct MachineDaemon {
     direct: Option<SocketAddr>,
     bonjour_helper: Option<PathBuf>,
     ready: Option<OnReady>,
+    stays: bool,
 }
 
 impl MachineDaemon {
@@ -84,6 +85,7 @@ impl MachineDaemon {
             direct: None,
             bonjour_helper: None,
             ready: None,
+            stays: false,
         })
     }
 
@@ -116,6 +118,12 @@ impl MachineDaemon {
     /// Hold the machine awake with `program` instead of `caffeinate`.
     pub fn with_keep_awake_program(mut self, program: PathBuf) -> Self {
         self.keep_awake = Some(program);
+        self
+    }
+
+    /// Serve until told to stop, also while nothing holds the daemon.
+    pub fn with_stay(mut self) -> Self {
+        self.stays = true;
         self
     }
 
@@ -188,7 +196,13 @@ impl MachineDaemon {
             net_stopped,
         ));
         let mut stop = control.stop.subscribe();
-        let idle = idle(&control, self.grace);
+        let stays = self.stays;
+        let idle = async {
+            if stays {
+                std::future::pending::<()>().await;
+            }
+            idle(&control, self.grace).await;
+        };
         tokio::pin!(shutdown, idle);
         let announced = self.ready.map_or(Ok(()), |ready| {
             ready(&MachineReady {
@@ -204,7 +218,9 @@ impl MachineDaemon {
             tokio::select! {
                 biased;
                 () = &mut shutdown => break Ok(Stopping::Dropped),
-                Ok(_) = stop.wait_for(|stop| *stop) => break Ok(Stopping::Asked),
+                how = stop.wait_for(Option::is_some) => {
+                    break Ok(how.ok().and_then(|how| *how).unwrap_or(Stopping::Asked));
+                }
                 () = &mut idle => break Ok(Stopping::Dropped),
                 Some(_) = connections.join_next() => {}
                 accepted = self.socket.listener.accept() => match accepted {

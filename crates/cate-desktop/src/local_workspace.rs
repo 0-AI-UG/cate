@@ -1,5 +1,8 @@
 use crate::{
     DocumentTransportError, InstalledEngineVerifier, LocalDocumentSession, LocalReconnectSession,
+    this_machine::{self, MachineControl},
+    workspace_connection::{Control, WorkspaceEndpoint, dial_document},
+    workspace_host::LocalPlace,
 };
 use cate_foundation::{
     InstalledEngine, InstalledEngineUse, WorkspaceOverlap, WorkspaceStopped,
@@ -7,7 +10,7 @@ use cate_foundation::{
     paths::WorkspacePaths,
 };
 use cate_model::{ClientId, EpochId};
-use cate_protocol::{ClientDeclaration, VersionInfo};
+use cate_protocol::{ClientDeclaration, VersionInfo, workspaces_rpc};
 use cate_transport::{
     LocalClientStream, LocalLaunchSlot, NegotiatedConnection, connect_local,
     connect_or_launch_local, local_runtime_gone, probe_local_runtime,
@@ -43,32 +46,42 @@ pub fn open_installed_local_workspace<S: LocalLaunchSlot + ?Sized>(
     launched: &mut S,
     idle_grace: Duration,
 ) -> impl Future<Output = Result<LocalReconnectSession, DocumentTransportError>> {
-    open_installed_with_selection(
-        verifier,
-        paths,
-        async move { Ok(installed.clone()) },
-        LocalWorkspaceStart {
-            recovery: recovery_directory,
-            resume: None,
-            bonjour_helper: None,
-            browser_passwords_keychain: false,
-            shell: None,
-        },
-        declaration,
-        launched,
-        idle_grace,
-    )
+    let place = LocalPlace::folder(paths.clone());
+    let verifier = verifier.clone();
+    let installed = installed.clone();
+    async move {
+        open_installed_with_selection(
+            &verifier,
+            &place,
+            async move { Ok(installed) },
+            LocalWorkspaceStart {
+                recovery: recovery_directory,
+                resume: None,
+                bonjour_helper: None,
+                browser_passwords_keychain: false,
+                shell: None,
+            },
+            declaration,
+            launched,
+            idle_grace,
+        )
+        .await
+    }
 }
 
 pub(crate) async fn open_installed_with_selection<S: LocalLaunchSlot + ?Sized>(
     verifier: &InstalledEngineVerifier,
-    paths: &WorkspacePaths,
+    place: &LocalPlace,
     select: impl Future<Output = Result<InstalledEngine, DocumentTransportError>>,
     start: LocalWorkspaceStart,
     declaration: ClientDeclaration,
     launched: &mut S,
     idle_grace: Duration,
 ) -> Result<LocalReconnectSession, DocumentTransportError> {
+    if place.on_machine() {
+        return open_on_machine(verifier, place, select, start, declaration, launched).await;
+    }
+    let paths = &place.paths;
     launched.check_endpoint(&paths.socket())?;
     check_local_runtime_configuration(paths, idle_grace)?;
     validate_client(paths, &start.recovery, &declaration)?;
@@ -90,7 +103,7 @@ pub(crate) async fn open_installed_with_selection<S: LocalLaunchSlot + ?Sized>(
             match connected.await {
                 Ok(connection) => {
                     let session = open_document(paths, start.recovery, &declaration).await?;
-                    return adopt(session, paths, declaration, launched, connection);
+                    return adopt(session, place, declaration, launched, connection);
                 }
                 // It stopped since the probe; a new one starts below.
                 Err(error) if local_runtime_gone(&error) => {}
@@ -105,7 +118,7 @@ pub(crate) async fn open_installed_with_selection<S: LocalLaunchSlot + ?Sized>(
     let lease = verifier.verify_for_start(&installed).await?;
     let mut command = installed_runtime_command(
         &lease,
-        paths,
+        place,
         idle_grace,
         start.bonjour_helper.as_deref(),
         start.browser_passwords_keychain,
@@ -114,18 +127,81 @@ pub(crate) async fn open_installed_with_selection<S: LocalLaunchSlot + ?Sized>(
     if let Some(epoch) = &start.resume {
         command.args(["--resume-stopped", epoch.as_str()]);
     }
-    open_with_command(paths, &mut command, start.recovery, declaration, launched).await
+    open_with_command(place, &mut command, start.recovery, declaration, launched).await
+}
+
+/// A connection to the daemon of this computer, or None when none runs.
+pub(crate) async fn reach_machine(
+    place: &LocalPlace,
+    declaration: &ClientDeclaration,
+) -> io::Result<Option<MachineControl>> {
+    let socket = place.address.socket();
+    let reached = async {
+        probe_local_runtime(socket, Instant::now() + Duration::from_secs(5)).await?;
+        MachineControl::connect(socket, declaration.clone()).await
+    };
+    match reached.await {
+        Ok(machine) => Ok(Some(machine)),
+        // It stopped since the probe, or none runs.
+        Err(error) if local_runtime_gone(&error) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Open a folder as a workspace of the machine's daemon, starting the
+/// selected engine when none runs.
+async fn open_on_machine<S: LocalLaunchSlot + ?Sized>(
+    verifier: &InstalledEngineVerifier,
+    place: &LocalPlace,
+    select: impl Future<Output = Result<InstalledEngine, DocumentTransportError>>,
+    start: LocalWorkspaceStart,
+    declaration: ClientDeclaration,
+    launched: &mut S,
+) -> Result<LocalReconnectSession, DocumentTransportError> {
+    let paths = &place.paths;
+    let socket = place.address.socket().to_owned();
+    launched.check_endpoint(&socket)?;
+    validate_client(paths, &start.recovery, &declaration)?;
+    let session = open_document(paths, start.recovery, &declaration).await?;
+    let mut machine = match reach_machine(place, &declaration).await? {
+        Some(machine) => machine,
+        None => {
+            let installed = select.await?;
+            paths.external_data_directory(installed.installation_root())?;
+            let lease = verifier.verify_for_start(&installed).await?;
+            let mut command = installed_runtime_command(
+                &lease,
+                place,
+                Duration::ZERO,
+                start.bonjour_helper.as_deref(),
+                start.browser_passwords_keychain,
+                start.shell.as_deref(),
+            )?;
+            let stream = connect_or_launch_local(&socket, &mut command, launched).await?;
+            MachineControl::over(stream, declaration.clone()).await?
+        }
+    };
+    machine.add(paths).await?;
+    machine.leave().await;
+    let connection =
+        dial_document(&place.address, declaration.clone(), Some(paths.workspace())).await?;
+    launched.check_endpoint(&socket)?;
+    adopt(session, place, declaration, launched, connection)
 }
 
 pub(crate) fn installed_runtime_command(
     lease: &InstalledEngineUse,
-    paths: &WorkspacePaths,
+    place: &LocalPlace,
     idle_grace: Duration,
     bonjour_helper: Option<&Path>,
     browser_passwords_keychain: bool,
     shell: Option<&crate::RuntimeShell>,
 ) -> io::Result<std::process::Command> {
-    let mut command = lease.detached_runtime_command(paths, idle_grace)?;
+    let mut command = if place.on_machine() {
+        lease.detached_machine_command(place.paths.data_root())?
+    } else {
+        lease.detached_runtime_command(&place.paths, idle_grace)?
+    };
     if let Some(helper) = bonjour_helper {
         command.env(cate_foundation::INSTALLED_BONJOUR_HELPER_ENV, helper);
     }
@@ -159,7 +235,7 @@ pub async fn open_local_workspace<S: LocalLaunchSlot + ?Sized>(
     check_workspace_stop(paths, None).await?;
     let mut command = local_runtime_command(paths, executable, idle_grace)?;
     open_with_command(
-        paths,
+        &LocalPlace::folder(paths.clone()),
         &mut command,
         recovery_directory,
         declaration,
@@ -169,12 +245,13 @@ pub async fn open_local_workspace<S: LocalLaunchSlot + ?Sized>(
 }
 
 async fn open_with_command<S: LocalLaunchSlot + ?Sized>(
-    paths: &WorkspacePaths,
+    place: &LocalPlace,
     command: &mut std::process::Command,
     recovery_directory: PathBuf,
     declaration: ClientDeclaration,
     launched: &mut S,
 ) -> Result<LocalReconnectSession, DocumentTransportError> {
+    let paths = &place.paths;
     launched.check_endpoint(&paths.socket())?;
     if let Some(overlap) = overlap(paths).await? {
         return Err(DocumentTransportError::WorkspaceOverlap(overlap));
@@ -194,23 +271,42 @@ async fn open_with_command<S: LocalLaunchSlot + ?Sized>(
     };
     launched.check_endpoint(&paths.socket())?;
     let connection = negotiate(stream, &declaration).await?;
-    adopt(session, paths, declaration, launched, connection)
+    adopt(session, place, declaration, launched, connection)
 }
 
-/// Connects to the runtime already serving `paths` and starts none.
+/// Connects to the runtime already serving the folder and starts none. On the
+/// machine a workspace that is closed stays closed.
 pub(crate) async fn attach_local_workspace(
-    paths: &WorkspacePaths,
+    place: &LocalPlace,
     recovery_directory: PathBuf,
     declaration: ClientDeclaration,
 ) -> Result<LocalReconnectSession, DocumentTransportError> {
-    let stream = connect_local(&paths.socket()).await?;
+    let paths = &place.paths;
+    let connection = if place.on_machine() {
+        let socket = place.address.socket();
+        let listed =
+            this_machine::call::<workspaces_rpc::List>(socket, declaration.clone(), &()).await?;
+        if !listed
+            .workspaces
+            .iter()
+            .any(|entry| entry.open && entry.id == paths.runtime_id())
+        {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "the workspace is closed").into());
+        }
+        None
+    } else {
+        Some(connect_local(&paths.socket()).await?)
+    };
     let session = open_document(paths, recovery_directory, &declaration).await?;
-    let connection = negotiate(stream, &declaration).await?;
+    let connection = match connection {
+        Some(stream) => negotiate(stream, &declaration).await?,
+        None => dial_document(&place.address, declaration.clone(), Some(paths.workspace())).await?,
+    };
     LocalReconnectSession::adopt(
         session,
-        crate::workspace_connection::WorkspaceEndpoint::Local(paths.socket().into()),
+        WorkspaceEndpoint::Local(place.address.clone()),
         declaration,
-        crate::workspace_connection::Control::new(connection, None),
+        Control::new(connection, None),
         Some(paths.clone()),
     )
 }
@@ -296,17 +392,17 @@ async fn negotiate(
 }
 fn adopt<S: LocalLaunchSlot + ?Sized>(
     session: LocalDocumentSession,
-    paths: &WorkspacePaths,
+    place: &LocalPlace,
     declaration: ClientDeclaration,
     launched: &mut S,
     connection: NegotiatedConnection<LocalClientStream>,
 ) -> Result<LocalReconnectSession, DocumentTransportError> {
-    launched.check_endpoint(&paths.socket())?;
+    launched.check_endpoint(place.address.socket())?;
     LocalReconnectSession::adopt(
         session,
-        crate::workspace_connection::WorkspaceEndpoint::Local(paths.socket().into()),
+        WorkspaceEndpoint::Local(place.address.clone()),
         declaration,
-        crate::workspace_connection::Control::new(connection, None),
-        Some(paths.clone()),
+        Control::new(connection, None),
+        Some(place.paths.clone()),
     )
 }

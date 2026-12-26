@@ -18,6 +18,7 @@ use std::{
     future::Future,
     io,
     net::SocketAddr,
+    path::Path,
     pin::Pin,
     sync::{Arc, Mutex as CacheMutex},
     time::Duration,
@@ -590,7 +591,13 @@ impl WorkspaceEndpoint {
         local_paths: Option<&WorkspacePaths>,
     ) -> Result<Box<Control>, DocumentTransportError> {
         match self {
-            Self::Local(endpoint) => match dial_document(endpoint, declaration).await {
+            Self::Local(endpoint) => match dial_document(
+                endpoint,
+                declaration,
+                local_paths.map(WorkspacePaths::workspace),
+            )
+            .await
+            {
                 Ok(connection) => Ok(Control::new(connection, None)),
                 Err(DocumentTransportError::Io(error))
                     if matches!(
@@ -598,7 +605,8 @@ impl WorkspaceEndpoint {
                         io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
                     ) =>
                 {
-                    if let Some(paths) = local_paths
+                    if endpoint.workspace().is_none()
+                        && let Some(paths) = local_paths
                         && let Some(stopped) = read_stop(paths).await?
                     {
                         return Err(DocumentTransportError::WorkspaceStopped(stopped));
@@ -875,22 +883,41 @@ impl Control {
 
 /// What a runtime that will not serve the workspace says, in the words the
 /// connection states already have.
-pub(crate) fn refused(error: io::Error) -> DocumentTransportError {
+fn refused(error: io::Error, folder: Option<&Path>) -> DocumentTransportError {
     use cate_protocol::workspaces_rpc::WorkspaceRefusal;
-    let refusal = error
+    match error
         .get_ref()
-        .and_then(|cause| cause.downcast_ref::<WorkspaceRefusal>());
-    match refusal {
-        Some(WorkspaceRefusal::MissingFolder { .. }) => {
-            io::Error::new(io::ErrorKind::NotFound, error.to_string()).into()
+        .and_then(|cause| cause.downcast_ref::<WorkspaceRefusal>())
+    {
+        Some(refusal) => refused_workspace(refusal.clone(), folder),
+        None => error.into(),
+    }
+}
+
+/// A refusal of the machine for `folder`, as the connection states know it.
+pub(crate) fn refused_workspace(
+    refusal: cate_protocol::workspaces_rpc::WorkspaceRefusal,
+    folder: Option<&Path>,
+) -> DocumentTransportError {
+    use cate_protocol::workspaces_rpc::WorkspaceRefusal;
+    match (&refusal, folder) {
+        (WorkspaceRefusal::Nested { root, .. }, Some(folder)) => {
+            DocumentTransportError::WorkspaceOverlap(cate_foundation::WorkspaceOverlap {
+                requested: folder.to_owned(),
+                active: root.into(),
+            })
         }
-        _ => error.into(),
+        (WorkspaceRefusal::MissingFolder { .. }, _) => {
+            io::Error::new(io::ErrorKind::NotFound, refusal.to_string()).into()
+        }
+        _ => io::Error::other(refusal).into(),
     }
 }
 
 pub(crate) async fn dial_document(
     address: &LocalAddress,
     declaration: ClientDeclaration,
+    folder: Option<&Path>,
 ) -> Result<NegotiatedConnection<LocalClientStream>, DocumentTransportError> {
     // The machine answers once the workspace is open, which takes long in a
     // large folder.
@@ -921,7 +948,7 @@ pub(crate) async fn dial_document(
     })
     .await
     .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "document connection deadline"))?;
-    connected.map_err(refused)
+    connected.map_err(|error| refused(error, folder))
 }
 
 async fn bulk_channel<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(

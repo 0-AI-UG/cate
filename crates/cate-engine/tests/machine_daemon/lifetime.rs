@@ -261,6 +261,29 @@ async fn update(control: &mut Peer, idle: bool) -> runtime::UpdateOutcome {
     }
 }
 
+/// An update is followed by the next daemon, so workspaces come back to it
+/// instead of reading that they were stopped.
+#[test]
+fn an_update_ends_the_daemon_without_telling_workspaces_they_were_stopped() {
+    run(async {
+        let mut machine = Machine::new();
+        let folder = machine.folder("app");
+        machine.start();
+        let mut control = machine.control().await;
+        let id = control.add(&folder).await;
+        let mut workspace = machine.workspace(&id, 1).await.unwrap();
+        location(&mut workspace).await;
+        assert_eq!(
+            update(&mut control, true).await,
+            runtime::UpdateOutcome::Committed
+        );
+        assert!(!workspace.ended().await, "told that it stopped");
+        assert!(!control.ended().await, "told that it stopped");
+        let (_stop, serving) = machine.daemon.take().unwrap();
+        serving.await.unwrap().unwrap();
+    });
+}
+
 #[test]
 fn an_update_waits_for_other_clients_and_work_and_a_stop_ends_the_machine() {
     run(async {

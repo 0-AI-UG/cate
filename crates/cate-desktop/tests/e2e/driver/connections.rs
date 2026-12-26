@@ -434,7 +434,7 @@ fn a_busy_older_runtime_is_updated_after_a_question() {
     app.wait_element("AXStaticText", &format!("0.0.0 \u{2192} {ours}"));
     app.wait_element(
         "AXStaticText",
-        "This stops the workspace\u{2019}s terminals and running agents for everyone.",
+        "This stops the terminals and running agents of every workspace on this computer.",
     );
     // It ends work, so Enter alone does nothing.
     app.key("enter");
