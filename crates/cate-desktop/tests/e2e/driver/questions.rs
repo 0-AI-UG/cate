@@ -102,7 +102,7 @@ fn stopping_the_workspace_names_the_running_program_first() {
     app.click("AXButton", "Terminal");
     let pid = app.run_program();
     app.click("AXButton", "Settings");
-    app.click("AXButton", "Runtime settings");
+    app.show_settings_page("Availability");
     for answer in ["Cancel", "Stop workspace"] {
         app.click("AXButton", "Stop Workspace\u{2026}");
         app.wait_for("the question that names the program", |app| {
@@ -172,7 +172,7 @@ fn a_stopped_workspace_opens_again_with_its_canvas() {
     app.click("AXButton", "Terminal");
     app.wait_element("AXButton", "Focus terminal");
     app.click("AXButton", "Settings");
-    app.click("AXButton", "Runtime settings");
+    app.show_settings_page("Availability");
     app.click("AXButton", "Stop Workspace\u{2026}");
     app.wait_element("AXGroup", "Workspace stopped");
     // The fixture's own runtime is gone; what opens now is another one.

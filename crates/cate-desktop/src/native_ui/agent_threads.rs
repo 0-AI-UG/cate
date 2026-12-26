@@ -19,7 +19,10 @@ use cate_model::{AgentProvider, AgentStatus, Document, PanelId};
 use cate_protocol::agent_rpc::ActivityEntry;
 use gpui_kit::{
     AnyElement, App, ElementId, Entity, IntoElement, MouseButton, Pixels, Point, SharedString,
-    Window, component::input::InputState, div, img, prelude::*,
+    Window,
+    component::{Sizable, input::InputState},
+    div, img,
+    prelude::*,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -257,6 +260,8 @@ pub(super) enum ThreadAction {
     AgentSettings(DesktopWorkspace),
     /// The menu of a thread's card, at the pointer.
     Menu(DesktopWorkspace, PanelId, Point<Pixels>),
+    /// The X of a thread's card, which also ends a peek.
+    Dismiss(DesktopWorkspace, PanelId),
     /// What the menu does in the thread's workspace.
     Card(DesktopWorkspace, PanelId, CardAction),
     /// The menu of a panel's row, at the pointer.
@@ -482,6 +487,36 @@ pub(super) fn render(
         let menu = act.clone();
         let (menu_of, menu_in) = (panel.clone(), workspace.clone());
         let focused = entry.focused.as_ref() == Some(&panel);
+        let group = SharedString::from(format!("agent-thread-{index}-{}", thread.panel.as_str()));
+        // A question stays listed until it is answered.
+        let dismiss = (!thread.asks).then(|| {
+            let act = act.clone();
+            let (workspace, panel) = (workspace.clone(), panel.clone());
+            div()
+                .absolute()
+                .top(ui_px(8.0))
+                .right(ui_px(6.0))
+                .opacity(0.0)
+                .group_hover(group.clone(), |dismiss| dismiss.opacity(0.8))
+                .focus_visible(|dismiss| dismiss.opacity(1.0))
+                .child(
+                    design::icon_button(
+                        SharedString::from(format!("{group}-dismiss")),
+                        Glyph::Close,
+                        "Dismiss",
+                    )
+                    .accessibility_label(format!("Dismiss {}", thread.title))
+                    .xsmall()
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        act(
+                            ThreadAction::Dismiss(workspace.clone(), panel.clone()),
+                            window,
+                            cx,
+                        );
+                    }),
+                )
+        });
         let title = match &entry.renaming {
             Some((renamed, input)) if *renamed == panel => rename_field(input).into_any_element(),
             _ => div()
@@ -495,9 +530,9 @@ pub(super) fn render(
                 .into_any_element(),
         };
         div()
-            .id(ElementId::Name(
-                format!("agent-thread-{index}-{}", thread.panel.as_str()).into(),
-            ))
+            .id(ElementId::Name(group.clone()))
+            .group(group)
+            .relative()
             .role(gpui_kit::Role::Button)
             .aria_label(SharedString::from(format!("{}, {name}", thread.title)))
             .my_1()
@@ -539,8 +574,10 @@ pub(super) fn render(
                             .size(ui_px(14.0))
                             .flex_none(),
                     )
-                    .child(title),
+                    .child(title)
+                    .when(dismiss.is_some(), |row| row.pr(ui_px(22.0))),
             )
+            .children(dismiss)
             .child(
                 div()
                     .mt_1()

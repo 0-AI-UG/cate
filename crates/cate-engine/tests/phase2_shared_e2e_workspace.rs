@@ -212,27 +212,20 @@ async fn workspace_setting_patches_flow_both_ways_and_invalid_changes_preserve_t
     let mut workspace = Workspace::start(false).await;
     let start = settings_snapshot(&mut workspace.a).await;
     assert!(workspace.a.observe_workspace_settings(Some(start.cursor())));
-    let scrollback = setting(&mut workspace.b, "terminalScrollback", json!(4321))
+    let shell = setting(&mut workspace.b, "defaultShellPath", json!("/bin/bash"))
         .await
         .unwrap();
-    assert_eq!(scrollback.cursor().revision, start.cursor().revision + 1);
+    assert_eq!(shell.cursor().revision, start.cursor().revision + 1);
     assert!(
-        matches!(&scrollback, WorkspaceSettingsFeed::Change { patch, .. } if patch["terminalScrollback"] == json!(4321))
+        matches!(&shell, WorkspaceSettingsFeed::Change { patch, .. } if patch["defaultShellPath"] == json!("/bin/bash"))
     );
-    assert_eq!(
-        settings_reply(&mut workspace.a, true).await.unwrap(),
-        scrollback
-    );
+    assert_eq!(settings_reply(&mut workspace.a, true).await.unwrap(), shell);
 
-    assert!(
-        workspace
-            .b
-            .observe_workspace_settings(Some(scrollback.cursor()))
-    );
+    assert!(workspace.b.observe_workspace_settings(Some(shell.cursor())));
     let search = setting(&mut workspace.a, "browserSearchEngine", json!("duckDuckGo"))
         .await
         .unwrap();
-    assert_eq!(search.cursor().revision, scrollback.cursor().revision + 1);
+    assert_eq!(search.cursor().revision, shell.cursor().revision + 1);
     assert!(
         matches!(&search, WorkspaceSettingsFeed::Change { patch, .. } if patch["browserSearchEngine"] == json!("duckDuckGo"))
     );
@@ -242,7 +235,7 @@ async fn workspace_setting_patches_flow_both_ways_and_invalid_changes_preserve_t
     );
 
     for (key, value) in [
-        ("terminalScrollback", json!("lots")),
+        ("browserSearchEngine", json!("lots")),
         ("noSuchSetting", json!(1)),
     ] {
         assert_eq!(
@@ -258,7 +251,7 @@ async fn workspace_setting_patches_flow_both_ways_and_invalid_changes_preserve_t
     assert_eq!(final_a.cursor(), search.cursor());
     assert!(
         matches!(&final_a, WorkspaceSettingsFeed::Snapshot { values, .. }
-        if values["terminalScrollback"] == json!(4321) && values["browserSearchEngine"] == json!("duckDuckGo") && !values.contains_key("noSuchSetting"))
+        if values["defaultShellPath"] == json!("/bin/bash") && values["browserSearchEngine"] == json!("duckDuckGo") && !values.contains_key("noSuchSetting"))
     );
     workspace.finish().await;
 }
@@ -1729,10 +1722,6 @@ async fn native_relation_mutations_preserve_editable_text_and_read_only_image_ow
         assert_eq!(open_text(&mut workspace.b, "related.png").await, image_head);
     }
 
-    assert!(matches!(
-        setting(&mut workspace.b, "panelRelationsEnabled", json!(false)).await.unwrap(),
-        WorkspaceSettingsFeed::Change { patch, .. } if patch["panelRelationsEnabled"] == json!(false)
-    ));
     assert_eq!(open_text(&mut workspace.b, "related.txt").await, text_head);
     workspace.finish().await;
 }

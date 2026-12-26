@@ -87,6 +87,9 @@ fn malformed_commands_exit_with_usage_before_caller_admission() {
         (&["canvas", "note"], "canvas note"),
         (&["canvas", "note", "add"], "<TEXT>"),
         (&["canvas", "note", "remove"], "<ID>"),
+        (&["canvas", "skill"], "canvas skill"),
+        (&["canvas", "skill", "add"], "<NAME>"),
+        (&["canvas", "skill", "remove"], "<ID>"),
         (&["panels", "list"], "'panels'"),
         (&["terminal", "read", "--target", "p"], "--target"),
         (&["agent", "read"], "<PANEL>"),
@@ -698,6 +701,57 @@ mod caller {
         );
         let none = exchange::<ListAreas>(&words, &(), ListAreas::reply(&Vec::new()).unwrap());
         assert_eq!(stdout(&none), "(no areas)\n");
+    }
+
+    #[test]
+    fn canvas_skills_print_as_electron_lists_them() {
+        use cate_model::CanvasSkillId;
+        use cate_protocol::external_api::{
+            AddCanvasSkill, CanvasSkillAddRequest, CanvasSkillNamed, CanvasSkillRemoveRequest,
+            CanvasSkillRow, ListCanvasSkills, RemoveCanvasSkill,
+        };
+
+        let named = CanvasSkillNamed {
+            skill: CanvasSkillId::new("skill-7").unwrap(),
+        };
+        let add = CanvasSkillAddRequest { name: "pdf".into() };
+        let words = ["canvas", "skill", "add", "pdf"];
+        let reply = AddCanvasSkill::reply(&named).unwrap();
+        let added = exchange::<AddCanvasSkill>(&words, &add, reply);
+        assert_eq!(stdout(&added), "skillId  skill-7\n");
+        let remove = CanvasSkillRemoveRequest {
+            skill: "skill-".into(),
+        };
+        let words = ["canvas", "skill", "remove", "--json", "skill-"];
+        let reply = RemoveCanvasSkill::reply(&named).unwrap();
+        let removed = exchange::<RemoveCanvasSkill>(&words, &remove, reply);
+        assert_eq!(stdout(&removed), "{\"skillId\":\"skill-7\"}\n");
+
+        let row = |id: &str, names: &[&str], area: Option<&str>| CanvasSkillRow {
+            id: CanvasSkillId::new(id).unwrap(),
+            names: names.iter().map(|name| (*name).to_owned()).collect(),
+            area: area.map(str::to_owned),
+        };
+        let rows = vec![
+            row("skill-aaaaaaaa1", &["pdf", "review"], Some("API")),
+            row("skill-bbbbbbbb2", &["pdf"], None),
+        ];
+        let words = ["canvas", "skill", "list"];
+        let list = |rows: &Vec<CanvasSkillRow>, words: &[&str]| {
+            let reply = ListCanvasSkills::reply(rows).unwrap();
+            stdout(&exchange::<ListCanvasSkills>(words, &(), reply)).to_owned()
+        };
+        assert_eq!(
+            list(&rows, &words),
+            "ID              AREA  SKILLS\n\
+             skill-aaaaaaaa  API   pdf, review\n\
+             skill-bbbbbbbb        pdf\n"
+        );
+        assert_eq!(list(&Vec::new(), &words), "(no skills on the canvas)\n");
+        assert_eq!(
+            list(&rows[..1].to_vec(), &["canvas", "skill", "list", "--json"]),
+            "[{\"area\":\"API\",\"names\":[\"pdf\",\"review\"],\"skillId\":\"skill-aaaaaaaa1\"}]\n"
+        );
     }
 
     #[test]

@@ -8,7 +8,8 @@ use super::{
 use crate::native_ui::design::in_window;
 use cate_desktop::{ResizeEdge, snap_node_origin};
 use cate_model::{
-    CanvasId, CanvasItemId, CanvasThings, EpochId, NodeId, Operation, PanelSize, Point, Rect,
+    CanvasId, CanvasItemId, CanvasSkillId, CanvasThings, EpochId, NodeId, Operation, PanelSize,
+    Point, Rect,
 };
 use gpui_kit::{
     AnyElement, ClickEvent, Context, MouseDownEvent, MouseMoveEvent, Pixels, Subscription, Window,
@@ -40,6 +41,8 @@ enum Does {
         from: Rect,
         by: Point,
         click: Click,
+        /// The list a skill moved alone would join.
+        joins: Option<CanvasSkillId>,
     },
     Resize {
         item: CanvasItemId,
@@ -187,6 +190,7 @@ impl WorkspaceCanvas {
             from,
             by,
             click,
+            joins: None,
         };
         self.hold(event, does, window, cx);
     }
@@ -223,7 +227,7 @@ impl WorkspaceCanvas {
     }
 
     /// The canvas point under a point of the window.
-    pub(super) fn canvas_point(
+    pub(in crate::native_ui::canvas) fn canvas_point(
         &self,
         at: gpui_kit::Point<Pixels>,
         window: &Window,
@@ -242,6 +246,9 @@ impl WorkspaceCanvas {
         let at = self.canvas_point(event.position, window);
         let snap = self.snap_to_grid && !event.modifiers.alt;
         let viewport = self.world(window);
+        let moved = self.skill_moved_alone().cloned();
+        let onto = moved.as_ref().zip(at);
+        let onto = onto.and_then(|(moved, at)| self.skill_at(at, Some(moved)));
         let Some(gesture) = &mut self.dock_state.items.gesture else {
             return false;
         };
@@ -258,7 +265,12 @@ impl WorkspaceCanvas {
             y: at.y - gesture.pressed.y,
         };
         match &mut gesture.does {
-            Does::Move { from, by, .. } => *by = move_by(*from, delta, snap),
+            Does::Move {
+                from, by, joins, ..
+            } => {
+                *by = move_by(*from, delta, snap);
+                *joins = onto;
+            }
             Does::Resize {
                 item,
                 edge,
@@ -300,6 +312,15 @@ impl WorkspaceCanvas {
                 Click::Edit(item) => self.edit_item(&item, window, cx),
                 Click::Node(node) => self.go_to_node(&node),
             },
+            Does::Move {
+                things,
+                joins: Some(into),
+                ..
+            } => {
+                if let Some(CanvasItemId::Skill { id }) = things.items.first() {
+                    self.submit_items(self.document.merge_skills(id, &into));
+                }
+            }
             Does::Move { things, by, .. } => {
                 let locked = |node: &NodeId| self.node_locked(node);
                 let changes = self
@@ -333,6 +354,25 @@ impl WorkspaceCanvas {
             Does::Resize { .. } => {}
         }
         true
+    }
+
+    /// The skill item a gesture moves, and nothing with it.
+    fn skill_moved_alone(&self) -> Option<&CanvasSkillId> {
+        let (carried, _) = self.dock_state.items.moves()?;
+        match (carried.nodes.is_empty(), carried.items.first()) {
+            (true, Some(CanvasItemId::Skill { id })) if carried.items.len() == 1 => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Whether the skill being moved would join this item.
+    pub(super) fn joined_by_item(&self, item: &CanvasItemId) -> bool {
+        let held = self.dock_state.items.gesture.as_ref();
+        let joins = held.and_then(|held| match &held.does {
+            Does::Move { joins, .. } => joins.as_ref(),
+            Does::Resize { .. } => None,
+        });
+        matches!((item, joins), (CanvasItemId::Skill { id }, Some(joins)) if id == joins)
     }
 
     /// Where an item shows while a gesture moves or resizes it.

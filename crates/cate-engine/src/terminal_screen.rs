@@ -15,6 +15,7 @@ pub const MAX_MANAGED_TERMINALS: usize = cate_protocol::terminal_rpc::MAX_TERMIN
 pub const MAX_TERMINAL_REPLY_BYTES: usize = 16 * 1024;
 /// Combining characters and links of the visible cells, or of the history.
 const MAX_CELL_EXTRA_BYTES: usize = 4 * 1024 * 1024;
+use cate_protocol::terminal_screen::SCROLLBACK;
 const MAX_HISTORY_LINES: usize = cate_protocol::terminal_screen::MAX_HISTORY_OFFSET as usize;
 pub use cate_protocol::terminal_rpc::LaunchPalette as TerminalPalette;
 #[derive(Clone)]
@@ -205,21 +206,12 @@ impl HistoryExtras {
         self.total -= self.lines.pop_front().unwrap_or_default() as usize;
     }
 }
-#[derive(Clone, Copy)]
-enum HistoryLimit {
-    /// Screens built in tests keep the requested history; workspace
-    /// terminals follow the `terminalScrollback` setting.
-    #[cfg(test)]
-    Explicit,
-    Workspace(Option<u16>),
-}
 pub(crate) struct TerminalScreen {
     changes: tokio::sync::watch::Sender<ScreenRevision>,
     term: Term<Listener>,
     parser: Processor,
     events: Listener,
     options: TerminalOptions,
-    history_limit: HistoryLimit,
     effective_history: usize,
     history_extras: HistoryExtras,
     size: NativePtySize,
@@ -725,24 +717,25 @@ impl TerminalScreen {
         size: NativePtySize,
         options: TerminalOptions,
     ) -> Result<Self, TerminalScreenError> {
-        Self::with_history_limit(size, options, HistoryLimit::Explicit)
+        let history = options.history_lines;
+        Self::with_history(size, options, history)
     }
 
-    pub(crate) fn new_with_workspace_history(
+    /// A workspace terminal keeps [`SCROLLBACK`] lines, whatever its launch
+    /// asked for.
+    pub(crate) fn new_workspace(
         size: NativePtySize,
         options: TerminalOptions,
-        preference: Option<u16>,
     ) -> Result<Self, TerminalScreenError> {
-        Self::with_history_limit(size, options, HistoryLimit::Workspace(preference))
+        Self::with_history(size, options, usize::from(SCROLLBACK))
     }
 
-    fn with_history_limit(
+    fn with_history(
         size: NativePtySize,
         options: TerminalOptions,
-        history_limit: HistoryLimit,
+        effective_history: usize,
     ) -> Result<Self, TerminalScreenError> {
         Self::validate(size, options.history_lines)?;
-        let effective_history = Self::history_lines(options.history_lines, history_limit);
         let events = Listener(Arc::new(Mutex::new(Events::default())));
         // OSC52 stores are kept for clients to copy and other requests are
         // counted as denied. The listener never touches an OS clipboard.
@@ -764,7 +757,6 @@ impl TerminalScreen {
             parser: Processor::new(),
             events,
             options,
-            history_limit,
             effective_history,
             history_extras: HistoryExtras::default(),
             size,
@@ -782,41 +774,6 @@ impl TerminalScreen {
             osc52: Osc52::CopyPaste,
             kitty_keyboard: true,
             ..Config::default()
-        }
-    }
-
-    /// The history a terminal keeps, at any size.
-    fn history_lines(explicit: usize, limit: HistoryLimit) -> usize {
-        match limit {
-            #[cfg(test)]
-            HistoryLimit::Explicit => explicit,
-            HistoryLimit::Workspace(preference) => preference
-                .map_or(explicit, usize::from)
-                .min(MAX_HISTORY_LINES),
-        }
-    }
-
-    pub(crate) fn set_workspace_history(
-        &mut self,
-        preference: Option<u16>,
-    ) -> Result<(), TerminalScreenError> {
-        if self.blocked {
-            return Err(TerminalScreenError::Blocked);
-        }
-        let limit = HistoryLimit::Workspace(preference);
-        let history = Self::history_lines(self.options.history_lines, limit);
-        self.history_limit = limit;
-        if history == self.effective_history {
-            return Ok(());
-        }
-        self.apply_history(history);
-        self.finish()
-    }
-
-    fn apply_history(&mut self, history: usize) {
-        if history != self.effective_history {
-            self.term.set_options(Self::parser_config(history));
-            self.effective_history = history;
         }
     }
 
@@ -2099,66 +2056,25 @@ mod tests {
     }
 
     #[test]
-    fn workspace_history_shrinks_and_grows_without_replaying_or_changing_live_cells() {
-        let mut screen = screen();
-        screen.feed(b"\x1b]2;live title\x07\x1b[?2004h").unwrap();
-        for row in 0..20 {
-            screen.feed(format!("row-{row:02}\r\n").as_bytes()).unwrap();
+    fn a_workspace_terminal_keeps_two_thousand_lines_whatever_the_launch_asked() {
+        for asked in [0, 10, 10_000] {
+            let mut screen = TerminalScreen::new_workspace(size(), options(asked)).unwrap();
+            for row in 0..2_100 {
+                screen.feed(format!("row-{row}\r\n").as_bytes()).unwrap();
+            }
+            assert_eq!(screen.snapshot().history_lines, 2_000, "{asked}");
+            assert_eq!(screen.continuation_options().history_lines, asked);
         }
-        let epoch = cate_model::EpochId::new("workspace-history").unwrap();
-        let before = screen.frame(epoch.clone(), 1).unwrap();
-        let mut changes = screen.changes.subscribe();
-        screen.set_workspace_history(Some(3)).unwrap();
-        let trimmed = screen.frame(epoch.clone(), 1).unwrap();
-        assert_eq!(trimmed.metadata.history_lines, 3);
-        assert_eq!(trimmed.cells, before.cells);
-        assert_eq!(trimmed.metadata.caret, before.metadata.caret);
-        assert_eq!(trimmed.metadata.modes, before.metadata.modes);
-        assert_eq!(trimmed.metadata.title, before.metadata.title);
-        assert!(changes.has_changed().unwrap());
-        assert_eq!(
-            changes.borrow_and_update().revision,
-            trimmed.cursor.revision
-        );
-        let oldest = screen.frame_at(epoch.clone(), 1, 4096).unwrap();
-        assert_eq!(oldest.cursor.viewport, 3);
-        let text = |frame: &cate_protocol::terminal_screen::Frame| {
-            frame
-                .cells
-                .iter()
-                .map(|cell| cell.text.as_str())
-                .collect::<String>()
-        };
-        assert!(text(&oldest).starts_with("row-14"));
-
-        screen.set_workspace_history(Some(8)).unwrap();
-        assert_eq!(screen.snapshot().history_lines, 3);
-        let unchanged = screen.frame_at(epoch.clone(), 1, 4096).unwrap();
-        assert_eq!(unchanged.cells, oldest.cells);
-        for row in 20..24 {
-            screen.feed(format!("row-{row:02}\r\n").as_bytes()).unwrap();
-        }
-        let grown = screen.frame_at(epoch.clone(), 1, 4096).unwrap();
-        assert_eq!(grown.cursor.viewport, 7);
-        assert!(text(&grown).starts_with("row-14"));
-
-        screen.set_workspace_history(None).unwrap();
-        assert_eq!(screen.effective_history, 10);
-        assert_eq!(screen.snapshot().history_lines, 7);
-        let revision = screen.snapshot().revision;
-        screen.set_workspace_history(None).unwrap();
-        assert_eq!(screen.snapshot().revision, revision);
     }
 
     #[test]
-    fn workspace_history_keeps_the_set_lines_at_any_size() {
+    fn a_long_history_keeps_its_lines_at_any_size() {
         let narrow = NativePtySize { cols: 15, ..size() };
         let wide = NativePtySize {
             cols: 512,
             ..size()
         };
-        let mut screen =
-            TerminalScreen::new_with_workspace_history(narrow, options(256), Some(10_000)).unwrap();
+        let mut screen = TerminalScreen::new(narrow, options(10_000)).unwrap();
         for row in 0..10_100 {
             screen.feed(format!("row-{row:05}\r\n").as_bytes()).unwrap();
         }
@@ -2182,9 +2098,6 @@ mod tests {
         assert_eq!(oldest(&screen), (9_996, "row-00097".into()));
         screen.resize(narrow).unwrap();
         assert_eq!(oldest(&screen), (10_000, "row-00097".into()));
-        screen.set_workspace_history(None).unwrap();
-        assert_eq!(screen.effective_history, 256);
-        assert_eq!(screen.continuation_options().history_lines, 256);
     }
 
     #[test]
@@ -2193,8 +2106,7 @@ mod tests {
             cols: 100,
             ..size()
         };
-        let mut screen =
-            TerminalScreen::new_with_workspace_history(wide, options(256), Some(10_000)).unwrap();
+        let mut screen = TerminalScreen::new(wide, options(10_000)).unwrap();
         let target = "a".repeat(1000);
         for row in 0..6_000 {
             let line = format!("\x1b]8;;file:///{target}{row}\x1b\\row-{row:04}\x1b]8;;\x1b\\\r\n");
@@ -2252,29 +2164,6 @@ mod tests {
         check(&screen, 3);
         screen.feed(b"\x1b[3J").unwrap();
         check(&screen, 0);
-    }
-
-    #[test]
-    fn workspace_history_trims_the_primary_history_while_the_alternate_screen_is_active() {
-        let mut screen = screen();
-        for row in 0..20 {
-            screen.feed(format!("row-{row:02}\r\n").as_bytes()).unwrap();
-        }
-        let epoch = cate_model::EpochId::new("workspace-alternate").unwrap();
-        let primary = screen.frame(epoch.clone(), 1).unwrap();
-        screen.feed(b"\x1b[?1049hALT").unwrap();
-        let alternate = screen.frame(epoch.clone(), 1).unwrap();
-        screen.set_workspace_history(Some(3)).unwrap();
-        let updated = screen.frame(epoch.clone(), 1).unwrap();
-        assert_eq!(updated.cells, alternate.cells);
-        assert_eq!(updated.metadata.modes, alternate.metadata.modes);
-        assert_eq!(updated.metadata.caret, alternate.metadata.caret);
-        assert_eq!(updated.metadata.history_lines, 0);
-
-        screen.feed(b"\x1b[?1049l").unwrap();
-        let restored = screen.frame(epoch, 1).unwrap();
-        assert_eq!(restored.cells, primary.cells);
-        assert_eq!(restored.metadata.history_lines, 3);
     }
 
     #[test]

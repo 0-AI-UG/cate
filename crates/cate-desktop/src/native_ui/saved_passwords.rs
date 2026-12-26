@@ -16,7 +16,7 @@ use gpui_kit::{
 use tokio::sync::mpsc::Sender;
 
 const LOADING: &str = "Loading saved passwords…";
-const UNAVAILABLE: &str = "Saved passwords are unavailable: this runtime keeps no password store.";
+const UNAVAILABLE: &str = "Saved passwords are unavailable: this computer keeps no password store.";
 const READ_ERROR: &str = "Could not read saved passwords.";
 const EMPTY: &str = "No saved passwords.";
 
@@ -119,11 +119,11 @@ fn apply(saved: &mut SavedPasswords, intent: SavedPasswordsIntent) {
 
 fn failure_text(failure: &BrowserDataFailure) -> &'static str {
     match failure {
-        BrowserDataFailure::Remote(_) => "The runtime refused the request.",
-        BrowserDataFailure::InvalidReply => "The runtime sent an invalid reply.",
+        BrowserDataFailure::Remote(_) => "The computer refused the request.",
+        BrowserDataFailure::InvalidReply => "The computer sent an invalid reply.",
         BrowserDataFailure::Cancelled | BrowserDataFailure::NotSent => "The request was not sent.",
         BrowserDataFailure::Unknown => {
-            "The connection closed before the runtime answered. Check the list."
+            "The connection closed before the computer answered. Check the list."
         }
     }
 }
@@ -295,7 +295,7 @@ mod tests {
         );
         owner.publish(Some(&saved));
         let failure = owner.screen().failure.as_ref().unwrap();
-        assert_eq!(failure_text(failure), "The runtime refused the request.");
+        assert_eq!(failure_text(failure), "The computer refused the request.");
     }
 
     #[test]
@@ -344,7 +344,7 @@ mod tests {
             id,
             Reply::Error(RpcError {
                 code: RpcErrorCode::MethodNotFound,
-                message: "saved passwords are not configured on this runtime".into(),
+                message: "saved passwords are not configured on this computer".into(),
             }),
         );
         owner.publish(Some(&saved));

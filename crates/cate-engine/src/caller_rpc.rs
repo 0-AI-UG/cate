@@ -19,6 +19,7 @@ pub(crate) struct CallerAdmission {
     sessions: Option<crate::TerminalSessions>,
     pages: Option<crate::browser_data_rpc::PageOperationRouter>,
     texts: crate::TextBuffers,
+    skills: Arc<crate::skills::Skills>,
 }
 impl CallerAdmission {
     pub fn new(
@@ -28,6 +29,7 @@ impl CallerAdmission {
         sessions: Option<crate::TerminalSessions>,
         pages: Option<crate::browser_data_rpc::PageOperationRouter>,
         texts: crate::TextBuffers,
+        skills: Arc<crate::skills::Skills>,
     ) -> Self {
         Self {
             trust,
@@ -36,6 +38,7 @@ impl CallerAdmission {
             sessions,
             pages,
             texts,
+            skills,
         }
     }
     pub async fn admit(
@@ -61,6 +64,18 @@ impl CallerAdmission {
                             Err(_) => {}
                         }
                     }
+                    // With the CLI off a terminal's own caller is still
+                    // heard, so that each call names the setting refusing it.
+                    let off = !self.trust.cli_policy().enabled;
+                    if off
+                        && self
+                            .trust
+                            .authenticate_terminal_caller(&token)
+                            .await
+                            .is_ok()
+                    {
+                        break false;
+                    }
                     return Err(io::Error::new(
                         io::ErrorKind::PermissionDenied,
                         "caller admission refused",
@@ -78,6 +93,7 @@ impl CallerAdmission {
             sessions: self.sessions.clone(),
             pages: self.pages.clone(),
             texts: self.texts.clone(),
+            skills: self.skills.clone(),
             agent_wait: tokio::sync::Mutex::new(()),
         }))
     }
@@ -92,6 +108,7 @@ pub(crate) struct CallerService {
     sessions: Option<crate::TerminalSessions>,
     pages: Option<crate::browser_data_rpc::PageOperationRouter>,
     texts: crate::TextBuffers,
+    skills: Arc<crate::skills::Skills>,
     agent_wait: tokio::sync::Mutex<()>,
 }
 impl CallerService {
@@ -238,15 +255,12 @@ pub(crate) fn no_agent_in_terminal(panel: &cate_model::PanelId) -> RpcError {
 /// The refusal naming the setting that would allow `command`, when the
 /// current Cate API policy refuses it.
 fn policy_denial(trust: &TrustHandle, command: api::ApiCommand) -> Option<Reply> {
-    trust
-        .cli_policy()
-        .denial(command.access, command.opt_in)
-        .map(|message| {
-            Reply::Error(RpcError {
-                code: RpcErrorCode::Unauthorized,
-                message: message.into(),
-            })
+    trust.cli_policy().denial(command.opt_in).map(|message| {
+        Reply::Error(RpcError {
+            code: RpcErrorCode::Unauthorized,
+            message: message.into(),
         })
+    })
 }
 fn auth_error(cause: TrustedProcessError) -> Reply {
     error(match cause {
@@ -944,6 +958,15 @@ impl RpcService for CallerService {
             }
             api::Call::RemoveNote(request) => {
                 agent_reply::<api::RemoveNote>(self.remove_note(request).await)
+            }
+            api::Call::ListCanvasSkills(()) => {
+                agent_reply::<api::ListCanvasSkills>(self.skill_list().await)
+            }
+            api::Call::AddCanvasSkill(request) => {
+                agent_reply::<api::AddCanvasSkill>(self.add_skill(request).await)
+            }
+            api::Call::RemoveCanvasSkill(request) => {
+                agent_reply::<api::RemoveCanvasSkill>(self.remove_skill(request).await)
             }
             api::Call::ListAreas(()) => agent_reply::<api::ListAreas>(self.area_list().await),
             api::Call::ChangeTarget(request) => {

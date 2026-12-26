@@ -11,7 +11,7 @@ use super::{
     design::{
         self, ActiveCateTheme, kbd,
         list_nav::{ListKey, ListNav},
-        metrics::{RADIUS_DIALOG, TEXT_MD, TEXT_TITLE, TEXT_XS},
+        metrics::{DIALOG_TOP, RADIUS_DIALOG, TEXT_MD, TEXT_TITLE, TEXT_XS},
         ui_px,
     },
     status_card::{Status, StatusAction},
@@ -152,7 +152,7 @@ impl WorkspacesView {
             }
             Screen::Opening { .. } if self.waiting() == Waiting::Card => Status {
                 title: "Opening workspace".into(),
-                message: Some("Connecting to the workspace.".into()),
+                message: Some("Connecting to the computer.".into()),
                 busy: true,
                 ..Status::default()
             },
@@ -167,7 +167,7 @@ impl WorkspacesView {
                 let reopen = folder.clone();
                 Status {
                     title: "Workspace stopped".into(),
-                    message: Some("It runs again when opened on its machine.".into()),
+                    message: Some("It runs again when opened on its computer.".into()),
                     actions: vec![
                         StatusAction::new(
                             "retry-workspace-open",
@@ -289,6 +289,10 @@ impl WorkspacesView {
             },
         };
         let notice = self.snapshot.notice.as_ref();
+        // A card sits where every dialog sits; the logo and the quiet line of
+        // a reconnect in the middle.
+        let placed = matches!(self.snapshot.screen, Screen::Trust { .. })
+            || status.is_some_and(|status| !status.compact);
         Some(
             div()
                 .id("workspace-opening")
@@ -300,10 +304,15 @@ impl WorkspacesView {
                 .flex()
                 .flex_col()
                 .items_center()
-                .justify_center()
+                .map(|surface| {
+                    if placed {
+                        surface.child(div().flex_none().h(relative(DIALOG_TOP)))
+                    } else {
+                        surface.justify_center().py_6()
+                    }
+                })
                 .gap_5()
                 .px_4()
-                .py_6()
                 .children(logo)
                 .children(card)
                 .children(notice.map(|notice| {
@@ -467,7 +476,7 @@ impl WorkspacesView {
                     .pb_2()
                     .text_size(ui_px(TEXT_XS))
                     .text_color(theme.text_muted)
-                    .child("Trust lets this workspace run code on its host."),
+                    .child("Trust lets this workspace run code on its computer."),
             )
             .child(
                 div()

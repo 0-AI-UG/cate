@@ -334,7 +334,7 @@ impl WorkspaceCanvas {
                     cx.stop_propagation();
                     window.dispatch_action(
                         Box::new(crate::native_ui::shell::OpenSettingsPage(
-                            crate::native_ui::shell::SettingsPage::Providers,
+                            crate::native_ui::shell::SettingsPage::Agents,
                         )),
                         cx,
                     );
@@ -392,9 +392,6 @@ impl WorkspaceCanvas {
     /// What gives context to `panel` and the panels its own goes to; nothing
     /// while relations are off.
     fn connection_chips(&self, panel: &PanelId) -> (Vec<Chip>, Vec<Chip>) {
-        if !self.relations_enabled {
-            return Default::default();
-        }
         let root = self.workspace_root().unwrap_or("");
         let here = panel.clone().into();
         let sources = context_sources(&self.document, panel);

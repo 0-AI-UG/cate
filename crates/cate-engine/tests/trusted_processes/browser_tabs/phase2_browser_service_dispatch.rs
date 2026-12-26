@@ -68,7 +68,6 @@ fn an_authenticated_browser_caller_cannot_invoke_retired_standalone_methods() {
         let token = captured_caller(&marker, &config).await;
         let policy = CliPolicy {
             enabled: true,
-            control: true,
             ..CliPolicy::default()
         };
         assert!(matches!(change_cli(&mut peer, &policy).await, Reply::Ok(_)));
@@ -196,7 +195,6 @@ fn a_caller_can_reselect_the_web_tab_after_the_owner_opens_passwords() {
         let token = captured_caller(&marker, &config).await;
         let policy = CliPolicy {
             enabled: true,
-            control: true,
             ..CliPolicy::default()
         };
         assert!(matches!(
@@ -362,7 +360,6 @@ fn an_authenticated_browser_controller_cannot_read_the_saved_login_secret() {
         let token = captured_caller(&evidence, &config).await;
         let policy = CliPolicy {
             enabled: true,
-            control: true,
             ..CliPolicy::default()
         };
         assert!(matches!(

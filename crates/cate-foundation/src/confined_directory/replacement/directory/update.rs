@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 
 const MAX_ENTRIES: usize = 1024;
 const MAX_DEPTH: usize = 32;
-const MAX_MEMBER_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_MEMBER_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_MANAGED_BYTES: u64 = 16 * 1024 * 1024 + MAX_MEMBER_BYTES;
 
 #[derive(Clone, Copy, PartialEq, Eq)]

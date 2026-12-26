@@ -627,18 +627,6 @@ async fn an_idle_workspace_stops_without_a_question_and_starts_again_on_request(
 }
 
 pub(super) async fn fixture_device(root: &Path, data_root: PathBuf) -> DesktopDevice {
-    fixture_device_configured(root, data_root, false).await
-}
-
-pub(super) async fn fixture_device_with_skills(root: &Path, data_root: PathBuf) -> DesktopDevice {
-    fixture_device_configured(root, data_root, true).await
-}
-
-async fn fixture_device_configured(
-    root: &Path,
-    data_root: PathBuf,
-    bundle_skills: bool,
-) -> DesktopDevice {
     let engine = PathBuf::from(
         std::env::var_os("CATE_TEST_ENGINE")
             .expect("inject a fixture engine with a build identity"),
@@ -646,22 +634,6 @@ async fn fixture_device_configured(
     let (signer, _) = SigningKey::generate().unwrap();
     let engine_root = root.join("engines");
     let installed = install_fixture_engine(&engine, &engine_root, &signer);
-    if bundle_skills {
-        let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let bundle = cate_foundation::package_engine_skills(&checkout).unwrap();
-        let executable = installed.verified_executable().unwrap();
-        let directory = executable.parent().unwrap();
-        fs::write(
-            directory.join(cate_foundation::ENGINE_SKILL_CATALOG),
-            bundle.catalog,
-        )
-        .unwrap();
-        for (name, bytes) in bundle.files {
-            let path = directory.join(name);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, bytes).unwrap();
-        }
-    }
     let device = DesktopDevice::open(DesktopDeviceConfig {
         data_root,
         engine_root,

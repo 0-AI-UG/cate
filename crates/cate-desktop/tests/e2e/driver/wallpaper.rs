@@ -128,9 +128,7 @@ fn an_unknown_wallpaper_of_cate_leaves_the_canvas_plain_and_can_be_replaced() {
 
 impl App {
     fn open_appearance(&mut self) {
-        self.click("AXButton", "Settings");
-        self.click("AXButton", "Device General settings");
-        self.click("AXButton", "Appearance");
+        self.open_settings("Appearance");
     }
 
     /// The selected swatches.

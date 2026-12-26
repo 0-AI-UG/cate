@@ -105,8 +105,8 @@ impl Stamp {
         &self.panel
     }
 
-    pub(super) fn screen(&self, workspace_history: Option<u16>) -> Option<TerminalScreen> {
-        let mut screen = TerminalScreen::new_with_workspace_history(
+    pub(super) fn screen(&self) -> Option<TerminalScreen> {
+        let mut screen = TerminalScreen::new_workspace(
             NativePtySize {
                 rows: self.size.rows,
                 cols: self.size.cols,
@@ -117,7 +117,6 @@ impl Stamp {
                 history_lines: self.history_lines,
                 palette: self.palette.clone(),
             },
-            workspace_history,
         )
         .ok()?;
         screen.finished();

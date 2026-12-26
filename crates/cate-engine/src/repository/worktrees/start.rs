@@ -79,7 +79,7 @@ pub(crate) fn default_base(
 }
 
 /// `.cate` stays out of version control. A person's own file is kept.
-fn ignore_cate_folder(root: &Path, files: &ConfinedFileWriter) -> io::Result<()> {
+pub(crate) fn ignore_cate_folder(root: &Path, files: &ConfinedFileWriter) -> io::Result<()> {
     let file = Path::new(".cate/.gitignore");
     match root.join(file).symlink_metadata() {
         Err(cause) if cause.kind() == io::ErrorKind::NotFound => {

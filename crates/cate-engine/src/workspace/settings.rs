@@ -7,7 +7,7 @@
 //! accepted write or outside edit moves the revision by one and records the
 //! keys it moved, so a subscriber one revision behind gets only that change.
 //! Owners that act on a key, such as caller admission on the `cli*` policy or
-//! terminals on `terminalScrollback`, read it through a [`SettingsView`].
+//! terminals on `defaultShellPath`, read it through a [`SettingsView`].
 //!
 //! A corrupt or unreadable file fails closed: it moves aside as quarantine
 //! evidence, the workspace warns, and every `cli*` API permission area is
@@ -123,27 +123,6 @@ impl SettingsView {
     /// The Cate API policy callers are admitted under.
     pub(crate) fn cli_policy(&self) -> CliPolicy {
         CliPolicy::from_settings(&self.0.borrow().values)
-    }
-
-    /// The history lines a workspace terminal keeps (`terminalScrollback`).
-    pub(crate) fn terminal_scrollback(&self) -> u16 {
-        self.0
-            .borrow()
-            .values
-            .get("terminalScrollback")
-            .and_then(Value::as_u64)
-            .and_then(|lines| u16::try_from(lines).ok())
-            .expect("the catalog bounds terminalScrollback")
-    }
-
-    /// Whether relations give agents context (`panelRelationsEnabled`).
-    pub(crate) fn panel_relations_enabled(&self) -> bool {
-        self.0
-            .borrow()
-            .values
-            .get("panelRelationsEnabled")
-            .and_then(Value::as_bool)
-            .unwrap_or(true)
     }
 
     /// The workspace default shell (`defaultShellPath`); empty means the
@@ -558,7 +537,7 @@ mod tests {
         let revision_zero = initial.cursor();
         assert_eq!(revision_zero.revision, 0);
         assert_eq!(values(&initial)["defaultShellPath"], json!(""));
-        assert_eq!(values(&initial)["panelRelationsEnabled"], json!(true));
+        assert_eq!(values(&initial)["cliEnabled"], json!(true));
 
         let shell = set("defaultShellPath", json!("/bin/example"));
         let (write, first) =
@@ -579,7 +558,7 @@ mod tests {
         assert!(values(&unchanged).is_empty());
 
         let (write, second) = tokio::join!(
-            settings.set(set("panelRelationsEnabled", json!(false))),
+            settings.set(set("cliEnabled", json!(false))),
             settings.poll(revision_one),
         );
         let second = second.unwrap();
@@ -587,7 +566,7 @@ mod tests {
         assert_eq!(second.cursor().revision, 2);
         assert_eq!(
             values(&second),
-            json!({"panelRelationsEnabled": false}).as_object().unwrap()
+            json!({"cliEnabled": false}).as_object().unwrap()
         );
     }
 
@@ -624,7 +603,7 @@ mod tests {
             policy,
             CliPolicy::from_settings(&SettingsTable::workspace().defaults())
         );
-        assert!(policy.enabled && policy.control && policy.skills);
+        assert!(policy.enabled && !policy.passwords);
         assert!(!policy.passwords);
         settings
             .set(set("cliBrowserPasswordsEnabled", json!(true)))
@@ -646,22 +625,22 @@ mod tests {
         assert_eq!(values(&initial)["defaultShellPath"], json!("/bin/a"));
         assert_eq!(values(&initial)["browserSearchEngine"], json!("google"));
 
-        fixture.write(br#"{"defaultShellPath":"/bin/b","panelRelationsEnabled":false}"#);
+        fixture.write(br#"{"defaultShellPath":"/bin/b","cliEnabled":false}"#);
         assert!(settings.refresh_external().await.unwrap());
         let change = settings.poll(initial.cursor()).await.unwrap();
         assert_eq!(change.cursor().revision, 1);
         assert_eq!(
             Value::Object(values(&change).clone()),
-            json!({"defaultShellPath": "/bin/b", "panelRelationsEnabled": false})
+            json!({"defaultShellPath": "/bin/b", "cliEnabled": false})
         );
         // An unchanged file publishes nothing; the next write takes the new
         // baseline without a conflict.
         assert!(settings.refresh_external().await.unwrap());
         assert_eq!(settings.state.borrow().revision, 1);
-        settings.set(set("cliEnabled", json!(false))).await.unwrap();
+        settings.set(set("cliEnabled", json!(true))).await.unwrap();
         let stored: Value = serde_json::from_slice(&fs::read(fixture.path()).unwrap()).unwrap();
         assert_eq!(stored["defaultShellPath"], json!("/bin/b"));
-        assert_eq!(stored["cliEnabled"], json!(false));
+        assert_eq!(stored["cliEnabled"], json!(true));
     }
 
     #[tokio::test]

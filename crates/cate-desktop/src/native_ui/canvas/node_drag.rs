@@ -338,6 +338,7 @@ impl WorkspaceCanvas {
             || self.panel_drag.is_some()
             || self.split_drag.is_some()
             || self.dock_state.items.held()
+            || self.skill_dragged()
     }
 
     /// Cancels whichever drag is running.
@@ -446,7 +447,8 @@ impl WorkspaceCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.gesture_active() {
+        // A dragged skill follows the pointer itself.
+        if !self.gesture_active() || self.skill_dragged() {
             return;
         }
         if event.pressed_button != Some(MouseButton::Left) {

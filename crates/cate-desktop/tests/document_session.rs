@@ -217,41 +217,41 @@ fn desktop_scrollback_setting_is_shared_through_the_workspace_settings_service()
         }
     }
 
-    async fn scrollback(client: &mut LocalReconnectSession) -> Value {
+    async fn engine(client: &mut LocalReconnectSession) -> Value {
         assert!(client.observe_workspace_settings(None));
         let WorkspaceSettingsFeed::Snapshot { values, .. } = reply(client).await else {
             panic!("a fresh observation answers with a snapshot")
         };
-        values["terminalScrollback"].clone()
+        values["browserSearchEngine"].clone()
     }
 
-    async fn set_scrollback(client: &mut LocalReconnectSession, lines: Value) {
+    async fn set_engine(client: &mut LocalReconnectSession, engine: Value) {
         assert!(client.set_workspace_setting(&WorkspaceSettingChange {
-            key: "terminalScrollback".into(),
-            value: lines.clone(),
+            key: "browserSearchEngine".into(),
+            value: engine.clone(),
         }));
         let WorkspaceSettingsFeed::Change { patch, .. } = reply(client).await else {
             panic!("an edit answers with its change")
         };
-        assert_eq!(patch["terminalScrollback"], lines);
+        assert_eq!(patch["browserSearchEngine"], engine);
     }
 
     run(Box::pin(async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let (paths, runtime) = start_workspace_fixture(fixture.root()).await;
-        let mut left = connect(&paths, "scrollback-left", 3, true).await;
-        let mut right = connect(&paths, "scrollback-right", 4, false).await;
+        let mut left = connect(&paths, "engine-left", 3, true).await;
+        let mut right = connect(&paths, "engine-right", 4, false).await;
         // The catalog default before anyone edits it.
-        assert_eq!(scrollback(&mut left).await, json!(2000));
-        assert_eq!(scrollback(&mut right).await, json!(2000));
-        set_scrollback(&mut left, json!(500)).await;
-        assert_eq!(scrollback(&mut right).await, json!(500));
-        set_scrollback(&mut right, json!(700)).await;
-        assert_eq!(scrollback(&mut left).await, json!(700));
+        assert_eq!(engine(&mut left).await, json!("google"));
+        assert_eq!(engine(&mut right).await, json!("google"));
+        set_engine(&mut left, json!("brave")).await;
+        assert_eq!(engine(&mut right).await, json!("brave"));
+        set_engine(&mut right, json!("bing")).await;
+        assert_eq!(engine(&mut left).await, json!("bing"));
         // Out of the catalog's bounds: refused, the stored value stays.
         assert!(right.set_workspace_setting(&WorkspaceSettingChange {
-            key: "terminalScrollback".into(),
-            value: json!(50),
+            key: "browserSearchEngine".into(),
+            value: json!("yahoo"),
         }));
         loop {
             if let Some((reply, _)) = right.take_workspace_settings_reply() {
@@ -260,14 +260,14 @@ fn desktop_scrollback_setting_is_shared_through_the_workspace_settings_service()
             }
             right.step().await.unwrap();
         }
-        assert_eq!(scrollback(&mut left).await, json!(700));
+        assert_eq!(engine(&mut left).await, json!("bing"));
         left.stop();
         right.stop();
         stop_workspace_fixture(runtime).await;
 
         let runtime = serve_workspace_fixture(fixture.root(), &paths).await;
-        let mut left = connect(&paths, "scrollback-left", 3, false).await;
-        assert_eq!(scrollback(&mut left).await, json!(700));
+        let mut left = connect(&paths, "engine-left", 3, false).await;
+        assert_eq!(engine(&mut left).await, json!("bing"));
         left.stop();
         stop_workspace_fixture(runtime).await;
     }));

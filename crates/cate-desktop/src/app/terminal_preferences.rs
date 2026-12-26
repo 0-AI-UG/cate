@@ -2,21 +2,11 @@ use cate_foundation::{FileLockMode, JsonStore, PrivateFileLock};
 use serde::{Deserialize, Serialize};
 use std::{io, path::Path};
 
-/// This device's terminal settings (legacy client settings `terminalFontFamily`,
-/// `terminalFontSize`, `terminalCursorBlink`, `terminalOptionIsMeta`,
-/// `linkOpenTarget`, and the default shell path).
+/// This device's terminal settings (legacy client settings
+/// `terminalOptionIsMeta`, `linkOpenTarget`, and the default shell path).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TerminalPreferences {
-    /// Empty uses the default terminal font.
-    #[serde(rename = "terminalFontFamily")]
-    pub font_family: String,
-    /// 0 uses the default size.
-    #[serde(rename = "terminalFontSize")]
-    pub font_size: u8,
-    /// Off by default: each blink repaints the terminal.
-    #[serde(rename = "terminalCursorBlink")]
-    pub cursor_blink: bool,
     #[serde(rename = "terminalOptionIsMeta")]
     pub option_is_meta: bool,
     /// Empty resolves `$SHELL`, then a platform default.
@@ -41,9 +31,6 @@ pub enum LinkOpenTarget {
 impl Default for TerminalPreferences {
     fn default() -> Self {
         Self {
-            font_family: String::new(),
-            font_size: 0,
-            cursor_blink: false,
             option_is_meta: true,
             default_shell: String::new(),
             link_open_target: LinkOpenTarget::Ask,
@@ -51,15 +38,11 @@ impl Default for TerminalPreferences {
     }
 }
 
-pub const MAX_TERMINAL_FONT_SIZE: u8 = 32;
 const MAX_TEXT: usize = 1024;
 
 impl TerminalPreferences {
     pub fn valid(&self) -> bool {
-        self.font_size <= MAX_TERMINAL_FONT_SIZE
-            && [&self.font_family, &self.default_shell]
-                .iter()
-                .all(|text| text.len() <= MAX_TEXT && !text.contains(['\0', '\n']))
+        self.default_shell.len() <= MAX_TEXT && !self.default_shell.contains(['\0', '\n'])
     }
 }
 
@@ -110,40 +93,30 @@ mod tests {
         let root = fixture.root();
         assert_eq!(load(root).unwrap(), TerminalPreferences::default());
         let chosen = TerminalPreferences {
-            font_family: "JetBrains Mono".into(),
-            font_size: 15,
             option_is_meta: false,
             default_shell: "/bin/bash".into(),
             link_open_target: LinkOpenTarget::External,
-            ..TerminalPreferences::default()
         };
         save(root, &chosen).unwrap();
         assert_eq!(load(root).unwrap(), chosen);
         let path = root.join("terminal-settings.json");
         assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
-        for invalid in [
-            TerminalPreferences {
-                font_size: 33,
-                ..chosen.clone()
-            },
-            TerminalPreferences {
-                font_family: "Menlo\n".into(),
-                ..chosen.clone()
-            },
-        ] {
-            assert!(save(root, &invalid).is_err());
-        }
+        let invalid = TerminalPreferences {
+            default_shell: "/bin/sh\n".into(),
+            ..chosen.clone()
+        };
+        assert!(save(root, &invalid).is_err());
         assert_eq!(load(root).unwrap(), chosen);
         // Missing keys keep their defaults; removed settings are ignored.
         fs::write(
             &path,
-            br#"{"terminalFontSize":12,"terminalScrollSpeed":2,"terminalContrast":7}"#,
+            br#"{"terminalOptionIsMeta":false,"terminalFontSize":12,"terminalContrast":7}"#,
         )
         .unwrap();
         assert_eq!(
             load(root).unwrap(),
             TerminalPreferences {
-                font_size: 12,
+                option_is_meta: false,
                 ..TerminalPreferences::default()
             }
         );

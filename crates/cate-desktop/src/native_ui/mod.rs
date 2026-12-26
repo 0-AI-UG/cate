@@ -58,14 +58,14 @@ mod review_tree;
 mod saved_passwords;
 mod settings;
 mod settings_pages;
+mod settings_window;
 mod shell;
 mod shortcuts;
 mod sidebar;
 mod sidebar_menu;
 mod sidebar_panels;
 mod sidebar_selection;
-mod skill_catalog;
-mod skill_sources;
+mod skills;
 mod ssh_prompt;
 mod status_card;
 mod terminal;
@@ -114,8 +114,6 @@ use gpui_kit::{
 };
 use repository::{RepositoryPane, RepositoryTab};
 use repository_session::RepositoryScreen;
-use skill_catalog::SkillCatalogInput;
-use skill_sources::SkillSourceInputs;
 use std::{
     cell::RefCell,
     io,
@@ -539,14 +537,18 @@ struct WorkspacesView {
     /// The tab the next Repository overlay opens on.
     repository_tab: RepositoryTab,
     files: files_views::FilesViews,
-    skill_catalog_input: Option<SkillCatalogInput>,
-    skill_source_inputs: Option<SkillSourceInputs>,
     notifications: notifications::Notifications,
     notification_updates: watch::Receiver<Snapshot>,
     notification_origin: Instant,
     notification_timer: Option<(Duration, Task<()>)>,
     settings_page: Option<shell::SettingsPage>,
     settings_search: Option<Entity<InputState>>,
+    /// The column of the settings window, and whether the person moved it
+    /// since a page was asked for.
+    settings_scroll: gpui_kit::ScrollHandle,
+    settings_scrolled: bool,
+    /// The workspace observed for the settings window.
+    settings_observed: Option<DesktopWorkspace>,
     sidebar_hidden: bool,
     sidebar_width: f32,
     panel_rename: Option<sidebar_menu::PanelRename>,
@@ -574,7 +576,6 @@ struct WorkspacesView {
     thread_peek_return: Option<(DesktopWorkspace, canvas::peek::PeekReturn)>,
     sidebar_search: Option<Entity<InputState>>,
     workspace_settings_inputs: workspace_settings::WorkspaceSettingsInputs,
-    terminal_settings_inputs: Option<terminal_settings::TerminalSettingsInputs>,
     browser_settings_input: Option<browser_settings::ProxyInput>,
     editor_settings_inputs: Option<editor_settings::EditorSettingsInputs>,
     /// Whether this window is translucent behind a tinted sidebar.
@@ -631,7 +632,7 @@ struct WorkspacesView {
     trust_question: Option<workspace_opening::TrustQuestion>,
     errors: errors::Errors,
     workspace_picker_trigger: workspace_picker::TriggerBounds,
-    /// The picker's Add an SSH machine… field, while it is open.
+    /// The picker's Add an SSH computer… field, while it is open.
     machine_form: Option<workspace_picker::InlineForm>,
     /// The picker's Join Workspace… field, while it is open.
     join_form: Option<workspace_picker::InlineForm>,
@@ -871,14 +872,15 @@ impl WorkspacesView {
             repository: None,
             repository_tab: RepositoryTab::default(),
             files: Default::default(),
-            skill_catalog_input: None,
-            skill_source_inputs: None,
             notifications: notifications::Notifications::default(),
             notification_updates: updates.clone(),
             notification_origin: Instant::now(),
             notification_timer: None,
             settings_page: None,
             settings_search: None,
+            settings_scroll: Default::default(),
+            settings_scrolled: false,
+            settings_observed: None,
             sidebar_hidden: false,
             panel_rename: None,
             card_menu: None,
@@ -898,7 +900,6 @@ impl WorkspacesView {
             thread_peek_return: None,
             sidebar_search: None,
             workspace_settings_inputs: Default::default(),
-            terminal_settings_inputs: None,
             browser_settings_input: None,
             editor_settings_inputs: None,
             shortcuts_expanded: false,
@@ -1035,8 +1036,6 @@ impl WorkspacesView {
             snapshot.screen.folder(),
             matches!(snapshot.screen, Screen::Workspace { .. }),
         ) {
-            self.skill_catalog_input = None;
-            self.skill_source_inputs = None;
             self.settings_page = None;
             self.settings_search = None;
             self.palette = None;
@@ -1300,7 +1299,6 @@ impl WorkspacesView {
 
     fn sync_canvas(&mut self, cx: &mut Context<Self>) {
         let snapping = self.snapshot.canvas_snapping;
-        let placement_picker = self.snapshot.canvas_placement_picker;
         let grid_style = self.snapshot.canvas_grid_style;
         let wallpaper = self.wallpaper(cx);
         let agents = Arc::clone(&self.snapshot.agents);
@@ -1316,10 +1314,10 @@ impl WorkspacesView {
             saved_passwords,
             worktree_lifecycle,
             workspace_settings,
+            skills,
             ..
         } = &self.snapshot.screen
         {
-            let relations = workspace_settings.relations_enabled();
             if let Some((previous, canvas)) = &self.canvas
                 && previous == folder
             {
@@ -1342,9 +1340,7 @@ impl WorkspacesView {
                     );
                     canvas.update_snapping(snapping, cx);
                     canvas.update_grid_style(grid_style, cx);
-                    canvas.update_relations_enabled(relations, cx);
                     canvas.update_wallpaper(wallpaper.as_ref(), cx);
-                    canvas.update_placement_picker(placement_picker);
                     canvas.set_drop_document(
                         document
                             .file_attachment
@@ -1353,6 +1349,7 @@ impl WorkspacesView {
                     );
                     canvas.update_agents(Arc::clone(&agents), cx);
                     canvas.update_agent_activity(agent_activity.clone(), cx);
+                    canvas.update_skills(skills, cx);
                     canvas.set_presence_attachment(
                         presence.as_ref().map(|screen| screen.attachment),
                         cx,
@@ -1388,9 +1385,7 @@ impl WorkspacesView {
                     }
                     canvas.update_snapping(snapping, cx);
                     canvas.update_grid_style(grid_style, cx);
-                    canvas.update_relations_enabled(relations, cx);
                     canvas.update_wallpaper(wallpaper.as_ref(), cx);
-                    canvas.update_placement_picker(placement_picker);
                     canvas.set_drop_document(
                         document
                             .file_attachment
@@ -1399,6 +1394,7 @@ impl WorkspacesView {
                     );
                     canvas.update_agents(Arc::clone(&agents), cx);
                     canvas.update_agent_activity(agent_activity.clone(), cx);
+                    canvas.update_skills(skills, cx);
                     canvas.set_presence_attachment(
                         presence.as_ref().map(|screen| screen.attachment),
                         cx,
@@ -1543,7 +1539,7 @@ impl Render for WorkspacesView {
                 cx.notify();
             }));
         }
-        if shell::shown_page(self.settings_page, self.open_pages()).is_some() {
+        if self.settings_page.is_some() {
             self.ensure_settings_search(window, cx);
         }
         let title = window_title(&self.snapshot);
@@ -1555,10 +1551,8 @@ impl Render for WorkspacesView {
         self.ensure_sidebar_search(window, cx);
         self.finish_thread_switch(window, cx);
         self.close_with_card(window, cx);
-        let device_settings = match shell::shown_page(self.settings_page, self.open_pages()) {
-            Some(page) => self.device_settings_content(page, window, cx),
-            None => None,
-        };
+        self.observe_settings(cx);
+        let settings = self.settings_bodies(window, cx);
         let presence = match &self.snapshot.screen {
             Screen::Workspace { presence, .. } if self.snapshot.ssh_prompt.is_none() => {
                 presence.clone()
@@ -1632,132 +1626,12 @@ impl Render for WorkspacesView {
             folder,
             document,
             share,
-            runtime_stop,
-            power,
-            workspace_settings,
-            github,
-            skills,
             ..
         } = &self.snapshot.screen
         {
             let usage = self.snapshot.historical_usage.as_ref();
-            let open_pages = shell::OpenPages {
-                skills: skills.sources.open,
-                cli: workspace_settings.viewing(workspace_settings::SettingsViewer::Cli),
-                terminal: workspace_settings.viewing(workspace_settings::SettingsViewer::Terminal),
-                canvas: workspace_settings.viewing(workspace_settings::SettingsViewer::Canvas),
-                availability: power.open,
-                browser: workspace_settings.viewing(workspace_settings::SettingsViewer::Browser),
-            };
-            let settings_page = shell::shown_page(self.settings_page, open_pages);
-            let settings_content = match settings_page {
-                None => None,
-                Some(page) => match page {
-                    shell::SettingsPage::Skills => skill_sources::render(
-                        &mut self.skill_source_inputs,
-                        &skills.sources,
-                        folder,
-                        window,
-                        cx,
-                    ),
-                    shell::SettingsPage::Cli => {
-                        Some(cli_settings::render(workspace_settings, folder, cx))
-                    }
-                    shell::SettingsPage::WorkspaceCanvas => {
-                        Some(workspace_settings::canvas(workspace_settings, folder, cx))
-                    }
-                    shell::SettingsPage::GitHub => Some(github_account::render(github, folder, cx)),
-                    shell::SettingsPage::Terminal => {
-                        let scrollback = Some(workspace_settings::render_terminal(
-                            workspace_settings,
-                            folder,
-                            &mut self.workspace_settings_inputs,
-                            window,
-                            cx,
-                        ));
-                        Some(Self::terminal_page(
-                            &mut self.terminal_settings_inputs,
-                            scrollback,
-                            window,
-                            cx,
-                        ))
-                    }
-                    shell::SettingsPage::Availability => power.open.then(|| {
-                        workspace_power::render(
-                            power,
-                            folder,
-                            &self.snapshot.history.name(folder),
-                            presence.as_deref(),
-                            runtime_stop.as_deref(),
-                            cx,
-                        )
-                    }),
-                    shell::SettingsPage::Providers => {
-                        Some(agent_settings::render(&self.snapshot.agents, folder, cx))
-                    }
-                    shell::SettingsPage::Browser => Some(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .children(device_settings)
-                            .child(workspace_settings::render_browser(
-                                workspace_settings,
-                                folder,
-                                &mut self.workspace_settings_inputs,
-                                window,
-                                cx,
-                            ))
-                            .into_any_element(),
-                    ),
-                    shell::SettingsPage::Canvas
-                    | shell::SettingsPage::General
-                    | shell::SettingsPage::Appearance
-                    | shell::SettingsPage::Notifications
-                    | shell::SettingsPage::Editor
-                    | shell::SettingsPage::Shortcuts => device_settings,
-                },
-            };
-            agent_settings::watch(
-                self,
-                settings_page == Some(shell::SettingsPage::Providers),
-                folder,
-            );
-            github_account::watch(
-                self,
-                github,
-                settings_page == Some(shell::SettingsPage::GitHub),
-                folder,
-            );
-            let skill_catalog = skill_catalog::render(
-                &mut self.skill_catalog_input,
-                &skills.catalog,
-                folder,
-                window,
-                cx,
-            );
-            if settings_page != Some(shell::SettingsPage::Skills) {
-                skill_sources::render(
-                    &mut self.skill_source_inputs,
-                    &skills.sources,
-                    folder,
-                    window,
-                    cx,
-                );
-            }
-            let overlay = if let Some(page) = settings_page {
-                Some(self.settings_overlay(Some(folder), page, settings_content, cx))
-            } else if let Some(catalog) = skill_catalog {
-                let closing = folder.clone();
-                Some(self.overlay_sized(
-                    "skills-overlay",
-                    "Skills".into(),
-                    "Close Skills",
-                    move |view, cx| view.toggle_skill_catalog(&closing, cx),
-                    None,
-                    catalog,
-                    (620.0, 600.0),
-                    cx,
-                ))
+            let overlay = if let Some(page) = self.settings_page {
+                Some(self.settings_overlay(Some(folder), page, settings, cx))
             } else if let Some(panel) = workspace_share::render(
                 &mut self.share_local,
                 share,
@@ -1879,7 +1753,7 @@ impl Render for WorkspacesView {
                     .child(surface),
                 None => self.welcome(window, cx),
             };
-            (self.device_overlay(device_settings, cx), main)
+            (self.device_overlay(settings, cx), main)
         };
         let palette = palette_sections.and_then(|sections| self.palette_overlay(sections, cx));
         let update_dialog = self.update_ready_dialog(cx);

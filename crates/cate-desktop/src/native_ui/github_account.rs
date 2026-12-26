@@ -279,7 +279,7 @@ pub(super) fn render(
                     design::button("github-account-pull-requests", "Pull requests"),
                     cx,
                     move |view, _, cx| {
-                        view.show_settings(&folder, None, cx);
+                        view.show_settings(None, cx);
                         view.open_repository(&folder, RepositoryTab::PullRequests, cx);
                     },
                 )

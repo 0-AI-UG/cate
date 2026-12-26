@@ -118,7 +118,7 @@ mod machine_socket;
 #[cfg(unix)]
 mod repository;
 #[cfg(unix)]
-mod skill_catalog;
+mod skills;
 #[cfg(unix)]
 pub use local_runtime::LocalRuntime;
 #[cfg(unix)]
@@ -140,6 +140,8 @@ pub struct EngineConfig {
     pub data: DataPaths,
     #[cfg(unix)]
     bundled_skill_root: Option<std::path::PathBuf>,
+    #[cfg(unix)]
+    github_stand_in: Option<u16>,
     #[cfg(unix)]
     github_credential: Option<std::sync::Arc<repository::pull_request::GitHubCredential>>,
     #[cfg(unix)]
@@ -163,6 +165,8 @@ impl EngineConfig {
             #[cfg(unix)]
             bundled_skill_root: None,
             #[cfg(unix)]
+            github_stand_in: None,
+            #[cfg(unix)]
             github_credential: None,
             #[cfg(unix)]
             git_silence: None,
@@ -179,6 +183,13 @@ impl EngineConfig {
     pub fn with_bundled_skill_root(mut self, root: &Path) -> io::Result<Self> {
         self.bundled_skill_root = Some(self.runtime.external_data_directory(root)?);
         Ok(self)
+    }
+
+    /// Read skills from a server on this machine in place of GitHub, for tests.
+    #[cfg(unix)]
+    pub fn with_github_stand_in(mut self, port: u16) -> Self {
+        self.github_stand_in = Some(port);
+        self
     }
 
     /// Load an explicitly supplied private credential for one GitHub repository.

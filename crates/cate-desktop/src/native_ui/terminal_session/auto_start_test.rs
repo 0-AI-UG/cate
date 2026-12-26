@@ -178,43 +178,7 @@ async fn desktop_fresh_workspace_terminal_auto_starts_and_accepts_input() {
 }
 
 #[tokio::test]
-async fn workspace_scrollback_changes_reach_the_same_live_desktop_terminal() {
-    let [initial, expanded, shrunk] = workspace_scrollback_history_limits().await;
-    assert!(initial > shrunk);
-    assert!(expanded >= initial);
-    assert_eq!(shrunk, 500);
-}
-
-#[tokio::test]
-async fn workspace_scrollback_keeps_the_exact_configured_history_limits() {
-    assert_eq!(
-        workspace_scrollback_history_limits().await,
-        [2000, 10_000, 500]
-    );
-}
-
-async fn workspace_scrollback_history_limits() -> [u16; 3] {
-    use cate_protocol::runtime_rpc::{WorkspaceSettingChange, WorkspaceSettingsFeed};
-    use serde_json::json;
-
-    async fn change_limit(fresh: &mut Fresh, limit: u16) {
-        let value = json!(limit);
-        assert!(fresh.client.set_workspace_setting(&WorkspaceSettingChange {
-            key: "terminalScrollback".into(),
-            value: value.clone(),
-        }));
-        loop {
-            if let Some((reply, _)) = fresh.client.take_workspace_settings_reply() {
-                let WorkspaceSettingsFeed::Change { patch, .. } = reply.unwrap() else {
-                    panic!("a new limit must return a settings change");
-                };
-                assert_eq!(patch["terminalScrollback"], value);
-                break;
-            }
-            fresh.client.step().await.unwrap();
-        }
-    }
-
+async fn a_desktop_terminal_reaches_two_thousand_lines_of_its_history() {
     async fn visible_frame(
         fresh: &mut Fresh,
         views: &mut TerminalViews,
@@ -246,62 +210,24 @@ async fn workspace_scrollback_history_limits() -> [u16; 3] {
     timeout(Duration::from_secs(20), async {
         let mut fresh = fresh_with(Some(
             "i=0; while [ \"$i\" -lt 2100 ]; do printf 'initial\\n'; i=$((i + 1)); done; \
-             printf 'first-history-ready\\n'; read -r _; \
-             i=0; while [ \"$i\" -lt 10100 ]; do printf 'expanded\\n'; i=$((i + 1)); done; \
-             printf 'second-history-ready\\n'; exec /bin/cat",
+             printf 'history-ready\\n'; exec /bin/cat",
         ))
         .await;
         let mut views = TerminalViews::default();
         let mut refresh = tokio::time::interval(Duration::from_millis(250));
-        let first = visible_frame(
+        let frame = visible_frame(
             &mut fresh,
             &mut views,
             &mut refresh,
-            "first-history-ready",
-            None,
+            "history-ready",
+            Some(2000),
         )
         .await;
-        let terminal = first.cursor.terminal;
-        let attachment = views.views[&fresh.panel].id;
-
-        change_limit(&mut fresh, 10_000).await;
-        fresh
-            .client
-            .terminal_input(terminal, b"continue\n".to_vec())
-            .unwrap();
-        let expanded = visible_frame(
-            &mut fresh,
-            &mut views,
-            &mut refresh,
-            "second-history-ready",
-            None,
-        )
-        .await;
-        assert_eq!(expanded.cursor.terminal, terminal);
-        assert_eq!(views.views[&fresh.panel].id, attachment);
-
-        change_limit(&mut fresh, 500).await;
-        let shrunk = visible_frame(
-            &mut fresh,
-            &mut views,
-            &mut refresh,
-            "second-history-ready",
-            Some(500),
-        )
-        .await;
-        assert_eq!(shrunk.cursor.terminal, terminal);
-        assert_eq!(views.views[&fresh.panel].id, attachment);
-        assert_eq!(shrunk.size, first.size);
-        assert_eq!(shrunk.cells, expanded.cells);
+        assert_eq!(frame.metadata.history_lines, 2000);
         fresh.stop().await;
-        [
-            first.metadata.history_lines,
-            expanded.metadata.history_lines,
-            shrunk.metadata.history_lines,
-        ]
     })
     .await
-    .expect("the native terminal did not settle with its workspace scrollback limit")
+    .expect("the native terminal did not keep its history");
 }
 
 #[tokio::test]

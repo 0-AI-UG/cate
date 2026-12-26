@@ -73,6 +73,9 @@ mod review_panel;
 mod review_terminal;
 pub(super) mod screenshots;
 mod shortcuts;
+mod skill_drag;
+mod skills_catalog;
+mod skills_menu;
 mod surface_picker;
 mod tab_menu;
 mod terminal_caption;
@@ -144,7 +147,6 @@ pub(super) struct WorkspaceCanvas {
     dock_state: window_dock::DockState,
     snap_to_grid: bool,
     grid_style: cate_desktop::CanvasGridStyle,
-    relations_enabled: bool,
     wallpaper: Option<Arc<RenderImage>>,
     /// Settings › Canvas: new panels wait for a picked spot.
     /// How many spots something new can be put at (Settings › Canvas).
@@ -287,7 +289,6 @@ impl WorkspaceCanvas {
             dock_state: window_dock::DockState::default(),
             snap_to_grid: false,
             grid_style: Default::default(),
-            relations_enabled: true,
             wallpaper: None,
             placement_spots: cate_model::canvas::MAX_PLACEMENTS,
             context_sent: BTreeMap::new(),
@@ -659,15 +660,6 @@ impl WorkspaceCanvas {
             self.agents = agents;
             cx.notify();
         }
-    }
-
-    /// Without the picker the best spot is taken.
-    pub fn update_placement_picker(&mut self, enabled: bool) {
-        self.placement_spots = if enabled {
-            cate_model::canvas::MAX_PLACEMENTS
-        } else {
-            1
-        };
     }
 
     pub(super) fn update_grid_style(
@@ -1554,6 +1546,7 @@ impl WorkspaceCanvas {
             // Only an empty main window draws no canvas.
             self.cancel_relation_bend(cx);
             self.cancel_relation_drag(cx);
+            self.cancel_skill_drag(cx);
             self.dock_state
                 .node_motion
                 .observe(None, None, &document, std::time::Instant::now());
@@ -1757,7 +1750,9 @@ impl WorkspaceCanvas {
                 let mut shown = Vec::new();
                 self.active_panels(&node.dock, &mut shown);
                 let (outline, recedes) = self.lens_on(&lens, shown.first().copied(), cx);
-                let emphasis = if self.relation_drop_target() == Some(id) {
+                let emphasis = if self.relation_drop_target() == Some(id)
+                    || self.skill_drop_node() == Some(id)
+                {
                     node_dock::NodeEmphasis::DropTarget
                 } else if self.placement_offers(id) {
                     node_dock::NodeEmphasis::Eligible
@@ -1890,11 +1885,13 @@ impl WorkspaceCanvas {
         scene = scene.child(self.relation_bend_capture(cx));
         scene = scene.child(self.relation_port_pointer(cx));
         scene = scene.child(self.relation_drag_capture(cx));
+        scene = scene.child(self.skill_drag_capture(cx));
         scene = scene.children(self.render_tool_layer(cx));
         scene = scene.children(self.render_placement(window, cx));
         scene = scene.children(self.render_canvas_chrome(window, cx));
         scene = scene.children(self.screenshot_preview(cx));
         scene = scene.children(self.render_relation_drag(window, cx));
+        scene = scene.children(self.render_skill_drag(cx));
         self.publish_canvas_demand(demanded, demanded_review, preferred_browser.as_ref());
         let focused = active
             .then(|| {

@@ -13,7 +13,7 @@ pub use shortcut_preferences::{ShortcutPreferences, StoredShortcut};
 mod browser_preferences;
 pub use browser_preferences::BrowserPreferences;
 mod terminal_preferences;
-pub use terminal_preferences::{LinkOpenTarget, MAX_TERMINAL_FONT_SIZE, TerminalPreferences};
+pub use terminal_preferences::{LinkOpenTarget, TerminalPreferences};
 mod notification_preferences;
 pub use notification_preferences::NotificationPreferenceChange;
 mod device;

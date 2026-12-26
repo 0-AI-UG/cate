@@ -702,8 +702,7 @@ mod tests {
             let frame = trust.terminal_frame(process).await.unwrap();
             for (operation, control) in [(1, false), (2, true)] {
                 let mut changed = settings.view().cli_policy();
-                changed.enabled = true;
-                changed.control = control;
+                changed.enabled = control;
                 settings.set_cli_policy(&changed).await;
                 let reply = sessions
                     .continue_shell_authorized(

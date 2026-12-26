@@ -837,18 +837,6 @@ impl Entry {
 }
 
 impl Processes {
-    pub(super) fn apply_workspace_scrollback(&mut self, lines: Option<u16>) {
-        for screen in self
-            .entries
-            .values_mut()
-            .filter_map(|entry| entry.screen.as_mut())
-        {
-            if screen.set_workspace_history(lines).is_err() {
-                screen.block();
-            }
-        }
-    }
-
     pub(super) fn active(&self) -> usize {
         self.entries.values().filter(|entry| entry.active()).count()
     }
@@ -949,7 +937,7 @@ impl Inner {
                 checkout.cwd.as_path()
             });
         let transcript = stamp.transcript.recover(provider, spec, cwd)?;
-        let screen = stamp.screen(Some(self.settings.terminal_scrollback()))?;
+        let screen = stamp.screen()?;
         let next = state.processes.next.checked_add(1)?;
         let id = TrustedProcessId(next);
         let mut activity = cate_model::AgentActivity::new(provider);
@@ -1312,9 +1300,7 @@ fn authorize_caller<'a>(
     inner.verify_process_root(state)?;
     if let Some(command) = command {
         let policy = inner.settings.cli_policy();
-        if !policy.enabled
-            || command.is_some_and(|command| !policy.allows(command.access, command.opt_in))
-        {
+        if !policy.enabled || command.is_some_and(|command| !policy.allows(command.opt_in)) {
             return Err(TrustedProcessError::Untrusted);
         }
     }
@@ -1414,12 +1400,6 @@ fn prepare_agent(
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
             Err(error) => return Err(TrustedProcessError::Io(error)),
         }
-    }
-    if mode == AgentHookMode::On && bridge.is_none() {
-        return Err(TrustedProcessError::Io(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "enabled agent hooks require an injected bridge executable",
-        )));
     }
     spec.environment
         .insert("CATE_AGENT_PROVIDER".into(), provider.as_str().into());
@@ -1692,9 +1672,10 @@ impl TrustHandle {
             None
         };
         // An agent reports a moment once, so it waits for a busy worker.
-        let (mut reply, relation_panel, root) = self
+        let (mut reply, relation_panel, root, introduce) = self
             .process_work_with_capacity(true, move |inner, state| {
                 let mut relation_panel = None;
+                let mut introduce = false;
                 let entry = agent_entry(inner, state, digest, peer)?;
                 let root = entry.launch_root.clone();
                 let ProcessKind::Agent(provider) = entry.kind else {
@@ -1708,7 +1689,8 @@ impl TrustHandle {
                         && let Some(prompt) = payload["prompt"].as_str()
                         && cate_protocol::agent_rpc::valid_prompt_text(prompt)
                     {
-                        relation_panel = context::Request::of(inner, agent);
+                        relation_panel = Some(context::Request::of(agent));
+                        introduce = !agent.prompts.introduced;
                         if agent.prompts.plugin_takes_files() {
                             agent.prompts.set_opencode_text_files(true);
                             if agent.can_receive_prompt() {
@@ -1718,21 +1700,21 @@ impl TrustHandle {
                         }
                         inner.process_activity_changed(state);
                     }
-                    return Ok::<_, TrustedProcessError>((reply, relation_panel, root));
+                    return Ok::<_, TrustedProcessError>((reply, relation_panel, root, introduce));
                 }
                 if let Some(event) = cate_model::normalize_agent_hook(provider, &payload) {
                     let agent = entry.agent.as_mut().expect("agent launch owns activity");
                     let projected_opencode = provider == AgentProvider::OpenCode
                         && payload["type"] == "session.v2.activity";
                     if projected_opencode && agent.activity.session_id() != event.session_id {
-                        return Ok((reply, relation_panel, root));
+                        return Ok((reply, relation_panel, root, introduce));
                     }
                     // The first hook of a CLI that reports none until its
                     // first prompt may be that prompt's turn start.
                     let was_idle = agent.activity.can_receive_prompt()
                         || agent.activity.status() == cate_model::AgentStatus::Unknown;
                     let Some(reset) = agent.activity.observe_hook(event, approvals) else {
-                        return Ok((reply, relation_panel, root));
+                        return Ok((reply, relation_panel, root, introduce));
                     };
                     if event.kind == cate_model::AgentHookKind::SessionStart
                         && !agent.activity.in_turn()
@@ -1760,6 +1742,7 @@ impl TrustHandle {
                     }
                     if reset {
                         agent.context.reset();
+                        agent.prompts.introduced = false;
                         agent.steps.clear();
                         agent.steps_since = step_time();
                     }
@@ -1797,7 +1780,8 @@ impl TrustHandle {
                         && provider != AgentProvider::OpenCode
                         && (provider != AgentProvider::Pi || pi_submit)
                     {
-                        relation_panel = context::Request::of(inner, agent);
+                        relation_panel = Some(context::Request::of(agent));
+                        introduce = !agent.prompts.introduced;
                     }
                     let agent = entry.agent.as_ref().expect("agent launch owns activity");
                     inner.edit_captures.observe(
@@ -1849,13 +1833,17 @@ impl TrustHandle {
                         panels.as_deref(),
                     );
                 }
-                Ok((reply, relation_panel, root))
+                Ok((reply, relation_panel, root, introduce))
             })
             .await
             .map_err(TrustedProcessError::Trust)??;
         if opens_span {
             self.inner.edit_captures.watched(&root).await;
         }
+        let introduction = match introduce {
+            true => self.introduce_skills(digest, peer, root).await,
+            false => None,
+        };
         if let Some(panel) = relation_panel {
             // Compiled at the last moment, so relation edits made right
             // before the submit are honored (legacy `promptContext.consume`).
@@ -1869,7 +1857,36 @@ impl TrustHandle {
                 (relations, attachments) => relations.or(attachments),
             };
         }
+        if let Some(skills) = introduction {
+            reply.prompt_context = Some(match reply.prompt_context.take() {
+                Some(context) => format!("{context}\n\n{skills}"),
+                None => skills,
+            });
+        }
         Ok(reply)
+    }
+
+    /// The skills every agent gets, for the first prompt of a conversation.
+    /// Without its files the next prompt asks again.
+    async fn introduce_skills(
+        &self,
+        digest: [u8; 32],
+        peer: HookPeer,
+        folder: PathBuf,
+    ) -> Option<String> {
+        let skills = self.inner.prompt_skills.get()?.upgrade()?;
+        let block = skills.introduction(folder).await?;
+        // A busy worker leaves the next prompt to say it again.
+        let _ = self
+            .process_work_with_capacity(true, move |inner, state| {
+                if let Ok(entry) = agent_entry(inner, state, digest, peer)
+                    && let Some(agent) = &mut entry.agent
+                {
+                    agent.prompts.introduced = true;
+                }
+            })
+            .await;
+        Some(block)
     }
 
     async fn caller_identity(
@@ -2557,11 +2574,7 @@ impl TrustHandle {
                         return Err(TrustedProcessError::Capacity);
                     }
                     let size = size.ok_or(TrustedProcessError::InvalidCommand)?;
-                    let screen = TerminalScreen::new_with_workspace_history(
-                        size,
-                        options,
-                        Some(inner.settings.terminal_scrollback()),
-                    );
+                    let screen = TerminalScreen::new_workspace(size, options);
                     Some(screen.map_err(TrustedProcessError::Screen)?)
                 } else {
                     None

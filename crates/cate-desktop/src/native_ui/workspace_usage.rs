@@ -665,13 +665,13 @@ fn status(state: &State) -> &'static str {
         }
         State::Failed(RpcErrorCode::Conflict) => "Refresh to read usage again.",
         State::Failed(RpcErrorCode::ResourceExhausted) => {
-            "The history exceeds the runtime’s scan limits."
+            "The history exceeds the computer’s scan limits."
         }
         State::Failed(RpcErrorCode::InvalidRequest) => {
             "Check the usage date range and workspace price file."
         }
         State::Failed(RpcErrorCode::MethodNotFound | RpcErrorCode::Incompatible) => {
-            "This runtime does not report usage."
+            "This computer does not report usage."
         }
         State::Failed(_) => "This workspace could not report usage.",
         State::Scanning(_) | State::Complete(_) => "",

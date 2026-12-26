@@ -35,6 +35,9 @@ crate::rpc::methods! {
     AddNote, ADD_NOTE, "api.canvas.note.add", NoteAddRequest => NoteNamed, ExternalApi, 5000;
     EditNote, EDIT_NOTE, "api.canvas.note.edit", NoteEditRequest => NoteNamed, ExternalApi, 5000;
     RemoveNote, REMOVE_NOTE, "api.canvas.note.remove", NoteRemoveRequest => NoteNamed, ExternalApi, 5000;
+    ListCanvasSkills, LIST_CANVAS_SKILLS, "api.canvas.skill.list", () => Vec<CanvasSkillRow>, ExternalApi, 5000;
+    AddCanvasSkill, ADD_CANVAS_SKILL, "api.canvas.skill.add", CanvasSkillAddRequest => CanvasSkillNamed, ExternalApi, 5000;
+    RemoveCanvasSkill, REMOVE_CANVAS_SKILL, "api.canvas.skill.remove", CanvasSkillRemoveRequest => CanvasSkillNamed, ExternalApi, 5000;
     ListAreas, LIST_AREAS, "api.canvas.area.list", () => Vec<AreaRow>, ExternalApi, 5000;
     Target, TARGET, "api.target", () => TargetState, ExternalApi, 5000;
     ChangeTarget, CHANGE_TARGET, "api.target.change", TargetChange => TargetChanged, ExternalApi, 5000;
@@ -147,6 +150,7 @@ pub enum ApiFormat {
     PanelList,
     PanelTarget,
     NoteList,
+    CanvasSkillList,
     AreaList,
     Terminal,
     TerminalText,
@@ -185,6 +189,9 @@ pub enum ApiArguments {
     NoteAdd,
     NoteEdit,
     NoteRemove,
+    CanvasSkillAdd,
+    CanvasSkillList,
+    CanvasSkillRemove,
     AreaList,
     TerminalResolve,
     TerminalRead,
@@ -502,6 +509,9 @@ pub const COMMANDS: &[ApiCommand] = &[
     NOTE_LIST,
     NOTE_EDIT,
     NOTE_REMOVE,
+    SKILL_ADD,
+    SKILL_LIST,
+    SKILL_REMOVE,
     AREA_LIST,
     TERMINAL_LOGIN_STATUS,
     TERMINAL_LOGIN_CAPTURE,

@@ -118,7 +118,7 @@ impl RelationWrites {
             if client.withdraw(pending.edit).is_err() {
                 return;
             }
-            Err("The runtime rejected the relation change.")
+            Err("The computer rejected the relation change.")
         } else if waiting {
             return;
         } else if snapshot.document.relations.get(&pending.change.id)
