@@ -1,13 +1,11 @@
 //! This device's terminal settings (legacy `TerminalPage`): the values
-//! terminals draw with, from the editor's font, and type with, and the rows the Settings → Terminal page
-//! shows above the workspace default shell and scrollback limit (legacy
-//! `WorkspaceTerminalPage`). Settings → Browser shows its "Open links" row.
+//! terminals draw with, from the editor's font, and type with. The Input
+//! settings page shows their rows.
 
 use super::{WorkspacesView, design, worker::Request};
 use cate_desktop::{EditorPreferences, LinkOpenTarget, TerminalPreferences};
 use gpui_kit::{
-    AnyElement, App, Context, Global, IntoElement, ParentElement, Styled, Window, WindowId,
-    component::switch::Switch, div,
+    AnyElement, App, Context, Global, IntoElement, Window, WindowId, component::switch::Switch,
 };
 use std::{
     collections::HashMap,
@@ -159,54 +157,34 @@ impl WorkspacesView {
         self.request(Request::SaveTerminalPreferences(preferences), cx);
     }
 
-    /// The Terminal page: this device's terminal settings, then the
-    /// workspace's scrollback limit.
-    pub(super) fn terminal_page(
-        scrollback: Option<AnyElement>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let preferences = current(cx);
-        let switch = |id: &'static str,
-                      label: &'static str,
-                      checked: bool,
-                      apply: fn(&mut TerminalPreferences, bool)| {
-            let entity = cx.entity().downgrade();
-            Switch::new(id)
+    /// Input's row for what ⌥ does in terminals.
+    pub(super) fn option_as_meta_row(checked: bool, cx: &Context<Self>) -> AnyElement {
+        let entity = cx.entity().downgrade();
+        design::setting_row(
+            "Use ⌥ Option as Meta",
+            Some(
+                "In terminals. On: ⌥+key sends Meta/ESC (e.g. ⌥F / ⌥B word motion). Off: ⌥ types special characters."
+                    .into(),
+            ),
+            Switch::new("terminal-option-meta")
                 .checked(checked)
-                .accessibility_label(label)
+                .accessibility_label("Use Option as Meta")
                 .on_click(move |checked, _, cx| {
                     let checked = *checked;
                     let _ = entity.update(cx, |view, cx| {
                         view.change_terminal_preferences(
-                            |preferences| apply(preferences, checked),
+                            |preferences| preferences.option_is_meta = checked,
                             cx,
                         )
                     });
-                })
-        };
-        div()
-            .flex()
-            .flex_col()
-            .child(design::setting_row(
-                "Use ⌥ Option as Meta",
-                Some(
-                    "On: ⌥+key sends Meta/ESC (e.g. ⌥F / ⌥B word motion). Off: ⌥ types special characters."
-                        .into(),
-                ),
-                switch(
-                    "terminal-option-meta",
-                    "Use Option as Meta",
-                    preferences.option_is_meta,
-                    |preferences, value| preferences.option_is_meta = value,
-                ),
-                cx,
-            ))
-            .children(scrollback)
-            .into_any_element()
+                }),
+            cx,
+        )
+        .into_any_element()
     }
 
-    /// Settings › Browser's "Open links" (legacy keeps `linkOpenTarget`
-    /// on the Browser page; it stays in this device's terminal settings).
+    /// The list of Input's "Open links"; the choice is kept with this
+    /// device's terminal settings.
     pub(super) fn link_open_select(current: LinkOpenTarget, cx: &Context<Self>) -> AnyElement {
         const CHOICES: [(LinkOpenTarget, &str); 3] = [
             (LinkOpenTarget::Ask, "Ask each time"),

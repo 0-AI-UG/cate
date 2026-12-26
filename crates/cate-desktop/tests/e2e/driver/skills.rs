@@ -127,7 +127,7 @@ fn a_skill_is_installed_for_agents_and_reinstalled_beside_a_file_of_the_person()
     let original = fs::read(&skill).unwrap();
     fs::write(&skill, "changed by hand").unwrap();
     fs::write(folder.join("notes.txt"), "mine").unwrap();
-    app.open_settings("Agents settings", "CLI");
+    app.open_settings("Agents");
     app.click("AXButton", "Reinstall skill");
     app.wait_text_shown("Reinstalled for 2 agent targets.");
     assert_eq!(fs::read(&skill).unwrap(), original);
@@ -137,7 +137,7 @@ fn a_skill_is_installed_for_agents_and_reinstalled_beside_a_file_of_the_person()
 #[test]
 fn skill_sources_are_checked_added_and_removed_only_after_a_question() {
     let mut app = start("skill-sources");
-    app.open_settings("Agents settings", "Skills");
+    app.open_settings("Skills");
     app.wait_text_shown("No skill sources registered.");
     let details = |app: &mut App, text: &str| app.wait_text_shown(text);
     app.add_source("not a repository", "", "");

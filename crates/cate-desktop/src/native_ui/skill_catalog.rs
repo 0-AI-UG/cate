@@ -759,7 +759,7 @@ pub(super) fn render(
                         cx,
                         move |view, _, cx| {
                             view.toggle_skill_catalog(&folder, cx);
-                            view.show_settings(&folder, Some(SettingsPage::Skills), cx);
+                            view.show_settings(Some(SettingsPage::Skills), cx);
                         },
                     )
                 }),

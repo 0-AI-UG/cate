@@ -1,7 +1,6 @@
 //! The shown workspace's shared settings from the runtime's generic workspace
-//! settings service. Settings → Browser shows the browser keys under the
-//! device rows and Settings → Terminal the default shell. The service is
-//! observed while the
+//! settings service. The Tools settings page shows the terminal shell and the
+//! search engine. The service is observed while the
 //! workspace is connected: its canvas follows a change too. Edits show at once
 //! through the optimistic client owner and roll back when the runtime refuses
 //! them.
@@ -24,7 +23,7 @@ use cate_protocol::{
 };
 use gpui_kit::{
     AnyElement, Context, Entity, IntoElement, Window,
-    base::{Disableable, StyledExt},
+    base::Disableable,
     component::{
         Sizable,
         button::Button,
@@ -55,7 +54,12 @@ pub(super) enum SettingsViewer {
 #[derive(Clone)]
 pub(super) enum WorkspaceSettingsIntent {
     Toggle(SettingsViewer),
-    Set { key: &'static str, value: Value },
+    /// Observes for the viewer, or lets go.
+    Show(SettingsViewer, bool),
+    Set {
+        key: &'static str,
+        value: Value,
+    },
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -144,6 +148,11 @@ impl WorkspaceSettingsOwner {
         intent: WorkspaceSettingsIntent,
     ) {
         match intent {
+            WorkspaceSettingsIntent::Show(viewer, shown) => {
+                if self.screen.viewing(viewer) != shown {
+                    self.act(client, WorkspaceSettingsIntent::Toggle(viewer));
+                }
+            }
             WorkspaceSettingsIntent::Toggle(viewer) => {
                 if !self.screen.viewers.remove(&viewer) {
                     self.screen.viewers.insert(viewer);
@@ -272,7 +281,11 @@ fn text_input(
     cx: &mut Context<WorkspacesView>,
 ) -> Entity<InputState> {
     if slot.as_ref().is_none_or(|(_, current)| current != shown) {
-        let state = cx.new(|cx| InputState::new(window, cx).default_value(shown.to_owned()));
+        let state = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Automatic")
+                .default_value(shown.to_owned())
+        });
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         *slot = Some((state, shown.to_owned()));
     }
@@ -294,28 +307,23 @@ fn send(
     );
 }
 
-/// The workspace rows of Settings → Browser.
-pub(super) fn render_browser(
+/// The search engine's row of the Tools page.
+fn search_engine(
     screen: &WorkspaceSettingsScreen,
     folder: &DesktopWorkspace,
-    _inputs: &mut WorkspaceSettingsInputs,
-    _window: &mut Window,
     cx: &mut Context<WorkspacesView>,
-) -> AnyElement {
-    let Some(values) = screen.values.as_ref() else {
-        return div()
-            .text_sm()
-            .child(screen.error.unwrap_or("Waiting for workspace settings…"))
-            .into_any_element();
-    };
-    let text = |key: &str| values.get(key).and_then(Value::as_str).unwrap_or_default();
+) -> gpui_kit::Div {
+    let current = screen
+        .value("browserSearchEngine")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     let search = choice(
         screen,
         folder,
         "workspace-browser-search-engine",
         "Search engine",
         "browserSearchEngine",
-        text("browserSearchEngine"),
+        current,
         &[
             ("google", "Google"),
             ("duckDuckGo", "DuckDuckGo"),
@@ -324,19 +332,16 @@ pub(super) fn render_browser(
         ],
         cx,
     );
-    div()
-        .flex()
-        .flex_col()
-        .child(div().pt_4().font_semibold().child("This workspace"))
-        .child(design::setting_row("Search engine", None, search, cx))
-        .when_some(screen.error, |page, error| {
-            page.child(div().text_sm().child(error))
-        })
-        .into_any_element()
+    design::setting_row(
+        "Search engine",
+        Some("Used when you type a search into a browser's address bar.".into()),
+        search,
+        cx,
+    )
 }
 
-/// The workspace rows of Settings → Terminal.
-pub(super) fn render_terminal(
+/// The Tools page: the terminal shell and the search engine.
+pub(super) fn render_tools(
     screen: &WorkspaceSettingsScreen,
     folder: &DesktopWorkspace,
     inputs: &mut WorkspaceSettingsInputs,
@@ -385,12 +390,10 @@ pub(super) fn render_terminal(
     div()
         .flex()
         .flex_col()
-        .child(div().pt_4().font_semibold().child("This workspace"))
         .child(design::setting_row(
-            "Default shell path",
+            "Terminal shell",
             Some(
-                "Shared by everyone in this workspace. Leave blank to auto-detect ($SHELL, then a platform default)."
-                    .into(),
+                "Path of the shell new terminals start. Blank uses the computer's default.".into(),
             ),
             div()
                 .flex()
@@ -400,12 +403,13 @@ pub(super) fn render_terminal(
                     div().w(ui_px(220.)).child(
                         Input::new(&shell_state)
                             .id("workspace-default-shell")
-                            .aria_label("Default shell path"),
+                            .aria_label("Terminal shell"),
                     ),
                 )
                 .child(apply_shell),
             cx,
         ))
+        .child(search_engine(screen, folder, cx))
         .when_some(screen.error, |page, error| {
             page.child(div().text_sm().child(error))
         })

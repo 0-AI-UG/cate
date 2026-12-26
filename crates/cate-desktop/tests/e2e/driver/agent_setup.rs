@@ -1,6 +1,6 @@
 //! Setting up agents from the canvas and from Settings.
 
-use super::{App, Element, MouseButton, MousePhase, fs};
+use super::{App, MouseButton, MousePhase, fs};
 use std::os::unix::fs::PermissionsExt;
 
 #[test]
@@ -17,7 +17,7 @@ fn without_an_agent_the_launcher_leads_to_a_row_of_modes_for_each_agent() {
     }
     app.key("enter");
     app.wait_element("AXWindow", "Settings");
-    app.wait_element("AXButton", "Hide Agents");
+    app.wait_element("AXButton", "Close Settings");
     app.wait_text_shown("No agent CLI was found on this workspace's terminal PATH.");
 
     let elements = app.elements();
@@ -66,8 +66,8 @@ fn sign_in_waits_behind_settings_until_its_terminal_is_opened() {
         fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
     });
     let home = app.fixture.root().join("home");
-    app.open_settings("Agents settings", "Agents");
-    app.wait_element("AXButton", "Hide Agents");
+    app.open_settings("Agents");
+    app.wait_element("AXButton", "Close Settings");
     app.click("AXButton", "Sign in");
     app.wait_for("the program that signs in", |_| {
         home.join("asked").exists().then_some(())
@@ -79,7 +79,7 @@ fn sign_in_waits_behind_settings_until_its_terminal_is_opened() {
     app.wait_gone("AXWindow", "Settings");
     app.click("AXButton", "New Tab");
     app.wait_element("AXGroup", "Open a surface");
-    app.open_settings("Agents settings", "Agents");
+    app.open_settings("Agents");
     app.click("AXButton", "Open setup terminal");
     app.wait_gone("AXWindow", "Settings");
     app.wait_for("the terminal to show", |app| {

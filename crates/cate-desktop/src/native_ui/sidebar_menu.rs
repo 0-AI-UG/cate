@@ -374,7 +374,7 @@ impl WorkspacesView {
     /// Runs `action` on the shown workspace `folder`.
     pub(super) fn run_row_action(
         &mut self,
-        folder: &DesktopWorkspace,
+        _folder: &DesktopWorkspace,
         action: RowAction,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -385,7 +385,7 @@ impl WorkspacesView {
                 self.run_palette_entry(command(ShellCommand::ShareWorkspace), window, cx)
             }
             RowAction::Skills => self.run_palette_entry(command(ShellCommand::Skills), window, cx),
-            RowAction::Settings => self.show_settings(folder, Some(SettingsPage::Availability), cx),
+            RowAction::Settings => self.show_settings(Some(SettingsPage::Availability), cx),
             RowAction::CloseAllPanels => {
                 let panels = self.shown_document_panels();
                 if let Some((_, canvas)) = &self.canvas {

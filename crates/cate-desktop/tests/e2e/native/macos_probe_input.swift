@@ -187,8 +187,7 @@ import Vision
             until: deadline, expectedValue: searchFileText)
         try await press("Reveal Canvas")
         try await press("Settings")
-        try await press("Runtime settings")
-        try await press("Power")
+        try await press("Availability")
         try await press("Stop Workspace…")
         try await waitForIdleWorkspaceStop(app: app, pid: pid, until: deadline)
         try MacOSWindowProbe.printJSON(["promptCanceled": true, "scopedAuthentication": true,

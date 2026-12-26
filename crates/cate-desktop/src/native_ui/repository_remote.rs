@@ -50,7 +50,7 @@ pub(super) fn github_settings_button(
         design::icon_button(id, Glyph::Settings2, "GitHub settings"),
         cx,
         |_, window, cx| {
-            window.dispatch_action(Box::new(OpenSettingsPage(SettingsPage::GitHub)), cx);
+            window.dispatch_action(Box::new(OpenSettingsPage(SettingsPage::SourceControl)), cx);
             cx.stop_propagation();
         },
     )

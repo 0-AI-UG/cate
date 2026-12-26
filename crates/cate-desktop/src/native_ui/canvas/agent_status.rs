@@ -334,7 +334,7 @@ impl WorkspaceCanvas {
                     cx.stop_propagation();
                     window.dispatch_action(
                         Box::new(crate::native_ui::shell::OpenSettingsPage(
-                            crate::native_ui::shell::SettingsPage::Providers,
+                            crate::native_ui::shell::SettingsPage::Agents,
                         )),
                         cx,
                     );

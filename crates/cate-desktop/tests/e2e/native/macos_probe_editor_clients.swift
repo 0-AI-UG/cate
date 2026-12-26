@@ -290,14 +290,14 @@ extension MacOSProbeInput {
         }
         trace("the first editor painted \(singleWidth) points before both mounted editors agreed at the canvas zoom")
         try await pressShortcut(try layoutKeyCode(for: ","), app: app, pid: pid, until: deadline)
-        try await pressButton("Device Tools settings")
-        try await pressButton("Editor font size")
+        try await pressButton("Appearance")
+        try await pressButton("Font size")
         let size = try await desktopControl("20", role: kAXMenuItemRole, app: app, pid: pid, until: deadline)
         try press(size.element, until: deadline, name: "20 point Editor font")
-        try await replaceDesktopText("Editor font family", role: kAXTextFieldRole, from: "", to: "Monaco",
+        try await replaceDesktopText("Font", role: kAXTextFieldRole, from: "", to: "Monaco",
                                      app: app, pid: pid, until: deadline)
         try await pressShortcut(36, flags: [], app: app, pid: pid, until: deadline)
-        try await pressButton("Hide Editor Settings")
+        try await pressButton("Close Settings")
         let after = try await widths(texts, name: "editors-updated-font.png", minimum: before.map { $0 * 1.3 })
         trace("both mounted editors increased their glyph widths from \(before) to \(after)")
 
@@ -305,10 +305,9 @@ extension MacOSProbeInput {
                                      ("Light Subtle", "editor-light.png", true),
                                      ("Graphite", "editor-graphite-restored.png", false)] {
             try await pressShortcut(try layoutKeyCode(for: ","), app: app, pid: pid, until: deadline)
-            try await pressButton("Device General settings")
             try await pressButton("Appearance")
             try await pressButton("Theme \(theme)")
-            try await pressButton("Hide Appearance")
+            try await pressButton("Close Settings")
             try await sampleEditors(name, light: light)
         }
         try MacOSWindowProbe.printJSON(["bothEditorsMounted": true, "bothFontsUpdated": true,

@@ -15,11 +15,8 @@ use super::{
     repository::RepositoryTab,
     repository_session::RepositoryScreen,
     skill_catalog::SkillCatalogIntent,
-    skill_sources::SkillSourcesIntent,
     worker::Request,
-    workspace_label,
     workspace_power::PowerIntent,
-    workspace_settings::{SettingsViewer, WorkspaceSettingsIntent},
     workspace_share::ShareIntent,
     workspace_usage::UsageIntent,
 };
@@ -28,336 +25,17 @@ use cate_desktop::DesktopWorkspace;
 use gpui_kit::{
     AnyElement, Context, Div, IntoElement, MouseButton, MouseDownEvent, ParentElement, Role,
     SharedString, Styled, Window,
-    base::StyledExt,
     component::{
-        Selectable, Sizable,
+        Sizable,
         button::{Button, ButtonVariants},
-        input::{Input, InputEvent, InputState},
+        input::{InputEvent, InputState},
     },
     div,
     prelude::*,
     px, relative,
 };
 
-/// A page of the settings overlay. Workspace pages are the worker's
-/// workspace panels (power, scrollback, skills); device pages are local.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum SettingsPage {
-    Providers,
-    Skills,
-    Cli,
-    GitHub,
-    Terminal,
-    Availability,
-    General,
-    Appearance,
-    Notifications,
-    Editor,
-    Browser,
-    Shortcuts,
-    Canvas,
-}
-
-/// Opens a settings page from anywhere in the workspace window (legacy
-/// `openSettings(id)`): a canvas or panel dispatches
-/// `window.dispatch_action(Box::new(OpenSettingsPage(SettingsPage::Providers)), cx)`.
-/// The shell's root handles it; without a shown workspace it does nothing.
-#[derive(Clone, Copy, Debug, PartialEq, gpui_kit::Action)]
-#[action(namespace = cate_shell, no_json)]
-pub(super) struct OpenSettingsPage(pub SettingsPage);
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Scope {
-    Workspace,
-    Device,
-}
-
-impl SettingsPage {
-    /// Legacy order: the workspace's pages first, agents first.
-    pub(super) const ALL: [Self; 13] = [
-        Self::Providers,
-        Self::Skills,
-        Self::Cli,
-        Self::GitHub,
-        Self::Terminal,
-        Self::Availability,
-        Self::General,
-        Self::Appearance,
-        Self::Notifications,
-        Self::Editor,
-        Self::Browser,
-        Self::Shortcuts,
-        Self::Canvas,
-    ];
-
-    pub(super) fn title(self) -> &'static str {
-        match self {
-            Self::Providers => "Agents",
-            Self::Skills => "Skills",
-            Self::Cli => "CLI",
-            Self::GitHub => "GitHub",
-            Self::Terminal => "Terminal",
-            Self::Availability => "Availability",
-            Self::General => "General",
-            Self::Appearance => "Appearance",
-            Self::Notifications => "Notifications",
-            Self::Editor => "Editor",
-            Self::Browser => "Browser",
-            Self::Shortcuts => "Shortcuts",
-            Self::Canvas => "Canvas",
-        }
-    }
-
-    /// Extra terms settings search and the palette match (legacy row labels).
-    pub(super) fn keywords(self) -> &'static [&'static str] {
-        match self {
-            Self::Providers => &[
-                "agents",
-                "providers",
-                "hooks",
-                "claude",
-                "codex",
-                "gemini",
-                "cursor",
-                "opencode",
-            ],
-            Self::Skills => &["skills", "skill sources", "repositories", "git"],
-            Self::Cli => &[
-                "cli",
-                "command-line control",
-                "permissions",
-                "allow control",
-                "install cate cli skill",
-            ],
-            Self::GitHub => &[
-                "github",
-                "source control providers",
-                "account",
-                "authentication",
-                "login",
-                "sign in",
-                "gh cli",
-                "pull requests",
-            ],
-            Self::Terminal => &["terminal", "scrollback", "history", "lines"],
-            Self::Availability => &["availability", "power", "runtime", "stop", "sleep", "awake"],
-            Self::General => &["general", "quit", "warn", "confirm"],
-            Self::Appearance => &[
-                "appearance",
-                "theme",
-                "dark",
-                "light",
-                "system",
-                "colors",
-                "canvas wallpaper",
-                "background",
-            ],
-            Self::Notifications => &["notifications", "alerts", "unfocused"],
-            Self::Editor => &["editor", "font", "size", "family", "monospace"],
-            Self::Browser => &[
-                "browser",
-                "open links",
-                "ask each time",
-                "in cate",
-                "system browser",
-            ],
-            Self::Shortcuts => &["shortcuts", "keyboard", "keys", "bindings", "hotkeys"],
-            Self::Canvas => &["canvas", "snap", "grid"],
-        }
-    }
-
-    /// Whether settings search `query` (lowercase, trimmed) finds this page.
-    pub(super) fn matches(self, query: &str) -> bool {
-        query.is_empty()
-            || self.title().to_lowercase().contains(query)
-            || self
-                .keywords()
-                .iter()
-                .any(|keyword| keyword.contains(query))
-    }
-
-    /// The navigation entry's accessible name; workspace pages keep the names
-    /// of the controls that used to open them.
-    fn nav_label(self) -> &'static str {
-        match self {
-            Self::Terminal => "Terminal Settings",
-            Self::Availability => "Power",
-            // Unique beside the canvas's Editor and Browser tabs.
-            Self::Editor => "Editor Settings",
-            Self::Browser => "Browser Settings",
-            page => page.title(),
-        }
-    }
-
-    /// The accessible name of the overlay's close control on this page.
-    fn close_label(self) -> &'static str {
-        match self {
-            Self::Providers => "Hide Agents",
-            Self::Skills => "Hide Skills",
-            Self::Cli => "Hide CLI",
-            Self::GitHub => "Hide GitHub",
-            Self::Terminal => "Hide Terminal Settings",
-            Self::Availability => "Hide Power",
-            Self::General => "Hide General",
-            Self::Appearance => "Hide Appearance",
-            Self::Notifications => "Hide Notifications",
-            Self::Editor => "Hide Editor Settings",
-            Self::Browser => "Hide Browser Settings",
-            Self::Shortcuts => "Hide Shortcuts",
-            Self::Canvas => "Hide Canvas Settings",
-        }
-    }
-
-    /// The icon of this page's group (legacy `GROUP_ICONS`).
-    fn group_glyph(self) -> Glyph {
-        match self {
-            Self::Providers | Self::Skills | Self::Cli => Glyph::Sparkles,
-            Self::GitHub => Glyph::GitBranch,
-            Self::Terminal | Self::Editor | Self::Browser | Self::Shortcuts => Glyph::Wrench,
-            Self::Availability => Glyph::Server,
-            Self::General | Self::Appearance | Self::Notifications => Glyph::Settings2,
-            Self::Canvas => Glyph::LayoutDashboard,
-        }
-    }
-
-    /// The accessible name of this page's group row. Device groups say so:
-    /// both sections have a Tools group.
-    fn group_label(self) -> String {
-        match self.scope() {
-            Scope::Workspace => format!("{} settings", self.group()),
-            Scope::Device => format!("Device {} settings", self.group()),
-        }
-    }
-
-    /// Whether `other` is in this page's group of the same section.
-    fn shares_group(self, other: Self) -> bool {
-        self.scope() == other.scope() && self.group() == other.group()
-    }
-
-    /// Whether this page is saved on this device, so it shows without a
-    /// workspace (on Welcome).
-    pub(super) fn is_device(self) -> bool {
-        self.scope() == Scope::Device
-    }
-
-    fn scope(self) -> Scope {
-        match self {
-            Self::Providers
-            | Self::Skills
-            | Self::Cli
-            | Self::GitHub
-            | Self::Terminal
-            | Self::Availability => Scope::Workspace,
-            _ => Scope::Device,
-        }
-    }
-
-    fn group(self) -> &'static str {
-        match self {
-            Self::Providers | Self::Skills | Self::Cli => "Agents",
-            Self::GitHub => "Source control",
-            Self::Terminal | Self::Editor | Self::Browser | Self::Shortcuts => "Tools",
-            Self::Availability => "Runtime",
-            Self::General | Self::Appearance | Self::Notifications => "General",
-            Self::Canvas => "Layout",
-        }
-    }
-}
-
-/// One row of the settings navigation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum NavRow {
-    /// A group's row; it opens `first`.
-    Group {
-        first: SettingsPage,
-        active: bool,
-    },
-    Page(SettingsPage),
-}
-
-/// The navigation of `scope` while `page` shows: each group with a page
-/// matching `query`, and under it (legacy) only the shown page's group's
-/// pages. A search lists every page it finds, Shortcuts also by its rows.
-fn navigation_rows(page: SettingsPage, query: &str, scope: Scope) -> Vec<NavRow> {
-    let mut rows = Vec::new();
-    let mut group = "";
-    for entry in SettingsPage::ALL.into_iter().filter(|p| {
-        p.scope() == scope
-            && (p.matches(query)
-                || (*p == SettingsPage::Shortcuts && super::shortcuts::titled(query)))
-    }) {
-        let active = entry.shares_group(page);
-        if entry.group() != group {
-            group = entry.group();
-            rows.push(NavRow::Group {
-                first: entry,
-                active,
-            });
-        }
-        if active || !query.is_empty() {
-            rows.push(NavRow::Page(entry));
-        }
-    }
-    rows
-}
-
-/// Which workspace pages the worker currently has open.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) struct OpenPages {
-    /// The Skills page: this workspace's skill sources.
-    pub skills: bool,
-    pub cli: bool,
-    pub terminal: bool,
-    pub availability: bool,
-    pub browser: bool,
-}
-
-impl OpenPages {
-    /// `None` for device pages, which the worker does not track.
-    fn get(self, page: SettingsPage) -> Option<bool> {
-        match page {
-            SettingsPage::Skills => Some(self.skills),
-            SettingsPage::Cli => Some(self.cli),
-            SettingsPage::Terminal => Some(self.terminal),
-            SettingsPage::Availability => Some(self.availability),
-            SettingsPage::Browser => Some(self.browser),
-            _ => None,
-        }
-    }
-}
-
-/// The page the overlay shows: the one picked here, else a workspace page
-/// the worker has open.
-pub(super) fn shown_page(picked: Option<SettingsPage>, open: OpenPages) -> Option<SettingsPage> {
-    picked.or_else(|| {
-        SettingsPage::ALL
-            .into_iter()
-            .find(|page| open.get(*page) == Some(true))
-    })
-}
-
-/// The Settings shortcut returns to the current page or starts on Appearance.
-pub(super) fn settings_shortcut_page(
-    picked: Option<SettingsPage>,
-    open: OpenPages,
-) -> SettingsPage {
-    shown_page(picked, open).unwrap_or(SettingsPage::Appearance)
-}
-
-/// The workspace pages to toggle, in order, so that only `target` is open:
-/// every other open page closes first, then the target opens.
-pub(super) fn page_toggles(open: OpenPages, target: Option<SettingsPage>) -> Vec<SettingsPage> {
-    let mut toggles: Vec<_> = SettingsPage::ALL
-        .into_iter()
-        .filter(|page| Some(*page) != target && open.get(*page) == Some(true))
-        .collect();
-    if let Some(target) = target
-        && open.get(target) == Some(false)
-    {
-        toggles.push(target);
-    }
-    toggles
-}
+pub(super) use super::settings_window::{OpenSettingsPage, SettingsPage};
 
 pub(super) fn drag_window(event: &MouseDownEvent, window: &mut Window) {
     if event.click_count >= 2 {
@@ -395,110 +73,6 @@ impl EmptyOverlay {
 }
 
 impl WorkspacesView {
-    pub(super) fn open_pages(&self) -> OpenPages {
-        match &self.snapshot.screen {
-            super::Screen::Workspace {
-                power,
-                workspace_settings,
-                skills,
-                ..
-            } => OpenPages {
-                skills: skills.sources.open,
-                cli: workspace_settings.viewing(SettingsViewer::Cli),
-                terminal: workspace_settings.viewing(SettingsViewer::Terminal),
-                availability: power.open,
-                browser: workspace_settings.viewing(SettingsViewer::Browser),
-            },
-            _ => OpenPages::default(),
-        }
-    }
-
-    /// Shows `page` in the settings overlay of the shown workspace (the
-    /// `OpenSettingsPage` route other views dispatch).
-    pub(super) fn open_settings(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
-        let folder = self.workspace_on_canvas().cloned();
-        if folder.is_none() && !page.is_device() {
-            return;
-        }
-        self.palette = None;
-        self.whats_new_open = false;
-        self.show_settings_in(folder.as_ref(), Some(page), cx);
-    }
-
-    /// `show_settings` for the shown workspace, or device settings when
-    /// there is none.
-    pub(super) fn show_settings_in(
-        &mut self,
-        folder: Option<&DesktopWorkspace>,
-        target: Option<SettingsPage>,
-        cx: &mut Context<Self>,
-    ) {
-        match folder {
-            Some(folder) => self.show_settings(folder, target, cx),
-            None => self.show_device_settings(target, cx),
-        }
-    }
-
-    /// Shows the device page `target` without a workspace, or closes the
-    /// overlay. Workspace pages are not shown here.
-    pub(super) fn show_device_settings(
-        &mut self,
-        target: Option<SettingsPage>,
-        cx: &mut Context<Self>,
-    ) {
-        if target.is_some_and(|page| !page.is_device()) {
-            return;
-        }
-        if target.is_none() {
-            self.settings_search = None;
-        }
-        self.settings_page = target;
-        cx.notify();
-    }
-
-    /// Shows `target` in the settings overlay, or closes it.
-    pub(super) fn show_settings(
-        &mut self,
-        folder: &DesktopWorkspace,
-        target: Option<SettingsPage>,
-        cx: &mut Context<Self>,
-    ) {
-        for page in page_toggles(self.open_pages(), target) {
-            let folder = folder.clone();
-            self.request(
-                match page {
-                    SettingsPage::Skills => Request::SkillSources {
-                        folder,
-                        intent: SkillSourcesIntent::Toggle,
-                    },
-                    SettingsPage::Cli => Request::WorkspaceSettings {
-                        folder,
-                        intent: WorkspaceSettingsIntent::Toggle(SettingsViewer::Cli),
-                    },
-                    SettingsPage::Terminal => Request::WorkspaceSettings {
-                        folder,
-                        intent: WorkspaceSettingsIntent::Toggle(SettingsViewer::Terminal),
-                    },
-                    SettingsPage::Availability => Request::Power {
-                        folder,
-                        intent: PowerIntent::Toggle,
-                    },
-                    SettingsPage::Browser => Request::WorkspaceSettings {
-                        folder,
-                        intent: WorkspaceSettingsIntent::Toggle(SettingsViewer::Browser),
-                    },
-                    _ => continue,
-                },
-                cx,
-            );
-        }
-        if target.is_none() {
-            self.settings_search = None;
-        }
-        self.settings_page = target;
-        cx.notify();
-    }
-
     /// Toggles the Skills overlay (legacy `skills` overlay, Option-Command-S).
     /// It replaces the settings overlay.
     pub(super) fn toggle_skill_catalog(
@@ -506,8 +80,8 @@ impl WorkspacesView {
         folder: &DesktopWorkspace,
         cx: &mut Context<Self>,
     ) {
-        if self.settings_page.is_some() || shown_page(None, self.open_pages()).is_some() {
-            self.show_settings(folder, None, cx);
+        if self.settings_page.is_some() {
+            self.show_settings(None, cx);
         }
         self.request(
             Request::SkillCatalog {
@@ -558,6 +132,33 @@ impl WorkspacesView {
         )
     }
 
+    /// `overlay` beside its navigation, its `children` the items of a column
+    /// that `scroll` moves to one of them.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn overlay_column(
+        &self,
+        id: &'static str,
+        title: SharedString,
+        close_label: &'static str,
+        close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        navigation: AnyElement,
+        children: Vec<AnyElement>,
+        scroll: &gpui_kit::ScrollHandle,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        self.overlay_sized_scrolled(
+            id,
+            title,
+            close_label,
+            close,
+            Some(navigation),
+            children,
+            Some(scroll),
+            (1040.0, 820.0),
+            cx,
+        )
+    }
+
     /// `overlay` with the card's largest size (legacy `min(width, 92vw)` by
     /// `min(height, 76vh)`, its top at 12vh like every legacy dialog).
     #[allow(clippy::too_many_arguments)]
@@ -569,6 +170,32 @@ impl WorkspacesView {
         close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         navigation: Option<AnyElement>,
         body: AnyElement,
+        size: (f32, f32),
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        self.overlay_sized_scrolled(
+            id,
+            title,
+            close_label,
+            close,
+            navigation,
+            vec![body],
+            None,
+            size,
+            cx,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn overlay_sized_scrolled(
+        &self,
+        id: &'static str,
+        title: SharedString,
+        close_label: &'static str,
+        close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        navigation: Option<AnyElement>,
+        children: Vec<AnyElement>,
+        scroll: Option<&gpui_kit::ScrollHandle>,
         (width, height): (f32, f32),
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -659,250 +286,23 @@ impl WorkspacesView {
                                     .overflow_y_scroll()
                                     .px_6()
                                     .pb_6()
-                                    .child(body),
+                                    .when_some(scroll, |body, scroll| {
+                                        // A person who scrolls or clicks keeps
+                                        // the place where they are.
+                                        body.track_scroll(scroll)
+                                            .on_scroll(cx.listener(|view, _, _, cx| {
+                                                view.settings_scrolled = true;
+                                                cx.notify();
+                                            }))
+                                            .on_any_mouse_down(cx.listener(|view, _, _, _| {
+                                                view.settings_scrolled = true;
+                                            }))
+                                    })
+                                    .children(children),
                             ),
                     )
                     .map(|card| design::dialog(format!("{id}-dialog"), card)),
             )
-            .into_any_element()
-    }
-
-    /// The content of the device page `page` (for Browser, its device part);
-    /// `None` for workspace pages.
-    pub(super) fn device_settings_content(
-        &mut self,
-        page: SettingsPage,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        Some(match page {
-            SettingsPage::General => self.general_page(cx),
-            SettingsPage::Appearance => self.appearance_page(cx),
-            SettingsPage::Notifications => self.notifications_page(cx),
-            SettingsPage::Editor => Self::editor_page(&mut self.editor_settings_inputs, window, cx),
-            SettingsPage::Browser => {
-                Self::browser_page(&self.snapshot, &mut self.browser_settings_input, window, cx)
-            }
-            SettingsPage::Shortcuts => self.shortcuts_page(cx),
-            SettingsPage::Canvas => self.canvas_page(cx),
-            SettingsPage::Providers
-            | SettingsPage::Skills
-            | SettingsPage::Cli
-            | SettingsPage::GitHub
-            | SettingsPage::Terminal
-            | SettingsPage::Availability => return None,
-        })
-    }
-
-    /// The settings overlay on `page`: grouped navigation beside the page.
-    pub(super) fn settings_overlay(
-        &self,
-        folder: Option<&DesktopWorkspace>,
-        page: SettingsPage,
-        content: Option<AnyElement>,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let theme = &cx.cate().app;
-        let query = self
-            .settings_search
-            .as_ref()
-            .map(|search| search.read(cx).value().trim().to_lowercase())
-            .unwrap_or_default();
-        let mut navigation = div()
-            .id("settings-navigation")
-            .size_full()
-            .overflow_y_scroll()
-            .px_2()
-            .pt_3()
-            .pb_3()
-            .children(self.settings_search.as_ref().map(|search| {
-                div().px_1().pb_1().child(
-                    Input::new(search)
-                        .small()
-                        .prefix(design::icon(Glyph::Search).size(ui_px(14.0)))
-                        .aria_label("Search settings"),
-                )
-            }));
-        let mut matched = 0;
-        let workspace_section = folder.map(|folder| {
-            (
-                Scope::Workspace,
-                self.snapshot.history.name(folder),
-                Glyph::FolderOpen,
-            )
-        });
-        for (scope, title, glyph) in workspace_section.into_iter().chain([(
-            Scope::Device,
-            "Device".to_owned(),
-            Glyph::Laptop,
-        )]) {
-            navigation = navigation.child(
-                div()
-                    .h(ui_px(28.0))
-                    .px_2()
-                    .mt_2()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_size(ui_px(TEXT_MD))
-                    .text_color(theme.text_muted)
-                    .child(design::icon(glyph).size(ui_px(13.0)))
-                    .child(div().min_w_0().truncate().child(title)),
-            );
-            for row in navigation_rows(page, &query, scope) {
-                let entry = match row {
-                    NavRow::Group { first, active } => {
-                        matched += 1;
-                        navigation =
-                            navigation.child(self.settings_group_row(folder, first, active, cx));
-                        continue;
-                    }
-                    NavRow::Page(entry) => entry,
-                };
-                let folder = folder.cloned();
-                navigation = navigation.child(
-                    div().ml_6().child(bind_button_action(
-                        Button::new(SharedString::from(format!("settings-page-{entry:?}")))
-                            .ghost()
-                            .xsmall()
-                            .w_full()
-                            .label(entry.title())
-                            .child(div().flex_1())
-                            .selected(entry == page)
-                            .accessibility_label(entry.nav_label()),
-                        cx,
-                        move |view, _, cx| view.show_settings_in(folder.as_ref(), Some(entry), cx),
-                    )),
-                );
-            }
-        }
-        if matched == 0 {
-            navigation = navigation.child(
-                design::read_text("settings-search-empty", "No settings match.")
-                    .px_2()
-                    .py_3()
-                    .text_size(ui_px(TEXT_XS))
-                    .text_color(theme.text_muted),
-            );
-        }
-        let (scope_title, scope_description) = match (page.scope(), folder) {
-            // Legacy: the name, then where it lives in the description.
-            (Scope::Workspace, Some(folder)) => (
-                format!("Workspace: {}", self.snapshot.history.name(folder)),
-                format!(
-                    "{}. Saved with the workspace. Applies for everyone connected to it.",
-                    workspace_label(folder)
-                ),
-            ),
-            _ => (
-                "This device".to_owned(),
-                "Saved on this computer. Applies to every workspace you open here.".to_owned(),
-            ),
-        };
-        let body = div()
-            .w_full()
-            .max_w(ui_px(860.0))
-            .mx_auto()
-            .flex()
-            .flex_col()
-            .gap_5()
-            .pt_2()
-            .child(
-                div()
-                    .pb_3()
-                    .border_b_1()
-                    .border_color(theme.border_subtle)
-                    .child(
-                        div()
-                            .text_size(ui_px(TEXT_LG))
-                            .text_color(theme.text_primary)
-                            .font_semibold()
-                            .child(scope_title),
-                    )
-                    .child(
-                        div()
-                            .mt_0p5()
-                            .text_size(ui_px(TEXT_XS))
-                            .text_color(theme.text_muted)
-                            .child(scope_description),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .px_1()
-                            .text_size(ui_px(TEXT_MD))
-                            .text_color(theme.text_secondary)
-                            .child(page.title()),
-                    )
-                    .child(design::card(cx).child(content.unwrap_or_else(|| {
-                        div()
-                            .py_3()
-                            .text_size(ui_px(TEXT_MD))
-                            .text_color(theme.text_muted)
-                            .child("Waiting for the workspace…")
-                            .into_any_element()
-                    }))),
-            )
-            .into_any_element();
-        let folder = folder.cloned();
-        self.overlay(
-            "settings-overlay",
-            "Settings".into(),
-            page.close_label(),
-            move |view, cx| view.show_settings_in(folder.as_ref(), None, cx),
-            Some(navigation.into_any_element()),
-            body,
-            cx,
-        )
-    }
-
-    /// A settings group's row (legacy group button): its icon and title,
-    /// highlighted while one of its pages shows; it opens its first page.
-    fn settings_group_row(
-        &self,
-        folder: Option<&DesktopWorkspace>,
-        first: SettingsPage,
-        active: bool,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let theme = &cx.cate().app;
-        let folder = folder.cloned();
-        div()
-            .id(SharedString::from(format!(
-                "settings-group-{:?}-{}",
-                first.scope(),
-                first.group()
-            )))
-            .role(Role::Button)
-            .aria_label(SharedString::from(first.group_label()))
-            .mt_0p5()
-            .h(ui_px(30.0))
-            .px_2()
-            .flex()
-            .items_center()
-            .gap_2()
-            .rounded(ui_px(design::metrics::RADIUS))
-            .text_size(ui_px(TEXT_MD))
-            .font_weight(gpui_kit::FontWeight::MEDIUM)
-            .cursor_pointer()
-            .map(|row| {
-                if active {
-                    row.bg(theme.surface[3]).text_color(theme.text_primary)
-                } else {
-                    row.text_color(theme.text_secondary)
-                        .hover(|row| row.bg(theme.hover).text_color(theme.text_primary))
-                }
-            })
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.show_settings_in(folder.as_ref(), Some(first), cx)
-            }))
-            .child(design::icon(first.group_glyph()).size(ui_px(15.0)))
-            .child(first.group())
             .into_any_element()
     }
 
@@ -939,13 +339,12 @@ impl WorkspacesView {
             self.whats_new_open = false;
         } else if self.empty_overlay.is_some() {
             self.empty_overlay = None;
-        } else if shown_page(self.settings_page, self.open_pages()).is_some() {
-            let folder = self.workspace_on_canvas().cloned();
+        } else if self.settings_page.is_some() {
             match &self.settings_search {
                 Some(search) if !search.read(cx).value().is_empty() => {
                     search.update(cx, |search, cx| search.set_value("", window, cx));
                 }
-                _ => self.show_settings_in(folder.as_ref(), None, cx),
+                _ => self.show_settings(None, cx),
             }
         } else if let super::Screen::Workspace { folder, skills, .. } = &self.snapshot.screen
             && skills.catalog.open
@@ -978,7 +377,7 @@ impl WorkspacesView {
         if self.settings_search.is_some() {
             return;
         }
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings…"));
         cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify())
             .detach();
         self.settings_search = Some(search);
@@ -1002,7 +401,7 @@ impl WorkspacesView {
                     self.toggle_workspace_picker(window, cx)
                 }
                 Entry::Command(ShellCommand::Settings) => {
-                    self.show_device_settings(Some(SettingsPage::Appearance), cx)
+                    self.show_settings(Some(self.first_settings_page()), cx)
                 }
                 Entry::Command(ShellCommand::OpenUsage) => {
                     self.empty_overlay = Some(EmptyOverlay::Usage);
@@ -1042,9 +441,7 @@ impl WorkspacesView {
                     cx,
                 ),
                 ShellCommand::ShareWorkspace | ShellCommand::OpenUsage => {}
-                ShellCommand::Settings => {
-                    self.show_settings(&folder, Some(SettingsPage::Appearance), cx)
-                }
+                ShellCommand::Settings => self.show_settings(Some(self.first_settings_page()), cx),
                 ShellCommand::Skills => self.toggle_skill_catalog(&folder, cx),
                 ShellCommand::ToggleSidebar => self.toggle_sidebar(cx),
                 ShellCommand::OpenWorkspace => self.toggle_workspace_picker(window, cx),
@@ -1186,9 +583,7 @@ impl WorkspacesView {
                 cx.listener(|view, _: &palette::ToggleSidebar, _, cx| view.toggle_sidebar(cx)),
             )
             .on_action(cx.listener(|view, _: &palette::OpenSettings, _, cx| {
-                let page = settings_shortcut_page(view.settings_page, view.open_pages());
-                let folder = view.workspace_on_canvas().cloned();
-                view.show_settings_in(folder.as_ref(), Some(page), cx);
+                view.show_settings(Some(view.first_settings_page()), cx);
             }))
             .on_action(cx.listener(|view, action: &OpenSettingsPage, _, cx| {
                 view.open_settings(action.0, cx)
@@ -1253,10 +648,10 @@ impl WorkspacesView {
     /// Usage, which has nothing to count, or What's New.
     pub(super) fn device_overlay(
         &self,
-        settings: Option<AnyElement>,
+        settings: Vec<(SettingsPage, AnyElement)>,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        if let Some(page) = self.settings_page.filter(|page| page.is_device()) {
+        if let Some(page) = self.settings_page {
             Some(self.settings_overlay(None, page, settings, cx))
         } else if let Some(empty) = self.empty_overlay {
             let [id, title, hide, text] = empty.parts();
@@ -1509,160 +904,6 @@ impl WorkspacesView {
                 )
                 .into_any_element(),
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const NONE: OpenPages = OpenPages {
-        skills: false,
-        cli: false,
-        terminal: false,
-        availability: false,
-        browser: false,
-    };
-
-    #[test]
-    fn the_overlay_shows_the_picked_page_or_an_open_workspace_page() {
-        assert_eq!(shown_page(None, NONE), None);
-        assert_eq!(
-            shown_page(Some(SettingsPage::Appearance), NONE),
-            Some(SettingsPage::Appearance)
-        );
-        let power = OpenPages {
-            availability: true,
-            ..NONE
-        };
-        assert_eq!(shown_page(None, power), Some(SettingsPage::Availability));
-        assert_eq!(
-            shown_page(Some(SettingsPage::Notifications), power),
-            Some(SettingsPage::Notifications)
-        );
-    }
-
-    #[test]
-    fn the_skills_page_shows_open_skill_sources() {
-        let sources = OpenPages {
-            skills: true,
-            ..NONE
-        };
-        assert_eq!(shown_page(None, sources), Some(SettingsPage::Skills));
-        assert_eq!(page_toggles(sources, None), [SettingsPage::Skills]);
-        assert_eq!(shown_page(None, NONE), None);
-    }
-
-    #[test]
-    fn switching_pages_closes_others_before_opening_the_target() {
-        let open = OpenPages {
-            skills: true,
-            availability: true,
-            ..NONE
-        };
-        assert_eq!(
-            page_toggles(open, Some(SettingsPage::Terminal)),
-            [
-                SettingsPage::Skills,
-                SettingsPage::Availability,
-                SettingsPage::Terminal
-            ]
-        );
-        assert_eq!(
-            page_toggles(open, Some(SettingsPage::Skills)),
-            [SettingsPage::Availability]
-        );
-        assert_eq!(
-            page_toggles(open, None),
-            [SettingsPage::Skills, SettingsPage::Availability]
-        );
-        assert!(page_toggles(NONE, Some(SettingsPage::Appearance)).is_empty());
-        // Settings → Browser opens the workspace settings observation.
-        assert_eq!(
-            page_toggles(NONE, Some(SettingsPage::Browser)),
-            [SettingsPage::Browser]
-        );
-        assert!(page_toggles(NONE, None).is_empty());
-    }
-
-    #[test]
-    fn workspace_pages_keep_the_accessible_names_probes_press() {
-        let names: Vec<_> = SettingsPage::ALL
-            .iter()
-            .map(|page| (page.nav_label(), page.close_label()))
-            .collect();
-        assert_eq!(
-            names,
-            [
-                ("Agents", "Hide Agents"),
-                ("Skills", "Hide Skills"),
-                ("CLI", "Hide CLI"),
-                ("GitHub", "Hide GitHub"),
-                ("Terminal Settings", "Hide Terminal Settings"),
-                (
-                    "Workspace Canvas Settings",
-                    "Hide Workspace Canvas Settings"
-                ),
-                ("Power", "Hide Power"),
-                ("General", "Hide General"),
-                ("Appearance", "Hide Appearance"),
-                ("Notifications", "Hide Notifications"),
-                ("Editor Settings", "Hide Editor Settings"),
-                ("Browser Settings", "Hide Browser Settings"),
-                ("Shortcuts", "Hide Shortcuts"),
-                ("Canvas", "Hide Canvas Settings"),
-            ]
-        );
-        assert_eq!(SettingsPage::Availability.title(), "Availability");
-        // Both sections have a Tools group; their rows keep distinct names.
-        assert_eq!(SettingsPage::Terminal.group_label(), "Tools settings");
-        assert_eq!(SettingsPage::Editor.group_label(), "Device Tools settings");
-        assert_eq!(SettingsPage::Availability.group_label(), "Runtime settings");
-    }
-
-    #[test]
-    fn only_the_shown_pages_group_lists_its_pages_unless_searching() {
-        use NavRow::{Group, Page};
-        let group = |first, active| Group { first, active };
-        assert_eq!(
-            navigation_rows(SettingsPage::Browser, "", Scope::Device),
-            [
-                group(SettingsPage::General, false),
-                group(SettingsPage::Editor, true),
-                Page(SettingsPage::Editor),
-                Page(SettingsPage::Browser),
-                Page(SettingsPage::Shortcuts),
-                group(SettingsPage::Canvas, false),
-            ]
-        );
-        // The workspace's Tools group stays closed while the device's shows.
-        assert_eq!(
-            navigation_rows(SettingsPage::Browser, "", Scope::Workspace),
-            [
-                group(SettingsPage::Providers, false),
-                group(SettingsPage::GitHub, false),
-                group(SettingsPage::Terminal, false),
-                group(SettingsPage::Availability, false),
-            ]
-        );
-        assert_eq!(
-            navigation_rows(SettingsPage::Appearance, "links", Scope::Device),
-            [
-                group(SettingsPage::Browser, false),
-                Page(SettingsPage::Browser)
-            ]
-        );
-        assert!(navigation_rows(SettingsPage::Appearance, "nothing", Scope::Device).is_empty());
-        assert_eq!(
-            navigation_rows(SettingsPage::Canvas, "", Scope::Device),
-            [
-                group(SettingsPage::General, false),
-                group(SettingsPage::Editor, false),
-                group(SettingsPage::Canvas, true),
-                Page(SettingsPage::Canvas),
-            ]
-        );
-        assert_eq!(SettingsPage::Canvas.group_label(), "Device Layout settings");
     }
 }
 

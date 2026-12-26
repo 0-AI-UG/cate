@@ -240,7 +240,7 @@ pub(super) fn install_window_actions(cx: &mut App) {
             });
             if let Some((window, view)) = shown {
                 let _ = window.update(cx, |_, window, cx| {
-                    view.update(cx, |view, cx| view.open_settings(SettingsPage::Browser, cx));
+                    view.update(cx, |view, cx| view.open_settings(SettingsPage::Tools, cx));
                     window.activate_window();
                 });
             }

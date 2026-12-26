@@ -20,10 +20,15 @@ impl App {
         }
     }
 
-    pub(super) fn open_settings(&mut self, group: &str, page: &str) {
+    /// Opens Settings with `page` at the top.
+    pub(super) fn open_settings(&mut self, page: &str) {
         self.key("cmd-,");
         self.wait_element("AXWindow", "Settings");
-        self.click("AXButton", group);
+        self.show_settings_page(page);
+    }
+
+    /// Scrolls the open Settings to `page` from its navigation.
+    pub(super) fn show_settings_page(&mut self, page: &str) {
         // The window behind the dialog can have a button of the same name.
         let page = self.wait_for(&format!("{page} in Settings"), |app| {
             let elements = app.elements();
@@ -83,8 +88,8 @@ fn settings_is_a_modal_dialog_that_closes_from_the_top() {
     let mut app = App::start_with("settings-dialog", &[], None, &warn);
     app.key("cmd-,");
     let dialog = app.dialog("Settings");
-    app.wait_in_dialog("Settings", "AXButton", "Hide Appearance");
-    app.click("AXButton", "Hide Appearance");
+    app.wait_in_dialog("Settings", "AXButton", "Close Settings");
+    app.click("AXButton", "Close Settings");
     app.wait_gone("AXWindow", "Settings");
 
     // The first Escape clears the search, the second closes.
@@ -119,31 +124,40 @@ fn settings_is_a_modal_dialog_that_closes_from_the_top() {
 }
 
 #[test]
-fn settings_shows_the_pages_of_the_open_group_and_finds_shortcuts() {
-    let mut app = App::start("settings-groups", &[], None);
+fn settings_lists_both_sections_in_one_column_and_finds_shortcuts() {
+    let mut app = App::start("settings-sections", &[], None);
     app.key("cmd-,");
-    app.wait_element("AXButton", "Hide Appearance");
-    app.wait_element("AXButton", "Runtime settings");
-    assert!(app.find("AXButton", "Power").is_none());
-    app.click("AXButton", "Device Tools settings");
-    app.wait_element("AXButton", "Hide Editor Settings");
-    app.wait_element("AXButton", "Editor font size");
-    app.wait_element("AXTextField", "Editor font family");
-    app.wait_gone("AXButton", "Appearance");
-    app.click("AXButton", "Browser Settings");
-    app.wait_element("AXButton", "Hide Browser Settings");
+    for page in [
+        "Agents",
+        "Source control",
+        "Tools",
+        "Sharing",
+        "General",
+        "Appearance",
+        "Input",
+        "Advanced",
+    ] {
+        app.wait_in_dialog("Settings", "AXButton", page);
+    }
+    app.wait_text_shown("How agents, tools and sharing work in every workspace on this computer.");
+    app.wait_text_shown("How Cate looks and responds to you.");
+    app.show_settings_page("Appearance");
+    app.wait_element("AXButton", "Font size");
+    app.wait_element("AXTextField", "Font");
+    app.wait_element("AXButton", "Canvas grid");
+    app.show_settings_page("Input");
     app.wait_element("AXButton", "Open links");
 
     app.click(SEARCH.0, SEARCH.1);
     app.wait_active(SEARCH.0, SEARCH.1);
     app.text("rename panel");
-    app.click("AXButton", "Shortcuts");
-    app.wait_element("AXButton", "Hide Shortcuts");
     app.wait_element("AXGroup", "Rename Panel shortcut ⌘R");
     app.wait_gone("AXGroup", "Zoom In shortcut ⌘=");
+    app.wait_gone("AXButton", "Appearance");
     app.click(SEARCH.0, SEARCH.1);
     app.key("cmd-a");
     app.key("backspace");
+    app.show_settings_page("Input");
     let all = app.wait_for("the button for all shortcuts", |app| {
         let mut shown = app.elements().into_iter();
         shown.find(|button| button.label.starts_with("Show all "))
@@ -159,15 +173,12 @@ fn settings_shows_the_pages_of_the_open_group_and_finds_shortcuts() {
     ] {
         app.wait_element("AXGroup", shortcut);
     }
-    app.click("AXButton", "Device General settings");
-    app.click("AXButton", "Notifications");
-    app.wait_element("AXButton", "Hide Notifications");
 }
 
 #[test]
 fn the_warn_before_quit_switch_makes_command_q_ask() {
     let mut app = App::start("warn-before-quit", &[], None);
-    app.open_settings("Device General settings", "General");
+    app.open_settings("General");
     app.wait_switches(&[("Warn before quit", false, true)]);
     app.click("AXCheckBox", "Warn before quit");
     app.wait_switches(&[("Warn before quit", true, true)]);
@@ -188,27 +199,16 @@ fn settings_without_a_workspace_shows_only_the_pages_of_the_device() {
     app.wait_element("AXList", "Open a workspace");
     app.key("cmd-,");
     app.wait_element("AXWindow", "Settings");
-    app.wait_element("AXButton", "Device General settings");
-    let elements = app.elements();
-    let groups: Vec<_> = elements
-        .iter()
-        .filter(|element| element.role == "AXButton" && element.label.ends_with(" settings"))
-        .collect();
-    assert!(
-        groups
-            .iter()
-            .all(|group| group.label.starts_with("Device ")),
-        "{groups:?}"
-    );
-    assert!(elements.iter().all(|element| element.role != "AXTabGroup"));
+    app.wait_in_dialog("Settings", "AXButton", "General");
+    for page in ["Agents", "Source control", "Tools", "Sharing"] {
+        assert!(app.find("AXButton", page).is_none(), "{page}");
+    }
     // The page of the agents is not found either.
     app.click(SEARCH.0, SEARCH.1);
     app.wait_active(SEARCH.0, SEARCH.1);
     app.text("providers");
-    app.wait_text_shown("No settings match.");
-    for label in ["Agents", "Agents settings"] {
-        assert!(app.find("AXButton", label).is_none(), "{label}");
-    }
+    app.wait_text_shown("No settings match");
+    assert!(app.find("AXButton", "Agents").is_none());
 }
 
 #[test]
@@ -217,7 +217,7 @@ fn turning_the_cate_cli_off_disables_what_needs_it() {
     const CONTROL: &str = "Allow control";
     const SKILL: &str = "Install cate CLI skill";
     let mut app = App::start("cli-switches", &[], None);
-    app.open_settings("Agents settings", "CLI");
+    app.open_settings("Agents");
     let all_on = [
         (CLI, true, true),
         (CONTROL, true, true),

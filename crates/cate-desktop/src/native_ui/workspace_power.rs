@@ -71,6 +71,8 @@ impl KeepAwakeStatus {
 }
 
 pub(super) enum PowerIntent {
+    /// Observes for the page, or lets go.
+    Show(bool),
     Toggle,
     /// Legacy `toggleKeepAwake` (Option-Command-K): reads the current
     /// status, then turns a manual request off or keeps the machine awake
@@ -125,6 +127,11 @@ impl WorkspacePower {
         intent: PowerIntent,
     ) {
         match intent {
+            PowerIntent::Show(shown) => {
+                if self.screen.open != shown {
+                    self.act(client, PowerIntent::Toggle);
+                }
+            }
             PowerIntent::Toggle => {
                 self.screen.open = !self.screen.open;
                 self.screen.snapshot = None;

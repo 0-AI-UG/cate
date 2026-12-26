@@ -14,7 +14,7 @@ use super::{
     },
     repository::RepositoryTab,
     repository_session::RepositoryScreen,
-    shell::{EmptyOverlay, SettingsPage, drag_window, shown_page},
+    shell::{EmptyOverlay, SettingsPage, drag_window},
     sidebar_menu::{MenuTarget, RowAction, working_directory},
     sidebar_panels::{OpenPanels, PanelMark, folded_icons},
     worker::{RepositoryIntent, Request, SavedWorkspaceAction, Screen, WorkspaceHistory},
@@ -868,16 +868,15 @@ impl WorkspacesView {
                 },
             )
         };
-        let settings_shown = shown_page(self.settings_page, self.open_pages()).is_some();
+        let settings_shown = self.settings_page.is_some();
         let settings = bind_button_action(
             design::icon_button("workspace-settings", Glyph::Settings, "Settings")
                 .selected(settings_shown),
             cx,
             |view, _, cx| {
-                let shown = shown_page(view.settings_page, view.open_pages()).is_some();
-                let folder = view.workspace_on_canvas().cloned();
-                let page = (!shown).then_some(SettingsPage::Appearance);
-                view.show_settings_in(folder.as_ref(), page, cx);
+                let shown = view.settings_page.is_some();
+                let page = (!shown).then(|| view.first_settings_page());
+                view.show_settings(page, cx);
             },
         );
         // Unread notes after an update tint the button (legacy `pending`).
@@ -1338,9 +1337,9 @@ impl WorkspacesView {
                     let _ = view.update(cx, |view, cx| view.end_thread_peek(cx));
                 }));
             }
-            ThreadAction::AgentSettings(workspace) => {
+            ThreadAction::AgentSettings(_) => {
                 self.thread_switch = None;
-                self.show_settings(&workspace, Some(SettingsPage::Providers), cx);
+                self.show_settings(Some(SettingsPage::Agents), cx);
             }
             ThreadAction::Row(workspace, action) => {
                 self.thread_switch = None;

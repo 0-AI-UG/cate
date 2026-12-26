@@ -41343,7 +41343,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_settings.rs",
-          "test": "opening_settings_without_a_section_defaults_to_appearance"
+          "test": "opening_settings_without_a_section_shows_the_first_page"
         },
         {
           "source": {
@@ -57776,7 +57776,7 @@
       ],
       "foundation_tests": [
         {
-          "path": "crates/cate-desktop/src/native_ui/shell.rs",
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_settings.rs",
           "test": "the_skills_page_shows_open_skill_sources"
         },
         {

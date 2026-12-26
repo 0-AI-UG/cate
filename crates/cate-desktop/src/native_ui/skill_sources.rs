@@ -33,8 +33,14 @@ pub(super) struct SkillSourcesScreen {
 }
 
 pub(super) enum SkillSourcesIntent {
+    /// Observes for the page, or lets go.
+    Show(bool),
+    #[cfg_attr(not(test), allow(dead_code, reason = "tests open the page with it"))]
     Toggle,
-    Action { generation: u64, action: Action },
+    Action {
+        generation: u64,
+        action: Action,
+    },
 }
 
 #[derive(Clone)]
@@ -93,6 +99,9 @@ impl SkillSources {
     }
 
     fn prepare(&mut self, intent: SkillSourcesIntent) -> Option<SkillSourceCommand> {
+        if matches!(intent, SkillSourcesIntent::Show(shown) if shown == self.screen.open) {
+            return None;
+        }
         let SkillSourcesIntent::Action { generation, action } = intent else {
             self.screen.open = !self.screen.open;
             self.screen.generation = self.screen.generation.wrapping_add(1);
