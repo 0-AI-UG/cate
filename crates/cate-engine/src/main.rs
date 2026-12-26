@@ -6,8 +6,6 @@ mod direct_host;
 #[cfg(unix)]
 mod machine;
 #[cfg(unix)]
-mod machine_folders;
-#[cfg(unix)]
 mod machine_install;
 #[cfg(unix)]
 mod runtime_log;
@@ -274,7 +272,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             #[cfg(unix)]
             serde_json::to_writer(
                 std::io::stdout().lock(),
-                &machine_folders::reply(directory.as_deref(), create),
+                &cate_engine::folder_reply(directory.as_deref(), create),
             )?;
             #[cfg(not(unix))]
             {

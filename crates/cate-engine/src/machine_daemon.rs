@@ -28,6 +28,7 @@ use std::{
 };
 use tokio::{net::UnixStream, sync::watch, task::JoinSet, time::Instant};
 
+pub(crate) mod folders;
 mod methods;
 mod workspaces;
 use methods::Control;

@@ -294,6 +294,47 @@ impl<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin> Peer<S> {
 }
 
 #[test]
+fn a_connection_on_the_machine_lists_and_creates_its_folders() {
+    run(async {
+        use cate_protocol::machine_folders::{FolderFailure, FolderReply};
+        let mut machine = Machine::new();
+        let projects = machine.folder("projects");
+        machine.start();
+        let mut control = machine.control().await;
+        let made = format!("{projects}/client/app");
+        let created = control
+            .call::<rpc::CreateFolder>(&rpc::NewFolder {
+                directory: made.clone(),
+            })
+            .await;
+        assert!(matches!(created, FolderReply::Created { ref path } if path == &made));
+        std::fs::write(format!("{projects}/notes"), "not a folder").unwrap();
+        let listed = control
+            .call::<rpc::ListFolders>(&rpc::FolderQuery {
+                directory: Some(projects.clone()),
+            })
+            .await;
+        let FolderReply::Listed(listed) = listed else {
+            panic!("{listed:?}");
+        };
+        assert_eq!(listed.path, projects);
+        assert_eq!(listed.folders, ["client"]);
+        let missing = control
+            .call::<rpc::ListFolders>(&rpc::FolderQuery {
+                directory: Some(format!("{projects}/nothing")),
+            })
+            .await;
+        assert!(matches!(
+            missing,
+            FolderReply::Failed {
+                kind: FolderFailure::NotFound
+            }
+        ));
+        machine.stop().await;
+    });
+}
+
+#[test]
 fn the_machine_lists_the_workspaces_people_add_rename_and_remove() {
     run(async {
         let mut machine = Machine::new();

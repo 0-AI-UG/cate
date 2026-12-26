@@ -1,3 +1,4 @@
+//! Folders of this computer, listed and made for whoever adds a workspace.
 use cate_protocol::machine_folders::{
     FolderFailure, FolderListing, FolderReply, MAX_FOLDERS, MAX_NAME_BYTES, MAX_PATH_BYTES,
 };
@@ -7,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(super) fn reply(directory: Option<&Path>, create: bool) -> FolderReply {
+pub fn reply(directory: Option<&Path>, create: bool) -> FolderReply {
     if create && directory.is_none_or(|path| path.as_os_str().is_empty()) {
         return FolderReply::Failed {
             kind: FolderFailure::InvalidPath,
