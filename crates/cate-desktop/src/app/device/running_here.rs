@@ -1,5 +1,5 @@
-//! The workspaces that run on this machine, whether a window shows them or
-//! not. Nothing here starts a runtime.
+//! The workspaces a computer's daemon has open, whether a window shows them
+//! or not. Nothing here starts one.
 
 use super::*;
 use crate::workspace_host::LocalPlace;
@@ -18,8 +18,8 @@ pub enum RunningAt<'a> {
     Machine(PreparedWorkspace<'a>, &'a str),
 }
 
-/// Lists the workspaces running on this machine, and stops running ones here
-/// and on other machines.
+/// Lists the workspaces open on this computer, and closes open ones here and
+/// on other machines.
 #[derive(Clone)]
 pub struct RunningHere {
     data: DataPaths,
@@ -38,12 +38,31 @@ impl DesktopWorkspaces {
 }
 
 impl RunningHere {
-    /// The canonical folders of every workspace running on this machine.
+    /// The canonical folders of every workspace open on this computer. None
+    /// while its daemon does not run or is of another version.
     pub async fn list(&self) -> io::Result<Vec<PathBuf>> {
-        let data = self.data.clone();
-        tokio::task::spawn_blocking(move || cate_foundation::active_workspaces(&data))
-            .await
-            .map_err(io::Error::other)?
+        let socket = cate_foundation::prepare_machine_socket(&self.data.root)?;
+        let listed = MachineRoute::Local(socket)
+            .call::<workspaces_rpc::List>(self.declaration.clone(), &())
+            .await;
+        let listed = match listed {
+            Ok(listed) => listed,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound
+                        | io::ErrorKind::ConnectionRefused
+                        | io::ErrorKind::Unsupported
+                ) =>
+            {
+                return Ok(Vec::new());
+            }
+            Err(error) => return Err(error),
+        };
+        let open = listed.workspaces.into_iter().filter(|entry| entry.open);
+        let mut roots: Vec<PathBuf> = open.map(|entry| entry.root.into()).collect();
+        roots.sort();
+        Ok(roots)
     }
 
     /// The work that stopping that workspace would end.

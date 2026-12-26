@@ -929,7 +929,6 @@ impl WorkspacesView {
             }
             workspaces.push(self.section(section, rows, cx));
         }
-        workspaces.extend(self.background_section(&query, cx));
         // Until the list is read there is nothing to say about it.
         let empty = shown.is_none()
             && listed.is_empty()

@@ -1,7 +1,6 @@
 mod agent_settings;
 mod agent_spawn;
 mod agent_threads;
-mod app_attention;
 mod app_menu;
 mod app_updates;
 mod background;
@@ -222,7 +221,6 @@ pub(super) fn run(started: impl FnOnce(&mut gpui_kit::App) + 'static) -> io::Res
         shutdown,
         finished,
         terminal_palette,
-        attention,
         quit_blockers,
         thread,
     } = Worker::start()?;
@@ -306,7 +304,6 @@ pub(super) fn run(started: impl FnOnce(&mut gpui_kit::App) + 'static) -> io::Res
         message_dialog::install(cx);
         design::install_menus(cx);
         cx.set_global(quit_blockers);
-        cx.set_global(attention);
         if let Some(supervisor) = supervisor.clone() {
             cx.set_global(supervisor);
         }
@@ -1556,7 +1553,6 @@ impl Render for WorkspacesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.presence_activation.is_none() {
             self.presence_activation = Some(cx.observe_window_activation(window, |view, _, cx| {
-                app_attention::update(cx);
                 if let Some((_, canvas)) = &view.canvas {
                     canvas.update(cx, |_, cx| cx.notify());
                 }

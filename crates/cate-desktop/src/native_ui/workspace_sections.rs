@@ -1,27 +1,22 @@
-//! The sidebar's workspace sections: the ones in use,
-//! the ones not open, and those running on this machine that the sidebar
-//! does not list.
+//! The sidebar's workspace sections: the ones in use and the ones not open.
 
 use super::{
     WorkspacesView,
-    agent_threads::matches_search,
     connection_blocker::since,
     connection_problem::describe,
-    design::{self, ActiveCateTheme, At, Glyph, Tipped, metrics::TEXT_XS, ui_px},
-    sidebar_menu::MenuTarget,
+    design::{self, ActiveCateTheme, Glyph, Tipped, metrics::TEXT_XS, ui_px},
     worker::{BLOCKED_STATUS, Request, RunningIntent, STOPPED_STATUS, Screen},
     workspace_label,
 };
 use cate_desktop::{DesktopWorkspace, OpenConnection, OpenWorkspace};
 use gpui_kit::{
-    AnyElement, Context, IntoElement, MouseButton, MouseDownEvent, PromptLevel, Role, SharedString,
-    Window,
+    AnyElement, Context, IntoElement, PromptLevel, Role, SharedString, Window,
     component::{Sizable, spinner::Spinner},
     div,
     prelude::*,
     px,
 };
-use std::{collections::BTreeMap, path::PathBuf, time::Duration};
+use std::{collections::BTreeMap, time::Duration};
 use tokio::{sync::oneshot, time::Instant};
 
 /// How long a dropped connection stays in use, so a short break (sleep, a
@@ -134,7 +129,6 @@ pub(super) enum Section {
     Workspaces,
     Shared,
     NotConnected,
-    Background,
 }
 
 impl Section {
@@ -143,7 +137,6 @@ impl Section {
             Self::Workspaces => "Workspaces",
             Self::Shared => "Shared with you",
             Self::NotConnected => "Not connected",
-            Self::Background => "Running in background",
         }
     }
 
@@ -153,7 +146,6 @@ impl Section {
             Self::Workspaces => "workspaces",
             Self::Shared => "shared",
             Self::NotConnected => "unknown",
-            Self::Background => "background",
         }
     }
 }
@@ -252,12 +244,6 @@ impl WorkspacesView {
                 theme.text_muted
             })
             .cursor_pointer()
-            .when(section == Section::Background, |header| {
-                header.tip(
-                    "These workspaces still run on this computer, but are not open here. \
-                     Open one to use it, or stop it.",
-                )
-            })
             .hover(|header| header.text_color(theme.text_primary))
             .on_click(cx.listener(move |view, _, _, cx| {
                 view.toggle_tree_collapsed(section.key(), cx);
@@ -316,88 +302,6 @@ impl WorkspacesView {
                 .child(mark)
                 .into_any_element(),
         )
-    }
-
-    /// Workspaces running on this machine that the sidebar does not list:
-    /// closed here while their work goes on, or started elsewhere.
-    pub(super) fn background_section(&self, query: &str, cx: &Context<Self>) -> Option<AnyElement> {
-        let history = &self.snapshot.history;
-        let shown = self.shown_workspace();
-        let mut rows: Vec<_> = self
-            .snapshot
-            .running
-            .iter()
-            .filter_map(|root| {
-                let workspace = DesktopWorkspace::Local(root.clone());
-                (!history.listed.contains(&workspace) && shown != Some(&workspace))
-                    .then(|| (history.name(&workspace), root.clone()))
-            })
-            .filter(|(name, _)| matches_search(query, &[name]))
-            .collect();
-        if rows.is_empty() {
-            return None;
-        }
-        rows.sort_by(|a, b| a.0.cmp(&b.0));
-        let rows = if self.section_collapsed(Section::Background) {
-            Vec::new()
-        } else {
-            rows.into_iter()
-                .map(|(name, root)| self.background_row(name, root, cx))
-                .collect()
-        };
-        Some(self.section(Section::Background, rows, cx))
-    }
-
-    fn background_row(&self, name: String, root: PathBuf, cx: &Context<Self>) -> AnyElement {
-        let theme = cx.cate().app.clone();
-        let id = SharedString::from(format!("background-{}", root.display()));
-        div()
-            .id(id.clone())
-            .group(id.clone())
-            .role(Role::Button)
-            .aria_label(format!("Open {name}"))
-            .h(ui_px(36.0))
-            .flex()
-            .items_center()
-            .gap(ui_px(6.0))
-            .px_1()
-            .rounded(ui_px(design::metrics::RADIUS))
-            .text_size(ui_px(design::metrics::TEXT_MD))
-            .cursor_pointer()
-            .hover(|row| row.bg(theme.hover))
-            .on_click(cx.listener({
-                let root = root.clone();
-                move |view, _, _, cx| view.request(Request::Open(root.clone()), cx)
-            }))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener({
-                    let root = root.clone();
-                    move |view, event: &MouseDownEvent, window, cx| {
-                        view.open_sidebar_menu(
-                            MenuTarget::Background(root.clone()),
-                            At::Pointer(event.position),
-                            window,
-                            cx,
-                        )
-                    }
-                }),
-            )
-            .tip(root.display().to_string())
-            .child(
-                design::icon(Glyph::Folder)
-                    .size(ui_px(15.0))
-                    .text_color(theme.text_muted),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .opacity(0.7)
-                    .child(name.clone()),
-            )
-            .into_any_element()
     }
 
     /// Closes a workspace for everyone, after asking when work would end.
