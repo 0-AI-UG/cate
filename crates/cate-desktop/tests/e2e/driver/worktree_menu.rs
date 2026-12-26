@@ -355,9 +355,14 @@ fn the_worktrees_menu_initializes_a_repository() {
     app.key("c");
     app.key("alt-cmd-w");
     app.click("AXButton", "Initialize git repository");
+    let git = app.project().join(".git");
+    app.wait_for("the repository", |_| git.is_dir().then_some(()));
+    // The card shrinks from under the pointer, which may close it.
+    app.key("escape");
+    app.wait_gone("AXMenu", "Worktrees");
+    app.key("alt-cmd-w");
     let row = app.wait_element("AXMenuItem", NEW);
     assert!(row.enabled);
-    assert!(app.project().join(".git").is_dir());
 }
 
 #[test]

@@ -79,8 +79,7 @@ fn a_detached_terminal_asks_before_it_moves_to_another_worktree() {
     app.create_worktree("side");
 
     // A row's menu leaves the Worktrees menu open, also when Escape closes it.
-    app.open_row_menu("side");
-    app.wait_element("AXMenuItem", "Publish branch");
+    app.open_row_menu_with("side", "Publish branch");
     app.key("up");
     app.wait_active("AXMenuItem", "Discard this work\u{2026}");
     app.key("escape");

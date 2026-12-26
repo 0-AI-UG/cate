@@ -527,6 +527,7 @@ fn a_merge_leaves_uncommitted_files_and_other_checkouts_alone() {
         topic.git(&workspace, &["add", "-f", "--", overlap.to_str().unwrap()]);
         topic.git(&workspace, &["commit", "--quiet", "-m", "Overlap"]);
         let before = primary_state(&workspace);
+        let refs = references(&workspace);
         let request = topic.merge(&workspace);
         let error = refused::<MergeWorktree>(&mut workspace.peer, &request).await;
         assert!(
