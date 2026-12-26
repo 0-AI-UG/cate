@@ -82,6 +82,10 @@ mod workspace;
 mod workspace_notifications;
 #[cfg(unix)]
 mod workspace_runtime;
+#[cfg(unix)]
+// The machine's list of workspaces runs each one here.
+#[cfg_attr(not(test), allow(dead_code))]
+mod workspace_thread;
 pub(crate) use workspace::TerminalWork;
 #[cfg(unix)]
 pub use workspace::{
