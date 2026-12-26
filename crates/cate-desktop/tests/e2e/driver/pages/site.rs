@@ -175,6 +175,14 @@ fn answer(
     if let Some((_, page)) = page
         && let Some(to) = page.strip_prefix("!to ")
     {
+        // `localhost:<path>` is another origin of the same site.
+        let to = match to.strip_prefix("localhost:") {
+            Some(path) => format!(
+                "http://localhost:{}{path}",
+                stream.local_addr().unwrap().port()
+            ),
+            None => to.to_owned(),
+        };
         let _ = write!(
             stream,
             "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\n\

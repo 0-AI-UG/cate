@@ -177,8 +177,10 @@ impl Pages {
     }
 }
 
+/// The site speaks no https, so an https icon of another origin is only in the
+/// unit test of the rule.
 #[test]
-fn a_page_icon_comes_only_from_its_own_origin() {
+fn an_http_icon_of_another_origin_is_neither_asked_for_nor_shown() {
     let mut pages = Pages::open(
         "page-icon",
         &[
@@ -188,8 +190,14 @@ fn a_page_icon_comes_only_from_its_own_origin() {
                 "<script>document.write(`<link rel=icon href=http://localhost:${location.port}/jpeg>`);
                 onload = () => say('loaded')</script><title>Other</title>",
             ),
+            ("/near", "<title>Near</title><link rel=icon href=/moved>"),
+            ("/moved", "!to /ico"),
+            ("/far", "<title>Far</title><link rel=icon href=/away>"),
+            ("/away", "!to localhost:/gif"),
             ICONS[0],
             ICONS[1],
+            ICONS[2],
+            ICONS[3],
         ],
     );
     pages.wait_icons("the icon on the tab", |icons| icons == 1);
@@ -198,10 +206,25 @@ fn a_page_icon_comes_only_from_its_own_origin() {
     pages.hear_exactly("loaded");
     pages.app.wait_element("AXButton", "Other");
     pages.wait_icons("no icon of another origin", |icons| icons == 0);
+    // A redirect that stays on the origin is followed, one that leaves it
+    // for http is not.
+    pages.app.key("cmd-l");
+    pages.go_to("/near");
+    pages.app.wait_element("AXButton", "Near");
+    pages.wait_icons("the icon behind a redirect", |icons| icons == 1);
+    pages.app.key("cmd-l");
+    pages.go_to("/far");
+    pages.hear_exactly("get /away");
+    pages.app.wait_element("AXButton", "Far");
+    pages.wait_icons("no icon behind it", |icons| icons == 0);
+    pages.app.key("cmd-l");
+    pages.go_to("/");
+    pages.wait_icons("the icon again", |icons| icons == 1);
     pages.heard.extend(pages.site.heard());
-    // Chromium itself asks once; Cate asks for no icon it would not paint.
-    let asked = pages.heard.iter().filter(|line| *line == "get /jpeg");
-    assert_eq!(asked.count(), 1);
+    // Not even Chromium's own look for the icon reaches them.
+    let asked = |path: &str| pages.heard.iter().filter(|line| *line == path).count();
+    assert_eq!(asked("get /jpeg"), 0);
+    assert_eq!(asked("get /gif"), 0);
 }
 
 #[test]
