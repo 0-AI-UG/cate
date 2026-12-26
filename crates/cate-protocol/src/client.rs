@@ -22,7 +22,7 @@ pub struct HelloInfo {
     pub workspace: Option<String>,
     /// The acceptor's reason for not serving that workspace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub refused: Option<crate::workspaces_rpc::WorkspaceRefusal>,
+    pub refused: Option<Box<crate::workspaces_rpc::WorkspaceRefusal>>,
 }
 impl From<crate::VersionInfo> for HelloInfo {
     fn from(version: crate::VersionInfo) -> Self {

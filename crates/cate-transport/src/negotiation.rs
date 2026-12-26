@@ -71,7 +71,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Greeting<S> {
         deadline: Instant,
     ) -> io::Result<()> {
         let version = HelloInfo {
-            refused,
+            refused: refused.map(Box::new),
             ..self.local.clone().into()
         };
         within(handshake_deadline(deadline), async {
@@ -399,7 +399,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> NegotiatedConnection<S> {
             writer.flush().await?;
             let peer = read_peer_hello(&mut reader).await?;
             if let Some(refusal) = peer.refused {
-                return Err(io::Error::other(refusal));
+                return Err(io::Error::other(*refusal));
             }
             if peer.client.is_some()
                 || peer.bulk.is_some()

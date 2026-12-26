@@ -23,8 +23,6 @@ pub(crate) use tunnel::open_tunnel;
 const MAX_CONNECTIONS: usize = 64;
 
 /// Where the connections into a workspace come from.
-// Built by the machine's daemon.
-#[allow(dead_code)]
 pub(crate) enum Arrivals {
     /// Accepted on the workspace's own socket.
     Socket,
@@ -33,8 +31,6 @@ pub(crate) enum Arrivals {
 }
 
 /// A connection the machine accepted and answered.
-// Built by the machine's daemon.
-#[allow(dead_code)]
 pub(crate) struct Answered {
     pub(crate) connection: NegotiatedConnection<UnixStream>,
     pub(crate) peer: Option<crate::workspace::HookPeer>,

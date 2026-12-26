@@ -83,8 +83,6 @@ mod workspace_notifications;
 #[cfg(unix)]
 mod workspace_runtime;
 #[cfg(unix)]
-// The machine's list of workspaces runs each one here.
-#[cfg_attr(not(test), allow(dead_code))]
 mod workspace_thread;
 pub(crate) use workspace::TerminalWork;
 #[cfg(unix)]
@@ -106,9 +104,12 @@ mod direct_network;
 #[cfg(unix)]
 mod local_runtime;
 #[cfg(unix)]
+mod machine_daemon;
+#[cfg(unix)]
 mod machine_runtime;
 #[cfg(unix)]
-#[cfg_attr(not(test), allow(dead_code))]
+pub use machine_daemon::{ComposeWorkspace, Composing, MachineDaemon};
+#[cfg(unix)]
 mod machine_socket;
 #[cfg(unix)]
 mod repository;
@@ -143,6 +144,10 @@ pub struct EngineConfig {
     browser_passwords: Option<std::sync::Arc<browser_passwords::PasswordStore>>,
     #[cfg(target_os = "macos")]
     bonjour_helper: Option<std::path::PathBuf>,
+    /// Set for a workspace the machine serves: it takes a lease instead of
+    /// binding a socket of its own.
+    #[cfg(unix)]
+    machine_socket: Option<std::path::PathBuf>,
 }
 
 impl EngineConfig {
@@ -161,6 +166,8 @@ impl EngineConfig {
             browser_passwords: None,
             #[cfg(target_os = "macos")]
             bonjour_helper: None,
+            #[cfg(unix)]
+            machine_socket: None,
         })
     }
 

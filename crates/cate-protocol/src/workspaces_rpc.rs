@@ -1,6 +1,99 @@
 //! The workspaces of a machine, on the daemon's one socket.
+use crate::runtime_rpc::RunningWork;
 use serde::{Deserialize, Serialize};
 use std::fmt;
+
+crate::rpc::methods! {
+    include [Version: crate::api::Version];
+    List, LIST, "workspaces.list", () => WorkspaceList, Workspace, 5000;
+    Poll, POLL, "workspaces.poll", WorkspaceListCursor => WorkspaceList, Workspace, 30000;
+    Add, ADD, "workspaces.add", AddWorkspace => AddOutcome, Workspace, 10000;
+    Rename, RENAME, "workspaces.rename", RenameWorkspace => (), Workspace, 5000;
+    Remove, REMOVE, "workspaces.remove", RemoveWorkspace => (), Workspace, 30000;
+    Close, CLOSE, "workspaces.close", CloseWorkspace => (), Workspace, 30000;
+}
+
+/// The longest name of a workspace, in bytes.
+pub const MAX_WORKSPACE_NAME: usize = 255;
+/// The most workspaces a machine lists.
+pub const MAX_WORKSPACES: usize = 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkspaceList {
+    pub revision: u64,
+    pub workspaces: Vec<WorkspaceEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkspaceEntry {
+    pub id: String,
+    /// Its canonical root folder.
+    pub root: String,
+    pub name: String,
+    pub open: bool,
+    /// Milliseconds since the Unix epoch; 0 when it was never open.
+    pub last_opened_at: u64,
+    /// What runs in it now.
+    pub work: Vec<RunningWork>,
+    /// The devices in it now, each once.
+    pub devices: Vec<DeviceInWorkspace>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceInWorkspace {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceListCursor {
+    pub revision: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AddWorkspace {
+    pub root: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "camelCase", deny_unknown_fields)]
+pub enum AddOutcome {
+    /// Listed now, or already.
+    Added {
+        id: String,
+    },
+    Refused {
+        refusal: WorkspaceRefusal,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenameWorkspace {
+    pub id: String,
+    pub name: String,
+}
+
+/// Take a workspace off the list; its data stays on disk. An open one is a
+/// conflict unless `stop` closes it first.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RemoveWorkspace {
+    pub id: String,
+    pub stop: bool,
+}
+
+/// Close it for everyone and end everything it runs.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CloseWorkspace {
+    pub id: String,
+}
 
 /// A workspace's identity on its machine: 32 lowercase hex digits.
 pub fn valid_workspace_id(id: &str) -> bool {

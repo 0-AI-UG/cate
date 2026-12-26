@@ -259,16 +259,58 @@ impl WorkspaceStartupRegistry {
         self.validate_guard(paths)?;
         fs::remove_file(paths.socket())
     }
+    /// The lease of a workspace the machine's daemon opens, which has no
+    /// socket of its own. Held exclusively: neither a second lease nor a
+    /// process of this folder's own socket can serve it meanwhile. Call after
+    /// checking capacity while this registry guard is held.
+    pub fn lease(&self, paths: &WorkspacePaths) -> io::Result<PrivateFileLock> {
+        self.validate_guard(paths)?;
+        let lease = PrivateFileLock::try_acquire(
+            &paths.directory().join(ACTIVITY),
+            FileLockMode::Exclusive,
+        )
+        .map_err(|error| match error.kind() {
+            io::ErrorKind::WouldBlock => io::Error::new(
+                io::ErrorKind::AddrInUse,
+                "another process serves this workspace",
+            ),
+            _ => error,
+        })?;
+        // Nobody holds the folder, so a socket left there has no owner.
+        match fs::symlink_metadata(paths.socket()) {
+            Ok(left) if left.file_type().is_socket() => fs::remove_file(paths.socket())?,
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        self.record(
+            paths,
+            RootRecord {
+                format: 1,
+                root: paths.workspace().as_os_str().as_bytes().to_vec(),
+                socket: None,
+            },
+        )?;
+        Ok(lease)
+    }
+
     /// Call after checking capacity and binding while this registry guard is held.
     pub fn register(&self, paths: &WorkspacePaths) -> io::Result<PrivateFileLock> {
         self.validate_guard(paths)?;
         let lease =
             PrivateFileLock::try_acquire(&paths.directory().join(ACTIVITY), FileLockMode::Shared)?;
-        let expected = RootRecord {
-            format: 2,
-            root: paths.workspace().as_os_str().as_bytes().to_vec(),
-            socket: Some(SocketIdentity::read(paths)?),
-        };
+        self.record(
+            paths,
+            RootRecord {
+                format: 2,
+                root: paths.workspace().as_os_str().as_bytes().to_vec(),
+                socket: Some(SocketIdentity::read(paths)?),
+            },
+        )?;
+        Ok(lease)
+    }
+
+    fn record(&self, paths: &WorkspacePaths, expected: RootRecord) -> io::Result<()> {
         let mut store = JsonStore::new(
             &paths.directory().join(ROOT_RECORD),
             MAX_RECORD_BYTES,
@@ -288,7 +330,7 @@ impl WorkspaceStartupRegistry {
                 ));
             }
         }
-        Ok(lease)
+        Ok(())
     }
 }
 

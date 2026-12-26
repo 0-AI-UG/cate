@@ -3,15 +3,61 @@
 //! the daemon's stop. One workspace is open on it for now.
 use crate::{
     DocumentTask, EngineConfig, LocalDeviceRegistry, LocalServeReport, RuntimeEndpoint,
+    runtime_rpc::running_work,
     server::Arrivals,
     workspace_runtime::{Driven, Hosting, Workspace},
 };
-use cate_protocol::runtime_rpc::RuntimeStopped;
+use cate_protocol::{
+    runtime_rpc::{RunningWork, RuntimeStopped},
+    workspaces_rpc::DeviceInWorkspace,
+};
 use std::{future::Future, io, sync::Arc, time::Duration};
+use tokio::sync::watch;
 
 /// How long the runtime waits once its last client left on purpose: a beat
 /// that lets a window closing with others settle.
 const LEFT_GRACE: Duration = Duration::from_secs(2);
+
+/// What an open workspace tells the machine's list.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Activity {
+    pub(crate) work: Vec<RunningWork>,
+    pub(crate) devices: Vec<DeviceInWorkspace>,
+}
+
+/// Running work has no change event, so it is read again while the workspace
+/// is open.
+const ACTIVITY_POLL: Duration = Duration::from_millis(500);
+
+async fn report(
+    activity: Option<watch::Sender<Activity>>,
+    departures: crate::workspace::Departures,
+    trust: crate::TrustHandle,
+    document: crate::DocumentHandle,
+) {
+    let Some(activity) = activity else {
+        return std::future::pending().await;
+    };
+    loop {
+        let devices = departures
+            .devices()
+            .into_iter()
+            .map(|(id, name)| DeviceInWorkspace { id, name })
+            .collect();
+        // A workspace too busy to say keeps what it said last.
+        let work = running_work(&trust, &document).await.ok();
+        activity.send_if_modified(|last| {
+            let next = Activity {
+                work: work.unwrap_or_else(|| last.work.clone()),
+                devices,
+            };
+            let changed = *last != next;
+            *last = next;
+            changed
+        });
+        tokio::time::sleep(ACTIVITY_POLL).await;
+    }
+}
 
 pub(crate) struct Machine {
     pub(crate) direct: crate::direct_network::DirectNetworkOwner,
@@ -62,6 +108,7 @@ impl Machine {
         self,
         mut workspace: Workspace,
         arrivals: Arrivals,
+        listing: Option<watch::Sender<Activity>>,
         shutdown: impl Future<Output = Option<RuntimeStopped>>,
         idle_grace: Option<Duration>,
     ) -> io::Result<LocalServeReport> {
@@ -111,6 +158,12 @@ impl Machine {
         let service_power = power.handle();
         let mut power_state = service_power.subscribe();
         let departures = crate::workspace::Departures::new();
+        let report = report(
+            listing,
+            departures.clone(),
+            workspace.trust.handle(),
+            workspace.document.handle.clone(),
+        );
         let mut left_on_purpose = departures.left_on_purpose();
         let idle = async move {
             let Some(grace) = idle_grace else {
@@ -176,6 +229,9 @@ impl Machine {
             },
             checkout_clients,
         );
+        // Network access belongs to the folder's own socket until it belongs
+        // to the machine.
+        let direct = (!endpoint.machine_hosted()).then_some(direct);
         let DocumentTask { task, .. } = &mut workspace.document;
         let mut driven = Driven::default();
         let mut idle_failure = None;
@@ -185,7 +241,7 @@ impl Machine {
                 devices,
                 resources,
                 Some(callers),
-                Some(direct),
+                direct,
                 services,
                 async {
                     tokio::select! {
@@ -193,6 +249,7 @@ impl Machine {
                         _ = update_requested.changed() => return update_requested.borrow_and_update().clone(),
                         result = idle => { idle_failure = result.err(); },
                         ended = drivers.run(task) => { driven = ended; },
+                        () = report => {},
                     }
                     None
                 },

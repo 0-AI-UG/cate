@@ -2671,7 +2671,7 @@ impl TrustHandle {
                     // when the explicit native caller supplied stale ones.
                     spec.environment.insert(
                         OsString::from("CATE_SOCKET"),
-                        inner._endpoint.paths().socket().into_os_string(),
+                        inner._endpoint.caller_socket().as_os_str().to_owned(),
                     );
                     spec.environment
                         .insert(OsString::from("CATE_TOKEN"), OsString::from(token.as_str()));
