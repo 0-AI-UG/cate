@@ -111,6 +111,32 @@ pub(crate) fn stage(
     })
 }
 
+/// The bundle staged in `directory` with another build of the desktop in it.
+/// Its other programs stay the files they are, so macOS checks only this one.
+pub(crate) fn with_program(directory: &Path, binary: &Path) -> Result<Option<PathBuf>> {
+    let bundle = directory.join("Cate Dev.app");
+    let executable = bundle.join("Contents/MacOS/cate-desktop");
+    let source = directory.join("program");
+    let built = fs::read(binary)?;
+    if !executable.is_file() {
+        return Ok(None);
+    }
+    if fs::read(&source).is_ok_and(|staged| staged == built) {
+        return Ok(Some(executable));
+    }
+    let _ = fs::remove_file(&source);
+    fs::remove_file(&executable)?;
+    fs::write(&executable, &built)?;
+    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700))?;
+    sign(&bundle)?;
+    run(Command::new("/usr/bin/codesign")
+        .args(["--verify", "--strict"])
+        .arg(&bundle))?;
+    // Signing changes the program, so what it was made from is kept beside it.
+    fs::copy(binary, source)?;
+    Ok(Some(executable))
+}
+
 fn sign(path: &Path) -> Result {
     run(Command::new("/usr/bin/codesign")
         .args(["--force", "--sign", "-"])
