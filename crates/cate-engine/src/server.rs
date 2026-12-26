@@ -2,7 +2,10 @@ use crate::{
     BulkResourceError, BulkResources, BulkSession, LocalClient, LocalDeviceRegistry,
     RuntimeEndpoint, direct_network::DirectNetworkOwner,
 };
-use cate_protocol::{Compatibility, MethodSpec, Reply, VersionInfo, runtime_rpc::RuntimeStopped};
+use cate_protocol::{
+    Compatibility, MethodSpec, Reply, VersionInfo, runtime_rpc::RuntimeStopped,
+    workspaces_rpc::WorkspaceRefusal,
+};
 use cate_transport::{
     Admission, BulkChannel, BulkTransferLimits, NegotiatedConnection, RpcRequest, RpcResponse,
     RpcService, RpcSession,
@@ -15,7 +18,8 @@ use tokio::task::JoinSet;
 mod direct;
 mod tunnel;
 pub(crate) use direct::{
-    DirectEndpoint, revoke_stored_grant, same_network_problem, supports_managed_direct_bind,
+    Arrival, DirectEndpoint, NetworkPeer, revoke_stored_grant, same_network_problem,
+    supports_managed_direct_bind,
 };
 pub use direct::{DirectPairingInvitation, DirectRuntimeAccess};
 pub(crate) use tunnel::open_tunnel;
@@ -27,7 +31,14 @@ pub(crate) enum Arrivals {
     /// Accepted on the workspace's own socket.
     Socket,
     /// Handed over by the machine, which answered their hello to route them.
-    Machine(mpsc::Receiver<Answered>),
+    Machine(mpsc::Receiver<Handed>),
+}
+
+/// A connection the machine routed into this workspace.
+pub(crate) enum Handed {
+    Local(Box<Answered>),
+    /// A paired device whose hello named it.
+    Network(Box<NetworkPeer>),
 }
 
 /// A connection the machine accepted and answered.
@@ -39,6 +50,7 @@ pub(crate) struct Answered {
 enum Arrived {
     Stream(UnixStream),
     Answered(Box<Answered>),
+    Network(Box<NetworkPeer>),
 }
 
 impl Arrivals {
@@ -46,7 +58,8 @@ impl Arrivals {
         match self {
             Self::Socket => endpoint.accept().await.map(Arrived::Stream),
             Self::Machine(handed) => match handed.recv().await {
-                Some(answered) => Ok(Arrived::Answered(Box::new(answered))),
+                Some(Handed::Local(answered)) => Ok(Arrived::Answered(answered)),
+                Some(Handed::Network(peer)) => Ok(Arrived::Network(peer)),
                 // The machine closes a workspace through its shutdown.
                 None => std::future::pending().await,
             },
@@ -93,11 +106,11 @@ impl LocalServeReport {
 
 // Handler and writer tasks retain this wrapper even if their supervisor is
 // cancelled. Do not release the workspace endpoint before those tasks drop.
-struct LeasedService<H> {
-    _endpoint: Arc<RuntimeEndpoint>,
+struct LeasedService<H, L = RuntimeEndpoint> {
+    _endpoint: Arc<L>,
     service: Arc<H>,
 }
-impl<H: RpcService> RpcService for LeasedService<H> {
+impl<H: RpcService, L: Send + Sync + 'static> RpcService for LeasedService<H, L> {
     fn methods(&self) -> &'static [MethodSpec] {
         self.service.methods()
     }
@@ -291,12 +304,24 @@ impl RuntimeEndpoint {
             let factory = factory.clone();
             tokio::spawn(direct.serve(
                 move |listener, stop| {
-                    tokio::spawn(listener.serve(
-                        endpoint.clone(),
-                        resources.clone(),
-                        factory.clone(),
-                        stop,
-                    ))
+                    let (endpoint, resources, factory) =
+                        (endpoint.clone(), resources.clone(), factory.clone());
+                    let host = move |arrival: Arrival, stopped| {
+                        let (endpoint, resources, factory) =
+                            (endpoint.clone(), resources.clone(), factory.clone());
+                        async move {
+                            // Its listener is this workspace's alone.
+                            if arrival
+                                .workspace()
+                                .is_some_and(|named| named != endpoint.paths().runtime_id())
+                            {
+                                return arrival.refuse(WorkspaceRefusal::NotListed).await;
+                            }
+                            let peer = arrival.admit().await?;
+                            peer.serve(endpoint, resources, factory, stopped).await
+                        }
+                    };
+                    tokio::spawn(listener.serve(host, stop))
                 },
                 stopped.clone(),
             ))
@@ -350,6 +375,15 @@ impl RuntimeEndpoint {
                         drop(arrived);
                         continue;
                     }
+                    let arrived = match arrived {
+                        Arrived::Network(peer) => {
+                            let resources = resources.clone().expect("workspace resources");
+                            let (endpoint, factory) = (self.clone(), factory.clone());
+                            peers.spawn(peer.serve(endpoint, resources, factory, stopped.clone()));
+                            continue;
+                        }
+                        arrived => arrived,
+                    };
                     let arrival = match &resources {
                         Some(resources) => match resources.arrival() {
                             Some(arrival) => Some(arrival),
@@ -375,6 +409,7 @@ impl RuntimeEndpoint {
                                     (connection, peer)
                                 }
                                 Arrived::Answered(answered) => (answered.connection, answered.peer),
+                                Arrived::Network(_) => unreachable!("served above"),
                             };
                             if (connection.peer_bulk().is_some() || connection.peer_tunnel().is_some()) && (resources.is_none() || connection.compatibility()!=Compatibility::Compatible) {
                                 return Err(io::Error::new(io::ErrorKind::Unsupported,"resource channel unavailable for this mode/version"));

@@ -2816,12 +2816,14 @@ mod tests {
             .unwrap();
             let mut next = request.clone();
             next.operation = 2;
+            let line = trust.fill_worker_line();
             assert!(matches!(
                 sessions.launch(next.clone()).await,
                 Err(TerminalSessionError::Busy)
             ));
             assert_eq!(sessions.snapshot().unwrap()[0].launch_operation, 1);
             assert_eq!(sessions.launch(request.clone()).await.unwrap(), refused);
+            drop(line);
             release.send(()).unwrap();
             busy.await.unwrap().unwrap();
             let started = sessions.launch(next.clone()).await.unwrap();

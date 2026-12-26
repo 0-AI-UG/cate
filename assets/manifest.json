@@ -1114,6 +1114,14 @@
       "license_sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57"
     },
     {
+      "path": "assets/icons/lucide/waypoints.svg",
+      "sha256": "97f4eefc2548f3886749778befcdfb0620c8d9619799cbe3f1d2bb566b67dea9",
+      "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.43.0/icons/waypoints.svg",
+      "license": "ISC AND MIT",
+      "license_file": "assets/licenses/lucide-1.43.0.txt",
+      "license_sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57"
+    },
+    {
       "path": "assets/icons/lucide/wrench.svg",
       "sha256": "b5f3bf792743edb9e81b543dd1b13ccc26d3afe1d33500a1cd8dee2e052d6197",
       "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.43.0/icons/wrench.svg",

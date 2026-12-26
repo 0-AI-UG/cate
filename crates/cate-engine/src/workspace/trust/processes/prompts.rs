@@ -26,6 +26,8 @@ const ANSWER_MAX: Duration = Duration::from_secs(2);
 const BRACKETED_WAIT: Duration = Duration::from_secs(2);
 /// How long the agent may take no byte of a paste.
 const PASTE_STALL: Duration = Duration::from_secs(5);
+/// Most a prompt waits until what its agent shares with editors is on disk.
+const SHARED_WAIT: Duration = Duration::from_secs(3);
 
 /// Room for `MAX_PROMPT_FILES` paths of 400 bytes.
 const MAX_FILE_CONTEXT_BYTES: usize = 8 * 1024;
@@ -77,9 +79,13 @@ pub(super) struct Queue {
     text_files: bool,
     attachment_checkout: Option<String>,
     opencode_admitted: bool,
-    /// The relation context automatic delivery last sent in this
-    /// conversation (legacy `delivered`).
-    pub(super) relation_delivered: Option<String>,
+    /// Editors share their files with the agent, so each prompt waits until
+    /// they are written.
+    shares_files: bool,
+    /// The prompt they were written for.
+    prepared: Option<u64>,
+    /// Since when a prompt waits for that.
+    unprepared: Option<Instant>,
 }
 
 enum Delivery {
@@ -471,6 +477,13 @@ impl Queue {
             && idle
             && let Some(head) = self.items.first()
         {
+            if self.shares_files && self.prepared != Some(head.id) {
+                let since = *self.unprepared.get_or_insert(now);
+                if now.duration_since(since) < SHARED_WAIT {
+                    return;
+                }
+            }
+            self.unprepared = None;
             let mut text = head.text.replace("\r\n", "\n");
             if self.file_route == FileRoute::Typed
                 && let Some(files) = self.files.get(&head.id)
@@ -581,6 +594,18 @@ impl Queue {
             Some(Delivery::Paste { .. } | Delivery::Enter { .. }) => self.fail(false),
             current => self.delivery = current,
         }
+    }
+
+    /// Whether editors share files with the agent now, and the prompt that
+    /// goes next while they are not written for it.
+    pub(super) fn share_files(&mut self, shares: bool) -> Option<u64> {
+        self.shares_files = shares;
+        let head = self.items.first().filter(|_| shares)?;
+        (self.delivery.is_none() && self.prepared != Some(head.id)).then_some(head.id)
+    }
+
+    pub(super) fn files_written(&mut self, prompt: u64) {
+        self.prepared = Some(prompt);
     }
 
     fn heads_slash_command(&self) -> bool {

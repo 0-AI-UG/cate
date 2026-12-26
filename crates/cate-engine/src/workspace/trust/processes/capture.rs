@@ -369,11 +369,13 @@ mod tests {
                         environment_program: "/usr/bin/env".into(),
                         timeout: MAX_CAPTURE_TIME,
                     };
+                    let line = trust.fill_worker_line();
                     assert!(matches!(
                         sessions.capture_login_environment(request.clone()).await,
                         Err(crate::TerminalSessionError::Busy)
                     ));
                     assert!(sessions.login_capture_status().unwrap().is_none());
+                    drop(line);
                     release.send(()).unwrap();
                     blocking.await.unwrap().unwrap();
                     trust

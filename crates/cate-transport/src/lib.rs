@@ -24,7 +24,7 @@ pub use relay::mux as relay_mux;
 pub use relay::pairing::{RelayPairingAttempt, accept_relay_pairing, pair_relay};
 pub use relay::{
     RelayStream, accept_relay, accept_relay_mux, connect_relay, connect_relay_bulk,
-    connect_relay_mux, forward_relay,
+    connect_relay_mux, forward_relay, greet_relay, greet_relay_mux,
 };
 pub mod machine;
 pub mod push;

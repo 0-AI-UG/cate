@@ -22,7 +22,7 @@ pub(super) fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
     }
 }
 
-fn area(id: &str, title: &str, rect: Rect) -> CanvasItem {
+pub(super) fn area(id: &str, title: &str, rect: Rect) -> CanvasItem {
     CanvasItem::Area {
         id: AreaId::new(id).unwrap(),
         area: CanvasArea {
@@ -34,7 +34,7 @@ fn area(id: &str, title: &str, rect: Rect) -> CanvasItem {
     }
 }
 
-fn note(id: &str, text: &str, rect: Rect, author: Option<&str>) -> CanvasItem {
+pub(super) fn note(id: &str, text: &str, rect: Rect, author: Option<&str>) -> CanvasItem {
     CanvasItem::Note {
         id: NoteId::new(id).unwrap(),
         note: CanvasNote {
@@ -47,14 +47,14 @@ fn note(id: &str, text: &str, rect: Rect, author: Option<&str>) -> CanvasItem {
 
 impl App {
     /// The only canvas of the workspace.
-    fn only_canvas(&self) -> CanvasId {
+    pub(super) fn only_canvas(&self) -> CanvasId {
         let document = self.document();
         let mut canvases = document.canvases.into_keys();
         canvases.next().expect("a canvas")
     }
 
     /// Another client puts these on the canvas.
-    fn put_on_canvas(&mut self, items: Vec<CanvasItem>) {
+    pub(super) fn put_on_canvas(&mut self, items: Vec<CanvasItem>) {
         let canvas = self.only_canvas();
         let add = |item| Operation::AddItem {
             canvas: canvas.clone(),
@@ -97,8 +97,10 @@ fn areas_and_notes_scale_as_a_whole_with_the_canvas() {
     let mut app = App::start("areas-zoom", &[], None);
     let chrome = empty_canvas(&mut app);
     app.put_on_canvas(vec![
-        area("api", "API", rect(40.0, 60.0, 460.0, 380.0)),
-        area("nested", "Tests", rect(60.0, 240.0, 300.0, 180.0)),
+        // No port of these comes to lie under the pointer that scrolls the
+        // canvas, where it would show raised.
+        area("api", "API", rect(40.0, 60.0, 460.0, 340.0)),
+        area("nested", "Tests", rect(60.0, 240.0, 300.0, 140.0)),
         note(
             "todo",
             "- use pnpm\n- a line that is too long for the note, so it goes on below",
@@ -222,7 +224,8 @@ fn an_area_goes_around_the_selection_and_moves_with_all_it_holds() {
         // The left edge: dragging the far corner would leave the window at 200%.
         // Inside the left edge and its border, which scale with the canvas.
         // Dragging the far corner would leave the window at 200%.
-        let edge = (shown.x + 3.0 * scale, shown.center().1);
+        // Above the port that sits halfway down it.
+        let edge = (shown.x + 3.0 * scale, shown.y + shown.height / 4.0);
         app.carry(edge, (-40.0 * scale, 0.0));
         let grown = app.wait_canvas("the area to grow", |canvas| canvas.areas != moved.areas);
         assert_eq!(

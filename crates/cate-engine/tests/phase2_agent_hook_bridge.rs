@@ -2,6 +2,8 @@
 
 #[path = "phase2_agent_hook_bridge/claude_bash.rs"]
 mod claude_bash;
+#[path = "phase2_agent_hook_bridge/connected_context.rs"]
+mod connected_context;
 #[path = "phase2_agent_hook_bridge/hook_subscription.rs"]
 mod hook_subscription;
 #[path = "phase2_agent_hook_bridge/opencode_child.rs"]
@@ -82,7 +84,10 @@ impl Peer {
             assert_eq!(observed, id);
             match reply {
                 Reply::Ok(value) => return M::decode_output(value).unwrap(),
-                Reply::Error(error) if error.code == RpcErrorCode::ResourceExhausted => {
+                Reply::Error(error)
+                    if error.code == RpcErrorCode::ResourceExhausted
+                        || error.message == "text owner busy" =>
+                {
                     sleep(Duration::from_millis(100)).await;
                 }
                 other => panic!("{} rejected: {other:?}", M::SPEC.name),
@@ -350,7 +355,6 @@ fn status(snapshot: &agent::ActivitySnapshot, target: &api::TerminalResource) ->
 
 struct BridgeObservation {
     after_permission: AgentStatus,
-    context_delivery: Option<[agent::ActivityEntry; 2]>,
 }
 
 async fn probe_permission_bridge(
@@ -506,7 +510,7 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact permission_br
         assert_eq!(complete.turn_completions.len(), 1);
         assert_eq!(complete.turn_completions[0].terminal, target);
 
-        let context_delivery = if queue_follow_up {
+        if queue_follow_up {
             let path = workspace.join(ATTACHED_FILE);
             fs::write(&path, ATTACHED_CONTENT).unwrap();
             let queue = peer.call::<agent::TerminalPrompts>(&target).await;
@@ -541,19 +545,13 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact permission_br
             wait_for_file(&workspace.join("attached-stop-replied")).await;
             let after_delivery = peer.call::<agent::Activity>(&()).await;
             assert_eq!(status(&after_delivery, &target), AgentStatus::Idle);
-            Some([
-                activity_entry(&complete, &target).clone(),
-                activity_entry(&after_delivery, &target).clone(),
-            ])
-        } else {
-            None
-        };
+        }
 
         fs::write(workspace.join("retire-codex"), b"").unwrap();
         drop(peer);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
-        BridgeObservation { after_permission, context_delivery }
+        BridgeObservation { after_permission }
     })
     .await
     .expect("disposable native Codex permission bridge did not finish")
@@ -578,27 +576,6 @@ async fn return_during_permission_config_read_settles_the_wait_for_that_turn() {
 #[tokio::test]
 async fn generated_native_prompt_bridge_returns_attachment_context_only_for_the_admitted_submit() {
     probe_permission_bridge(false, true).await;
-}
-
-fn context_sent_at(entry: agent::ActivityEntry) -> Option<u64> {
-    let wire = serde_json::to_value(entry).unwrap();
-    wire.get("context_sent_at")
-        .or_else(|| wire.get("contextSentAt"))
-        .and_then(Value::as_u64)
-}
-
-#[tokio::test]
-#[ignore = "gap: agent-panel-context-sent-time"]
-async fn refreshing_native_agent_activity_reports_when_context_was_delivered() {
-    let [before, after] = probe_permission_bridge(false, true)
-        .await
-        .context_delivery
-        .unwrap();
-    assert_eq!(context_sent_at(before), None);
-    assert!(
-        context_sent_at(after).is_some_and(|time| time > 0),
-        "refreshed activity has no context delivery timestamp after the generated bridge handed the agent the context"
-    );
 }
 
 #[tokio::test]

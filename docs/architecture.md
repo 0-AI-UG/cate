@@ -56,7 +56,7 @@ browsers and reviews on a shared canvas. Three ideas shape everything:
 | **Document** | The shared structure of a workspace; changed only through **operations** |
 | **Panel** | A record in the document, drawn by each shell's own view; an area or note lies on a canvas beside panels |
 | **Session** | The live state and behaviour behind a panel, in the runtime |
-| **Relation** | A line a person drew, along which context flows to a panel |
+| **Relation** | A line a person drew, along which context flows between panels, notes and areas |
 | **RPC method** | A typed runtime call or stream, declared once in the protocol |
 | **Client feature** | Something only some clients can do, from one closed list |
 | **Transport** | How a client reaches a runtime: local socket, machine (SSH, WSL) or network |
@@ -260,8 +260,8 @@ reports success, and a gate that is not implemented fails.
   live in the runtime. Agent control never takes a person's input or focus.
 - Every prompt to an agent takes one path, whoever sends it. Once sent, the
   runtime owns it and its outcome is state.
-- A panel's context is compiled when its prompt goes, from what flows to it
-  through relations. Position connects nothing.
+- A panel's context is compiled when its prompt goes, from what relations lead
+  to it. Position connects nothing, and no agent passes context on by itself.
 - The canvas world is laid out as at 100% and scaled as a whole (`in_world`).
 - What an agent edited comes from snapshots of its checkout during its tool
   calls. What Cate cannot know is marked as such, never guessed.

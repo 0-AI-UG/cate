@@ -370,7 +370,7 @@ async fn installed_codex_authenticates_its_native_session_hook() {
         let terminal = TerminalResource { terminal, session };
         // Only the reviewed SessionStart hook can move the launched Codex
         // terminal from Unknown to Idle before the Responses turn completes.
-        let started = agent_rpc::ActivityEntry {
+        let started = agent_rpc::ActivityEntry { context_pending: false, context_sent_at: None,
             session: terminal.session.clone(),
             terminal: terminal.terminal,
             provider: AgentProvider::Codex,

@@ -10,7 +10,8 @@ pub use arrange::{ArrangedNode, CanvasArrangement, arrange_boxes};
 pub use cate_model::canvas::{ConnectionCurve, opposite};
 pub use mount_linger::MountLinger;
 pub use relations::{
-    CanvasRelation, facing_side, nearest_port, node_at_connection_end, port, takes_connection,
+    CanvasRelation, LineEnd, facing_side, nearest_port, node_at_connection_end, port,
+    takes_connection,
 };
 pub use resize::ResizeEdge;
 pub use shared_resize::{SharedBorderResize, SharedResizeMember};

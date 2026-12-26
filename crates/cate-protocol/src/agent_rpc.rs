@@ -39,6 +39,9 @@ crate::rpc::methods! {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ContextPreviewRequest {
     pub panel: cate_model::PanelId,
+    /// Also write it to a new draft in the panel's checkout, to open it.
+    #[serde(default)]
+    pub draft: bool,
 }
 
 /// The relation context the panel's graph makes, exactly as it is sent,
@@ -48,6 +51,9 @@ pub struct ContextPreviewRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ContextPreview {
     pub text: Option<String>,
+    /// The draft with it, when one was asked for.
+    #[serde(default)]
+    pub file: Option<cate_model::FilePath>,
 }
 
 pub const MAX_QUEUED_PROMPTS: usize = 16;
@@ -391,6 +397,12 @@ pub struct ActivityEntry {
     pub terminal: u64,
     pub provider: AgentProvider,
     pub status: AgentStatus,
+    /// What is connected to its panel goes with its next prompt.
+    #[serde(default)]
+    pub context_pending: bool,
+    /// When context last went with a prompt, in milliseconds since the epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_sent_at: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

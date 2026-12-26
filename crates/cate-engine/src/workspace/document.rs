@@ -66,15 +66,6 @@ const PANEL_CALLER_CLIENT: &str = "cate-panel-caller-owner";
 /// The author that turns a `once` relation context mode off after delivery.
 const AGENT_CONTEXT_CLIENT: &str = "cate-agent-context-owner";
 
-/// What a prompt's relation context is compiled from: the panel, the
-/// workspace root its editor paths are shown under, and the text automatic
-/// delivery last sent.
-pub(crate) struct RelationContextRequest {
-    pub panel: PanelId,
-    pub workspace_root: String,
-    pub delivered: Option<String>,
-}
-
 /// Plans one panel creation against the current document, given the next
 /// counter of the reserved author (a fresh number for its IDs): the room it
 /// needs first, then the panel.
@@ -250,10 +241,7 @@ enum Command {
         Box<(AgentCaptionScope, String)>,
         oneshot::Sender<Result<(), CommandError>>,
     ),
-    ConsumeRelationContext(
-        Box<RelationContextRequest>,
-        oneshot::Sender<Result<Option<String>, CommandError>>,
-    ),
+    EndOnceContext(PanelId, oneshot::Sender<Result<(), CommandError>>),
     BrowserTitle(
         Box<LeasedPageTitle>,
         oneshot::Sender<Result<(), CommandError>>,
@@ -729,14 +717,11 @@ impl DocumentHandle {
         receive.await.map_err(|_| CommandError::Stopped)?
     }
 
-    /// The armed relation context for the panel's prompt, compiled from the
-    /// document as it is now; a `once` mode turns off once it is taken.
-    pub(crate) async fn consume_relation_context(
-        &self,
-        request: RelationContextRequest,
-    ) -> Result<Option<String>, CommandError> {
+    /// Turns the panel's `once` context off after it went with a prompt. A
+    /// mode picked meanwhile stays.
+    pub(crate) async fn end_once_context(&self, panel: PanelId) -> Result<(), CommandError> {
         let (reply, receive) = oneshot::channel();
-        self.enqueue_mutation(Command::ConsumeRelationContext(Box::new(request), reply))?;
+        self.enqueue_mutation(Command::EndOnceContext(panel, reply))?;
         receive.await.map_err(|_| CommandError::Stopped)?
     }
 
@@ -1420,53 +1405,31 @@ impl Owner {
         Ok(())
     }
 
-    fn consume_relation_context(
-        &mut self,
-        request: &RelationContextRequest,
-    ) -> Result<Option<String>, CommandError> {
-        use cate_model::relations::{RelationContextMode, armed_relation_context};
-        let document = &self.state.document;
-        let Some(text) = armed_relation_context(
-            document,
-            &request.panel,
-            &request.workspace_root,
-            request.delivered.as_deref(),
-        ) else {
-            return Ok(None);
-        };
-        if document
-            .panels
-            .get(&request.panel)
-            .is_some_and(|panel| RelationContextMode::of(panel) == RelationContextMode::Once)
-        {
-            let client = ClientId::new(AGENT_CONTEXT_CLIENT).expect("valid reserved client ID");
-            let counter = self
-                .state
-                .clients
-                .get(&client)
-                .copied()
-                .unwrap_or_default()
-                .checked_add(1)
-                .ok_or(CommandError::LimitExceeded)?;
-            self.apply(
-                DocumentMutation {
-                    epoch: self.epoch.clone(),
-                    base_sequence: self.state.sequence,
-                    key: OperationKey { client, counter },
-                    batch: Batch {
-                        operations: vec![Operation::SetRelationContextMode {
-                            id: request.panel.clone(),
-                            mode: RelationContextMode::Off,
-                        }],
-                        discard: Default::default(),
-                    },
-                },
-                false,
-                false,
-                None,
-            )?;
+    fn end_once_context(&mut self, panel: PanelId) -> Result<(), CommandError> {
+        use cate_model::relations::RelationContextMode;
+        let mode = self.state.document.panels.get(&panel);
+        if mode.map(RelationContextMode::of) != Some(RelationContextMode::Once) {
+            return Ok(());
         }
-        Ok(Some(text))
+        let client = ClientId::new(AGENT_CONTEXT_CLIENT).expect("valid reserved client ID");
+        let known = self.state.clients.get(&client).copied();
+        let counter = known
+            .unwrap_or_default()
+            .checked_add(1)
+            .ok_or(CommandError::LimitExceeded)?;
+        let mutation = DocumentMutation {
+            epoch: self.epoch.clone(),
+            base_sequence: self.state.sequence,
+            key: OperationKey { client, counter },
+            batch: Batch {
+                operations: vec![Operation::SetRelationContextMode {
+                    id: panel,
+                    mode: RelationContextMode::Off,
+                }],
+                discard: Default::default(),
+            },
+        };
+        self.apply(mutation, false, false, None).map(|_| ())
     }
 
     fn apply_as_caller(&mut self, batch: Batch) -> Result<DocumentAck, CommandError> {
@@ -1756,10 +1719,8 @@ impl Owner {
                 error => CommandError::InvalidBatch(error.to_string()),
             })?;
         let (known, changed) = (&self.state.document, &next.document);
-        if !known.may_become(changed) {
-            return Err(CommandError::InvalidBatch(
-                "context flows into terminals and areas only".into(),
-            ));
+        if let Some(reason) = known.refuses(changed) {
+            return Err(CommandError::InvalidBatch(reason.into()));
         }
         let reserved = self.reserved_worktrees().is_some_and(|reserved| {
             known.worktrees != changed.worktrees
@@ -1977,8 +1938,8 @@ impl Owner {
                             if self.state.sequence > self.durable && self.problem.is_none() && due.is_none() { due = Some(Instant::now() + FLUSH_DELAY); }
                             let _ = reply.send(result);
                         }
-                        Some(Command::ConsumeRelationContext(request, reply)) => {
-                            let result = self.consume_relation_context(&request);
+                        Some(Command::EndOnceContext(panel, reply)) => {
+                            let result = self.end_once_context(panel);
                             if self.state.sequence > self.durable && self.problem.is_none() && due.is_none() { due = Some(Instant::now() + FLUSH_DELAY); }
                             let _ = reply.send(result);
                         }

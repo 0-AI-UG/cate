@@ -108,7 +108,11 @@ mod machine_daemon;
 #[cfg(unix)]
 mod machine_runtime;
 #[cfg(unix)]
-pub use machine_daemon::{ComposeWorkspace, Composing, MachineDaemon};
+mod network_home;
+#[cfg(unix)]
+pub use machine_daemon::folders::reply as folder_reply;
+#[cfg(unix)]
+pub use machine_daemon::{ComposeWorkspace, Composing, MachineDaemon, MachineReady};
 #[cfg(unix)]
 mod machine_socket;
 #[cfg(unix)]
@@ -147,7 +151,7 @@ pub struct EngineConfig {
     /// Set for a workspace the machine serves: it takes a lease instead of
     /// binding a socket of its own.
     #[cfg(unix)]
-    machine_socket: Option<std::path::PathBuf>,
+    machine: Option<machine_runtime::MachineLink>,
 }
 
 impl EngineConfig {
@@ -167,7 +171,7 @@ impl EngineConfig {
             #[cfg(target_os = "macos")]
             bonjour_helper: None,
             #[cfg(unix)]
-            machine_socket: None,
+            machine: None,
         })
     }
 

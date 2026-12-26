@@ -176,11 +176,16 @@ impl WorkspaceCanvas {
 
     /// How a selected item stands out.
     fn item_glow(&self, item: &CanvasItemId, cx: &App) -> Vec<BoxShadow> {
-        if self.dock_state.items.selected.contains(item) {
-            NodeEmphasis::Selected.glow(cx.theme().primary)
+        let emphasis = if self.takes_drop(item) {
+            NodeEmphasis::DropTarget
+        } else if self.dock_state.items.selected.contains(item) {
+            NodeEmphasis::Selected
+        } else if self.item_connected(item) {
+            NodeEmphasis::Connected
         } else {
-            Vec::new()
-        }
+            NodeEmphasis::Idle
+        };
+        emphasis.glow(cx.theme().primary)
     }
 
     /// The areas of the shown canvas, larger ones first, so a nested area is

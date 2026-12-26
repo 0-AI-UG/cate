@@ -69,9 +69,9 @@ impl RelationWrites {
         }
         if change.expected.is_none() {
             if let Some(relation) = &change.replacement
-                && !document.may_relate(&relation.from, &relation.to)
+                && let Some(reason) = document.relation_problem(&relation.from, &relation.to)
             {
-                return Err("Context can only flow into a terminal.");
+                return Err(reason);
             }
             // Connecting what is already connected that way keeps the relation
             // with the new sides.

@@ -135,7 +135,6 @@ pub(crate) fn run() -> Result {
         fs::copy(&engine, &engine_copy)?;
         let bundle = native_desktop::Bundle::from(native::stage(
             &app,
-            &nonce[..8],
             &desktop,
             Some(&browser),
             pdf_stage.as_deref(),

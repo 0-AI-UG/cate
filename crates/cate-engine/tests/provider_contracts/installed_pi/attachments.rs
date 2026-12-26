@@ -44,7 +44,7 @@ async fn installed_pi_delivers_a_queued_attachment_for_its_exact_turn() {
             panic!("Pi attachment launch failed: {outcome:?}");
         };
         let target = TerminalResource { session: owned.id.clone(), terminal };
-        let idle = agent_rpc::ActivityEntry {
+        let idle = agent_rpc::ActivityEntry { context_pending: false, context_sent_at: None,
             session: target.session.clone(), terminal, provider, status: AgentStatus::Idle,
         };
         let running = agent_rpc::ActivityEntry { status: AgentStatus::Running, ..idle.clone() };

@@ -169,7 +169,6 @@ impl DirectRuntimeAccess {
         prepare: impl FnOnce(&DirectPolicy, DirectPairingInvitation) -> io::Result<(T, InvitationProof)>,
     ) -> io::Result<(NonZeroU64, T)> {
         let policy = self.policy.upgrade().ok_or_else(stopped_approval)?;
-        let executor = tokio::runtime::Handle::try_current().map_err(io::Error::other)?;
         let _edit = policy.begin_edit()?;
         let mut pending = policy.invitation.lock().map_err(|_| lock_error())?;
         if let Some(previous) = pending.current.upgrade() {
@@ -237,7 +236,7 @@ impl DirectRuntimeAccess {
                     });
                 }
             },
-            &executor,
+            &policy.executor,
         );
         Ok((id, invitation))
     }
@@ -288,17 +287,16 @@ impl DirectPolicy {
         if let Some(scope) = self.pairing_scope.get() {
             return Ok(*scope);
         }
-        // The caller holds the direct edit permit and the runtime's workspace
-        // lease. Keep this beside the grants to preserve their storage schema.
-        let paths = self.workspace_lease.paths();
+        // The caller holds the direct edit permit and the home's lease. Keep
+        // this beside the grants to preserve their storage schema.
         let mut store = JsonStore::new(
-            &paths.directory().join(SCOPE_FILE),
+            &self.home.directory.join(SCOPE_FILE),
             4096,
             StoredScope::valid,
         )
         .map_err(io::Error::other)?;
         let scope = if let Some(record) = store.load_strict().map_err(io::Error::other)? {
-            if record.workspace != paths.runtime_id() {
+            if record.workspace != self.home.id {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "pairing scope belongs to another workspace",
@@ -311,7 +309,7 @@ impl DirectPolicy {
             store
                 .save(&StoredScope {
                     version: 1,
-                    workspace: paths.runtime_id().into(),
+                    workspace: self.home.id.clone(),
                     scope,
                 })
                 .map_err(io::Error::other)?;

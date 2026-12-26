@@ -1,5 +1,5 @@
 use crate::{
-    DirectIdentity, NegotiatedConnection,
+    DirectIdentity, Greeting, NegotiatedConnection,
     negotiation::handshake_deadline,
     tls::{dial_tls, listen_tls},
 };
@@ -59,10 +59,25 @@ pub async fn accept_relay<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    let greeting = greet_relay(stream, identity, approved_devices, version, deadline).await?;
+    greeting.answer(deadline).await
+}
+
+/// As `accept_relay`, but leave the hello for the caller to answer or refuse.
+pub async fn greet_relay<S>(
+    stream: S,
+    identity: &DirectIdentity,
+    approved_devices: &[[u8; 44]],
+    version: VersionInfo,
+    deadline: Instant,
+) -> io::Result<Greeting<RelayStream<S>>>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     let deadline = relay_deadline(deadline)?;
     timeout_at(deadline, async {
         let (stream, key) = listen_tls(stream, identity, approved_devices, ALPN).await?;
-        accept_control(stream, key, version, deadline).await
+        greet_control(stream, key, version, deadline).await
     })
     .await
     .map_err(|_| relay_timeout())?
@@ -106,11 +121,28 @@ pub async fn accept_relay_mux<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    let (mux, greeting) =
+        greet_relay_mux(stream, identity, approved_devices, version, deadline).await?;
+    Ok((mux, greeting.answer(deadline).await?))
+}
+
+/// As `accept_relay_mux`, but leave the hello for the caller to answer or
+/// refuse.
+pub async fn greet_relay_mux<S>(
+    stream: S,
+    identity: &DirectIdentity,
+    approved_devices: &[[u8; 44]],
+    version: VersionInfo,
+    deadline: Instant,
+) -> io::Result<(mux::Connection, Greeting<mux::Substream>)>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
     let deadline = relay_deadline(deadline)?;
     timeout_at(deadline, async {
         let (stream, key) = listen_tls(stream, identity, approved_devices, MUX_ALPN).await?;
         let (mux, control) = mux::start(stream, mux::Role::Runtime);
-        let control = accept_control(control, key, version, deadline).await?;
+        let control = greet_control(control, key, version, deadline).await?;
         Ok((mux, control))
     })
     .await
@@ -134,22 +166,24 @@ pub async fn connect_relay_bulk(
     .await
     .map_err(|_| relay_timeout())?
 }
-async fn accept_control<S: AsyncRead + AsyncWrite + Unpin>(
+async fn greet_control<S: AsyncRead + AsyncWrite + Unpin>(
     stream: S,
     key: [u8; 44],
     version: VersionInfo,
     deadline: Instant,
-) -> io::Result<NegotiatedConnection<S>> {
-    let connection = NegotiatedConnection::accept(stream, version, deadline).await?;
-    if connection.peer_bulk().is_some()
-        || connection.peer_tunnel().is_some()
-        || connection
-            .peer_client()
+) -> io::Result<Greeting<S>> {
+    let greeting = Greeting::read(stream, version, deadline).await?;
+    let hello = greeting.hello();
+    if hello.bulk.is_some()
+        || hello.tunnel.is_some()
+        || hello
+            .client
+            .as_ref()
             .is_none_or(|client| client.public_key != key)
     {
         return Err(unbound_hello());
     }
-    Ok(connection)
+    Ok(greeting)
 }
 
 fn require_client(identity: &DirectIdentity, client: &ClientDeclaration) -> io::Result<()> {

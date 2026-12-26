@@ -1,33 +1,291 @@
-//! What a connection on the machine itself may call.
+//! What a connection on the machine itself may call, and what the daemon
+//! judges by when it is asked to leave, stop or update.
 use super::workspaces::{Failure, Workspaces};
-use crate::VersionService;
+use crate::{
+    VersionService,
+    direct_access_rpc::DirectAccessService,
+    direct_network::DirectNetwork,
+    workspace::{ClientConnection, Departures, PowerHandle},
+};
+use cate_model::EpochId;
 use cate_protocol::{
     MethodSpec, Reply, RpcError, RpcErrorCode, RpcMethod, api,
+    machine_folders::FolderReply,
+    runtime_rpc::{self as runtime, KeepAwake, Readiness, RuntimeStopped, UpdateOutcome},
     workspaces_rpc::{self as rpc, WorkspaceRefusal},
 };
-use cate_transport::{RpcRequest, RpcService};
-use std::time::Duration;
+use cate_transport::{RpcRequest, RpcResponse, RpcService};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+use tokio::sync::watch;
 
 /// Answer an unchanged list before the caller's deadline ends.
 const POLL: Duration = Duration::from_secs(25);
 
-pub(super) struct MachineService(pub(super) Workspaces);
+/// What the daemon's connections share.
+pub(super) struct Control {
+    pub(super) workspaces: Workspaces,
+    pub(super) power: PowerHandle,
+    pub(super) epoch: EpochId,
+    /// Never sleeps.
+    pub(super) server: bool,
+    pub(super) network: DirectNetwork,
+    /// The clients on the machine itself.
+    pub(super) clients: Departures,
+    /// Counts their comings and goings.
+    pub(super) came_or_went: watch::Sender<u64>,
+    /// The last client is taken to have dropped, so it is waited for. True
+    /// until one leaves on purpose, or goes while a workspace is open.
+    pub(super) dropped: AtomicBool,
+    /// Someone asked the daemon to stop.
+    pub(super) stop: watch::Sender<bool>,
+    connected: AtomicU64,
+}
 
-impl RpcService for MachineService {
-    fn methods(&self) -> &'static [MethodSpec] {
-        rpc::METHODS
+/// One client on the machine; dropping it is its departure.
+pub(super) struct Client {
+    control: Arc<Control>,
+    connection: Option<ClientConnection>,
+    device: String,
+}
+
+impl Client {
+    fn connection(&self) -> &ClientConnection {
+        self.connection.as_ref().expect("held until the drop")
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        let on_purpose = self.connection().leaving();
+        drop(self.connection.take());
+        self.control.connected.fetch_sub(1, Ordering::SeqCst);
+        self.control.dropped.store(
+            !on_purpose && self.control.workspaces.open_count() == 0,
+            Ordering::SeqCst,
+        );
+        self.control.came_or_went.send_modify(|count| *count += 1);
+    }
+}
+
+/// A slow or remote file system holds only the connection that asks.
+async fn folders(directory: Option<String>, create: bool) -> Result<FolderReply, RpcError> {
+    tokio::task::spawn_blocking(move || {
+        super::folders::reply(directory.as_deref().map(std::path::Path::new), create)
+    })
+    .await
+    .map_err(|_| RpcError {
+        code: RpcErrorCode::Internal,
+        message: "listing the folder failed".into(),
+    })
+}
+
+impl Control {
+    pub(super) fn new(
+        workspaces: Workspaces,
+        power: PowerHandle,
+        epoch: EpochId,
+        server: bool,
+        network: DirectNetwork,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            workspaces,
+            power,
+            epoch,
+            server,
+            network,
+            clients: Departures::new(),
+            came_or_went: watch::channel(0).0,
+            dropped: AtomicBool::new(true),
+            stop: watch::channel(false).0,
+            connected: AtomicU64::new(0),
+        })
     }
 
-    async fn call(&self, request: RpcRequest) -> Reply {
-        if request.method == api::VERSION {
-            return VersionService.call(request).await;
+    pub(super) fn connect(self: &Arc<Self>, device: String, name: &str) -> Client {
+        let connection = self.clients.connect(&device, name);
+        self.connected.fetch_add(1, Ordering::SeqCst);
+        self.came_or_went.send_modify(|count| *count += 1);
+        Client {
+            control: self.clone(),
+            connection: Some(connection),
+            device,
         }
-        let call = match rpc::Call::decode(request.method, request.params) {
-            Ok(call) => call,
-            Err(error) => return Reply::Error(error),
+    }
+
+    /// The clients on the machine itself now.
+    pub(super) fn connected(&self) -> u64 {
+        self.connected.load(Ordering::SeqCst)
+    }
+
+    /// A person asked to keep the machine awake.
+    pub(super) fn kept_awake(&self) -> bool {
+        self.power.subscribe().borrow().mode != KeepAwake::Off
+    }
+
+    async fn when_left(
+        &self,
+        device: &str,
+        id: Option<&str>,
+    ) -> Result<runtime::LeaveOutcome, Failure> {
+        let open = self.workspaces.activities(id).await?;
+        let held = self.server || self.kept_awake();
+        let mut outcome = runtime::LeaveOutcome {
+            stops: false,
+            other_devices: Vec::new(),
+            work: Vec::new(),
         };
-        let workspaces = &self.0;
-        let reply = match call {
+        for activity in open {
+            // Without a workspace named: those the caller's device is in.
+            if id.is_none() && !activity.devices.iter().any(|one| one.id == device) {
+                continue;
+            }
+            let others: Vec<_> = activity
+                .devices
+                .iter()
+                .filter(|one| one.id != device)
+                .collect();
+            let stops = others.is_empty() && !held;
+            outcome.stops |= stops;
+            for other in others {
+                if !other.name.is_empty() && !outcome.other_devices.contains(&other.name) {
+                    outcome.other_devices.push(other.name.clone());
+                }
+            }
+            if id.is_some() || stops {
+                outcome.work.extend(
+                    activity
+                        .work
+                        .into_iter()
+                        .filter(|work| work.kind == runtime::WorkKind::Commands),
+                );
+            }
+        }
+        outcome.other_devices.sort();
+        Ok(outcome)
+    }
+
+    /// Who is on the machine and whether work runs, for a stop or an update
+    /// that `asking` (a device, itself one of `own` connections) wants.
+    async fn status(&self, asking: &str, own: u64) -> runtime::StopStatus {
+        // Read first: a change after it makes the confirmation expire.
+        let revision = self.revision();
+        let activities = self.workspaces.activities(None).await.unwrap_or_default();
+        let mut devices: std::collections::BTreeSet<&str> = activities
+            .iter()
+            .flat_map(|activity| &activity.devices)
+            .map(|device| device.id.as_str())
+            .collect();
+        let here = self.clients.devices();
+        devices.extend(here.iter().map(|(id, _)| id.as_str()));
+        let shared = self.connected() > own || devices.iter().any(|device| *device != asking);
+        let busy = activities.iter().any(|activity| !activity.work.is_empty());
+        let readiness = if shared {
+            Readiness::Shared
+        } else if busy {
+            Readiness::Busy
+        } else {
+            Readiness::Idle
+        };
+        runtime::StopStatus {
+            epoch: self.epoch.clone(),
+            readiness,
+            clients: u32::try_from(devices.len()).unwrap_or(u32::MAX),
+            membership_revision: revision,
+            busy,
+        }
+    }
+
+    fn revision(&self) -> u64 {
+        *self.workspaces.changes().borrow() + *self.came_or_went.borrow()
+    }
+}
+
+pub(super) struct MachineService {
+    pub(super) control: Arc<Control>,
+    /// None for a peer that declared no client, or may only repair.
+    pub(super) client: Option<Client>,
+    /// On this machine, not a paired device.
+    pub(super) host_local: bool,
+}
+
+impl MachineService {
+    fn device(&self) -> Result<&str, RpcError> {
+        match &self.client {
+            Some(client) => Ok(&client.device),
+            None => Err(RpcError {
+                code: RpcErrorCode::Unauthorized,
+                message: "device admission required".into(),
+            }),
+        }
+    }
+
+    /// The reply, and the daemon's stop once it is sent.
+    fn stopping(&self, outcome: UpdateOutcome) -> RpcResponse {
+        let reply = runtime::CommitIdleStop::reply(&outcome).expect("stop outcome serializes");
+        if outcome != UpdateOutcome::Committed {
+            return reply.into();
+        }
+        // Nothing opens any more.
+        self.control.workspaces.freeze();
+        let control = self.control.clone();
+        RpcResponse::with_completion(reply, move || {
+            control.stop.send_replace(true);
+        })
+    }
+
+    async fn commit_stop(&self, expected: runtime::StopStatus, confirmed: bool) -> RpcResponse {
+        if expected.epoch != self.control.epoch {
+            return self.stopping(UpdateOutcome::StaleEpoch);
+        }
+        let asking = self.device().unwrap_or_default();
+        let current = self.control.status(asking, 1).await;
+        if current.clients != expected.clients
+            || current.membership_revision != expected.membership_revision
+        {
+            return Reply::Error(RpcError {
+                code: RpcErrorCode::Conflict,
+                message: "runtime Stop confirmation expired; inspect current activity".into(),
+            })
+            .into();
+        }
+        self.stopping(match current.readiness {
+            Readiness::Shared if !confirmed => UpdateOutcome::Shared,
+            // A confirmed stop that names no work ends none.
+            _ if current.busy && !(confirmed && expected.busy) => UpdateOutcome::Busy,
+            _ => UpdateOutcome::Committed,
+        })
+    }
+
+    /// An update or a repair ends the daemon for the next one. Other clients
+    /// refuse it; running work does unless the person said it may end.
+    async fn commit_update(&self, expected: EpochId, own: u64, idle: bool) -> RpcResponse {
+        if expected != self.control.epoch {
+            return self.stopping(UpdateOutcome::StaleEpoch);
+        }
+        let asking = self.device().unwrap_or_default();
+        let current = self.control.status(asking, own).await;
+        self.stopping(match current.readiness {
+            Readiness::Shared => UpdateOutcome::Shared,
+            _ if idle && current.busy => UpdateOutcome::Busy,
+            _ => UpdateOutcome::Committed,
+        })
+    }
+
+    async fn answer(&self, request: RpcRequest) -> Result<RpcResponse, RpcError> {
+        if runtime::METHODS
+            .iter()
+            .any(|method| method.name == request.method)
+        {
+            return self.runtime(request).await;
+        }
+        let workspaces = &self.control.workspaces;
+        let reply = match rpc::Call::decode(request.method, request.params)? {
             rpc::Call::Version(_) => unreachable!("version dispatch"),
             rpc::Call::List(()) => rpc::List::reply(&workspaces.list()),
             rpc::Call::Poll(cursor) => {
@@ -36,37 +294,156 @@ impl RpcService for MachineService {
                 let _ = tokio::time::timeout(POLL, changed).await;
                 rpc::Poll::reply(&workspaces.list())
             }
-            rpc::Call::Add(request) => match workspaces.add(&request.root).await {
-                Ok(outcome) => rpc::Add::reply(&outcome),
-                Err(failure) => return failed(failure),
-            },
-            rpc::Call::Rename(request) => {
-                match workspaces.rename(&request.id, &request.name).await {
-                    Ok(()) => rpc::Rename::reply(&()),
-                    Err(failure) => return failed(failure),
-                }
+            rpc::Call::ListFolders(query) => {
+                rpc::ListFolders::reply(&folders(query.directory, false).await?)
             }
-            rpc::Call::Remove(request) => {
-                match workspaces.remove(&request.id, request.stop).await {
-                    Ok(()) => rpc::Remove::reply(&()),
-                    Err(failure) => return failed(failure),
-                }
+            rpc::Call::CreateFolder(folder) => {
+                rpc::CreateFolder::reply(&folders(Some(folder.directory), true).await?)
             }
-            rpc::Call::Close(request) => match workspaces.close(&request.id).await {
-                Ok(()) => rpc::Close::reply(&()),
-                Err(failure) => return failed(failure),
-            },
+            rpc::Call::Add(request) => {
+                rpc::Add::reply(&workspaces.add(&request.root).await.map_err(failed)?)
+            }
+            rpc::Call::Rename(request) => rpc::Rename::reply(
+                &workspaces
+                    .rename(&request.id, &request.name)
+                    .await
+                    .map_err(failed)?,
+            ),
+            rpc::Call::Remove(request) => rpc::Remove::reply(
+                &workspaces
+                    .remove(&request.id, request.stop)
+                    .await
+                    .map_err(failed)?,
+            ),
+            rpc::Call::Close(request) => {
+                rpc::Close::reply(&workspaces.close(&request.id).await.map_err(failed)?)
+            }
+            rpc::Call::WhenLeft(query) => rpc::WhenLeft::reply(
+                &self
+                    .control
+                    .when_left(self.device()?, query.id.as_deref())
+                    .await
+                    .map_err(failed)?,
+            ),
         };
-        reply.expect("workspaces reply serializes")
+        Ok(reply.expect("workspaces reply serializes").into())
+    }
+
+    async fn runtime(&self, request: RpcRequest) -> Result<RpcResponse, RpcError> {
+        if matches!(
+            request.method,
+            runtime::POWER_STATUS | runtime::POLL_POWER_STATUS | runtime::SET_KEEP_AWAKE
+        ) {
+            return Ok(self.control.power.call(request).await.into());
+        }
+        if matches!(
+            request.method,
+            runtime::DIRECT_NETWORK
+                | runtime::SET_DIRECT_NETWORK
+                | runtime::DIRECT_ACCESS
+                | runtime::INVITE_DIRECT_DEVICE
+                | runtime::CANCEL_DIRECT_INVITATION
+                | runtime::REVOKE_DIRECT_DEVICE
+                | runtime::DEVICE_PUSH_STATUS
+                | runtime::REGISTER_DEVICE_PUSH
+                | runtime::UNREGISTER_DEVICE_PUSH
+        ) {
+            let access = DirectAccessService {
+                epoch: self.control.epoch.clone(),
+                network: self.control.network.clone(),
+                host_local: self.host_local,
+                device: self.client.as_ref().map(|client| client.device.clone()),
+            };
+            return Ok(access.call(request).await.into());
+        }
+        // A newer client that may only repair is not counted among them.
+        let own = u64::from(self.client.is_some());
+        let response = match runtime::Call::decode(request.method, request.params)? {
+            runtime::Call::Leave(()) => {
+                self.device()?;
+                if let Some(client) = &self.client {
+                    client.connection().leave();
+                }
+                runtime::Leave::reply(&()).expect("leave serializes").into()
+            }
+            runtime::Call::StopReadiness(()) => {
+                let status = self.control.status(self.device()?, own).await;
+                runtime::StopReadiness::reply(&status)
+                    .expect("stop status serializes")
+                    .into()
+            }
+            runtime::Call::UpdateReadiness(()) | runtime::Call::RepairReadiness(()) => {
+                let asking = self.device().unwrap_or_default();
+                let status = runtime::UpdateStatus {
+                    epoch: self.control.epoch.clone(),
+                    readiness: self.control.status(asking, own).await.readiness,
+                };
+                runtime::UpdateReadiness::reply(&status)
+                    .expect("update status serializes")
+                    .into()
+            }
+            runtime::Call::CommitIdleStop(status) => self.commit_stop(status, false).await,
+            runtime::Call::CommitConfirmedStop(status) => self.commit_stop(status, true).await,
+            runtime::Call::CommitIdleUpdate(commit) => {
+                self.commit_update(commit.expected_epoch, own, true).await
+            }
+            runtime::Call::CommitConfirmedUpdate(commit) => {
+                self.commit_update(commit.expected_epoch, own, false).await
+            }
+            runtime::Call::CommitIdleRepair(commit) => {
+                self.commit_update(commit.expected_epoch, own, true).await
+            }
+            runtime::Call::CommitConfirmedRepair(commit) => {
+                self.commit_update(commit.expected_epoch, own, false).await
+            }
+            _ => {
+                return Err(RpcError {
+                    code: RpcErrorCode::MethodNotFound,
+                    message: "not a method of the machine".into(),
+                });
+            }
+        };
+        Ok(response)
     }
 }
 
-fn failed(failure: Failure) -> Reply {
+impl RpcService for MachineService {
+    fn methods(&self) -> &'static [MethodSpec] {
+        rpc::MACHINE_METHODS
+    }
+
+    async fn respond(&self, request: RpcRequest) -> RpcResponse {
+        if request.method == api::VERSION {
+            return VersionService.call(request).await.into();
+        }
+        self.answer(request)
+            .await
+            .unwrap_or_else(|error| Reply::Error(error).into())
+    }
+
+    async fn call(&self, request: RpcRequest) -> Reply {
+        // Only the server dispatches here, through `respond`.
+        let _ = request;
+        Reply::Error(RpcError {
+            code: RpcErrorCode::Internal,
+            message: "machine methods answer with a response".into(),
+        })
+    }
+}
+
+/// What the daemon's machine connections are told as it stops on purpose.
+pub(super) fn stopped(epoch: &EpochId) -> RuntimeStopped {
+    RuntimeStopped {
+        epoch: epoch.clone(),
+    }
+}
+
+fn failed(failure: Failure) -> RpcError {
     let (code, message) = match failure {
         Failure::NotListed => (RpcErrorCode::Gone, WorkspaceRefusal::NotListed.to_string()),
         Failure::Invalid(message) => (RpcErrorCode::InvalidRequest, message),
         Failure::Conflict(message) => (RpcErrorCode::Conflict, message),
         Failure::Storage(message) => (RpcErrorCode::Internal, message),
     };
-    Reply::Error(RpcError { code, message })
+    RpcError { code, message }
 }

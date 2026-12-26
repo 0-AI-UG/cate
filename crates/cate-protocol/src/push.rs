@@ -25,10 +25,9 @@ pub const MAX_PUSH_COLLAPSE_BYTES: usize = 64;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PushMessage {
-    /// The runtime's network identity, which paired devices know it by.
-    pub runtime_id: String,
-    /// The workspace folder's display name.
-    pub workspace: String,
+    /// The network identity paired devices know the sender by.
+    pub machine_id: String,
+    pub workspace: PushWorkspace,
     /// The event kind, such as `agent.needsInput` or `runtime.warning`.
     pub kind: String,
     pub panel_id: Option<String>,
@@ -36,18 +35,26 @@ pub struct PushMessage {
     pub body: String,
 }
 
+/// The workspace a notification came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PushWorkspace {
+    pub id: String,
+    pub name: String,
+}
+
 impl PushMessage {
     /// Builds a message, bounding title and body to what a push carries.
     pub fn bounded(
-        runtime_id: String,
-        workspace: String,
+        machine_id: String,
+        workspace: PushWorkspace,
         kind: String,
         panel_id: Option<String>,
         title: &str,
         body: &str,
     ) -> Self {
         Self {
-            runtime_id,
+            machine_id,
             workspace,
             kind,
             panel_id,
@@ -236,7 +243,10 @@ mod tests {
 
         let message = PushMessage::bounded(
             "r".into(),
-            "w".into(),
+            PushWorkspace {
+                id: "w".into(),
+                name: "cate".into(),
+            },
             "k".into(),
             None,
             &"t".repeat(300),

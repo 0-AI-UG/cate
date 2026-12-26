@@ -1477,16 +1477,31 @@ impl TrustHandle {
     pub async fn change(&self, request: TrustChange) -> Result<TrustSnapshot, TrustError> {
         self.work(Some(request)).await
     }
+    /// The worker, once everything before this in the bounded line is done.
+    async fn worker(&self) -> Result<tokio::sync::OwnedSemaphorePermit, TrustError> {
+        let _waiter = self
+            .inner
+            .worker_waiters
+            .try_acquire()
+            .map_err(|_| TrustError::Capacity)?;
+        let workers = self.inner.workers.clone();
+        workers
+            .acquire_owned()
+            .await
+            .map_err(|_| TrustError::Stopped)
+    }
+    /// Fills the line before the worker until the permit goes.
+    #[cfg(test)]
+    pub(crate) fn fill_worker_line(&self) -> tokio::sync::OwnedSemaphorePermit {
+        let places = u32::try_from(MAX_TRUST_WORKER_WAITERS).unwrap();
+        let line = self.inner.worker_waiters.clone();
+        line.try_acquire_many_owned(places).unwrap()
+    }
     async fn work(&self, request: Option<TrustChange>) -> Result<TrustSnapshot, TrustError> {
         if !self.inner.accepting.load(Ordering::Acquire) {
             return Err(TrustError::Stopped);
         }
-        let permit = self
-            .inner
-            .workers
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| TrustError::Capacity)?;
+        let permit = self.worker().await?;
         if !self.inner.accepting.load(Ordering::Acquire) {
             return Err(TrustError::Stopped);
         }
@@ -1836,7 +1851,9 @@ mod tests {
                     }
                     task.abort();
                     assert!(task.await.unwrap_err().is_cancelled());
+                    let line = handle.fill_worker_line();
                     assert_eq!(handle.snapshot().await, Err(TrustError::Capacity));
+                    drop(line);
                     let mut shutdown = Box::pin(owner.shutdown());
                     std::future::poll_fn(|cx| {
                         assert!(std::future::Future::poll(shutdown.as_mut(), cx).is_pending());

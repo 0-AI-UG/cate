@@ -2,6 +2,7 @@
 //! start and end at. What flows along them is in [`crate::relations`].
 
 use super::*;
+use crate::canvas::{area_of_rect, is_within_area};
 use std::collections::BTreeSet;
 
 /// An area's two junctions: what flows into the area, and what flows out.
@@ -37,7 +38,8 @@ impl RelationEnd {
         }
     }
 
-    fn item(&self) -> Option<CanvasItemId> {
+    /// The note, skill or area here, if it is no panel.
+    pub fn item(&self) -> Option<CanvasItemId> {
         Some(match self {
             Self::Panel { .. } => return None,
             Self::Note { id } => CanvasItemId::Note { id: id.clone() },
@@ -109,10 +111,11 @@ impl Document {
         relations.find(|(_, relation)| &relation.from == from && &relation.to == to)
     }
 
-    /// Whether context can flow from `from` to `to`. Panels that take part,
-    /// notes, skills and areas give it; terminals and areas receive it. A
-    /// Surface may do both until a person picks what it becomes.
-    pub fn may_relate(&self, from: &RelationEnd, to: &RelationEnd) -> bool {
+    /// Why no line can lead from `from` to `to`, or none when one can. Panels
+    /// that take part, notes, skills and areas give context; terminals and
+    /// areas receive it. A Surface may do both until a person picks what it
+    /// becomes.
+    pub fn relation_problem(&self, from: &RelationEnd, to: &RelationEnd) -> Option<&'static str> {
         let kind = |end: &RelationEnd| Some(self.panels.get(end.panel()?)?.kind);
         let gives = kind(from)
             .is_none_or(|kind| kind.takes_part_in_relations() || kind == PanelKind::Surface);
@@ -123,18 +126,80 @@ impl Document {
             RelationEnd::Area { .. } => true,
             RelationEnd::Note { .. } | RelationEnd::Skill { .. } => false,
         };
-        self.has_end(from) && self.has_end(to) && !from.same_thing(to) && gives && receives
+        if !self.has_end(from) || !self.has_end(to) {
+            Some("an end of the relation does not exist")
+        } else if from.same_thing(to) {
+            Some("nothing can relate to itself")
+        } else if matches!(to, RelationEnd::Note { .. }) {
+            Some("nothing flows into a note")
+        } else if matches!(to, RelationEnd::Skill { .. }) {
+            Some("nothing flows into a skill")
+        } else if !gives {
+            Some("this panel has no context to give")
+        } else if !receives {
+            Some("context flows into terminals and areas only")
+        } else {
+            None
+        }
     }
 
-    /// The direction a person means by connecting `a` to `b`: from `a` to `b`,
-    /// or the other way round when only `a` can receive.
+    pub fn may_relate(&self, from: &RelationEnd, to: &RelationEnd) -> bool {
+        self.relation_problem(from, to).is_none()
+    }
+
+    /// Whether what `end` names lies in the area, through nested areas.
+    fn end_inside_area(&self, end: &RelationEnd, area: &AreaId) -> bool {
+        let Some((canvas, _)) = self.find_area(area) else {
+            return false;
+        };
+        let areas = &self.canvases[canvas].areas;
+        let rect = match end {
+            RelationEnd::Area { id, .. } => {
+                return id != area && is_within_area(areas, Some(id), area);
+            }
+            RelationEnd::Panel { id } => self
+                .canvas_node_of(id)
+                .filter(|(at, ..)| *at == canvas)
+                .map(|(_, _, node)| node.rect),
+            end => end
+                .item()
+                .and_then(|item| self.canvases[canvas].item(&item))
+                .map(|item| item.rect()),
+        };
+        rect.is_some_and(|rect| is_within_area(areas, area_of_rect(areas, rect), area))
+    }
+
+    /// The direction a person means by connecting `a` to `b`: the way context
+    /// flows past an area's port, else from `a` to `b`, and the other way
+    /// round when only that way something receives.
     pub fn relation_way<'a>(
         &self,
         a: &'a RelationEnd,
         b: &'a RelationEnd,
     ) -> Option<(&'a RelationEnd, &'a RelationEnd)> {
-        [(a, b), (b, a)]
-            .into_iter()
+        // Into a port from outside its area by In, from inside by Out.
+        let flows_into = |end: &RelationEnd, other: &RelationEnd| match end {
+            RelationEnd::Area { id, port } => {
+                Some((*port == AreaPort::In) != self.end_inside_area(other, id))
+            }
+            _ => None,
+        };
+        // Of two areas, the one around the other is the port context passes.
+        let around = |end: &RelationEnd, other: &RelationEnd| match (end, other) {
+            (RelationEnd::Area { id, .. }, RelationEnd::Area { .. }) => {
+                self.end_inside_area(other, id)
+            }
+            _ => true,
+        };
+        let forward = match flows_into(a, b).filter(|_| around(a, b)) {
+            Some(into_a) => !into_a,
+            None => flows_into(b, a).unwrap_or(true),
+        };
+        let mut ways = [(a, b), (b, a)];
+        if !forward {
+            ways.reverse();
+        }
+        ways.into_iter()
             .find(|(from, to)| self.may_relate(from, to))
     }
 
@@ -187,14 +252,14 @@ impl Document {
         }
     }
 
-    /// Whether `next` has only relations this document had or that may be
-    /// drawn. The kinds of panels decide it, so it is checked as an edit is
-    /// made and not on what is stored.
-    pub fn may_become(&self, next: &Self) -> bool {
-        next.relations.iter().all(|(id, line)| {
+    /// Why a relation of `next` that this document lacks may not be drawn. The
+    /// kinds of panels decide it, so it is checked as an edit is made and not
+    /// on what is stored.
+    pub fn refuses(&self, next: &Self) -> Option<&'static str> {
+        next.relations.iter().find_map(|(id, line)| {
             let known = self.relations.get(id);
-            known.is_some_and(|known| known.from == line.from && known.to == line.to)
-                || next.may_relate(&line.from, &line.to)
+            let known = known.is_some_and(|known| known.from == line.from && known.to == line.to);
+            (!known).then(|| next.relation_problem(&line.from, &line.to))?
         })
     }
 

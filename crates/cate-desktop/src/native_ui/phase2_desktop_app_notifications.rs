@@ -43,6 +43,8 @@ impl ActivityFixture {
             };
             let terminal = index as u64 + 1;
             activity.push(ActivityEntry {
+                context_pending: false,
+                context_sent_at: None,
                 session: session.clone(),
                 terminal,
                 provider: AgentProvider::Codex,

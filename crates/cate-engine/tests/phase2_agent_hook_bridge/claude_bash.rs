@@ -111,7 +111,7 @@ async fn generated_claude_hook_quotes_the_native_bridge_and_reads_bash_stdin() {
             format!(r#"CATE_HOOK_PROVIDER=claude-code '{}/Cate'\''s hook directory/cate' agent-hook"#, root.display()));
         wait_for_file(&workspace.join("bash-hook-ack")).await;
         let activity = peer.call::<agent::Activity>(&()).await;
-        assert_eq!(activity.entries, [agent::ActivityEntry {
+        assert_eq!(activity.entries, [agent::ActivityEntry { context_pending: false, context_sent_at: None,
             session: terminal.session.clone(), terminal: terminal.terminal, provider, status: AgentStatus::Idle,
         }]);
         let page = peer.call::<agent::Conversation>(&agent::ConversationRequest { terminal, older_than: None }).await;

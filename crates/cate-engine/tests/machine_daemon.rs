@@ -26,6 +26,10 @@ use tokio::{
     time::{Instant, sleep, timeout},
 };
 
+#[path = "machine_daemon/lifetime.rs"]
+mod lifetime;
+#[path = "machine_daemon/network.rs"]
+mod network;
 #[path = "machine_daemon/terminals.rs"]
 mod terminals;
 
@@ -46,6 +50,11 @@ struct Machine {
     fixture: TestRun,
     /// Compositions so far.
     composed: Arc<AtomicUsize>,
+    /// The machine never sleeps.
+    server: bool,
+    grace: Duration,
+    /// Where paired devices reach it; nowhere unless set.
+    direct: Option<std::net::SocketAddr>,
     daemon: Option<(oneshot::Sender<()>, JoinHandle<io::Result<()>>)>,
 }
 
@@ -54,8 +63,33 @@ impl Machine {
         Self {
             fixture: TestRun::new_in(Path::new("/tmp")).unwrap(),
             composed: Arc::default(),
+            server: false,
+            grace: Duration::from_secs(300),
+            direct: None,
             daemon: None,
         }
+    }
+
+    /// Stands for `caffeinate`: no test holds the person's machine awake. It
+    /// notes each start and stays until it is stopped.
+    fn keep_awake_program(&self) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let program = self.fixture.root().join("keep-awake");
+        if !program.exists() {
+            std::fs::write(
+                &program,
+                "#!/bin/sh\necho \"$*\" >> \"$0.calls\"\nexec /bin/sleep 600\n",
+            )
+            .unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        program
+    }
+
+    /// How often the machine was told to stay awake.
+    fn kept_awake(&self) -> usize {
+        std::fs::read_to_string(self.fixture.root().join("keep-awake.calls"))
+            .map_or(0, |calls| calls.lines().count())
     }
 
     fn data(&self) -> PathBuf {
@@ -84,7 +118,15 @@ impl Machine {
     }
 
     fn start_with(&mut self, compose: ComposeWorkspace) {
-        let daemon = MachineDaemon::bind(&self.data()).unwrap();
+        let daemon = MachineDaemon::bind(&self.data())
+            .unwrap()
+            .with_server(self.server)
+            .with_idle_grace(self.grace)
+            .with_keep_awake_program(self.keep_awake_program());
+        let daemon = match self.direct {
+            Some(address) => daemon.with_direct(address),
+            None => daemon,
+        };
         let (stop, stopped) = oneshot::channel();
         let serving = tokio::spawn(daemon.serve(compose, async {
             let _ = stopped.await;
@@ -158,14 +200,14 @@ fn deadline() -> Instant {
     Instant::now() + Duration::from_secs(30)
 }
 
-struct Peer {
-    read: FrameReader<ReadHalf<UnixStream>>,
-    write: FrameWriter<WriteHalf<UnixStream>>,
+struct Peer<S = UnixStream> {
+    read: FrameReader<ReadHalf<S>>,
+    write: FrameWriter<WriteHalf<S>>,
     next: u64,
 }
 
-impl Peer {
-    fn new(connection: NegotiatedConnection<UnixStream>) -> Self {
+impl<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin> Peer<S> {
+    fn new(connection: NegotiatedConnection<S>) -> Self {
         let (read, write) = connection.into_parts();
         Self {
             read,
@@ -249,6 +291,47 @@ impl Peer {
         }
         told
     }
+}
+
+#[test]
+fn a_connection_on_the_machine_lists_and_creates_its_folders() {
+    run(async {
+        use cate_protocol::machine_folders::{FolderFailure, FolderReply};
+        let mut machine = Machine::new();
+        let projects = machine.folder("projects");
+        machine.start();
+        let mut control = machine.control().await;
+        let made = format!("{projects}/client/app");
+        let created = control
+            .call::<rpc::CreateFolder>(&rpc::NewFolder {
+                directory: made.clone(),
+            })
+            .await;
+        assert!(matches!(created, FolderReply::Created { ref path } if path == &made));
+        std::fs::write(format!("{projects}/notes"), "not a folder").unwrap();
+        let listed = control
+            .call::<rpc::ListFolders>(&rpc::FolderQuery {
+                directory: Some(projects.clone()),
+            })
+            .await;
+        let FolderReply::Listed(listed) = listed else {
+            panic!("{listed:?}");
+        };
+        assert_eq!(listed.path, projects);
+        assert_eq!(listed.folders, ["client"]);
+        let missing = control
+            .call::<rpc::ListFolders>(&rpc::FolderQuery {
+                directory: Some(format!("{projects}/nothing")),
+            })
+            .await;
+        assert!(matches!(
+            missing,
+            FolderReply::Failed {
+                kind: FolderFailure::NotFound
+            }
+        ));
+        machine.stop().await;
+    });
 }
 
 #[test]

@@ -1,7 +1,10 @@
 //! The machine's workspaces: the list people added to, and those open now.
 use super::ComposeWorkspace;
 use crate::{
-    EngineConfig, machine_runtime::Activity, server::Answered, workspace_thread::run_on_own_thread,
+    EngineConfig,
+    machine_runtime::{Activity, Listing, MachineLink},
+    server::Handed,
+    workspace_thread::run_on_own_thread,
 };
 use cate_foundation::{
     JsonStore, WorkspaceOverlap, inspect_workspace_overlap,
@@ -22,13 +25,18 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tokio::sync::{mpsc, watch};
+use tokio::{
+    sync::{mpsc, oneshot, watch},
+    task::JoinSet,
+};
 
 /// How long whoever closes a workspace waits for it. It stays open, and its
 /// folder taken, until it did close.
 const CLOSE: Duration = Duration::from_secs(25);
 /// Connections handed to a workspace and not yet taken.
 const HANDED: usize = 64;
+/// How long an open workspace has to say what holds now.
+const ANSWER: Duration = Duration::from_millis(400);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -61,13 +69,15 @@ impl Stored {
 struct Slot {
     /// Which opening of the workspace this is.
     opening: u64,
-    handed: mpsc::Sender<Answered>,
+    handed: mpsc::Sender<Handed>,
     /// Unset until the composition succeeded or failed.
     opened: watch::Receiver<Option<Result<(), WorkspaceRefusal>>>,
     close: Arc<watch::Sender<Option<Closing>>>,
     /// Ends, with its sender dropped, once everything of it ended.
     ended: watch::Receiver<()>,
     activity: watch::Receiver<Activity>,
+    /// Asks it for what holds now.
+    asks: mpsc::Sender<oneshot::Sender<Activity>>,
 }
 impl Slot {
     fn closing(&self) -> bool {
@@ -95,6 +105,9 @@ struct State {
 struct Inner {
     data: DataPaths,
     compose: ComposeWorkspace,
+    link: MachineLink,
+    /// Some open workspace is kept going, so the machine stays awake.
+    kept: watch::Sender<bool>,
     state: Mutex<State>,
     store: Arc<Mutex<JsonStore<Stored>>>,
     revision: watch::Sender<u64>,
@@ -121,7 +134,12 @@ fn now_ms() -> u64 {
 }
 
 impl Workspaces {
-    pub(super) async fn open(data: DataPaths, compose: ComposeWorkspace) -> io::Result<Self> {
+    pub(super) async fn open(
+        data: DataPaths,
+        compose: ComposeWorkspace,
+        link: MachineLink,
+        kept: watch::Sender<bool>,
+    ) -> io::Result<Self> {
         let file = data.machine.join("workspaces.json");
         let (store, listed) = tokio::task::spawn_blocking(move || {
             let mut store =
@@ -134,6 +152,8 @@ impl Workspaces {
         Ok(Self(Arc::new(Inner {
             data,
             compose,
+            link,
+            kept,
             state: Mutex::new(State {
                 listed: listed.unwrap_or(Stored {
                     format: 1,
@@ -151,6 +171,50 @@ impl Workspaces {
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.0.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Workspaces that are open, opening or closing.
+    pub(super) fn open_count(&self) -> usize {
+        self.state().open.len()
+    }
+
+    /// What holds now in the open workspace `id`, or in each one. One too
+    /// busy to answer is taken at its last word.
+    pub(super) async fn activities(&self, id: Option<&str>) -> Result<Vec<Activity>, Failure> {
+        let open: Vec<Slot> = {
+            let state = self.state();
+            if let Some(id) = id
+                && !state.listed.workspaces.iter().any(|entry| entry.id == id)
+            {
+                return Err(Failure::NotListed);
+            }
+            state
+                .open
+                .iter()
+                .filter(|(open, _)| id.is_none_or(|id| id == open.as_str()))
+                .map(|(_, slot)| slot.clone())
+                .collect()
+        };
+        let mut asked = JoinSet::new();
+        for slot in open {
+            asked.spawn(async move {
+                let (ask, answer) = oneshot::channel();
+                let fresh = async {
+                    slot.asks.send(ask).await.ok()?;
+                    answer.await.ok()
+                };
+                match tokio::time::timeout(ANSWER, fresh).await {
+                    Ok(Some(activity)) => activity,
+                    _ => slot.activity.borrow().clone(),
+                }
+            });
+        }
+        Ok(asked.join_all().await)
+    }
+
+    /// Refuse to open anything from now on: the daemon stops.
+    pub(super) fn freeze(&self) {
+        self.state().stopped = true;
     }
 
     pub(super) fn changes(&self) -> watch::Receiver<u64> {
@@ -342,7 +406,12 @@ impl Workspaces {
             .map_err(|_| Failure::Conflict(still_closing(&name)))
     }
 
-    pub(super) async fn close_all(&self) {
+    pub(super) async fn close_all(&self, told: bool) {
+        let closing = if told {
+            Closing::Closed
+        } else {
+            Closing::Machine
+        };
         let ended: Vec<_> = {
             let mut state = self.state();
             state.stopped = true;
@@ -351,7 +420,7 @@ impl Workspaces {
                 .values()
                 .map(|slot| {
                     slot.close
-                        .send_if_modified(|closing| closing.replace(Closing::Machine).is_none());
+                        .send_if_modified(|current| current.replace(closing).is_none());
                     slot.ended.clone()
                 })
                 .collect()
@@ -364,7 +433,7 @@ impl Workspaces {
 
     /// Join the workspace, opening it if it is closed. Concurrent joins share
     /// one opening.
-    pub(super) async fn join(&self, id: &str) -> Result<mpsc::Sender<Answered>, WorkspaceRefusal> {
+    pub(super) async fn join(&self, id: &str) -> Result<mpsc::Sender<Handed>, WorkspaceRefusal> {
         loop {
             let slot = {
                 let mut state = self.state();
@@ -391,7 +460,7 @@ impl Workspaces {
     pub(super) async fn join_open(
         &self,
         id: &str,
-    ) -> Result<mpsc::Sender<Answered>, WorkspaceRefusal> {
+    ) -> Result<mpsc::Sender<Handed>, WorkspaceRefusal> {
         let slot = self.state().open.get(id).cloned();
         match slot {
             Some(slot) if !slot.closing() => self.opened(id, slot).await,
@@ -403,7 +472,7 @@ impl Workspaces {
         &self,
         id: &str,
         mut slot: Slot,
-    ) -> Result<mpsc::Sender<Answered>, WorkspaceRefusal> {
+    ) -> Result<mpsc::Sender<Handed>, WorkspaceRefusal> {
         let outcome = slot
             .opened
             .wait_for(Option::is_some)
@@ -453,8 +522,14 @@ impl Workspaces {
         let (report, activity) = watch::channel(Activity::default());
         let close = Arc::new(close);
         let outcome = report_opened.clone();
+        let (asks, asked) = mpsc::channel(8);
+        let listing = Listing {
+            activity: report,
+            asks: asked,
+        };
         let data = self.0.data.clone();
         let compose = self.0.compose.clone();
+        let link = self.0.link.clone();
         let workspaces = self.clone();
         let workspace = id.to_owned();
         let thread = run_on_own_thread(move || async move {
@@ -464,7 +539,7 @@ impl Workspaces {
                 if config.runtime.runtime_id() != workspace {
                     return Err(io::Error::other("the workspace folder moved"));
                 }
-                config.machine_socket = Some(data.machine_socket());
+                config.machine = Some(link.clone());
                 compose(config).await
             };
             let runtime = match composed.await {
@@ -484,7 +559,8 @@ impl Workspaces {
                     _ => None,
                 }
             };
-            if let Err(error) = runtime.serve_machine(connections, report, shutdown).await {
+            let served = runtime.serve_machine(connections, listing, link, shutdown);
+            if let Err(error) = served.await {
                 eprintln!("cate-engine: the workspace {workspace} failed: {error}");
             }
         })
@@ -497,6 +573,7 @@ impl Workspaces {
             close,
             ended,
             activity: activity.clone(),
+            asks,
         };
         state.open.insert(id.to_owned(), slot.clone());
         self.changed();
@@ -528,7 +605,10 @@ impl Workspaces {
                 tokio::select! {
                     biased;
                     outcome = &mut thread => break outcome,
-                    Ok(()) = activity.changed() => workspaces.changed(),
+                    Ok(()) = activity.changed() => {
+                        workspaces.follow_kept();
+                        workspaces.changed();
+                    }
                 }
             };
             if let Ok(Err(error)) = &outcome {
@@ -553,9 +633,21 @@ impl Workspaces {
                     state.open.remove(&id);
                 }
             }
+            workspaces.follow_kept();
             workspaces.changed();
             drop(end);
         });
+    }
+
+    fn follow_kept(&self) {
+        let kept = self
+            .state()
+            .open
+            .values()
+            .any(|slot| slot.activity.borrow().kept);
+        self.0
+            .kept
+            .send_if_modified(|last| std::mem::replace(last, kept) != kept);
     }
 
     async fn opened_now(&self, id: &str) {

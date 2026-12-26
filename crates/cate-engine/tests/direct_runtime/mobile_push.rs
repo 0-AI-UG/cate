@@ -4,7 +4,7 @@
 //! writes each push as the APNs payload the extension receives.
 
 use cate_engine::{ConnectPush, PushDelivery, PushEvent, PushSender, PushService};
-use cate_protocol::push::{PUSH_KEY_BYTES, encode_push_key};
+use cate_protocol::push::{PUSH_KEY_BYTES, PushWorkspace, encode_push_key};
 use cate_test_support::TestRun;
 use std::{fs, path::Path, sync::Mutex};
 
@@ -42,11 +42,14 @@ async fn serve_mobile_push_fixture() {
     let state = TestRun::new_in(Path::new("/tmp")).unwrap();
     let push = PushService::open(
         &state.root().join("push.json"),
-        "fixture-runtime".into(),
-        "cate-push-fixture".into(),
+        "fixture-machine".into(),
         || 7,
     )
     .unwrap();
+    let workspace = PushWorkspace {
+        id: "fixture-runtime".into(),
+        name: "cate-push-fixture".into(),
+    };
     let sender = StandIn(Mutex::new(Vec::new()));
     let device_target = format!("apns:sandbox:{}", "ab".repeat(32));
     let foreign_target = format!("apns:sandbox:{}", "cd".repeat(32));
@@ -63,6 +66,7 @@ async fn serve_mobile_push_fixture() {
     )
     .unwrap();
     push.notify(
+        &workspace,
         &PushEvent {
             kind: "agent.needsInput".into(),
             panel_id: Some("fixture-agent".into()),
@@ -74,6 +78,7 @@ async fn serve_mobile_push_fixture() {
     .await;
     push.forget_device("other-device").unwrap();
     push.notify(
+        &workspace,
         &PushEvent {
             kind: "runtime.warning".into(),
             panel_id: None,

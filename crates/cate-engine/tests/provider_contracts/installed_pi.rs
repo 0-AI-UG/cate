@@ -560,7 +560,7 @@ async fn installed_pi_authenticates_its_native_session_hook() {
             let terminal_rpc::LaunchOutcome::Started { terminal } = outcome else {
                 panic!("Pi launch failed: {outcome:?}");
             };
-            let started = agent_rpc::ActivityEntry {
+            let started = agent_rpc::ActivityEntry { context_pending: false, context_sent_at: None,
                 session,
                 terminal,
                 provider,

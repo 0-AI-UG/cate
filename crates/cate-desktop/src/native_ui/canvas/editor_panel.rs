@@ -2,6 +2,7 @@ use super::WorkspaceCanvas;
 use crate::native_ui::{
     design::{Glyph, icon_button},
     editor::EditorPane,
+    editor_preview_resources::is_draft,
     files::{FilesPane, FilesView, copy_path_text},
     repository::file_path_label,
 };
@@ -84,10 +85,13 @@ impl WorkspaceCanvas {
     }
 
     fn visible_sidebar(&self, panel: &PanelId) -> Option<FilesView> {
-        self.files_sidebar_choices
-            .get(panel)
-            .copied()
-            .unwrap_or(Some(FilesView::Explorer))
+        let chosen = self.files_sidebar_choices.get(panel).copied();
+        chosen.unwrap_or_else(|| {
+            let record = self.document.panels.get(panel);
+            // A draft stands alone, without the tree it is not listed in.
+            let file = record.and_then(|panel| panel.editor_file_path());
+            (!file.is_some_and(|file| is_draft(&file))).then_some(FilesView::Explorer)
+        })
     }
 
     pub(super) fn keyboard_files_sidebar(&self, window: &Window, cx: &App) -> Option<PanelId> {
