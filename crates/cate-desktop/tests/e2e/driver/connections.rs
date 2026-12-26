@@ -6,10 +6,7 @@ use super::{
     sidebar::signal,
     start_desktop, start_engine,
 };
-use cate_foundation::{
-    paths::{DataPaths, WorkspacePaths},
-    prepare_private_directory,
-};
+use cate_foundation::{prepare_machine_socket, prepare_private_directory};
 use cate_protocol::VersionInfo;
 use cate_transport::{LocalListener, NegotiatedConnection};
 use std::{
@@ -217,12 +214,11 @@ fn a_paired_workspace_that_lost_its_pairing_asks_for_a_new_code() {
     app.wait_element("AXTextField", "Pairing code");
 }
 
-/// Answers for the runtime of `project` with a newer wire version, until the
-/// returned guard goes.
+/// Answers for the engine of this computer with a newer wire version, until
+/// the returned guard goes.
 fn newer_runtime(root: &Path) -> tokio::sync::oneshot::Sender<()> {
-    let data = DataPaths::new(root).unwrap();
-    let paths = WorkspacePaths::new(&root.join("project"), &data).unwrap();
-    prepare_private_directory(paths.directory()).unwrap();
+    let socket = prepare_machine_socket(root).unwrap();
+    prepare_private_directory(socket.parent().unwrap()).unwrap();
     let (guard, gone) = tokio::sync::oneshot::channel::<()>();
     let (ready, is_ready) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -231,7 +227,7 @@ fn newer_runtime(root: &Path) -> tokio::sync::oneshot::Sender<()> {
             .build()
             .unwrap();
         runtime.block_on(async {
-            let listener = LocalListener::bind(&paths.socket()).unwrap();
+            let listener = LocalListener::bind(&socket).unwrap();
             ready.send(()).unwrap();
             let serve = async {
                 loop {
