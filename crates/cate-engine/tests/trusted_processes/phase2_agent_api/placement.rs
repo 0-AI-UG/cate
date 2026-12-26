@@ -193,7 +193,7 @@ async fn start_with_placement(case: PlacementRequest) {
         } else {
             let named = start(&mut native, &request).await;
             let named_placed = panel_rect(&mut owner, &named, &named_canvas).await;
-            assert_eq!((named_placed.x, named_placed.y), (400.0, 720.0));
+            assert_eq!((named_placed.x, named_placed.y), (400.0, -320.0));
             expect_prompt(&log, "Fix it").await;
 
             let default = start(
@@ -207,7 +207,7 @@ async fn start_with_placement(case: PlacementRequest) {
             )
             .await;
             let source_placed = panel_rect(&mut owner, &default, &source_canvas).await;
-            assert_eq!((source_placed.x, source_placed.y), (120.0, 640.0));
+            assert_eq!((source_placed.x, source_placed.y), (700.0, 90.0));
             assert_eq!(
                 panel_rect(&mut owner, &caller, &source_canvas).await,
                 source_rect
