@@ -361,12 +361,21 @@ fn an_agents_footer_shows_what_flows_in_what_was_sent_and_where_it_goes() {
     assert!(app.find("AXTextField", "Filter files").is_none());
 
     let chip = app.standing_still("AXButton", "Insert note Use pnpm");
+    // A click pastes the note's text on one line, which sends nothing.
+    app.press_at(MouseButton::Left, chip);
+    let asked = agent.folder.join("asked");
+    app.wait_for("the note at the prompt", |_| {
+        let typed = std::fs::read_to_string(&asked).unwrap_or_default();
+        typed.contains("Use pnpm here ").then_some(())
+    });
     app.press_at(MouseButton::Right, chip);
     app.wait_element("AXMenuItem", "Insert text");
     assert!(app.find("AXMenuItem", "Reveal panel").is_none());
     app.click("AXMenuItem", "Disconnect");
     app.wait_gone("AXButton", "Insert note Use pnpm");
-    assert_eq!(app.lines().len(), 1);
+    app.wait_for("the line to be gone", |app| {
+        (app.lines().len() == 1).then_some(())
+    });
     // A skill list shows each of its skills, and one line brings them all.
     let below = rect(beside.x - 260.0, beside.y + 200.0, 200.0, 120.0);
     let id = CanvasSkillId::new("docs").unwrap();
