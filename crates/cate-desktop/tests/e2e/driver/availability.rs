@@ -227,4 +227,22 @@ fn keep_awake_is_switched_by_its_key_and_timed_from_the_canvas_button() {
         app.wait_element("AXButton", state);
     }
     app.wait_awake(false);
+
+    // The switch is kept and a request follows it. An engine under test is
+    // given no lid: its switch would ask the person at this Mac for their
+    // password.
+    rest(&mut app, away);
+    rest(&mut app, button);
+    let switch = app.standing_still("AXMenuItem", "Keep screen on");
+    assert!(app.find("AXMenuItem", "Run with lid closed").is_none());
+    app.press_at(MouseButton::Left, switch);
+    app.wait_for("the switch to be on", |app| {
+        app.find("AXMenuItem", "Keep screen on")
+            .filter(|switch| switch.value == "1")
+    });
+    app.wait_element("AXMenu", MENU);
+    let item = app.standing_still("AXMenuItem", "Keep awake unlimited");
+    app.press_at(MouseButton::Left, item);
+    app.wait_element("AXButton", "Keep awake: unlimited, screen on");
+    app.wait_awake(true);
 }

@@ -8,7 +8,7 @@ use crate::{
     machine_socket::MachineSocket,
     network_home::NetworkHome,
     server::{Answered, Arrival, Handed, hook_peer},
-    workspace::PowerOwner,
+    workspace::{Computer, LidTools, PowerOwner},
 };
 use cate_foundation::device_id;
 use cate_protocol::{
@@ -141,8 +141,13 @@ impl MachineDaemon {
     ) -> io::Result<()> {
         let (kept, demanded) = watch::channel(false);
         let epoch = OsEpochSource.fresh_epoch()?;
-        let power = PowerOwner::start(epoch.clone(), demanded, self.keep_awake);
         let directory = self.socket.data.machine.clone();
+        let computer = Computer {
+            program: self.keep_awake,
+            file: Some(directory.join("power.json")),
+            lid: LidTools::system(&self.socket.data.root),
+        };
+        let power = PowerOwner::start(epoch.clone(), demanded, computer);
         let (loading, bonjour) = (directory.clone(), self.bonjour_helper);
         let home_epoch = epoch.clone();
         let home = tokio::task::spawn_blocking(move || {

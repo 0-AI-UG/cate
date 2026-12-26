@@ -237,8 +237,15 @@ impl Machine {
             Some(link) => (None, link.power.clone(), demanded),
             None => {
                 let (_, unused) = watch::channel(false);
-                let power =
-                    crate::workspace::PowerOwner::start(endpoint.epoch().clone(), demanded, None);
+                let computer = crate::workspace::Computer {
+                    lid: crate::workspace::LidTools::system(endpoint.paths().data_root()),
+                    ..Default::default()
+                };
+                let power = crate::workspace::PowerOwner::start(
+                    endpoint.epoch().clone(),
+                    demanded,
+                    computer,
+                );
                 let handle = power.handle();
                 (Some(power), handle, unused)
             }

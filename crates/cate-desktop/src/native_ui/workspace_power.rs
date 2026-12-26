@@ -6,7 +6,7 @@ use cate_client::ReconnectState;
 use cate_desktop::LocalReconnectSession;
 use cate_protocol::{
     RpcErrorCode,
-    runtime_rpc::{KeepAwake, PowerChange, PowerSnapshot, RuntimeMachine},
+    runtime_rpc::{KeepAwake, LidState, PowerChange, PowerSnapshot, RuntimeMachine},
 };
 use gpui_kit::{
     AnyElement, Context, InteractiveElement, IntoElement, Role,
@@ -48,13 +48,26 @@ pub(super) struct PowerScreen {
 }
 
 /// The canvas button's view of the manual keep-awake request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct KeepAwakeStatus {
     /// The request and its scheduled end (runtime Unix milliseconds), once a
     /// supported status is known.
     pub state: Option<(KeepAwake, Option<u64>)>,
     pub requesting: bool,
     pub failed: bool,
+    /// Whether a request keeps the screen on, where the computer can.
+    pub screen: Option<bool>,
+    /// None without a lid.
+    pub lid: Option<LidState>,
+    /// Why the last change of the lid did not happen.
+    pub refusal: Option<String>,
+}
+
+/// A change of one of the switches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Switch {
+    Screen(bool),
+    Lid(bool),
 }
 
 impl Default for KeepAwakeStatus {
@@ -82,6 +95,8 @@ pub(super) enum PowerIntent {
     /// the current status, then requests `mode`, with or without the
     /// popover open.
     SetKeepAwake(KeepAwake),
+    /// The flyout's "Keep screen on" and "Run with lid closed".
+    Switch(Switch),
     /// An After closing choice.
     Lifetime(CloseChoice),
 }
@@ -93,6 +108,8 @@ pub(super) struct WorkspacePower {
     toggle: KeepAwakeToggle,
     /// The mode the flyout requested; `None` toggles (the shortcut).
     target: Option<KeepAwake>,
+    /// A switch flipped and not yet sent.
+    switch: Option<Switch>,
     devices: paired::PairedDevices,
 }
 
@@ -157,6 +174,11 @@ impl WorkspacePower {
                 }
                 self.reconcile(client);
             }
+            PowerIntent::Switch(switch) => {
+                self.screen.request_failed = false;
+                self.switch = Some(switch);
+                self.reconcile(client);
+            }
             PowerIntent::Lifetime(choice) => {
                 if self.screen.open
                     && let Some(client) = client
@@ -212,6 +234,7 @@ impl WorkspacePower {
             self.screen.request_failed |=
                 self.toggle != KeepAwakeToggle::Idle || self.screen.updating;
             self.toggle = KeepAwakeToggle::Idle;
+            self.switch = None;
             if std::mem::take(&mut self.screen.updating) && self.screen.open {
                 self.screen.error = Some("The connection closed before confirming the change.");
             }
@@ -240,7 +263,13 @@ impl WorkspacePower {
                     }
                 }
             }
-            if self.toggle == KeepAwakeToggle::Requested {
+            if self.toggle == KeepAwakeToggle::Idle
+                && let Some(switch) = self.switch
+                && send(client, switch)
+            {
+                self.switch = None;
+                self.toggle = KeepAwakeToggle::Changing;
+            } else if self.toggle == KeepAwakeToggle::Requested {
                 // A known status changes at once; otherwise read it first.
                 let target = self.target;
                 match self
@@ -314,12 +343,27 @@ impl WorkspacePower {
                 self.retry = None;
             }
         }
+        if !self.screen.updating
+            && let Some(switch) = self.switch
+            && send(client, switch)
+        {
+            self.switch = None;
+            self.screen.updating = true;
+            self.retry = None;
+        }
         if self.retry.is_none_or(|retry| retry <= Instant::now()) {
             self.retry = None;
             if !self.screen.updating {
                 client.observe_power(self.screen.snapshot.as_deref().map(PowerSnapshot::cursor));
             }
         }
+    }
+}
+
+fn send(client: &mut LocalReconnectSession, switch: Switch) -> bool {
+    match switch {
+        Switch::Screen(on) => client.keep_screen_on(on),
+        Switch::Lid(on) => client.run_with_lid_closed(on),
     }
 }
 
@@ -377,7 +421,13 @@ impl PowerScreen {
     }
 
     pub(super) fn keep_awake(&self) -> KeepAwakeStatus {
+        let snapshot = self.snapshot.as_deref();
         KeepAwakeStatus {
+            screen: snapshot
+                .filter(|snapshot| snapshot.can_keep_screen_on)
+                .map(|snapshot| snapshot.keep_screen_on),
+            lid: snapshot.and_then(|snapshot| snapshot.lid),
+            refusal: snapshot.and_then(|snapshot| snapshot.lid_refusal.clone()),
             state: self
                 .snapshot
                 .as_deref()
@@ -580,17 +630,32 @@ pub(super) fn remaining_label(expires_at_ms: Option<u64>, now_ms: u64) -> String
 }
 
 /// The keep-awake button's accessible name (legacy `KeepAwakeButton`).
-pub(super) fn keep_awake_label(status: KeepAwakeStatus, now_ms: u64) -> String {
+/// What the Keep Awake button is called. The screen and the lid of another
+/// computer are nobody's here, so `status` holds them only for this one.
+pub(super) fn keep_awake_label(status: &KeepAwakeStatus, now_ms: u64) -> String {
     if status.failed {
         return "Keep awake failed, retry".into();
     }
-    match status.state {
-        None | Some((KeepAwake::Off, _)) => "Keep awake: off".into(),
-        Some((KeepAwake::UntilStopped, _)) => "Keep awake: unlimited".into(),
+    let mut label = match status.state {
+        None | Some((KeepAwake::Off, _)) => {
+            return if status.lid == Some(LidState::Left) {
+                "Keep awake: off, but closing the lid does not sleep this computer".into()
+            } else {
+                "Keep awake: off".into()
+            };
+        }
+        Some((KeepAwake::UntilStopped, _)) => "Keep awake: unlimited".to_owned(),
         Some((KeepAwake::Timed { .. }, end)) => {
             format!("Keep awake: {} remaining", remaining_label(end, now_ms))
         }
+    };
+    if status.screen == Some(true) {
+        label.push_str(", screen on");
     }
+    if status.lid == Some(LidState::On) {
+        label.push_str(", runs with lid closed");
+    }
+    label
 }
 
 #[cfg(test)]
@@ -670,15 +735,38 @@ mod tests {
                 state,
                 requesting: false,
                 failed: false,
+                screen: None,
+                lid: None,
+                refusal: None,
             };
-            assert_eq!(keep_awake_label(status, now), label);
+            assert_eq!(keep_awake_label(&status, now), label);
             assert_eq!(status.pending(), state.is_none());
             let failed = KeepAwakeStatus {
                 failed: true,
                 ..status
             };
-            assert_eq!(keep_awake_label(failed, now), "Keep awake failed, retry");
+            assert_eq!(keep_awake_label(&failed, now), "Keep awake failed, retry");
         }
+    }
+
+    #[test]
+    fn the_label_tells_of_the_screen_and_the_lid() {
+        let status = |mode, lid| KeepAwakeStatus {
+            state: Some((mode, None)),
+            requesting: false,
+            failed: false,
+            screen: Some(true),
+            lid: Some(lid),
+            refusal: None,
+        };
+        assert_eq!(
+            keep_awake_label(&status(KeepAwake::UntilStopped, LidState::On), 0),
+            "Keep awake: unlimited, screen on, runs with lid closed"
+        );
+        assert_eq!(
+            keep_awake_label(&status(KeepAwake::Off, LidState::Left), 0),
+            "Keep awake: off, but closing the lid does not sleep this computer"
+        );
     }
 
     #[test]
@@ -690,6 +778,10 @@ mod tests {
             mode: KeepAwake::Off,
             expires_at_ms: None,
             automatic: true,
+            keep_screen_on: false,
+            can_keep_screen_on: true,
+            lid: None,
+            lid_refusal: None,
         };
         let change = toggled(&snapshot).unwrap();
         assert_eq!(
@@ -713,6 +805,10 @@ mod tests {
             mode: KeepAwake::Off,
             expires_at_ms: None,
             automatic: true,
+            keep_screen_on: false,
+            can_keep_screen_on: true,
+            lid: None,
+            lid_refusal: None,
         };
         let half_hour = KeepAwake::Timed { seconds: 1_800 };
         let change = requested(&snapshot, Some(half_hour)).unwrap();
@@ -794,13 +890,10 @@ mod tests {
             let enabled = observer.runtime_power_status().await.unwrap();
             assert_eq!(enabled.mode, KeepAwake::UntilStopped);
             // The closed screen keeps the status for the indicator.
+            let status = power.screen().keep_awake();
             assert_eq!(
-                power.screen().keep_awake(),
-                KeepAwakeStatus {
-                    state: Some((KeepAwake::UntilStopped, None)),
-                    requesting: false,
-                    failed: false,
-                }
+                (status.state, status.requesting, status.failed),
+                (Some((KeepAwake::UntilStopped, None)), false, false)
             );
             assert_eq!(enabled.revision, initial.revision + 1);
             assert_eq!(enabled.epoch, initial.epoch);
@@ -867,6 +960,10 @@ mod tests {
             mode: KeepAwake::Off,
             expires_at_ms: None,
             automatic: true,
+            keep_screen_on: false,
+            can_keep_screen_on: true,
+            lid: None,
+            lid_refusal: None,
         };
         let mut screen = PowerScreen {
             open: true,

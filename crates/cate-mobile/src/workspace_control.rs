@@ -1619,6 +1619,10 @@ mod tests {
             mode: KeepAwake::Timed { seconds: 1800 },
             expires_at_ms: Some(1_800_000),
             automatic: false,
+            keep_screen_on: false,
+            can_keep_screen_on: true,
+            lid: None,
+            lid_refusal: None,
         };
         control
             .receive(
@@ -1700,6 +1704,10 @@ mod tests {
             mode: KeepAwake::Off,
             expires_at_ms: None,
             automatic: false,
+            keep_screen_on: false,
+            can_keep_screen_on: true,
+            lid: None,
+            lid_refusal: None,
         };
         control
             .receive(
@@ -1860,6 +1868,10 @@ mod tests {
             mode: KeepAwake::Off,
             expires_at_ms: None,
             automatic: true,
+            keep_screen_on: false,
+            can_keep_screen_on: true,
+            lid: None,
+            lid_refusal: None,
         };
         control
             .receive(
@@ -1868,6 +1880,10 @@ mod tests {
                     id: failed,
                     reply: PowerStatus::reply(&PowerSnapshot {
                         automatic: false,
+                        keep_screen_on: false,
+                        can_keep_screen_on: true,
+                        lid: None,
+                        lid_refusal: None,
                         ..state.clone()
                     })
                     .unwrap(),
