@@ -1,8 +1,7 @@
 //! The shown workspace's shared settings from the runtime's generic workspace
 //! settings service. Settings → Browser shows the browser keys under the
-//! device rows, Settings → Worktrees whether discarding a worktree closes its
-//! panels, Settings → Terminal the default shell and scrollback, Settings →
-//! Canvas whether panels can be connected. The service is observed while the
+//! device rows and Settings → Terminal the default shell. The service is
+//! observed while the
 //! workspace is connected: its canvas follows a change too. Edits show at once
 //! through the optimistic client owner and roll back when the runtime refuses
 //! them.
@@ -30,7 +29,6 @@ use gpui_kit::{
         Sizable,
         button::Button,
         input::{Input, InputState},
-        switch::Switch,
     },
     div,
     prelude::*,
@@ -52,7 +50,6 @@ pub(super) enum SettingsViewer {
     Browser,
     Cli,
     Terminal,
-    Canvas,
 }
 
 #[derive(Clone)]
@@ -87,13 +84,6 @@ impl WorkspaceSettingsScreen {
 
     pub(super) fn value(&self, key: &str) -> Option<&Value> {
         self.values.as_ref()?.get(key)
-    }
-
-    /// Whether panels can be connected; they can until the runtime says no.
-    pub(super) fn relations_enabled(&self) -> bool {
-        self.value(PANEL_RELATIONS)
-            .and_then(Value::as_bool)
-            .unwrap_or(true)
     }
 
     pub(super) fn saving(&self) -> bool {
@@ -302,63 +292,6 @@ fn send(
         },
         cx,
     );
-}
-
-const PANEL_RELATIONS: &str = "panelRelationsEnabled";
-
-/// Settings → Canvas of the workspace.
-pub(super) fn canvas(
-    screen: &WorkspaceSettingsScreen,
-    folder: &DesktopWorkspace,
-    cx: &mut Context<WorkspacesView>,
-) -> AnyElement {
-    switch_page(
-        screen,
-        folder,
-        PANEL_RELATIONS,
-        "Context connections",
-        "Connect panels, notes, skills and areas so their context flows into agent prompts. \
-         Existing connections are kept while off.",
-        cx,
-    )
-}
-
-/// A page with one switch, for the setting `key`.
-fn switch_page(
-    screen: &WorkspaceSettingsScreen,
-    folder: &DesktopWorkspace,
-    key: &'static str,
-    label: &'static str,
-    detail: &'static str,
-    cx: &mut Context<WorkspacesView>,
-) -> AnyElement {
-    let Some(on) = screen.value(key).and_then(Value::as_bool) else {
-        return div()
-            .text_sm()
-            .child(screen.error.unwrap_or("Waiting for workspace settings…"))
-            .into_any_element();
-    };
-    let entity = cx.entity().downgrade();
-    let folder = folder.clone();
-    let switch = Switch::new(key)
-        .checked(on)
-        .disabled(screen.saving)
-        .accessibility_label(label)
-        .on_click(move |checked, _, cx| {
-            let intent = WorkspaceSettingsIntent::Set {
-                key,
-                value: json!(checked),
-            };
-            let _ = entity.update(cx, |view, cx| send(view, &folder, intent, cx));
-        });
-    div()
-        .flex()
-        .flex_col()
-        .child(design::setting_row(label, Some(detail.into()), switch, cx))
-        .when_some(screen.error, |page, error| {
-            page.child(div().text_sm().child(error))
-        })
-        .into_any_element()
 }
 
 /// The workspace rows of Settings → Browser.

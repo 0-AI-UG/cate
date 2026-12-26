@@ -174,7 +174,6 @@ fn the_workspace_service_owns_every_workspace_key_without_a_typed_owner() {
     let keys = service.keys().collect::<Vec<_>>();
     for key in [
         "browserSearchEngine",
-        "panelRelationsEnabled",
         "cliEnabled",
         "cliBrowserPasswordsEnabled",
         "defaultShellPath",

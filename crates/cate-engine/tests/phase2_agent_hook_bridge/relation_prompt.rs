@@ -78,13 +78,6 @@ async fn generated_native_prompt_leaves_the_receiver_off_for_both_turns() {
 }
 
 #[tokio::test]
-async fn generated_native_prompt_does_not_consume_context_with_workspace_relations_off() {
-    let (first, second, mode) = codex_relation_replies(CodexRoute::WorkspaceDisabled).await;
-    assert_eq!(mode, None);
-    assert_eq!((first, second), (None, None));
-}
-
-#[tokio::test]
 async fn generated_native_prompt_preserves_always_on_context_through_two_turns() {
     let (first, second, mode) = codex_relation_replies(CodexRoute::ContextMode("always")).await;
     assert_eq!(mode.as_deref(), Some("always"));
@@ -133,7 +126,6 @@ async fn generated_native_prompt_returns_execution_guidance_only_for_codex() {
 enum CodexRoute {
     Once,
     ContextMode(&'static str),
-    WorkspaceDisabled,
     Outgoing,
     Reference,
     DirectOnly,
@@ -179,7 +171,7 @@ async fn codex_relation_replies(
         drop(trust);
 
         let (source, browser, title) = match route {
-            CodexRoute::Once | CodexRoute::ContextMode(_) | CodexRoute::WorkspaceDisabled | CodexRoute::Outgoing => ("relation-agent", "relation-browser", "Checkout investigation Browser"),
+            CodexRoute::Once | CodexRoute::ContextMode(_) | CodexRoute::Outgoing => ("relation-agent", "relation-browser", "Checkout investigation Browser"),
             CodexRoute::Reference => ("3d1f44ac-source", "8ba53edf-browser", "Browser"),
             CodexRoute::DirectOnly => ("backend", "browser", "App Browser"),
         };
@@ -247,17 +239,6 @@ async fn codex_relation_replies(
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async { let _ = stopped.await; }));
         let mut peer = connect_owner(&config).await;
-        if matches!(route, CodexRoute::WorkspaceDisabled) {
-            use cate_protocol::runtime_rpc::{SetWorkspaceSetting, WorkspaceSettings, WorkspaceSettingsFeed, WorkspaceSettingChange};
-            peer.call::<SetWorkspaceSetting>(&WorkspaceSettingChange {
-                key: "panelRelationsEnabled".into(),
-                value: json!(false),
-            }).await;
-            let WorkspaceSettingsFeed::Snapshot { values, .. } = peer.call::<WorkspaceSettings>(&()).await else {
-                panic!("expected native workspace settings snapshot");
-            };
-            assert_eq!(values["panelRelationsEnabled"], false);
-        }
         let target = launch_agent(&mut peer, &terminal_id, AgentProvider::Codex).await;
         wait_for_file(&workspace.join("relation-2-finished")).await;
         let completed = peer.call::<agent::Activity>(&()).await;

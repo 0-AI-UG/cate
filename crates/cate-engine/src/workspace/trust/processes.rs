@@ -1696,7 +1696,7 @@ impl TrustHandle {
                         && let Some(prompt) = payload["prompt"].as_str()
                         && cate_protocol::agent_rpc::valid_prompt_text(prompt)
                     {
-                        relation_panel = context::Request::of(inner, agent);
+                        relation_panel = Some(context::Request::of(agent));
                         if agent.prompts.plugin_takes_files() {
                             agent.prompts.set_opencode_text_files(true);
                             if agent.can_receive_prompt() {
@@ -1785,7 +1785,7 @@ impl TrustHandle {
                         && provider != AgentProvider::OpenCode
                         && (provider != AgentProvider::Pi || pi_submit)
                     {
-                        relation_panel = context::Request::of(inner, agent);
+                        relation_panel = Some(context::Request::of(agent));
                     }
                     let agent = entry.agent.as_ref().expect("agent launch owns activity");
                     inner.edit_captures.observe(

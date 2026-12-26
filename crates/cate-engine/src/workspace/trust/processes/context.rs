@@ -69,13 +69,12 @@ pub(super) struct Request {
 }
 
 impl Request {
-    /// None while the workspace has connections turned off.
-    pub(super) fn of(inner: &Inner, agent: &AgentEntry) -> Option<Self> {
-        inner.settings.panel_relations_enabled().then(|| Self {
+    pub(super) fn of(agent: &AgentEntry) -> Self {
+        Self {
             panel: agent.session.panel.clone(),
             delivered: agent.context.delivered.clone(),
             conversation: agent.context.conversation,
-        })
+        }
     }
 }
 
@@ -211,24 +210,13 @@ impl TrustHandle {
             message: message.into(),
         };
         let gone = || refused(Code::Gone, "relation context is unavailable");
-        let work = |inner: &Inner, state: &mut State| {
-            (
-                trusted(inner, state),
-                inner.settings.panel_relations_enabled(),
-            )
-        };
-        let (trusted, enabled) = self.caller_work(work).await.map_err(|_| gone())?;
+        let work = |inner: &Inner, state: &mut State| trusted(inner, state);
+        let trusted = self.caller_work(work).await.map_err(|_| gone())?;
         if !trusted {
             return Err(refused(
                 Code::Unauthorized,
                 "trust the project before reading what flows to its agents",
             ));
-        }
-        if !enabled {
-            return Ok(ContextPreview {
-                text: None,
-                file: None,
-            });
         }
         let snapshot = document.snapshot().await.map_err(|_| gone())?;
         let document = &snapshot.document;
@@ -472,7 +460,6 @@ impl TrustHandle {
     /// Keeps up to date which agents get context with their next prompt.
     pub(crate) async fn drive_pending_context(&self, document: DocumentHandle) {
         let mut agents = self.agent_changes();
-        let mut settings = self.inner.settings.clone();
         'subscribed: while let Ok(mut changes) = document.subscribe().await {
             loop {
                 agents.borrow_and_update();
@@ -482,7 +469,6 @@ impl TrustHandle {
                 if self.has_agents() {
                     let root = self.workspace_root().to_owned();
                     let updated = self.driver_work(move |inner, state| {
-                        let enabled = inner.settings.panel_relations_enabled();
                         let text = root.to_string_lossy();
                         let installed = |name: &str| has_skill(&root, name);
                         for entry in state.processes.entries.values_mut() {
@@ -490,8 +476,7 @@ impl TrustHandle {
                             let Some(agent) = &mut entry.agent else {
                                 continue;
                             };
-                            agent.context.pending = enabled
-                                && live
+                            agent.context.pending = live
                                 && agent.hooks_issue().is_none()
                                 && agent.context.delivered.pending(
                                     &snapshot.document,
@@ -511,7 +496,6 @@ impl TrustHandle {
                         Err(RecvError::Closed) => return,
                     },
                     changed = agents.changed() => if changed.is_err() { return },
-                    changed = settings.changed() => if changed.is_err() { return },
                 }
             }
         }

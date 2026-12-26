@@ -117,7 +117,7 @@ fn remote_changes_apply_and_a_skipped_revision_resubscribes() {
     assert_eq!(settings.apply(snapshot(0, values)), Update::Changed);
     assert_eq!(settings.get("defaultShellPath"), Some(json!("/bin/b")));
     assert_eq!(
-        settings.apply(change(1, json!({"panelRelationsEnabled": false}))),
+        settings.apply(change(1, json!({"cliEnabled": false}))),
         Update::Changed
     );
 }

@@ -95,8 +95,7 @@ async fn save(texts: &TextBuffers, head: &Head) -> Result<(), TextBufferError> {
 
 impl TrustHandle {
     /// Keeps the shared files written for as long as the runtime runs. Nothing
-    /// is shared while the workspace has connections turned off or the project
-    /// is not trusted.
+    /// is shared while the project is not trusted.
     pub(crate) async fn drive_connected_editors(
         &self,
         document: DocumentHandle,
@@ -120,9 +119,7 @@ impl TrustHandle {
                 let shares_nothing = files.is_empty() && shared.untitled.is_empty();
                 // The prompts that wait for the files of their terminal.
                 let waiting = self.driver_work(move |inner, state| {
-                    let shares = !shares_nothing
-                        && inner.settings.panel_relations_enabled()
-                        && trusted(inner, state);
+                    let shares = !shares_nothing && trusted(inner, state);
                     let mut waiting = Vec::new();
                     for (id, entry) in &mut state.processes.entries {
                         let Some(agent) = &mut entry.agent else {

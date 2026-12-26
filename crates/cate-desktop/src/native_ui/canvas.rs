@@ -144,7 +144,6 @@ pub(super) struct WorkspaceCanvas {
     dock_state: window_dock::DockState,
     snap_to_grid: bool,
     grid_style: cate_desktop::CanvasGridStyle,
-    relations_enabled: bool,
     wallpaper: Option<Arc<RenderImage>>,
     /// Settings › Canvas: new panels wait for a picked spot.
     /// How many spots something new can be put at (Settings › Canvas).
@@ -287,7 +286,6 @@ impl WorkspaceCanvas {
             dock_state: window_dock::DockState::default(),
             snap_to_grid: false,
             grid_style: Default::default(),
-            relations_enabled: true,
             wallpaper: None,
             placement_spots: cate_model::canvas::MAX_PLACEMENTS,
             context_sent: BTreeMap::new(),

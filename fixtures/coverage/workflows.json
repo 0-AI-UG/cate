@@ -27567,14 +27567,6 @@
         },
         {
           "source": {
-            "line": 81,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
-          "test": "generated_native_prompt_does_not_consume_context_with_workspace_relations_off"
-        },
-        {
-          "source": {
             "line": 162,
             "column": 3
           },
@@ -43993,14 +43985,6 @@
           },
           "path": "crates/cate-desktop/tests/e2e/driver/context_lines.rs",
           "test": "a_line_is_removed_where_it_is_clicked_and_bends_where_it_is_dragged"
-        },
-        {
-          "source": {
-            "line": 172,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/tests/e2e/driver/relations.rs",
-          "test": "relations_switched_off_hide_their_connections"
         },
         {
           "source": {

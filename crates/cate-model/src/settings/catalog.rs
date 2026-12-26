@@ -152,6 +152,4 @@ pub static CATALOG: &[SettingDef] = &[
     )),
     // Terminal (workspace). An empty shell resolves at spawn time.
     def!("defaultShellPath", Workspace, ""),
-    // Relations and repository (workspace).
-    def!("panelRelationsEnabled", Workspace, true),
 ];

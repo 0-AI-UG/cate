@@ -9,7 +9,6 @@ use cate_model::{
 };
 use cate_protocol::{
     file_rpc::{EditText, OpenText, text},
-    runtime_rpc::{SetWorkspaceSetting, WorkspaceSettingChange},
     trust_rpc,
 };
 
@@ -114,14 +113,6 @@ impl Workspace {
             trusted: true,
         };
         self.peer.call::<trust_rpc::Change>(&change).await;
-    }
-
-    async fn connections(&mut self, on: bool) {
-        let change = WorkspaceSettingChange {
-            key: "panelRelationsEnabled".into(),
-            value: json!(on),
-        };
-        self.peer.call::<SetWorkspaceSetting>(&change).await;
     }
 
     async fn preview(&mut self, id: &str) -> Reply {
@@ -392,9 +383,6 @@ async fn an_agent_gets_what_flows_to_it_with_its_content_and_nothing_else() {
             !text.contains("docs.example"),
             "the removed line still gives"
         );
-
-        workspace.connections(false).await;
-        assert_eq!(workspace.text("agent").await, None);
     })
     .await;
 }
@@ -419,16 +407,9 @@ async fn an_editor_that_gives_context_saves_its_edits_and_others_do_not() {
             .wait_disk("shared.txt", "before trust saved")
             .await;
 
-        // While connections are off nothing is shared.
-        workspace.connections(false).await;
-        workspace.write("shared.txt", "off ").await;
-        sleep(Duration::from_millis(600)).await;
+        workspace.write("shared.txt", "after ").await;
         workspace
-            .wait_disk("shared.txt", "before trust saved")
-            .await;
-        workspace.connections(true).await;
-        workspace
-            .wait_disk("shared.txt", "off before trust saved")
+            .wait_disk("shared.txt", "after before trust saved")
             .await;
 
         workspace.wait_disk("own.txt", "saved").await;

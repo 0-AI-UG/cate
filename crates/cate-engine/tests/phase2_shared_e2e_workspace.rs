@@ -1722,10 +1722,6 @@ async fn native_relation_mutations_preserve_editable_text_and_read_only_image_ow
         assert_eq!(open_text(&mut workspace.b, "related.png").await, image_head);
     }
 
-    assert!(matches!(
-        setting(&mut workspace.b, "panelRelationsEnabled", json!(false)).await.unwrap(),
-        WorkspaceSettingsFeed::Change { patch, .. } if patch["panelRelationsEnabled"] == json!(false)
-    ));
     assert_eq!(open_text(&mut workspace.b, "related.txt").await, text_head);
     workspace.finish().await;
 }
