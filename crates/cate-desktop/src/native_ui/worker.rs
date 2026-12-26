@@ -1857,6 +1857,9 @@ impl Owner {
                                 DesktopWorkspace::Local(_)
                             )
                         ) {
+                            self.updates.send_modify(|snapshot| {
+                                snapshot.history.refused.push(opened.clone());
+                            });
                             workspaces
                                 .history()
                                 .remember_refused(opened.clone())
@@ -1972,6 +1975,8 @@ impl Owner {
                     Box::pin(open.join_direct(workspaces, invitation, deadline)).await
                 }
                 WorkspaceOpen::Saved => {
+                    // A row from its computer's list may be new here.
+                    workspaces.remember_listed(&folder).await?;
                     let open = navigation.begin_workspace_open(WINDOW)?;
                     Box::pin(open.open_saved(
                         workspaces,
@@ -4759,6 +4764,7 @@ impl Owner {
             computers,
             machines,
             sidebar: workspaces.computers().sidebar(&own_device(workspaces)),
+            refused: self.updates.borrow().history.refused.clone(),
         };
         history.relist();
         self.updates.send_if_modified(|snapshot| {

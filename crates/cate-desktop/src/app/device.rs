@@ -1064,7 +1064,7 @@ impl DesktopWorkspaces {
     ) -> Result<DesktopWorkspaceConnection, DocumentTransportError> {
         self.ensure_open()?;
         timeout_at(deadline, async {
-            if !self.history.contains(entry).await? && !self.remember_listed(entry).await? {
+            if !self.history.contains(entry).await? {
                 return Err(io::Error::new(
                     io::ErrorKind::NotFound,
                     "workspace is no longer in device history",
@@ -1146,16 +1146,20 @@ impl DesktopWorkspaces {
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "saved workspace startup deadline"))?
     }
 
-    /// Takes a workspace a computer lists into what this device opens. False
-    /// when no computer lists it.
-    async fn remember_listed(&self, entry: &DesktopWorkspace) -> io::Result<bool> {
+    /// Takes a workspace a computer lists, asked for by its row, into what
+    /// this device opens. Nothing happens for one it has or no computer
+    /// lists.
+    pub async fn remember_listed(&self, entry: &DesktopWorkspace) -> io::Result<()> {
+        if self.history.contains(entry).await? {
+            return Ok(());
+        }
         let listed = self.computers.sidebar("").iter().any(|one| {
             one.workspaces
                 .iter()
                 .any(|(workspace, _)| workspace == entry)
         });
         if !listed {
-            return Ok(false);
+            return Ok(());
         }
         match entry {
             DesktopWorkspace::Direct { scope, workspace } => {
@@ -1169,7 +1173,7 @@ impl DesktopWorkspaces {
                 self.history.remember_open(entry.clone()).await?;
             }
         }
-        Ok(true)
+        Ok(())
     }
 
     fn ensure_open(&self) -> io::Result<()> {
