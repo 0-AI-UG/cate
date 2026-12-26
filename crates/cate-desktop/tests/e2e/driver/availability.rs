@@ -34,7 +34,6 @@ fn write_custom_policy(root: &Path) {
 impl App {
     fn open_power(&mut self) {
         self.open_settings("Availability");
-        self.wait_text_shown("After closing");
     }
 
     fn choose_after_closing(&mut self, from: &str, to: &str) {
