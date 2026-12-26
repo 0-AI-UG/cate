@@ -417,7 +417,10 @@ fn an_agent_signs_up_and_in_without_ever_seeing_the_password() {
     pages.hear("world");
     pages.place_of_show = pages.place("show");
     assert_eq!(pages.holds(), (String::new(), String::new()));
-    pages.agent_is_told("login", "Filled the saved login for ann; the password is hidden.");
+    pages.agent_is_told(
+        "login",
+        "Filled the saved login for ann; the password is hidden.",
+    );
     assert_eq!(pages.holds(), ("ann".to_owned(), made.clone()));
 
     pages.agent_is_told("reload", "exit 0");
