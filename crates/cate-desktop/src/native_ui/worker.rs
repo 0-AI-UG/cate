@@ -3372,6 +3372,10 @@ impl Owner {
                     folder: requested,
                     intent,
                 }) if requested == folder => {
+                    saved_passwords.runtime_is_here(matches!(
+                        connection,
+                        DesktopWorkspaceConnection::Local(_)
+                    ));
                     saved_passwords.act(connection.client_mut(), intent);
                 }
                 Some(Request::Share {

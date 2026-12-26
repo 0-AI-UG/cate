@@ -4,12 +4,22 @@
 
 use super::{PAGE, Pages, Site};
 use crate::driver::{App, artifact};
+use std::{fs, path::Path};
 
 impl Pages {
     /// As `open`, with a runtime that keeps saved logins.
     pub(super) fn with_logins(
         name: &'static str,
         pages: &'static [(&'static str, &'static str)],
+    ) -> Self {
+        Self::with_logins_in(name, pages, |_| ())
+    }
+
+    /// `prepare` gets the folder of the test before the app starts.
+    fn with_logins_in(
+        name: &'static str,
+        pages: &'static [(&'static str, &'static str)],
+        prepare: impl FnOnce(&Path),
     ) -> Self {
         let mut app = App::launch_program(
             artifact("CATE_E2E_PAGE_APP"),
@@ -18,7 +28,8 @@ impl Pages {
             None,
             &[],
             true,
-            |_, serve| {
+            |root, serve| {
+                prepare(root);
                 serve.arg("--browser-passwords-memory");
             },
         );
@@ -38,8 +49,15 @@ impl Pages {
         pages
     }
 
+    /// Forgets what the page has said, so that the next `hear` waits for news.
+    fn forget(&mut self) {
+        self.site.heard();
+        self.heard.clear();
+    }
+
     /// Types into the field `name` of the page, whose place it has said.
     fn write(&mut self, at: (f64, f64), name: &str, text: &str) {
+        self.forget();
         self.app.press_at(crate::driver::MouseButton::Left, at);
         self.hear(&format!("in {name}"));
         self.app.key("cmd-a");
@@ -215,4 +233,108 @@ fn a_frame_of_another_site_is_offered_only_its_own_logins() {
     pages.app.press_at(crate::driver::MouseButton::Left, own);
     pages.hear("in own");
     pages.gone("AXGroup", "Saved passwords");
+}
+
+/// A Chrome folder made up in the home of the test, with one saved login. Its
+/// password, `from-chrome`, is encrypted as Chrome does it, with the key that
+/// the file beside it gives in place of the Keychain.
+fn made_up_chrome(root: &Path) {
+    let chrome = root.join("home/Library/Application Support/Google/Chrome");
+    fs::create_dir_all(chrome.join("Default")).unwrap();
+    fs::write(chrome.join("Safe Storage secret"), "made-up").unwrap();
+    let database = rusqlite::Connection::open(chrome.join("Default/Login Data")).unwrap();
+    database
+        .execute_batch(
+            "CREATE TABLE logins (origin_url TEXT, username_element TEXT, username_value TEXT,
+                password_element TEXT, password_value BLOB, blacklisted_by_user INTEGER);
+             INSERT INTO logins VALUES ('https://chrome.test/', 'user', 'dee', 'word',
+                x'7631308cd27f3323ff2d41e5ba2486ee58fc6e', 0);",
+        )
+        .unwrap();
+}
+
+impl Pages {
+    /// Types into the field `name` of the form that adds a login.
+    fn fill_in(&mut self, name: &str, text: &str) {
+        let field = self.app.wait_element("AXGroup", name);
+        let at = (field.center().0, field.y + field.height - 8.0);
+        self.app.press_at(crate::driver::MouseButton::Left, at);
+        self.app.key("cmd-a");
+        self.app.text(text);
+    }
+
+    fn says(&mut self, message: &str) {
+        self.app.wait_element("AXStaticText", message);
+    }
+}
+
+#[test]
+fn logins_are_added_changed_removed_and_imported_in_the_passwords_tab() {
+    let mut pages = Pages::with_logins_in("logins-settings", &[("/", FORM)], made_up_chrome);
+    pages.hear_exactly("world undefined undefined");
+    let origin = pages.site.url("");
+    pages.app.click("AXButton", "Browser menu");
+    pages.app.click("AXMenuItem", "Passwords and autofill");
+
+    pages.app.click("AXButton", "Add password");
+    pages.fill_in("Website", &format!("{origin}/login"));
+    pages.fill_in("Username", "ann");
+    pages.fill_in("Password", "horse-staple");
+    pages.app.click("AXButton", "Save");
+    pages.says("Password saved.");
+    pages
+        .app
+        .wait_element("AXGroup", &format!("Saved login ann {origin}"));
+
+    pages.app.click("AXButton", "Edit");
+    pages.fill_in("Username", "eve");
+    pages.fill_in("Password", "battery-clip");
+    pages.app.click("AXButton", "Save");
+    pages.says("Saved password updated.");
+    pages
+        .app
+        .wait_element("AXGroup", &format!("Saved login eve {origin}"));
+    pages.gone("AXGroup", &format!("Saved login ann {origin}"));
+
+    // What was typed here is what the page is filled with.
+    pages.app.click("AXButton", "127.0.0.1");
+    pages.picture();
+    let (user, show) = (pages.place("user"), pages.place("show"));
+    pages.app.press_at(crate::driver::MouseButton::Left, user);
+    pages.choose(&format!("eve  {origin}"));
+    pages.app.press_at(crate::driver::MouseButton::Left, show);
+    pages.hear_exactly("holds [eve] [battery-clip]");
+
+    pages.app.click("AXButton", "Passwords");
+    pages.app.click("AXButton", "Delete");
+    pages.gone("AXGroup", &format!("Saved login eve {origin}"));
+
+    pages.app.click("AXButton", "Import from Chrome (Default)");
+    pages.says("Imported 1 password.");
+    pages
+        .app
+        .wait_element("AXGroup", "Saved login dee https://chrome.test");
+
+    let export = pages.app.project().join("export.csv");
+    fs::write(
+        &export,
+        "name,url,username,password\na,https://export.test/in,fay,plain-words\n",
+    )
+    .unwrap();
+    pages.app.click("AXButton", "Choose Chrome export…");
+    pages.app.answer_panel("open panel Import", &[&export]);
+    pages.says("Imported 1 password. Delete the plaintext export file when you no longer need it.");
+    pages
+        .app
+        .wait_element("AXGroup", "Saved login fay https://export.test");
+
+    pages.app.click("AXButton", "Delete all");
+    pages.app.wait_element(
+        "AXStaticText",
+        "Remove all passwords saved in this workspace?",
+    );
+    pages.app.click("AXButton", "Remove all");
+    pages.says("Saved passwords removed.");
+    pages.gone("AXGroup", "Saved login dee https://chrome.test");
+    pages.says("No saved passwords.");
 }

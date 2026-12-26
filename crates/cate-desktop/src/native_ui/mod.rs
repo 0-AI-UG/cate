@@ -14,6 +14,7 @@ mod browser_traversal;
 mod canvas;
 mod canvas_wallpaper;
 mod checkout_names;
+mod chrome_import;
 mod cli_settings;
 mod connection_blocker;
 mod connection_problem;

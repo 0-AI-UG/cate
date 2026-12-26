@@ -79,6 +79,7 @@ mod ime;
 mod page_mouse;
 mod page_presses;
 mod page_requests;
+mod passwords;
 pub(super) use browser_data::BrowserChrome;
 use browser_data::{BROWSER_HISTORY_URL, BROWSER_PASSWORDS_URL};
 use page_mouse::MousePage;

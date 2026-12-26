@@ -762,6 +762,7 @@ dependencies = [
  "qrcodegen",
  "raw-window-handle",
  "resvg",
+ "rusqlite",
  "rustix",
  "rustls",
  "serde",
