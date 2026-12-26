@@ -9,7 +9,7 @@ use crate::{
     ssh_askpass::machine_command,
 };
 use cate_foundation::{InstalledEngine, VerifiedEngineRelease};
-use cate_protocol::{MachineInstallStatus, verify_engine_metadata};
+use cate_protocol::{EngineMetadataError, MachineInstallStatus, verify_engine_metadata};
 use cate_transport::machine::MachineTarget;
 use std::{
     io,
@@ -412,6 +412,13 @@ impl MachineBootstrap {
                 Err(error) => {
                     // Let the shell observe EOF and remove its staging file.
                     let status = child.wait().await?;
+                    let mismatch = error
+                        .get_ref()
+                        .is_some_and(|error| error.is::<EngineMetadataError>());
+                    // After a mismatch the machine only reports the end of input.
+                    if mismatch {
+                        return Err(error);
+                    }
                     return Err(failed(&self.target, status, stderr).await.unwrap_or(error));
                 }
             };

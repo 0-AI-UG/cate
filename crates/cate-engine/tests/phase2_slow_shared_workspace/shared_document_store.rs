@@ -56,7 +56,6 @@ async fn two_native_mirrors_converge_after_two_hundred_mixed_edits_and_an_offlin
         .try_into()
         .unwrap();
     let mut random = 7_u32;
-    let stack = DockId::new("shared-document").unwrap();
     let mut own_panel = [None, None];
     let mut count = [1, 0];
     let mut total = 1;
@@ -84,13 +83,7 @@ async fn two_native_mirrors_converge_after_two_hundred_mixed_edits_and_an_offlin
             0 if disposable.is_none() => {
                 let id = PanelId::new(format!("random-panel-{edit}")).unwrap();
                 *disposable = Some(id.clone());
-                terminal_at(
-                    &id,
-                    PlacementTarget::Tab {
-                        stack: stack.clone(),
-                        index: 0,
-                    },
-                )
+                terminal_at(&id, PlacementTarget::window(WindowId::main()))
             }
             1 if disposable.is_some() => Operation::RemovePanel {
                 id: disposable.take().unwrap(),

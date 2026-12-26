@@ -211,7 +211,7 @@ impl super::TrustHandle {
                 continue;
             };
             let handle = self.clone();
-            tokio::spawn(async move {
+            self.spawn_until_stopped(async move {
                 let answer = codex_hook_trust(&probe).await;
                 let tell = move |inner: &super::Inner, state: &mut super::State| {
                     if let Some(agent) = state
