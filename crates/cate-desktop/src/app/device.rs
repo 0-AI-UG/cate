@@ -734,13 +734,6 @@ impl DesktopWorkspaces {
         self.history.forget_closed(workspace).await
     }
 
-    /// Forget one its computer no longer lists. The pairing is the
-    /// computer's and stays.
-    pub async fn forget_removed(&self, workspace: &DesktopWorkspace) -> io::Result<bool> {
-        self.ensure_open()?;
-        self.history.forget_entry(workspace).await
-    }
-
     pub async fn navigation(&self) -> io::Result<DesktopNavigation> {
         self.ensure_open()?;
         self.history.navigation().await

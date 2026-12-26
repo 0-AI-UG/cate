@@ -26,9 +26,6 @@ pub(super) struct WorkspaceHistory {
     pub machines: Vec<SshTarget>,
     /// The computers this device knows with what they list.
     pub sidebar: Vec<SidebarComputer>,
-    /// Folders refused since the window opened because they overlap an open
-    /// one: no computer lists them, and their row keeps their card.
-    pub refused: Vec<DesktopWorkspace>,
 }
 
 /// A workspace as its computer lists it.
@@ -38,8 +35,9 @@ pub(super) struct Listed<'a> {
 }
 
 impl WorkspaceHistory {
-    /// The rows of the sidebar. A computer's own list counts; while it never
-    /// sent one and is not connected, what this device remembers of it.
+    /// The rows of the sidebar, computer by computer: what each one lists,
+    /// then what else this device remembers of it. A paired computer that is
+    /// connected says all there is.
     pub fn relist(&mut self) {
         let mut listed: Vec<DesktopWorkspace> = Vec::new();
         let remembered = &self.stored;
@@ -51,13 +49,13 @@ impl WorkspaceHistory {
                 .collect::<Vec<_>>()
         };
         for one in &self.sidebar {
-            if one.computer.live || !one.workspaces.is_empty() {
-                listed.extend(
-                    one.workspaces
-                        .iter()
-                        .map(|(workspace, _)| workspace.clone()),
-                );
-            } else {
+            listed.extend(
+                one.workspaces
+                    .iter()
+                    .map(|(workspace, _)| workspace.clone()),
+            );
+            let paired = one.computer.kind == cate_client::ComputerKind::Paired;
+            if !(paired && (one.computer.live || !one.workspaces.is_empty())) {
                 listed.extend(stored(&one.computer.key));
             }
         }
@@ -72,12 +70,6 @@ impl WorkspaceHistory {
                 listed.extend(stored(&key));
             }
         }
-        listed.extend(
-            self.refused
-                .iter()
-                .filter(|workspace| self.stored.contains(workspace))
-                .cloned(),
-        );
         let mut seen = Vec::new();
         listed.retain(|workspace| {
             let new = !seen.contains(workspace);
@@ -258,43 +250,39 @@ mod tests {
     }
 
     #[test]
-    fn a_computers_list_is_its_rows_once_it_has_one() {
-        let paired = DesktopWorkspace::Direct {
+    fn rows_are_what_computers_list_and_what_else_is_remembered() {
+        let paired = |id: Option<&str>| DesktopWorkspace::Direct {
             scope: [1; 32],
-            workspace: None,
+            workspace: id.map(str::to_owned),
         };
         let mut history = WorkspaceHistory {
-            stored: vec![local("/gone"), paired.clone()],
-            sidebar: vec![this(false, &[])],
+            stored: vec![local("/old"), local("/a"), paired(None)],
+            sidebar: vec![this(true, &["/b", "/a"])],
             ..Default::default()
         };
-        // Nothing heard from it: what this device remembers.
         history.relist();
-        assert_eq!(history.listed, [local("/gone"), paired.clone()]);
-
-        history.sidebar = vec![this(true, &["/a"])];
-        history.relist();
-        assert_eq!(history.listed, [local("/a"), paired.clone()]);
+        assert_eq!(
+            history.listed,
+            [local("/b"), local("/a"), local("/old"), paired(None)]
+        );
         assert_eq!(history.name(&local("/a")), "named /a");
-        assert!(history.changeable(&local("/a")));
 
-        // A connected computer that lists nothing has nothing.
-        history.sidebar = vec![this(true, &[])];
+        // A connected paired computer says all there is.
+        let mut theirs = this(true, &[]);
+        theirs.computer.key = paired(None).computer_key();
+        theirs.computer.kind = ComputerKind::Paired;
+        history.sidebar.push(theirs);
         history.relist();
-        assert_eq!(history.listed, std::slice::from_ref(&paired));
+        assert_eq!(history.listed, [local("/b"), local("/a"), local("/old")]);
+        history.sidebar[1].computer.live = false;
+        history.relist();
+        assert_eq!(history.listed.last(), Some(&paired(None)));
 
-        // A refused folder keeps its row until it is closed.
-        history.refused = vec![local("/gone")];
-        history.relist();
-        assert_eq!(history.listed, [paired.clone(), local("/gone")]);
-        history.stored = vec![paired.clone()];
-        history.relist();
-        assert_eq!(history.listed, [paired]);
-
-        // Its last list stays while it is away, unchangeable.
+        // A list stays while its computer is away, unchangeable.
         history.sidebar = vec![this(false, &["/a"])];
         history.relist();
         assert_eq!(history.listed[0], local("/a"));
         assert!(!history.changeable(&local("/a")));
+        assert!(history.changeable(&local("/old")));
     }
 }

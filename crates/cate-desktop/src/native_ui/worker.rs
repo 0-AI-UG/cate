@@ -1857,9 +1857,6 @@ impl Owner {
                                 DesktopWorkspace::Local(_)
                             )
                         ) {
-                            self.updates.send_modify(|snapshot| {
-                                snapshot.history.refused.push(opened.clone());
-                            });
                             workspaces
                                 .history()
                                 .remember_refused(opened.clone())
@@ -2036,6 +2033,12 @@ impl Owner {
             }
         };
         drop(pending);
+        // Its pairing may have named the workspace, which lists and history
+        // know it by.
+        let folder = match opening.location() {
+            Some(opened) if joining => opened,
+            _ => folder,
+        };
         if joining {
             self.updates
                 .send_modify(|snapshot| snapshot.joining = false);
@@ -4697,18 +4700,10 @@ impl Owner {
     ) -> Option<String> {
         let mut failure = None;
         for workspace in removing {
-            let forgotten = match self.listed_id(workspaces, workspace) {
-                Some((id, name)) => match workspaces.computers().remove(&id).await {
-                    Ok(()) => workspaces.forget_removed(workspace).await,
-                    Err(error) => {
-                        failure = Some(format!("Could not remove {name}. {error}"));
-                        continue;
-                    }
-                },
-                None => workspaces.forget_closed(workspace).await,
-            };
-            if let Err(error) = forgotten {
-                failure = Some(error.to_string());
+            if let Some((id, name)) = self.listed_id(workspaces, workspace)
+                && let Err(error) = workspaces.computers().remove(&id).await
+            {
+                failure = Some(format!("Could not remove {name}. {error}"));
             }
         }
         let refreshed = self.refresh_history(workspaces).await;
@@ -4764,7 +4759,6 @@ impl Owner {
             computers,
             machines,
             sidebar: workspaces.computers().sidebar(&own_device(workspaces)),
-            refused: self.updates.borrow().history.refused.clone(),
         };
         history.relist();
         self.updates.send_if_modified(|snapshot| {

@@ -130,8 +130,8 @@ impl WorkspacesView {
 }
 
 impl WorkspacesView {
-    /// Takes workspaces off their computers' lists, which ends what runs
-    /// there, after asking. Their files stay.
+    /// Takes workspaces off the sidebar and their computers' lists, which ends
+    /// what runs there, after asking. Their files stay.
     pub(super) fn remove_workspaces(
         &mut self,
         removing: Vec<DesktopWorkspace>,

@@ -153,10 +153,10 @@ fn a_joined_workspace_has_its_computers_name_and_keeps_its_own() {
     });
     app.restart_desktop();
     app.show_welcome();
-    // Under its own computer's heading.
-    let mine = app.wait_element("AXButton", "Workspaces on this computer");
+    // Under its computer's heading, not this one's.
+    let theirs = app.wait_element("AXButton", "Remote computer");
     let row = app.wait_element("AXButton", "Theirs");
-    assert!(mine.y < row.y);
+    assert!(theirs.y < row.y);
     app.press_at(MouseButton::Right, row.center());
     app.click("AXMenuItem", "Remove Workspace\u{2026}");
     app.click("AXButton", "Cancel");

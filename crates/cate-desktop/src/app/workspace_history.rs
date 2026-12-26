@@ -445,11 +445,6 @@ impl DeviceWorkspaceHistory {
         self.edit(move |history| Ok(history.forget(&path))).await
     }
 
-    pub(super) async fn forget_entry(&self, workspace: &DesktopWorkspace) -> io::Result<bool> {
-        let path = Location::encode(workspace)?;
-        self.edit(move |history| Ok(history.forget(&path))).await
-    }
-
     pub async fn forget_closed(&self, workspace: &DesktopWorkspace) -> io::Result<bool> {
         let path = Location::encode(workspace)?;
         require_history_only(&path)?;
