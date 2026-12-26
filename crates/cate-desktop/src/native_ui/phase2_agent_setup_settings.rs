@@ -52,8 +52,16 @@ fi
 # A terminal line in the usual mode holds only 1024 bytes.
 stty -icanon -echo -icrnl min 1 time 0
 printf '%s\n' "$*" >> codex.launches
+# Its TUI takes pastes, as Codex's does at its input.
+printf '\033[?2004h'
 exec /bin/cat > codex.typed
 "#;
+
+/// What was typed, without the marks around a paste.
+fn typed_text(typed: &std::path::Path) -> String {
+    let typed = fs::read_to_string(typed).unwrap_or_default();
+    typed.replace("\x1b[200~", "").replace("\x1b[201~", "")
+}
 
 enum Discovery {
     Configured { bridge: Option<PathBuf> },
@@ -1084,7 +1092,7 @@ async fn a_review_takes_over_an_open_terminal_but_not_a_busy_one() {
         let typed = workspace.workspace.join("codex.typed");
         workspace
             .until("the prompt", |_| {
-                fs::read_to_string(&typed).unwrap_or_default() == "Review the edits\r"
+                typed_text(&typed) == "Review the edits\r"
             })
             .await;
         assert_ne!(session(&workspace).id, first.id, "the shell was replaced");
@@ -1148,12 +1156,12 @@ async fn a_review_starts_the_agent_with_its_prompt_in_a_named_terminal() {
         prompt.push('\r');
         let typed = workspace.workspace.join("codex.typed");
         let received = tokio::time::timeout(Duration::from_secs(15), async {
-            while fs::read_to_string(&typed).unwrap_or_default() != prompt {
+            while typed_text(&typed) != prompt {
                 workspace.step().await;
             }
         })
         .await;
-        let length = fs::metadata(&typed).map(|typed| typed.len());
+        let length = typed_text(&typed).len();
         assert!(
             received.is_ok(),
             "the agent received {length:?} of {} bytes",

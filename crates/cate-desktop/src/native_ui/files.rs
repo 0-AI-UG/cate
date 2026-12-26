@@ -27,8 +27,8 @@ use gpui_kit::{
     component::{
         ActiveTheme, Sizable,
         button::{Button, ButtonVariants},
-        checkbox::Checkbox,
         input::{Input, InputEvent, InputState},
+        switch::Switch,
     },
     div,
     prelude::*,
@@ -3219,8 +3219,10 @@ impl FilesPane {
                     .readonly(!allowed),
             )
             .child(
-                Checkbox::new("workspace-search-use-ignore-files")
+                Switch::new("workspace-search-use-ignore-files")
                     .label("Use ignore files")
+                    .accessibility_label("Use ignore files")
+                    .small()
                     .checked(!self.options.ignored_files)
                     .disabled(!allowed)
                     .on_click(cx.listener(|view, checked: &bool, _, cx| {

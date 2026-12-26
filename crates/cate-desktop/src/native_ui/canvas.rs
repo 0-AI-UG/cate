@@ -1894,7 +1894,7 @@ impl WorkspaceCanvas {
         scene = scene.children(self.render_tool_layer(cx));
         scene = scene.children(self.render_placement(window, cx));
         scene = scene.children(self.render_canvas_chrome(window, cx));
-        scene = scene.children(self.screenshot_preview(cx));
+        scene = scene.children(self.screenshot_preview(window, cx));
         scene = scene.children(self.render_relation_drag(window, cx));
         scene = scene.children(self.render_skill_drag(cx));
         self.publish_canvas_demand(demanded, demanded_review, preferred_browser.as_ref());
