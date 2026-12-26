@@ -429,19 +429,7 @@ pub(super) fn render(state: &LimitsState, cx: &App) -> AnyElement {
     };
     let (limits, now_ms) = match state {
         LimitsState::Idle | LimitsState::Reading => {
-            return div()
-                .id("usage-limits-loading")
-                .aria_label("Reading limits")
-                .flex()
-                .flex_col()
-                .gap_3()
-                .children((0..2).map(|_| {
-                    div()
-                        .h(ui_px(106.0))
-                        .rounded(ui_px(8.0))
-                        .bg(theme.surface[3])
-                }))
-                .into_any_element();
+            return super::loading("usage-limits-loading", "Loading limits", cx);
         }
         LimitsState::Ready {
             limits,

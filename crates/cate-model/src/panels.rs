@@ -335,7 +335,10 @@ fn editor_file_path(fields: &BTreeMap<String, Value>) -> Result<Option<FilePath>
     if fields.is_empty() {
         return Ok(None);
     }
-    if fields.len() == 1
+    // A panel opened for a file starts without the file tree.
+    let tree_hidden = fields.get("hideTree");
+    if tree_hidden.is_none_or(|hidden| *hidden == Value::Bool(true))
+        && fields.len() == 1 + usize::from(tree_hidden.is_some())
         && let Some(value) = fields.get("filePath")
         && let Ok(path) = FilePath::deserialize(value)
         && path.within_limit()
