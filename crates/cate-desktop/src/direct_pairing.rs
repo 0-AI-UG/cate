@@ -1,12 +1,7 @@
-use crate::{
-    DeviceIdentity, NetworkWorkspaceEndpoint,
-    workspace_connection::{
-        NO_WAY_THROUGH, SERVICE_FAILED, machine_workspaces, no_way, service_failure,
-    },
-};
+use crate::{DeviceIdentity, NetworkWorkspaceEndpoint, workspace_connection::machine_workspaces};
 use cate_foundation::{
     ConfinedAppendPin, ConfinedAppendStamp, ConfinedDirectory, ConfinedFileWriter,
-    FileContentVersion, FileLockMode, JsonStore, PrivateFileLock, StoreError, hmac_sha256,
+    FileContentVersion, FileLockMode, JsonStore, PrivateFileLock, StoreError,
     prepare_private_directory,
 };
 use cate_protocol::{
@@ -14,30 +9,19 @@ use cate_protocol::{
     pairing::{DirectInvitation, InvalidDirectInvitation},
     rendezvous::ConnectService,
 };
-use cate_transport::{
-    DirectDialer, DirectIdentity, open_relay_route, pair_relay,
-    rendezvous::{Rendezvous, pairing_ticket},
-};
+use cate_transport::{DirectIdentity, pairing_failure, redeem_anywhere};
 use serde::{Deserialize, Serialize};
 use std::{
     io,
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
 };
 use tokio::time::Instant;
 
 const MAX_RECORD_BYTES: usize = 4096;
 const RECORD_FILE: &str = "pairing.json";
 const LOCK_FILE: &str = "pairing.lock";
-/// Time for an answer at the invitation's address before asking Cate Connect.
-const NEARBY_PROBE: Duration = Duration::from_secs(2);
-const NOT_NEARBY: &str =
-    "Not found on this network. To reach it from elsewhere, share it \"Anywhere\" on its machine.";
-const NOT_OFFERED: &str =
-    "The code was refused or expired, or its machine shares on its own network only.";
-
 /// Format a code to share with the invited device. Treat it as a secret.
 pub fn format_direct_invitation(
     invitation: &DirectInvitation,
@@ -226,7 +210,7 @@ pub(crate) async fn join_direct_workspace_for(
     .await
     .map_err(io::Error::other)??;
 
-    redeem(bind, &device, &invitation, ways.service.as_ref(), deadline)
+    redeem_anywhere(bind, &device, &invitation, ways.service.as_ref(), deadline)
         .await
         .map_err(pairing_failure)?;
 
@@ -257,90 +241,6 @@ pub(crate) async fn join_direct_workspace_for(
     .await
     .map_err(io::Error::other)??;
     Ok((direct, pin))
-}
-
-/// Present the invitation at its address, and where nobody answers there,
-/// through Cate Connect.
-async fn redeem(
-    bind: SocketAddr,
-    device: &DirectIdentity,
-    invitation: &DirectInvitation,
-    service: Option<&ConnectService>,
-    deadline: Instant,
-) -> io::Result<()> {
-    let nearby = match service {
-        Some(_) => deadline.min(Instant::now() + NEARBY_PROBE),
-        None => deadline,
-    };
-    let presented = DirectDialer::redeem_invitation_with_probe_deadline(
-        bind, device, invitation, nearby, deadline,
-    )
-    .await;
-    match (presented, service) {
-        (Err(error), Some(service)) if DirectDialer::is_reachability_timeout(&error) => {
-            redeem_through(service, device, invitation, deadline).await
-        }
-        (Err(error), None) if DirectDialer::is_reachability_timeout(&error) => {
-            Err(io::Error::new(io::ErrorKind::TimedOut, NOT_NEARBY))
-        }
-        (presented, _) => presented,
-    }
-}
-
-async fn redeem_through(
-    service: &ConnectService,
-    device: &DirectIdentity,
-    invitation: &DirectInvitation,
-    deadline: Instant,
-) -> io::Result<()> {
-    let runtime = invitation.runtime_key;
-    let pin = DirectIdentity::public_key_from_raw(&service.key);
-    let ticket = pairing_ticket(&invitation.secret, &invitation.workspace, runtime)?;
-    let offer = Rendezvous::new(service.rendezvous(), pin, device.clone())
-        .request_pairing(invitation.workspace, runtime, ticket, deadline)
-        .await
-        .map_err(|error| service_failure(&error))?
-        // The service does not say which: it answers strangers alike.
-        .ok_or_else(|| no_way(NOT_OFFERED))?;
-    if !offer.pairing || device.public_key().last_chunk() != Some(&offer.device_key) {
-        return Err(no_way(SERVICE_FAILED));
-    }
-    let stream = open_relay_route(service.relay(), pin, device, offer.route, deadline)
-        .await
-        .map_err(|_| no_way(NO_WAY_THROUGH))?;
-    pair_relay(
-        stream,
-        device,
-        runtime,
-        |binding| hmac_sha256(&invitation.secret, &invitation.proof_message(binding)),
-        deadline,
-    )
-    .await
-}
-
-/// Why pairing failed, in Electron's words.
-fn pairing_failure(error: io::Error) -> io::Error {
-    use io::ErrorKind as Kind;
-    let message = match error.kind() {
-        // Already said in words.
-        Kind::NetworkUnreachable => return error,
-        Kind::TimedOut if error.to_string() == NOT_NEARBY => return error,
-        Kind::TimedOut => "The workspace did not answer in time.",
-        Kind::PermissionDenied => "The code was refused or expired. Ask for a new one.",
-        Kind::InvalidData => "The workspace that answered is not the one in the code.",
-        Kind::UnexpectedEof
-        | Kind::ConnectionReset
-        | Kind::ConnectionAborted
-        | Kind::ConnectionRefused
-        | Kind::NotConnected
-        | Kind::BrokenPipe => "The workspace closed the connection.",
-        _ => "Could not reach the workspace.",
-    };
-    let kind = match error.kind() {
-        Kind::InvalidData => Kind::PermissionDenied,
-        kind => kind,
-    };
-    io::Error::new(kind, message)
 }
 
 /// Restore the explicitly selected scope using the same device identity.

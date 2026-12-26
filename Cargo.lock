@@ -843,6 +843,7 @@ dependencies = [
  "cate-foundation",
  "cate-model",
  "cate-protocol",
+ "cate-test-support",
  "cate-transport",
  "serde",
  "serde_json",

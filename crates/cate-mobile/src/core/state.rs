@@ -1,7 +1,7 @@
 //! The whole state the app draws (`CoreState` in `ios/Cate/Core`). Every key
 //! is always there: the app's decoder has no defaults.
 
-use super::{device::Settings, theme};
+use super::{computers::Machines, device::Settings, theme, words};
 use cate_model::relations::RelationContextMode;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -17,8 +17,8 @@ pub(super) struct State {
 #[serde(rename_all = "camelCase")]
 struct Snapshot<'a> {
     client_id: &'a str,
-    machines: [(); 0],
-    workspaces: [(); 0],
+    machines: Vec<Machine>,
+    workspaces: Vec<Workspace>,
     trust_prompt: Option<()>,
     link_open_target: super::device::LinkOpenTarget,
     link_prompt: Option<()>,
@@ -27,6 +27,32 @@ struct Snapshot<'a> {
     search: Value,
     theme: &'a Value,
     context_modes: Vec<Value>,
+}
+
+/// `MobileMachine`.
+#[derive(Serialize)]
+struct Machine {
+    id: String,
+    name: String,
+    connection: words::Connection,
+    power: Option<()>,
+    push: Option<()>,
+}
+
+/// `MobileWorkspace`.
+#[derive(Serialize)]
+struct Workspace {
+    id: String,
+    machine: String,
+    name: String,
+    root: String,
+    open: bool,
+    connection: words::Connection,
+    panels: Option<()>,
+    worktrees: [(); 0],
+    relations: [(); 0],
+    agents: [(); 0],
+    others: [(); 0],
 }
 
 impl State {
@@ -43,18 +69,54 @@ impl State {
         self.query = query.trim().to_owned();
     }
 
-    pub(super) fn json(&self) -> String {
+    pub(super) fn json(&self, computers: &Machines) -> String {
         use RelationContextMode::{Always, Auto, Off, Once};
+        let machines: Vec<_> = computers
+            .list()
+            .computers()
+            .into_iter()
+            .map(|computer| Machine {
+                connection: computers.connection(&computer.key),
+                id: computer.key,
+                name: computer.name,
+                power: None,
+                push: None,
+            })
+            .collect();
+        let workspaces: Vec<_> = computers
+            .list()
+            .entries()
+            .into_iter()
+            .map(|row| Workspace {
+                id: row.id,
+                machine: row.computer,
+                name: row.name,
+                root: row.root,
+                open: row.open,
+                connection: words::not_open(),
+                panels: None,
+                worktrees: [],
+                relations: [],
+                agents: [],
+                others: [],
+            })
+            .collect();
+        let search = self.query.to_lowercase();
+        let found: Vec<_> = workspaces
+            .iter()
+            .filter(|row| row.name.to_lowercase().contains(&search))
+            .map(|row| row.id.clone())
+            .collect();
         let snapshot = Snapshot {
             client_id: &self.client_id,
-            machines: [],
-            workspaces: [],
+            machines,
+            workspaces,
             trust_prompt: None,
             link_open_target: self.settings.link_open_target,
             link_prompt: None,
             threads: [],
             unreported_agents: None,
-            search: json!({ "query": self.query, "workspaceIds": [] }),
+            search: json!({ "query": self.query, "workspaceIds": found }),
             theme: &self.theme,
             context_modes: [Auto, Once, Always, Off]
                 .map(|mode| json!({ "mode": mode, "label": mode.label() }))

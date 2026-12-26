@@ -2,6 +2,7 @@
 //! asks, and records what the core tells it.
 
 use cate_mobile::{Core, Event};
+use cate_protocol::rendezvous::ConnectService;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -31,8 +32,13 @@ const WAIT: Duration = Duration::from_secs(60);
 
 impl Phone {
     pub fn start(stored: Stored) -> Self {
+        Self::start_with(stored, None)
+    }
+
+    /// A phone that reaches computers elsewhere through `service`.
+    pub fn start_with(stored: Stored, service: Option<ConnectService>) -> Self {
         let (sender, events) = mpsc::channel();
-        let core = Core::start(move |event| {
+        let core = Core::start_with(service, move |event| {
             let _ = sender.send(event);
         })
         .unwrap();
@@ -98,6 +104,8 @@ impl Phone {
                         self.ready = true;
                         Value::Null
                     }
+                    // Nothing is advertised to a phone on a test host.
+                    "mdns.discover" => json!([]),
                     "core.failed" => panic!("the core failed: {}", text("message")),
                     other => panic!("unexpected request {other}"),
                 };
