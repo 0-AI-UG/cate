@@ -8,7 +8,6 @@ use super::{
     connection_blocker::since,
     connection_problem::describe,
     design::{self, ActiveCateTheme, At, Glyph, Tipped, metrics::TEXT_XS, ui_px},
-    leaving::stop_warning,
     sidebar_menu::MenuTarget,
     worker::{BLOCKED_STATUS, Request, RunningIntent, STOPPED_STATUS, Screen},
     workspace_label,
@@ -427,7 +426,7 @@ impl WorkspacesView {
                 return;
             };
             if !work.is_empty() {
-                let (message, detail) = stop_warning(&name, &work, true);
+                let (message, detail) = cate_client::stop_warning(&name, &work);
                 let answer = view.update_in(cx, |_, window, cx| {
                     window.prompt(
                         PromptLevel::Critical,

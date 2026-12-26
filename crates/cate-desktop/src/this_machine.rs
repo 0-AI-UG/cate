@@ -32,8 +32,9 @@ pub(crate) struct MachineControl {
     read: FrameReader<Box<dyn AsyncRead + Send + Unpin>>,
     write: FrameWriter<Box<dyn AsyncWrite + Send + Unpin>>,
     next: u64,
-    /// The bridge command the connection runs over.
-    _bridge: Option<Child>,
+    /// What the connection runs over, held as long as it: a bridge command
+    /// or a relay's connection.
+    _carrier: Option<Box<dyn std::any::Any + Send>>,
 }
 
 impl MachineControl {
@@ -71,7 +72,24 @@ impl MachineControl {
             read: read.map_io(|io| Box::new(io) as _),
             write: write.map_io(|io| Box::new(io) as _),
             next: 1,
-            _bridge: bridge,
+            _carrier: bridge.map(|child| Box::new(child) as _),
+        }
+    }
+
+    pub(crate) fn from_parts(
+        compatibility: Compatibility,
+        version: VersionInfo,
+        read: FrameReader<Box<dyn AsyncRead + Send + Unpin>>,
+        write: FrameWriter<Box<dyn AsyncWrite + Send + Unpin>>,
+        carrier: Option<Box<dyn std::any::Any + Send>>,
+    ) -> Self {
+        Self {
+            compatibility,
+            version,
+            read,
+            write,
+            next: 1,
+            _carrier: carrier,
         }
     }
 

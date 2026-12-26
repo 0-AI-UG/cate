@@ -175,8 +175,9 @@ impl Control {
     }
 
     /// Who is on the machine and whether work runs, for a stop or an update
-    /// that `asking` (a device, itself one of `own` connections) wants.
-    async fn status(&self, asking: &str, own: u64) -> runtime::StopStatus {
+    /// that the device `asking` wants. Its own further connections share
+    /// nothing with anyone.
+    async fn status(&self, asking: &str) -> runtime::StopStatus {
         // Read first: a change after it makes the confirmation expire.
         let revision = self.revision();
         let activities = self.workspaces.activities(None).await.unwrap_or_default();
@@ -187,7 +188,7 @@ impl Control {
             .collect();
         let here = self.clients.devices();
         devices.extend(here.iter().map(|(id, _)| id.as_str()));
-        let shared = self.connected() > own || devices.iter().any(|device| *device != asking);
+        let shared = devices.iter().any(|device| *device != asking);
         let busy = activities
             .iter()
             .any(|activity| !activity.work.is_empty() || activity.unsaved);
@@ -250,7 +251,7 @@ impl MachineService {
             return self.stopping(UpdateOutcome::StaleEpoch, Stopping::Asked);
         }
         let asking = self.device().unwrap_or_default();
-        let current = self.control.status(asking, 1).await;
+        let current = self.control.status(asking).await;
         if current.clients != expected.clients
             || current.membership_revision != expected.membership_revision
         {
@@ -274,12 +275,12 @@ impl MachineService {
     /// An update or a repair ends the daemon for the next one. Other clients
     /// refuse it; running work does unless the person said it may end. Its
     /// connections just drop, so that clients come back to the next one.
-    async fn commit_update(&self, expected: EpochId, own: u64, idle: bool) -> RpcResponse {
+    async fn commit_update(&self, expected: EpochId, idle: bool) -> RpcResponse {
         if expected != self.control.epoch {
             return self.stopping(UpdateOutcome::StaleEpoch, Stopping::Dropped);
         }
         let asking = self.device().unwrap_or_default();
-        let current = self.control.status(asking, own).await;
+        let current = self.control.status(asking).await;
         self.stopping(
             match current.readiness {
                 Readiness::Shared => UpdateOutcome::Shared,
@@ -377,9 +378,12 @@ impl MachineService {
             };
             return Ok(access.call(request).await.into());
         }
-        // A newer client that may only repair is not counted among them.
-        let own = u64::from(self.client.is_some());
         let response = match runtime::Call::decode(request.method, request.params)? {
+            runtime::Call::Machine(()) => {
+                runtime::Machine::reply(&crate::workspace::this_machine())
+                    .expect("machine serializes")
+                    .into()
+            }
             runtime::Call::Leave(()) => {
                 self.device()?;
                 if let Some(client) = &self.client {
@@ -388,7 +392,7 @@ impl MachineService {
                 runtime::Leave::reply(&()).expect("leave serializes").into()
             }
             runtime::Call::StopReadiness(()) => {
-                let status = self.control.status(self.device()?, own).await;
+                let status = self.control.status(self.device()?).await;
                 runtime::StopReadiness::reply(&status)
                     .expect("stop status serializes")
                     .into()
@@ -397,7 +401,7 @@ impl MachineService {
                 let asking = self.device().unwrap_or_default();
                 let status = runtime::UpdateStatus {
                     epoch: self.control.epoch.clone(),
-                    readiness: self.control.status(asking, own).await.readiness,
+                    readiness: self.control.status(asking).await.readiness,
                 };
                 runtime::UpdateReadiness::reply(&status)
                     .expect("update status serializes")
@@ -406,16 +410,16 @@ impl MachineService {
             runtime::Call::CommitIdleStop(status) => self.commit_stop(status, false).await,
             runtime::Call::CommitConfirmedStop(status) => self.commit_stop(status, true).await,
             runtime::Call::CommitIdleUpdate(commit) => {
-                self.commit_update(commit.expected_epoch, own, true).await
+                self.commit_update(commit.expected_epoch, true).await
             }
             runtime::Call::CommitConfirmedUpdate(commit) => {
-                self.commit_update(commit.expected_epoch, own, false).await
+                self.commit_update(commit.expected_epoch, false).await
             }
             runtime::Call::CommitIdleRepair(commit) => {
-                self.commit_update(commit.expected_epoch, own, true).await
+                self.commit_update(commit.expected_epoch, true).await
             }
             runtime::Call::CommitConfirmedRepair(commit) => {
-                self.commit_update(commit.expected_epoch, own, false).await
+                self.commit_update(commit.expected_epoch, false).await
             }
             _ => {
                 return Err(RpcError {

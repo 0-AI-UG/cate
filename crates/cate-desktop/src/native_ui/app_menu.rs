@@ -9,7 +9,7 @@ mod legacy_renderer;
 use super::{
     WorkspacesView, app_updates,
     canvas::{CanvasCommand, DetachedWindow, PanelAction},
-    leaving::{self, Leaving, StoppingWorkspace},
+    leaving::{self, StoppingWorkspace},
     palette::{self, ShellCommand},
     panel_commands,
     quit_blockers::{QuitBlockers, quit_prompt},
@@ -629,7 +629,11 @@ impl WorkspacesView {
                     .try_global::<QuitBlockers>()
                     .map(QuitBlockers::labels)
                     .unwrap_or_default();
-                let warning = leaving::warning(&stopping, &view.snapshot.history, Leaving::Quit);
+                let warning = leaving::warning(
+                    &stopping,
+                    &view.snapshot.history,
+                    cate_client::LeaveVerb::Quit,
+                );
                 let prompt = quit_prompt(view.snapshot.warn_before_quit, &blockers, warning)?;
                 window.activate_window();
                 Some(window.prompt(
