@@ -860,7 +860,10 @@ async fn a_connected_browser_is_not_an_agent_prompt_target() {
     assert!(matches!(reply, Reply::Error(error)
         if error.code == RpcErrorCode::Gone && error.message == "agent prompt queue request rejected"));
     assert_eq!(peer.call::<terminal::Sessions>(&()).await, sessions);
-    assert_eq!(document.snapshot().await.unwrap(), unchanged);
+    // Saving to disk may have gone on meanwhile.
+    let mut after = document.snapshot().await.unwrap();
+    std::sync::Arc::make_mut(&mut after).durable_through = unchanged.durable_through;
+    assert_eq!(after, unchanged);
     drop((peer, document));
     shutdown.send(()).unwrap();
     serving.await.unwrap().unwrap();

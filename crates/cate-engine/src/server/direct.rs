@@ -705,6 +705,10 @@ impl Arrival {
                 let control = greeting.answer(deadline).await?;
                 let (compatibility, client) =
                     (control.compatibility(), control.peer_client().cloned());
+                if compatibility != Compatibility::Compatible {
+                    // Ending the connection at once would lose the version.
+                    let _ = tokio::time::timeout_at(deadline, connection.closed()).await;
+                }
                 (Joined::Direct(connection, control), compatibility, client)
             }
             Greeted::Mux(connection, greeting) => {
