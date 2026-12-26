@@ -126,7 +126,6 @@ pub static CATALOG: &[SettingDef] = &[
         &["dots", "lines", "none"]
     )),
     def!("snapToGrid", Device, false),
-    def!("placementPicker", Device, true),
     // Saved SSH machines (device).
     def!("sshMachines", Device, [], |v| every_item(v, ssh_machine)),
     // Notifications (device).

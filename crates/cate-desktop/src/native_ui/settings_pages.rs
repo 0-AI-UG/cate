@@ -421,7 +421,6 @@ impl WorkspacesView {
     /// The Canvas page: this device's canvas preferences.
     pub(super) fn canvas_page(&self, cx: &Context<Self>) -> AnyElement {
         let entity = cx.entity().downgrade();
-        let picker = entity.clone();
         let snapping = design::setting_row(
             "Snap to grid",
             Some(
@@ -437,27 +436,10 @@ impl WorkspacesView {
                 }),
             cx,
         );
-        let placement = design::setting_row(
-            "Recommend where new panels go",
-            Some(
-                "On Cmd+T or a toolbar click, show numbered spots to pick from. Off places panels automatically."
-                    .into(),
-            ),
-            Switch::new("canvas-placement-picker")
-                .checked(self.snapshot.canvas_placement_picker)
-                .accessibility_label("Recommend where new panels go")
-                .on_click(move |_, _, cx| {
-                    let _ = picker.update(cx, |view, cx| {
-                        view.request(Request::ToggleCanvasPlacementPicker, cx)
-                    });
-                }),
-            cx,
-        );
         div()
             .flex()
             .flex_col()
             .child(snapping)
-            .child(placement)
             .child(design::setting_row(
                 "Grid style",
                 None,

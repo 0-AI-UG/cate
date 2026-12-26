@@ -1300,7 +1300,6 @@ impl WorkspacesView {
 
     fn sync_canvas(&mut self, cx: &mut Context<Self>) {
         let snapping = self.snapshot.canvas_snapping;
-        let placement_picker = self.snapshot.canvas_placement_picker;
         let grid_style = self.snapshot.canvas_grid_style;
         let wallpaper = self.wallpaper(cx);
         let agents = Arc::clone(&self.snapshot.agents);
@@ -1344,7 +1343,6 @@ impl WorkspacesView {
                     canvas.update_grid_style(grid_style, cx);
                     canvas.update_relations_enabled(relations, cx);
                     canvas.update_wallpaper(wallpaper.as_ref(), cx);
-                    canvas.update_placement_picker(placement_picker);
                     canvas.set_drop_document(
                         document
                             .file_attachment
@@ -1390,7 +1388,6 @@ impl WorkspacesView {
                     canvas.update_grid_style(grid_style, cx);
                     canvas.update_relations_enabled(relations, cx);
                     canvas.update_wallpaper(wallpaper.as_ref(), cx);
-                    canvas.update_placement_picker(placement_picker);
                     canvas.set_drop_document(
                         document
                             .file_attachment

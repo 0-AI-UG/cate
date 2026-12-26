@@ -242,7 +242,6 @@ pub(super) enum Request {
     /// The window showed this notice; the same one can be reported again.
     NoticeSeen(String),
     ToggleCanvasSnapping,
-    ToggleCanvasPlacementPicker,
     SetCanvasGridStyle(cate_desktop::CanvasGridStyle),
     /// Uses a copy of this image behind the canvases, or none.
     SetCanvasWallpaper(Option<cate_desktop::CanvasWallpaper>),
@@ -721,8 +720,6 @@ pub(super) struct Snapshot {
     /// A Join Workspace code is being tried.
     pub joining: bool,
     pub canvas_snapping: bool,
-    /// Settings › Canvas's "Recommend where new panels go".
-    pub canvas_placement_picker: bool,
     pub canvas_grid_style: cate_desktop::CanvasGridStyle,
     /// The image file behind the canvases.
     pub canvas_wallpaper: Option<cate_desktop::CanvasWallpaper>,
@@ -767,7 +764,6 @@ impl Snapshot {
             join_error: None,
             joining: false,
             canvas_snapping: false,
-            canvas_placement_picker: true,
             canvas_grid_style: Default::default(),
             canvas_wallpaper: None,
             warn_before_quit: false,
@@ -1274,9 +1270,6 @@ async fn observe_device_settings(
         publish(&updates, workspaces.canvas_snapping().await, |s| {
             &mut s.canvas_snapping
         });
-        publish(&updates, workspaces.canvas_placement_picker().await, |s| {
-            &mut s.canvas_placement_picker
-        });
         publish(&updates, workspaces.canvas_grid_style().await, |s| {
             &mut s.canvas_grid_style
         });
@@ -1375,10 +1368,6 @@ impl Owner {
             }
             Err(error) => Some(format!("Could not read canvas settings. {error}")),
         };
-        if let Ok(enabled) = workspaces.canvas_placement_picker().await {
-            self.updates
-                .send_modify(|snapshot| snapshot.canvas_placement_picker = enabled);
-        }
         if let Ok(wallpaper) = workspaces.canvas_wallpaper().await {
             self.updates
                 .send_modify(|snapshot| snapshot.canvas_wallpaper = wallpaper);
@@ -4567,9 +4556,6 @@ impl Owner {
     ) -> Option<Request> {
         let failure = match request {
             Request::ToggleCanvasSnapping => self.toggle_canvas_snapping(workspaces).await,
-            Request::ToggleCanvasPlacementPicker => {
-                self.toggle_canvas_placement_picker(workspaces).await
-            }
             Request::SetCanvasGridStyle(style) => {
                 self.set_canvas_grid_style(workspaces, style).await
             }
@@ -4683,23 +4669,6 @@ impl Owner {
                     }
                     snapshot.canvas_snapping = enabled;
                     true
-                });
-                None
-            }
-            Err(error) => Some(format!("Could not save canvas settings. {error}")),
-        }
-    }
-
-    async fn toggle_canvas_placement_picker(
-        &self,
-        workspaces: &DesktopWorkspaces,
-    ) -> Option<String> {
-        match workspaces.toggle_canvas_placement_picker().await {
-            Ok(enabled) => {
-                self.updates.send_if_modified(|snapshot| {
-                    let changed = snapshot.canvas_placement_picker != enabled;
-                    snapshot.canvas_placement_picker = enabled;
-                    changed
                 });
                 None
             }

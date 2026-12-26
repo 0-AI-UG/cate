@@ -661,15 +661,6 @@ impl WorkspaceCanvas {
         }
     }
 
-    /// Without the picker the best spot is taken.
-    pub fn update_placement_picker(&mut self, enabled: bool) {
-        self.placement_spots = if enabled {
-            cate_model::canvas::MAX_PLACEMENTS
-        } else {
-            1
-        };
-    }
-
     pub(super) fn update_grid_style(
         &mut self,
         style: cate_desktop::CanvasGridStyle,

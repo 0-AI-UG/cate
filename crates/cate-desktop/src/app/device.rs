@@ -561,23 +561,6 @@ impl DesktopWorkspaces {
             .map_err(io::Error::other)?
     }
 
-    /// Whether new canvas panels wait for a picked spot (Settings › Canvas).
-    pub async fn canvas_placement_picker(&self) -> io::Result<bool> {
-        let directory = self.data.device.clone();
-        tokio::task::spawn_blocking(move || super::canvas_preferences::placement_picker(&directory))
-            .await
-            .map_err(io::Error::other)?
-    }
-
-    pub async fn toggle_canvas_placement_picker(&self) -> io::Result<bool> {
-        let directory = self.data.device.clone();
-        tokio::task::spawn_blocking(move || {
-            super::canvas_preferences::toggle_placement_picker(&directory)
-        })
-        .await
-        .map_err(io::Error::other)?
-    }
-
     pub async fn canvas_grid_style(&self) -> io::Result<super::CanvasGridStyle> {
         let directory = self.data.device.clone();
         tokio::task::spawn_blocking(move || super::canvas_preferences::grid_style(&directory))
