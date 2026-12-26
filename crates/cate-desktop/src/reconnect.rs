@@ -2412,19 +2412,6 @@ impl LocalReconnectSession {
             .map_err(io::Error::other)
     }
 
-    /// Stops the connected runtime for everyone, with its running work. The
-    /// person was asked before.
-    pub(crate) async fn stop_runtime(&mut self) -> io::Result<()> {
-        let status = self.runtime_stop_readiness().await?;
-        match self.request_stop(&status).await? {
-            cate_protocol::runtime_rpc::UpdateOutcome::Committed => {
-                self.stop();
-                Ok(())
-            }
-            _ => Err(io::Error::other("the runtime did not stop")),
-        }
-    }
-
     fn stoppable_epoch(&self) -> io::Result<&EpochId> {
         if !matches!(self.state(), ReconnectState::Live { .. }) {
             return Err(stale_stop());

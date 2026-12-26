@@ -11,6 +11,7 @@ use cate_protocol::VersionInfo;
 use cate_transport::{LocalListener, NegotiatedConnection};
 use std::{
     fs,
+    os::unix::ffi::OsStrExt,
     os::unix::fs::PermissionsExt,
     path::Path,
     process::Command,
@@ -93,51 +94,44 @@ fn a_detached_window_of_a_dropped_workspace_cannot_be_used_either() {
     app.wait_shown("on end\n", true);
 }
 
-/// Its runtime ran on, so the next launch connects to it again by itself.
+/// Its engine ran on, so the next launch connects to it again by itself.
 #[test]
 fn a_launch_connects_again_to_a_listed_workspace_that_runs() {
-    let mut app = App::start("launch-connects", &[], None);
+    let mut app = App::launch_prepared("launch-connects", &[], None, &[], true, |root, _| {
+        let root = root.canonicalize().unwrap();
+        fs::create_dir(root.join("other")).unwrap();
+        let folder = |name: &str| format!("{:?}", root.join(name).as_os_str().as_bytes());
+        let both = format!("{},{}", folder("project"), folder("other"));
+        let history = root.join("device/local-workspace-history.json");
+        fs::write(&history, listed(&both)).unwrap();
+        fs::set_permissions(&history, fs::Permissions::from_mode(0o600)).unwrap();
+    });
+    // The computer's engine, serving no folder of its own yet.
     let project = app.project();
-    let other = app.fixture.root().join("other");
-    fs::create_dir(&other).unwrap();
     let mut serve = Command::new(app.serve.get_program());
     serve
         .env_clear()
         .current_dir(app.fixture.root())
-        .args(app.serve.get_args().map(|arg| {
-            if arg == project.as_os_str() {
-                other.as_os_str()
-            } else {
-                arg
-            }
-        }));
-    let mut runtime = start_engine(&mut serve);
-    app.wait_for("the running folder", |app| {
-        app.find_in("Running in background", "AXButton", "Open other")
+        .args(app.serve.get_args().filter(|arg| *arg != project.as_os_str()));
+    let mut daemon = start_engine(&mut serve);
+    let row = app.wait_for("the other workspace", |app| {
+        let rows = app.elements();
+        rows.into_iter()
+            .find(|e| e.role == "AXButton" && e.label.ends_with("/other"))
     });
-    app.click("AXButton", "Open other");
+    app.press_at(MouseButton::Left, row.center());
     app.click("AXButton", "Trust and open");
-    let in_section = |app: &mut App, section: &str| {
-        let elements = app.elements();
-        let start = elements.iter().position(|e| e.label == section)?;
-        elements[start + 1..]
-            .iter()
-            .take_while(|e| e.depth > elements[start].depth)
-            .any(|e| e.label.ends_with("/other"))
-            .then_some(())
-    };
-    app.wait_for("the opened folder", |app| in_section(app, "Workspaces"));
+    app.click("AXButton", "Terminal");
+    app.run_program();
 
     // The app dies, so it leaves no workspace.
     app.desktop.kill().unwrap();
     app.desktop.wait().unwrap();
     (app.driver, app.desktop) = start_desktop(&app.program, app.fixture.root(), true);
     app.wait_element("AXButton", "Settings");
-    app.wait_for("the workspace to be in use again", |app| {
-        in_section(app, "Workspaces")
-    });
-    assert!(in_section(&mut app, "Not connected").is_none());
-    runtime.kill().unwrap();
+    // Only a connected workspace lists what is in it.
+    app.wait_element("AXButton", "Reveal sleep");
+    daemon.kill().unwrap();
 }
 
 /// The device's list with only this workspace in it.

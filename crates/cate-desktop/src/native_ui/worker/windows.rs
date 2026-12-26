@@ -117,8 +117,6 @@ pub(super) struct DriverShared {
     pub ssh_helper: PathBuf,
     pub ssh_prompt_root: PathBuf,
     pub closing: watch::Receiver<bool>,
-    /// The app is in front.
-    pub in_front: watch::Receiver<bool>,
     pub quit_blockers: super::super::quit_blockers::QuitBlockers,
 }
 
@@ -285,7 +283,6 @@ async fn drive_windows(
                         workspaces,
                         frames,
                         terminal_palette.clone(),
-                        shared.in_front.clone(),
                     )));
                 }
                 Poll::Ready(None) => opener_open = false,
@@ -320,10 +317,9 @@ async fn drive_window(
     workspaces: &DesktopWorkspaces,
     frames: mpsc::Sender<BrowserUpdate>,
     terminal_palette: watch::Receiver<LaunchPalette>,
-    in_front: watch::Receiver<bool>,
 ) -> io::Result<()> {
     let result = owner
-        .drive_with_browser_updates(workspaces, Some(frames), Some(terminal_palette), in_front)
+        .drive_with_browser_updates(workspaces, Some(frames), Some(terminal_palette))
         .await;
     owner.finish_exports().await;
     owner.close_ssh_scope().await;
@@ -507,7 +503,6 @@ mod tests {
                 ssh_helper: std::env::current_exe().unwrap(),
                 ssh_prompt_root: fixture.root().to_owned(),
                 closing,
-                in_front: watch::channel(true).1,
                 quit_blockers: Default::default(),
             };
             // The runtimes lose a connection; nobody leaves them.
@@ -633,7 +628,6 @@ mod tests {
                 ssh_helper: std::env::current_exe().unwrap(),
                 ssh_prompt_root: fixture.root().to_owned(),
                 closing,
-                in_front: watch::channel(true).1,
                 quit_blockers: Default::default(),
             };
             let (opener, mut opened) = mpsc::unbounded_channel();

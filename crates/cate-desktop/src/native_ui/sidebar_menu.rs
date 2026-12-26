@@ -11,7 +11,7 @@ use super::{
     palette::ShellCommand,
     shell::SettingsPage,
     sidebar_panels::OpenPanels,
-    worker::{Request, Screen},
+    worker::Screen,
 };
 use cate_desktop::DesktopWorkspace;
 use cate_model::PanelId;
@@ -26,7 +26,7 @@ use gpui_kit::{
     div,
     prelude::*,
 };
-use std::{path::PathBuf, rc::Rc};
+use std::rc::Rc;
 
 const CARD_MENU: &str = "agent-card-menu";
 
@@ -36,8 +36,6 @@ pub(super) enum MenuTarget {
     Panel(PanelId),
     /// Two or more selected workspace rows (legacy bulk menu).
     Selection(usize),
-    /// A workspace running in the background.
-    Background(PathBuf),
 }
 
 /// A panel row's title edited in place; Enter or leaving the field
@@ -53,7 +51,6 @@ pub(super) struct PanelRename {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Item {
-    OpenWorkspace,
     SelectWorkspace,
     Share,
     WorkspaceSettings,
@@ -116,7 +113,6 @@ impl WorkspaceCommand {
 impl Item {
     fn label(self) -> &'static str {
         match self {
-            Self::OpenWorkspace => "Open Workspace",
             Self::SelectWorkspace => "Select Workspace",
             Self::Share => "Share Workspace…",
             Self::WorkspaceSettings => "Workspace Settings…",
@@ -254,9 +250,6 @@ impl WorkspacesView {
                 });
                 return ("Panel Menu", groups.unwrap_or_default());
             }
-            MenuTarget::Background(_) => {
-                ("Workspace Menu", vec![vec![(Item::OpenWorkspace, true)]])
-            }
             MenuTarget::Selection(_) => {
                 ("Workspaces Menu", vec![vec![(Item::CloseSelected, true)]])
             }
@@ -296,9 +289,6 @@ impl WorkspacesView {
         cx: &mut Context<Self>,
     ) {
         match (target, item) {
-            (MenuTarget::Background(root), Item::OpenWorkspace) => {
-                self.request(Request::Open(root.clone()), cx)
-            }
             (MenuTarget::Selection(_), _) => self.close_selected_workspaces(window, cx),
             (MenuTarget::Workspace(workspace), Item::RenameWorkspace) => {
                 self.begin_workspace_rename(workspace.clone(), window, cx)
