@@ -44,15 +44,18 @@ pub(super) async fn press(
     if press.pastes() {
         press.clipboard = clipboard.text();
     }
-    Ok(match source.press(launch, frame, press).await? {
-        Ok((_, copied)) => {
-            if let Some(text) = copied {
-                clipboard.store(text);
+    let sent = source.press(launch, frame, press);
+    Ok(
+        match super::semantic::delivering(source, launch, frame, sent).await? {
+            Ok((_, copied)) => {
+                if let Some(text) = copied {
+                    clipboard.store(text);
+                }
+                PageScrollOutcome::Applied
             }
-            PageScrollOutcome::Applied
-        }
-        Err(outcome) => outcome,
-    })
+            Err(outcome) => outcome,
+        },
+    )
 }
 
 /// Page Up and Page Down alone scroll the page by a screen.

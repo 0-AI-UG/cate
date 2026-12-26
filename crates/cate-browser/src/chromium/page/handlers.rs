@@ -465,6 +465,7 @@ wrap_jsdialog_handler! {
                 _ => PageAsk::Alert { message },
             };
             page.ask(Pending::Dialog(ask, callback.clone()));
+            page.end_agent_input();
             1
         }
 

@@ -106,6 +106,10 @@ pub enum LoginCommand {
         origin: String,
         password: Secret,
     },
+    /// Input of an agent is about to be sent (`on`), or has been. A login the
+    /// page sends off in between is the agent's. Turning it off is answered
+    /// once the page has handled the input and told of what it sent off.
+    AgentInput { on: bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,6 +128,7 @@ pub enum LoginReply {
     Refused {
         code: String,
     },
+    Done,
 }
 
 /// A login field the person or page put the keyboard in, where the page shows
@@ -153,6 +158,8 @@ pub struct PageSubmitted {
     pub password: Secret,
     pub username_element: String,
     pub password_element: String,
+    /// The page sent it off while it was given an agent's input.
+    pub agent: bool,
 }
 pub const MAX_PAGE_PROXY_BYTES: usize = 16 * 1024;
 /// How many pages of one page may wait for a slot.

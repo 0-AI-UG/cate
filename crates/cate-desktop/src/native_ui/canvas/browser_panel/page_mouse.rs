@@ -401,7 +401,6 @@ impl WorkspaceCanvas {
         if let Some(login) = state.submitted.take() {
             let _ = self.requests.try_send(Request::BrowserSubmitted {
                 folder: self.folder.clone(),
-                panel: demand.panel.clone(),
                 login,
             });
         }

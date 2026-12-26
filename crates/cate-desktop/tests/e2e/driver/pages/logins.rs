@@ -466,3 +466,58 @@ fn a_page_finds_no_passkeys_and_one_that_asks_anyway_is_refused_at_once() {
     pages.hear_exactly("get NotAllowedError");
     pages.hear_exactly("create NotAllowedError");
 }
+
+/// Sends off its login when "Sign in" is clicked, and as `bob` a while after
+/// "Later" is, which nobody then touches.
+const SENDS: &str = "<style>body { margin: 0; font: 16px monospace }</style>
+<form id=form><input id=user autocomplete=username value=ann><input id=word type=password value=one-pass>
+<button>Sign in</button></form><button id=later type=button>Later</button><script>
+form.onsubmit = event => { event.preventDefault(); say(`sent ${user.value} ${word.value}`); };
+later.onclick = () => { say('pressed'); setTimeout(() => {
+    user.value = 'bob'; word.value = 'two-pass'; form.requestSubmit(); }, 3000); };
+say('ready');
+</script>";
+
+#[test]
+fn only_a_login_an_agents_input_sends_off_is_saved_without_asking() {
+    let mut pages =
+        Pages::with_logins_in("logins-agent-input", &[("/", SENDS)], passwords_for_agents);
+    pages.hear_exactly("ready");
+    // The shell starts once its terminal is drawn.
+    pages.app.key("cmd-t");
+    pages.app.click("AXRadioButton", "Terminal");
+    let reads = pages.app.fixture.root().join("home/reads");
+    pages
+        .app
+        .wait_for("the terminal's shell", |_| reads.exists().then_some(()));
+    pages.app.click("AXRadioButton", "Browser");
+    pages.picture();
+
+    pages.forget();
+    pages.agent_is_told("click --role button --name 'Sign in' --exact", "exit 0");
+    pages.hear_exactly("sent ann one-pass");
+    let mut tries = 0;
+    while !pages
+        .cate("login --user ann")
+        .contains("Filled the saved login for ann")
+    {
+        tries += 1;
+        assert!(tries < 20, "the agent's sign-in was not saved");
+    }
+    let question = "Save the password for 127.0.0.1 (bob)?";
+    assert!(
+        pages
+            .app
+            .find("AXStaticText", "Save the password for 127.0.0.1 (ann)?")
+            .is_none()
+    );
+
+    // The page sends off a login of its own, after the agent's click and
+    // after it has only looked at the page.
+    pages.forget();
+    pages.agent_is_told("click --role button --name Later --exact", "exit 0");
+    pages.agent_is_told("snapshot", "Later");
+    pages.hear("sent bob two-pass");
+    pages.app.wait_element("AXStaticText", question);
+    pages.agent_is_told("login --user bob", "browser-login-no-such-user");
+}

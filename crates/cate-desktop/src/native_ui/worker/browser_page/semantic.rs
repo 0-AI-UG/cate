@@ -226,10 +226,13 @@ impl Page<'_> {
         if self.watched.taken() {
             return Ok(Err(PageScrollOutcome::Busy));
         }
-        Ok(match self.source.key(self.launch, self.frame, key).await? {
-            PageScrollOutcome::Applied => Ok(()),
-            outcome => Err(outcome),
-        })
+        let sent = self.source.key(self.launch, self.frame, key);
+        Ok(
+            match delivering(self.source, self.launch, self.frame, sent).await? {
+                PageScrollOutcome::Applied => Ok(()),
+                outcome => Err(outcome),
+            },
+        )
     }
 }
 
@@ -360,7 +363,8 @@ pub(super) async fn click(
         PageClickButton::Right => PageMouseButton::Right,
     };
     if button == PageMouseButton::Left && options.count == 1 {
-        return source.click(launch, frame, x, y).await;
+        let sent = source.click(launch, frame, x, y);
+        return delivering(source, launch, frame, sent).await;
     }
     let event = |action| PageMouse {
         action,
@@ -373,7 +377,23 @@ pub(super) async fn click(
         events.push(event(PageMouseAction::Down(button)));
         events.push(event(PageMouseAction::Up(button)));
     }
-    source.mouse(launch, frame, events).await
+    let sent = source.mouse(launch, frame, events);
+    delivering(source, launch, frame, sent).await
+}
+
+/// Sends an agent's mouse or key input with the page told, from just before
+/// to just after it, that what it sends off meanwhile is the agent's.
+pub(super) async fn delivering<T>(
+    source: &DesktopBrowserPageSource,
+    launch: &PageLaunch,
+    frame: &FrameDemand,
+    input: impl Future<Output = io::Result<T>>,
+) -> io::Result<T> {
+    let agent = |on| source.login(launch, frame, LoginCommand::AgentInput { on });
+    let _ = agent(true).await?;
+    let sent = input.await;
+    let _ = agent(false).await?;
+    sent
 }
 
 pub(super) async fn upload(
@@ -668,19 +688,25 @@ pub(super) async fn run(
                 (Ok(from), Ok(to)) => (from, to),
                 (Err(message), _) | (_, Err(message)) => return Ok(Ok(failed(message))),
             };
-            reply!(page.pointer(from, PagePointer::Move).await);
-            reply!(page.pointer(from, PagePointer::Down).await);
-            // Intermediate moves let pages see a drag rather than a jump.
-            for step in 1..=DRAG_STEPS {
-                let along = |a: u16, b: u16| {
-                    (f64::from(a)
-                        + (f64::from(b) - f64::from(a)) * f64::from(step) / f64::from(DRAG_STEPS))
-                    .round() as u16
-                };
-                let at = (along(from.0, to.0), along(from.1, to.1));
-                reply!(page.pointer(at, PagePointer::Move).await);
-            }
-            reply!(page.pointer(to, PagePointer::Up).await);
+            // One delivery: the button is down from the first move to the last.
+            let dragged = async {
+                reply!(page.pointer(from, PagePointer::Move).await);
+                reply!(page.pointer(from, PagePointer::Down).await);
+                // Intermediate moves let pages see a drag rather than a jump.
+                for step in 1..=DRAG_STEPS {
+                    let along = |a: u16, b: u16| {
+                        (f64::from(a)
+                            + (f64::from(b) - f64::from(a)) * f64::from(step)
+                                / f64::from(DRAG_STEPS))
+                        .round() as u16
+                    };
+                    let at = (along(from.0, to.0), along(from.1, to.1));
+                    reply!(page.pointer(at, PagePointer::Move).await);
+                }
+                reply!(page.pointer(to, PagePointer::Up).await);
+                Ok(Ok(()))
+            };
+            reply!(delivering(source, launch, frame, dragged).await);
             PageOperationResult::Done { result: None }
         }
         PageAction::Check { target, checked } => {
