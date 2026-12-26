@@ -141,6 +141,7 @@ mod tests {
                 revision: 1,
             },
             warnings: vec![WorkspaceWarning::DocumentQuarantined],
+            reset: Vec::new(),
         };
         requests.receive(1, Poll::reply(&snapshot).unwrap(), now);
         assert_eq!(requests.take_snapshot(), Some(snapshot.clone()));

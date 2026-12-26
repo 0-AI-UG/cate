@@ -1240,7 +1240,7 @@ fn devices(
         let how = if device.paired {
             "Paired"
         } else {
-            "Joined as this machine's user"
+            "Joined as this computer's user"
         };
         let tooltip = format!("{how} · fingerprint {}", &id[..id.len().min(16)]);
         let seen = if here {
@@ -1278,9 +1278,9 @@ fn devices(
                         .child(div().text_color(theme.text_muted).child(
                             match (own, device.paired) {
                                 (true, true) => "(this device)",
-                                (true, false) => "(this device) · as this machine's user",
+                                (true, false) => "(this device) · as this computer's user",
                                 (false, true) => "",
-                                (false, false) => "· as this machine's user",
+                                (false, false) => "· as this computer's user",
                             },
                         )),
                 )

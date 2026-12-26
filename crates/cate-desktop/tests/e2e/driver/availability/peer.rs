@@ -154,6 +154,10 @@ impl AvailabilityPeer {
                 mode: runtime::KeepAwake::Off,
                 expires_at_ms: None,
                 automatic: false,
+                keep_screen_on: false,
+                can_keep_screen_on: true,
+                lid: None,
+                lid_refusal: None,
             })
             .unwrap(),
             runtime::MACHINE => {

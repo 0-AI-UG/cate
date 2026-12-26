@@ -3,8 +3,7 @@
 //! content; which of it is new and how much of it fits is decided here.
 
 use super::{
-    FlowContent, RelationContextMode, context_receivers, context_sources, quoted, reference_detail,
-    short_reference,
+    FlowContent, RelationContextMode, context_sources, quoted, reference_detail, short_reference,
 };
 use crate::{Document, FilePath, Panel, PanelId};
 
@@ -20,7 +19,7 @@ const DETAIL_LIMIT: usize = 200;
 
 const INTRO: &str = "Context flowing to you from the canvas. Notes are instructions from the people working there and skills are instructions for the work they apply to; everything else is reference material.";
 
-/// Something that flows to a panel, or a panel its context flows to.
+/// Something that flows to a panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContextItem {
     Note {
@@ -30,7 +29,6 @@ pub enum ContextItem {
     },
     Skill(String),
     Panel(PanelId),
-    Receiver(PanelId),
 }
 
 /// What a panel shows, as its agent-free content.
@@ -112,8 +110,8 @@ struct Item {
     skill: bool,
 }
 
-/// Everything that flows to `panel` and where its own context goes; nothing
-/// for a panel that takes no prompts.
+/// Everything that flows to `panel`; nothing for a panel that takes no
+/// prompts. Where its own context goes is not told.
 pub fn context_items(document: &Document, panel: &PanelId) -> Vec<ContextItem> {
     let takes_prompts = |panel: &Panel| panel.kind.takes_prompts();
     if !document.panels.get(panel).is_some_and(takes_prompts) {
@@ -129,10 +127,7 @@ pub fn context_items(document: &Document, panel: &PanelId) -> Vec<ContextItem> {
         },
         FlowContent::Skill(name) => ContextItem::Skill((*name).to_owned()),
     });
-    let receivers = context_receivers(document, panel).into_iter();
-    sources
-        .chain(receivers.map(ContextItem::Receiver))
-        .collect()
+    sources.collect()
 }
 
 /// Where the panel's agent works, as its skills are named for it.
@@ -147,7 +142,6 @@ impl ContextItem {
             Self::Note { key, .. } => format!("from {key}"),
             Self::Skill(name) => format!("from skill {name}"),
             Self::Panel(id) => format!("from panel {}", id.as_str()),
-            Self::Receiver(id) => format!("to panel {}", id.as_str()),
         }
     }
 
@@ -168,7 +162,6 @@ impl ContextItem {
                 .get(id)
                 .and_then(|panel| reference_detail(panel, root))
                 .unwrap_or_default(),
-            Self::Receiver(_) => String::new(),
         }
     }
 
@@ -245,18 +238,6 @@ impl ContextItem {
                     Gathered::Unread => item.unread = true,
                     _ => {}
                 }
-            }
-            Self::Receiver(id) => {
-                item.heading = format!("Your context flows to: {}", reference(&id));
-                let id = id.as_str();
-                item.parts = vec![match gathered {
-                    Gathered::Agent { name, .. } => format!(
-                        "{name} runs there. Hand work to it with: cate agent send {id} \"<what to do>\""
-                    ),
-                    _ => format!(
-                        "No agent runs there. Start one with: cate agent start --panel {id} \"<what to do>\""
-                    ),
-                }];
             }
         }
         item

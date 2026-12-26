@@ -57,18 +57,19 @@ fn a_chosen_wallpaper_of_cate_returns_after_a_restart_until_none() {
     let before = |a: &Element, b: &Element| (a.y, a.x) < (b.y, b.x);
     let mut swatches = Vec::new();
     for name in ["Headland", "Mesa", "Delta", "Tarn", "Hillside"] {
-        let swatch = app.wait_element("AXCheckBox", &format!("Canvas wallpaper: {name}"));
-        // Each shows its small picture.
-        app.wait_for(name, |app| {
+        // Each shows its small picture, wherever the page puts it once it is laid out.
+        let swatch = app.wait_for(name, |app| {
+            let swatch = app.find("AXCheckBox", &format!("Canvas wallpaper: {name}"))?;
             let mut pictures = app.pictures().into_iter();
-            pictures.find(|picture| {
+            let shown = pictures.any(|picture| {
                 let (x, y) = (
                     picture.x + picture.width / 2.0,
                     picture.y + picture.height / 2.0,
                 );
                 let (at_x, at_y) = swatch.center();
                 (x - at_x).abs() < 1.0 && (y - at_y).abs() < 1.0 && picture.width > 70.0
-            })
+            });
+            shown.then_some(swatch)
         });
         swatches.push(swatch);
     }

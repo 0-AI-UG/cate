@@ -2,7 +2,7 @@
 
 use super::{App, DriverRequest, Element, MouseButton, MousePhase};
 use cate_desktop::e2e_channel::driver::{DrawnShape, ShapeKind};
-use cate_model::{Operation, Rect};
+use cate_model::{Operation, PanelKind, Rect};
 use std::{fs, path::Path};
 
 type At = (f64, f64);
@@ -54,6 +54,35 @@ impl App {
                 ..moved.rect
             },
         }]);
+    }
+
+    /// Another client makes the panels of this kind wide enough for two panes.
+    pub(super) fn widen(&mut self, kind: PanelKind) {
+        // Two smallest panes with their line and border take 643.
+        const WIDTH: f64 = 650.0;
+        let document = self.document();
+        let (canvas, board) = document.canvases.iter().next().expect("a canvas");
+        let nodes = board.nodes.iter();
+        let nodes = nodes.filter(|(_, node)| {
+            let mut panels = node.dock.panels();
+            panels.any(|panel| document.panels[panel].kind == kind)
+        });
+        let edits = nodes.map(|(id, node)| Operation::SetNodeRect {
+            canvas: canvas.clone(),
+            node: id.clone(),
+            rect: Rect {
+                x: node.rect.x - (WIDTH - node.rect.width) / 2.0,
+                width: WIDTH,
+                ..node.rect
+            },
+        });
+        self.edit_document(edits.collect());
+        // The bar above the canvas offers it too.
+        self.wait_for("room for a split on the canvas", |app| {
+            let offers = app.elements().into_iter();
+            let offers = offers.filter(|element| element.help == "Split right");
+            (offers.count() > 1).then_some(())
+        });
     }
 
     /// Where the tab `name` is once the canvas has stood still for a while: a

@@ -13,10 +13,7 @@ use crate::native_ui::{
 use cate_desktop::AgentNotificationSnapshot;
 use cate_model::{
     AgentProvider, AgentStatus, EDITOR_DEFINITION, PanelId, RelationId,
-    relations::{
-        FlowContent, FlowSource, RelationContextMode, context_receivers, context_sources,
-        panel_reference,
-    },
+    relations::{FlowContent, FlowSource, RelationContextMode, context_sources, panel_reference},
 };
 use cate_protocol::{agent_rpc::ActivityEntry, terminal_screen::Cursor};
 use gpui_kit::{
@@ -250,8 +247,8 @@ impl WorkspaceCanvas {
                 ),
             })
         });
-        let (connected, receivers) = self.connection_chips(panel);
-        let any = !connected.is_empty() || !receivers.is_empty();
+        let connected = self.connection_chips(panel);
+        let any = !connected.is_empty();
         if hooks.is_none() && lines.is_none() && !any {
             return None;
         }
@@ -285,27 +282,6 @@ impl WorkspaceCanvas {
             let mut chips = SideScroll::new(format!("agent-status-panels-{id}"), theme.surface[1]);
             let terminal = surface.map(|(terminal, cursor)| (terminal.clone(), cursor.clone()));
             for chip in connected {
-                chips
-                    .children
-                    .push(self.connection_chip(&id, chip, terminal.clone(), cx));
-            }
-            if !receivers.is_empty() {
-                let arrow = div()
-                    .id(format!("agent-status-flows-{id}"))
-                    .role(Role::Image)
-                    .aria_label("Flows to")
-                    .flex_none()
-                    .px(ui_px(4.0))
-                    .tip("The context of this panel flows to")
-                    .child(
-                        design::icon(Glyph::ArrowRight)
-                            .size(ui_px(12.0))
-                            .text_color(theme.text_muted),
-                    );
-                chips.children.push(arrow.into_any_element());
-            }
-            for mut chip in receivers {
-                chip.key = format!("to-{}", chip.key);
                 chips
                     .children
                     .push(self.connection_chip(&id, chip, terminal.clone(), cx));
@@ -389,9 +365,8 @@ impl WorkspaceCanvas {
         Some(line.into_any_element())
     }
 
-    /// What gives context to `panel` and the panels its own goes to; nothing
-    /// while relations are off.
-    fn connection_chips(&self, panel: &PanelId) -> (Vec<Chip>, Vec<Chip>) {
+    /// What gives context to `panel`; nothing while relations are off.
+    fn connection_chips(&self, panel: &PanelId) -> Vec<Chip> {
         let root = self.workspace_root().unwrap_or("");
         let here = panel.clone().into();
         let sources = context_sources(&self.document, panel);
@@ -399,12 +374,7 @@ impl WorkspaceCanvas {
             let line = self.document.relation_between(&source.end, &here);
             Chip::source(source, line.map(|(line, _)| line.clone()), root)
         });
-        let receivers = context_receivers(&self.document, panel).into_iter();
-        let receivers = receivers.filter_map(|id| {
-            let record = self.document.panels.get(&id)?;
-            Some(Chip::panel(&id, record, root))
-        });
-        (sources.collect(), receivers.collect())
+        sources.collect()
     }
 
     /// How context goes with the next prompt; without an agent only the

@@ -709,6 +709,31 @@ impl TranscriptProof {
 }
 
 impl AgentResumeEvidence {
+    /// The arguments that continue this conversation in another checkout, as
+    /// a fork where the CLI would otherwise go back to the old one.
+    pub(super) fn moved_args(&self, provider: AgentProvider) -> Option<Vec<std::ffi::OsString>> {
+        let mut args: Vec<std::ffi::OsString> = provider
+            .definition()
+            .resume_args(&self.session)?
+            .into_iter()
+            .map(Into::into)
+            .collect();
+        match provider {
+            AgentProvider::ClaudeCode => args.push("--fork-session".into()),
+            // Without a directory it asks which of the two to use.
+            AgentProvider::Codex => args.extend(["-C".into(), ".".into()]),
+            AgentProvider::OpenCode => {}
+            AgentProvider::Pi => {
+                args = vec!["--fork".into(), self.root.join(&self.relative).into()];
+            }
+        }
+        Some(args)
+    }
+
+    pub(super) fn session(&self) -> &str {
+        &self.session
+    }
+
     pub(super) fn recover(
         &self,
         provider: AgentProvider,
@@ -1654,5 +1679,36 @@ impl TrustHandle {
             messages,
             older,
         })
+    }
+}
+
+#[cfg(test)]
+mod moved_tests {
+    use super::*;
+
+    #[test]
+    fn each_agent_continues_a_moved_conversation_in_its_own_way() {
+        let identity = ((1, 1), std::time::SystemTime::UNIX_EPOCH);
+        let evidence = AgentResumeEvidence {
+            root: "/store".into(),
+            relative: "one.jsonl".into(),
+            session: "abc".into(),
+            directory: identity,
+            file: identity,
+            digest: String::new(),
+            pi_leaf: None,
+        };
+        for (provider, expected) in [
+            (
+                AgentProvider::ClaudeCode,
+                &["--resume", "abc", "--fork-session"][..],
+            ),
+            (AgentProvider::Codex, &["resume", "abc", "-C", "."]),
+            (AgentProvider::OpenCode, &["--session", "abc"]),
+            (AgentProvider::Pi, &["--fork", "/store/one.jsonl"]),
+        ] {
+            let args = evidence.moved_args(provider).unwrap();
+            assert_eq!(args, expected, "{provider:?}");
+        }
     }
 }

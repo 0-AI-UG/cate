@@ -1687,6 +1687,15 @@ impl LocalReconnectSession {
         matches!(self.state(), ReconnectState::Live { .. }) && self.session.change_power(change)
     }
 
+    pub fn keep_screen_on(&mut self, on: bool) -> bool {
+        matches!(self.state(), ReconnectState::Live { .. }) && self.session.keep_screen_on(on)
+    }
+
+    /// May end in a password prompt on the runtime's screen.
+    pub fn run_with_lid_closed(&mut self, on: bool) -> bool {
+        matches!(self.state(), ReconnectState::Live { .. }) && self.session.run_with_lid_closed(on)
+    }
+
     pub fn take_power_reply(
         &mut self,
     ) -> Option<Result<cate_protocol::runtime_rpc::PowerSnapshot, cate_protocol::RpcError>> {

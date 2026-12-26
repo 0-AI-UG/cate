@@ -425,9 +425,6 @@ impl WorkspaceCanvas {
         if lifecycle.busy == Some(WorktreeBusy::Creating) {
             rows.push(waiting("creating", "Creating worktree"));
         }
-        if let Some(error) = &lifecycle.error {
-            rows.push(message("create-error", error, true));
-        }
         let before = rows.len();
         if let Some(exact) = offer.exact {
             rows.push(MenuRow::note(match exact.kind {

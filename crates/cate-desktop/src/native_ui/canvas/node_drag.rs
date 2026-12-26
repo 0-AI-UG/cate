@@ -483,7 +483,7 @@ impl WorkspaceCanvas {
         }
     }
 
-    fn finish_node_drag(
+    pub(super) fn finish_node_drag(
         &mut self,
         event: &MouseUpEvent,
         window: &mut Window,

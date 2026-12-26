@@ -1,4 +1,4 @@
-use crate::{Axis, Dock, DockId, Panel, PanelId, Rect, node_minimum};
+use crate::{Axis, Dock, DockId, Panel, PanelId, Rect, panels::layout_minimum};
 use std::collections::BTreeMap;
 
 /// Thickness of the line between split children.
@@ -177,7 +177,7 @@ pub fn can_split_stack(
     }
     let mut found = false;
     let prospective = insert(dock, stack, axis, &mut found);
-    let minimum = node_minimum(panels, &prospective);
+    let minimum = layout_minimum(panels, &prospective);
     found && width >= minimum.width && height >= minimum.height
 }
 
@@ -261,11 +261,13 @@ mod tests {
             )
         };
         let panels: BTreeMap<_, _> = [terminal("a"), terminal("b")].into();
-        let PanelSize { width, height } = TERMINAL_DEFINITION.minimum_size;
+        let PanelSize { width, .. } = TERMINAL_DEFINITION.minimum_size;
+        // Every pane keeps at least this height.
+        let height = 220.0;
         let lone = stack("s", &["a"]);
         let id = DockId::new("s").unwrap();
-        // A terminal (220 wide) plus an empty pane (200) and one divider.
-        let room = width + 200.0 + SPLIT_DIVIDER;
+        // A terminal and an empty pane, 320 wide each, and one divider.
+        let room = width + 320.0 + SPLIT_DIVIDER;
         assert!(can_split_stack(
             &panels,
             &lone,
@@ -283,7 +285,7 @@ mod tests {
             height
         ));
         // Down stacks the heights instead.
-        let tall = height + 120.0 + SPLIT_DIVIDER;
+        let tall = height + 220.0 + SPLIT_DIVIDER;
         assert!(can_split_stack(
             &panels,
             &lone,

@@ -393,15 +393,9 @@ impl WorkspacesView {
                 .flex()
                 .flex_col()
                 .items_center()
-                .map(|cover| {
-                    if quiet {
-                        cover.justify_center()
-                    } else {
-                        cover
-                            .bg(design::backdrop())
-                            .child(div().flex_none().h(relative(DIALOG_TOP)))
-                    }
-                })
+                .when(!quiet, |cover| cover.bg(design::backdrop()))
+                // Where every dialog sits.
+                .child(div().flex_none().h(relative(DIALOG_TOP)))
                 .children(status.map(|status| self.status_card(status, cx)))
                 .into_any_element()
         })

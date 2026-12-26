@@ -33,6 +33,8 @@ pub(crate) use closed_agents::{KEPT as KEPT_AGENT, ReturnedAgent};
 pub(crate) use conversation::ConversationFeeds;
 mod interrupt;
 mod links;
+mod moves;
+pub(crate) use moves::MovingAgent;
 mod outside_agents;
 mod programs;
 mod prompts;
@@ -335,7 +337,7 @@ struct AgentEntry {
     context: context::Memory,
     boot: boot::Boot,
     /// Could take a prompt when its clients were last told.
-    receivable: bool,
+    receivable: (bool, Option<cate_protocol::agent_rpc::AgentHooksIssue>),
     confirm_interrupt: Option<interrupt::Confirmation>,
     transcript: Option<conversation::Transcript>,
     resume_binding: Option<resume::Binding>,
@@ -349,6 +351,8 @@ struct AgentEntry {
     /// A Codex agent with Cate's hooks in its checkout: how to ask Codex
     /// about its configuration.
     codex_hooks: Option<Arc<crate::terminal_sessions::CodexHookProbe>>,
+    /// The checkouts its conversation moved between, until a prompt told it.
+    moved: Option<(PathBuf, PathBuf)>,
 }
 
 /// The runtime's clock as conversation timestamps are written.
@@ -970,7 +974,7 @@ impl Inner {
                     prompts: prompts::Queue::default(),
                     context: context::Memory::default(),
                     boot: boot::Boot::new(provider, false, None),
-                    receivable: false,
+                    receivable: (false, None),
                     confirm_interrupt: None,
                     transcript: Some(transcript),
                     resume_binding: Some(binding),
@@ -979,6 +983,7 @@ impl Inner {
                     steps: Default::default(),
                     steps_since: step_time(),
                     codex_hooks: None,
+                    moved: None,
                 }),
                 pty: None,
                 launch_root: cwd.to_owned(),
@@ -1399,6 +1404,7 @@ fn prepare_agent(
     spec: &mut TrustedProcessSpec,
     root: &Path,
     identity: (u64, u64),
+    workspace: &Path,
 ) -> Result<bool, TrustedProcessError> {
     use cate_model::{AgentHookMode, AgentProvider};
     let mode = state
@@ -1427,6 +1433,15 @@ fn prepare_agent(
     if let Some(bridge) = bridge {
         crate::agent_hooks::configure_matching(root, identity, provider, Some(bridge))
             .map_err(TrustedProcessError::Io)?;
+        // In a linked worktree Codex reads the main checkout's. Only inside
+        // the workspace, which is all the person trusted.
+        if provider == AgentProvider::Codex
+            && let Some(main) = crate::agent_hooks::main_checkout(root)
+            && main.starts_with(workspace)
+        {
+            crate::agent_hooks::configure(&main, provider, Some(bridge))
+                .map_err(TrustedProcessError::Io)?;
+        }
     }
     Ok(bridge.is_some())
 }
@@ -1685,10 +1700,11 @@ impl TrustHandle {
             None
         };
         // An agent reports a moment once, so it waits for a busy worker.
-        let (mut reply, relation_panel, root, introduce) = self
+        let (mut reply, relation_panel, root, introduce, moved) = self
             .process_work_with_capacity(true, move |inner, state| {
                 let mut relation_panel = None;
                 let mut introduce = false;
+                let mut moved = None;
                 let entry = agent_entry(inner, state, digest, peer)?;
                 let root = entry.launch_root.clone();
                 let ProcessKind::Agent(provider) = entry.kind else {
@@ -1704,6 +1720,7 @@ impl TrustHandle {
                     {
                         relation_panel = Some(context::Request::of(agent));
                         introduce = !agent.prompts.introduced;
+                        moved = agent.moved.take();
                         if agent.prompts.plugin_takes_files() {
                             agent.prompts.set_opencode_text_files(true);
                             if agent.can_receive_prompt() {
@@ -1713,21 +1730,27 @@ impl TrustHandle {
                         }
                         inner.process_activity_changed(state);
                     }
-                    return Ok::<_, TrustedProcessError>((reply, relation_panel, root, introduce));
+                    return Ok::<_, TrustedProcessError>((
+                        reply,
+                        relation_panel,
+                        root,
+                        introduce,
+                        moved,
+                    ));
                 }
                 if let Some(event) = cate_model::normalize_agent_hook(provider, &payload) {
                     let agent = entry.agent.as_mut().expect("agent launch owns activity");
                     let projected_opencode = provider == AgentProvider::OpenCode
                         && payload["type"] == "session.v2.activity";
                     if projected_opencode && agent.activity.session_id() != event.session_id {
-                        return Ok((reply, relation_panel, root, introduce));
+                        return Ok((reply, relation_panel, root, introduce, moved));
                     }
                     // The first hook of a CLI that reports none until its
                     // first prompt may be that prompt's turn start.
                     let was_idle = agent.activity.can_receive_prompt()
                         || agent.activity.status() == cate_model::AgentStatus::Unknown;
                     let Some(reset) = agent.activity.observe_hook(event, approvals) else {
-                        return Ok((reply, relation_panel, root, introduce));
+                        return Ok((reply, relation_panel, root, introduce, moved));
                     };
                     if event.kind == cate_model::AgentHookKind::SessionStart
                         && !agent.activity.in_turn()
@@ -1795,6 +1818,7 @@ impl TrustHandle {
                     {
                         relation_panel = Some(context::Request::of(agent));
                         introduce = !agent.prompts.introduced;
+                        moved = agent.moved.take();
                     }
                     let agent = entry.agent.as_ref().expect("agent launch owns activity");
                     inner.edit_captures.observe(
@@ -1846,7 +1870,7 @@ impl TrustHandle {
                         panels.as_deref(),
                     );
                 }
-                Ok((reply, relation_panel, root, introduce))
+                Ok((reply, relation_panel, root, introduce, moved))
             })
             .await
             .map_err(TrustedProcessError::Trust)??;
@@ -1874,6 +1898,13 @@ impl TrustHandle {
             reply.prompt_context = Some(match reply.prompt_context.take() {
                 Some(context) => format!("{context}\n\n{skills}"),
                 None => skills,
+            });
+        }
+        if let Some((from, to)) = moved {
+            let note = moves::note(&from, &to);
+            reply.prompt_context = Some(match reply.prompt_context.take() {
+                Some(context) => format!("{note}\n\n{context}"),
+                None => note,
             });
         }
         Ok(reply)
@@ -2703,6 +2734,7 @@ impl TrustHandle {
                             &mut spec,
                             cwd,
                             checkout_identity.unwrap_or(inner.root_identity),
+                            inner._endpoint.paths().workspace(),
                         )?;
                         // Nor could a prompt be confirmed.
                         if prompt.is_some() && !installed {
@@ -2732,7 +2764,7 @@ impl TrustHandle {
                                 prompts,
                                 context: context::Memory::default(),
                                 boot: boot::Boot::new(provider, installed, codex_hooks.clone()),
-                                receivable: false,
+                                receivable: (false, None),
                                 confirm_interrupt: None,
                                 transcript: conversation::Transcript::configured(
                                     provider, &spec, cwd,
@@ -2743,6 +2775,7 @@ impl TrustHandle {
                                 steps: Default::default(),
                                 steps_since: step_time(),
                                 codex_hooks,
+                                moved: None,
                             }
                         })
                     }
@@ -3206,7 +3239,7 @@ impl TrustHandle {
             let now = Instant::now();
             for entry in state.processes.entries.values_mut() {
                 if let (Some(agent), Some(screen)) = (&mut entry.agent, &entry.screen) {
-                    agent.boot.observe_cursor(screen.cursor_shown(), now);
+                    agent.boot.observe_input(screen.reads_input(), now);
                 }
             }
             if allowed
@@ -3260,7 +3293,7 @@ impl TrustHandle {
                     .values_mut()
                     .filter_map(|entry| entry.agent.as_mut())
                 {
-                    let receivable = agent.can_receive_prompt();
+                    let receivable = (agent.can_receive_prompt(), agent.hooks_issue());
                     if std::mem::replace(&mut agent.receivable, receivable) != receivable {
                         inner.agent_changes.send_replace(());
                     }

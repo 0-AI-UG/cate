@@ -302,8 +302,11 @@ impl TerminalScreen {
             self.term.mode().contains(TermMode::BRACKETED_PASTE),
         )
     }
-    pub(crate) fn cursor_shown(&self) -> bool {
-        self.term.mode().contains(TermMode::SHOW_CURSOR)
+    /// Its program shows the cursor and takes pastes, as a TUI at its input
+    /// does. A shell that runs a program has turned pasting off.
+    pub(crate) fn reads_input(&self) -> bool {
+        let mode = self.term.mode();
+        mode.contains(TermMode::SHOW_CURSOR | TermMode::BRACKETED_PASTE)
     }
     pub(crate) fn changes(&self) -> tokio::sync::watch::Receiver<ScreenRevision> {
         self.changes.subscribe()

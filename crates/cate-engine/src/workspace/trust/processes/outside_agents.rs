@@ -143,7 +143,7 @@ impl Processes {
                 prompts: prompts::Queue::default(),
                 context: Default::default(),
                 boot: boot::Boot::outside(provider),
-                receivable: false,
+                receivable: (false, None),
                 confirm_interrupt: None,
                 transcript: None,
                 resume_binding: None,
@@ -152,6 +152,7 @@ impl Processes {
                 steps: Default::default(),
                 steps_since: step_time(),
                 codex_hooks: None,
+                moved: None,
             });
         }
     }

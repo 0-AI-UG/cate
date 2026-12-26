@@ -2,6 +2,7 @@ use super::{PresenceOwner, ProcessLifetime};
 use cate_model::EpochId;
 use cate_protocol::{Reply, RpcError, RpcErrorCode, RpcMethod, runtime_rpc as rpc};
 use cate_transport::RpcRequest;
+use serde::{Deserialize, Serialize};
 use std::{
     future::pending,
     io,
@@ -16,6 +17,10 @@ use tokio::{
     time::{Instant, sleep_until},
 };
 
+mod lid;
+
+pub(crate) use lid::LidTools;
+
 const SUPPORTED: bool = cfg!(target_os = "macos");
 
 #[cfg(all(test, target_os = "macos"))]
@@ -25,7 +30,34 @@ thread_local! {
 }
 
 type PowerReply = Result<rpc::PowerSnapshot, RpcError>;
-type Request = (rpc::PowerChange, oneshot::Sender<PowerReply>);
+type Request = (Wanted, oneshot::Sender<PowerReply>);
+
+/// What a person asks of the computer.
+enum Wanted {
+    Awake(rpc::PowerChange),
+    /// A keep-awake request also keeps the screen on.
+    Screen(bool),
+    /// Run on with the lid closed, for as long as that request lasts.
+    Lid(bool),
+}
+
+/// What is kept of the computer's power choices.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Kept {
+    keep_screen_on: bool,
+}
+
+/// What one computer brings to its power owner.
+#[derive(Default)]
+pub(crate) struct Computer {
+    /// Replaces `caffeinate`.
+    pub program: Option<PathBuf>,
+    /// Keeps the computer's choices; none are kept without.
+    pub file: Option<PathBuf>,
+    /// How to run with the lid closed; without it that is not offered.
+    pub lid: Option<LidTools>,
+}
 
 #[derive(Clone)]
 pub(crate) struct PowerHandle {
@@ -41,12 +73,13 @@ pub(crate) struct PowerOwner {
 
 impl PowerOwner {
     /// Keep the machine awake while `demand` says so, or a person asks.
-    /// `program` replaces `caffeinate`.
-    pub(crate) fn start(
-        epoch: EpochId,
-        demand: watch::Receiver<bool>,
-        program: Option<PathBuf>,
-    ) -> Self {
+    pub(crate) fn start(epoch: EpochId, demand: watch::Receiver<bool>, computer: Computer) -> Self {
+        let kept: Kept = computer
+            .file
+            .as_deref()
+            .and_then(|file| std::fs::read(file).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
         let (requests, receiver) = mpsc::channel(8);
         let (publication, state) = watch::channel(rpc::PowerSnapshot {
             epoch,
@@ -55,11 +88,20 @@ impl PowerOwner {
             mode: rpc::KeepAwake::Off,
             expires_at_ms: None,
             automatic: false,
+            keep_screen_on: kept.keep_screen_on,
+            can_keep_screen_on: SUPPORTED,
+            lid: None,
+            lid_refusal: None,
         });
         let (stop, stopped) = oneshot::channel();
         #[cfg(all(test, target_os = "macos"))]
-        let program = program.or_else(|| TEST_ASSERTION_EXECUTABLE.with_borrow(Clone::clone));
-        let worker = tokio::spawn(run(publication, receiver, stopped, demand, program));
+        let computer = Computer {
+            program: computer
+                .program
+                .or_else(|| TEST_ASSERTION_EXECUTABLE.with_borrow(Clone::clone)),
+            ..computer
+        };
+        let worker = tokio::spawn(run(publication, receiver, stopped, demand, computer));
         Self {
             handle: PowerHandle { requests, state },
             stop,
@@ -92,6 +134,16 @@ impl PowerHandle {
                 Ok(snapshot) => {
                     rpc::SetKeepAwake::reply(&snapshot).expect("power status serializes")
                 }
+                Err(error) => Reply::Error(error),
+            },
+            Ok(rpc::Call::SetKeepScreenOn(on)) => match self.ask(Wanted::Screen(on)).await {
+                Ok(snapshot) => {
+                    rpc::SetKeepScreenOn::reply(&snapshot).expect("power status serializes")
+                }
+                Err(error) => Reply::Error(error),
+            },
+            Ok(rpc::Call::SetLid(on)) => match self.ask(Wanted::Lid(on)).await {
+                Ok(snapshot) => rpc::SetLid::reply(&snapshot).expect("power status serializes"),
                 Err(error) => Reply::Error(error),
             },
             Ok(rpc::Call::PollPowerStatus(after)) => match self.poll(after).await {
@@ -135,9 +187,13 @@ impl PowerHandle {
     }
 
     async fn change(&self, change: rpc::PowerChange) -> PowerReply {
+        self.ask(Wanted::Awake(change)).await
+    }
+
+    async fn ask(&self, wanted: Wanted) -> PowerReply {
         let (reply, result) = oneshot::channel();
         self.requests
-            .try_send((change, reply))
+            .try_send((wanted, reply))
             .map_err(|send| match send {
                 mpsc::error::TrySendError::Full(_) => error(
                     RpcErrorCode::ResourceExhausted,
@@ -160,8 +216,11 @@ struct Expiry {
 }
 
 impl Assertion {
-    fn start(mode: rpc::KeepAwake, program: Option<&Path>) -> io::Result<Self> {
+    fn start(mode: rpc::KeepAwake, program: Option<&Path>, screen: bool) -> io::Result<Self> {
         let mut command = Command::new(program.unwrap_or(Path::new("/usr/bin/caffeinate")));
+        if screen {
+            command.arg("-d");
+        }
         command
             .arg("-i")
             .arg("-w")
@@ -261,13 +320,114 @@ pub(crate) async fn follow_demand(
     }
 }
 
+/// The result of `task`, or never without one.
+async fn done<T>(task: &mut Option<JoinHandle<T>>) -> io::Result<T> {
+    let Some(running) = task else {
+        return pending().await;
+    };
+    let result = running.await.map_err(io::Error::other);
+    *task = None;
+    result
+}
+
+async fn exited(token: &mut Option<Child>) {
+    match token {
+        Some(token) => {
+            let _ = token.wait().await;
+        }
+        None => pending().await,
+    }
+}
+
+/// The lid's keeper and what is on the way to one.
+#[derive(Default)]
+struct Lid {
+    tools: Option<LidTools>,
+    detecting: Option<JoinHandle<Option<bool>>>,
+    asking: Option<JoinHandle<Result<Option<Child>, String>>>,
+    restoring: Option<JoinHandle<Result<bool, String>>>,
+    /// Dropping it ends the keeper.
+    token: Option<Child>,
+}
+
+impl Lid {
+    fn start(tools: Option<LidTools>) -> Self {
+        let detecting = tools
+            .clone()
+            .map(|tools| tokio::spawn(async move { tools.detect().await }));
+        Self {
+            tools,
+            detecting,
+            ..Self::default()
+        }
+    }
+
+    /// Lets the machine sleep again; asks nothing. Sleep a restart left off
+    /// stays, since only the person can change that.
+    fn release(&mut self, state: &watch::Sender<rpc::PowerSnapshot>) {
+        if let Some(asking) = self.asking.take() {
+            asking.abort();
+        }
+        self.token = None;
+        if matches!(
+            state.borrow().lid,
+            Some(rpc::LidState::Asking | rpc::LidState::On)
+        ) {
+            publish(state, |snapshot| snapshot.lid = Some(rpc::LidState::Off));
+        }
+    }
+
+    fn set(&mut self, on: bool, state: &watch::Sender<rpc::PowerSnapshot>) -> PowerReply {
+        let current = state.borrow().lid;
+        let (Some(tools), Some(current)) = (self.tools.clone(), current) else {
+            return Err(error(RpcErrorCode::Incompatible, "This machine has no lid"));
+        };
+        if on {
+            if self.asking.is_none() && self.token.is_none() {
+                self.asking = Some(tokio::spawn(async move { tools.start().await }));
+                publish(state, |snapshot| {
+                    snapshot.lid = Some(rpc::LidState::Asking);
+                    snapshot.lid_refusal = None;
+                });
+            }
+        } else if current == rpc::LidState::Left {
+            if self.restoring.is_none() {
+                self.restoring = Some(tokio::spawn(async move { tools.restore().await }));
+                publish(state, |snapshot| snapshot.lid_refusal = None);
+            }
+        } else {
+            self.release(state);
+        }
+        Ok(state.borrow().clone())
+    }
+}
+
+/// A change a person can see.
+fn publish(
+    state: &watch::Sender<rpc::PowerSnapshot>,
+    change: impl FnOnce(&mut rpc::PowerSnapshot),
+) {
+    state.send_modify(|snapshot| {
+        change(snapshot);
+        snapshot.revision = snapshot.revision.saturating_add(1);
+    });
+}
+
+fn keep(file: &Path, kept: &Kept) -> io::Result<()> {
+    let next = file.with_extension("next");
+    std::fs::write(&next, serde_json::to_vec(kept)?)?;
+    std::fs::rename(next, file)
+}
+
 async fn run(
     state: watch::Sender<rpc::PowerSnapshot>,
     mut requests: mpsc::Receiver<Request>,
     mut stop: oneshot::Receiver<()>,
     mut demand: watch::Receiver<bool>,
-    program: Option<PathBuf>,
+    computer: Computer,
 ) -> io::Result<()> {
+    let program = computer.program;
+    let mut lid = Lid::start(computer.lid);
     let mut assertion = None;
     let mut automatic = None;
     let mut last = None;
@@ -292,29 +452,135 @@ async fn run(
             ended = ending(assertion.as_mut()) => {
                 ended?;
                 assertion.take().expect("owned assertion").stop().await?;
-                let mut snapshot = state.borrow().clone();
-                snapshot.mode = rpc::KeepAwake::Off;
-                snapshot.expires_at_ms = None;
-                snapshot.revision = snapshot.revision.checked_add(1).ok_or_else(|| io::Error::other("power revision exhausted"))?;
-                state.send_replace(snapshot);
+                lid.release(&state);
+                publish(&state, |snapshot| {
+                    snapshot.mode = rpc::KeepAwake::Off;
+                    snapshot.expires_at_ms = None;
+                });
                 last = None;
             }
-            request = requests.recv() => {
-                let Some((change, reply)) = request else { break };
-                let previous = state.borrow().clone();
-                let result = apply(change, previous.clone(), &mut last, &mut assertion, program.as_deref()).await;
-                if let Ok(snapshot) = &result && *snapshot != previous {
-                    state.send_replace(snapshot.clone());
+            found = done(&mut lid.detecting) => {
+                if let Some(left) = found? {
+                    let found = if left { rpc::LidState::Left } else { rpc::LidState::Off };
+                    publish(&state, |snapshot| snapshot.lid = Some(found));
                 }
+            }
+            asked = done(&mut lid.asking) => {
+                match asked? {
+                    Ok(Some(token)) => {
+                        lid.token = Some(token);
+                        // It goes with a keep-awake request, so it starts one.
+                        if assertion.is_none() {
+                            let screen = state.borrow().keep_screen_on;
+                            assertion = Assertion::start(
+                                rpc::KeepAwake::UntilStopped, program.as_deref(), screen,
+                            ).ok();
+                        }
+                        if assertion.is_some() {
+                            publish(&state, |snapshot| {
+                                snapshot.lid = Some(rpc::LidState::On);
+                                if snapshot.mode == rpc::KeepAwake::Off {
+                                    snapshot.mode = rpc::KeepAwake::UntilStopped;
+                                }
+                            });
+                        } else {
+                            lid.release(&state);
+                        }
+                    }
+                    Ok(None) => lid.release(&state),
+                    Err(refusal) => {
+                        lid.release(&state);
+                        publish(&state, |snapshot| snapshot.lid_refusal = Some(refusal));
+                    }
+                }
+            }
+            restored = done(&mut lid.restoring) => {
+                match restored? {
+                    Ok(true) => publish(&state, |snapshot| snapshot.lid = Some(rpc::LidState::Off)),
+                    Ok(false) => {}
+                    Err(refusal) => publish(&state, |snapshot| snapshot.lid_refusal = Some(refusal)),
+                }
+            }
+            () = exited(&mut lid.token) => {
+                // The keeper ended it: a low battery.
+                lid.release(&state);
+            }
+            request = requests.recv() => {
+                let Some((wanted, reply)) = request else { break };
+                let result = match wanted {
+                    Wanted::Awake(change) => {
+                        let previous = state.borrow().clone();
+                        let result = apply(change, previous.clone(), &mut last, &mut assertion, program.as_deref()).await;
+                        if let Ok(snapshot) = &result && *snapshot != previous {
+                            state.send_replace(snapshot.clone());
+                        }
+                        if result.is_ok() && assertion.is_none() {
+                            lid.release(&state);
+                        }
+                        result.map(|_| state.borrow().clone())
+                    }
+                    Wanted::Screen(on) => {
+                        screen(&state, on, computer.file.as_deref(), &mut assertion, program.as_deref()).await
+                    }
+                    Wanted::Lid(on) => lid.set(on, &state),
+                };
                 let _ = reply.send(result);
             }
         }
     }
+    lid.release(&state);
     if let Some(mut assertion) = assertion {
         assertion.stop().await?;
     }
     reconcile_automatic(&state, &mut automatic, false, program.as_deref()).await?;
     Ok(())
+}
+
+/// Keeps the choice and lets a running request follow it.
+async fn screen(
+    state: &watch::Sender<rpc::PowerSnapshot>,
+    on: bool,
+    file: Option<&Path>,
+    assertion: &mut Option<Assertion>,
+    program: Option<&Path>,
+) -> PowerReply {
+    let current = state.borrow().clone();
+    if !current.can_keep_screen_on {
+        return Err(error(
+            RpcErrorCode::Incompatible,
+            "this computer cannot keep its screen on",
+        ));
+    }
+    if current.keep_screen_on == on {
+        return Ok(current);
+    }
+    if let Some(file) = file {
+        keep(file, &Kept { keep_screen_on: on })
+            .map_err(|_| error(RpcErrorCode::Internal, "could not keep the screen setting"))?;
+    }
+    if let Some(previous) = assertion.as_mut() {
+        // A timed request keeps its end.
+        let mode = previous
+            .expiry
+            .as_ref()
+            .map_or(rpc::KeepAwake::UntilStopped, |expiry| {
+                let left = expiry.deadline.saturating_duration_since(Instant::now());
+                rpc::KeepAwake::Timed {
+                    seconds: u32::try_from(left.as_secs()).unwrap_or(u32::MAX).max(1),
+                }
+            });
+        let mut next = Assertion::start(mode, program, on).map_err(|_| {
+            error(
+                RpcErrorCode::Internal,
+                "could not start the system sleep assertion",
+            )
+        })?;
+        next.expiry = previous.expiry.take();
+        let _ = previous.stop().await;
+        *assertion = Some(next);
+    }
+    publish(state, |snapshot| snapshot.keep_screen_on = on);
+    Ok(state.borrow().clone())
 }
 
 async fn reconcile_automatic(
@@ -325,7 +591,7 @@ async fn reconcile_automatic(
 ) -> io::Result<()> {
     if requested && SUPPORTED {
         if automatic.is_none() {
-            *automatic = Assertion::start(rpc::KeepAwake::UntilStopped, program).ok();
+            *automatic = Assertion::start(rpc::KeepAwake::UntilStopped, program, false).ok();
         }
     } else if let Some(mut assertion) = automatic.take() {
         assertion.stop().await?;
@@ -373,12 +639,14 @@ async fn apply(
     let next = if change.mode == rpc::KeepAwake::Off {
         None
     } else {
-        Some(Assertion::start(change.mode, program).map_err(|_| {
-            error(
-                RpcErrorCode::Internal,
-                "could not start the system sleep assertion",
-            )
-        })?)
+        Some(
+            Assertion::start(change.mode, program, current.keep_screen_on).map_err(|_| {
+                error(
+                    RpcErrorCode::Internal,
+                    "could not start the system sleep assertion",
+                )
+            })?,
+        )
     };
     if let Some(previous) = assertion.as_mut() {
         previous.stop().await.map_err(|_| {
@@ -420,6 +688,10 @@ async fn power_observation_heartbeats_and_wakes_on_automatic_changes() {
         mode: rpc::KeepAwake::Off,
         expires_at_ms: None,
         automatic: false,
+        keep_screen_on: false,
+        can_keep_screen_on: true,
+        lid: None,
+        lid_refusal: None,
     };
     let (publication, state) = watch::channel(initial.clone());
     let (requests, _receiver) = mpsc::channel(1);
@@ -475,7 +747,7 @@ mod tests {
 
     #[tokio::test]
     async fn native_sleep_assertion_is_observed_and_released_when_reaped() {
-        let mut assertion = Assertion::start(rpc::KeepAwake::UntilStopped, None).unwrap();
+        let mut assertion = Assertion::start(rpc::KeepAwake::UntilStopped, None, false).unwrap();
         let pid = assertion.child.id().unwrap();
         wait_for_assertion(pid, true).await;
         assertion.stop().await.unwrap();
@@ -485,7 +757,8 @@ mod tests {
 
     #[tokio::test]
     async fn native_timeout_releases_the_sleep_assertion_without_a_runtime_timer() {
-        let mut assertion = Assertion::start(rpc::KeepAwake::Timed { seconds: 2 }, None).unwrap();
+        let mut assertion =
+            Assertion::start(rpc::KeepAwake::Timed { seconds: 2 }, None, false).unwrap();
         let pid = assertion.child.id().unwrap();
         wait_for_assertion(pid, true).await;
         wait_for_assertion(pid, false).await;
@@ -495,7 +768,8 @@ mod tests {
     #[tokio::test]
     #[ignore = "subprocess entry point for the native parent-exit test"]
     async fn power_parent_fixture() {
-        let assertion = Assertion::start(rpc::KeepAwake::Timed { seconds: 10 }, None).unwrap();
+        let assertion =
+            Assertion::start(rpc::KeepAwake::Timed { seconds: 10 }, None, false).unwrap();
         println!("CATE_POWER_FIXTURE {}", assertion.child.id().unwrap());
         pending::<()>().await;
         drop(assertion);
@@ -588,7 +862,7 @@ exec /bin/sleep 30
                 demand,
                 false,
             ));
-            let owner = PowerOwner::start(epoch.clone(), demanded, None);
+            let owner = PowerOwner::start(epoch.clone(), demanded, Computer::default());
             let handle = owner.handle();
             let mut status = handle.subscribe();
             status

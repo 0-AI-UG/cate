@@ -465,6 +465,7 @@ macro_rules! glyphs {
 }
 
 glyphs! {
+    ArrowDown => "arrow-down",
     ArrowLeft => "arrow-left",
     ArrowRight => "arrow-right",
     ArrowUp => "arrow-up",

@@ -1,7 +1,8 @@
 //! Everything on the canvas scales as a whole with the canvas zoom.
 
-use super::{App, DriverRequest, Element, MouseButton, MousePhase};
+use super::{App, DriverRequest, Element, MouseButton, MousePhase, canvas::split_right};
 use cate_desktop::e2e_channel::driver::{DrawnPicture, DrawnShape, ShapeKind};
+use cate_model::PanelKind;
 use std::{fs, time::Duration};
 
 type At = (f64, f64);
@@ -325,9 +326,8 @@ fn a_review_scales_as_a_whole() {
 fn a_connection_and_a_split_panel_scale_with_the_canvas() {
     let chrome = empty_canvas(&mut App::start("zoom-connection", &[], None));
     let mut app = App::start_connected("zoom-connection");
-    let tab = app.wait_element(TAB, "Terminal").center();
-    app.press_at(MouseButton::Right, tab);
-    app.click("AXMenuItem", "Split Right");
+    app.widen(PanelKind::Terminal);
+    split_right(&mut app, "Terminal");
     app.wait_element("AXGroup", "Open a surface");
     app.zoom_to(100);
     // Files first, so the line and both panels are in view at 50%.
@@ -500,9 +500,8 @@ fn borders_bars_and_split_lines_follow_the_pointer() {
     app.click("AXButton", "Add Files Panel");
     app.wait_element("AXTextField", "Filter files");
     app.zoom_to(100);
-    let tab = app.wait_element(TAB, "Untitled").center();
-    app.press_at(MouseButton::Right, tab);
-    app.click("AXMenuItem", "Split Right");
+    app.widen(PanelKind::Editor);
+    split_right(&mut app, "Untitled");
     app.wait_element("AXGroup", "Open a surface");
     let bar = |app: &mut App| app.wait_element("AXGroup", "Canvas node title bar");
     let pane = |app: &mut App| app.wait_element("AXTextField", "Filter files");
@@ -588,7 +587,7 @@ fn hints_and_menus_of_a_panel_keep_their_size_beside_it() {
         app.zoom_on(percent, (TAB, "Untitled"));
         let (x, y) = app.wait_element(TAB, "Untitled").center();
         app.press_at(MouseButton::Right, (x, y));
-        app.wait_element("AXMenuItem", "Split Right");
+        app.wait_element("AXMenuItem", "Rename Panel");
         let mut menus = app.elements().into_iter().rev();
         let menu = menus.find(|element| element.role == "AXMenu").unwrap();
         assert!(
@@ -596,7 +595,7 @@ fn hints_and_menus_of_a_panel_keep_their_size_beside_it() {
             "{menu:?} at {x} {y} and {percent}%"
         );
         app.key("escape");
-        app.wait_gone("AXMenuItem", "Split Right");
+        app.wait_gone("AXMenuItem", "Rename Panel");
         sizes.push((hint.width, hint.height, menu.width, menu.height));
     }
     assert!(sizes.windows(2).all(|pair| pair[0] == pair[1]), "{sizes:?}");

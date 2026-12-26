@@ -1,8 +1,9 @@
-//! The first-run tour (legacy `app/onboarding`): a few cards, some anchored
-//! to a piece of the shell (canvas, toolbar, sidebar, palette) with the rest
-//! of the window dimmed around it. It starts once the device's shell state
-//! is read and `onboardingCompleted` is unset; Help › Show Tutorial and the
-//! palette replay it. Finishing or skipping persists completion.
+//! The first-run tour (Electron `app/onboarding`): a few cards, some anchored
+//! to a piece of the shell (canvas, toolbar, palette) with the rest of the
+//! window dimmed around it. It shows once the device's shell state is read,
+//! `onboardingCompleted` is unset and a canvas is on screen; Help › Show
+//! Tutorial and the palette replay it. Finishing or skipping persists
+//! completion.
 //!
 //! Anchored steps read the bounds their targets recorded while painting the
 //! previous frame; an anchored step whose target is not on screen falls back
@@ -10,12 +11,12 @@
 
 use super::{
     Screen, WorkspacesView, bind_button_action,
-    design::{self, ActiveCateTheme, Glyph},
+    design::{self, ActiveCateTheme, Glyph, metrics::DIALOG_TOP},
     worker::Request,
 };
 use crate::native_ui::design::ui_px;
 use gpui_kit::{
-    AnyElement, Bounds, Context, FontWeight, HighlightStyle, IntoElement, KeyDownEvent,
+    AnyElement, App, Bounds, Context, FontWeight, HighlightStyle, IntoElement, KeyDownEvent,
     ParentElement, Pixels, Role, StyledText, Window, canvas, div, prelude::*, px,
 };
 use std::{cell::Cell, rc::Rc};
@@ -24,9 +25,8 @@ use std::{cell::Cell, rc::Rc};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Target {
     Canvas,
-    /// The empty window's chooser, else the canvas toolbar.
+    /// The canvas toolbar.
     Toolbar,
-    Sidebar,
     Palette,
 }
 
@@ -63,7 +63,7 @@ const DONE_BODY: &str = if cfg!(target_os = "macos") {
 };
 
 /// The tour's steps (Electron `ONBOARDING_STEPS`).
-pub(super) const STEPS: [Step; 5] = [
+pub(super) const STEPS: [Step; 4] = [
     Step {
         id: "canvas",
         title: "Your infinite canvas",
@@ -79,15 +79,6 @@ pub(super) const STEPS: [Step; 5] = [
         body: "Open panels from the toolbar, or drag them onto the canvas.",
         target: Some(Target::Toolbar),
         tight: false,
-        opens_palette: false,
-        hero: false,
-    },
-    Step {
-        id: "sidebar",
-        title: "Your workspaces",
-        body: "Open and switch workspaces from the sidebar.",
-        target: Some(Target::Sidebar),
-        tight: true,
         opens_palette: false,
         hero: false,
     },
@@ -160,7 +151,6 @@ impl Anchor {
 pub(super) struct Tour {
     step: Option<usize>,
     canvas: Anchor,
-    main: Anchor,
     palette: Anchor,
 }
 
@@ -206,12 +196,6 @@ impl Tour {
     /// Records the canvas area (the shown workspace's canvas element).
     pub(super) fn track_canvas(&self) -> Option<impl IntoElement + use<>> {
         self.step.map(|_| self.canvas.track())
-    }
-
-    /// Records the workspace's main column; the sidebar is what lies left
-    /// of it.
-    pub(super) fn track_main(&self) -> Option<impl IntoElement + use<>> {
-        self.step.map(|_| self.main.track())
     }
 
     /// Records the command palette's card.
@@ -265,7 +249,8 @@ pub(super) fn card_position(
         bottom: None,
     };
     let Some(rect) = spot else {
-        return at((vw - card_width) / 2.0, (vh * 0.28).max(80.0));
+        // Where every dialog sits.
+        return at((vw - card_width) / 2.0, vh * DIALOG_TOP);
     };
     let (left, top) = (rect.x - pad, rect.y - pad);
     let (right, bottom) = (rect.x + rect.width + pad, rect.y + rect.height + pad);
@@ -275,8 +260,12 @@ pub(super) fn card_position(
     if left >= card_width + CARD_GAP {
         return at(clamp_x(left - CARD_GAP - card_width), clamp_y(top));
     }
+    if vh - bottom >= 240.0 + CARD_GAP {
+        let x = left + (right - left - card_width) / 2.0;
+        return at(clamp_x(x), bottom + CARD_GAP);
+    }
     if right - left >= card_width + 48.0 && bottom - top >= 280.0 {
-        // A large spotlight with no room beside it: tuck the card into its
+        // A large spotlight with no room around it: tuck the card into its
         // bottom-right corner.
         let margin = 24.0;
         return Placement {
@@ -284,9 +273,6 @@ pub(super) fn card_position(
             top: None,
             bottom: Some((vh - bottom + margin).max(12.0)),
         };
-    }
-    if vh - bottom > 200.0 {
-        return at(clamp_x(left), clamp_y(bottom + CARD_GAP));
     }
     at(clamp_x(left), clamp_y(top - CARD_GAP - 220.0))
 }
@@ -370,6 +356,11 @@ impl WorkspacesView {
         }
     }
 
+    /// Whether the window shows a canvas, which the tour points at.
+    pub(super) fn canvas_on_screen(&self, cx: &App) -> bool {
+        (self.canvas.as_ref()).is_some_and(|(_, canvas)| canvas.read(cx).canvas_on_screen())
+    }
+
     /// Arrow keys and Return move through the tour, Escape skips it.
     pub(super) fn tour_key(
         &mut self,
@@ -379,6 +370,7 @@ impl WorkspacesView {
     ) {
         if self.tour.step().is_none()
             || !matches!(self.snapshot.screen, Screen::Workspace { .. })
+            || !self.canvas_on_screen(cx)
             || event.keystroke.modifiers.modified()
         {
             return;
@@ -400,8 +392,25 @@ impl WorkspacesView {
     pub(super) fn tour_overlay(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let index = self.tour.step?;
         let step = &STEPS[index];
+        // It waits for a canvas. The canvas view draws after this, so look
+        // again while painting.
+        if !self.canvas_on_screen(cx) {
+            let view = self.canvas.as_ref()?.1.clone();
+            return Some(
+                canvas(
+                    move |_, window, cx| {
+                        if view.read(cx).canvas_on_screen() {
+                            window.refresh();
+                        }
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .size_0()
+                .into_any_element(),
+            );
+        }
         let canvas_area = self.tour.canvas.take();
-        let main = self.tour.main.take();
         let palette = self.tour.palette.take();
         let toolbar_anchor = self
             .canvas
@@ -411,11 +420,6 @@ impl WorkspacesView {
         let target = step.target.and_then(|target| match target {
             Target::Canvas => canvas_area,
             Target::Toolbar => toolbar,
-            // The sidebar fills the window left of the main column.
-            Target::Sidebar => main.map(|main| Bounds {
-                origin: gpui_kit::point(px(0.0), main.origin.y),
-                size: gpui_kit::size(main.origin.x, main.size.height),
-            }),
             Target::Palette => palette,
         });
         let viewport = window.viewport_size();
@@ -479,14 +483,10 @@ impl WorkspacesView {
             .child(card);
         // The anchors painted this frame differ from the ones shown: draw
         // again so the spotlight follows the live layout.
-        let anchors = [
-            self.tour.canvas.clone(),
-            self.tour.main.clone(),
-            self.tour.palette.clone(),
-        ]
-        .into_iter()
-        .chain(toolbar_anchor)
-        .collect::<Vec<_>>();
+        let anchors = [self.tour.canvas.clone(), self.tour.palette.clone()]
+            .into_iter()
+            .chain(toolbar_anchor)
+            .collect::<Vec<_>>();
         let settle = canvas(
             move |_, window, _| {
                 if !anchors.iter().all(Anchor::settled) {
@@ -629,14 +629,13 @@ mod tests {
     #[test]
     fn steps_follow_the_legacy_order_and_copy() {
         let ids: Vec<_> = STEPS.iter().map(|step| step.id).collect();
-        assert_eq!(ids, ["canvas", "toolbar", "sidebar", "palette", "done"]);
+        assert_eq!(ids, ["canvas", "toolbar", "palette", "done"]);
         let titles: Vec<_> = STEPS.iter().map(|step| step.title).collect();
         assert_eq!(
             titles,
             [
                 "Your infinite canvas",
                 "Add anything",
-                "Your workspaces",
                 "One shortcut for everything",
                 "You’re all set",
             ]
@@ -651,7 +650,6 @@ mod tests {
             [
                 Some(Target::Canvas),
                 Some(Target::Toolbar),
-                Some(Target::Sidebar),
                 Some(Target::Palette),
                 None,
             ]
@@ -675,7 +673,7 @@ mod tests {
         assert_eq!(tour.step().map(|step| step.id), Some("canvas"));
         assert!(!tour.apply(Move::Back));
         assert_eq!(tour.step().map(|step| step.id), Some("canvas"));
-        for id in ["toolbar", "sidebar", "palette", "done"] {
+        for id in ["toolbar", "palette", "done"] {
             assert!(!tour.apply(Move::Next));
             assert_eq!(tour.step().map(|step| step.id), Some(id));
         }
@@ -701,11 +699,11 @@ mod tests {
             card_position(None, 0.0, CARD_WIDTH, viewport),
             Placement {
                 left: 430.0,
-                top: Some(224.0),
+                top: Some(96.0),
                 bottom: None
             }
         );
-        // The sidebar leaves room on its right.
+        // A spotlight with room on its right has the card there.
         let sidebar = Area {
             x: 0.0,
             y: 0.0,
@@ -715,6 +713,21 @@ mod tests {
         let placed = card_position(Some(sidebar), 0.0, CARD_WIDTH, viewport);
         assert_eq!(placed.left, 256.0);
         assert_eq!(placed.top, Some(12.0));
+        // Under the palette, centred, not over it.
+        let palette = Area {
+            x: 300.0,
+            y: 96.0,
+            width: 600.0,
+            height: 360.0,
+        };
+        assert_eq!(
+            card_position(Some(palette), 0.0, CARD_WIDTH, (1200.0, 800.0)),
+            Placement {
+                left: 430.0,
+                top: Some(472.0),
+                bottom: None
+            }
+        );
         // The canvas fills the window right of the sidebar: the card tucks
         // into its bottom-right corner.
         let canvas = Area {
@@ -745,7 +758,7 @@ mod tests {
 
     #[test]
     fn the_finale_body_bolds_its_replay_hint() {
-        let (plain, spans) = bold_spans(STEPS[4].body);
+        let (plain, spans) = bold_spans(STEPS[3].body);
         let key = if cfg!(target_os = "macos") {
             "⌘K"
         } else {

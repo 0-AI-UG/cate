@@ -764,3 +764,64 @@ async fn a_merge_that_waits_in_a_hook_leaves_the_worker_free() {
     })
     .await;
 }
+
+/// The primary checkout's Check out: refused with uncommitted changes, which
+/// stay, then it is back on the base branch.
+async fn check_out_the_base(mut worker: Worker, project: &Path) {
+    git(project, &["switch", "--quiet", "-c", "rootwork"]);
+    fs::write(project.join("notes.txt"), "unsaved work").unwrap();
+    let folder = worker.open(project).await;
+    worker
+        .snapshots
+        .wait_for(|state| {
+            matches!(&state.screen, Screen::Workspace { document: Some(document), .. }
+                if document.layout.is_some())
+        })
+        .await
+        .unwrap();
+    let ask = || Request::WorktreeLifecycle {
+        folder: folder.clone(),
+        intent: WorktreeIntent::CheckoutBase,
+    };
+    let lifecycle = |state: &Snapshot| match &state.screen {
+        Screen::Workspace {
+            worktree_lifecycle, ..
+        } => Some(Arc::clone(worktree_lifecycle)),
+        _ => None,
+    };
+    let branch = || fs::read_to_string(project.join(".git/HEAD")).unwrap();
+
+    worker.requests.send(ask()).await.unwrap();
+    let refused = worker
+        .snapshots
+        .wait_for(|state| lifecycle(state).is_some_and(|it| it.error.is_some()))
+        .await
+        .unwrap()
+        .clone();
+    assert_eq!(
+        lifecycle(&refused).unwrap().error.as_deref(),
+        Some("Commit or stash changes before checking out main.")
+    );
+    assert_eq!(branch(), "ref: refs/heads/rootwork\n");
+
+    fs::write(project.join("notes.txt"), "main").unwrap();
+    worker.requests.send(ask()).await.unwrap();
+    let settled = worker
+        .snapshots
+        .wait_for(|state| {
+            lifecycle(state).is_some_and(|it| it.busy.is_none() && it.error.is_none())
+                && branch() == "ref: refs/heads/main\n"
+        })
+        .await
+        .unwrap()
+        .clone();
+    assert_eq!(lifecycle(&settled).unwrap().error, None);
+}
+
+#[tokio::test]
+async fn checking_out_the_base_keeps_uncommitted_changes() {
+    with_worker(|worker, _, project| async move {
+        check_out_the_base(worker, &project).await;
+    })
+    .await;
+}

@@ -19,7 +19,7 @@ mod settings;
 pub use settings::{SettingsView, WorkspaceSettings};
 mod power;
 pub(crate) mod tunnel;
-pub(crate) use power::{PowerHandle, PowerOwner, follow_demand};
+pub(crate) use power::{Computer, LidTools, PowerHandle, PowerOwner, follow_demand};
 mod trust;
 pub(crate) use trust::CallerScope;
 pub(crate) use trust::CallerTargetError;
@@ -36,5 +36,5 @@ pub use trust::{
     TrustedHistoricalCodexUsage, TrustedProcess, TrustedProcessError, TrustedProcessId,
     TrustedProcessSpec, TrustedProcessStatus,
 };
-pub(crate) use trust::{ProcessLifetime, TerminalProcessLaunch, TerminalWork};
+pub(crate) use trust::{MovingAgent, ProcessLifetime, TerminalProcessLaunch, TerminalWork};
 pub(crate) use trust::{PromptSkills, SkillRead};

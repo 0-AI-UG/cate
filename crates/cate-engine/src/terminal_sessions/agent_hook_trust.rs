@@ -85,11 +85,22 @@ fn trust_of(listed: &Value, cwd: &Path) -> AgentHookTrust {
     let Some(hooks) = entry["hooks"].as_array().filter(|_| !errors) else {
         return AgentHookTrust::Unknown;
     };
-    let source = cwd.join(".codex/hooks.json");
+    // A linked worktree's come from its main checkout.
+    let sources = [
+        Some(cwd.to_path_buf()),
+        crate::agent_hooks::main_checkout(cwd),
+    ];
+    let sources: Vec<_> = sources
+        .into_iter()
+        .flatten()
+        .map(|folder| folder.join(".codex/hooks.json"))
+        .collect();
     let ours: Vec<&Value> = hooks
         .iter()
         .filter(|hook| {
-            hook["sourcePath"].as_str() == source.to_str()
+            sources
+                .iter()
+                .any(|source| hook["sourcePath"].as_str() == source.to_str())
                 && hook["handlerType"] == "command"
                 && hook["command"]
                     .as_str()
@@ -131,6 +142,28 @@ mod tests {
 
     fn listed(hooks: Vec<Value>) -> Value {
         json!({"data": [{"cwd": "/workspace", "hooks": hooks, "errors": []}]})
+    }
+
+    #[test]
+    fn a_linked_worktree_counts_the_hooks_of_its_main_checkout() {
+        let fixture = cate_test_support::TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root().canonicalize().unwrap();
+        let (main, linked) = (root.join("main"), root.join("linked"));
+        let admin = main.join(".git/worktrees/linked");
+        std::fs::create_dir_all(&admin).unwrap();
+        std::fs::create_dir(&linked).unwrap();
+        std::fs::write(admin.join("commondir"), "../..\n").unwrap();
+        let pointer = format!("gitdir: {}\n", admin.display());
+        std::fs::write(linked.join(".git"), pointer).unwrap();
+        assert_eq!(
+            crate::agent_hooks::main_checkout(&linked),
+            Some(main.clone())
+        );
+        assert_eq!(crate::agent_hooks::main_checkout(&main), None);
+        let mut ours = hook("trusted");
+        ours["sourcePath"] = main.join(".codex/hooks.json").to_str().unwrap().into();
+        let listed = json!({"data": [{"cwd": linked, "hooks": [ours], "errors": []}]});
+        assert_eq!(trust_of(&listed, &linked), AgentHookTrust::Trusted);
     }
 
     #[test]

@@ -16,7 +16,7 @@ use crate::native_ui::{
     palette::ShellCommand,
     status_card,
 };
-use cate_model::{PanelId, PanelKind, PlacementTarget, Rect, WindowId, canvas::dock_frames};
+use cate_model::{PanelId, PanelKind, PlacementTarget, Rect, WindowId};
 use gpui_kit::{
     AnyElement, App, AsyncWindowContext, Bounds, Context, DispatchPhase, DisplayId, Entity,
     FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseMoveEvent, MouseUpEvent,
@@ -28,6 +28,16 @@ use std::{collections::BTreeSet, sync::Arc};
 
 /// Size of a detached window whose drop point is unknown.
 const DEFAULT_SIZE: (f32, f32) = (640.0, 480.0);
+
+/// A window's whole content, where its dock lies.
+pub(super) fn window_rect(viewport: gpui_kit::Size<Pixels>) -> Rect {
+    Rect {
+        x: 0.0,
+        y: 0.0,
+        width: f64::from(viewport.width.as_f32()),
+        height: f64::from(viewport.height.as_f32()),
+    }
+}
 
 /// The view of one detached document window.
 pub(in crate::native_ui) struct DetachedWindow {
@@ -255,16 +265,6 @@ impl WorkspaceCanvas {
             self.retire_browser_window(handle);
             return placeholder("No panel", muted);
         };
-        let viewport = window.viewport_size();
-        let frames = dock_frames(
-            dock,
-            Rect {
-                x: 0.0,
-                y: 0.0,
-                width: f64::from(viewport.width.as_f32()),
-                height: f64::from(viewport.height.as_f32()),
-            },
-        );
         let mut shown = Vec::new();
         self.active_panels(dock, &mut shown);
         let mut demand = DockDemand::default();
@@ -298,6 +298,7 @@ impl WorkspaceCanvas {
             // The main view publishes what every window shows.
             cx.notify();
         }
+        let frames = self.frames_of(dock, window_rect(window.viewport_size()), None);
         let bodies = NodeBodies {
             terminals: &terminals,
             browsers: &browsers,
@@ -312,7 +313,8 @@ impl WorkspaceCanvas {
                 root.child(self.render_stack(DockOwner::Detached, frame, &bodies, Vec::new(), cx));
         }
         for handle in &frames.handles {
-            root = root.child(self.render_divider(None, handle, false, cx));
+            let editable = self.editable_epoch().is_some();
+            root = root.child(self.render_divider(None, handle, editable, cx));
         }
         root.children(self.detached_drop_overlay(id, cx))
             .into_any_element()
@@ -323,9 +325,7 @@ impl WorkspaceCanvas {
     fn detached_drag_capture(&self, cx: &Context<Self>) -> AnyElement {
         let move_pointer = cx.listener(Self::move_node_drag);
         let release_pointer = cx.listener(|view, event: &MouseUpEvent, window, cx| {
-            if view.finish_panel_drag(event, window, cx) {
-                cx.stop_propagation();
-            }
+            view.finish_node_drag(event, window, cx);
         });
         canvas(
             |_, _, _| (),

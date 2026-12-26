@@ -719,7 +719,9 @@ impl MergeWorktreeRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateWorktreeRequest {
-    pub checkout: WorktreeRepositorySelection,
+    /// The linked worktree that takes it; none is the main checkout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<WorktreeRepositorySelection>,
     /// What comes in: a local or a remote-tracking branch.
     pub base: Branch,
     pub linked: Branch,
@@ -727,7 +729,7 @@ pub struct UpdateWorktreeRequest {
 
 impl UpdateWorktreeRequest {
     pub fn valid(&self) -> bool {
-        valid_repository_checkout(Some(&self.checkout))
+        valid_repository_checkout(self.checkout.as_ref())
             && self.base.name != self.linked.name
             && valid_worktree_merge_branch(&Branch {
                 remote: false,

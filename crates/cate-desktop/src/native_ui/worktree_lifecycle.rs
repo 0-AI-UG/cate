@@ -25,9 +25,10 @@ use cate_protocol::{
         CheckoutsState, CheckoutsWatch, DiscardWorktreeRequest, FetchRemoteRequest,
         ForgetMissingWorktreesRequest, LinkedCheckout, MergeWorktreeRequest, MoveEditorOutcome,
         MoveEditorRequest, OpenPullRequest, PushBranchRequest, StartWorktreeRequest,
-        UpdateWorktreeOutcome, UpdateWorktreeRequest, WorktreeBases, WorktreeInventory,
-        WorktreePullRequest, WorktreePullRequestReport, WorktreePullRequestsRequest,
-        WorktreeReports, WorktreeRepositorySelection, WorktreeSummaryRequest,
+        SwitchBranchRequest, UpdateWorktreeOutcome, UpdateWorktreeRequest, WorktreeBases,
+        WorktreeInventory, WorktreePullRequest, WorktreePullRequestReport,
+        WorktreePullRequestsRequest, WorktreeReports, WorktreeRepositorySelection,
+        WorktreeSummaryRequest,
     },
 };
 use std::{
@@ -69,8 +70,11 @@ pub(super) enum WorktreeIntent {
     Pull(Option<WorktreeId>),
     /// Show what the branch adds to its base, under this title.
     Review(Option<WorktreeId>, String),
-    /// Bring the base into worktree `id`; conflicts stay there.
-    Update(WorktreeId),
+    /// Bring the base into a checkout (`None` is the primary); conflicts
+    /// stay there.
+    Update(Option<WorktreeId>),
+    /// Switch the primary checkout back to the base branch, up to date.
+    CheckoutBase,
     PrepareMerge(WorktreeId),
     /// With what the panels of each worktree would lose.
     PrepareDiscard(Vec<(WorktreeId, Losses)>),
@@ -235,7 +239,8 @@ enum Job {
     CreatePullRequest(Option<WorktreeId>),
     Pull(Option<WorktreeId>),
     Review(Option<WorktreeId>, String),
-    Update(WorktreeId),
+    Update(Option<WorktreeId>),
+    CheckoutBase,
     PrepareMerge(WorktreeId),
     PrepareDiscard(Vec<(WorktreeId, Losses)>),
     ForgetMissing(ForgetMissingWorktreesRequest),
@@ -671,8 +676,10 @@ impl WorktreeLifecycle {
                 let busy = busy_checkout(&id);
                 (Job::Review(id, title), Some(busy))
             }
+            WorktreeIntent::CheckoutBase => (Job::CheckoutBase, Some(WorktreeBusy::Primary)),
             WorktreeIntent::Update(id) => {
-                (Job::Update(id.clone()), Some(WorktreeBusy::Worktree(id)))
+                let busy = busy_checkout(&id);
+                (Job::Update(id), Some(busy))
             }
             WorktreeIntent::PrepareMerge(id) => (
                 Job::PrepareMerge(id.clone()),
@@ -943,7 +950,8 @@ async fn run(
         Job::Review(id, title) => review(client, document, id.as_ref(), title)
             .await
             .map(|review| JobResult::Review(Box::new(review))),
-        Job::Update(id) => update(client, document, &id).await.map(done),
+        Job::Update(id) => update(client, document, id.as_ref()).await.map(done),
+        Job::CheckoutBase => checkout_base(client, document).await.map(done),
         Job::PrepareMerge(id) => prepare_merge(client, document, checkouts, &id)
             .await
             .map(|confirmation| JobResult::Confirm(Box::new(confirmation))),
@@ -1103,30 +1111,38 @@ async fn forget_missing(
         })
 }
 
-/// Merge the branch work starts from into worktree `id`, as `origin` has it
+/// Merge the branch work starts from into checkout `id`, as `origin` has it
 /// now. Without an answer from there what was fetched last has to do.
 async fn update(
     client: &RepositoryRequests,
     document: &Document,
-    id: &WorktreeId,
+    id: Option<&WorktreeId>,
 ) -> Result<(), String> {
     let _ = client
         .call::<rpc::FetchRemote>(&FetchRemoteRequest { remote: None })
         .await;
-    let checkout = selection(client, document, id).await?;
-    let base = read_summary(client, checkout.clone(), &[])
-        .await
-        .map_err(|error| failed("Reading the worktree", &error))?
-        .base;
-    let linked = client
-        .call::<rpc::WorktreeBranches>(&checkout)
-        .await
-        .map_err(|error| failed("Reading the worktree branches", &error))?;
+    let checkout = match id {
+        Some(id) => Some(selection(client, document, id).await?),
+        None => None,
+    };
+    let base = match &checkout {
+        Some(checkout) => read_summary(client, checkout.clone(), &[])
+            .await
+            .map_err(|error| failed("Reading the worktree", &error))?
+            .base
+            .map(|base| base.name),
+        None => primary_summary(client).await?.base.map(|base| base.name),
+    };
+    let inventory = match &checkout {
+        Some(checkout) => client.call::<rpc::WorktreeBranches>(checkout).await,
+        None => client.call::<rpc::Branches>(&()).await,
+    }
+    .map_err(|error| failed("Reading the worktree branches", &error))?;
     let base = base.and_then(|base| {
-        let mut branches = linked.branches.iter();
-        branches.find(|branch| branch.name == base.name)
+        let mut branches = inventory.branches.iter();
+        branches.find(|branch| branch.name == base)
     });
-    let (Some(base), Some(branch)) = (base, attached_branch(&linked)) else {
+    let (Some(base), Some(branch)) = (base, attached_branch(&inventory)) else {
         return Err(NO_BASE.into());
     };
     let base_name = short_name(&base.name);
@@ -1145,6 +1161,66 @@ async fn update(
         )),
         Err(error) => Err(failed(&format!("Update from {base_name}"), &error)),
     }
+}
+
+/// How the primary checkout stands now.
+async fn primary_summary(client: &RepositoryRequests) -> Result<CheckoutSummary, String> {
+    let reports = client
+        .call::<rpc::WorktreeSummaries>(&())
+        .await
+        .map_err(|error| failed("Reading the worktrees", &error))?;
+    let mut checkouts = reports.checkouts.into_iter();
+    let primary = checkouts.find(|report| report.path.is_none());
+    primary
+        .map(|report| report.summary)
+        .ok_or_else(|| NO_BASE.into())
+}
+
+/// Switches the primary checkout to the local branch of the base and brings
+/// that up to the base. Uncommitted changes stay where they are: with any,
+/// nothing happens.
+async fn checkout_base(client: &RepositoryRequests, document: &Document) -> Result<(), String> {
+    let summary = primary_summary(client).await?;
+    let Some(base) = summary.base.as_ref().map(|base| base.name.clone()) else {
+        return Err(NO_BASE.into());
+    };
+    let FilePath::Utf8(full) = &base else {
+        return Err(NO_BASE.into());
+    };
+    let remote = full.strip_prefix("refs/remotes/");
+    let from = remote.unwrap_or_else(|| full.strip_prefix("refs/heads/").unwrap_or(full));
+    if summary.dirty() {
+        return Err(format!(
+            "Commit or stash changes before checking out {from}."
+        ));
+    }
+    let inventory = client
+        .call::<rpc::Branches>(&())
+        .await
+        .map_err(|error| failed("Reading the branches", &error))?;
+    let local = local_base(&base, &inventory).ok_or(NO_BASE)?;
+    let named = |name: &FilePath| {
+        inventory
+            .branches
+            .iter()
+            .find(|branch| branch.name == *name)
+    };
+    // With only the remote's branch, switching to it makes the local one.
+    let target = named(&local.name).or_else(|| named(&base)).ok_or(NO_BASE)?;
+    client
+        .call::<rpc::SwitchBranch>(&SwitchBranchRequest {
+            checkout: None,
+            target: target.clone(),
+            expected_head: inventory.head.clone(),
+            expected_branch: inventory.current.clone(),
+        })
+        .await
+        .map_err(|error| failed(&format!("Checking out {from}"), &error))?;
+    // A local base is what was just checked out.
+    if remote.is_some() {
+        update(client, document, None).await?;
+    }
+    Ok(())
 }
 
 /// How the checkout stands, by its own Git. The branches `discarding` go

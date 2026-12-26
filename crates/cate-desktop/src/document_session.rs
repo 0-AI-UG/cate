@@ -1205,6 +1205,12 @@ impl LocalDocumentSession {
     ) -> bool {
         self.power_requests.change(change)
     }
+    pub(crate) fn keep_screen_on(&mut self, on: bool) -> bool {
+        self.power_requests.keep_screen_on(on)
+    }
+    pub(crate) fn run_with_lid_closed(&mut self, on: bool) -> bool {
+        self.power_requests.run_with_lid_closed(on)
+    }
     pub(crate) fn take_power_reply(
         &mut self,
     ) -> Option<Result<cate_protocol::runtime_rpc::PowerSnapshot, cate_protocol::RpcError>> {

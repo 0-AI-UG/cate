@@ -179,6 +179,10 @@ mod tests {
             mode: KeepAwake::Off,
             expires_at_ms: None,
             automatic: false,
+            keep_screen_on: false,
+            can_keep_screen_on: true,
+            lid: None,
+            lid_refusal: None,
         };
         power.reconcile(Some(&epoch));
         let request = power.take_requests(now).unwrap();

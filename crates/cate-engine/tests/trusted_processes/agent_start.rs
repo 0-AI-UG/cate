@@ -30,9 +30,13 @@ if [ "${1-}" = app-server ]; then
     printf '{"id":2,"result":{"data":[{"cwd":"%s","errors":[],"hooks":[{"sourcePath":"%s/.codex/hooks.json","handlerType":"command","command":"CATE_HOOK_PROVIDER=codex fixture agent-hook","enabled":true,"trustStatus":"trusted"}]}]}}\n' "$cwd" "$cwd"
     exit 0
 fi
+# Its TUI takes pastes, as Codex's does at its input.
+printf '\033[?2004h'
+pasted() { printf '%s' "$1" | /usr/bin/sed "s/$(printf '\033')\\[20[01]~//g"; }
 "#;
 const CODEX_FIRST_TURN: &str = r#"
 IFS= read -r first
+first=$(pasted "$first")
 report() {
     printf '{"hook_event_name":"%s","session_id":"6925f46a-a0ff-464b-a96e-5193d5116da5","prompt":"%s"}' "$1" "$first" |
         CATE_HOOK_PROVIDER=codex "$CATE_START_TEST_CLI" agent-hook > /dev/null
@@ -147,6 +151,7 @@ fn verify_agent_start_lifecycle(
             r#"
 printf '%s\n' "$$" > agent-started
 while IFS= read -r line; do
+    line=$(pasted "$line")
     case "$line" in
         finish-e2e) exit 0 ;;
         *) printf '%s %s\n' "$$" "$line" > agent-follow-up ;;

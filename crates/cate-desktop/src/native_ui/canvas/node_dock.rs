@@ -2,7 +2,9 @@
 //! bar and the shown tab's content, split dividers, and the grab strip of a
 //! split node. Ported from the legacy CanvasNode, DockTabStack and DockTabBar.
 
-use super::{WorkspaceCanvas, agent_status::agent_title, tab_menu::PanelAction};
+use super::{
+    WorkspaceCanvas, agent_status::agent_title, detached::window_rect, tab_menu::PanelAction,
+};
 use crate::native_ui::{
     design::{Glyph, Tip, Tipped, area_in_window, in_window, ui_px},
     worker::Request,
@@ -978,9 +980,21 @@ impl WorkspaceCanvas {
                 };
                 self.node_frames(state, state.rect.width, state.rect.height)
             }
-            None => match self.window_frames(window) {
+            // The main window, or the detached one the divider is in.
+            None => match self
+                .window_frames(window)
+                .filter(|frames| frames.handles.iter().any(|handle| handle.split == split))
+            {
                 Some(frames) => frames,
-                None => return,
+                None => {
+                    match (self.windows.values()).find(|dock| split_ratios(dock, split).is_some()) {
+                        Some(dock) => {
+                            let full = window_rect(window.viewport_size());
+                            self.frames_of(dock, full, None)
+                        }
+                        None => return,
+                    }
+                }
             },
         };
         let Some(handle) = frames
