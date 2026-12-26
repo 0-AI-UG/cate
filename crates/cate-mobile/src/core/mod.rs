@@ -1,14 +1,19 @@
 //! The core the app runs: it takes calls in the order they arrive, asks the
 //! app for native primitives, and pushes its whole state on every change.
 
+mod actions;
 mod bridge;
 mod computers;
 mod device;
 mod state;
 mod theme;
 mod words;
+mod workspaces;
 
+use actions::Action;
 use bridge::{Bridge, Pending};
+use cate_client::{computer_of, id_on_computer, remove_warning, workspace_id_on};
+use cate_protocol::runtime_rpc::KeepAwake;
 use cate_protocol::{ClientDeclaration, rendezvous::ConnectService};
 use computers::{Dialer, Machines, Update};
 use serde::Deserialize;
@@ -16,6 +21,7 @@ use serde_json::{Value, json};
 use state::State;
 use std::{thread::JoinHandle, time::Duration};
 use tokio::sync::mpsc;
+use workspaces::Workspaces;
 
 /// What the core tells the app. It arrives on the core's own thread, in order.
 #[derive(Debug)]
@@ -101,6 +107,23 @@ impl Drop for Core {
     }
 }
 
+/// How long a tapped push waits for its computer to name a workspace this
+/// phone has not heard of.
+const PUSHED: Duration = Duration::from_secs(5);
+
+/// The app's duration: minutes, null until turned off, false for off.
+fn keep_awake(duration: &Value) -> Result<KeepAwake, String> {
+    match duration {
+        Value::Null => Ok(KeepAwake::UntilStopped),
+        Value::Bool(false) => Ok(KeepAwake::Off),
+        minutes => minutes
+            .as_u64()
+            .and_then(|minutes| u32::try_from(minutes.checked_mul(60)?).ok())
+            .map(|seconds| KeepAwake::Timed { seconds })
+            .ok_or_else(|| "power.set: invalid duration".to_owned()),
+    }
+}
+
 /// How often words that age ("Last connected 5 minutes ago") are redone.
 const REFRESH: Duration = Duration::from_secs(30);
 
@@ -136,7 +159,7 @@ async fn run(
             Some(update) = updates.recv() => {
                 let answered = app.update(update).await;
                 app.push();
-                if let Some((call, result)) = answered {
+                for (call, result) in answered {
                     bridge.reply(call, result);
                 }
             }
@@ -156,6 +179,9 @@ struct App {
     bridge: Bridge,
     state: State,
     machines: Machines,
+    workspaces: Workspaces,
+    /// Tapped pushes waiting for their workspace to be named: call and id.
+    pushed_for: Vec<(u64, String)>,
     /// The state last pushed; one that did not change is not pushed again.
     pushed: String,
 }
@@ -190,6 +216,8 @@ impl App {
         Ok(Self {
             state: State::new(identity.client_id, settings),
             machines,
+            workspaces: Workspaces::default(),
+            pushed_for: Vec::new(),
             bridge,
             pushed: String::new(),
         })
@@ -197,21 +225,163 @@ impl App {
 
     /// The answer to a call, or none yet for one that goes on by itself.
     async fn handle(&mut self, call: &Call) -> Option<Result<String, String>> {
-        if call.method == "machines.pair" {
-            return match parse::<Pair>(&call.method, &call.params) {
-                Ok(pair) => {
-                    self.machines.pair(call.id, pair.input);
-                    None
-                }
-                Err(error) => Some(Err(error)),
-            };
+        match self.begin(call) {
+            Ok(true) => return None,
+            Ok(false) => {}
+            Err(message) => return Some(Err(message)),
         }
         let result = self.dispatch(&call.method, &call.params).await;
         Some(result.and_then(|result| text(&result)))
     }
 
-    /// Takes what a task found out, and returns the call it answers.
-    async fn update(&mut self, update: Update) -> Option<(u64, Result<String, String>)> {
+    /// Starts a call that waits for a computer; false for one that does not.
+    fn begin(&mut self, call: &Call) -> Result<bool, String> {
+        let (method, params) = (call.method.as_str(), call.params.as_str());
+        let (computer, action) = match method {
+            "machines.pair" => {
+                let pair: Pair = parse(method, params)?;
+                self.machines.pair(call.id, pair.input);
+                return Ok(true);
+            }
+            "machines.forgetWarning" => {
+                let one: Machine = parse(method, params)?;
+                self.forget_warning(call.id, &one.machine);
+                return Ok(true);
+            }
+            "machines.folders" => {
+                let folders: Folders = parse(method, params)?;
+                // It rejects, as a reading does.
+                let remote = self.machines.remote(&folders.machine)?;
+                let action = Action::Folders { path: folders.path };
+                tokio::spawn(actions::run(call.id, Ok(remote), action));
+                return Ok(true);
+            }
+            "machines.addFolder" => {
+                let folder: AddFolder = parse(method, params)?;
+                let work = self
+                    .machines
+                    .list()
+                    .entries()
+                    .into_iter()
+                    .filter(|row| row.computer == folder.machine)
+                    .map(|row| (id_on_computer(&row.id).to_owned(), row.work))
+                    .collect();
+                let action = Action::AddFolder {
+                    computer: folder.machine.clone(),
+                    root: folder.root,
+                    work,
+                };
+                (folder.machine, action)
+            }
+            "power.set" => {
+                let power: Power = parse(method, params)?;
+                (
+                    power.machine,
+                    Action::KeepAwake(keep_awake(&power.duration)?),
+                )
+            }
+            "workspaces.rename" => {
+                let rename: Rename = parse(method, params)?;
+                let action = Action::Rename {
+                    workspace: id_on_computer(&rename.workspace_id).into(),
+                    name: rename.name,
+                };
+                (computer_of(&rename.workspace_id).to_owned(), action)
+            }
+            "workspaces.remove" | "workspaces.stop" => {
+                let one: Workspace = parse(method, params)?;
+                let workspace = one.workspace_id;
+                let computer = computer_of(&workspace).to_owned();
+                let action = if method == "workspaces.stop" {
+                    Action::Stop { workspace }
+                } else {
+                    Action::Remove { workspace }
+                };
+                (computer, action)
+            }
+            "workspaces.answerTrust" => {
+                let answer: Trust = parse(method, params)?;
+                return Ok(self.workspaces.answer_trust(call.id, answer.trusted));
+            }
+            "workspaces.pushed" => {
+                let pushed: Pushed = parse(method, params)?;
+                let computer = format!("paired:{}", pushed.machine_id);
+                let id = workspace_id_on(&computer, &pushed.workspace);
+                // Its computer may still name it.
+                if self.machines.list().get(&id).is_some()
+                    || self.machines.list().computer(&computer).is_none()
+                    || self.machines.live(&computer)
+                {
+                    return Ok(false);
+                }
+                self.pushed_for.push((call.id, id));
+                let (updates, call) = (self.machines.updates(), call.id);
+                tokio::spawn(async move {
+                    tokio::time::sleep(PUSHED).await;
+                    let _ = updates.send(Update::Waited(call));
+                });
+                return Ok(true);
+            }
+            _ => return Ok(false),
+        };
+        match self.machines.remote(&computer) {
+            Ok(remote) => {
+                tokio::spawn(actions::run(call.id, Ok(remote), action));
+            }
+            Err(message) => {
+                let _ = self
+                    .machines
+                    .updates()
+                    .send(Update::answer(call.id, Some(message)));
+            }
+        }
+        Ok(true)
+    }
+
+    fn forget_warning(&mut self, call: u64, computer: &str) {
+        let name = self
+            .machines
+            .list()
+            .computer(computer)
+            .map_or_else(|| "the computer".to_owned(), |computer| computer.name);
+        let open = self
+            .workspaces
+            .open_on(computer)
+            .into_iter()
+            .filter_map(|id| {
+                let row = self.machines.list().get(&id)?;
+                Some((id_on_computer(&id).to_owned(), row.name))
+            })
+            .collect();
+        tokio::spawn(actions::warn_before_forgetting(
+            call,
+            self.machines.remote(computer),
+            self.machines.updates(),
+            name,
+            open,
+        ));
+    }
+
+    /// The tapped push's answer, once its workspace is named or cannot be.
+    fn pushed(&mut self, waited: Option<u64>) -> Vec<(u64, Result<String, String>)> {
+        let mut answered = Vec::new();
+        let machines = &self.machines;
+        self.pushed_for.retain(|(call, id)| {
+            let named = machines.list().get(id).is_some();
+            if !named && !machines.live(computer_of(id)) && waited != Some(*call) {
+                return true;
+            }
+            let found = named.then(|| id.clone());
+            answered.push((*call, text(&json!(found))));
+            false
+        });
+        answered
+    }
+
+    /// Takes what a task found out, and returns the calls it answers.
+    async fn update(&mut self, update: Update) -> Vec<(u64, Result<String, String>)> {
+        let mut answered = Vec::new();
+        let mut waited = None;
         match update {
             Update::Followed {
                 key,
@@ -221,7 +391,10 @@ impl App {
                 // A list that cannot be written is still what the computer
                 // says; the next change writes it.
                 let _ = self.machines.followed(&key, follower, news).await;
-                None
+                self.workspaces.follow(&self.machines);
+            }
+            Update::Workspace { id, number, news } => {
+                self.workspaces.heard(&self.machines, &id, number, news);
             }
             Update::Paired { call, paired } => {
                 let added = match paired {
@@ -232,9 +405,22 @@ impl App {
                     Ok(()) => json!({ "ok": true }),
                     Err(message) => json!({ "ok": false, "message": message }),
                 };
-                Some((call, text(&result)))
+                answered.push((call, text(&result)));
             }
+            Update::Answer {
+                call,
+                result,
+                closes,
+            } => {
+                if let Some(workspace) = closes {
+                    self.workspaces.close(&workspace);
+                }
+                answered.push((call, result.and_then(|result| text(&result))));
+            }
+            Update::Waited(call) => waited = Some(call),
         }
+        answered.extend(self.pushed(waited));
+        answered
     }
 
     async fn dispatch(&mut self, method: &str, params: &str) -> Result<Value, String> {
@@ -243,6 +429,7 @@ impl App {
             "app.setActive" => {
                 if parse::<Active>(method, params)?.active {
                     self.machines.wake_all();
+                    self.workspaces.wake(&self.machines, None);
                 }
                 Ok(Value::Null)
             }
@@ -259,30 +446,76 @@ impl App {
                 device::save_settings(&self.bridge, &self.state.settings).await?;
                 Ok(Value::Null)
             }
-            "machines.forgetWarning" => {
-                let one: Machine = parse(method, params)?;
-                Ok(self.machines.forget_warning(&one.machine))
-            }
             "machines.forget" => {
                 let one: Machine = parse(method, params)?;
+                for id in self.workspaces.open_on(&one.machine) {
+                    self.workspaces.close(&id);
+                }
                 let workspaces = self.machines.forget(&one.machine).await?;
+                self.workspaces.follow(&self.machines);
                 Ok(json!({ "workspaceIds": workspaces }))
             }
             "machines.retry" => {
                 let one: Machine = parse(method, params)?;
                 self.machines.wake(&one.machine);
+                self.workspaces.wake(&self.machines, Some(&one.machine));
                 Ok(Value::Null)
             }
             "machines.retryAll" => {
                 self.machines.wake_all();
+                self.workspaces.wake(&self.machines, None);
                 Ok(Value::Null)
+            }
+            // The Rust engine takes no update from a paired device.
+            "machines.update" => {
+                parse::<Machine>(method, params)?;
+                Ok(json!({ "ok": false, "message": "Update Cate on the computer itself." }))
+            }
+            "workspaces.open" => {
+                let one: Workspace = parse(method, params)?;
+                self.workspaces.open(&self.machines, &one.workspace_id)?;
+                Ok(Value::Null)
+            }
+            "workspaces.retry" => {
+                let one: Workspace = parse(method, params)?;
+                self.machines.wake(computer_of(&one.workspace_id));
+                self.workspaces.retry(&self.machines, &one.workspace_id);
+                Ok(Value::Null)
+            }
+            "workspaces.removeWarning" => {
+                let one: Workspace = parse(method, params)?;
+                let row = self
+                    .machines
+                    .list()
+                    .get(&one.workspace_id)
+                    .ok_or("This phone does not know the workspace.")?;
+                let computer = self
+                    .machines
+                    .list()
+                    .computer(&row.computer)
+                    .map_or_else(String::new, |computer| computer.name);
+                let removing = cate_client::StoppingWorkspace {
+                    name: row.name,
+                    work: row.work,
+                };
+                let (message, detail) = remove_warning(&computer, &[removing]);
+                Ok(json!({ "message": message, "detail": detail }))
+            }
+            // `begin` took it: a trust answer with nothing to store.
+            "workspaces.answerTrust" => Ok(json!({ "ok": true })),
+            // Named already, or never will be.
+            "workspaces.pushed" => {
+                let pushed: Pushed = parse(method, params)?;
+                let computer = format!("paired:{}", pushed.machine_id);
+                let id = workspace_id_on(&computer, &pushed.workspace);
+                Ok(json!(self.machines.list().get(&id).map(|row| row.id)))
             }
             other => Err(format!("unknown core method {other}")),
         }
     }
 
     fn push(&mut self) {
-        let json = self.state.json(&self.machines);
+        let json = self.state.json(&self.machines, &self.workspaces);
         if json != self.pushed {
             self.bridge.tell("core.state", json!({ "json": json }));
             self.pushed = json;
@@ -306,6 +539,49 @@ struct Pair {
 #[derive(Deserialize)]
 struct Machine {
     machine: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Workspace {
+    workspace_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Rename {
+    workspace_id: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct Folders {
+    machine: String,
+    path: String,
+}
+
+#[derive(Deserialize)]
+struct AddFolder {
+    machine: String,
+    root: String,
+}
+
+#[derive(Deserialize)]
+struct Power {
+    machine: String,
+    duration: Value,
+}
+
+#[derive(Deserialize)]
+struct Trust {
+    trusted: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Pushed {
+    machine_id: String,
+    workspace: String,
 }
 
 #[derive(Deserialize)]

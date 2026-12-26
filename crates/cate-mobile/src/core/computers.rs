@@ -2,9 +2,9 @@
 //! to each that says what the computer has, and pairing with a new one
 //! (Electron `mobile/core/computers` over `client/machines`).
 
-use super::{bridge::Bridge, words};
+use super::{actions::NOT_CONNECTED, bridge::Bridge, words, workspaces};
 use cate_client::{
-    ComputerState, ComputerTarget, Computers, ComputersFile, Redial, forget_warning, lost,
+    ComputerState, ComputerTarget, Computers, ComputersFile, Redial, computer_of, lost,
     pairing_invitation,
 };
 use cate_protocol::{
@@ -48,6 +48,63 @@ pub(super) enum Update {
         call: u64,
         paired: Result<ComputerTarget, String>,
     },
+    Workspace {
+        id: String,
+        /// The connection that says it.
+        number: u64,
+        news: workspaces::News,
+    },
+    /// A call answered by a task; `closes` is a workspace it ended.
+    Answer {
+        call: u64,
+        result: Result<Value, String>,
+        closes: Option<String>,
+    },
+    /// A tapped push waited long enough for its workspace to be named.
+    Waited(u64),
+}
+
+impl Update {
+    /// The answer to an action: done, or why not.
+    pub(super) fn answer(call: u64, failed: Option<String>) -> Self {
+        let result = match failed {
+            None => json!({ "ok": true }),
+            Some(message) => json!({ "ok": false, "message": message }),
+        };
+        Self::Answer {
+            call,
+            result: Ok(result),
+            closes: None,
+        }
+    }
+}
+
+/// A connected computer, to ask it something.
+pub(super) struct Remote {
+    endpoint: NetworkWorkspaceEndpoint,
+    declaration: ClientDeclaration,
+    pub(super) updates: mpsc::UnboundedSender<Update>,
+}
+
+impl Remote {
+    pub(super) async fn ask<M: cate_protocol::RpcMethod>(
+        &self,
+        params: &M::Params,
+    ) -> Result<M::Output, String> {
+        let asked = async {
+            let mut session = self.endpoint.dial(self.declaration.clone()).await?;
+            let (read, write) = (&mut session.read, &mut session.write);
+            let output = call_method::<M>(read, write, 1, params).await?;
+            let _ = call_method::<runtime_rpc::Leave>(read, write, 2, &()).await;
+            output.ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "Update Cate on the computer to do this.",
+                )
+            })
+        };
+        asked.await.map_err(|error: io::Error| error.to_string())
+    }
 }
 
 pub(super) enum News {
@@ -61,6 +118,7 @@ pub(super) enum News {
         name: Option<String>,
         workspaces: Vec<WorkspaceEntry>,
     },
+    Power(runtime_rpc::PowerSnapshot),
 }
 
 /// Who this phone is to a computer, and how it reaches one.
@@ -133,6 +191,7 @@ fn bind(address: SocketAddr) -> SocketAddr {
 struct Follower {
     number: u64,
     wake: watch::Sender<()>,
+    endpoint: NetworkWorkspaceEndpoint,
     task: JoinHandle<()>,
 }
 
@@ -145,6 +204,8 @@ impl Drop for Follower {
 pub(super) struct Machines {
     list: Computers,
     followers: BTreeMap<String, Follower>,
+    /// How each connected computer keeps itself awake.
+    power: BTreeMap<String, runtime_rpc::PowerSnapshot>,
     /// Computers that speak a newer protocol than this app.
     newer: std::collections::BTreeSet<String>,
     dialer: Dialer,
@@ -169,6 +230,7 @@ impl Machines {
         let mut machines = Self {
             list: Computers::new(file, false),
             followers: BTreeMap::new(),
+            power: BTreeMap::new(),
             newer: Default::default(),
             dialer,
             updates,
@@ -195,6 +257,56 @@ impl Machines {
         )
     }
 
+    /// Connected, so its list is what it says now.
+    pub(super) fn live(&self, key: &str) -> bool {
+        self.list
+            .computer(key)
+            .is_some_and(|computer| computer.live)
+    }
+
+    /// `PowerState`, while connected.
+    pub(super) fn power(&self, key: &str) -> Option<Value> {
+        let power = self.power.get(key).filter(|_| self.live(key))?;
+        let requested = power.mode != runtime_rpc::KeepAwake::Off;
+        Some(json!({
+            "requested": requested,
+            "endsAt": power.expires_at_ms,
+            "busy": power.automatic,
+            "holding": requested || power.automatic,
+        }))
+    }
+
+    pub(super) fn remote(&self, key: &str) -> Result<Remote, String> {
+        let follower = self.followers.get(key).filter(|_| self.live(key));
+        Ok(Remote {
+            endpoint: follower.ok_or(NOT_CONNECTED)?.endpoint.clone(),
+            declaration: self.declaration(),
+            updates: self.updates(),
+        })
+    }
+
+    pub(super) fn declaration(&self) -> ClientDeclaration {
+        self.dialer.declaration.clone()
+    }
+
+    pub(super) fn updates(&self) -> mpsc::UnboundedSender<Update> {
+        self.updates.clone()
+    }
+
+    /// A way of its own to the computer of this workspace.
+    pub(super) fn workspace_endpoint(
+        &self,
+        workspace: &str,
+    ) -> Result<NetworkWorkspaceEndpoint, String> {
+        let target = self
+            .list
+            .target(computer_of(workspace))
+            .ok_or("This phone does not know the computer.")?;
+        self.dialer
+            .endpoint(target)
+            .map_err(|error| error.to_string())
+    }
+
     fn follow(&mut self, key: &str) {
         let Some(target) = self.list.target(key) else {
             return;
@@ -202,15 +314,8 @@ impl Machines {
         self.next += 1;
         let number = self.next;
         let (wake, asked) = watch::channel(());
-        let task = match self.dialer.endpoint(target) {
-            Ok(endpoint) => tokio::spawn(follow(
-                key.to_owned(),
-                number,
-                endpoint,
-                self.dialer.declaration.clone(),
-                self.updates.clone(),
-                asked,
-            )),
+        let endpoint = match self.dialer.endpoint(target) {
+            Ok(endpoint) => endpoint,
             Err(error) => {
                 let message = error.to_string();
                 self.list.set_state(
@@ -223,8 +328,23 @@ impl Machines {
                 return;
             }
         };
-        self.followers
-            .insert(key.to_owned(), Follower { number, wake, task });
+        let task = tokio::spawn(follow(
+            key.to_owned(),
+            number,
+            endpoint.clone(),
+            self.declaration(),
+            self.updates(),
+            asked,
+        ));
+        self.followers.insert(
+            key.to_owned(),
+            Follower {
+                number,
+                wake,
+                endpoint,
+                task,
+            },
+        );
     }
 
     /// Dials a computer that is down now.
@@ -256,15 +376,6 @@ impl Machines {
         let key = self.list.add(target);
         self.follow(&key);
         self.save().await
-    }
-
-    pub(super) fn forget_warning(&self, key: &str) -> Value {
-        let name = self
-            .list
-            .computer(key)
-            .map_or_else(|| "the computer".to_owned(), |computer| computer.name);
-        let (message, detail) = forget_warning(&name, true, &[]);
-        json!({ "message": message, "detail": detail })
     }
 
     /// Drops it with everything kept about it and returns its workspaces.
@@ -306,6 +417,9 @@ impl Machines {
                 }
                 self.list
                     .set_state(key, Some(ComputerState::Incompatible { version }));
+            }
+            News::Power(power) => {
+                self.power.insert(key.to_owned(), power);
             }
             News::Listed { name, workspaces } => {
                 self.list.set_state(key, Some(ComputerState::Connected));
@@ -378,7 +492,10 @@ async fn follow(
         let before = last_seen;
         // What is asked while this dial fails is still to be done.
         asked.mark_unchanged();
-        let ended = watch_list(&endpoint, declaration.clone(), &tell, &mut last_seen).await;
+        let ended = tokio::select! {
+            ended = watch_list(&endpoint, declaration.clone(), &tell, &mut last_seen) => ended,
+            () = watch_power(&endpoint, declaration.clone(), &tell) => unreachable!(),
+        };
         let reached = last_seen != before;
         // A connection that worked answered what was asked while it lasted.
         if reached {
@@ -457,4 +574,32 @@ async fn watch_list(
             .await?
             .ok_or_else(unlisted)?;
     }
+}
+
+/// Reports how the computer keeps itself awake, beside its list. A computer
+/// that cannot say is only shown without it.
+async fn watch_power(
+    endpoint: &NetworkWorkspaceEndpoint,
+    declaration: ClientDeclaration,
+    tell: &impl Fn(News) -> bool,
+) {
+    let watched = async {
+        let mut session = endpoint.dial(declaration).await?;
+        let (read, write) = (&mut session.read, &mut session.write);
+        let _ = call_method::<runtime_rpc::Leave>(read, write, 1, &()).await?;
+        let mut id = 2;
+        let mut power = call_method::<runtime_rpc::PowerStatus>(read, write, id, &()).await?;
+        while let Some(now) = power {
+            let cursor = now.cursor();
+            if !tell(News::Power(now)) {
+                break;
+            }
+            id += 1;
+            power = call_method::<runtime_rpc::PollPowerStatus>(read, write, id, &cursor).await?;
+        }
+        Ok::<_, io::Error>(())
+    };
+    // The list's connection says when the computer is gone.
+    let _ = watched.await;
+    std::future::pending::<()>().await;
 }

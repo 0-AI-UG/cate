@@ -1,5 +1,10 @@
 //! A phone for host tests: it keeps what the app keeps, answers what the core
 //! asks, and records what the core tells it.
+#![allow(dead_code)]
+
+mod computer;
+#[allow(unused_imports)]
+pub use computer::{Computer, Service, kind, listed, machine, pair, paired};
 
 use cate_mobile::{Core, Event};
 use cate_protocol::rendezvous::ConnectService;
