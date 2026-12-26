@@ -3107,12 +3107,15 @@ impl Owner {
                 *next_open = Some(NextOpen::Machine(Box::new(picked)));
                 return Ok(None);
             }
-            let demand = self.demanded_canvas.borrow();
-            let wanted = if demand.folder.as_ref() == Some(&folder) {
-                demand.terminals.as_slice()
-            } else {
-                &[]
+            // Copied: the window waits for this while it draws, and requests
+            // below wait for the window.
+            let (wanted, reviewed) = {
+                let demand = self.demanded_canvas.borrow();
+                let shown = demand.folder.as_ref() == Some(&folder);
+                let wanted = shown.then(|| demand.terminals.clone());
+                (wanted.unwrap_or_default(), demand.review.clone())
             };
+            let wanted = wanted.as_slice();
             files.stage_editor_drafts(&folder, &self.drafts.borrow_and_update());
             if let Some(result) = paired {
                 pairing = None;
@@ -3464,7 +3467,7 @@ impl Owner {
                     folder: requested,
                     panel,
                     action,
-                }) if requested == folder && demand.review.contains(&panel) => {
+                }) if requested == folder && reviewed.contains(&panel) => {
                     if let Some(client) = connection.client_mut() {
                         review.act(client, &panel, action);
                     }
