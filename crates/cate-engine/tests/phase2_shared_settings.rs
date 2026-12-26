@@ -278,10 +278,10 @@ async fn competing_writes_to_the_same_runtime_setting_converge_at_one_revision()
     let mut previous = revision_before.revision;
     for round in 0..10 {
         let a_value = round % 2 == 0;
-        let first = set(&mut pair.a, OPT_IN, json!(a_value));
+        let first = set(&mut pair.a, CLI_ENABLED, json!(a_value));
         let second = async {
             sleep(Duration::from_millis((round % 3) * 4)).await;
-            set(&mut pair.b, OPT_IN, json!(!a_value)).await
+            set(&mut pair.b, CLI_ENABLED, json!(!a_value)).await
         };
         let (a, b) = tokio::join!(first, second);
         let success_a = a.unwrap();
@@ -298,9 +298,9 @@ async fn competing_writes_to_the_same_runtime_setting_converge_at_one_revision()
         for receipt in [success_a, success_b] {
             if receipt.cursor().revision == revision
                 && let WorkspaceSettingsFeed::Change { patch, .. } = &receipt
-                && let Some(value) = patch.get(OPT_IN)
+                && let Some(value) = patch.get(CLI_ENABLED)
             {
-                assert_eq!(&confirmed_value(&committed, OPT_IN), value);
+                assert_eq!(&confirmed_value(&committed, CLI_ENABLED), value);
             }
         }
         previous = revision;

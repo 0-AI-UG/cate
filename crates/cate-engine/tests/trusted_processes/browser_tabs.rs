@@ -71,7 +71,7 @@ fn browser_tab_listing_needs_browser_read_and_resolves_only_browser_panels() {
         let token = captured_caller(&marker, &config).await;
         let request = api::BrowserTabsRequest { target: None };
 
-        // Listing only reads, so it works without control.
+        // Start with the CLI off.
         let allow = cate_protocol::cli_rpc::CliPolicy {
             enabled: true,
             ..cate_protocol::cli_rpc::CliPolicy::default()
@@ -180,7 +180,7 @@ fn browser_edits_need_browser_control_and_record_navigation_intent() {
             },
         };
 
-        // Listing only reads, so it works without control.
+        // Start with the CLI off.
         let mut allow = cate_protocol::cli_rpc::CliPolicy {
             enabled: false,
             ..cate_protocol::cli_rpc::CliPolicy::default()
@@ -189,7 +189,7 @@ fn browser_edits_need_browser_control_and_record_navigation_intent() {
         let mut caller = caller_peer(&config, token, false).await;
         assert!(
             matches!(caller.call::<api::BrowserEdit>(&goto).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized),
-            "Browser read must not grant Browser control"
+            "nothing is edited while the CLI is off"
         );
 
         allow.enabled = true;

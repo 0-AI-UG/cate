@@ -100,7 +100,7 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
             action: PageAction::Reload,
         };
 
-        // Start closed: only the areas granted below are open.
+        // Start with the CLI off.
         let mut allow = cate_protocol::cli_rpc::CliPolicy {
             enabled: false,
             ..cate_protocol::cli_rpc::CliPolicy::default()
@@ -110,12 +110,10 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
         let mut reader = caller_peer(&config, token, false).await;
         assert!(
             matches!(caller.call::<api::BrowserDrive>(&reload).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized),
-            "Browser read must not grant page operations"
+            "no page operation while the CLI is off"
         );
-        let state = cli_policy(&mut peer).await;
         allow.enabled = true;
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
-        let _ = state;
 
         macro_rules! drive {
             ($caller:expr, $request:expr) => {{

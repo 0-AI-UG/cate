@@ -64,6 +64,18 @@ impl CallerAdmission {
                             Err(_) => {}
                         }
                     }
+                    // With the CLI off a terminal's own caller is still
+                    // heard, so that each call names the setting refusing it.
+                    let off = !self.trust.cli_policy().enabled;
+                    if off
+                        && self
+                            .trust
+                            .authenticate_terminal_caller(&token)
+                            .await
+                            .is_ok()
+                    {
+                        break false;
+                    }
                     return Err(io::Error::new(
                         io::ErrorKind::PermissionDenied,
                         "caller admission refused",

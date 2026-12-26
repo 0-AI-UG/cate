@@ -4933,13 +4933,6 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
                 payload: payload.as_object().unwrap().clone()
             }).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized
         ));
-        assert!(matches!(
-            caller_terminal::<api::SendAgentPrompt>(&mut other_process, &api::AgentPromptSend {
-                target_panel_id: "agent".into(),
-                prompt: "denied".into(),
-            }).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized
-        ));
-        drop(other_process);
         let policy = cli_policy(&mut workspace_peer).await;
         let mut disable = policy.clone();
         disable.enabled = false;
@@ -4947,6 +4940,13 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
             change_cli(&mut workspace_peer, &disable).await,
             Reply::Ok(_)
         ));
+        assert!(matches!(
+            caller_terminal::<api::SendAgentPrompt>(&mut other_process, &api::AgentPromptSend {
+                target_panel_id: "agent".into(),
+                prompt: "denied".into(),
+            }).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized
+        ));
+        drop(other_process);
 
         let pending = workspace_peer
             .send::<agent::PollActivity>(&idle.cursor)
@@ -5043,6 +5043,14 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
             caller_terminal::<api::ListAgentPrompts>(&mut caller, &target).await,
             Reply::Error(e) if e.code == RpcErrorCode::Unauthorized
         ));
+        let refused = api::AgentPromptWithdraw {
+            target_panel_id: target.target_panel_id.clone(),
+            prompt_id: receipt.prompt_id.clone(),
+        };
+        assert!(matches!(
+            caller_terminal::<api::WithdrawAgentPrompt>(&mut caller, &refused).await,
+            Reply::Error(e) if e.code == RpcErrorCode::Unauthorized
+        ));
 
         let policy = cli_policy(&mut workspace_peer).await;
         let mut read_only = policy;
@@ -5135,10 +5143,6 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
             target_panel_id: target.target_panel_id,
             prompt_id: queue.prompts[0].prompt_id.clone(),
         };
-        assert!(matches!(
-            caller_terminal::<api::WithdrawAgentPrompt>(&mut caller, &withdrawal).await,
-            Reply::Error(e) if e.code == RpcErrorCode::Unauthorized
-        ));
         drop(caller);
         wait_for_power(&mut workspace_peer, true).await;
         drop(workspace_peer);
@@ -5230,6 +5234,12 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
             panic!("stale queue cursor did not catch up");
         };
         assert!(agent::PollPrompts::decode_output(value).unwrap() == remaining);
+        // What was queued stays with the CLI off; waiting needs it on again.
+        wait_policy.enabled = true;
+        assert!(matches!(
+            change_cli(&mut workspace_peer, &wait_policy).await,
+            Reply::Ok(_)
+        ));
         let mut waiter = caller_peer(&config, token.clone(), false).await;
         let wait = api::AgentWaitRequest {
             timeout_ms: 10_000,
@@ -8340,12 +8350,6 @@ fn agent_interrupt_uses_provider_keys_and_waits_for_authenticated_settlement() {
         let token = CallerToken::parse(fs::read_to_string(&token_file).unwrap()).unwrap();
         fs::remove_file(token_file).unwrap();
         let mut policy = cli_policy(&mut workspace_peer).await;
-        policy.enabled = true;
-        policy.enabled = false;
-        assert!(matches!(
-            change_cli(&mut workspace_peer, &policy).await,
-            Reply::Ok(_)
-        ));
         fs::write(workspace.join("interrupt-start"), b"true").unwrap();
         timeout(
             Duration::from_secs(3),
@@ -8353,6 +8357,11 @@ fn agent_interrupt_uses_provider_keys_and_waits_for_authenticated_settlement() {
         )
         .await
         .unwrap();
+        policy.enabled = false;
+        assert!(matches!(
+            change_cli(&mut workspace_peer, &policy).await,
+            Reply::Ok(_)
+        ));
         let mut caller = caller_peer(&config, token.clone(), false).await;
         assert!(matches!(
             caller_terminal::<api::InterruptAgent>(&mut caller, &api::AgentPromptTarget { target_panel_id: "interrupt-agent".into() }).await,
@@ -11251,6 +11260,7 @@ async fn legacy_cli_socket_results(
     std::process::Output,
     std::process::Output,
     std::process::Output,
+    std::process::Output,
 ) {
     use cate_protocol::{CallerToken, Reply};
     let (fixture, config) = config();
@@ -11275,7 +11285,6 @@ async fn legacy_cli_socket_results(
     };
     let mut policy = cli_policy(&mut peer).await;
     policy.enabled = true;
-    policy.enabled = false;
     assert!(matches!(change_cli(&mut peer, &policy).await, Reply::Ok(_)));
     let target_marker = fixture.root().join("socket-cli-target");
     let launch = wire_launch(
@@ -11291,6 +11300,9 @@ async fn legacy_cli_socket_results(
     caller_wire_launch(&mut peer, session_id("socket-caller"), &marker).await;
     let token = captured_caller(&marker, &config).await;
     let allowed = legacy_cli_terminal_call(&config, &token, args).await;
+    policy.enabled = false;
+    assert!(matches!(change_cli(&mut peer, &policy).await, Reply::Ok(_)));
+    let refused = legacy_cli_terminal_call(&config, &token, args).await;
     let send = ["terminal", "type", "--panel", "socket-t", "x"];
     let denied = legacy_cli_terminal_call(&config, &token, &send).await;
     let forged = CallerToken::new(&"0".repeat(32), [31; 32]).unwrap();
@@ -11298,13 +11310,13 @@ async fn legacy_cli_socket_results(
     drop(peer);
     shutdown.send(()).unwrap();
     serving.await.unwrap().unwrap();
-    (allowed, denied, unknown)
+    (allowed, denied, refused, unknown)
 }
 
 #[test]
 fn cli_socket_resolves_the_requested_terminal_and_refuses_control() {
     run(async {
-        let (allowed, denied, unknown) =
+        let (allowed, denied, _, unknown) =
             legacy_cli_socket_results(&["terminal", "inspect", "--panel", "socket-t", "--json"])
                 .await;
         assert!(
@@ -11328,7 +11340,7 @@ fn cli_socket_resolves_the_requested_terminal_and_refuses_control() {
 #[test]
 fn legacy_cli_socket_reads_terminal_lines_by_panel_prefix() {
     run(async {
-        let (allowed, _, _) =
+        let (allowed, ..) =
             legacy_cli_socket_results(&["terminal", "read", "--panel", "socket-t", "--lines", "3"])
                 .await;
         let message = String::from_utf8_lossy(&allowed.stderr);
@@ -11344,7 +11356,7 @@ fn legacy_cli_socket_reads_terminal_lines_by_panel_prefix() {
 #[test]
 fn cli_socket_reports_the_terminal_method_and_policy_denial() {
     run(async {
-        let (_, denied, _) =
+        let (_, denied, ..) =
             legacy_cli_socket_results(&["terminal", "read", "--panel", "socket-t"]).await;
         let message = String::from_utf8_lossy(&denied.stderr);
         assert!(denied.stdout.is_empty());
@@ -11368,7 +11380,7 @@ fn every_kind_of_control_command_names_the_switch_that_refuses_it() {
             &["terminal", "stop", "--panel", "socket-t"],
             &["terminal", "cursor"],
         ] {
-            let (refused, _, _) = legacy_cli_socket_results(args).await;
+            let (_, _, refused, _) = legacy_cli_socket_results(args).await;
             let message = String::from_utf8_lossy(&refused.stderr);
             assert_eq!(refused.status.code(), Some(1), "{args:?}: {message}");
             assert!(refused.stdout.is_empty(), "{args:?}");
@@ -11380,7 +11392,7 @@ fn every_kind_of_control_command_names_the_switch_that_refuses_it() {
 #[test]
 fn legacy_cli_socket_reports_unknown_caller_token_as_connection_failure() {
     run(async {
-        let (_, _, unknown) = legacy_cli_socket_results(&["panel", "list"]).await;
+        let (_, _, _, unknown) = legacy_cli_socket_results(&["panel", "list"]).await;
         let message = String::from_utf8_lossy(&unknown.stderr);
         assert!(unknown.stdout.is_empty());
         assert_eq!(unknown.status.code(), Some(3), "{message}");
@@ -11978,7 +11990,6 @@ fn caller_shell_wire_reuses_owner_receipts_and_separates_profile_read_from_execu
         assert!(!encoded.contains("exec /bin/cat"));
         let policy = cli_policy(&mut ui).await;
         let mut allow = policy.clone();
-        allow.enabled = true;
         allow.enabled = false;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         let catalog = session_catalog(&mut ui).await;
@@ -12002,7 +12013,7 @@ fn caller_shell_wire_reuses_owner_receipts_and_separates_profile_read_from_execu
         let mut caller = caller_peer(&config, token.clone(), false).await;
         assert!(matches!(
             caller_terminal::<api::ShellProfile>(&mut caller, &()).await,
-            Reply::Ok(_)
+            Reply::Error(e) if e.code == RpcErrorCode::Unauthorized
         ));
         let request = rpc::ShellLaunchRequest {
             session: shell_id.clone(),
@@ -12690,7 +12701,6 @@ fn login_capture_api_reauthorizes_receipts_and_keeps_values_out_of_public_state(
         create_caller_panels(&mut ui, &epoch, &["caller", "captured-shell"]).await;
         let policy = cli_policy(&mut ui).await;
         let mut allow = policy.clone();
-        allow.enabled = true;
         allow.enabled = false;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         let catalog = session_catalog(&mut ui).await;
@@ -12718,12 +12728,6 @@ fn login_capture_api_reauthorizes_receipts_and_keeps_values_out_of_public_state(
             environment_program: "/usr/bin/env".into(),
             timeout_ms: 2000,
         };
-        let Reply::Ok(value) = caller_terminal::<api::LoginStatus>(&mut caller, &()).await else {
-            panic!("status")
-        };
-        let before = api::LoginStatus::decode_output(value).unwrap();
-        assert!(before.valid());
-        assert!(before.summary.is_none());
         assert!(
             matches!(caller_terminal::<api::CaptureLogin>(&mut caller,&command).await,Reply::Error(e) if e.code==RpcErrorCode::Unauthorized)
         );
@@ -12732,6 +12736,12 @@ fn login_capture_api_reauthorizes_receipts_and_keeps_values_out_of_public_state(
         let mut allow = policy.clone();
         allow.enabled = true;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
+        let Reply::Ok(value) = caller_terminal::<api::LoginStatus>(&mut caller, &()).await else {
+            panic!("status")
+        };
+        let before = api::LoginStatus::decode_output(value).unwrap();
+        assert!(before.valid());
+        assert!(before.summary.is_none());
         let Reply::Ok(value) = caller_terminal::<api::CaptureLogin>(&mut caller, &command).await
         else {
             panic!("capture")
@@ -15024,7 +15034,6 @@ fn caller_continuation_prepares_control_only_sources_and_reauthorizes_exact_rece
         create_caller_panels(&mut ui, &epoch, &["caller", "target"]).await;
         let policy = cli_policy(&mut ui).await;
         let mut allow = policy.clone();
-        allow.enabled = true;
         allow.enabled = false;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         let catalog = session_catalog(&mut ui).await;
