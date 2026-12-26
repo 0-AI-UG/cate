@@ -8,7 +8,8 @@ use cate_transport::{
     RpcService, RpcSession,
 };
 use std::{future::Future, io, sync::Arc, time::Duration};
-use tokio::sync::watch;
+use tokio::net::UnixStream;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 
 mod direct;
@@ -20,6 +21,48 @@ pub use direct::{DirectPairingInvitation, DirectRuntimeAccess};
 pub(crate) use tunnel::open_tunnel;
 
 const MAX_CONNECTIONS: usize = 64;
+
+/// Where the connections into a workspace come from.
+pub(crate) enum Arrivals {
+    /// Accepted on the workspace's own socket.
+    Socket,
+    /// Handed over by the machine, which answered their hello to route them.
+    Machine(mpsc::Receiver<Answered>),
+}
+
+/// A connection the machine accepted and answered.
+pub(crate) struct Answered {
+    pub(crate) connection: NegotiatedConnection<UnixStream>,
+    pub(crate) peer: Option<crate::workspace::HookPeer>,
+}
+
+enum Arrived {
+    Stream(UnixStream),
+    Answered(Box<Answered>),
+}
+
+impl Arrivals {
+    async fn next(&mut self, endpoint: &RuntimeEndpoint) -> io::Result<Arrived> {
+        match self {
+            Self::Socket => endpoint.accept().await.map(Arrived::Stream),
+            Self::Machine(handed) => match handed.recv().await {
+                Some(answered) => Ok(Arrived::Answered(Box::new(answered))),
+                // The machine closes a workspace through its shutdown.
+                None => std::future::pending().await,
+            },
+        }
+    }
+}
+
+/// What the machine observes of a local peer before its hello is read.
+pub(crate) fn hook_peer(stream: &UnixStream) -> Option<crate::workspace::HookPeer> {
+    stream
+        .peer_cred()
+        .ok()
+        .and_then(|credentials| credentials.pid())
+        .and_then(|pid| u32::try_from(pid).ok())
+        .map(|pid| crate::workspace::HookPeer::observe(pid, stream))
+}
 
 /// Bounded aggregate diagnostics, without peer input or private content.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -99,10 +142,18 @@ impl RuntimeEndpoint {
         service: Arc<H>,
         shutdown: impl Future<Output = ()>,
     ) -> io::Result<LocalServeReport> {
-        self.serve_local_inner(None, None, None, None, move |_, _| service.clone(), async {
-            shutdown.await;
-            None
-        })
+        self.serve_local_inner(
+            Arrivals::Socket,
+            None,
+            None,
+            None,
+            None,
+            move |_, _| service.clone(),
+            async {
+                shutdown.await;
+                None
+            },
+        )
         .await
     }
 
@@ -127,6 +178,7 @@ impl RuntimeEndpoint {
         }
         let result = self
             .serve_local_inner(
+                Arrivals::Socket,
                 Some(registry.clone()),
                 None,
                 None,
@@ -159,14 +211,24 @@ impl RuntimeEndpoint {
         H: RpcService,
         F: Fn(Option<LocalClient>, Option<BulkSession>) -> Arc<H> + Send + Sync + 'static,
     {
-        self.serve_resources(registry, resources, None, None, factory, async {
-            shutdown.await;
-            None
-        })
+        self.serve_resources(
+            Arrivals::Socket,
+            registry,
+            resources,
+            None,
+            None,
+            factory,
+            async {
+                shutdown.await;
+                None
+            },
+        )
         .await
     }
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn serve_resources<H, F>(
         self: Arc<Self>,
+        arrivals: Arrivals,
         registry: LocalDeviceRegistry,
         resources: BulkResources,
         callers: Option<crate::caller_rpc::CallerAdmission>,
@@ -186,6 +248,7 @@ impl RuntimeEndpoint {
         }
         let result = self
             .serve_local_inner(
+                arrivals,
                 Some(registry.clone()),
                 Some(resources),
                 callers,
@@ -201,8 +264,10 @@ impl RuntimeEndpoint {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn serve_local_inner<H, F>(
         self: Arc<Self>,
+        mut arrivals: Arrivals,
         registry: Option<LocalDeviceRegistry>,
         resources: Option<BulkResources>,
         callers: Option<crate::caller_rpc::CallerAdmission>,
@@ -267,9 +332,9 @@ impl RuntimeEndpoint {
                 _=expiry.tick(),if resources.is_some()=> {
                     if let Err(error)=resources.as_ref().expect("resource mode").expire(tokio::time::Instant::now()) {break Err(io::Error::other(error));}
                 }
-                accepted = self.accept() => {
-                    let stream = match accepted {
-                        Ok(stream) => stream,
+                accepted = arrivals.next(&self) => {
+                    let arrived = match accepted {
+                        Ok(arrived) => arrived,
                         Err(error) if matches!(error.kind(),
                             io::ErrorKind::Interrupted | io::ErrorKind::ConnectionAborted |
                             io::ErrorKind::ConnectionReset | io::ErrorKind::NotConnected |
@@ -282,7 +347,7 @@ impl RuntimeEndpoint {
                     };
                     if peers.len() >= maximum {
                         report.rejected_at_capacity = report.rejected_at_capacity.saturating_add(1);
-                        drop(stream);
+                        drop(arrived);
                         continue;
                     }
                     let arrival = match &resources {
@@ -301,13 +366,16 @@ impl RuntimeEndpoint {
                     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
                     peers.spawn(async move {
                         let handshake = async {
-                            let peer = stream.peer_cred().ok()
-                                .and_then(|credentials| credentials.pid())
-                                .and_then(|pid| u32::try_from(pid).ok())
-                                .map(|pid| crate::workspace::HookPeer::observe(pid, &stream));
-                            let connection = NegotiatedConnection::accept(
-                                stream, VersionInfo::default(), deadline,
-                            ).await?;
+                            let (connection, peer) = match arrived {
+                                Arrived::Stream(stream) => {
+                                    let peer = hook_peer(&stream);
+                                    let connection = NegotiatedConnection::accept(
+                                        stream, VersionInfo::default(), deadline,
+                                    ).await?;
+                                    (connection, peer)
+                                }
+                                Arrived::Answered(answered) => (answered.connection, answered.peer),
+                            };
                             if (connection.peer_bulk().is_some() || connection.peer_tunnel().is_some()) && (resources.is_none() || connection.compatibility()!=Compatibility::Compatible) {
                                 return Err(io::Error::new(io::ErrorKind::Unsupported,"resource channel unavailable for this mode/version"));
                             }

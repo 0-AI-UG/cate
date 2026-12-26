@@ -187,7 +187,9 @@ impl LeavingService {
             message: message.into(),
         };
         let (others, other_devices) = client.others();
-        let work = self.work().await.map_err(unavailable)?;
+        let work = running_work(&self.trust, &self.document)
+            .await
+            .map_err(unavailable)?;
         let held = {
             let policy = self.lifetime.borrow();
             policy.always_available || self.processes.borrow().retains(policy.activity)
@@ -201,54 +203,57 @@ impl LeavingService {
             work,
         })
     }
+}
 
-    async fn work(&self) -> Result<Vec<rpc::RunningWork>, &'static str> {
-        let unavailable = |_| "runtime activity unavailable";
-        let mut active = self.trust.running_work().await.map_err(unavailable)?;
-        // The name of a program first seen now is read off the worker.
-        for _ in 0..PROGRAM_NAME_POLLS {
-            if active.iter().all(|work| {
-                work.program
-                    .as_ref()
-                    .is_none_or(|program| program.name.is_some())
-            }) {
-                break;
-            }
-            tokio::time::sleep(PROGRAM_NAME_POLL).await;
-            active = self.trust.running_work().await.map_err(unavailable)?;
+/// What runs in a workspace now, named for people.
+pub(crate) async fn running_work(
+    trust: &crate::TrustHandle,
+    document: &crate::DocumentHandle,
+) -> Result<Vec<rpc::RunningWork>, &'static str> {
+    let unavailable = |_| "runtime activity unavailable";
+    let mut active = trust.running_work().await.map_err(unavailable)?;
+    // The name of a program first seen now is read off the worker.
+    for _ in 0..PROGRAM_NAME_POLLS {
+        if active.iter().all(|work| {
+            work.program
+                .as_ref()
+                .is_none_or(|program| program.name.is_some())
+        }) {
+            break;
         }
-        if active.is_empty() {
-            return Ok(Vec::new());
-        }
-        let snapshot = self
-            .document
-            .snapshot()
-            .await
-            .map_err(|_| "workspace document unavailable")?;
-        Ok(active
-            .into_iter()
-            .map(|work| {
-                let label = match work.kind {
-                    rpc::WorkKind::Agents => work
-                        .panel
-                        .as_ref()
-                        .and_then(|panel| snapshot.document.panels.get(panel))
-                        .map(|panel| panel.title.clone())
-                        .filter(|title| !title.is_empty())
-                        .unwrap_or_else(|| "Agent".into()),
-                    rpc::WorkKind::Commands => work
-                        .program
-                        .and_then(|program| program.name)
-                        .unwrap_or_else(|| "A command".into()),
-                };
-                rpc::RunningWork {
-                    kind: work.kind,
-                    label,
-                    panel: work.panel,
-                }
-            })
-            .collect())
+        tokio::time::sleep(PROGRAM_NAME_POLL).await;
+        active = trust.running_work().await.map_err(unavailable)?;
     }
+    if active.is_empty() {
+        return Ok(Vec::new());
+    }
+    let snapshot = document
+        .snapshot()
+        .await
+        .map_err(|_| "workspace document unavailable")?;
+    Ok(active
+        .into_iter()
+        .map(|work| {
+            let label = match work.kind {
+                rpc::WorkKind::Agents => work
+                    .panel
+                    .as_ref()
+                    .and_then(|panel| snapshot.document.panels.get(panel))
+                    .map(|panel| panel.title.clone())
+                    .filter(|title| !title.is_empty())
+                    .unwrap_or_else(|| "Agent".into()),
+                rpc::WorkKind::Commands => work
+                    .program
+                    .and_then(|program| program.name)
+                    .unwrap_or_else(|| "A command".into()),
+            };
+            rpc::RunningWork {
+                kind: work.kind,
+                label,
+                panel: work.panel,
+            }
+        })
+        .collect())
 }
 
 struct FrozenStop(Option<RuntimeUpdateService>);

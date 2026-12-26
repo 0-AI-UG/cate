@@ -2168,7 +2168,7 @@ mod tests {
                     history_lines: 0,
                     palette: options().palette,
                 };
-                let token = cate_protocol::CallerToken::from_bytes([7; 32]);
+                let token = cate_protocol::CallerToken::new(&"0".repeat(32), [7; 32]).unwrap();
                 let reply = if configured {
                     sessions
                         .launch_shell_authorized(

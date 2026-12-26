@@ -1,6 +1,8 @@
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use std::{
-    fs, io,
+    fs,
+    hash::{DefaultHasher, Hash, Hasher},
+    io,
     os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
 };
@@ -78,7 +80,15 @@ fn short_link(directory: &Path) -> io::Result<PathBuf> {
     let name = directory
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "endpoint has no directory"))?;
-    let link = root.join(name);
+    // A workspace folder is named by its own hash. Every data root has a
+    // `machine` folder, so that name alone would make them share one link.
+    let link = if name == "machine" {
+        let mut hash = DefaultHasher::new();
+        directory.hash(&mut hash);
+        root.join(format!("machine-{:016x}", hash.finish()))
+    } else {
+        root.join(name)
+    };
     for _ in 0..2 {
         match fs::read_link(&link) {
             Ok(target) if target == directory => return Ok(link),

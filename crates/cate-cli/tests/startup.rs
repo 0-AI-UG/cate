@@ -109,7 +109,7 @@ fn legacy_caller_cli_identifies_an_unreachable_workspace() {
         .mode(0o700)
         .create(&directory)
         .unwrap();
-    let token = cate_protocol::CallerToken::from_bytes([31; 32]);
+    let token = cate_protocol::CallerToken::new(&"0".repeat(32), [31; 32]).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_cate"))
         .args(["panel", "list"])
         .env_clear()

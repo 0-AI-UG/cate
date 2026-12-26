@@ -629,7 +629,7 @@ async fn pinned_direct_requires_a_device_hello_and_closes_other_openings() {
     let dialer = DirectDialer::bind(loopback(), &client, *runtime.public_key()).unwrap();
     let address = listener.local_addr().unwrap();
     let mut caller: cate_protocol::HelloInfo = VersionInfo::default().into();
-    caller.caller = Some(cate_protocol::CallerToken::from_bytes([7; 32]));
+    caller.caller = Some(cate_protocol::CallerToken::new(&"0".repeat(32), [7; 32]).unwrap());
 
     for (opening, kind, diagnostic) in [
         (

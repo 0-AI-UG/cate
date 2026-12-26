@@ -712,7 +712,7 @@ mod tests {
                             operation,
                             source: frame.cursor.clone(),
                         },
-                        Some(cate_protocol::CallerToken::from_bytes([7; 32])),
+                        Some(cate_protocol::CallerToken::new(&"0".repeat(32), [7; 32]).unwrap()),
                     )
                     .await
                     .unwrap();

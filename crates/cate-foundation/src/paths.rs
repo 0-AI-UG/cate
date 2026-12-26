@@ -10,6 +10,9 @@ pub use workspace::WorkspacePaths;
 pub struct DataPaths {
     pub root: PathBuf,
     pub device: PathBuf,
+    /// What belongs to this computer: the daemon's socket and lock and the
+    /// list of its workspaces.
+    pub machine: PathBuf,
     pub workspaces: PathBuf,
     pub logs: PathBuf,
 }
@@ -34,9 +37,15 @@ impl DataPaths {
         Ok(Self {
             root: root.to_owned(),
             device: root.join("device"),
+            machine: root.join("machine"),
             workspaces: root.join("workspaces"),
             logs: root.join("logs"),
         })
+    }
+
+    /// The one socket of the machine's daemon.
+    pub fn machine_socket(&self) -> PathBuf {
+        self.machine.join("runtime.sock")
     }
 }
 

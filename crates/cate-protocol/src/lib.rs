@@ -39,6 +39,7 @@ pub mod terminal_screen;
 pub mod trust_rpc;
 pub mod tunnel_rpc;
 pub mod workspace_rpc;
+pub mod workspaces_rpc;
 pub use document_rpc::{
     CloseBlocker, ClosePreparation, ClosingWork, DocumentChanges, DocumentFeedFailure,
     DocumentFeedItem, DocumentPollReply, DocumentPollRequest, DocumentResumeRequest,
