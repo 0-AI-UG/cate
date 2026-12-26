@@ -294,7 +294,7 @@ fn help() {
                                 and canvas state survive restarts (never HOME); clean --run 00000000 resets it\n\
   stop-dev --run <id>           Request an ordered stop of one owned development run\n\
   clean --run <id>              Remove one stopped development run\n\
-  package --output-root <dir> (--derive-build-id | --build-id <id>)  Build a signed-for-testing macOS release candidate\n\
+  package --output-root <dir> (--derive-build-id | --build-id <id>) [--local]  Build a signed-for-testing macOS release candidate, or with --local an app with the Browser for this Mac\n\
   release-gate <candidate>      Verify a candidate and require Developer ID, notarization, production key and publication\n\
   prepare-engine-release        Stage native engine assets for offline signing; see CONTRIBUTING.md\n\
   archive-engine-release        Assemble the native engine archive for offline signing\n\
