@@ -100,6 +100,9 @@ fn a_focused_page_takes_the_wheel_the_keys_and_copy_and_paste() {
     pages.app.text(words);
     pages.app.key("cmd-a");
     pages.app.key("cmd-c");
+    pages.app.wait_for("the page to have copied", |app| {
+        (app.driver.clipboard().unwrap() == words).then_some(())
+    });
     pages.click("two");
     pages.hear("two");
     pages.app.key("cmd-v");
