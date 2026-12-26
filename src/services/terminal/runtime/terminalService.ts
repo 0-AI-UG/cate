@@ -62,6 +62,8 @@ export const TERMINAL_LINK_ENV: Readonly<Record<string, string>> = { FORCE_HYPER
 
 export interface PtyProcess {
   readonly pid: number
+  /** The name of the program in the PTY's foreground. */
+  readonly process: string
   onData(listener: (data: string) => void): unknown
   onExit(listener: (e: { exitCode: number; signal?: number }) => void): unknown
   write(data: string): void
