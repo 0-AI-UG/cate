@@ -382,10 +382,12 @@ impl App {
     }
 
     /// Polls until `ready` answers, or fails the test with what was expected.
+    #[track_caller]
     fn wait_for<T>(&mut self, what: &str, ready: impl FnMut(&mut Self) -> Option<T>) -> T {
         self.wait_within(PATIENCE, what, ready)
     }
 
+    #[track_caller]
     fn wait_within<T>(
         &mut self,
         patience: Duration,
@@ -402,6 +404,7 @@ impl App {
         }
     }
 
+    #[track_caller]
     fn wait_element(&mut self, role: &str, label: &str) -> Element {
         self.wait_for(&format!("an enabled {role} named {label}"), |app| {
             app.find(role, label).filter(|element| element.enabled)
@@ -477,6 +480,7 @@ impl App {
         }
     }
 
+    #[track_caller]
     fn click(&mut self, role: &str, label: &str) {
         // What is still loading may move it between the look and the press.
         let mut before = None;

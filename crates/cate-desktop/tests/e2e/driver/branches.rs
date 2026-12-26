@@ -11,14 +11,14 @@ fn a_worktree_made_in_a_terminal_comes_and_goes_where_worktrees_are_listed() {
     let linked = project.with_file_name("made-outside");
     let path = linked.to_str().unwrap();
     open_worktrees_menu(&mut app);
-    assert!(app.find("AXStaticText", "made-outside").is_none());
+    assert!(app.find("AXGroup", "topic").is_none());
 
     // The open menu follows Git without another click.
     git(
         &project,
         &["worktree", "add", "--quiet", "-b", "topic", path],
     );
-    app.wait_labelled_part("made-outside");
+    app.wait_labelled_part("topic");
     git(&project, &["worktree", "remove", path]);
     app.click("AXButton", "Remove missing worktrees");
     app.wait_gone("AXButton", "Remove missing worktrees");
