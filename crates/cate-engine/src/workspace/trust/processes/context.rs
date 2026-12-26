@@ -460,6 +460,15 @@ impl TrustHandle {
         }
     }
 
+    /// Whether any terminal shows an agent. A driver that only serves agents
+    /// leaves the state alone without one, so it refuses no request.
+    pub(super) fn has_agents(&self) -> bool {
+        let shown = self.inner.agent_activity.borrow();
+        shown
+            .as_ref()
+            .is_some_and(|shown| !shown.entries.is_empty())
+    }
+
     /// Keeps up to date which agents get context with their next prompt.
     pub(crate) async fn drive_pending_context(&self, document: DocumentHandle) {
         let mut agents = self.agent_changes();
@@ -470,29 +479,31 @@ impl TrustHandle {
                 let Ok(snapshot) = document.snapshot().await else {
                     return;
                 };
-                let root = self.workspace_root().to_owned();
-                let updated = self.caller_work(move |inner, state| {
-                    let enabled = inner.settings.panel_relations_enabled();
-                    let text = root.to_string_lossy();
-                    let installed = |name: &str| has_skill(&root, name);
-                    for entry in state.processes.entries.values_mut() {
-                        let live = entry.child.is_some();
-                        let Some(agent) = &mut entry.agent else {
-                            continue;
-                        };
-                        agent.context.pending = enabled
-                            && live
-                            && agent.hooks_issue().is_none()
-                            && agent.context.delivered.pending(
-                                &snapshot.document,
-                                &agent.session.panel,
-                                &text,
-                                &installed,
-                            );
-                    }
-                    inner.process_activity_changed(state);
-                });
-                let _ = updated.await;
+                if self.has_agents() {
+                    let root = self.workspace_root().to_owned();
+                    let updated = self.driver_work(move |inner, state| {
+                        let enabled = inner.settings.panel_relations_enabled();
+                        let text = root.to_string_lossy();
+                        let installed = |name: &str| has_skill(&root, name);
+                        for entry in state.processes.entries.values_mut() {
+                            let live = entry.child.is_some();
+                            let Some(agent) = &mut entry.agent else {
+                                continue;
+                            };
+                            agent.context.pending = enabled
+                                && live
+                                && agent.hooks_issue().is_none()
+                                && agent.context.delivered.pending(
+                                    &snapshot.document,
+                                    &agent.session.panel,
+                                    &text,
+                                    &installed,
+                                );
+                        }
+                        inner.process_activity_changed(state);
+                    });
+                    let _ = updated.await;
+                }
                 tokio::select! {
                     event = changes.events.recv() => match event {
                         Ok(_) => {}

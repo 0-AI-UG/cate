@@ -117,9 +117,12 @@ impl TrustHandle {
                 };
                 let shared = Shared::of(self.workspace_root(), &snapshot.document);
                 let files = shared.files.clone();
+                let shares_nothing = files.is_empty() && shared.untitled.is_empty();
                 // The prompts that wait for the files of their terminal.
-                let waiting = self.caller_work(move |inner, state| {
-                    let shares = inner.settings.panel_relations_enabled() && trusted(inner, state);
+                let waiting = self.driver_work(move |inner, state| {
+                    let shares = !shares_nothing
+                        && inner.settings.panel_relations_enabled()
+                        && trusted(inner, state);
                     let mut waiting = Vec::new();
                     for (id, entry) in &mut state.processes.entries {
                         let Some(agent) = &mut entry.agent else {
@@ -132,7 +135,10 @@ impl TrustHandle {
                     }
                     shares.then_some(waiting)
                 });
-                let waiting = waiting.await.ok().flatten();
+                let waiting = match shares_nothing && !self.has_agents() {
+                    true => None,
+                    false => waiting.await.ok().flatten(),
+                };
                 let mut wake = None;
                 if let Some(waiting) = waiting {
                     for editor in &shared.untitled {
@@ -181,7 +187,7 @@ impl TrustHandle {
                     } else if !waiting.is_empty() {
                         // A file that could not be written does not hold its
                         // prompt back.
-                        let written = self.caller_work(move |_, state| {
+                        let written = self.driver_work(move |_, state| {
                             for (id, _, prompt) in waiting {
                                 let entry = state.processes.entries.get_mut(&id);
                                 if let Some(agent) = entry.and_then(|entry| entry.agent.as_mut()) {

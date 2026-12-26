@@ -3316,6 +3316,30 @@ impl TrustHandle {
         self.process_work_with_capacity(true, work).await
     }
 
+    /// Work of a driver that watches the processes. It takes the state and
+    /// not the worker, which refuses a request while it is busy.
+    pub(super) async fn driver_work<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Inner, &mut State) -> T + Send + 'static,
+    ) -> Result<T, TrustError> {
+        let inner = self.inner.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut state = inner.state.lock().map_err(|_| {
+                inner.block();
+                TrustError::Storage
+            })?;
+            if !inner.accepting.load(Ordering::Acquire) {
+                return Err(TrustError::Stopped);
+            }
+            Ok(work(&inner, &mut state))
+        })
+        .await
+        .map_err(|_| {
+            self.inner.block();
+            TrustError::Work
+        })?
+    }
+
     pub(super) async fn process_work_with_capacity<T: Send + 'static>(
         &self,
         wait: bool,
