@@ -3,19 +3,17 @@
 use super::{App, Command, MouseButton, MousePhase};
 
 impl App {
-    /// Whether the engine holds the Mac awake, through its `caffeinate`.
-    fn wait_awake(&mut self, awake: bool) {
+    /// Until the engine holds the Mac awake, through its `caffeinate`. A
+    /// window in use holds it too, so only the button says what was asked.
+    fn wait_awake(&mut self) {
         let engine = self.engine.id().to_string();
-        self.wait_for(
-            &format!("the engine to hold the Mac awake: {awake}"),
-            |_| {
-                let found = Command::new("/usr/bin/pgrep")
-                    .args(["-P", &engine, "-x", "caffeinate"])
-                    .output()
-                    .unwrap();
-                (found.status.success() == awake).then_some(())
-            },
-        );
+        self.wait_for("the engine to hold the Mac awake", |_| {
+            let found = Command::new("/usr/bin/pgrep")
+                .args(["-P", &engine, "-x", "caffeinate"])
+                .output()
+                .unwrap();
+            found.status.success().then_some(())
+        });
     }
 }
 
@@ -25,14 +23,12 @@ fn keep_awake_is_switched_by_its_key_and_timed_from_the_canvas_button() {
     let mut app = App::start("keep-awake", &[], None);
     app.key("c");
     app.wait_element("AXButton", "Keep awake: off");
-    app.wait_awake(false);
     assert!(app.find("AXWindow", "Settings").is_none());
     app.key("alt-cmd-k");
     app.wait_element("AXButton", "Keep awake: unlimited");
-    app.wait_awake(true);
+    app.wait_awake();
     app.key("alt-cmd-k");
     let button = app.wait_element("AXButton", "Keep awake: off").center();
-    app.wait_awake(false);
 
     let rest = |app: &mut App, at| app.mouse(MousePhase::Move, MouseButton::Left, at, 0);
     let away = (button.0, button.1 - 300.0);
@@ -52,7 +48,7 @@ fn keep_awake_is_switched_by_its_key_and_timed_from_the_canvas_button() {
     let item = app.standing_still("AXMenuItem", "Keep awake for 30m");
     app.press_at(MouseButton::Left, item);
     app.wait_element("AXButton", "Keep awake: 30m remaining");
-    app.wait_awake(true);
+    app.wait_awake();
     app.wait_gone("AXMenu", MENU);
 
     rest(&mut app, away);
@@ -60,13 +56,11 @@ fn keep_awake_is_switched_by_its_key_and_timed_from_the_canvas_button() {
     let item = app.standing_still("AXMenuItem", "Turn off");
     app.press_at(MouseButton::Left, item);
     app.wait_element("AXButton", "Keep awake: off");
-    app.wait_awake(false);
     // A press switches it without the menu.
     for state in ["Keep awake: unlimited", "Keep awake: off"] {
         app.press_at(MouseButton::Left, button);
         app.wait_element("AXButton", state);
     }
-    app.wait_awake(false);
 
     // The switch is kept and a request follows it. An engine under test is
     // given no lid: its switch would ask the person at this Mac for their
@@ -84,5 +78,5 @@ fn keep_awake_is_switched_by_its_key_and_timed_from_the_canvas_button() {
     let item = app.standing_still("AXMenuItem", "Keep awake unlimited");
     app.press_at(MouseButton::Left, item);
     app.wait_element("AXButton", "Keep awake: unlimited, screen on");
-    app.wait_awake(true);
+    app.wait_awake();
 }
