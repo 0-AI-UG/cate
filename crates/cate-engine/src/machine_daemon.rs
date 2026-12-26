@@ -50,6 +50,16 @@ const GRACE: Duration = Duration::from_secs(5 * 60);
 /// How long the daemon stays once its last client left on purpose.
 const LEFT_GRACE: Duration = Duration::from_secs(2);
 
+/// What a serving daemon says once its workspaces can be named.
+pub struct MachineReady {
+    pub socket: PathBuf,
+    pub epoch: cate_model::EpochId,
+    /// The listener given by `with_direct`.
+    pub direct: Option<crate::DirectRuntimeAccess>,
+}
+
+type OnReady = Box<dyn FnOnce(&MachineReady) -> io::Result<()> + Send>;
+
 /// The bound daemon. Binding is being this machine's only one.
 pub struct MachineDaemon {
     socket: MachineSocket,
@@ -58,6 +68,7 @@ pub struct MachineDaemon {
     keep_awake: Option<PathBuf>,
     direct: Option<SocketAddr>,
     bonjour_helper: Option<PathBuf>,
+    ready: Option<OnReady>,
 }
 
 impl MachineDaemon {
@@ -71,7 +82,22 @@ impl MachineDaemon {
             keep_awake: None,
             direct: None,
             bonjour_helper: None,
+            ready: None,
         })
+    }
+
+    /// Where the machine's state files are.
+    pub fn directory(&self) -> &Path {
+        &self.socket.data.machine
+    }
+
+    /// Run `ready` once the daemon serves. An error ends the daemon.
+    pub fn with_ready(
+        mut self,
+        ready: impl FnOnce(&MachineReady) -> io::Result<()> + Send + 'static,
+    ) -> Self {
+        self.ready = Some(Box::new(ready));
+        self
     }
 
     /// Whether this machine never sleeps, instead of what it says itself.
@@ -128,9 +154,10 @@ impl MachineDaemon {
             .await
             .map_err(io::Error::other)?;
         let (mut listeners, network) = DirectNetworkOwner::open(home, devices.clone()).await;
-        if let Some(address) = self.direct {
-            listeners.configure_manual(address, None).await?;
-        }
+        let direct = match self.direct {
+            Some(address) => Some(listeners.configure_manual(address, None).await?),
+            None => None,
+        };
         let link = MachineLink {
             socket: self.socket.data.machine_socket(),
             power: power.handle(),
@@ -162,7 +189,17 @@ impl MachineDaemon {
         let mut stop = control.stop.subscribe();
         let idle = idle(&control, self.grace);
         tokio::pin!(shutdown, idle);
+        let announced = self.ready.map_or(Ok(()), |ready| {
+            ready(&MachineReady {
+                socket: self.socket.data.machine_socket(),
+                epoch: control.epoch.clone(),
+                direct,
+            })
+        });
         let result = loop {
+            if announced.is_err() {
+                break Ok(Stopping::Dropped);
+            }
             tokio::select! {
                 biased;
                 () = &mut shutdown => break Ok(Stopping::Dropped),
@@ -197,8 +234,8 @@ impl MachineDaemon {
         while connections.join_next().await.is_some() {}
         let released = power.shutdown().await;
         let drained = devices.shutdown().await.map_err(io::Error::other);
-        result
-            .map(drop)
+        announced
+            .and(result.map(drop))
             .and(listened.map(drop))
             .and(released)
             .and(drained)

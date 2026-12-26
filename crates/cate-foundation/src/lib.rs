@@ -57,6 +57,7 @@ mod native_pty;
 #[cfg(unix)]
 pub use local_runtime_command::{
     INSTALLED_BONJOUR_HELPER_ENV, check_local_runtime_configuration, local_runtime_command,
+    machine_runtime_command, prepare_machine_socket,
 };
 #[cfg(unix)]
 pub use native_pty::{NativePty, NativePtySize};

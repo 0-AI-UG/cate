@@ -920,20 +920,37 @@ impl InstalledEngineUse {
         paths: &WorkspacePaths,
         idle_grace: Duration,
     ) -> io::Result<Command> {
-        let mut command = local_runtime_command(paths, &self.executable, idle_grace)?;
+        let command = local_runtime_command(paths, &self.executable, idle_grace)?;
+        let build = self.executable.parent().expect("installed build directory");
+        let skills = self
+            .has_skills(build)?
+            .then(|| paths.external_data_directory(build))
+            .transpose()?;
+        self.leased(command, skills)
+    }
+
+    /// The same for the machine's daemon.
+    pub fn detached_machine_command(&self, data_root: &Path) -> io::Result<Command> {
+        let command = crate::machine_runtime_command(data_root, &self.executable)?;
+        let build = self.executable.parent().expect("installed build directory");
+        let skills = self.has_skills(build)?.then(|| build.to_owned());
+        self.leased(command, skills)
+    }
+
+    fn has_skills(&self, build: &Path) -> io::Result<bool> {
+        match std::fs::symlink_metadata(build.join(crate::ENGINE_SKILL_CATALOG)) {
+            Ok(_) => Ok(true),
+            Err(cause) if cause.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(cause) => Err(cause),
+        }
+    }
+
+    fn leased(&self, mut command: Command, skills: Option<PathBuf>) -> io::Result<Command> {
         command
             .arg("--installed-build-lease")
             .stdin(self.lock.hand_over()?);
-        let build = self.executable.parent().expect("installed build directory");
-        match std::fs::symlink_metadata(build.join(crate::ENGINE_SKILL_CATALOG)) {
-            Ok(_) => {
-                command.env(
-                    crate::INSTALLED_SKILL_ROOT_ENV,
-                    paths.external_data_directory(build)?,
-                );
-            }
-            Err(cause) if cause.kind() == io::ErrorKind::NotFound => {}
-            Err(cause) => return Err(cause),
+        if let Some(skills) = skills {
+            command.env(crate::INSTALLED_SKILL_ROOT_ENV, skills);
         }
         Ok(command)
     }
