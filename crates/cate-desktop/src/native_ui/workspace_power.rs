@@ -71,6 +71,8 @@ impl KeepAwakeStatus {
 }
 
 pub(super) enum PowerIntent {
+    /// Observes for the page, or lets go.
+    Show(bool),
     Toggle,
     /// Legacy `toggleKeepAwake` (Option-Command-K): reads the current
     /// status, then turns a manual request off or keeps the machine awake
@@ -125,6 +127,11 @@ impl WorkspacePower {
         intent: PowerIntent,
     ) {
         match intent {
+            PowerIntent::Show(shown) => {
+                if self.screen.open != shown {
+                    self.act(client, PowerIntent::Toggle);
+                }
+            }
             PowerIntent::Toggle => {
                 self.screen.open = !self.screen.open;
                 self.screen.snapshot = None;
@@ -282,7 +289,7 @@ impl WorkspacePower {
                     self.screen.error = Some(if error.code == RpcErrorCode::Conflict {
                         "Power settings changed. Review the current status and try again."
                     } else {
-                        "The runtime did not confirm the keep-awake change."
+                        "The computer did not confirm the keep-awake change."
                     });
                 }
                 _ => {

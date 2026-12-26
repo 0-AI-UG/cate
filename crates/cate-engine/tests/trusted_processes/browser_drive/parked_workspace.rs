@@ -197,7 +197,7 @@ impl Workspace {
         let token = captured_caller(&marker, &config).await;
         let mut policy = cli_policy(&mut owner).await;
         policy.enabled = true;
-        policy.control = true;
+        policy.enabled = true;
         assert!(matches!(
             change_cli(&mut owner, &policy).await,
             Reply::Ok(_)

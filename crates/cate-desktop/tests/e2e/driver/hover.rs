@@ -98,7 +98,7 @@ fn tool_label_after(app: &mut App, change: impl FnOnce(&mut App), label: &str) {
     app.key("cmd-,");
     app.click("AXTextField", "Search settings");
     app.text("toggle select");
-    app.click("AXButton", "Shortcuts");
+    app.click("AXButton", "Input");
     change(app);
     // The first Escape clears the search.
     app.key("escape");

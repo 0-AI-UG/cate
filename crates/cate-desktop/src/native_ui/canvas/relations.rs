@@ -159,10 +159,6 @@ impl WorkspaceCanvas {
         window: &Window,
         cx: &Context<Self>,
     ) -> RelationLayer {
-        if !self.relations_enabled {
-            self.dock_state.relation_lines = RelationLines::default();
-            return RelationLayer::default();
-        }
         let Some(world) = self.world(window) else {
             return RelationLayer::default();
         };
@@ -576,25 +572,13 @@ impl WorkspaceCanvas {
         self.connection_targets(end).into_iter().map(row).collect()
     }
 
-    pub(in crate::native_ui) fn update_relations_enabled(
-        &mut self,
-        enabled: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if self.relations_enabled != enabled {
-            self.relations_enabled = enabled;
-            cx.notify();
-        }
-    }
-
-    /// Whether relations are on and one can start at `end`: a Surface has no
-    /// type yet.
+    /// Whether a relation can start at `end`: a Surface has no type yet.
     pub(super) fn may_connect(&self, end: &RelationEnd) -> bool {
         let takes_part = end.panel().is_none_or(|panel| {
             let record = self.document.panels.get(panel);
             record.is_some_and(|record| record.kind.takes_part_in_relations())
         });
-        self.relations_enabled && self.editable_epoch().is_some() && takes_part
+        self.editable_epoch().is_some() && takes_part
     }
 
     /// Whether these ends can be connected, whichever way context flows.

@@ -240,7 +240,6 @@ mod tests {
                     .unwrap();
                 let mut policy = settings.view().cli_policy();
                 policy.enabled = true;
-                policy.control = true;
                 settings.set_cli_policy(&policy).await;
                 let called = Arc::new(AtomicBool::new(false));
                 let complete = called.clone();

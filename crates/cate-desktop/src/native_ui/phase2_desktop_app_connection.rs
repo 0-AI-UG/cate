@@ -14,10 +14,7 @@ fn the_connection_card_explains_a_refused_connection_without_version_advice() {
         &DesktopWorkspace::Local("/w".into()),
     );
     assert_eq!(view.title, "Connection refused");
-    assert_eq!(
-        view.message,
-        "The workspace runtime refused this connection."
-    );
+    assert_eq!(view.message, "The computer refused this connection.");
     assert_eq!(view.detail.as_deref(), Some(details));
 }
 
@@ -78,7 +75,7 @@ fn a_runtime_start_timeout_keeps_socket_diagnostics_out_of_the_connection_notice
         .expect("a start timeout produces a connection notice");
     let view = describe(&problem, &DesktopWorkspace::Local("/fixture".into()));
     assert_eq!(view.title, "Could not start");
-    assert_eq!(view.message, "The runtime did not start.");
+    assert_eq!(view.message, "Cate did not start.");
     assert!(
         view.detail.is_none(),
         "the visible connection notice must omit socket paths, errno and elapsed time: {view:?}"

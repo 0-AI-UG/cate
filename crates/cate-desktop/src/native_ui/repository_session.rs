@@ -1950,7 +1950,7 @@ impl RepositorySession {
     fn accept_combined_status(&mut self, status: CombinedRepositoryStatus) {
         if !status.valid() {
             self.pending = false;
-            self.fail("The runtime did not return a valid combined inventory.".into());
+            self.fail("The computer did not return a valid combined inventory.".into());
             return;
         }
         let RepositoryScreen::Open(snapshot) = &mut self.screen else {

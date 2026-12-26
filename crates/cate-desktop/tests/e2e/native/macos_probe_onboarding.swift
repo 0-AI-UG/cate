@@ -15,7 +15,7 @@ extension MacOSProbeInput {
 
     /// The tour's card titles in order (the card is labelled with its title).
     private static let tutorialTitles = [
-        "Your infinite canvas", "Add anything", "Your projects", "One shortcut for everything", "You’re all set",
+        "Your infinite canvas", "Add anything", "Your workspaces", "One shortcut for everything", "You’re all set",
     ]
 
     static func verifyTutorial(pid: Int32, report: URL, data: URL) async throws {

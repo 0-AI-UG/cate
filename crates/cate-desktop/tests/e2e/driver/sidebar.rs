@@ -292,10 +292,6 @@ fn only_the_name_of_the_shown_workspace_renames_it() {
 fn a_rows_menu_and_the_palette_act_on_an_open_workspace() {
     let mut app = App::launch("sidebar-menu", &[], None, &[], false);
     app.wait_active("AXButton", "Don't open");
-    app.click("AXButton", "Skills");
-    app.wait_element("AXStaticText", "Open a workspace to browse skills.");
-    app.key("escape");
-    app.wait_gone("AXStaticText", "Open a workspace to browse skills.");
     app.click("AXButton", "Trust and open");
     let project = app.project();
     app.wait_open(&project);
@@ -307,11 +303,11 @@ fn a_rows_menu_and_the_palette_act_on_an_open_workspace() {
 
     let row = app.wait_element("AXButton", &App::row(&project));
     app.press_at(MouseButton::Right, row.center());
-    app.click("AXMenuItem", "Skills\u{2026}");
-    app.wait_open(&project);
-    app.wait_element("AXWindow", "Skills");
+    app.wait_element("AXMenuItem", "Copy Working Directory");
     app.key("escape");
-    app.wait_gone("AXWindow", "Skills");
+    app.wait_gone("AXMenuItem", "Copy Working Directory");
+    app.click_row(&project);
+    app.wait_open(&project);
     app.key("cmd-shift-s");
     app.wait_element("AXWindow", "Share \"project\"");
     app.key("escape");

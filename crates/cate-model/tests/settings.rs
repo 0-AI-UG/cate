@@ -134,7 +134,6 @@ fn catalog_checks_values() {
         "sshMachines",
         &json!([{"id": "m", "target": {"destination": "-oProxyCommand=x"}}])
     ));
-    assert!(!workspace.validate("terminalScrollback", &json!(50)));
     assert_eq!(workspace.default_value("defaultShellPath"), Some(json!("")));
     assert!(workspace.validate("defaultShellPath", &json!("/bin/zsh")));
     assert!(workspace.validate("browserSearchEngine", &json!("brave")));
@@ -146,11 +145,11 @@ fn catalog_checks_values() {
 fn hand_edited_values_keep_valid_keys_beside_unknown_and_invalid_ones() {
     let workspace = SettingsTable::workspace();
     let values = workspace.normalize(&json!({
-        "terminalScrollback": 5,
+        "browserSearchEngine": "yahoo",
         "defaultShellPath": "/bin/zsh",
         "junk": 1,
     }));
-    assert_eq!(values["terminalScrollback"], json!(2000));
+    assert_eq!(values["browserSearchEngine"], json!("google"));
     assert_eq!(values["defaultShellPath"], json!("/bin/zsh"));
     assert!(!values.contains_key("junk"));
 
@@ -160,12 +159,12 @@ fn hand_edited_values_keep_valid_keys_beside_unknown_and_invalid_ones() {
     assert_eq!(preferences["editorFontSize"], json!(12));
 
     let canvas = device.normalize_slice(
-        &["snapToGrid", "placementPicker"],
-        &json!({"snapToGrid": true, "placementPicker": "yes", "uiScale": 1.2}),
+        &["snapToGrid", "warnBeforeQuit"],
+        &json!({"snapToGrid": true, "warnBeforeQuit": "yes", "uiScale": 1.2}),
     );
     assert_eq!(
         Value::Object(canvas),
-        json!({"snapToGrid": true, "placementPicker": true})
+        json!({"snapToGrid": true, "warnBeforeQuit": false})
     );
 }
 
@@ -175,10 +174,8 @@ fn the_workspace_service_owns_every_workspace_key_without_a_typed_owner() {
     let keys = service.keys().collect::<Vec<_>>();
     for key in [
         "browserSearchEngine",
-        "panelRelationsEnabled",
         "cliEnabled",
         "cliBrowserPasswordsEnabled",
-        "terminalScrollback",
         "defaultShellPath",
     ] {
         assert!(keys.contains(&key), "{key}");

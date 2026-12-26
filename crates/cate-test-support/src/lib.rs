@@ -6,6 +6,10 @@ pub use git::commit_all;
 mod process;
 pub use process::FixtureProcess;
 #[cfg(unix)]
+mod github;
+#[cfg(unix)]
+pub use github::GitHubStandIn;
+#[cfg(unix)]
 mod ssh;
 #[cfg(unix)]
 pub use ssh::{PrivateSsh, private_ssh};

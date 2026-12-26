@@ -28,7 +28,6 @@ use cate_model::{
 use cate_protocol::{
     ClientDeclaration, ClientFeature, DocumentSnapshot,
     presence_rpc::Attention,
-    runtime_rpc::{WorkspaceSettingChange, WorkspaceSettingsFeed},
     terminal_rpc as terminal,
     terminal_screen::{Cursor, Size},
     trust_rpc::TrustChange,
@@ -1220,13 +1219,6 @@ async fn twenty_native_screen_views_release_and_remount_the_same_terminal_histor
         pixel_height: 0,
     };
     fixture.a.resize_terminal(fixture.terminal, size).unwrap();
-    set_terminal_setting(&mut fixture.a, "terminalScrollback", serde_json::json!(500)).await;
-    set_terminal_setting(
-        &mut fixture.a,
-        "terminalScrollback",
-        serde_json::json!(2000),
-    )
-    .await;
     raw_input(
         &mut fixture.a,
         fixture.terminal,
@@ -1298,16 +1290,8 @@ async fn twenty_native_screen_views_release_and_remount_the_same_terminal_histor
 }
 
 #[tokio::test]
-#[ignore = "gap: terminal-history-reported-limit-exceeds-reachable-rows"]
-async fn desktop_screen_reaches_the_oldest_row_of_a_5000_line_workspace_history() {
+async fn desktop_screen_reaches_the_oldest_row_of_the_workspace_history() {
     let mut fixture = SharedTerminal::start().await;
-    set_terminal_setting(
-        &mut fixture.a,
-        "terminalScrollback",
-        serde_json::json!(5000),
-    )
-    .await;
-
     raw_input(
         &mut fixture.a,
         fixture.terminal,
@@ -1325,20 +1309,20 @@ async fn desktop_screen_reaches_the_oldest_row_of_a_5000_line_workspace_history(
         .unwrap()
         .metadata
         .history_lines;
-    if available != 5000 {
+    if available != 2000 {
         fixture.finish().await;
         panic!(
-            "configured 5000-line history is unavailable in the desktop view: retained {available}"
+            "configured 2000-line history is unavailable in the desktop view: retained {available}"
         );
     }
 
     assert!(fixture.b.close_screen(fixture.b_screen));
-    let view = fixture.b.open_screen_at(fixture.terminal, 5000).unwrap();
+    let view = fixture.b.open_screen_at(fixture.terminal, 2000).unwrap();
     timeout(WAIT, async {
         loop {
             if let Some(frame) = fixture.b.session().screens().frame(view) {
                 assert_eq!(frame.cursor.terminal, live.terminal);
-                assert_eq!(frame.cursor.viewport, 5000);
+                assert_eq!(frame.cursor.viewport, 2000);
                 let first: String = frame
                     .cells
                     .iter()
@@ -1352,7 +1336,7 @@ async fn desktop_screen_reaches_the_oldest_row_of_a_5000_line_workspace_history(
                     .parse()
                     .unwrap();
                 assert!(
-                    (4980..5001).contains(&row),
+                    (7980..8001).contains(&row),
                     "expected an oldest retained output row, got {row}"
                 );
                 break;
@@ -1363,32 +1347,6 @@ async fn desktop_screen_reaches_the_oldest_row_of_a_5000_line_workspace_history(
     .await
     .expect("the recreated desktop view did not reach the oldest output");
     fixture.finish().await;
-}
-
-async fn set_terminal_setting(
-    client: &mut LocalReconnectSession,
-    key: &str,
-    value: serde_json::Value,
-) {
-    assert!(client.set_workspace_setting(&WorkspaceSettingChange {
-        key: key.into(),
-        value: value.clone(),
-    }));
-    timeout(WAIT, async {
-        loop {
-            if let Some((reply, observed)) = client.take_workspace_settings_reply() {
-                assert!(!observed);
-                assert!(matches!(
-                    reply.unwrap(),
-                    WorkspaceSettingsFeed::Change { patch, .. } if patch[key] == value
-                ));
-                break;
-            }
-            client.step().await.unwrap();
-        }
-    })
-    .await
-    .unwrap_or_else(|_| panic!("workspace setting {key:?} did not commit"));
 }
 
 #[tokio::test]

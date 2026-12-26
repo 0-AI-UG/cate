@@ -61,17 +61,13 @@ impl MachineInstall {
     pub fn shown(&self) -> Progress {
         let machine = &self.machine;
         let (label, bytes) = match self.progress {
-            MachineInstallProgress::Download { received, total } => (
-                "Downloading the Cate runtime".into(),
-                Some((received, total)),
-            ),
-            MachineInstallProgress::Upload { sent, total } => (
-                format!("Sending the Cate runtime to {machine}"),
-                Some((sent, total)),
-            ),
-            MachineInstallProgress::Install => {
-                (format!("Installing the Cate runtime on {machine}"), None)
+            MachineInstallProgress::Download { received, total } => {
+                ("Downloading Cate".into(), Some((received, total)))
             }
+            MachineInstallProgress::Upload { sent, total } => {
+                (format!("Sending Cate to {machine}"), Some((sent, total)))
+            }
+            MachineInstallProgress::Install => (format!("Installing Cate on {machine}"), None),
         };
         let mb = |bytes: u64| format!("{:.1}", bytes as f64 / 1_000_000.0);
         Progress {
@@ -224,7 +220,7 @@ impl WorkspacesView {
             _ if screen.install.is_some() => (format!("Setting up {label}"), String::new()),
             _ => (
                 format!("Connecting to {label}"),
-                "Checking for the Cate runtime there.".to_owned(),
+                "Checking for Cate there.".to_owned(),
             ),
         };
         let failed = matches!(screen.step, MachineFolderStep::Failed(_));
@@ -535,17 +531,11 @@ mod tests {
             sent: 49_550_000,
             total: 198_200_000,
         });
-        assert_eq!(
-            upload.label.as_deref(),
-            Some("Sending the Cate runtime to u@box")
-        );
+        assert_eq!(upload.label.as_deref(), Some("Sending Cate to u@box"));
         assert_eq!(upload.share, Some(0.25));
         assert_eq!(upload.detail.as_deref(), Some("49.5 of 198.2 MB"));
         let install = shown(MachineInstallProgress::Install);
-        assert_eq!(
-            install.label.as_deref(),
-            Some("Installing the Cate runtime on u@box")
-        );
+        assert_eq!(install.label.as_deref(), Some("Installing Cate on u@box"));
         assert_eq!(install.share, None);
         assert_eq!(install.detail.as_deref(), Some("Finishing setup"));
     }

@@ -34,6 +34,8 @@ pub(super) struct Keys {
     last_click: Option<(Instant, PageMouseButton, i32, i32, i32)>,
     /// Parts of a point the wheel has not moved yet.
     wheel: (f32, f32),
+    /// Where the pointer was last.
+    pointer: (i32, i32),
     dragged: Option<drag::Dragged>,
     /// Where the files are that the person drags over the page.
     pub(super) dropping: Option<super::files::Dropping>,
@@ -95,6 +97,13 @@ impl Page {
         Ok((point(x), point(y)))
     }
 
+    /// A move of the pointer to where it is, as DevTools takes it.
+    pub(super) fn still_pointer(&self) -> serde_json::Value {
+        let keys = self.keys.borrow();
+        let (x, y) = keys.pointer;
+        serde_json::json!({ "type": "mouseMoved", "x": x, "y": y })
+    }
+
     /// The page the person works in has the keyboard; the others have not.
     fn focus(&self, browser: &Browser) {
         let others = super::PAGES.with_borrow(|pages| {
@@ -142,6 +151,7 @@ impl Page {
                 y,
                 modifiers: held,
             };
+            keys.pointer = (x, y);
             let (button, up) = match event.action {
                 PageMouseAction::Down(button) => (button, false),
                 PageMouseAction::Up(button) => (button, true),

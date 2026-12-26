@@ -334,6 +334,21 @@ fn menu_of_a_waiting_agent_renames_dismisses_and_closes_with_its_card() {
     app.wait_gone("AXButton", CARD);
     app.wait_element("AXRadioButton", "Claude Code");
 
+    // The X of the card takes it away too.
+    start(&mut app);
+    app.wait_element("AXButton", "Create new terminal at position 1");
+    app.key("enter");
+    app.wait_element("AXButton", CARD);
+    app.click("AXButton", "Dismiss Terminal");
+    app.wait_gone("AXButton", CARD);
+    app.wait_for("both terminals to stay", |app| {
+        let tabs = app.elements();
+        let tabs = tabs
+            .iter()
+            .filter(|tab| tab.role == "AXRadioButton" && tab.label == "Claude Code");
+        (tabs.count() == 2).then_some(())
+    });
+
     start(&mut app);
     app.wait_element("AXButton", "Create new terminal at position 1");
     app.key("enter");

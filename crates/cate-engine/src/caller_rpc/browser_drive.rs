@@ -5,6 +5,8 @@
 //! `browser_data_rpc::page_operations`). The reply reports the driving
 //! client's result; it never claims a page effect the host did not accept.
 use super::{CallerService, auth_error, error, policy_denial};
+
+mod login;
 use cate_model::{BrowserPanelState, BrowserTab};
 use cate_protocol::{
     Reply, RpcErrorCode, RpcMethod, browser_data_rpc::DrivenPage, browser_data_rpc::PageAction,
@@ -23,6 +25,12 @@ impl CallerService {
             return error(RpcErrorCode::InvalidRequest);
         }
         let command = match request.action {
+            // The runtime's own steps of the two commands below.
+            PageAction::FindLogin { .. }
+            | PageAction::FillLogin { .. }
+            | PageAction::FillSignup { .. } => return error(RpcErrorCode::InvalidRequest),
+            PageAction::Login { .. } => api::BROWSER_LOGIN,
+            PageAction::Signup { .. } => api::BROWSER_SIGNUP,
             PageAction::Back => api::BROWSER_BACK,
             PageAction::Forward => api::BROWSER_FORWARD,
             PageAction::Reload => api::BROWSER_RELOAD,
@@ -104,7 +112,24 @@ impl CallerService {
                 navigation: tab.navigation,
             };
             let outcome = match &self.pages {
-                Some(pages) => pages.dispatch(page, request.action.clone()).await,
+                Some(pages) => match &request.action {
+                    PageAction::Login { target, username } => {
+                        login::sign_in(pages, page, target.clone(), username.clone()).await
+                    }
+                    PageAction::Signup {
+                        target,
+                        username,
+                        password,
+                    } => {
+                        let password = password.clone();
+                        login::sign_up(pages, page, target.clone(), username.clone(), password)
+                            .await
+                    }
+                    action => pages
+                        .dispatch(page, action.clone())
+                        .await
+                        .map(|result| login::redacted(pages, &panel.id, result)),
+                },
                 None => Err(api::BrowserDriveRefusal::NoDriver),
             };
             let back_soon = outcome == Err(api::BrowserDriveRefusal::NoDriver)

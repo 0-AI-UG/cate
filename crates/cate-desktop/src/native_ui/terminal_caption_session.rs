@@ -134,7 +134,7 @@ impl TerminalCaptionWrites {
             if client.withdraw(pending.edit).is_err() {
                 return;
             }
-            Err("The runtime rejected the terminal caption.")
+            Err("The computer rejected the terminal caption.")
         } else if entry.is_some_and(|entry| {
             !matches!(entry.state, EditState::Accepted { sequence, .. } if sequence <= snapshot.sequence)
         }) {

@@ -535,20 +535,27 @@ async fn enabling_hooks_for_an_installed_provider_is_applied_to_the_next_workspa
             .unwrap()
             .cursor
             .revision;
-        workspace
-            .owner
-            .set_hook_mode(&mut workspace.client, provider, AgentHookMode::On)
-            .unwrap();
-        while workspace.owner.screen().hooks_changing {
-            workspace.step().await;
-        }
+        let turn = async |workspace: &mut SetupWorkspace, mode| {
+            workspace
+                .owner
+                .set_hook_mode(&mut workspace.client, provider, mode)
+                .unwrap();
+            while workspace.owner.screen().hooks_changing {
+                workspace.step().await;
+            }
+        };
+        turn(&mut workspace, AgentHookMode::Off).await;
+        let off = workspace.owner.screen().hooks.clone().unwrap();
+        assert_eq!(off.overrides, [(provider, AgentHookMode::Off)].into());
+        turn(&mut workspace, AgentHookMode::On).await;
         let screen = workspace.owner.screen();
         let saved = screen.hooks.as_ref().unwrap();
         assert!(saved.cursor.revision > previous);
-        assert_eq!(saved.overrides, [(provider, AgentHookMode::On)].into());
+        // On is the default: nothing is kept for it.
+        assert!(saved.overrides.is_empty());
         assert_eq!(
             status(Some(true), screen.hook_mode(provider)),
-            "Hooks install when a terminal starts"
+            "Installs when a terminal opens"
         );
         assert!(!settings.exists());
         let panel = workspace.start(provider, None);
@@ -917,7 +924,7 @@ async fn closing_a_running_setup_terminal_restores_the_original_provider_action(
 
 #[tokio::test]
 #[ignore = "gap: native-auto-hook-status-without-provider-config"]
-async fn automatic_hooks_report_an_unconfigured_workspace_when_codex_has_no_config() {
+async fn hooks_that_are_on_report_an_unconfigured_workspace_when_codex_has_no_config() {
     let provider = AgentProvider::Codex;
     let mut workspace = SetupWorkspace::open(&[provider], None).await;
     workspace.wait_for_hook_policy().await;
@@ -928,7 +935,7 @@ async fn automatic_hooks_report_an_unconfigured_workspace_when_codex_has_no_conf
         .map(|agents| agents.contains(&provider));
     assert_eq!(installed, Some(true));
     let mode = screen.hook_mode(provider);
-    assert_eq!(mode, Some(cate_model::AgentHookMode::Auto));
+    assert_eq!(mode, Some(cate_model::AgentHookMode::On));
     assert!(!workspace.workspace.join(".codex").exists());
     assert!(
         !workspace
@@ -1269,11 +1276,11 @@ async fn providers_report_a_real_hook_policy_inspection_failure() {
         );
 
         // The native request lane refuses writes while the read is outstanding.
-        // Queue an unchanged Auto only after that real read reply has arrived.
+        // Queue an unchanged On only after that real read reply has arrived.
         let unchanged = HookModeChange {
             expected: good_policy.cursor.clone(),
             provider,
-            mode: AgentHookMode::Auto,
+            mode: AgentHookMode::On,
         };
         assert!(
             !workspace

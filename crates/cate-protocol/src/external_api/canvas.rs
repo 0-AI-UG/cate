@@ -1,8 +1,8 @@
-//! `cate canvas note add|list|edit|remove` and `cate canvas area list`: the
-//! notes and areas of the canvas the calling panel is on. A refusal is an RPC
+//! `cate canvas note add|list|edit|remove`, `skill add|list|remove` and `area
+//! list`: the items of the canvas the calling panel is on. A refusal is an RPC
 //! error whose message the caller reads.
 use super::*;
-use cate_model::{AreaId, MAX_NOTE_TEXT, NoteId, WorktreeId};
+use cate_model::{AreaId, CanvasSkillId, MAX_NOTE_TEXT, NoteId, WorktreeId, skills::valid_folder};
 
 fn valid_text(text: &str) -> bool {
     !text.trim().is_empty() && text.chars().count() <= MAX_NOTE_TEXT
@@ -58,6 +58,42 @@ pub struct NoteRow {
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct CanvasSkillAddRequest {
+    /// A skill installed in the workspace.
+    pub name: String,
+}
+impl CanvasSkillAddRequest {
+    pub fn valid(&self) -> bool {
+        valid_folder(&self.name)
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CanvasSkillRemoveRequest {
+    /// Its ID or a unique prefix.
+    pub skill: String,
+}
+impl CanvasSkillRemoveRequest {
+    pub fn valid(&self) -> bool {
+        valid_selector(&self.skill)
+    }
+}
+/// The skill item a command added or removed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CanvasSkillNamed {
+    pub skill: CanvasSkillId,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CanvasSkillRow {
+    pub id: CanvasSkillId,
+    pub names: Vec<String>,
+    /// The title of the area it is in.
+    pub area: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AreaRow {
     pub id: AreaId,
     pub title: String,
@@ -101,6 +137,28 @@ pub const NOTE_REMOVE: ApiCommand = ApiCommand {
     words: ["canvas", "note remove"],
     help: "Remove a note",
     arguments: ApiArguments::NoteRemove,
+    ..NOTE_ADD
+};
+pub const SKILL_ADD: ApiCommand = ApiCommand {
+    method: AddCanvasSkill::SPEC,
+    words: ["canvas", "skill add"],
+    help: "Put a skill of the workspace next to the calling panel; it reaches the agents people connect it to",
+    arguments: ApiArguments::CanvasSkillAdd,
+    ..NOTE_ADD
+};
+pub const SKILL_LIST: ApiCommand = ApiCommand {
+    method: ListCanvasSkills::SPEC,
+    words: ["canvas", "skill list"],
+    help: "List the skills on the canvas",
+    format: ApiFormat::CanvasSkillList,
+    arguments: ApiArguments::CanvasSkillList,
+    ..NOTE_LIST
+};
+pub const SKILL_REMOVE: ApiCommand = ApiCommand {
+    method: RemoveCanvasSkill::SPEC,
+    words: ["canvas", "skill remove"],
+    help: "Take a skill, or a list of them, off the canvas; it stays installed",
+    arguments: ApiArguments::CanvasSkillRemove,
     ..NOTE_ADD
 };
 pub const AREA_LIST: ApiCommand = ApiCommand {

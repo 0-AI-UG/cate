@@ -58,7 +58,7 @@ pub use app::{
 #[cfg(unix)]
 pub use app::{EDITOR_FONT_SIZES, EditorPreferences};
 #[cfg(unix)]
-pub use app::{LinkOpenTarget, MAX_TERMINAL_FONT_SIZE, TerminalPreferences};
+pub use app::{LinkOpenTarget, TerminalPreferences};
 #[cfg(unix)]
 pub use app::{OpenConnection, OpenSharing, OpenWorkspace, OpenWorkspaces};
 #[cfg(unix)]
@@ -138,8 +138,7 @@ pub use document_recovery::DocumentRecoveryError;
 pub use document_session::{
     AgentNotificationSnapshot, BrowserDownloadProgress, BrowserDownloadTransferKind,
     DirectAccessCommand, DirectAccessResponse, DocumentTransportError, DocumentTransportProgress,
-    FilesView, LocalDocumentSession, RepositoryRequests, SkillCatalogCommand, SkillCatalogMutation,
-    SkillCatalogMutationResponse, SkillCatalogResponse, SkillSourceCommand, SkillSourceResponse,
+    FilesView, LocalDocumentSession, RepositoryRequests,
 };
 #[cfg(unix)]
 pub use local_workspace::{open_installed_local_workspace, open_local_workspace};

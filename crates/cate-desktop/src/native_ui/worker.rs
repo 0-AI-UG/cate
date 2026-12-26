@@ -2,8 +2,7 @@ use super::agent_spawn::{AgentSpawn, AgentSpawnScreen};
 use super::notifications;
 use super::saved_passwords::{SavedPasswordsIntent, SavedPasswordsOwner, SavedPasswordsScreen};
 use super::settings;
-use super::skill_catalog::{SkillCatalog, SkillCatalogIntent, SkillCatalogScreen};
-use super::skill_sources::{SkillSources, SkillSourcesIntent, SkillSourcesScreen};
+use super::skills::{SkillsIntent, SkillsOwner, SkillsScreen};
 use super::ssh_prompt;
 use super::workspace_power::{PowerIntent, PowerScreen, WorkspacePower};
 use super::workspace_settings::{
@@ -121,8 +120,6 @@ mod runtime_update_test;
 #[cfg(test)]
 mod share_test;
 mod shown_machine;
-#[cfg(test)]
-mod skill_catalog_test;
 mod stop_question;
 mod terminal_startup_probe;
 mod windows;
@@ -132,10 +129,10 @@ mod worktree_files_test;
 use cate_desktop::DesktopDevice;
 pub(super) use windows::{WindowOpener, WindowPorts};
 
-pub(in crate::native_ui) use browser_page::AutofillOffer;
+pub(in crate::native_ui) use browser_page::{AutofillOffer, SaveAnswer};
 
 const WINDOW: NonZeroU64 = NonZeroU64::MIN;
-const EDITOR_HOLDS_STOP: &str = "Finish the open editor action before stopping the runtime.";
+const EDITOR_HOLDS_STOP: &str = "Finish the open editor action before stopping Cate.";
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct CanvasDemand {
@@ -242,7 +239,6 @@ pub(super) enum Request {
     /// The window showed this notice; the same one can be reported again.
     NoticeSeen(String),
     ToggleCanvasSnapping,
-    ToggleCanvasPlacementPicker,
     SetCanvasGridStyle(cate_desktop::CanvasGridStyle),
     /// Uses a copy of this image behind the canvases, or none.
     SetCanvasWallpaper(Option<cate_desktop::CanvasWallpaper>),
@@ -336,10 +332,28 @@ pub(super) enum Request {
         id: u64,
         picked: PagePicked,
     },
+    /// A login field of the page asks which saved logins it may be offered.
+    BrowserLoginField {
+        folder: DesktopWorkspace,
+        demand: BrowserCanvasDemand,
+        field: cate_protocol::browser_host::PageLogin,
+    },
+    /// The page of `panel` sent off a login.
+    BrowserSubmitted {
+        folder: DesktopWorkspace,
+        login: cate_protocol::browser_host::PageSubmitted,
+    },
+    /// The person's answer to the question about that login.
+    BrowserSaveAnswer {
+        folder: DesktopWorkspace,
+        sequence: u64,
+        answer: SaveAnswer,
+    },
+    /// The person chose a saved login for the field `asked`.
     BrowserAutofill {
         folder: DesktopWorkspace,
         demand: BrowserCanvasDemand,
-        token: String,
+        asked: u64,
         login: cate_protocol::browser_password_rpc::SavedLogin,
     },
     BrowserPageKey {
@@ -434,8 +448,6 @@ pub(super) enum Request {
         folder: DesktopWorkspace,
         intent: WorkspaceSettingsIntent,
     },
-    /// Replace the workspace's installed copies of the bundled cate-cli skill.
-    ReinstallSkill(DesktopWorkspace),
     SavedPasswords {
         folder: DesktopWorkspace,
         intent: SavedPasswordsIntent,
@@ -444,17 +456,13 @@ pub(super) enum Request {
         folder: DesktopWorkspace,
         intent: ShareIntent,
     },
-    SkillCatalog {
+    Skills {
         folder: DesktopWorkspace,
-        intent: SkillCatalogIntent,
+        intent: SkillsIntent,
     },
     HistoricalUsage {
         folder: DesktopWorkspace,
         intent: UsageIntent,
-    },
-    SkillSources {
-        folder: DesktopWorkspace,
-        intent: SkillSourcesIntent,
     },
     /// Search the shown workspace's file names for the palette.
     PaletteFiles {
@@ -696,7 +704,7 @@ pub(super) const TRUSTED_STATUS: &str = "Trusted workspace";
 pub(super) const CONNECTING_STATUS: &str = "Connecting to workspace";
 /// A workspace the runtime refuses this client; it shows a blocking card.
 pub(super) const BLOCKED_STATUS: &str = "Workspace access blocked";
-pub(super) const STOPPED_STATUS: &str = "Workspace runtime stopped";
+pub(super) const STOPPED_STATUS: &str = "Workspace stopped";
 
 #[derive(Clone)]
 pub(super) struct Snapshot {
@@ -721,8 +729,6 @@ pub(super) struct Snapshot {
     /// A Join Workspace code is being tried.
     pub joining: bool,
     pub canvas_snapping: bool,
-    /// Settings › Canvas's "Recommend where new panels go".
-    pub canvas_placement_picker: bool,
     pub canvas_grid_style: cate_desktop::CanvasGridStyle,
     /// The image file behind the canvases.
     pub canvas_wallpaper: Option<cate_desktop::CanvasWallpaper>,
@@ -767,7 +773,6 @@ impl Snapshot {
             join_error: None,
             joining: false,
             canvas_snapping: false,
-            canvas_placement_picker: true,
             canvas_grid_style: Default::default(),
             canvas_wallpaper: None,
             warn_before_quit: false,
@@ -911,12 +916,6 @@ impl Screen {
     }
 }
 
-#[derive(Clone, Default, PartialEq, Eq)]
-pub(super) struct SkillsScreen {
-    pub catalog: SkillCatalogScreen,
-    pub sources: SkillSourcesScreen,
-}
-
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum RuntimeStopControl {
     Ready,
@@ -1021,7 +1020,7 @@ fn update_step(stage: IdleUpdateProgress, approved: bool) -> Option<RuntimeUpdat
 fn update_failure(result: io::Result<Option<IdleUpdateResult>>) -> Option<String> {
     match result {
         Ok(Some(IdleUpdateResult::RepairUnsupported)) => {
-            Some("The workspace runtime could not be repaired from this device.".into())
+            Some("Cate on the computer could not be repaired from this device.".into())
         }
         Err(error) => Some(format!("The workspace engine update failed. {error}")),
         Ok(_) => None,
@@ -1280,9 +1279,6 @@ async fn observe_device_settings(
         publish(&updates, workspaces.canvas_snapping().await, |s| {
             &mut s.canvas_snapping
         });
-        publish(&updates, workspaces.canvas_placement_picker().await, |s| {
-            &mut s.canvas_placement_picker
-        });
         publish(&updates, workspaces.canvas_grid_style().await, |s| {
             &mut s.canvas_grid_style
         });
@@ -1381,10 +1377,6 @@ impl Owner {
             }
             Err(error) => Some(format!("Could not read canvas settings. {error}")),
         };
-        if let Ok(enabled) = workspaces.canvas_placement_picker().await {
-            self.updates
-                .send_modify(|snapshot| snapshot.canvas_placement_picker = enabled);
-        }
         if let Ok(wallpaper) = workspaces.canvas_wallpaper().await {
             self.updates
                 .send_modify(|snapshot| snapshot.canvas_wallpaper = wallpaper);
@@ -1886,7 +1878,7 @@ impl Owner {
                         Some((folder, stopped))
                     }
                     Err(_) => {
-                        self.show(Screen::Welcome, Some("The workspace runtime is stopped. Start it from a device with this workspace open.".into()));
+                        self.show(Screen::Welcome, Some("The workspace is stopped. Start it from a device with this workspace open.".into()));
                         None
                     }
                 },
@@ -2012,7 +2004,7 @@ impl Owner {
                         }
                         DesktopWorkspace::Remote { folder, .. } => {
                             let prepared = machine
-                                .ok_or_else(|| io::Error::other("SSH machine is unavailable"))?
+                                .ok_or_else(|| io::Error::other("SSH computer is unavailable"))?
                                 .prepared();
                             Box::pin(open.open_selected_machine_folder(
                                 workspaces, folder, prepared, deadline,
@@ -2183,7 +2175,7 @@ impl Owner {
                                 show_update(&self.updates, Some(RuntimeUpdateStep::Updating));
                             }
                             Ok(()) => return Err(io::Error::other(
-                                "Update the workspace runtime to open this workspace.",
+                                "Update Cate on the computer to open this workspace.",
                             )),
                             Err(error) => {
                                 update_failed = Some(format!("Could not confirm the engine update. {error}"));
@@ -2263,7 +2255,7 @@ impl Owner {
             }
             .await
             .err()
-            .map(|error| format!("Saving SSH machine history: {error}")),
+            .map(|error| format!("Saving SSH computer history: {error}")),
             _ => None,
         };
         let history_notice = history_notice.or(machine_notice).or(self
@@ -2413,9 +2405,8 @@ impl Owner {
         let mut published_saved_passwords = Arc::new(SavedPasswordsScreen::default());
         let mut share = WorkspaceShare::default();
         let mut published_share = Arc::new(ShareScreen::default());
-        let mut skill_catalog = SkillCatalog::default();
+        let mut skills = SkillsOwner::default();
         let mut historical_usage = WorkspaceUsage::default();
-        let mut skill_sources = SkillSources::default();
         let mut published_skills = Arc::new(SkillsScreen::default());
         let mut published_warnings = WorkspaceWarnings::default();
         let mut presence = presence::WorkspacePresence::default();
@@ -2612,7 +2603,9 @@ impl Owner {
                     let _ = self.refresh_history(workspaces).await;
                 }
             }
-            skill_catalog.reconcile(connection.client_mut());
+            if let Some(message) = skills.reconcile(connection.client(), &git_ended) {
+                notice = Some(message);
+            }
             historical_usage.reconcile(connection.client_mut());
             if let Some(message) = agent_spawn.reconcile(connection.client_mut(), &terminals) {
                 notice = Some(message);
@@ -2635,7 +2628,6 @@ impl Owner {
                 snapshot.historical_usage = Arc::new(historical_usage.screen().clone());
                 true
             });
-            skill_sources.reconcile(connection.client_mut());
             files.stage_editor_drafts(&folder, &self.drafts.borrow_and_update());
             review_watch_due &= repository.active();
             let (wanted, wanted_review, wanted_page, visible_browsers, wanted_pdf) = {
@@ -2830,8 +2822,6 @@ impl Owner {
                         .as_ref()
                         .and_then(|document| document.open_file.as_ref())
                         != canvas_file_open.as_ref());
-            let skills_changed = &published_skills.catalog != skill_catalog.screen()
-                || &published_skills.sources != skill_sources.screen();
             if canvas_changed
                 || published_status != Some(status)
                 || !Arc::ptr_eq(&published_terminals, terminals.panes())
@@ -2844,7 +2834,7 @@ impl Owner {
                 || published_workspace_settings.as_ref() != workspace_settings.screen()
                 || published_saved_passwords.as_ref() != saved_passwords.screen()
                 || published_share.as_ref() != share.screen()
-                || skills_changed
+                || published_skills.as_ref() != skills.screen()
                 || published_runtime_stop.as_deref() != runtime_stop.as_ref()
                 || published_runtime_update.as_ref() != runtime_update
                 || published_warnings != warnings
@@ -2895,11 +2885,8 @@ impl Owner {
                 if published_share.as_ref() != share.screen() {
                     published_share = Arc::new(share.screen().clone());
                 }
-                if skills_changed {
-                    published_skills = Arc::new(SkillsScreen {
-                        catalog: skill_catalog.screen().clone(),
-                        sources: skill_sources.screen().clone(),
-                    });
+                if published_skills.as_ref() != skills.screen() {
+                    published_skills = Arc::new(skills.screen().clone());
                 }
                 published_warnings = warnings;
                 published_presence = presence.screen().cloned();
@@ -3126,12 +3113,15 @@ impl Owner {
                 *next_open = Some(NextOpen::Machine(Box::new(picked)));
                 return Ok(None);
             }
-            let demand = self.demanded_canvas.borrow();
-            let wanted = if demand.folder.as_ref() == Some(&folder) {
-                demand.terminals.as_slice()
-            } else {
-                &[]
+            // Copied: the window waits for this while it draws, and requests
+            // below wait for the window.
+            let (wanted, reviewed) = {
+                let demand = self.demanded_canvas.borrow();
+                let shown = demand.folder.as_ref() == Some(&folder);
+                let wanted = shown.then(|| demand.terminals.clone());
+                (wanted.unwrap_or_default(), demand.review.clone())
             };
+            let wanted = wanted.as_slice();
             files.stage_editor_drafts(&folder, &self.drafts.borrow_and_update());
             if let Some(result) = paired {
                 pairing = None;
@@ -3311,9 +3301,9 @@ impl Owner {
                     notice = match answered {
                         Ok(None | Some(UpdateOutcome::Committed)) => None,
                         Ok(Some(_)) => {
-                            Some("The runtime changed. Check its stop status again.".into())
+                            Some("The computer changed. Check its stop status again.".into())
                         }
-                        Err(error) => Some(format!("Could not confirm runtime stop. {error}")),
+                        Err(error) => Some(format!("Could not confirm the stop. {error}")),
                     };
                 }
                 Some(Request::AnswerRuntimeUpdate {
@@ -3326,9 +3316,7 @@ impl Owner {
                         .is_some_and(|(control, _)| control.request == request) =>
                 {
                     if approved && !files.can_leave_editor() {
-                        notice = Some(
-                            "Finish the open editor action before updating the runtime.".into(),
-                        );
+                        notice = Some("Finish the open editor action before updating Cate.".into());
                         continue;
                     }
                     let (_, displayed) = update_prompt.take().expect("displayed runtime update");
@@ -3359,13 +3347,14 @@ impl Owner {
                 }) if requested == folder => {
                     workspace_settings.act(connection.client_mut(), intent);
                 }
-                Some(Request::ReinstallSkill(requested)) if requested == folder => {
-                    workspace_settings.reinstall_skill(connection.client(), &git_ended);
-                }
                 Some(Request::SavedPasswords {
                     folder: requested,
                     intent,
                 }) if requested == folder => {
+                    saved_passwords.runtime_is_here(matches!(
+                        connection,
+                        DesktopWorkspaceConnection::Local(_)
+                    ));
                     saved_passwords.act(connection.client_mut(), intent);
                 }
                 Some(Request::Share {
@@ -3374,11 +3363,11 @@ impl Owner {
                 }) if requested == folder => {
                     share.act(connection.client_mut(), intent);
                 }
-                Some(Request::SkillCatalog {
+                Some(Request::Skills {
                     folder: requested,
                     intent,
                 }) if requested == folder => {
-                    skill_catalog.act(intent);
+                    skills.act(connection.client(), intent, &git_ended);
                 }
                 Some(Request::HistoricalUsage {
                     folder: requested,
@@ -3480,17 +3469,11 @@ impl Owner {
                         notice = agent_spawn.cancel_setup(client, &terminals).err();
                     }
                 }
-                Some(Request::SkillSources {
-                    folder: requested,
-                    intent,
-                }) if requested == folder => {
-                    skill_sources.act(connection.client_mut(), intent);
-                }
                 Some(Request::Review {
                     folder: requested,
                     panel,
                     action,
-                }) if requested == folder && demand.review.contains(&panel) => {
+                }) if requested == folder && reviewed.contains(&panel) => {
                     if let Some(client) = connection.client_mut() {
                         review.act(client, &panel, action);
                     }
@@ -3913,10 +3896,52 @@ impl Owner {
                 }) if requested == folder => {
                     browser_pages.answer(demand, id, picked);
                 }
+                Some(Request::BrowserSubmitted {
+                    folder: requested,
+                    login,
+                }) if requested == folder => {
+                    browser_pages
+                        .submitted(connection, login, browser_updates.as_ref())
+                        .await;
+                }
+                Some(Request::BrowserSaveAnswer {
+                    folder: requested,
+                    sequence,
+                    answer,
+                }) if requested == folder => {
+                    browser_pages
+                        .answer_save(connection, sequence, answer)
+                        .await;
+                }
+                Some(Request::BrowserLoginField {
+                    folder: requested,
+                    demand,
+                    field,
+                }) if requested == folder => {
+                    let current = self
+                        .demanded_canvas
+                        .borrow()
+                        .active_browser_input(
+                            &folder,
+                            presence.screen().map(|screen| screen.attachment),
+                            files.pdf(),
+                            &demand,
+                        )
+                        .cloned();
+                    browser_pages
+                        .login_field(
+                            connection,
+                            current.as_ref(),
+                            demand,
+                            field,
+                            browser_updates.as_ref(),
+                        )
+                        .await;
+                }
                 Some(Request::BrowserAutofill {
                     folder: requested,
                     demand,
-                    token,
+                    asked,
                     login,
                 }) if requested == folder => {
                     let current = self
@@ -3930,7 +3955,7 @@ impl Owner {
                         )
                         .cloned();
                     browser_pages
-                        .autofill(connection, current.as_ref(), demand, token, login)
+                        .autofill(connection, current.as_ref(), demand, asked, login)
                         .await;
                 }
                 Some(Request::BrowserPageKey {
@@ -4573,9 +4598,6 @@ impl Owner {
     ) -> Option<Request> {
         let failure = match request {
             Request::ToggleCanvasSnapping => self.toggle_canvas_snapping(workspaces).await,
-            Request::ToggleCanvasPlacementPicker => {
-                self.toggle_canvas_placement_picker(workspaces).await
-            }
             Request::SetCanvasGridStyle(style) => {
                 self.set_canvas_grid_style(workspaces, style).await
             }
@@ -4646,7 +4668,7 @@ impl Owner {
         forgotten
             .and(self.refresh_history(workspaces).await)
             .err()
-            .map(|error| format!("Could not remove the SSH machine. {error}"))
+            .map(|error| format!("Could not remove the SSH computer. {error}"))
     }
 
     async fn refresh_history(&self, workspaces: &DesktopWorkspaces) -> io::Result<()> {
@@ -4689,23 +4711,6 @@ impl Owner {
                     }
                     snapshot.canvas_snapping = enabled;
                     true
-                });
-                None
-            }
-            Err(error) => Some(format!("Could not save canvas settings. {error}")),
-        }
-    }
-
-    async fn toggle_canvas_placement_picker(
-        &self,
-        workspaces: &DesktopWorkspaces,
-    ) -> Option<String> {
-        match workspaces.toggle_canvas_placement_picker().await {
-            Ok(enabled) => {
-                self.updates.send_if_modified(|snapshot| {
-                    let changed = snapshot.canvas_placement_picker != enabled;
-                    snapshot.canvas_placement_picker = enabled;
-                    changed
                 });
                 None
             }
@@ -5013,7 +5018,7 @@ fn handoff_workspace(
         FilePath::WindowsUtf16(_) => return Err("The worktree path uses an unsupported encoding."),
     };
     if !path.is_absolute() {
-        return Err("The runtime did not return an absolute worktree path.");
+        return Err("The computer did not return an absolute worktree path.");
     }
     match source {
         DesktopWorkspace::Local(_) => Ok(DesktopWorkspace::Local(path)),

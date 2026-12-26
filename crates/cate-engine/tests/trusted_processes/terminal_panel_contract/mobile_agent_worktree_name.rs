@@ -58,7 +58,7 @@ printf '%s\n' "$(pwd -P)" "$prompt" > agent-receipt-tmp
         let token = CallerToken::parse(receipt["token"].as_str().unwrap().into()).unwrap();
         let mut policy = cli_policy(&mut owner).await;
         policy.enabled = true;
-        policy.control = true;
+        policy.enabled = true;
         assert!(matches!(
             change_cli(&mut owner, &policy).await,
             Reply::Ok(_)

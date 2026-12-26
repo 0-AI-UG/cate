@@ -23,7 +23,7 @@ pub use download_connection::{
 mod history_connection;
 pub use history_connection::{HistoryChange, HistoryConnection};
 mod saved_passwords;
-pub use saved_passwords::{SavedLogins, SavedPasswords};
+pub use saved_passwords::{SavedLogins, SavedPasswords, SavedPasswordsNews};
 mod web_route;
 pub use web_route::{WebRoute, web_route};
 mod notification;

@@ -45,7 +45,7 @@ fn orbs(first: Hsla, second: Hsla, border: Hsla) -> Div {
 /// Whether the settings search `query` (lowercase) shows the row `title` of
 /// the Shortcuts page. A search for the page itself shows every row (legacy).
 fn finds_shortcut(query: &str, title: &str) -> bool {
-    let page = SettingsPage::Shortcuts;
+    let page = SettingsPage::Input;
     page.title().to_lowercase().contains(query)
         || title.to_lowercase().contains(query)
         || (page.matches(query) && !super::shortcuts::titled(query))
@@ -298,7 +298,12 @@ impl WorkspacesView {
     }
 
     /// The Appearance page: the theme catalog and the System mapping.
-    pub(super) fn appearance_page(&self, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn appearance_page(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let font = Self::font_rows(&mut self.editor_settings_inputs, window, cx);
         let theme = cx.cate().app.clone();
         let choice = design::selected(cx);
         let system = choice.active == design::SYSTEM;
@@ -395,75 +400,127 @@ impl WorkspacesView {
                     cx,
                 ))
             })
+            .child(font)
             .child(self.wallpaper_setting(cx))
-            .into_any_element()
-    }
-
-    /// The General page (legacy desktop `GeneralPage`): Warn before quit.
-    pub(super) fn general_page(&self, cx: &Context<Self>) -> AnyElement {
-        let entity = cx.entity().downgrade();
-        design::setting_row(
-            "Warn before quit",
-            Some("Ask before quitting with Cmd+Q".into()),
-            Switch::new("general-warn-before-quit")
-                .checked(self.snapshot.warn_before_quit)
-                .accessibility_label("Warn before quit")
-                .on_click(move |_, _, cx| {
-                    let _ = entity.update(cx, |view, cx| {
-                        view.request(Request::ToggleWarnBeforeQuit, cx)
-                    });
-                }),
-            cx,
-        )
-        .into_any_element()
-    }
-
-    /// The Canvas page: this device's canvas preferences.
-    pub(super) fn canvas_page(&self, cx: &Context<Self>) -> AnyElement {
-        let entity = cx.entity().downgrade();
-        let picker = entity.clone();
-        let snapping = design::setting_row(
-            "Snap to grid",
-            Some(
-                "Align panels to the grid while dragging and resizing. Hold Alt to bypass.".into(),
-            ),
-            Switch::new("canvas-snap-to-grid")
-                .checked(self.snapshot.canvas_snapping)
-                .accessibility_label("Snap to grid")
-                .on_click(move |_, _, cx| {
-                    let _ = entity.update(cx, |view, cx| {
-                        view.request(Request::ToggleCanvasSnapping, cx)
-                    });
-                }),
-            cx,
-        );
-        let placement = design::setting_row(
-            "Recommend where new panels go",
-            Some(
-                "On Cmd+T or a toolbar click, show numbered spots to pick from. Off places panels automatically."
-                    .into(),
-            ),
-            Switch::new("canvas-placement-picker")
-                .checked(self.snapshot.canvas_placement_picker)
-                .accessibility_label("Recommend where new panels go")
-                .on_click(move |_, _, cx| {
-                    let _ = picker.update(cx, |view, cx| {
-                        view.request(Request::ToggleCanvasPlacementPicker, cx)
-                    });
-                }),
-            cx,
-        );
-        div()
-            .flex()
-            .flex_col()
-            .child(snapping)
-            .child(placement)
             .child(design::setting_row(
-                "Grid style",
+                "Canvas grid",
                 None,
                 Self::canvas_grid_select(self.snapshot.canvas_grid_style, cx),
                 cx,
             ))
+            .into_any_element()
+    }
+
+    /// The General page: notifications as one choice, and Warn before quit.
+    pub(super) fn general_page(&self, cx: &Context<Self>) -> AnyElement {
+        let entity = cx.entity().downgrade();
+        let quit = gpui_kit::Keystroke::parse(if cfg!(target_os = "macos") {
+            "cmd-q"
+        } else {
+            "ctrl-q"
+        })
+        .expect("the key of Quit");
+        div()
+            .flex()
+            .flex_col()
+            .child(design::setting_row(
+                "Notifications",
+                Some("When an agent finishes or needs input.".into()),
+                self.notification_select(cx),
+                cx,
+            ))
+            .child(design::setting_row(
+                "Warn before quit",
+                Some(format!("Ask before quitting with {}", Kbd::format(&quit)).into()),
+                Switch::new("general-warn-before-quit")
+                    .checked(self.snapshot.warn_before_quit)
+                    .accessibility_label("Warn before quit")
+                    .on_click(move |_, _, cx| {
+                        let _ = entity.update(cx, |view, cx| {
+                            view.request(Request::ToggleWarnBeforeQuit, cx)
+                        });
+                    }),
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    fn notification_select(&self, cx: &Context<Self>) -> AnyElement {
+        use cate_desktop::NotificationPreferenceChange as Change;
+
+        let Some(settings) = self.snapshot.notification_settings else {
+            return div()
+                .text_color(cx.cate().app.text_muted)
+                .child("Unavailable")
+                .into_any_element();
+        };
+        let current = NotificationChoice::of(settings.enabled, settings.only_when_unfocused);
+        let entity = cx.weak_entity();
+        design::select(
+            "notification-choice",
+            "Notifications",
+            current.label(),
+            current,
+            NotificationChoice::ALL
+                .map(|choice| (choice, choice.label().into()))
+                .into(),
+            move |choice, _, cx| {
+                let _ = entity.update(cx, |view, cx| {
+                    let enabled = choice != NotificationChoice::Off;
+                    view.request(
+                        Request::ChangeNotificationPreference(Change::Enabled(enabled)),
+                        cx,
+                    );
+                    if enabled {
+                        let background = choice == NotificationChoice::Background;
+                        view.request(
+                            Request::ChangeNotificationPreference(Change::OnlyWhenUnfocused(
+                                background,
+                            )),
+                            cx,
+                        );
+                    }
+                });
+            },
+        )
+        .into_any_element()
+    }
+
+    /// The Input page: links, the canvas's grid snapping, the terminal's
+    /// Option key and the shortcuts.
+    pub(super) fn input_page(&self, cx: &Context<Self>) -> AnyElement {
+        let entity = cx.entity().downgrade();
+        let terminal = super::terminal_settings::current(cx);
+        div()
+            .flex()
+            .flex_col()
+            .child(design::setting_row(
+                "Open links",
+                Some(
+                    "Where a web link in a terminal or a markdown preview opens. Cmd/Ctrl+Shift+click in a terminal always uses the system browser."
+                        .into(),
+                ),
+                Self::link_open_select(terminal.link_open_target, cx),
+                cx,
+            ))
+            .child(design::setting_row(
+                "Snap to grid",
+                Some(
+                    "Align panels to the grid while dragging and resizing. Hold Alt to bypass."
+                        .into(),
+                ),
+                Switch::new("canvas-snap-to-grid")
+                    .checked(self.snapshot.canvas_snapping)
+                    .accessibility_label("Snap to grid")
+                    .on_click(move |_, _, cx| {
+                        let _ = entity.update(cx, |view, cx| {
+                            view.request(Request::ToggleCanvasSnapping, cx)
+                        });
+                    }),
+                cx,
+            ))
+            .child(Self::option_as_meta_row(terminal.option_is_meta, cx))
+            .child(self.shortcuts_page(cx))
             .into_any_element()
     }
 
@@ -481,7 +538,7 @@ impl WorkspacesView {
         let entity = cx.weak_entity();
         design::select(
             "canvas-grid-style",
-            "Grid style",
+            "Canvas grid",
             label(current),
             current,
             options.map(|style| (style, label(style).into())).into(),
@@ -493,55 +550,33 @@ impl WorkspacesView {
         )
         .into_any_element()
     }
+}
 
-    /// The Notifications page: this device's notification preferences.
-    pub(super) fn notifications_page(&self, cx: &Context<Self>) -> AnyElement {
-        use cate_desktop::NotificationPreferenceChange as Change;
+/// When an agent's news is shown outside the window.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum NotificationChoice {
+    Off,
+    Background,
+    Always,
+}
 
-        let Some(settings) = self.snapshot.notification_settings else {
-            return div()
-                .py_3()
-                .text_color(cx.cate().app.text_muted)
-                .child("Notification preferences are unavailable.")
-                .into_any_element();
-        };
-        let switch =
-            |id: &'static str, label: &'static str, checked: bool, change: fn(bool) -> Change| {
-                let entity = cx.entity().downgrade();
-                Switch::new(id)
-                    .checked(checked)
-                    .accessibility_label(label)
-                    .on_click(move |checked, _, cx| {
-                        let checked = *checked;
-                        let _ = entity.update(cx, |view, cx| {
-                            view.request(Request::ChangeNotificationPreference(change(checked)), cx)
-                        });
-                    })
-            };
-        div()
-            .child(design::setting_row(
-                "Notifications",
-                Some("Show agent and workspace notifications.".into()),
-                switch(
-                    "notification-enabled",
-                    "Notifications",
-                    settings.enabled,
-                    Change::Enabled,
-                ),
-                cx,
-            ))
-            .child(design::setting_row(
-                "Only when unfocused",
-                Some("Notify only while Cate is in the background.".into()),
-                switch(
-                    "notification-focus",
-                    "Notify only when unfocused",
-                    settings.only_when_unfocused,
-                    Change::OnlyWhenUnfocused,
-                ),
-                cx,
-            ))
-            .into_any_element()
+impl NotificationChoice {
+    const ALL: [Self; 3] = [Self::Off, Self::Background, Self::Always];
+
+    fn of(enabled: bool, only_when_unfocused: bool) -> Self {
+        match (enabled, only_when_unfocused) {
+            (false, _) => Self::Off,
+            (true, true) => Self::Background,
+            (true, false) => Self::Always,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Background => "When Cate is in the background",
+            Self::Always => "Always",
+        }
     }
 }
 

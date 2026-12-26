@@ -281,7 +281,7 @@ impl RepositorySession {
                 }
             }
             Err(error) => {
-                let message = format!("The runtime did not confirm the index edit. {error}");
+                let message = format!("The computer did not confirm the index edit. {error}");
                 if self.shows_combined() {
                     self.fail(message);
                 } else {
@@ -297,7 +297,7 @@ impl RepositorySession {
         }
         if let Err(error) = result {
             self.set_change_error(Some(format!(
-                "The runtime did not confirm the discard. {error}"
+                "The computer did not confirm the discard. {error}"
             )));
         }
     }

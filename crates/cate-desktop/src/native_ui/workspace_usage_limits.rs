@@ -183,7 +183,7 @@ pub(super) fn status(state: &LimitsState) -> Option<&'static str> {
             Some("Workspace trust is required to read limits.")
         }
         LimitsState::Failed(RpcErrorCode::MethodNotFound | RpcErrorCode::Incompatible) => {
-            Some("This runtime does not report limits.")
+            Some("This computer does not report limits.")
         }
         LimitsState::Failed(_) => Some("Could not read limits. Refresh to try again."),
     }

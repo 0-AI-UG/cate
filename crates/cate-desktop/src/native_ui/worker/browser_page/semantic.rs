@@ -10,6 +10,7 @@ use cate_protocol::{
         PageConsoleLevel, PageImageFormat, PageOperationResult, PagePoint, PageResult, PageTarget,
         ScrollDirection,
     },
+    browser_host::LoginCommand,
     browser_host::{
         MAX_PAGE_SCROLL_DELTA, PageKey, PageKeyModifiers, PageMouse, PageMouseAction,
         PageMouseButton, PagePointer,
@@ -47,6 +48,9 @@ pub(super) fn is_semantic(action: &PageAction) -> bool {
             | PageAction::Dialog { .. }
             | PageAction::Console { .. }
             | PageAction::Network { .. }
+            | PageAction::FindLogin { .. }
+            | PageAction::FillLogin { .. }
+            | PageAction::FillSignup { .. }
     )
 }
 
@@ -194,14 +198,41 @@ impl Page<'_> {
         Ok(Ok(Ok((x as u16, y as u16))))
     }
 
+    /// Where `target` is in the CSS pixels of the page, if one is named.
+    async fn point(
+        &self,
+        target: Option<&PageTarget>,
+    ) -> io::Result<Result<Result<Option<(u16, u16)>, String>, PageScrollOutcome>> {
+        let Some(target) = target else {
+            return Ok(Ok(Ok(None)));
+        };
+        if let PageTarget::Point { at } = target {
+            return Ok(Ok(Ok(Some((at.x, at.y)))));
+        }
+        let reply = match self
+            .until("locate", json!({ "target": target }), ACTION_WAIT, false)
+            .await?
+        {
+            Ok(reply) => reply,
+            Err(outcome) => return Ok(Err(outcome)),
+        };
+        Ok(Ok(match (reply.x, reply.y) {
+            (Some(x), Some(y)) => Ok(Some((x.max(0.0) as u16, y.max(0.0) as u16))),
+            _ => Err(reply.message),
+        }))
+    }
+
     async fn key(&self, key: PageKey) -> io::Result<Result<(), PageScrollOutcome>> {
         if self.watched.taken() {
             return Ok(Err(PageScrollOutcome::Busy));
         }
-        Ok(match self.source.key(self.launch, self.frame, key).await? {
-            PageScrollOutcome::Applied => Ok(()),
-            outcome => Err(outcome),
-        })
+        let sent = self.source.key(self.launch, self.frame, key);
+        Ok(
+            match delivering(self.source, self.launch, self.frame, sent).await? {
+                PageScrollOutcome::Applied => Ok(()),
+                outcome => Err(outcome),
+            },
+        )
     }
 }
 
@@ -228,6 +259,22 @@ struct ConsoleEntry {
 
 fn controls(json: &str) -> io::Result<Controls> {
     serde_json::from_str(json).map_err(|_| invalid("browser page controls"))
+}
+
+/// The page's answer to a command about its sign-in form, as the runtime
+/// reads it.
+async fn login(
+    page: &Page<'_>,
+    command: LoginCommand,
+) -> io::Result<Result<PageOperationResult, PageScrollOutcome>> {
+    let reply = match page.source.login(page.launch, page.frame, command).await? {
+        Ok(reply) => reply,
+        Err(outcome) => return Ok(Err(outcome)),
+    };
+    let text = serde_json::to_string(&reply).map_err(|_| invalid("browser page login"))?;
+    Ok(Ok(PageOperationResult::Done {
+        result: Some(PageResult::Text { text }),
+    }))
 }
 
 async fn click_notice(page: &Page<'_>) -> Option<PageResult> {
@@ -316,7 +363,8 @@ pub(super) async fn click(
         PageClickButton::Right => PageMouseButton::Right,
     };
     if button == PageMouseButton::Left && options.count == 1 {
-        return source.click(launch, frame, x, y).await;
+        let sent = source.click(launch, frame, x, y);
+        return delivering(source, launch, frame, sent).await;
     }
     let event = |action| PageMouse {
         action,
@@ -329,7 +377,23 @@ pub(super) async fn click(
         events.push(event(PageMouseAction::Down(button)));
         events.push(event(PageMouseAction::Up(button)));
     }
-    source.mouse(launch, frame, events).await
+    let sent = source.mouse(launch, frame, events);
+    delivering(source, launch, frame, sent).await
+}
+
+/// Sends an agent's mouse or key input with the page told, from just before
+/// to just after it, that what it sends off meanwhile is the agent's.
+pub(super) async fn delivering<T>(
+    source: &DesktopBrowserPageSource,
+    launch: &PageLaunch,
+    frame: &FrameDemand,
+    input: impl Future<Output = io::Result<T>>,
+) -> io::Result<T> {
+    let agent = |on| source.login(launch, frame, LoginCommand::AgentInput { on });
+    let _ = agent(true).await?;
+    let sent = input.await;
+    let _ = agent(false).await?;
+    sent
 }
 
 pub(super) async fn upload(
@@ -436,6 +500,45 @@ pub(super) async fn run(
         };
     }
     let result = match action {
+        PageAction::FindLogin { target } => {
+            let at = reply!(page.point(target.as_ref()).await);
+            match at {
+                Ok(at) => reply!(login(&page, LoginCommand::Resolve { at }).await),
+                Err(why) => failed(why),
+            }
+        }
+        PageAction::FillLogin {
+            field,
+            origin,
+            username,
+            password,
+        } => {
+            let fill = LoginCommand::Fill {
+                field,
+                origin,
+                username,
+                password,
+            };
+            reply!(login(&page, fill).await)
+        }
+        PageAction::FillSignup {
+            target,
+            origin,
+            password,
+        } => {
+            let at = reply!(page.point(target.as_ref()).await);
+            match at {
+                Ok(at) => {
+                    let signup = LoginCommand::Signup {
+                        at,
+                        origin,
+                        password,
+                    };
+                    reply!(login(&page, signup).await)
+                }
+                Err(why) => failed(why),
+            }
+        }
         PageAction::Snapshot { element, baseline } => answered(reply!(
             page.call(
                 "snapshot",
@@ -585,19 +688,25 @@ pub(super) async fn run(
                 (Ok(from), Ok(to)) => (from, to),
                 (Err(message), _) | (_, Err(message)) => return Ok(Ok(failed(message))),
             };
-            reply!(page.pointer(from, PagePointer::Move).await);
-            reply!(page.pointer(from, PagePointer::Down).await);
-            // Intermediate moves let pages see a drag rather than a jump.
-            for step in 1..=DRAG_STEPS {
-                let along = |a: u16, b: u16| {
-                    (f64::from(a)
-                        + (f64::from(b) - f64::from(a)) * f64::from(step) / f64::from(DRAG_STEPS))
-                    .round() as u16
-                };
-                let at = (along(from.0, to.0), along(from.1, to.1));
-                reply!(page.pointer(at, PagePointer::Move).await);
-            }
-            reply!(page.pointer(to, PagePointer::Up).await);
+            // One delivery: the button is down from the first move to the last.
+            let dragged = async {
+                reply!(page.pointer(from, PagePointer::Move).await);
+                reply!(page.pointer(from, PagePointer::Down).await);
+                // Intermediate moves let pages see a drag rather than a jump.
+                for step in 1..=DRAG_STEPS {
+                    let along = |a: u16, b: u16| {
+                        (f64::from(a)
+                            + (f64::from(b) - f64::from(a)) * f64::from(step)
+                                / f64::from(DRAG_STEPS))
+                        .round() as u16
+                    };
+                    let at = (along(from.0, to.0), along(from.1, to.1));
+                    reply!(page.pointer(at, PagePointer::Move).await);
+                }
+                reply!(page.pointer(to, PagePointer::Up).await);
+                Ok(Ok(()))
+            };
+            reply!(delivering(source, launch, frame, dragged).await);
             PageOperationResult::Done { result: None }
         }
         PageAction::Check { target, checked } => {

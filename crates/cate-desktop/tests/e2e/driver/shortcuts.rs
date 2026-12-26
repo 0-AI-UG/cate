@@ -85,7 +85,7 @@ fn a_recorded_shortcut_names_the_action_that_has_it_and_clears_it_there() {
     // The search finds the rows from the page that opens first.
     app.click("AXTextField", "Search settings");
     app.text("panel");
-    app.click("AXButton", "Shortcuts");
+    app.click("AXButton", "Input");
     // New Files Panel gets the key of Rename Panel.
     record(&mut app, "New Files Panel", "⌘N");
     app.wait_for("the notice", |app| {

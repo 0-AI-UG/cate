@@ -5,7 +5,7 @@
 //! answered. A view with several such cards has one of these: one card is open
 //! at a time.
 
-use super::menu::{menu_covers, menu_open};
+use super::menu::{menu_covers, menu_open, menu_over_menu};
 use gpui_kit::{App, Bounds, IntoElement, Pixels, Point, Window, canvas, prelude::*};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 
@@ -121,8 +121,8 @@ impl<K: Copy + Ord + 'static> HoverIntent<K> {
         let Some(open) = self.open else {
             return Leave::Stay;
         };
-        if asks || window.has_active_prompt() {
-            // No leave comes once the question is gone.
+        if asks || window.has_active_prompt() || own_menu && menu_over_menu(window, cx) {
+            // No leave comes once the question, or a menu opened in it, is gone.
             self.due = Some(Does::Close);
             return Leave::Again(Due {
                 after: CLOSE,

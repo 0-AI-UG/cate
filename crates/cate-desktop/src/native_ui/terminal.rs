@@ -46,13 +46,10 @@ pub(super) fn screen(
     let program_blinks = frame.metadata.caret.blinking;
     canvas(
         move |_, window, cx| {
-            let preferences = terminal_settings::current(cx);
-            let font = font(terminal_settings::font_family(&preferences));
+            let editor = super::editor_settings::current(cx);
+            let font = font(terminal_settings::font_family(&editor));
             // The device UI scale sizes the font and so the cell metrics.
-            let font_size = terminal_settings::font_size_inheriting(
-                &preferences,
-                super::editor_settings::current(cx).font_size,
-            ) * design::ui_scale(cx);
+            let font_size = terminal_settings::font_size(&editor) * design::ui_scale(cx);
             let sample = window.text_system().shape_line(
                 "M".into(),
                 px(font_size),
@@ -67,7 +64,7 @@ pub(super) fn screen(
             let focused = focus
                 .as_ref()
                 .is_some_and(|focus| focus.is_focused(window) && window.is_window_active());
-            let blinking = focused && (preferences.cursor_blink || program_blinks);
+            let blinking = focused && program_blinks;
             let theme = &cx.cate().terminal;
             Glyphs {
                 selection: theme.selection,

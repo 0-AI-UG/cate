@@ -1,24 +1,10 @@
-//! The Browser's Passwords tab: the logins the shown workspace's runtime
-//! keeps. Rows show origins and usernames. Saving and filling from pages are
-//! not here.
+//! The logins the shown workspace's runtime keeps for its Browser, and the
+//! sites it never asks about. The Browser's Passwords tab shows them.
 
-use super::{design, worker::Request};
-use cate_client::{BrowserDataFailure, SavedLogins, SavedPasswords};
-use cate_desktop::{DesktopWorkspace, LocalReconnectSession};
-use cate_protocol::browser_password_rpc::SavedLogin;
-use gpui_kit::{
-    AnyElement, App, IntoElement, Role,
-    base::Disableable,
-    component::{Sizable, button::Button},
-    div,
-    prelude::*,
-};
-use tokio::sync::mpsc::Sender;
-
-const LOADING: &str = "Loading saved passwords…";
-const UNAVAILABLE: &str = "Saved passwords are unavailable: this runtime keeps no password store.";
-const READ_ERROR: &str = "Could not read saved passwords.";
-const EMPTY: &str = "No saved passwords.";
+use super::chrome_import::{Chrome, ChromeProfile};
+use cate_client::{BrowserDataFailure, SavedLogins, SavedPasswords, SavedPasswordsNews};
+use cate_desktop::LocalReconnectSession;
+use cate_protocol::browser_password_rpc::{LoginDraft, SavedLogin};
 
 #[derive(Clone)]
 pub(super) enum SavedPasswordsIntent {
@@ -26,14 +12,28 @@ pub(super) enum SavedPasswordsIntent {
     SetOpen(bool),
     Refresh,
     Delete(SavedLogin),
+    /// Adds a login, or changes the one it replaces.
+    Save(LoginDraft, Option<SavedLogin>),
+    DeleteAll,
+    /// The logins read from Chrome, and whether from an export file.
+    Import(Vec<LoginDraft>, u32, bool),
+    /// Ask about this site again.
+    Allow(String),
 }
 
 #[derive(Clone, PartialEq)]
 pub(super) struct SavedPasswordsScreen {
     pub(super) open: bool,
-    logins: SavedLogins,
-    failure: Option<BrowserDataFailure>,
-    busy: bool,
+    pub(super) logins: SavedLogins,
+    pub(super) failure: Option<BrowserDataFailure>,
+    pub(super) busy: bool,
+    pub(super) never: Vec<String>,
+    pub(super) news: Option<SavedPasswordsNews>,
+    pub(super) profiles: Vec<ChromeProfile>,
+    /// The last import was of an export file, which holds plain passwords.
+    pub(super) exported: bool,
+    /// The runtime is on this computer, where passwords are added.
+    pub(super) here: bool,
 }
 
 impl Default for SavedPasswordsScreen {
@@ -43,6 +43,11 @@ impl Default for SavedPasswordsScreen {
             logins: SavedLogins::Loading,
             failure: None,
             busy: false,
+            never: Vec::new(),
+            news: None,
+            profiles: Vec::new(),
+            exported: false,
+            here: true,
         }
     }
 }
@@ -59,6 +64,10 @@ impl SavedPasswordsOwner {
         &self.screen
     }
 
+    pub(super) fn runtime_is_here(&mut self, here: bool) {
+        self.screen.here = here;
+    }
+
     pub(super) fn act(
         &mut self,
         mut client: Option<&mut LocalReconnectSession>,
@@ -66,11 +75,19 @@ impl SavedPasswordsOwner {
     ) {
         if let SavedPasswordsIntent::SetOpen(open) = intent {
             self.screen.open = open;
+            self.screen.profiles = open
+                .then(Chrome::here)
+                .flatten()
+                .map(|chrome| chrome.profiles())
+                .unwrap_or_default();
         } else if self.screen.open
             && let Some(saved) = client
                 .as_deref_mut()
                 .and_then(LocalReconnectSession::saved_passwords_mut)
         {
+            if let SavedPasswordsIntent::Import(_, _, exported) = &intent {
+                self.screen.exported = *exported;
+            }
             apply(saved, intent);
         }
         self.reconcile(client);
@@ -90,18 +107,21 @@ impl SavedPasswordsOwner {
 
     fn publish(&mut self, saved: Option<&SavedPasswords>) {
         let open = self.screen.open;
-        self.screen = match saved {
-            Some(saved) => SavedPasswordsScreen {
-                open,
-                logins: saved.logins().clone(),
-                failure: saved.failure().cloned(),
-                busy: saved.busy(),
-            },
-            None => SavedPasswordsScreen {
-                open,
-                ..SavedPasswordsScreen::default()
-            },
+        let kept = std::mem::take(&mut self.screen);
+        self.screen = SavedPasswordsScreen {
+            open,
+            profiles: kept.profiles,
+            exported: kept.exported,
+            here: kept.here,
+            ..SavedPasswordsScreen::default()
         };
+        if let Some(saved) = saved {
+            self.screen.logins = saved.logins().clone();
+            self.screen.failure = saved.failure().cloned();
+            self.screen.busy = saved.busy();
+            self.screen.never = saved.never().to_vec();
+            self.screen.news = saved.news();
+        }
     }
 }
 
@@ -114,111 +134,30 @@ fn apply(saved: &mut SavedPasswords, intent: SavedPasswordsIntent) {
         SavedPasswordsIntent::Delete(login) => {
             saved.delete(login);
         }
+        SavedPasswordsIntent::Save(draft, replaces) => {
+            saved.save(draft, replaces);
+        }
+        SavedPasswordsIntent::DeleteAll => {
+            saved.clear();
+        }
+        SavedPasswordsIntent::Allow(origin) => {
+            saved.allow(origin);
+        }
+        SavedPasswordsIntent::Import(logins, skipped, _) => {
+            saved.import(logins, skipped);
+        }
     }
 }
 
-fn failure_text(failure: &BrowserDataFailure) -> &'static str {
+pub(super) fn failure_text(failure: &BrowserDataFailure) -> &'static str {
     match failure {
-        BrowserDataFailure::Remote(_) => "The runtime refused the request.",
-        BrowserDataFailure::InvalidReply => "The runtime sent an invalid reply.",
+        BrowserDataFailure::Remote(_) => "The computer refused the request.",
+        BrowserDataFailure::InvalidReply => "The computer sent an invalid reply.",
         BrowserDataFailure::Cancelled | BrowserDataFailure::NotSent => "The request was not sent.",
         BrowserDataFailure::Unknown => {
-            "The connection closed before the runtime answered. Check the list."
+            "The connection closed before the computer answered. Check the list."
         }
     }
-}
-
-fn action(
-    id: impl Into<gpui_kit::ElementId>,
-    label: &'static str,
-    disabled: bool,
-    requests: &Sender<Request>,
-    folder: &DesktopWorkspace,
-    intent: SavedPasswordsIntent,
-) -> Button {
-    let (requests, folder) = (requests.clone(), folder.clone());
-    Button::new(id)
-        .small()
-        .label(label)
-        .disabled(disabled)
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            let _ = requests.try_send(Request::SavedPasswords {
-                folder: folder.clone(),
-                intent: intent.clone(),
-            });
-        })
-}
-
-/// The Passwords tab inside a Browser panel.
-pub(super) fn render(
-    screen: &SavedPasswordsScreen,
-    requests: &Sender<Request>,
-    folder: &DesktopWorkspace,
-    cx: &App,
-) -> AnyElement {
-    let page = div()
-        .id("browser-passwords")
-        .role(Role::Group)
-        .aria_label("Passwords")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .p_4()
-        .flex()
-        .flex_col()
-        .gap_2();
-    let logins = match &screen.logins {
-        SavedLogins::Loading => {
-            return page
-                .child(div().text_sm().child(LOADING))
-                .into_any_element();
-        }
-        SavedLogins::Unavailable => {
-            return page
-                .child(div().text_sm().child(UNAVAILABLE))
-                .into_any_element();
-        }
-        SavedLogins::Failed(_) => {
-            return page
-                .child(div().text_sm().child(READ_ERROR))
-                .child(action(
-                    "saved-passwords-retry",
-                    "Retry",
-                    screen.busy,
-                    requests,
-                    folder,
-                    SavedPasswordsIntent::Refresh,
-                ))
-                .into_any_element();
-        }
-        SavedLogins::Ready(logins) => logins,
-    };
-    let page = page
-        .when_some(screen.failure.as_ref(), |page, failure| {
-            page.child(div().text_sm().child(failure_text(failure)))
-        })
-        .when(logins.is_empty(), |page| {
-            page.child(div().text_sm().child(EMPTY))
-        });
-    let rows = logins.iter().enumerate().map(|(index, login)| {
-        let controls = div().flex().items_center().gap_2();
-        let controls = controls.child(action(
-            ("saved-password-delete", index),
-            "Delete",
-            screen.busy,
-            requests,
-            folder,
-            SavedPasswordsIntent::Delete(login.clone()),
-        ));
-        design::setting_row(
-            login.origin.clone(),
-            Some(login.username.clone().into()),
-            controls,
-            cx,
-        )
-    });
-    page.children(rows).into_any_element()
 }
 
 #[cfg(test)]
@@ -242,6 +181,12 @@ mod tests {
         (id, rpc::Call::decode(&method, params).unwrap())
     }
 
+    fn never_listed(saved: &mut SavedPasswords) {
+        let (id, call) = next(saved);
+        assert!(matches!(call, rpc::Call::NeverList(())));
+        saved.receive(id, rpc::NeverList::reply(&Vec::new()).unwrap());
+    }
+
     /// An open page over an attached session that listed `logins`.
     fn page(logins: &[SavedLogin]) -> (SavedPasswordsOwner, SavedPasswords) {
         let mut owner = SavedPasswordsOwner::default();
@@ -250,6 +195,7 @@ mod tests {
         saved.attach();
         let (id, _) = next(&mut saved);
         saved.receive(id, rpc::List::reply(&logins.to_vec()).unwrap());
+        never_listed(&mut saved);
         owner.publish(Some(&saved));
         (owner, saved)
     }
@@ -277,6 +223,7 @@ mod tests {
         let (id, call) = next(&mut saved);
         assert!(matches!(call, rpc::Call::List(())));
         saved.receive(id, rpc::List::reply(&vec![login("you")]).unwrap());
+        never_listed(&mut saved);
         owner.publish(Some(&saved));
         assert_eq!(
             owner.screen().logins,
@@ -295,7 +242,7 @@ mod tests {
         );
         owner.publish(Some(&saved));
         let failure = owner.screen().failure.as_ref().unwrap();
-        assert_eq!(failure_text(failure), "The runtime refused the request.");
+        assert_eq!(failure_text(failure), "The computer refused the request.");
     }
 
     #[test]
@@ -328,6 +275,7 @@ mod tests {
         assert!(matches!(owner.screen().logins, SavedLogins::Failed(_)));
         assert!(owner.screen().busy);
         saved.receive(retry_id, rpc::List::reply(&Vec::new()).unwrap());
+        never_listed(&mut saved);
         owner.publish(Some(&saved));
         assert_eq!(owner.screen().logins, SavedLogins::Ready(Vec::new()));
         assert!(owner.screen().failure.is_none());
@@ -344,7 +292,7 @@ mod tests {
             id,
             Reply::Error(RpcError {
                 code: RpcErrorCode::MethodNotFound,
-                message: "saved passwords are not configured on this runtime".into(),
+                message: "saved passwords are not configured on this computer".into(),
             }),
         );
         owner.publish(Some(&saved));

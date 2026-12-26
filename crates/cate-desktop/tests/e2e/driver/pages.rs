@@ -1,6 +1,8 @@
 //! Real pages in a Browser, drawn by the real page host. Every page comes
 //! from a site on this machine.
 
+mod canvas_rows;
+mod logins;
 mod rows;
 mod site;
 
@@ -20,6 +22,8 @@ struct Pages {
     app: App,
     site: Site,
     heard: Vec<String>,
+    /// Where the sign-in form of `logins` says what its fields hold.
+    place_of_show: (f64, f64),
 }
 
 impl Drop for Pages {
@@ -27,12 +31,16 @@ impl Drop for Pages {
         if std::thread::panicking() {
             self.heard.extend(self.site.heard());
             eprintln!("the page also said {:?}", self.heard);
-            if let Some(window) = self.app.window()
-                && let Some(page) = self.app.find(PAGE.0, PAGE.1)
-            {
-                let drawn = self.app.driver.page(window.id, page.center());
-                eprintln!("the page is drawn as {drawn:?}");
-            }
+            // An app that no longer answers is why the test fails; asking it
+            // again must not end the whole test program.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if let Some(window) = self.app.window()
+                    && let Some(page) = self.app.find(PAGE.0, PAGE.1)
+                {
+                    let drawn = self.app.driver.page(window.id, page.center());
+                    eprintln!("the page is drawn as {drawn:?}");
+                }
+            }));
         }
     }
 }
@@ -69,6 +77,7 @@ impl Pages {
             app,
             site: Site::serve(pages),
             heard: Vec::new(),
+            place_of_show: (0.0, 0.0),
         };
         browser(&mut pages.app);
         pages

@@ -49,6 +49,8 @@ impl Watched {
             acts: matches!(
                 action,
                 PageAction::Click { .. }
+                    | PageAction::FillLogin { .. }
+                    | PageAction::FillSignup { .. }
                     | PageAction::ClickElement { .. }
                     | PageAction::Type { .. }
                     | PageAction::Press { .. }
@@ -488,17 +490,21 @@ async fn run(
                 if watched.taken() {
                     return Ok(PageScrollOutcome::Busy);
                 }
-                let outcome = source
-                    .key(launch, frame, PageKey::Text(chunk.to_owned()))
-                    .await?;
+                let key = source.key(launch, frame, PageKey::Text(chunk.to_owned()));
+                let outcome = super::semantic::delivering(source, launch, frame, key).await?;
                 if outcome != PageScrollOutcome::Applied {
                     return Ok(outcome);
                 }
             }
             Ok(PageScrollOutcome::Applied)
         }
+        // The runtime turns these two into its own steps.
+        PageAction::Login { .. } | PageAction::Signup { .. } => Ok(PageScrollOutcome::Busy),
         // Semantic operations run through `semantic::run`.
-        PageAction::Snapshot { .. }
+        PageAction::FindLogin { .. }
+        | PageAction::FillLogin { .. }
+        | PageAction::FillSignup { .. }
+        | PageAction::Snapshot { .. }
         | PageAction::Scroll { .. }
         | PageAction::Find { .. }
         | PageAction::ClickElement { .. }

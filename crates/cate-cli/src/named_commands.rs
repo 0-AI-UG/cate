@@ -5,7 +5,7 @@ use std::{
 };
 
 /// Words after "cate" in source text that name no command.
-const NOT_COMMANDS: [&str; 4] = ["cli", "managed", "token", "worktree"];
+const NOT_COMMANDS: [&str; 5] = ["cli", "connect", "managed", "token", "worktree"];
 
 fn files(directory: &Path, extension: &str, found: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(directory).unwrap() {

@@ -20,9 +20,6 @@ mod historical_usage_requests;
 mod path_watch;
 mod power_requests;
 mod repository_requests;
-mod skill_catalog_mutations;
-mod skill_catalog_requests;
-mod skill_source_requests;
 use agent_launch_requests::AgentLaunchRequests;
 use agent_notification_requests::AgentNotificationRequests;
 pub use agent_notification_requests::AgentNotificationSnapshot;
@@ -81,12 +78,6 @@ use github_requests::GitHubRequests;
 use historical_usage_requests::HistoricalUsageRequests;
 use power_requests::{LifetimeRequests, PowerRequests, WorkspaceSettingsRequests};
 pub use repository_requests::RepositoryRequests;
-use skill_catalog_mutations::SkillCatalogMutations;
-pub use skill_catalog_mutations::{SkillCatalogMutation, SkillCatalogMutationResponse};
-use skill_catalog_requests::SkillCatalogRequests;
-pub use skill_catalog_requests::{SkillCatalogCommand, SkillCatalogResponse};
-use skill_source_requests::SkillSourceRequests;
-pub use skill_source_requests::{SkillSourceCommand, SkillSourceResponse};
 use std::{
     collections::{BTreeMap, VecDeque},
     error::Error,
@@ -383,9 +374,6 @@ pub struct LocalDocumentSession {
     power_requests: PowerRequests,
     lifetime_requests: LifetimeRequests,
     workspace_settings_requests: WorkspaceSettingsRequests,
-    skill_catalog_requests: SkillCatalogRequests,
-    skill_catalog_mutations: SkillCatalogMutations,
-    skill_source_requests: SkillSourceRequests,
     direct_access_requests: DirectAccessRequests,
     agent_notifications: AgentNotificationRequests,
     workspace_warnings: WorkspaceWarningRequests,
@@ -564,9 +552,6 @@ impl LocalDocumentSession {
             power_requests: PowerRequests::default(),
             lifetime_requests: LifetimeRequests::default(),
             workspace_settings_requests: WorkspaceSettingsRequests::default(),
-            skill_catalog_requests: SkillCatalogRequests::default(),
-            skill_catalog_mutations: SkillCatalogMutations::default(),
-            skill_source_requests: SkillSourceRequests::default(),
             direct_access_requests: DirectAccessRequests::default(),
             agent_notifications: AgentNotificationRequests::default(),
             workspace_warnings: WorkspaceWarningRequests::default(),
@@ -1278,37 +1263,6 @@ impl LocalDocumentSession {
     pub(crate) fn cancel_workspace_settings_observation(&mut self) {
         self.workspace_settings_requests.cancel_observation();
     }
-    pub(crate) fn request_skill_catalog(&mut self, command: SkillCatalogCommand) -> bool {
-        if matches!(command, SkillCatalogCommand::Installations(_))
-            && self.agent_notification_connection().is_none()
-        {
-            return false;
-        }
-        self.skill_catalog_requests.queue(command)
-    }
-    pub(crate) fn take_skill_catalog_reply(
-        &mut self,
-    ) -> Option<Result<SkillCatalogResponse, cate_protocol::RpcError>> {
-        self.skill_catalog_requests.take_result()
-    }
-    pub(crate) fn cancel_skill_catalog(&mut self) {
-        self.skill_catalog_requests.cancel();
-    }
-    pub(crate) fn request_skill_catalog_mutation(
-        &mut self,
-        mutation: SkillCatalogMutation,
-    ) -> bool {
-        self.agent_notification_connection().is_some()
-            && self.skill_catalog_mutations.queue(mutation)
-    }
-    pub(crate) fn take_skill_catalog_mutation_reply(
-        &mut self,
-    ) -> Option<Result<SkillCatalogMutationResponse, cate_protocol::RpcError>> {
-        self.skill_catalog_mutations.take_result()
-    }
-    pub(crate) fn request_skill_sources(&mut self, command: SkillSourceCommand) -> bool {
-        self.skill_source_requests.queue(command)
-    }
     pub(crate) fn request_direct_access(&mut self, command: DirectAccessCommand) -> bool {
         if self.core.state() != cate_client::DocumentConnectionState::Live {
             return false;
@@ -1326,11 +1280,6 @@ impl LocalDocumentSession {
     }
     pub(crate) fn cancel_direct_access(&mut self) {
         self.direct_access_requests.cancel();
-    }
-    pub(crate) fn take_skill_source_reply(
-        &mut self,
-    ) -> Option<Result<SkillSourceResponse, cate_protocol::RpcError>> {
-        self.skill_source_requests.take_result()
     }
     pub(crate) fn agent_review(&mut self) -> &mut cate_client::AgentReviewConnection {
         &mut self.agent_review
@@ -2615,11 +2564,6 @@ impl LocalDocumentSession {
                         saved.request_expired(origin.id);
                     }
                 }
-                RequestOwner::SkillCatalog => self.skill_catalog_requests.expire(origin.id),
-                RequestOwner::SkillCatalogMutation => {
-                    self.skill_catalog_mutations.expire(origin.id)
-                }
-                RequestOwner::SkillSources => self.skill_source_requests.expire(origin.id),
                 RequestOwner::DirectAccess => self.direct_access_requests.expire(origin.id),
                 RequestOwner::AgentNotifications => self.agent_notifications.expire(origin.id, now),
                 RequestOwner::WorkspaceWarnings => {
@@ -2842,9 +2786,6 @@ impl LocalDocumentSession {
         self.power_requests = PowerRequests::default();
         self.lifetime_requests = LifetimeRequests::default();
         self.workspace_settings_requests = WorkspaceSettingsRequests::default();
-        self.skill_catalog_requests = SkillCatalogRequests::default();
-        self.skill_catalog_mutations.disconnect();
-        self.skill_source_requests = SkillSourceRequests::default();
         self.direct_access_requests = DirectAccessRequests::default();
         self.agent_notifications = AgentNotificationRequests::default();
         self.workspace_warnings = WorkspaceWarningRequests::default();
@@ -3084,15 +3025,6 @@ impl LocalDocumentSession {
             }
             while let Some(message) = self.workspace_settings_requests.take_request() {
                 self.queue_control(RequestOwner::WorkspaceSettings, message)?;
-            }
-            while let Some(message) = self.skill_catalog_requests.take_request() {
-                self.queue_control(RequestOwner::SkillCatalog, message)?;
-            }
-            while let Some(message) = self.skill_catalog_mutations.take_request() {
-                self.queue_control(RequestOwner::SkillCatalogMutation, message)?;
-            }
-            while let Some(message) = self.skill_source_requests.take_request() {
-                self.queue_control(RequestOwner::SkillSources, message)?;
             }
             while let Some(message) = self.direct_access_requests.take_request() {
                 self.queue_control(RequestOwner::DirectAccess, message)?;
@@ -3587,18 +3519,6 @@ impl LocalDocumentSession {
                         self.workspace_settings_requests.receive(origin.id, reply);
                         Ok(DocumentTransportProgress::Received)
                     }
-                    RequestOwner::SkillCatalog=>{
-                        self.skill_catalog_requests.receive(origin.id, reply);
-                        Ok(DocumentTransportProgress::Received)
-                    }
-                    RequestOwner::SkillCatalogMutation=>{
-                        self.skill_catalog_mutations.receive(origin.id, reply);
-                        Ok(DocumentTransportProgress::Received)
-                    }
-                    RequestOwner::SkillSources=>{
-                        self.skill_source_requests.receive(origin.id, reply);
-                        Ok(DocumentTransportProgress::Received)
-                    }
                     RequestOwner::DirectAccess=>{
                         self.direct_access_requests.receive(origin.id, reply);
                         Ok(DocumentTransportProgress::Received)
@@ -3858,42 +3778,6 @@ fn send_bulk(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn skill_catalog_mutation_remains_owned_when_canceling_a_catalog_read() {
-        use cate_model::AgentProvider;
-        use cate_protocol::skill_rpc as rpc;
-
-        let mut session = LocalDocumentSession::new(ClientId::new("catalog-fixture").unwrap());
-        assert!(session.request_skill_catalog(SkillCatalogCommand::Refresh));
-        assert!(session.skill_catalog_requests.take_request().is_some());
-
-        let target = rpc::BundledSkillTarget {
-            id: "cate/fixture".into(),
-            provider: AgentProvider::Codex,
-        };
-        assert!(
-            session
-                .skill_catalog_mutations
-                .queue(SkillCatalogMutation::RemoveBundled(target))
-        );
-        assert!(session.skill_catalog_mutations.take_request().is_some());
-
-        session.cancel_skill_catalog();
-        assert_eq!(
-            session.skill_catalog_requests.take_request(),
-            Some(Message::Cancel { id: 1 })
-        );
-        assert_eq!(session.skill_catalog_mutations.take_request(), None);
-        let removed = rpc::BundledSkillRemoval::Removed;
-        session
-            .skill_catalog_mutations
-            .receive(1, rpc::RemoveBundled::reply(&removed).unwrap());
-        assert_eq!(
-            session.take_skill_catalog_mutation_reply(),
-            Some(Ok(SkillCatalogMutationResponse::RemovedBundled(removed)))
-        );
-    }
 
     fn request(id: u64) -> Message {
         Message::Request {

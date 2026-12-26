@@ -1,7 +1,7 @@
 //! The Cate API policy callers are admitted under.
-//! `cliEnabled` turns the CLI on and `cliControlEnabled` allows control
-//! commands on top of it. A command that needs more declares an opt-in, a
-//! switch of its own that is off unless the person turns it on.
+//! `cliEnabled` is the one switch over what agents can do with Cate. A command
+//! that needs more declares an opt-in, a switch of its own that is off unless
+//! the person turns it on.
 
 use cate_model::settings::SettingsTable;
 use serde_json::{Map, Value};
@@ -22,10 +22,7 @@ pub enum ApiOptIn {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CliPolicy {
     pub enabled: bool,
-    pub control: bool,
     pub passwords: bool,
-    /// Whether the bundled CLI skill is installed into the workspace.
-    pub skills: bool,
 }
 
 impl CliPolicy {
@@ -55,27 +52,22 @@ impl CliPolicy {
             .collect()
     }
 
-    fn fields(&mut self) -> [(&'static str, &mut bool); 4] {
+    fn fields(&mut self) -> [(&'static str, &mut bool); 2] {
         [
             ("cliEnabled", &mut self.enabled),
-            ("cliControlEnabled", &mut self.control),
             ("cliBrowserPasswordsEnabled", &mut self.passwords),
-            ("cliSkillInstallEnabled", &mut self.skills),
         ]
     }
 
-    pub fn allows(&self, access: ApiAccess, opt_in: Option<ApiOptIn>) -> bool {
-        self.denial(access, opt_in).is_none()
+    pub fn allows(&self, opt_in: Option<ApiOptIn>) -> bool {
+        self.denial(opt_in).is_none()
     }
 
     /// Why this policy refuses a command, naming the setting that would
     /// allow it, or `None` when it is allowed.
-    pub fn denial(&self, access: ApiAccess, opt_in: Option<ApiOptIn>) -> Option<&'static str> {
+    pub fn denial(&self, opt_in: Option<ApiOptIn>) -> Option<&'static str> {
         if !self.enabled {
             return Some(CLI_DISABLED_MESSAGE);
-        }
-        if access == ApiAccess::Control && !self.control {
-            return Some(CLI_CONTROL_DISABLED_MESSAGE);
         }
         match opt_in {
             Some(ApiOptIn::BrowserPasswords) if !self.passwords => {
@@ -86,10 +78,7 @@ impl CliPolicy {
     }
 }
 
-/// The denial when the master Command-line control setting is off.
+/// The denial while agents cannot control Cate.
 pub const CLI_DISABLED_MESSAGE: &str =
-    "cli-disabled: enable Command-line control (cate CLI) in Cate Settings → CLI";
-pub const CLI_CONTROL_DISABLED_MESSAGE: &str =
-    "cli-control-disabled: enable Allow control in Cate Settings → CLI";
-pub const BROWSER_PASSWORDS_DISABLED_MESSAGE: &str =
-    "browser-passwords-disabled: enable Browser passwords in Cate Settings → CLI";
+    "cli-disabled: turn on “Agents can control Cate” in Cate Settings → Agents";
+pub const BROWSER_PASSWORDS_DISABLED_MESSAGE: &str = "browser-passwords-disabled: turn on “Agents can use saved passwords” in Cate Settings → Agents";

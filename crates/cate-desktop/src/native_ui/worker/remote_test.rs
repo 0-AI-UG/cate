@@ -646,10 +646,7 @@ exec /bin/cat "${0%/*}/$asset"
         );
         assert!(matches!(screen.screen, Screen::Opening { .. }));
         let install = screen.machine_install.unwrap().shown();
-        assert_eq!(
-            install.label.as_deref(),
-            Some("Sending the Cate runtime to fixture")
-        );
+        assert_eq!(install.label.as_deref(), Some("Sending Cate to fixture"));
         assert!(install.share.is_some_and(|share| share > 0.0));
         return;
     }

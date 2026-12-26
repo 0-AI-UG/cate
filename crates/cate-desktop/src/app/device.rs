@@ -562,23 +562,6 @@ impl DesktopWorkspaces {
             .map_err(io::Error::other)?
     }
 
-    /// Whether new canvas panels wait for a picked spot (Settings › Canvas).
-    pub async fn canvas_placement_picker(&self) -> io::Result<bool> {
-        let directory = self.data.device.clone();
-        tokio::task::spawn_blocking(move || super::canvas_preferences::placement_picker(&directory))
-            .await
-            .map_err(io::Error::other)?
-    }
-
-    pub async fn toggle_canvas_placement_picker(&self) -> io::Result<bool> {
-        let directory = self.data.device.clone();
-        tokio::task::spawn_blocking(move || {
-            super::canvas_preferences::toggle_placement_picker(&directory)
-        })
-        .await
-        .map_err(io::Error::other)?
-    }
-
     pub async fn canvas_grid_style(&self) -> io::Result<super::CanvasGridStyle> {
         let directory = self.data.device.clone();
         tokio::task::spawn_blocking(move || super::canvas_preferences::grid_style(&directory))
@@ -791,14 +774,14 @@ impl DesktopWorkspaces {
         let turn = timeout_at(deadline, setup.turn()).await.map_err(|_| {
             io::Error::new(
                 io::ErrorKind::TimedOut,
-                "Another window is still setting up this machine",
+                "Another window is still setting up this computer",
             )
         })?;
         if host.target.as_deref() != Some(self.pins.target()) {
             let target = host.target.as_deref().ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::Unsupported,
-                    "Unsupported SSH machine platform",
+                    "Unsupported SSH computer platform",
                 )
             })?;
             let (catalog, assets) = catalog
@@ -1012,7 +995,7 @@ impl DesktopWorkspaces {
                     if resume.is_some() {
                         return Err(io::Error::new(
                             io::ErrorKind::Unsupported,
-                            "start the workspace on its runtime host",
+                            "start the workspace on its computer",
                         )
                         .into());
                     }
@@ -1364,7 +1347,7 @@ impl DesktopWorkspaceConnection {
             Self::Machine(workspace) => workspace.decide_busy_update(prompt, approved),
             Self::Direct(_) => Err(io::Error::new(
                 io::ErrorKind::Unsupported,
-                "runtime updates belong to its host",
+                "updates of Cate belong to its computer",
             )),
         }
     }

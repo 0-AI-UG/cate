@@ -21,6 +21,7 @@ mod files;
 mod handlers;
 mod input;
 mod load;
+mod logins;
 mod opened;
 mod pdf;
 mod popup;
@@ -30,6 +31,7 @@ pub(super) use devtools::{Evaluated, pixels};
 pub(super) use downloads::{cancel as cancel_download, list as downloads, save_in};
 pub(super) use input::Pressed;
 pub(super) use load::Icon;
+pub(super) use logins::LoginAnswer;
 pub(super) use opened::take as take_opened;
 pub(super) use pdf::{PdfAnswer, PdfDone};
 pub(super) use requests::next_request;
@@ -78,6 +80,7 @@ pub(super) struct Page {
     state: RefCell<State>,
     requests: RefCell<requests::Requests>,
     devtools: RefCell<devtools::DevTools>,
+    logins: RefCell<logins::Logins>,
     keys: RefCell<input::Keys>,
     popup: RefCell<popup::Popup>,
     lent: RefCell<Option<files::Lent>>,
@@ -186,6 +189,7 @@ pub(super) fn page(key: u64) -> Rc<Page> {
                     state: RefCell::default(),
                     requests: RefCell::default(),
                     devtools: RefCell::default(),
+                    logins: RefCell::default(),
                     keys: RefCell::default(),
                     popup: RefCell::default(),
                     lent: RefCell::default(),
@@ -557,6 +561,8 @@ impl Page {
                 if hidden {
                     host.was_hidden(1);
                 }
+                self.listen();
+                self.watch_logins(None);
             }
         }
     }
@@ -628,6 +634,10 @@ impl Page {
         self.wanted(navigation)?;
         let mut state = self.state();
         state.told = false;
+        let (login, submitted) = {
+            let mut logins = self.logins.borrow_mut();
+            (logins.focus(), logins.take_submitted())
+        };
         Ok(PageState {
             cursor: state.cursor.into(),
             request: self.requests.borrow().request(),
@@ -638,6 +648,8 @@ impl Page {
             },
             opened: opened::waiting(&state.opened),
             closed: state.closed,
+            login,
+            submitted,
         })
     }
 }

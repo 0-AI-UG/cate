@@ -132,7 +132,7 @@ pub(super) fn key_bindings() -> Vec<KeyBinding> {
         ),
         KeyBinding::new("alt-cmd-w", canvas(CanvasCommand::OpenWorktreeMenu), None),
         KeyBinding::new("alt-cmd-k", RunCommand(ShellCommand::ToggleKeepAwake), None),
-        KeyBinding::new("alt-cmd-s", RunCommand(ShellCommand::Skills), None),
+        KeyBinding::new("alt-cmd-s", canvas(CanvasCommand::OpenSkillsMenu), None),
         KeyBinding::new("cmd-n", canvas(CanvasCommand::NewFilesPanel), None),
         KeyBinding::new("cmd-t", canvas(CanvasCommand::NewTerminal), None),
         KeyBinding::new("shift-cmd-b", canvas(CanvasCommand::NewBrowser), None),
@@ -240,7 +240,7 @@ pub(super) fn install_window_actions(cx: &mut App) {
             });
             if let Some((window, view)) = shown {
                 let _ = window.update(cx, |_, window, cx| {
-                    view.update(cx, |view, cx| view.open_settings(SettingsPage::Browser, cx));
+                    view.update(cx, |view, cx| view.open_settings(SettingsPage::Tools, cx));
                     window.activate_window();
                 });
             }

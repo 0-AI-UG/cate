@@ -32,9 +32,9 @@ impl std::fmt::Display for TerminalConnectionIssue {
             Self::StaleScreen => "The terminal changed. Try again.",
             Self::Capacity => "The terminal is busy. Try again.",
             Self::IdExhausted => "The terminal connection ran out of request IDs.",
-            Self::MalformedReply => "The runtime sent an invalid terminal reply.",
-            Self::DeadlineExceeded => "The runtime did not answer in time.",
-            Self::Remote(error) => return write!(f, "The runtime refused: {}", error.message),
+            Self::MalformedReply => "The computer sent an invalid terminal reply.",
+            Self::DeadlineExceeded => "The computer did not answer in time.",
+            Self::Remote(error) => return write!(f, "The computer refused: {}", error.message),
         })
     }
 }

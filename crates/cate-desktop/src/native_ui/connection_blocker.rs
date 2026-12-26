@@ -173,7 +173,7 @@ impl WorkspacesView {
             let restoring = folder.clone();
             Status {
                 title: "Could not start".into(),
-                message: Some("The runtime did not start.".into()),
+                message: Some("Cate did not start.".into()),
                 actions: vec![
                     StatusAction::new(
                         "workspace-restore-engine",
@@ -417,7 +417,7 @@ impl WorkspacesView {
         let (folder, request) = (folder.clone(), control.request);
         let all = control.every_workspace;
         Status {
-            title: "Update workspace runtime".into(),
+            title: "Update Cate".into(),
             message: Some(self.snapshot.history.name(&folder)),
             lines: vec![
                 control.versions(),

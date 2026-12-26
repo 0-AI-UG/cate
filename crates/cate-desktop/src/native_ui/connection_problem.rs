@@ -91,7 +91,7 @@ pub(super) fn describe(problem: &ConnectionProblem, workspace: &DesktopWorkspace
             detail,
         } => view(
             "Connection refused",
-            "The workspace runtime refused this connection.".into(),
+            "The computer refused this connection.".into(),
             detail,
         ),
         ConnectionProblem::Failed { detail, .. } => unclear(detail),
@@ -101,11 +101,11 @@ pub(super) fn describe(problem: &ConnectionProblem, workspace: &DesktopWorkspace
             quarantined,
         } => view(
             "Workspace history missing",
-            "The workspace runtime no longer holds changes it saved for this window. Cate kept this window's unsent changes and will not send them until the runtime holds that history again.".into(),
+            "The computer no longer holds changes it saved for this window. Cate kept this window's unsent changes and will not send them until the computer holds that history again.".into(),
             &format!(
-                "Saved through change {retained_through}; the runtime offers changes through {offered_through}.{}",
+                "Saved through change {retained_through}; the computer offers changes through {offered_through}.{}",
                 if *quarantined {
-                    " The runtime preserved an unreadable workspace document."
+                    " The computer preserved an unreadable workspace document."
                 } else {
                     ""
                 }
@@ -134,7 +134,7 @@ pub(super) fn describe(problem: &ConnectionProblem, workspace: &DesktopWorkspace
         }
         ConnectionProblem::IdentityRetired { uncertain } => view(
             "Unconfirmed workspace changes",
-            "The workspace runtime retired this window before confirming its changes. Cate kept them because their outcome cannot be proven.".into(),
+            "The computer retired this window before confirming its changes. Cate kept them because their outcome cannot be proven.".into(),
             &format!(
                 "{uncertain} unconfirmed {}.",
                 if *uncertain == 1 { "change" } else { "changes" }
@@ -145,14 +145,11 @@ pub(super) fn describe(problem: &ConnectionProblem, workspace: &DesktopWorkspace
 
 fn could_not_reach(paired: bool, reason: Option<&str>, detail: &str) -> ProblemView {
     let (title, message) = match (paired, reason) {
-        (false, None) => ("Could not start", "The runtime did not start.".into()),
-        (false, Some(reason)) => (
-            "Could not start",
-            format!("The runtime did not start: {reason}."),
-        ),
+        (false, None) => ("Could not start", "Cate did not start.".into()),
+        (false, Some(reason)) => ("Could not start", format!("Cate did not start: {reason}.")),
         (true, None) => (
             "Not reachable",
-            "Its machine may be off or offline.".to_owned(),
+            "The computer may be off or offline.".to_owned(),
         ),
         (true, Some(reason)) => ("Not reachable", format!("{reason}.")),
     };
@@ -262,11 +259,11 @@ mod tests {
             explanation: None,
         };
         for (workspace, title, message) in [
-            (folder(), "Could not start", "The runtime did not start."),
+            (folder(), "Could not start", "Cate did not start."),
             (
                 paired(),
                 "Not reachable",
-                "Its machine may be off or offline.",
+                "The computer may be off or offline.",
             ),
         ] {
             let view = describe(&refused, &workspace);
@@ -284,10 +281,7 @@ mod tests {
             explanation: Some(reason),
         };
         let view = describe(&explained("box could not be found.".into()), &folder());
-        assert_eq!(
-            view.message,
-            "The runtime did not start: box could not be found."
-        );
+        assert_eq!(view.message, "Cate did not start: box could not be found.");
         assert_eq!(view.detail, None);
         // A long diagnostic is for the technical details.
         let long = "x".repeat(READABLE + 1);

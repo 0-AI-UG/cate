@@ -191,11 +191,11 @@ fn a_long_popup_scrolls_at_the_height_the_window_has_for_it() {
 #[test]
 fn a_new_panel_lands_where_its_ghost_shows_and_nowhere_else() {
     let mut app = App::start("toolbar-drop", &[], None);
-    app.open_settings("Device Layout settings", "Canvas");
+    app.open_settings("Input");
     app.click("AXCheckBox", "Snap to grid");
     app.wait_switches(&[("Snap to grid", true, true)]);
     app.key("escape");
-    app.wait_gone("AXButton", "Device Layout settings");
+    app.wait_gone("AXWindow", "Settings");
     app.key("c");
     let button = app.wait_element("AXButton", "Add Files Panel").center();
     // Snapped to the grid: a few points further show the same place.

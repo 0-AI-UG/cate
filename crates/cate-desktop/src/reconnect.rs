@@ -1399,6 +1399,33 @@ impl LocalReconnectSession {
             .await
     }
 
+    pub async fn browser_password_offer(
+        &mut self,
+        draft: cate_protocol::browser_password_rpc::LoginDraft,
+    ) -> Result<cate_protocol::browser_password_rpc::SaveOffer, DocumentTransportError> {
+        use cate_protocol::browser_password_rpc::Offer;
+        self.session.runtime_request::<Offer>(&draft).await
+    }
+
+    pub async fn save_browser_password(
+        &mut self,
+        draft: cate_protocol::browser_password_rpc::LoginDraft,
+    ) -> Result<(), DocumentTransportError> {
+        use cate_protocol::browser_password_rpc::Save;
+        self.session.runtime_request::<Save>(&draft).await.map(drop)
+    }
+
+    pub async fn never_save_browser_password(
+        &mut self,
+        url: String,
+    ) -> Result<(), DocumentTransportError> {
+        use cate_protocol::browser_password_rpc::{LoginPage, Never};
+        self.session
+            .runtime_request::<Never>(&LoginPage { url })
+            .await
+            .map(drop)
+    }
+
     pub async fn browser_password_for_fill(
         &mut self,
         login: &cate_protocol::browser_password_rpc::SavedLogin,
@@ -2274,101 +2301,6 @@ impl LocalReconnectSession {
             .await
     }
 
-    pub async fn skill_catalog(
-        &mut self,
-        request: &cate_protocol::skill_rpc::SkillCatalogRequest,
-    ) -> Result<cate_protocol::skill_rpc::SkillCatalogPage, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::skill_rpc::Catalog>(request)
-            .await
-    }
-
-    pub fn request_skill_catalog(&mut self, command: crate::SkillCatalogCommand) -> bool {
-        matches!(self.state(), ReconnectState::Live { .. })
-            && self.session.request_skill_catalog(command)
-    }
-
-    pub fn take_skill_catalog_reply(
-        &mut self,
-    ) -> Option<Result<crate::SkillCatalogResponse, cate_protocol::RpcError>> {
-        self.session.take_skill_catalog_reply()
-    }
-
-    pub fn cancel_skill_catalog(&mut self) {
-        self.session.cancel_skill_catalog();
-    }
-
-    pub fn request_skill_catalog_mutation(
-        &mut self,
-        mutation: crate::SkillCatalogMutation,
-    ) -> bool {
-        matches!(self.state(), ReconnectState::Live { .. })
-            && self.session.request_skill_catalog_mutation(mutation)
-    }
-
-    pub fn take_skill_catalog_mutation_reply(
-        &mut self,
-    ) -> Option<Result<crate::SkillCatalogMutationResponse, cate_protocol::RpcError>> {
-        self.session.take_skill_catalog_mutation_reply()
-    }
-
-    pub async fn refresh_skill_catalog(
-        &mut self,
-    ) -> Result<cate_protocol::skill_rpc::CatalogRefresh, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::skill_rpc::RefreshCatalog>(&())
-            .await
-    }
-
-    pub async fn preview_skill(
-        &mut self,
-        request: &cate_protocol::skill_rpc::SkillPreviewRequest,
-    ) -> Result<cate_protocol::skill_rpc::SkillPreview, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::skill_rpc::Preview>(request)
-            .await
-    }
-
-    pub async fn install_catalog_skill(
-        &mut self,
-        target: &cate_protocol::skill_rpc::CatalogSkillTarget,
-    ) -> Result<cate_protocol::skill_rpc::CatalogSkillInstallation, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::skill_rpc::InstallCatalog>(target)
-            .await
-    }
-
-    pub async fn update_catalog_skill(
-        &mut self,
-        target: &cate_protocol::skill_rpc::CatalogSkillTarget,
-    ) -> Result<cate_protocol::skill_rpc::CatalogSkillInstallation, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::skill_rpc::UpdateCatalog>(target)
-            .await
-    }
-
-    pub async fn remove_catalog_skill(
-        &mut self,
-        target: &cate_protocol::skill_rpc::InstalledCatalogSkill,
-    ) -> Result<cate_protocol::skill_rpc::BundledSkillRemoval, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::skill_rpc::RemoveCatalog>(target)
-            .await
-    }
-
-    pub async fn skill_sources(
-        &mut self,
-    ) -> Result<cate_protocol::skill_rpc::SkillSources, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::skill_rpc::Sources>(&())
-            .await
-    }
-
-    pub fn request_skill_sources(&mut self, command: crate::SkillSourceCommand) -> bool {
-        matches!(self.state(), ReconnectState::Live { .. })
-            && self.session.request_skill_sources(command)
-    }
-
     pub fn request_direct_access(&mut self, command: crate::DirectAccessCommand) -> bool {
         matches!(self.state(), ReconnectState::Live { .. })
             && self.session.request_direct_access(command)
@@ -2384,102 +2316,6 @@ impl LocalReconnectSession {
     /// request already committed by the runtime retains its authoritative effect.
     pub fn cancel_direct_access(&mut self) {
         self.session.cancel_direct_access();
-    }
-
-    pub fn take_skill_source_reply(
-        &mut self,
-    ) -> Option<Result<crate::SkillSourceResponse, cate_protocol::RpcError>> {
-        self.session.take_skill_source_reply()
-    }
-
-    pub async fn add_skill_source(
-        &mut self,
-        request: &cate_protocol::skill_rpc::SkillSourceSpec,
-    ) -> Result<cate_protocol::skill_rpc::SkillSource, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::skill_rpc::AddSource>(request)
-            .await
-    }
-
-    pub async fn remove_skill_source(
-        &mut self,
-        request: &cate_protocol::skill_rpc::RemoveSkillSource,
-    ) -> Result<bool, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::skill_rpc::RemoveSource>(request)
-            .await
-    }
-
-    pub async fn refresh_skill_source(
-        &mut self,
-        request: &cate_protocol::skill_rpc::RefreshSkillSource,
-    ) -> Result<u32, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::skill_rpc::RefreshSource>(request)
-            .await
-    }
-
-    pub async fn bundled_skills(
-        &mut self,
-        request: &cate_protocol::skill_rpc::BundledSkillRequest,
-    ) -> Result<cate_protocol::skill_rpc::BundledSkillPage, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::skill_rpc::Bundled>(request)
-            .await
-    }
-
-    pub async fn read_bundled_skill(
-        &mut self,
-        request: &cate_protocol::skill_rpc::BundledSkillFileRequest,
-    ) -> Result<cate_protocol::skill_rpc::BundledSkillChunk, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::skill_rpc::ReadBundled>(request)
-            .await
-    }
-
-    pub async fn install_bundled_skill(
-        &mut self,
-        request: &cate_protocol::skill_rpc::BundledSkillTarget,
-    ) -> Result<cate_protocol::skill_rpc::BundledSkillInstallation, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::skill_rpc::InstallBundled>(request)
-            .await
-    }
-
-    pub async fn adopt_legacy_bundled_skill(
-        &mut self,
-        request: &cate_protocol::skill_rpc::BundledSkillTarget,
-    ) -> Result<cate_protocol::skill_rpc::AdoptedBundledSkill, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::skill_rpc::AdoptLegacyBundled>(request)
-            .await
-    }
-
-    pub async fn update_bundled_skill(
-        &mut self,
-        request: &cate_protocol::skill_rpc::BundledSkillTarget,
-    ) -> Result<cate_protocol::skill_rpc::BundledSkillInstallation, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::skill_rpc::UpdateBundled>(request)
-            .await
-    }
-
-    pub async fn remove_bundled_skill(
-        &mut self,
-        request: &cate_protocol::skill_rpc::BundledSkillTarget,
-    ) -> Result<cate_protocol::skill_rpc::BundledSkillRemoval, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::skill_rpc::RemoveBundled>(request)
-            .await
-    }
-
-    pub async fn sync_worktree_skill(
-        &mut self,
-        request: &cate_protocol::skill_rpc::WorktreeSkillRequest,
-    ) -> Result<cate_protocol::skill_rpc::WorktreeSkillSync, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::skill_rpc::SyncWorktree>(request)
-            .await
     }
 
     pub async fn poll_agent_conversation(

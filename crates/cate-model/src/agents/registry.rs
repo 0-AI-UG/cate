@@ -1,10 +1,10 @@
 use serde::{Deserialize, Serialize};
 
+/// Whether an agent CLI works with Cate (its hooks).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AgentHookMode {
     #[default]
-    Auto,
     On,
     Off,
 }

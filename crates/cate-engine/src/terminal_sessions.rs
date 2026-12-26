@@ -2132,8 +2132,7 @@ mod tests {
                     .await
                     .unwrap();
                 let mut policy = settings.view().cli_policy();
-                policy.enabled = true;
-                policy.control = control;
+                policy.enabled = control;
                 settings.set_cli_policy(&policy).await;
                 let sessions = if configured {
                     let shell = crate::TerminalShellProfile {

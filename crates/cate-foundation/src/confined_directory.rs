@@ -821,6 +821,23 @@ impl ConfinedDirectory {
         })
     }
 
+    /// As `read_canonical`, but hands out the open file, so that a caller
+    /// reads only the parts it needs of one of any size.
+    pub fn open_canonical(&self, path: &Path) -> io::Result<(PathBuf, File)> {
+        self.validate_capture_path(path)?;
+        self.validate_root()?;
+        let canonical = self.canonical_path(path)?;
+        let file = self.open_unaliased_file(&canonical)?;
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "read requires a regular file",
+            ));
+        }
+        self.validate_root()?;
+        Ok((canonical, file))
+    }
+
     /// `path` with its aliases resolved inside the capability.
     pub fn canonical(&self, path: &Path) -> io::Result<PathBuf> {
         self.validate_root()?;

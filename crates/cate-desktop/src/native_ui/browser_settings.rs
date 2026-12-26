@@ -1,4 +1,4 @@
-//! Settings > Browser: where links open, and the proxy of this device.
+//! Settings > Advanced: the browser's proxy of this device.
 
 use super::{
     WorkspacesView,
@@ -16,7 +16,7 @@ use gpui_kit::{
     prelude::*,
 };
 
-const PROXY: &str = "Local workspaces use your system proxy when empty. Supports authenticated HTTP/HTTPS proxies, SOCKS proxies, PAC URLs (.pac or pac+https://\u{2026}), and ;bypass= lists. Remote workspaces support HTTP proxy URLs only.";
+const PROXY: &str = "Workspaces on this computer use its system proxy when empty. Supports authenticated HTTP/HTTPS proxies, SOCKS proxies, PAC URLs (.pac or pac+https://\u{2026}), and ;bypass= lists. Workspaces on other computers support HTTP proxy URLs only.";
 
 /// The proxy's text, rebuilt when the setting changes from elsewhere.
 pub(super) struct ProxyInput {
@@ -63,7 +63,8 @@ impl WorkspacesView {
         self.request(Request::SaveBrowserPreferences(changed), cx);
     }
 
-    pub(super) fn browser_page(
+    /// The Advanced page: the browser's proxy of this device.
+    pub(super) fn advanced_page(
         snapshot: &Snapshot,
         input: &mut Option<ProxyInput>,
         window: &mut Window,
@@ -83,25 +84,14 @@ impl WorkspacesView {
             None => PROXY.to_owned(),
         };
         div()
-            .flex()
-            .flex_col()
             .child(design::setting_row(
-                "Open links",
-                Some(
-                    "Where a web link opens when you \u{2318}-click it in a terminal. \u{21e7}\u{2318}-click always uses the system browser."
-                        .into(),
-                ),
-                Self::link_open_select(super::terminal_settings::current(cx).link_open_target, cx),
-                cx,
-            ))
-            .child(design::setting_row(
-                "Proxy",
+                "Browser proxy",
                 Some(description.into()),
                 div().w(ui_px(260.0)).child(
                     Input::new(&input.input)
                         .small()
                         .id("browser-proxy")
-                        .aria_label("Proxy"),
+                        .aria_label("Browser proxy"),
                 ),
                 cx,
             ))

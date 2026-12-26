@@ -39,7 +39,7 @@ impl WorkspaceCanvas {
                 .collect(),
         };
         let setup = MenuRow::new("canvas-agent-setup", "Set up agents", |_, window, cx| {
-            window.dispatch_action(Box::new(OpenSettingsPage(SettingsPage::Providers)), cx);
+            window.dispatch_action(Box::new(OpenSettingsPage(SettingsPage::Agents)), cx);
         })
         .icon(design::RowIcon::Glyph(Glyph::Settings2));
         vec![agents, vec![setup]]

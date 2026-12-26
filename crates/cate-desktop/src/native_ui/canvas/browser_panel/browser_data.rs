@@ -2,7 +2,10 @@
 //! legacy panel: the star, the Downloads popover, the History tab and the
 //! Passwords tab.
 
-use super::{AddressEdit, BrowserAddresses, WorkspaceCanvas};
+use super::{
+    AddressEdit, BrowserAddresses, WorkspaceCanvas,
+    passwords::{self, PasswordsForm},
+};
 use crate::native_ui::{
     browser_downloads::{
         AfterSave, DownloadAction, LocalDownload, download_directory, format_bytes,
@@ -11,7 +14,7 @@ use crate::native_ui::{
     browser_session::{BrowserBookmarkTarget, BrowserData},
     browser_tabs,
     design::{ActiveCateTheme, Glyph, Palette, Tipped, icon, icon_button, metrics, ui_px},
-    saved_passwords::{self, SavedPasswordsIntent, SavedPasswordsScreen},
+    saved_passwords::{SavedPasswordsIntent, SavedPasswordsScreen},
     worker::{BrowserIntent, Request},
 };
 use cate_client::HistoryChange;
@@ -45,6 +48,7 @@ pub(in crate::native_ui) struct BrowserChrome {
     pub(in crate::native_ui) addresses: BrowserAddresses,
     pub(super) data: Arc<BrowserData>,
     passwords: Arc<SavedPasswordsScreen>,
+    pub(in crate::native_ui) password_form: PasswordsForm,
     /// What this canvas last asked the worker for.
     history_query: Option<String>,
     passwords_open: bool,
@@ -243,6 +247,10 @@ impl WorkspaceCanvas {
             self.browser_intent(BrowserIntent::ShowHistory(history));
         }
         let chrome = &mut self.browser_chrome;
+        if !passwords {
+            // A typed password does not outlive the page it was typed on.
+            chrome.password_form = PasswordsForm::default();
+        }
         if chrome.passwords_open != passwords {
             chrome.passwords_open = passwords;
             let _ = self.requests.try_send(Request::SavedPasswords {
@@ -777,8 +785,9 @@ impl WorkspaceCanvas {
     }
 
     pub(super) fn render_passwords_page(&self, cx: &Context<Self>) -> AnyElement {
-        saved_passwords::render(
+        passwords::render(
             &self.browser_chrome.passwords,
+            &self.browser_chrome.password_form,
             &self.requests,
             &self.folder,
             cx,

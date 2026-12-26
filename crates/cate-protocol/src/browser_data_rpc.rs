@@ -1,3 +1,6 @@
+use crate::browser_password_rpc::{
+    MAX_PASSWORD_BYTES, MAX_USERNAME_BYTES, Secret, secure_login_origin,
+};
 use crate::{BulkHandle, DocumentSnapshot};
 use cate_model::{
     BrowserPanelState, BrowserTab, BrowserTabOperation, BrowserTitleLease, EpochId, PanelId,
@@ -401,6 +404,38 @@ pub struct PagePoint {
     deny_unknown_fields
 )]
 pub enum PageAction {
+    /// Fill a saved login into the sign-in form of `target`, or the one the
+    /// page shows. What a caller asks; the runtime turns it into `FindLogin`
+    /// and `FillLogin`, so that no password passes through the caller.
+    Login {
+        target: Option<PageTarget>,
+        username: Option<String>,
+    },
+    /// Fill a password into the sign-up form and save it as the site's
+    /// login. Without `password` the runtime makes one up.
+    Signup {
+        target: Option<PageTarget>,
+        username: String,
+        password: Option<Secret>,
+    },
+    /// The runtime's alone: which login field there is, and of which origin.
+    /// Its result is the JSON of a `LoginReply`.
+    FindLogin {
+        target: Option<PageTarget>,
+    },
+    /// The runtime's alone: fill the field `FindLogin` named.
+    FillLogin {
+        field: u64,
+        origin: String,
+        username: String,
+        password: Secret,
+    },
+    /// The runtime's alone: fill the empty password fields of the sign-up.
+    FillSignup {
+        target: Option<PageTarget>,
+        origin: String,
+        password: Secret,
+    },
     Back,
     Forward,
     Reload,
@@ -670,9 +705,51 @@ fn bounded_text(text: &str, max: usize) -> bool {
     (1..=max).contains(&text.len()) && !text.chars().any(char::is_control)
 }
 
+fn login_username(username: &str) -> bool {
+    username.len() <= MAX_USERNAME_BYTES && !username.chars().any(char::is_control)
+}
+
+fn login_password(password: &Secret) -> bool {
+    !password.0.is_empty() && password.0.len() <= MAX_PASSWORD_BYTES
+}
+
 impl PageAction {
     pub fn valid(&self) -> bool {
         match self {
+            Self::Login { target, username } => {
+                target.as_ref().is_none_or(PageTarget::valid)
+                    && username.as_deref().is_none_or(login_username)
+            }
+            Self::Signup {
+                target,
+                username,
+                password,
+            } => {
+                target.as_ref().is_none_or(PageTarget::valid)
+                    && !username.is_empty()
+                    && login_username(username)
+                    && password.as_ref().is_none_or(login_password)
+            }
+            Self::FindLogin { target } => target.as_ref().is_none_or(PageTarget::valid),
+            Self::FillLogin {
+                origin,
+                username,
+                password,
+                ..
+            } => {
+                secure_login_origin(origin).is_some()
+                    && login_username(username)
+                    && login_password(password)
+            }
+            Self::FillSignup {
+                target,
+                origin,
+                password,
+            } => {
+                target.as_ref().is_none_or(PageTarget::valid)
+                    && secure_login_origin(origin).is_some()
+                    && login_password(password)
+            }
             Self::Type { text } => {
                 (1..=MAX_PAGE_TYPE_BYTES).contains(&text.len())
                     && !text.chars().any(char::is_control)

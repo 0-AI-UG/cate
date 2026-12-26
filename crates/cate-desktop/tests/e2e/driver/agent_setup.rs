@@ -1,18 +1,7 @@
 //! Setting up agents from the canvas and from Settings.
 
-use super::{App, Element, MouseButton, MousePhase, fs};
+use super::{App, MouseButton, MousePhase, fs};
 use std::os::unix::fs::PermissionsExt;
-
-/// The elements with this label, from the top and then from the left.
-fn all(elements: &[Element], role: &str, label: &str) -> Vec<Element> {
-    let mut found: Vec<_> = elements
-        .iter()
-        .filter(|element| element.role == role && element.label == label)
-        .cloned()
-        .collect();
-    found.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
-    found
-}
 
 #[test]
 fn without_an_agent_the_launcher_leads_to_a_row_of_modes_for_each_agent() {
@@ -28,11 +17,18 @@ fn without_an_agent_the_launcher_leads_to_a_row_of_modes_for_each_agent() {
     }
     app.key("enter");
     app.wait_element("AXWindow", "Settings");
-    app.wait_element("AXButton", "Hide Agents");
+    app.wait_element("AXButton", "Close Settings");
     app.wait_text_shown("No agent CLI was found on this workspace's terminal PATH.");
 
     let elements = app.elements();
-    let modes = ["Auto", "On", "Off"].map(|mode| all(&elements, "AXButton", mode));
+    let toggles = agents.map(|agent| {
+        let label = format!("{agent} Cate integration");
+        let mut shown = elements.iter();
+        let toggle = shown.find(|element| element.role == "AXCheckBox" && element.label == label);
+        toggle
+            .unwrap_or_else(|| panic!("no toggle of {agent}"))
+            .clone()
+    });
     let names = agents.map(|agent| {
         let mut shown = elements.iter();
         let name = shown.find(|element| [&element.label, &element.value].contains(&&agent.into()));
@@ -46,19 +42,14 @@ fn without_an_agent_the_launcher_leads_to_a_row_of_modes_for_each_agent() {
         })
         .count();
     assert_eq!(captions, agents.len(), "one caption for each agent");
-    for (mode, buttons) in ["Auto", "On", "Off"].iter().zip(&modes) {
-        assert_eq!(buttons.len(), agents.len(), "{mode}");
-    }
-    for row in 0..agents.len() {
-        let [auto, on, off] = [&modes[0][row], &modes[1][row], &modes[2][row]];
-        assert!(auto.y == on.y && on.y == off.y, "{auto:?} {on:?} {off:?}");
-        assert!(auto.x < on.x && on.x < off.x);
+    for (row, toggle) in toggles.iter().enumerate() {
+        assert_eq!(toggle.value, "1", "{}: on unless turned off", agents[row]);
         assert!(
-            names[row] < auto.y + auto.height,
+            names[row] < toggle.y + toggle.height,
             "{} is above",
             agents[row]
         );
-        assert!(names.get(row + 1).is_none_or(|next| auto.y < *next));
+        assert!(names.get(row + 1).is_none_or(|next| toggle.y < *next));
     }
 }
 
@@ -75,8 +66,8 @@ fn sign_in_waits_behind_settings_until_its_terminal_is_opened() {
         fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
     });
     let home = app.fixture.root().join("home");
-    app.open_settings("Agents settings", "Agents");
-    app.wait_element("AXButton", "Hide Agents");
+    app.open_settings("Agents");
+    app.wait_element("AXButton", "Close Settings");
     app.click("AXButton", "Sign in");
     app.wait_for("the program that signs in", |_| {
         home.join("asked").exists().then_some(())
@@ -88,7 +79,7 @@ fn sign_in_waits_behind_settings_until_its_terminal_is_opened() {
     app.wait_gone("AXWindow", "Settings");
     app.click("AXButton", "New Tab");
     app.wait_element("AXGroup", "Open a surface");
-    app.open_settings("Agents settings", "Agents");
+    app.open_settings("Agents");
     app.click("AXButton", "Open setup terminal");
     app.wait_gone("AXWindow", "Settings");
     app.wait_for("the terminal to show", |app| {

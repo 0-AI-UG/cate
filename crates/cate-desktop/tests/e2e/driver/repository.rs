@@ -758,11 +758,11 @@ fn a_pull_request_opens_in_one_worktree_with_one_terminal() {
             elements.iter().any(shown).then_some(())
         });
     };
-    app.open_settings("Source control settings", "GitHub");
-    app.wait_element("AXButton", "Hide GitHub");
+    app.open_settings("Source control");
+    app.wait_element("AXButton", "Close Settings");
     shows_account(&mut app);
     app.key("escape");
-    app.wait_gone("AXButton", "Hide GitHub");
+    app.wait_gone("AXButton", "Close Settings");
 
     for _ in 0..2 {
         app.click("AXButton", "Repository");
@@ -793,6 +793,6 @@ fn a_pull_request_opens_in_one_worktree_with_one_terminal() {
     // The Repository dialog leads to the same account.
     app.click("AXButton", "Repository");
     app.click("AXButton", "GitHub settings");
-    app.wait_element("AXButton", "Hide GitHub");
+    app.wait_element("AXButton", "Close Settings");
     shows_account(&mut app);
 }
