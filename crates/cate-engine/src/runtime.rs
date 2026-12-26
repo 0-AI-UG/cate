@@ -15,11 +15,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Acquired local endpoint, not a running workspace service. The owner must hold
-/// this lease throughout service lifetime and resource shutdown.
+/// The lease on one workspace folder, not a running workspace service. The
+/// owner must hold it throughout service lifetime and resource shutdown.
 pub struct RuntimeEndpoint {
     paths: WorkspacePaths,
-    listener: LocalListener,
+    /// The folder's own socket, the present way in. A workspace the machine's
+    /// daemon opens has none: its connections are handed to it.
+    listener: Option<LocalListener>,
     epoch: EpochId,
     #[cfg(target_os = "macos")]
     bonjour_helper: Option<PathBuf>,
@@ -107,7 +109,7 @@ impl EngineConfig {
         let activity = registry.register(&self.runtime)?;
         Ok(RuntimeEndpoint {
             paths: self.runtime.clone(),
-            listener,
+            listener: Some(listener),
             epoch,
             #[cfg(target_os = "macos")]
             bonjour_helper: self.bonjour_helper.clone(),
@@ -171,7 +173,13 @@ impl RuntimeEndpoint {
     /// Accept an OS-user-verified connection. Protocol/device admission must
     /// still finish before dispatching any workspace operations.
     pub async fn accept(&self) -> io::Result<tokio::net::UnixStream> {
-        self.listener.accept().await
+        match &self.listener {
+            Some(listener) => listener.accept().await,
+            None => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "this workspace has no socket of its own",
+            )),
+        }
     }
 }
 

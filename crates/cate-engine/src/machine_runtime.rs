@@ -3,8 +3,10 @@
 //! the daemon's stop. One workspace is open on it for now.
 use crate::{
     DocumentTask, EngineConfig, LocalDeviceRegistry, LocalServeReport, RuntimeEndpoint,
+    server::Arrivals,
     workspace_runtime::{Driven, Hosting, Workspace},
 };
+use cate_protocol::runtime_rpc::RuntimeStopped;
 use std::{future::Future, io, sync::Arc, time::Duration};
 
 /// How long the runtime waits once its last client left on purpose: a beat
@@ -59,7 +61,8 @@ impl Machine {
     pub(crate) async fn serve(
         self,
         mut workspace: Workspace,
-        shutdown: impl Future<Output = ()>,
+        arrivals: Arrivals,
+        shutdown: impl Future<Output = Option<RuntimeStopped>>,
         idle_grace: Option<Duration>,
     ) -> io::Result<LocalServeReport> {
         let Self {
@@ -178,6 +181,7 @@ impl Machine {
         let mut idle_failure = None;
         let served = endpoint
             .serve_resources(
+                arrivals,
                 devices,
                 resources,
                 Some(callers),
@@ -185,7 +189,7 @@ impl Machine {
                 services,
                 async {
                     tokio::select! {
-                        () = shutdown => {},
+                        notice = shutdown => return notice,
                         _ = update_requested.changed() => return update_requested.borrow_and_update().clone(),
                         result = idle => { idle_failure = result.err(); },
                         ended = drivers.run(task) => { driven = ended; },

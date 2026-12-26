@@ -1,6 +1,7 @@
 use crate::{
     DocumentGuard, EngineConfig, LocalServeReport, RuntimeEndpoint,
     machine_runtime::Machine,
+    server::Arrivals,
     workspace_runtime::{Workspace, document_error},
 };
 use std::{future::Future, io, sync::Arc, time::Duration};
@@ -288,7 +289,13 @@ impl LocalRuntime {
             workspace,
             resume_stop: _,
         } = self;
-        machine.serve(workspace, shutdown, idle_grace).await
+        let shutdown = async {
+            shutdown.await;
+            None
+        };
+        machine
+            .serve(workspace, Arrivals::Socket, shutdown, idle_grace)
+            .await
     }
 }
 
