@@ -437,3 +437,22 @@ fn an_agent_signs_up_and_in_without_ever_seeing_the_password() {
     pages.agent_is_told("login --user bob", "Filled the saved login for bob");
     assert_eq!(pages.holds(), ("bob".to_owned(), "paper-clip".to_owned()));
 }
+
+/// Asks for a passkey in every way, with no time limit of its own.
+const PASSKEYS: &str = "<script>
+const challenge = new Uint8Array(32);
+const asked = (name, request) => request.then(() => say(name + ' answered'), e => say(`${name} ${e.name}`));
+asked('get', navigator.credentials.get({ publicKey: { challenge } }));
+asked('create', navigator.credentials.create({ publicKey: { challenge, rp: { name: 'x' },
+    user: { id: challenge, name: 'ann', displayName: 'Ann' },
+    pubKeyCredParams: [{ type: 'public-key', alg: -7 }] } }));
+PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().then(yes => say('platform ' + yes));
+</script>";
+
+#[test]
+fn a_page_that_asks_for_a_passkey_is_refused_at_once() {
+    let mut pages = Pages::open("page-passkeys", &[("/", PASSKEYS)]);
+    pages.hear_exactly("get NotAllowedError");
+    pages.hear_exactly("create NotAllowedError");
+    pages.hear_exactly("platform false");
+}

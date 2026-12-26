@@ -17,6 +17,7 @@ use std::{
 };
 
 const SCRIPT: &str = include_str!("logins.js");
+const NO_PASSKEYS: &str = include_str!("passkeys.js");
 const WORLD: &str = "cate-passwords";
 const BINDING: &str = "__cateLogin";
 /// Logins sent off and not yet told of.
@@ -138,6 +139,10 @@ impl Page {
             (
                 "Page.addScriptToEvaluateOnNewDocument",
                 json!({ "source": SCRIPT, "worldName": WORLD, "runImmediately": true }),
+            ),
+            (
+                "Page.addScriptToEvaluateOnNewDocument",
+                json!({ "source": NO_PASSKEYS, "runImmediately": true }),
             ),
             (
                 "Target.setAutoAttach",
