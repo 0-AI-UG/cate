@@ -89,12 +89,12 @@ async fn completes_driven_input_with_feedback(action: PageAction) -> bool {
 }
 
 #[tokio::test]
-#[ignore = "gap: browser-agent-cursor-feedback"]
 async fn an_applied_browser_click_publishes_native_cursor_and_click_feedback() {
     let feedback = tokio::time::timeout(
         Duration::from_secs(30),
         Box::pin(completes_driven_input_with_feedback(PageAction::Click {
             at: PagePoint { x: 80, y: 60 },
+            options: Default::default(),
         })),
     )
     .await
@@ -106,7 +106,6 @@ async fn an_applied_browser_click_publishes_native_cursor_and_click_feedback() {
 }
 
 #[tokio::test]
-#[ignore = "gap: browser-agent-cursor-feedback"]
 async fn applied_browser_typing_publishes_native_pointer_feedback() {
     let feedback = tokio::time::timeout(
         Duration::from_secs(30),

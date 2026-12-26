@@ -78,17 +78,19 @@ fn authenticated_ax_snapshot_preserves_the_reported_page_failure() {
             Reply::Ok(_)
         ));
         let cli = std::env::var_os("CATE_TEST_CLI").expect("inject the current Cate CLI");
-        let command = |action| {
+        let command = |action: &str| {
             let mut command = tokio::process::Command::new(&cli);
             command
-                .args(["browser", action, "--json", "--panel", browser.as_str()])
+                .arg("browser")
+                .args(action.split(' '))
+                .args(["--json", "--panel", browser.as_str()])
                 .env_clear()
                 .env("CATE_SOCKET", config.runtime.socket())
                 .env("CATE_TOKEN", token.as_str())
                 .kill_on_drop(true);
             command
         };
-        let tabs = command("tabs").output().await.unwrap();
+        let tabs = command("tab list").output().await.unwrap();
         assert!(
             tabs.status.success(),
             "live Browser tab query failed: {}",

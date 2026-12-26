@@ -192,7 +192,7 @@ impl DownloadSession {
         let endpoint = data.endpoint.clone();
         let id = id.to_owned();
         match capture
-            .publish_file(move || {
+            .publish_download_file(move || {
                 let _worker = worker;
                 let directory = downloads_directory(&endpoint).map_err(|_| storage_error())?;
                 let record = read_record(&directory, &id)

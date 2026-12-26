@@ -38,7 +38,8 @@ fn coordinate_driver_does_not_promote_selectors_or_observation_ids_to_viewport_p
     assert_eq!(
         point.action,
         PageAction::Click {
-            at: PagePoint { x: 20, y: 20 }
+            at: PagePoint { x: 20, y: 20 },
+            options: Default::default(),
         }
     );
     for action in [

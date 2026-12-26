@@ -1200,6 +1200,15 @@ impl LocalReconnectSession {
         }
         Ok(actual)
     }
+    /// The address that shows a workspace file in a Browser.
+    pub async fn serve_workspace_page(
+        &mut self,
+        path: &cate_protocol::file_rpc::FilePath,
+    ) -> Result<String, DocumentTransportError> {
+        self.session
+            .runtime_request::<cate_protocol::file_rpc::ServeUrl>(path)
+            .await
+    }
     pub async fn remove_workspace_entry(
         &mut self,
         request: &cate_protocol::file_rpc::RemoveEntryRequest,

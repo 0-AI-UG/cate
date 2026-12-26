@@ -363,6 +363,7 @@ impl Drivers {
         tokio::select! {
             () = text_buffers.drive_disk() => {},
             () = files.drive_disk_watches() => {},
+            () = files.drive_pages(trust.clone()) => {},
             () = bundled_skills.drive_catalog_worktrees(trust.clone()) => {},
             () = async {
                 // Without terminals nothing here could use a checkout.

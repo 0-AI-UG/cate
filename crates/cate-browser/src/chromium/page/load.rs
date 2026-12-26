@@ -144,6 +144,19 @@ impl Page {
         Ok(())
     }
 
+    /// Saves what `url` holds, as a link to a file does.
+    pub(in super::super) fn download(
+        &self,
+        navigation: u64,
+        url: &str,
+    ) -> Result<(), ProbeFrameStatus> {
+        self.wanted(navigation)?;
+        let host = self.browser().and_then(|browser| browser.host());
+        host.ok_or(ProbeFrameStatus::Unavailable)?
+            .start_download(Some(&url.into()));
+        Ok(())
+    }
+
     pub(in super::super) fn stop(&self, navigation: u64) -> Result<(), ProbeFrameStatus> {
         self.wanted(navigation)?;
         let mut state = self.state();

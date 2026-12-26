@@ -5,11 +5,17 @@
 //! `browser_data_rpc::page_operations`). The reply reports the driving
 //! client's result; it never claims a page effect the host did not accept.
 use super::{CallerService, auth_error, error, policy_denial};
-use cate_model::BrowserPanelState;
+use cate_model::{BrowserPanelState, BrowserTab};
 use cate_protocol::{
     Reply, RpcErrorCode, RpcMethod, browser_data_rpc::DrivenPage, browser_data_rpc::PageAction,
     browser_data_rpc::PageOperationResult, external_api as api,
 };
+use std::time::Duration;
+use tokio::time::Instant;
+
+/// How long an operation waits for a client to show its tab again.
+const SHOWN_WAIT: Duration = Duration::from_secs(3);
+const SHOWN_POLL: Duration = Duration::from_millis(100);
 
 impl CallerService {
     pub(super) async fn drive_browser(&self, request: api::BrowserDriveRequest) -> Reply {
@@ -40,6 +46,8 @@ impl CallerService {
             PageAction::Dialog { .. } => api::BROWSER_DIALOG,
             PageAction::Console { .. } => api::BROWSER_CONSOLE,
             PageAction::Network { .. } => api::BROWSER_NETWORK,
+            PageAction::Download { .. } => api::BROWSER_DOWNLOAD,
+            PageAction::Downloads => api::BROWSER_DOWNLOADS,
         };
         if let Some(denied) = policy_denial(&self.trust, command) {
             return denied;
@@ -83,17 +91,41 @@ impl CallerService {
         let Ok(tabs) = BrowserPanelState::from_panel(&document.document.panels[&panel.id]) else {
             return error(RpcErrorCode::Internal);
         };
-        let Some(tab) = tabs.tabs.iter().find(|tab| tab.id == tabs.active_tab) else {
+        let Some(mut tab) = active(&tabs) else {
             return error(RpcErrorCode::Internal);
         };
-        let page = DrivenPage {
-            panel: panel.id.clone(),
-            tab: tab.id,
-            navigation: tab.navigation,
-        };
-        let outcome = match &self.pages {
-            Some(pages) => pages.dispatch(page, request.action.clone()).await,
-            None => Err(api::BrowserDriveRefusal::NoDriver),
+        // A panel its client just left out is shown again in a moment, as
+        // after a step in the history.
+        let shown_by = Instant::now() + SHOWN_WAIT;
+        let outcome = loop {
+            let page = DrivenPage {
+                panel: panel.id.clone(),
+                tab: tab.id,
+                navigation: tab.navigation,
+            };
+            let outcome = match &self.pages {
+                Some(pages) => pages.dispatch(page, request.action.clone()).await,
+                None => Err(api::BrowserDriveRefusal::NoDriver),
+            };
+            let back_soon = outcome == Err(api::BrowserDriveRefusal::NoDriver)
+                && (self.pages.as_ref())
+                    .is_some_and(|pages| pages.just_left(&panel.id, SHOWN_WAIT));
+            if !back_soon || Instant::now() >= shown_by {
+                break outcome;
+            }
+            tokio::time::sleep(SHOWN_POLL).await;
+            let Ok(document) = self.document.snapshot().await else {
+                return error(RpcErrorCode::Gone);
+            };
+            let current = document
+                .document
+                .panels
+                .get(&panel.id)
+                .and_then(|stored| BrowserPanelState::from_panel(stored).ok());
+            let Some(current) = current.as_ref().and_then(active) else {
+                return error(RpcErrorCode::Gone);
+            };
+            tab = current;
         };
         encode(
             &request,
@@ -118,6 +150,11 @@ impl CallerService {
             }),
         )
     }
+}
+
+fn active(tabs: &BrowserPanelState) -> Option<BrowserTab> {
+    let active = tabs.tabs.iter().find(|tab| tab.id == tabs.active_tab);
+    active.cloned()
 }
 
 fn encode(request: &api::BrowserDriveRequest, reply: api::BrowserDriveReply) -> Reply {

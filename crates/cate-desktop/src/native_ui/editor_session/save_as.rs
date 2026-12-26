@@ -245,6 +245,7 @@ impl EditorSession {
         if let Some(title) = file_title(&shown) {
             snapshot.title = title;
         }
+        snapshot.web_page = self.scoped_open.is_none() && super::is_web_page(&shown);
         snapshot.path = Some(shown);
         self.capture = false;
         self.follow = Some(Box::new(Follow {

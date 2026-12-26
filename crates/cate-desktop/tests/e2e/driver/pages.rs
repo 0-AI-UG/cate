@@ -1,6 +1,7 @@
 //! Real pages in a Browser, drawn by the real page host. Every page comes
 //! from a site on this machine.
 
+mod rows;
 mod site;
 
 use super::{App, MouseButton, artifact};

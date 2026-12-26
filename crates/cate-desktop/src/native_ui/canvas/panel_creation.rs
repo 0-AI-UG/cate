@@ -198,7 +198,9 @@ impl WorkspaceCanvas {
             };
             window_target(&self.document, near.as_ref())
         };
-        let editor_stack = dock_editor
+        // A page or file the person opened in the main window is shown.
+        let opens_shown = dock_editor || definition.kind == PanelKind::Browser && focus.is_none();
+        let shown_stack = opens_shown
             .then(|| stack_joined(&self.document, &self.windows, &target))
             .flatten();
         let at = match &target {
@@ -250,7 +252,7 @@ impl WorkspaceCanvas {
         if sent {
             self.focus_when_opened(definition.kind, &id);
         }
-        if sent && let Some(stack) = editor_stack {
+        if sent && let Some(stack) = shown_stack {
             self.show_tab(&stack, &id);
             cx.notify();
         }

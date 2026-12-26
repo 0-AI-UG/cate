@@ -78,7 +78,32 @@ impl DesktopBrowserPageSource {
         cancel: &[u64],
     ) -> io::Result<Vec<SavedByPage>> {
         self.browsers
-            .page_downloads(&self.profile, launch, cancel)
+            .page_downloads(&self.profile, launch, cancel, true)
+            .await
+    }
+
+    /// The files the pages of `panel` save, without taking any over.
+    pub async fn downloads_of(
+        &self,
+        launch: &PageLaunch,
+        panel: &PanelId,
+    ) -> io::Result<Vec<SavedByPage>> {
+        let mut all = self
+            .browsers
+            .page_downloads(&self.profile, launch, &[], false)
+            .await?;
+        all.retain(|one| one.panel.as_ref() == Some(panel));
+        Ok(all)
+    }
+
+    pub async fn download(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        url: String,
+    ) -> io::Result<PageScrollOutcome> {
+        self.browsers
+            .page_input(&self.profile, launch, demand, PageInput::Download(url))
             .await
     }
 

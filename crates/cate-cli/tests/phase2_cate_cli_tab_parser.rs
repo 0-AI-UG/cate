@@ -5,7 +5,8 @@ fn browser_new_tab_finishes_argument_parsing_before_requesting_a_terminal() {
     let output = Command::new(env!("CARGO_BIN_EXE_cate"))
         .args([
             "browser",
-            "new-tab",
+            "tab",
+            "new",
             "http://127.0.0.1:49153/private-fixture",
             "--json",
             "--panel",

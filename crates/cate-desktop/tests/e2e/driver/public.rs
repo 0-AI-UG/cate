@@ -2,6 +2,8 @@
 //! addresses are public, the sites are listeners on this machine.
 
 mod certificates;
+mod commands;
+mod html_files;
 mod web;
 
 use super::{App, artifact};
@@ -9,10 +11,10 @@ use serde_json::json;
 use std::{fs, io::Write, path::PathBuf, time::Instant};
 use web::{Answer, Request, Web};
 
-/// What a terminal runs: it reads the page as an agent does, when asked.
-const READER: &str = ": > \"$HOME/reads\"; while :; do if [ -e \"$HOME/look\" ]; then \
-     '{cli}' browser snapshot > \"$HOME/seen\" 2>&1; /bin/rm \"$HOME/look\"; \
-     fi; /bin/sleep 0.05; done";
+/// What a terminal runs: what it is asked to, as an agent does.
+const READER: &str = "export CATE='{cli}'; : > \"$HOME/reads\"; while :; do \
+     if [ -e \"$HOME/look\" ]; then /bin/sh \"$HOME/look\" > \"$HOME/seen\" 2>&1; \
+     /bin/rm \"$HOME/look\"; fi; /bin/sleep 0.05; done";
 
 /// The app on a network with one site behind these names, where every page goes
 /// through Cate. Names that start with `proxy.` are a proxy at port 3128, and
@@ -39,7 +41,7 @@ impl Public {
         names: &[&str],
         site: impl Fn(&Request) -> Answer + Send + Sync + 'static,
     ) -> Self {
-        Self::launch(name, Some(names), site)
+        Self::launch(name, Some(names), &[], site)
     }
 
     /// Opens a Browser that uses the network of this device itself. Its pages
@@ -48,12 +50,13 @@ impl Public {
         name: &'static str,
         site: impl Fn(&Request) -> Answer + Send + Sync + 'static,
     ) -> Self {
-        Self::launch(name, None, site)
+        Self::launch(name, None, &[], site)
     }
 
     fn launch(
         name: &'static str,
         names: Option<&[&str]>,
+        device: &[(&str, &str)],
         site: impl Fn(&Request) -> Answer + Send + Sync + 'static,
     ) -> Self {
         let mut web = None;
@@ -62,7 +65,7 @@ impl Public {
             name,
             &[],
             Some(&READER.replace("{cli}", artifact("CATE_E2E_CLI").to_str().unwrap())),
-            &[],
+            device,
             true,
             |root, _| {
                 let secure = certificates::untrusted(&root.join("certificates"));
@@ -130,20 +133,30 @@ impl Public {
         self.app.click("AXRadioButton", "Browser");
     }
 
+    /// Runs this in the terminal and returns what it printed. Needs
+    /// `open_reader`.
+    fn run(&mut self, script: &str) -> String {
+        let home = self.app.fixture.root().join("home");
+        fs::write(home.join("asked"), script).unwrap();
+        fs::rename(home.join("asked"), home.join("look")).unwrap();
+        self.app.wait_for("the terminal to have run it", |_| {
+            (!home.join("look").exists()).then_some(())
+        });
+        fs::read_to_string(home.join("seen")).unwrap_or_default()
+    }
+
     /// Waits until the page has these words, and returns all it shows. Needs
     /// `open_reader`.
     fn read(&mut self, words: &str) -> String {
-        let home = self.app.fixture.root().join("home");
-        self.app
-            .wait_for(&format!("the page to say {words:?}"), |app| {
-                fs::write(home.join("look"), "").unwrap();
-                app.wait_for("the terminal to read the page", |_| {
-                    (!home.join("look").exists()).then_some(())
-                });
-                fs::read_to_string(home.join("seen"))
-                    .ok()
-                    .filter(|seen| seen.contains(words))
-            })
+        let mut seen = String::new();
+        for _ in 0..200 {
+            seen = self.run("\"$CATE\" browser snapshot\n");
+            if seen.contains(words) {
+                return seen;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("the page never said {words:?}: {seen}");
     }
 
     /// Waits until the site was asked for, or told, a line starting like this.
@@ -531,4 +544,31 @@ fn a_snapshot_reads_a_page_with_unnamed_sections() {
         });
     public.go_to("http://section.example/");
     public.read("Inside a section");
+}
+
+#[test]
+fn a_browser_that_starts_asks_nothing_outside() {
+    // The proxy is set before Chromium starts, so that whatever it asks by
+    // itself is heard here.
+    let proxy = r#"{"browserProxyUrl":"http://name:word@proxy.example:3128"}"#;
+    let mut public = Public::launch(
+        "public-quiet",
+        Some(&["far.example", "proxy.example"]),
+        &[("browser-settings.json", proxy)],
+        |_| Answer::Page("<title>Far away</title>".into()),
+    );
+    public.go_to("http://far.example/plain");
+    public.hear(&format!("proxy GET http://far.example/plain {LOGIN}"));
+    // Chromium's own services ask within a second of the start; this is what
+    // there is to wait for when nothing may happen.
+    std::thread::sleep(std::time::Duration::from_secs(10));
+    public.heard.extend(public.web.heard());
+    assert!(
+        public
+            .heard
+            .iter()
+            .all(|line| line.contains("far.example/")),
+        "{:?}",
+        public.heard
+    );
 }
