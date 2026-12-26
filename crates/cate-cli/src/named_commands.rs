@@ -31,8 +31,10 @@ fn named(line: &str) -> impl Iterator<Item = &str> {
     })
 }
 
+/// The name `word` starts with, without the code or punctuation behind it.
 fn word(word: &str) -> &str {
-    word.trim_end_matches(|c: char| !c.is_ascii_alphanumeric())
+    let end = word.find(|c: char| !c.is_ascii_alphanumeric() && c != '-');
+    word[..end.unwrap_or(word.len())].trim_end_matches('-')
 }
 
 /// Why `line`, the text after "cate ", is no command of this CLI.
@@ -65,6 +67,7 @@ fn problem(line: &str, flags: bool) -> Option<String> {
 #[test]
 fn a_missing_command_or_flag_is_noticed() {
     assert_eq!(problem("panel list --json", true), None);
+    assert_eq!(problem("canvas note list\".into());", false), None);
     assert!(problem("panels list", true).is_some());
     assert!(problem("panel get", true).is_some());
     assert!(problem("panel list --after x", true).is_some());
