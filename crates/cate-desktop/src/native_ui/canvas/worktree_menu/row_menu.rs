@@ -12,7 +12,7 @@ use crate::native_ui::{
 use cate_client::{WorktreeStage, WorktreeWork, local_branch};
 use cate_model::WORKTREE_COLORS;
 use cate_protocol::{file_rpc::FilePath, repository_rpc::CheckoutSummary};
-use gpui_kit::{ClipboardItem, Context, Hsla, Role, div, prelude::*};
+use gpui_kit::{ClipboardItem, Context, Hsla, Role, Toggled, div, prelude::*};
 
 /// The hues a person can choose; the bright shades look like them in many
 /// themes.
@@ -229,9 +229,10 @@ impl WorkspaceCanvas {
                 let (view, row) = (view.clone(), row.clone());
                 div()
                     .id(format!("canvas-worktree-swatch-{key}"))
-                    .role(Role::Button)
+                    // One of them is the color, which a checkbox reports.
+                    .role(Role::CheckBox)
                     .aria_label(key)
-                    .aria_selected(key == row.color)
+                    .aria_toggled(Toggled::from(key == row.color))
                     .tip(key)
                     .size(ui_px(14.0))
                     .rounded_full()

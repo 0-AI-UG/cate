@@ -376,7 +376,11 @@ impl WorkspaceCanvas {
     /// A question waits for its answer in the menu.
     pub(super) fn worktrees_ask(&self) -> bool {
         let menu = &self.dock_state.worktree_menu;
-        menu.asking || menu.lifecycle.discarding || menu.lifecycle.confirmation.is_some()
+        // Also before the session has answered, so the card stays for it.
+        menu.question.is_some()
+            || menu.asking
+            || menu.lifecycle.discarding
+            || menu.lifecycle.confirmation.is_some()
     }
 
     /// Gives the keyboard to the menu, also when the pressed control is gone.

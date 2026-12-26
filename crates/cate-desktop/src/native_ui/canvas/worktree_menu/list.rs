@@ -92,7 +92,7 @@ impl WorkspaceCanvas {
         let height = self.popup_height(Flyout::Worktrees, horizontal, window);
         // The toolbar's card frames it.
         let frame = if horizontal {
-            div().w_full().min_w(ui_px(WIDTH))
+            div().w_full()
         } else {
             self.card(cx).w(ui_px(WIDTH))
         };
@@ -285,16 +285,19 @@ impl WorkspaceCanvas {
         } else {
             let work = self.row_work(row);
             let fact = report::fact(self.row_summary(row), &work);
-            let word = |text: String, color| {
+            let word = |part: &str, text: String, color| {
                 div()
+                    .id(format!("canvas-worktree-{part}-{index}"))
+                    .role(Role::Label)
+                    .aria_label(text.clone())
                     .flex_none()
                     .text_size(ui_px(SMALL))
                     .text_color(color)
                     .child(text)
                     .into_any_element()
             };
-            let base = row.primary.then(|| word("base".into(), muted));
-            let fact = fact.map(|(text, tone)| word(text, tone.color(cx)));
+            let base = row.primary.then(|| word("base", "base".into(), muted));
+            let fact = fact.map(|(text, tone)| word("fact", text, tone.color(cx)));
             base.into_iter().chain(fact).collect()
         };
         let line = div()
@@ -461,7 +464,14 @@ impl WorkspaceCanvas {
                 .gap(ui_px(6.0))
                 .text_size(ui_px(SMALL))
                 .text_color(cx.cate().app.text_muted)
-                .child(div().flex_1().child("Couldn’t fetch from the remote"))
+                .child(
+                    div()
+                        .id("canvas-worktree-fetch-failed")
+                        .role(Role::Label)
+                        .aria_label("Couldn’t fetch from the remote")
+                        .flex_1()
+                        .child("Couldn’t fetch from the remote"),
+                )
                 .child(bind_button_action(
                     Button::new("canvas-worktree-fetch-retry")
                         .ghost()

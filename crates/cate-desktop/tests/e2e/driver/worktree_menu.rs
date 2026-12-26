@@ -25,13 +25,33 @@ impl App {
 
     /// Points at a row, which then shows its buttons, and opens its menu.
     pub(super) fn open_row_menu(&mut self, row: &str) {
-        let at = self.wait_element("AXGroup", row);
-        self.point_at((at.x + 20.0, at.center().1));
+        // The card grows upwards while it loads, which moves the row from
+        // under the pointer.
         let more = self.wait_for("the row's buttons", |app| {
-            app.find_in(row, "AXButton", "More actions")
+            let found = app.find_in(row, "AXButton", "More actions");
+            if found.is_none() {
+                let at = app.find("AXGroup", row)?;
+                app.point_at((at.x + 20.0, at.center().1));
+            }
+            found
         });
         self.press_at(MouseButton::Left, more.center());
         self.wait_element("AXMenu", "Worktree Actions");
+    }
+
+    /// A row's menu is as of when it opened: opens it until it offers `item`,
+    /// which waits for what Git says about the checkout.
+    pub(super) fn open_row_menu_with(&mut self, row: &str, item: &str) {
+        for _ in 0..50 {
+            self.open_row_menu(row);
+            if self.find("AXMenuItem", item).is_some() {
+                return;
+            }
+            self.key("escape");
+            self.wait_gone("AXMenu", "Worktree Actions");
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        panic!("the menu of {row} never offered {item}");
     }
 
     /// What the row named `row` says beside its name.
@@ -73,7 +93,18 @@ fn linked(project: &Path, name: &str) -> std::path::PathBuf {
 fn with_origin(project: &Path) -> std::path::PathBuf {
     let origin = project.with_file_name("origin.git");
     let path = origin.to_str().unwrap();
-    git(project, &["init", "--quiet", "--bare", "--template=", path]);
+    git(
+        project,
+        &[
+            "init",
+            "--quiet",
+            "--bare",
+            "-b",
+            "main",
+            "--template=",
+            path,
+        ],
+    );
     git(project, &["remote", "add", "origin", path]);
     git(project, &["push", "--quiet", "-u", "origin", "main"]);
     git(
@@ -156,6 +187,10 @@ fn shift_click_extends_the_worktree_selection() {
         let row: Element = app.wait_element("AXGroup", row);
         (row.x + 20.0, row.center().1)
     };
+    // All are listed before any place is taken: the card grows upwards.
+    app.wait_element("AXGroup", "alpha");
+    app.wait_element("AXGroup", "beta");
+    app.standing_still("AXMenu", "Worktrees");
     let [main, alpha, beta] = ["main", "alpha", "beta"].map(|row| at(&mut app, row));
     app.press_at(MouseButton::Left, main);
     app.wait_selected(&["main"]);
@@ -215,7 +250,10 @@ fn a_branch_found_by_typing_opens_in_a_worktree_by_keyboard() {
     let expected = ("topic".to_owned(), made.trim().to_owned());
     assert!(checkouts(&project).contains(&expected));
 
-    // Naming it again goes to its worktree instead.
+    // Naming it again goes to its worktree instead, once Git told its branch.
+    app.open_row_menu_with("topic", "New worktree from this branch\u{2026}");
+    app.key("escape");
+    app.wait_gone("AXMenu", "Worktree Actions");
     app.click("AXMenuItem", NEW);
     app.wait_element("AXTextField", NAME);
     app.text("topic");
@@ -268,6 +306,9 @@ fn a_pull_request_opens_in_a_worktree_and_its_row_says_so() {
     app.key("enter");
     let row = "#42 fixture/theirs";
     app.wait_element("AXGroup", row);
+    // A row under the pointer shows its buttons instead.
+    let other = app.wait_element("AXGroup", "main");
+    app.point_at((other.x + 20.0, other.center().1));
     app.wait_fact(row, "#42 open");
     let made = checkouts(&project);
     let made = made.iter().filter(|(_, commit)| commit == head.trim());
@@ -410,12 +451,22 @@ fn a_worktree_is_named_colored_and_its_path_copied_from_its_row() {
         (copied == path.to_str().unwrap()).then_some(())
     });
     app.open_row_menu("topic");
-    app.click("AXButton", "red");
+    app.click("AXCheckBox", "red");
     app.wait_gone("AXMenu", "Worktree Actions");
-    app.open_row_menu("topic");
-    app.wait_for("red to be the color", |app| {
-        app.find("AXButton", "red").filter(|swatch| swatch.selected)
-    });
+    // Until the document has it, the menu still shows the old color.
+    for attempt in 0.. {
+        app.open_row_menu("topic");
+        if app
+            .find("AXCheckBox", "red")
+            .is_some_and(|swatch| swatch.value == "1")
+        {
+            break;
+        }
+        assert!(attempt < 50, "red never became the color");
+        app.key("escape");
+        app.wait_gone("AXMenu", "Worktree Actions");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
     app.click("AXMenuItem", "Rename\u{2026}");
     app.wait_active("AXTextField", "Worktree name");
     app.key("cmd-a");
@@ -448,10 +499,18 @@ fn merged_worktrees_collapse_and_are_cleaned_up_together() {
     app.click("AXButton", "Cancel");
     app.wait_gone("AXButton", "Cancel");
     assert!(topic.exists());
+    // The pointer left the card for the question, which closes it.
+    app.key("escape");
+    app.wait_gone("AXMenu", "Worktrees");
+    app.key("alt-cmd-w");
+    app.wait_element("AXButton", "Remove merged worktrees");
+    app.standing_still("AXMenu", "Worktrees");
     app.click("AXButton", "Remove merged worktrees");
     app.click("AXButton", "Discard");
     app.wait_gone("AXButton", "1 merged (#42)");
-    assert!(!topic.exists());
+    app.wait_for("the worktree to be removed", |_| {
+        (!topic.exists()).then_some(())
+    });
 }
 
 #[test]
@@ -597,7 +656,7 @@ fn discarding_a_worktree_closes_its_terminal() {
 impl App {
     /// Agrees to end the program that the question about its panel names.
     fn answer_running(&mut self) {
-        self.click("AXButton", "OK");
+        self.click("AXButton", "Close");
     }
 }
 
@@ -623,7 +682,11 @@ fn a_focused_worktree_covers_other_panels_until_one_moves_there() {
             .count()
     };
     assert_eq!(covered(&mut app), 0);
+    // Resting on a toolbar button would open its card in place of this one.
+    app.point_at((700.0, 200.0));
     app.key("alt-cmd-w");
+    app.wait_element("AXGroup", "topic");
+    app.standing_still("AXMenu", "Worktrees");
     app.click("AXGroup", "topic");
     app.wait_selected(&["topic"]);
     app.key("escape");

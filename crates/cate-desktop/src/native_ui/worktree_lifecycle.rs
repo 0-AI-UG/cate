@@ -117,6 +117,9 @@ pub(super) struct WorktreeLifecycleScreen {
     pub fetching: bool,
     /// The remote did not answer the last fetch.
     pub fetch_failed: bool,
+    /// How many fetches were answered: one may be over before the menu has
+    /// seen it run.
+    pub fetches: u64,
     pub error: Option<String>,
     pub confirmation: Option<Arc<WorktreeConfirmation>>,
     pub bases: BasesScreen,
@@ -767,6 +770,7 @@ impl WorktreeLifecycle {
 
     fn accept_fetch(&mut self, answer: Result<(), DocumentTransportError>) {
         self.screen.fetching = false;
+        self.screen.fetches += 1;
         self.screen.fetch_failed = match answer {
             Ok(()) => {
                 self.fetched = Some(Instant::now());

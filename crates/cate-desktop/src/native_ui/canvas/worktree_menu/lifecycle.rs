@@ -75,7 +75,7 @@ impl WorkspaceCanvas {
             let created = menu.lifecycle.created != screen.created;
             // The work this menu waited for is over, or what it shows moved.
             let finished = menu.lifecycle.busy.is_some() && screen.busy.is_none()
-                || menu.lifecycle.fetching && !screen.fetching
+                || menu.lifecycle.fetches != screen.fetches
                 || menu.lifecycle.checkouts != screen.checkouts;
             let page = (menu.lifecycle.busy.is_some()
                 && menu.lifecycle.pull_request != screen.pull_request)
@@ -87,7 +87,8 @@ impl WorkspaceCanvas {
             let question = screen.confirmation.clone();
             let asks = question.is_some() && menu.lifecycle.confirmation != question;
             // The session answers with a question or an error.
-            let answered = menu.lifecycle.busy.is_some() && screen.busy.is_none();
+            let answered = menu.lifecycle.busy.is_some() && screen.busy.is_none()
+                || screen.error.is_some() && menu.lifecycle.error != screen.error;
             let asked_in = (asks || answered).then(|| menu.question.take()).flatten();
             menu.lifecycle = Arc::clone(screen);
             if let (true, Some(question), Some(window)) = (asks, question, asked_in) {

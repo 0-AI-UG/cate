@@ -168,7 +168,7 @@ fn the_app_stays_usable_while_a_merge_hook_waits() {
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
 
     open_worktrees_menu(&mut app);
-    app.open_row_menu("topic");
+    app.open_row_menu_with("topic", "Merge into main locally\u{2026}");
     app.click("AXMenuItem", "Merge into main locally\u{2026}");
     app.wait_labelled_part("Merge topic into main?");
     app.click("AXButton", "Merge");

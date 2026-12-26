@@ -86,7 +86,8 @@ fn a_question_in_a_popup_outlasts_a_press_outside() {
     app.open_row_menu("side");
     app.click("AXMenuItem", "Discard this work\u{2026}");
     app.wait_element("AXButton", "Cancel");
-    app.press_at(LEFT, AWAY);
+    // Beside the card and the question, which covers `AWAY`.
+    app.press_at(LEFT, (400.0, 450.0));
     std::thread::sleep(REST);
     app.click("AXButton", "Cancel");
     app.wait_gone("AXButton", "Cancel");
