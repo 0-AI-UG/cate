@@ -126,6 +126,11 @@ impl Computers {
         std::mem::take(&mut self.changed).then(|| self.file.clone())
     }
 
+    /// The last document could not be written: hand it out again.
+    pub fn not_written(&mut self) {
+        self.changed = true;
+    }
+
     pub fn target(&self, key: &str) -> Option<&ComputerTarget> {
         self.stored(key).map(|one| &one.target)
     }

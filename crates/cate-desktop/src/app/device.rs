@@ -907,7 +907,7 @@ impl DesktopWorkspaces {
                 runtime_key: runtime_key.to_vec(),
                 direct,
             })
-            .await?;
+            .await;
         self.follow_paired(&key, scope).await?;
         Ok((endpoint, pin))
     }
@@ -954,8 +954,10 @@ impl DesktopWorkspaces {
                 distribution: distribution.clone(),
             },
         };
-        let key = self.computers.add(target).await?;
-        if !self.computers.followed(&key) {
+        let key = self.computers.add(target).await;
+        if self.computers.followed(&key) {
+            self.computers.wake(&key);
+        } else {
             self.computers.follow(
                 &key,
                 crate::ComputerRoute::machine(crate::this_machine::MachineRoute::Bridge(Box::new(
@@ -963,7 +965,6 @@ impl DesktopWorkspaces {
                 ))),
             );
         }
-        self.computers.wake(&key);
         Ok(())
     }
 
