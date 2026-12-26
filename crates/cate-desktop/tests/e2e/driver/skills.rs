@@ -417,14 +417,22 @@ fn a_listed_skill_without_files_says_so_and_is_installed_again() {
     });
     let file = app.project().join(".cate/skills/gone/SKILL.md");
     app.wait_for("the file", |_| file.is_file().then_some(()));
-    // Its item opens the file.
+    // Its item opens the file, once the skill counts as installed: the file is
+    // there a moment earlier.
     let at = app.standing_still("AXGroup", "Skill gone");
-    app.mouse(MousePhase::Down, MouseButton::Left, at, 1);
-    app.mouse(MousePhase::Up, MouseButton::Left, at, 1);
-    app.mouse(MousePhase::Down, MouseButton::Left, at, 2);
-    app.mouse(MousePhase::Up, MouseButton::Left, at, 2);
+    let picked = "Create new files at position 1";
+    app.wait_for("the place for a Files panel", |app| {
+        for clicks in [1, 2] {
+            app.mouse(MousePhase::Down, MouseButton::Left, at, clicks);
+            app.mouse(MousePhase::Up, MouseButton::Left, at, clicks);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let document = app.document();
+        let mut panels = document.panels.values();
+        let opened = panels.any(|panel| panel.kind == PanelKind::Editor);
+        (opened || app.find("AXButton", picked).is_some()).then_some(())
+    });
     app.wait_for("the file in a Files panel", |app| {
-        let picked = "Create new files at position 1";
         if app.find("AXButton", picked).is_some() {
             app.key("enter");
         }
