@@ -22,11 +22,18 @@ impl App {
     /// Rests on this button until it shows `label`, and gives both places.
     pub(super) fn wait_label(&mut self, button: &str, label: &str) -> (Element, Element) {
         let mut at = None;
+        let mut moved = std::time::Instant::now();
+        let mut aside = 0.0;
         self.wait_for(&format!("the label {label}"), |app| {
             let control = app.find("AXButton", button)?;
-            // A press or a new size may still move it.
-            if at.replace(control.center()) != Some(control.center()) {
-                app.point_at(control.center());
+            // A press or a new size may still move it. A label waits for the
+            // pointer to move over the button once that is done.
+            let (x, y) = control.center();
+            let still = moved.elapsed() < std::time::Duration::from_millis(900);
+            if at.replace((x, y)) != Some((x, y)) || !still {
+                aside = if still { 0.0 } else { 1.0 - aside };
+                app.point_at((x + aside, y));
+                moved = std::time::Instant::now();
             }
             let shown = app.label().filter(|shown| shown.label == label)?;
             Some((control, shown))
