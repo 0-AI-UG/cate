@@ -23,6 +23,10 @@ cate-transport.workspace = true
 qrcodegen.workspace = true
 tokio = { workspace = true, features = ["net", "rt", "time"] }
 
+[target.'cfg(unix)'.dev-dependencies]
+cate-test-support.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros"] }
+
 [[bin]]
 name = "cate"
 path = "src/main.rs"
