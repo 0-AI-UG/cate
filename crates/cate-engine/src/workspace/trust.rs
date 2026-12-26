@@ -93,6 +93,17 @@ struct State {
     processes: processes::Processes,
     agent_hooks: agent_policy::Preferences,
 }
+/// What an agent is told of the skills every agent gets. The skills of the
+/// workspace are above trust, so they fill this.
+pub(crate) trait PromptSkills: Send + Sync {
+    /// For an agent working in `folder`; none while there are none or their
+    /// files are missing.
+    fn introduction(
+        &self,
+        folder: std::path::PathBuf,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send + '_>>;
+}
+
 struct Inner {
     state: Mutex<State>,
     changed: watch::Sender<TrustSnapshot>,
@@ -134,6 +145,8 @@ struct Inner {
     model_rates: std::sync::OnceLock<Arc<crate::agent_usage::ModelRates>>,
     /// True once this owner stops. Detached work ends on it.
     stopping: watch::Sender<bool>,
+    /// The skills every agent gets, once the workspace has them.
+    prompt_skills: std::sync::OnceLock<std::sync::Weak<dyn PromptSkills>>,
     _endpoint: Arc<RuntimeEndpoint>,
 }
 
@@ -876,6 +889,10 @@ impl TrustHandle {
         }
     }
 
+    pub(crate) fn set_prompt_skills(&self, skills: std::sync::Weak<dyn PromptSkills>) {
+        let _ = self.inner.prompt_skills.set(skills);
+    }
+
     pub(crate) fn set_git_silence(&self, silence: std::time::Duration) {
         let _ = self.inner.git_silence.set(silence);
     }
@@ -1201,6 +1218,7 @@ impl RuntimeEndpoint {
                 root_identity,
                 settings,
                 model_rates: std::sync::OnceLock::new(),
+                prompt_skills: std::sync::OnceLock::new(),
                 stopping: watch::channel(false).0,
                 _endpoint: self,
             }),

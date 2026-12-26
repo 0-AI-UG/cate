@@ -27,6 +27,7 @@ pub(crate) use trust::CallerScope;
 pub(crate) use trust::CallerTargetError;
 pub(crate) use trust::ConversationFeeds;
 pub(crate) use trust::HookPeer;
+pub(crate) use trust::PromptSkills;
 pub(crate) use trust::TerminalLaunchScope;
 pub(crate) use trust::TrustedHistoricalUsage;
 pub(crate) use trust::{

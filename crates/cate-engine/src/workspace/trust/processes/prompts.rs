@@ -80,6 +80,8 @@ pub(super) struct Queue {
     /// The relation context automatic delivery last sent in this
     /// conversation (legacy `delivered`).
     pub(super) relation_delivered: Option<String>,
+    /// This conversation was given the skills every agent gets.
+    pub(super) introduced: bool,
 }
 
 enum Delivery {

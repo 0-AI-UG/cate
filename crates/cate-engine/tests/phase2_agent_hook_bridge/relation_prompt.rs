@@ -107,6 +107,38 @@ async fn generated_native_prompt_sends_nothing_for_a_connection_that_leaves_the_
 }
 
 #[tokio::test]
+async fn the_cate_cli_skill_comes_with_a_conversations_first_prompt_only() {
+    for connections in [true, false] {
+        let (first, second, _) = codex_relation_replies(CodexRoute::Introduced(connections)).await;
+        let first = first.expect("the first prompt was told nothing");
+        let block = concat!(
+            "<cate-context>\nSkill \"cate-cli\" (.cate/skills/cate-cli/SKILL.md):\n",
+            "Before work it applies to, read that file and follow it. About: "
+        );
+        assert!(first.contains(block), "{first}");
+        let related = first.contains("Checkout investigation Browser");
+        assert_eq!(related, connections, "{first}");
+        assert!(!second.unwrap_or_default().contains("cate-cli"));
+    }
+}
+
+/// The files the packaged runtime carries.
+fn with_own_skills(root: &Path, config: EngineConfig) -> EngineConfig {
+    let bundle = root.join("bundle");
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let packaged = cate_foundation::package_engine_skills(&checkout).unwrap();
+    fs::create_dir(&bundle).unwrap();
+    let catalog = bundle.join(cate_foundation::ENGINE_SKILL_CATALOG);
+    fs::write(catalog, &packaged.catalog).unwrap();
+    for (name, bytes) in &packaged.files {
+        let path = bundle.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+    config.with_bundled_skill_root(&bundle).unwrap()
+}
+
+#[tokio::test]
 #[ignore = "gap: native-prompt-codex-execution-guidance-missing"]
 async fn generated_native_prompt_returns_execution_guidance_only_for_codex() {
     let claude =
@@ -132,6 +164,9 @@ enum CodexRoute {
     Outgoing,
     Reference,
     DirectOnly,
+    /// The runtime carries its own skills; the flag says whether connections
+    /// are on.
+    Introduced(bool),
 }
 
 async fn codex_relation_replies(
@@ -150,7 +185,10 @@ async fn codex_relation_replies(
         ).unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
         let cli = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("inject the Cargo-built cate CLI"));
-        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+        let mut config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+        if matches!(route, CodexRoute::Introduced(_)) {
+            config = with_own_skills(fixture.root(), config);
+        }
         let mut runtime = config.start_local_terminals_with_shell(TerminalShellProfile {
             preferred: Some(ShellCandidate { program: "/bin/sh".into(), args: vec![] }),
             fallbacks: vec![], home, terminal_type: "xterm-256color".into(),
@@ -174,7 +212,7 @@ async fn codex_relation_replies(
         drop(trust);
 
         let (source, browser, title) = match route {
-            CodexRoute::Once | CodexRoute::ContextMode(_) | CodexRoute::WorkspaceDisabled | CodexRoute::Outgoing => ("relation-agent", "relation-browser", "Checkout investigation Browser"),
+            CodexRoute::Once | CodexRoute::Introduced(_) | CodexRoute::ContextMode(_) | CodexRoute::WorkspaceDisabled | CodexRoute::Outgoing => ("relation-agent", "relation-browser", "Checkout investigation Browser"),
             CodexRoute::Reference => ("3d1f44ac-source", "8ba53edf-browser", "Browser"),
             CodexRoute::DirectOnly => ("backend", "browser", "App Browser"),
         };
@@ -242,7 +280,7 @@ async fn codex_relation_replies(
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async { let _ = stopped.await; }));
         let mut peer = connect_owner(&config).await;
-        if matches!(route, CodexRoute::WorkspaceDisabled) {
+        if matches!(route, CodexRoute::WorkspaceDisabled | CodexRoute::Introduced(false)) {
             use cate_protocol::runtime_rpc::{SetWorkspaceSetting, WorkspaceSettings, WorkspaceSettingsFeed, WorkspaceSettingChange};
             peer.call::<SetWorkspaceSetting>(&WorkspaceSettingChange {
                 key: "panelRelationsEnabled".into(),

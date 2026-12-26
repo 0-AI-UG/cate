@@ -121,6 +121,8 @@ impl Workspace {
                 bundled_skills,
                 github_stand_in,
             )?;
+            let prompted: std::sync::Weak<crate::skills::Skills> = Arc::downgrade(&skills);
+            trust.handle().set_prompt_skills(prompted);
             Ok::<_, io::Error>((
                 resources, presence, files, trust, lifetime, settings, skills,
             ))

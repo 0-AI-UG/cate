@@ -103,6 +103,7 @@ pub(super) fn sync(
             let next = content_hash(files);
             if hash.as_ref() != Some(&next) {
                 if current.is_none() {
+                    checkout.writer.ensure_directories(Path::new(".cate"))?;
                     crate::repository::worktrees::start::ignore_cate_folder(root, checkout.writer)?;
                 }
                 changes.push(checkout.write(name, current, files, false)?);

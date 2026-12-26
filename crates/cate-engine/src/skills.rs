@@ -125,6 +125,28 @@ pub(crate) struct Skills {
     state: watch::Sender<(u64, WorkspaceSkills)>,
 }
 
+impl crate::workspace::PromptSkills for Skills {
+    fn introduction(
+        &self,
+        folder: PathBuf,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send + '_>> {
+        Box::pin(async move {
+            let name = self.automatic()?;
+            let skill = self.reference(name, Some(folder)).await;
+            let path = skill.path?;
+            let about = match skill.description.as_str() {
+                "" => String::new(),
+                about => format!(" About: {about}"),
+            };
+            let block = format!(
+                "Skill \"{name}\" ({path}):\nBefore work it applies to, read that file and follow it.{about}"
+            );
+            let block = block.replace("</cate-context", "<\\/cate-context");
+            Some(format!("<cate-context>\n{block}\n</cate-context>"))
+        })
+    }
+}
+
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
