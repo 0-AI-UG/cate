@@ -58,7 +58,7 @@ pub use app::{
 #[cfg(unix)]
 pub use app::{EDITOR_FONT_SIZES, EditorPreferences};
 #[cfg(unix)]
-pub use app::{LinkOpenTarget, MAX_TERMINAL_FONT_SIZE, TerminalPreferences};
+pub use app::{LinkOpenTarget, TerminalPreferences};
 #[cfg(unix)]
 pub use app::{OpenConnection, OpenSharing, OpenWorkspace, OpenWorkspaces};
 #[cfg(unix)]

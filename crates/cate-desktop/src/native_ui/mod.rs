@@ -574,7 +574,6 @@ struct WorkspacesView {
     thread_peek_return: Option<(DesktopWorkspace, canvas::peek::PeekReturn)>,
     sidebar_search: Option<Entity<InputState>>,
     workspace_settings_inputs: workspace_settings::WorkspaceSettingsInputs,
-    terminal_settings_inputs: Option<terminal_settings::TerminalSettingsInputs>,
     browser_settings_input: Option<browser_settings::ProxyInput>,
     editor_settings_inputs: Option<editor_settings::EditorSettingsInputs>,
     /// Whether this window is translucent behind a tinted sidebar.
@@ -898,7 +897,6 @@ impl WorkspacesView {
             thread_peek_return: None,
             sidebar_search: None,
             workspace_settings_inputs: Default::default(),
-            terminal_settings_inputs: None,
             browser_settings_input: None,
             editor_settings_inputs: None,
             shortcuts_expanded: false,
@@ -1672,12 +1670,7 @@ impl Render for WorkspacesView {
                             window,
                             cx,
                         ));
-                        Some(Self::terminal_page(
-                            &mut self.terminal_settings_inputs,
-                            scrollback,
-                            window,
-                            cx,
-                        ))
+                        Some(Self::terminal_page(scrollback, cx))
                     }
                     shell::SettingsPage::Availability => power.open.then(|| {
                         workspace_power::render(

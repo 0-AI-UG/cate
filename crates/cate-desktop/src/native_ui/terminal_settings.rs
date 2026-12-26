@@ -1,19 +1,14 @@
 //! This device's terminal settings (legacy `TerminalPage`): the values
-//! terminals draw and type with, and the rows the Settings → Terminal page
+//! terminals draw with, from the editor's font, and type with, and the rows the Settings → Terminal page
 //! shows above the workspace default shell and scrollback limit (legacy
 //! `WorkspaceTerminalPage`). Settings → Browser shows its "Open links" row.
 
 use super::{WorkspacesView, design, worker::Request};
 use crate::native_ui::design::ui_px;
-use cate_desktop::{LinkOpenTarget, MAX_TERMINAL_FONT_SIZE, TerminalPreferences};
+use cate_desktop::{EditorPreferences, LinkOpenTarget, TerminalPreferences};
 use gpui_kit::{
-    AnyElement, App, Context, Entity, Global, IntoElement, ParentElement, Styled, Subscription,
-    Window, WindowId,
-    component::{
-        Sizable,
-        input::{Input, InputEvent, InputState},
-        switch::Switch,
-    },
+    AnyElement, App, Context, Global, IntoElement, ParentElement, Styled, Window, WindowId,
+    component::switch::Switch,
     div,
     prelude::*,
 };
@@ -49,28 +44,13 @@ pub(super) fn current(cx: &App) -> TerminalPreferences {
         .unwrap_or_default()
 }
 
-pub(super) fn font_family(preferences: &TerminalPreferences) -> String {
-    match preferences.font_family.trim() {
-        "" => DEFAULT_FONT_FAMILY.to_owned(),
-        family => family.to_owned(),
-    }
+/// Terminals draw with the editor's font.
+pub(super) fn font_family(editor: &EditorPreferences) -> String {
+    super::editor_settings::font_family(editor).unwrap_or_else(|| DEFAULT_FONT_FAMILY.to_owned())
 }
 
-/// 0 inherits the default editor font size (legacy `resolveTerminalFontSize`).
-#[cfg(test)]
-pub(super) fn font_size(preferences: &TerminalPreferences) -> f32 {
-    font_size_inheriting(
-        preferences,
-        cate_desktop::EditorPreferences::default().font_size,
-    )
-}
-
-/// 0 inherits `editor_font_size`, the editor's current font size.
-pub(super) fn font_size_inheriting(preferences: &TerminalPreferences, editor_font_size: u8) -> f32 {
-    match preferences.font_size {
-        0 => f32::from(editor_font_size.clamp(1, MAX_TERMINAL_FONT_SIZE)),
-        size => f32::from(size.min(MAX_TERMINAL_FONT_SIZE)),
-    }
+pub(super) fn font_size(editor: &EditorPreferences) -> f32 {
+    f32::from(editor.font_size)
 }
 
 pub(super) fn row_height(font_size: f32) -> f32 {
@@ -166,54 +146,6 @@ fn ratio(first: [u8; 3], second: [u8; 3]) -> f32 {
     (first.max(second) + 0.05) / (first.min(second) + 0.05)
 }
 
-/// The page's text controls, rebuilt when the settings change from
-/// elsewhere.
-pub(super) struct TerminalSettingsInputs {
-    shown: TerminalPreferences,
-    font_family: Entity<InputState>,
-    _events: Vec<Subscription>,
-}
-
-impl TerminalSettingsInputs {
-    fn new(
-        shown: TerminalPreferences,
-        window: &mut Window,
-        cx: &mut Context<WorkspacesView>,
-    ) -> Self {
-        let text = |value: &str,
-                    placeholder: &'static str,
-                    window: &mut Window,
-                    cx: &mut Context<WorkspacesView>| {
-            cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder(placeholder)
-                    .default_value(value.to_owned())
-            })
-        };
-        let font_family = text(&shown.font_family, "e.g., Menlo, Monaco", window, cx);
-        let commit_text = |state: &Entity<InputState>,
-                           apply: fn(&mut TerminalPreferences, String),
-                           cx: &mut Context<WorkspacesView>| {
-            cx.subscribe(state, move |view, state, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                    let value = state.read(cx).value().trim().to_owned();
-                    view.change_terminal_preferences(|preferences| apply(preferences, value), cx);
-                }
-            })
-        };
-        let events = vec![commit_text(
-            &font_family,
-            |preferences, value| preferences.font_family = value,
-            cx,
-        )];
-        Self {
-            shown,
-            font_family,
-            _events: events,
-        }
-    }
-}
-
 impl WorkspacesView {
     /// Shows `change` at once and saves it for this device.
     fn change_terminal_preferences(
@@ -227,28 +159,16 @@ impl WorkspacesView {
             return;
         }
         install(preferences.clone(), cx);
-        if let Some(inputs) = self.terminal_settings_inputs.as_mut() {
-            inputs.shown = preferences.clone();
-        }
         self.request(Request::SaveTerminalPreferences(preferences), cx);
     }
 
     /// The Terminal page: this device's terminal settings, then the
     /// workspace's scrollback limit.
     pub(super) fn terminal_page(
-        inputs: &mut Option<TerminalSettingsInputs>,
         scrollback: Option<AnyElement>,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let preferences = current(cx);
-        if inputs
-            .as_ref()
-            .is_none_or(|inputs| inputs.shown != preferences)
-        {
-            *inputs = Some(TerminalSettingsInputs::new(preferences.clone(), window, cx));
-        }
-        let inputs = inputs.as_ref().expect("terminal settings inputs");
         let switch = |id: &'static str,
                       label: &'static str,
                       checked: bool,
@@ -271,37 +191,6 @@ impl WorkspacesView {
             .flex()
             .flex_col()
             .child(design::setting_row(
-                "Font family override",
-                None,
-                div().w(ui_px(220.0)).child(
-                    Input::new(&inputs.font_family)
-                        .small()
-                        .id("terminal-font-family")
-                        .aria_label("Terminal font family"),
-                ),
-                cx,
-            ))
-            .child(design::setting_row(
-                "Font size override",
-                Some("Default uses the editor font size.".into()),
-                Self::terminal_font_size_select(preferences.font_size, cx),
-                cx,
-            ))
-            .child(design::setting_row(
-                "Blink cursor",
-                Some(
-                    "A steady cursor avoids a redraw on every blink, saving power when idle."
-                        .into(),
-                ),
-                switch(
-                    "terminal-cursor-blink",
-                    "Blink cursor",
-                    preferences.cursor_blink,
-                    |preferences, value| preferences.cursor_blink = value,
-                ),
-                cx,
-            ))
-            .child(design::setting_row(
                 "Use ⌥ Option as Meta",
                 Some(
                     "On: ⌥+key sends Meta/ESC (e.g. ⌥F / ⌥B word motion). Off: ⌥ types special characters."
@@ -317,31 +206,6 @@ impl WorkspacesView {
             ))
             .children(scrollback)
             .into_any_element()
-    }
-
-    fn terminal_font_size_select(current: u8, cx: &Context<Self>) -> AnyElement {
-        let label = |size: u8| {
-            if size == 0 {
-                "Default".to_owned()
-            } else {
-                size.to_string()
-            }
-        };
-        let entity = cx.entity().downgrade();
-        let sizes = std::iter::once(0).chain(6..=MAX_TERMINAL_FONT_SIZE);
-        design::select(
-            "terminal-font-size",
-            "Terminal font size",
-            label(current),
-            current,
-            sizes.map(|size| (size, label(size).into())).collect(),
-            move |size, _, cx| {
-                let _ = entity.update(cx, |view, cx| {
-                    view.change_terminal_preferences(|preferences| preferences.font_size = size, cx)
-                });
-            },
-        )
-        .into_any_element()
     }
 
     /// Settings › Browser's "Open links" (legacy keeps `linkOpenTarget`
@@ -411,25 +275,15 @@ mod tests {
     }
 
     #[test]
-    fn legacy_terminal_parts_use_the_editor_default_for_inherited_terminal_font_size() {
-        let terminal = TerminalPreferences::default();
-        let editor = cate_desktop::EditorPreferences::default();
-        assert_eq!(terminal.font_size, 0);
-        assert_eq!(font_size(&terminal), f32::from(editor.font_size));
-    }
-
-    #[test]
-    fn terminal_font_settings_resolve_defaults_and_row_height() {
-        let mut preferences = TerminalPreferences::default();
-        assert_eq!(font_family(&preferences), "Menlo");
-        // Legacy terminalFontSize 0 inherits the editor font size (12 by default).
-        assert_eq!(font_size(&preferences), 12.0);
-        assert_eq!(font_size_inheriting(&preferences, 16), 16.0);
+    fn terminals_draw_with_the_editor_font_and_size() {
+        let mut editor = EditorPreferences::default();
+        assert_eq!(font_family(&editor), "Menlo");
+        assert_eq!(font_size(&editor), 12.0);
+        editor.font_family = "  Fira Code ".into();
+        editor.font_size = 20;
+        assert_eq!(font_family(&editor), "Fira Code");
+        assert_eq!(font_size(&editor), 20.0);
         assert_eq!(row_height(13.0), 17.0);
-        preferences.font_family = "  Fira Code ".into();
-        preferences.font_size = 20;
-        assert_eq!(font_family(&preferences), "Fira Code");
-        assert_eq!(font_size(&preferences), 20.0);
         assert_eq!(row_height(20.0), 26.0);
     }
 }

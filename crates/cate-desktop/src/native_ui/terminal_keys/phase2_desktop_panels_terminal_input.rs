@@ -32,7 +32,7 @@ fn macos_control_v_stays_a_terminal_byte_while_command_v_selects_clipboard_paste
 }
 
 #[test]
-fn terminal_settings_feed_the_native_option_key_and_inherited_font() {
+fn terminal_settings_feed_the_native_option_key() {
     let preferences = TerminalPreferences {
         option_is_meta: false,
         ..Default::default()
@@ -53,34 +53,5 @@ fn terminal_settings_feed_the_native_option_key_and_inherited_font() {
     assert_eq!(
         encode_terminal_input(0, input.as_event()).unwrap(),
         "é".as_bytes()
-    );
-
-    assert!(!preferences.cursor_blink);
-    assert_eq!(
-        terminal_settings::font_size(&preferences),
-        f32::from(cate_desktop::EditorPreferences::default().font_size),
-        "the terminal inherits the default editor size"
-    );
-}
-
-#[test]
-fn zero_terminal_font_size_resolves_to_the_configured_editor_size() {
-    let editor = cate_desktop::EditorPreferences {
-        font_size: 15,
-        ..Default::default()
-    };
-    let mut terminal = TerminalPreferences {
-        font_size: 14,
-        ..Default::default()
-    };
-    assert_eq!(
-        terminal_settings::font_size_inheriting(&terminal, editor.font_size),
-        14.0
-    );
-    terminal.font_size = 0;
-    assert_eq!(
-        terminal_settings::font_size_inheriting(&terminal, editor.font_size),
-        f32::from(editor.font_size),
-        "zero terminal font size inherits the configured editor size"
     );
 }

@@ -52869,7 +52869,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/terminal_settings.rs",
-          "test": "terminal_font_settings_resolve_defaults_and_row_height"
+          "test": "terminals_draw_with_the_editor_font_and_size"
         },
         {
           "source": {
@@ -52877,15 +52877,15 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/terminal_settings.rs",
-          "test": "legacy_terminal_parts_use_the_editor_default_for_inherited_terminal_font_size"
+          "test": "terminals_draw_with_the_editor_font_and_size"
         },
         {
           "source": {
             "line": 10,
             "column": 1
           },
-          "path": "crates/cate-desktop/src/native_ui/terminal_keys/phase2_desktop_panels_terminal_input.rs",
-          "test": "zero_terminal_font_size_resolves_to_the_configured_editor_size"
+          "path": "crates/cate-desktop/src/native_ui/terminal_settings.rs",
+          "test": "terminals_draw_with_the_editor_font_and_size"
         }
       ],
       "targets": [

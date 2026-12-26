@@ -109,12 +109,7 @@ pub static CATALOG: &[SettingDef] = &[
         v,
         &["ask", "cate", "external"]
     )),
-    // Terminal (device). A font size of 0 follows the editor.
-    def!("terminalFontFamily", Device, ""),
-    def!("terminalFontSize", Device, 0, |v| number_in(
-        v, 0.0, 32.0, true
-    )),
-    def!("terminalCursorBlink", Device, false),
+    // Terminal (device).
     def!("terminalOptionIsMeta", Device, true),
     // Desktop shell (device).
     def!("warnBeforeQuit", Device, false),
