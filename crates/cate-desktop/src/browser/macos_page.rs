@@ -433,6 +433,8 @@ pub(crate) enum PageQuery {
     Press(PageKeyPress),
     /// A script whose JSON result comes back.
     Script(String),
+    /// A login field of the page; a `LoginReply` comes back as JSON.
+    Login(cate_protocol::browser_host::LoginCommand),
     /// The viewport as RGBA.
     Capture,
     /// The pending dialog or file chooser and the console messages, as
@@ -1128,6 +1130,10 @@ impl BrowserHost {
                 .map(|(used, copied)| PageAnswer::Pressed { used, copied }),
             PageQuery::Script(script) => control
                 .evaluate_page_script(navigation, &script)
+                .await?
+                .map(PageAnswer::Json),
+            PageQuery::Login(command) => control
+                .page_login(navigation, &command)
                 .await?
                 .map(PageAnswer::Json),
             PageQuery::Capture => {

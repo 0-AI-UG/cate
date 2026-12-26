@@ -397,15 +397,36 @@ impl WorkspaceCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A login that was sent off counts wherever the page is by now.
+        if let Some(login) = state.submitted.take() {
+            let _ = self.requests.try_send(Request::BrowserSubmitted {
+                folder: self.folder.clone(),
+                panel: demand.panel.clone(),
+                login,
+            });
+        }
         let target = self.browser_target(&demand.panel);
         let Some(surface) = self.browser_surface.0.get(&demand.panel) else {
             return;
         };
         let request = state.request.take();
+        let field = state.login.take();
         {
             let mut visual = surface.visual.borrow_mut();
             if visual.target != target || visual.demand.as_ref() != Some(demand) {
                 return;
+            }
+            if visual.login_field != field {
+                visual.login_field = field.clone();
+                visual.autofill_offer = None;
+                cx.notify();
+                if let Some(field) = field {
+                    let _ = self.requests.try_send(Request::BrowserLoginField {
+                        folder: self.folder.clone(),
+                        demand: demand.clone(),
+                        field,
+                    });
+                }
             }
             if visual.state != state {
                 visual.state = state;

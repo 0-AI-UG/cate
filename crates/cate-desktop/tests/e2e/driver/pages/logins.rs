@@ -1,0 +1,218 @@
+//! Saved logins in real pages: what is asked after a sign-in and what a login
+//! field is offered. Every password here is made up, and the runtime of these
+//! tests keeps them in memory.
+
+use super::{PAGE, Pages, Site};
+use crate::driver::{App, artifact};
+
+impl Pages {
+    /// As `open`, with a runtime that keeps saved logins.
+    pub(super) fn with_logins(
+        name: &'static str,
+        pages: &'static [(&'static str, &'static str)],
+    ) -> Self {
+        let mut app = App::launch_program(
+            artifact("CATE_E2E_PAGE_APP"),
+            name,
+            &[],
+            None,
+            &[],
+            true,
+            |_, serve| {
+                serve.arg("--browser-passwords-memory");
+            },
+        );
+        app.wait_workspace();
+        app.click("AXButton", "Browser");
+        app.wait_for("the address field to have the keyboard", |app| {
+            app.find("AXTextField", "Web address")
+                .filter(|field| field.focused)
+        });
+        let mut pages = Self {
+            app,
+            site: Site::serve(pages),
+            heard: Vec::new(),
+        };
+        pages.go_to("/");
+        pages.picture();
+        pages
+    }
+
+    /// Types into the field `name` of the page, whose place it has said.
+    fn write(&mut self, at: (f64, f64), name: &str, text: &str) {
+        self.app.press_at(crate::driver::MouseButton::Left, at);
+        self.hear(&format!("in {name}"));
+        self.app.key("cmd-a");
+        self.app.text(text);
+        // The keys are on their way; a click now would overtake them.
+        self.hear_exactly(&format!("{name}={text}"));
+    }
+
+    /// Answers the question to save a login.
+    fn answer(&mut self, question: &str, button: &str) {
+        self.app.wait_element("AXStaticText", question);
+        self.app.click("AXButton", button);
+        self.gone("AXStaticText", question);
+    }
+
+    /// Clicks the offered login and waits for the offer to go.
+    fn choose(&mut self, offered: &str) {
+        self.app.click("AXButton", offered);
+        self.gone("AXGroup", "Saved passwords");
+    }
+}
+
+/// A sign-in form that says what it sends off and forgets it. `Show` says what
+/// the fields hold. The offer under a field covers nothing the test clicks.
+const FORM: &str = "<style>body { margin: 0; font: 16px monospace }
+    input, button { display: block; width: 240px; height: 30px; margin-bottom: 150px }</style>
+<form id=form><input id=user autocomplete=username><input id=word type=password>
+<button id=send>Sign in</button></form><button id=show type=button>Show</button><script>
+for (const field of [user, word]) {
+    field.addEventListener('focus', () => say('in ' + field.id));
+    field.addEventListener('input', () => say(`${field.id}=${field.value}`));
+}
+form.onsubmit = event => { event.preventDefault(); say(`sent ${user.value} ${word.value}`); form.reset(); };
+show.onclick = () => say(`holds [${user.value}] [${word.value}]`);
+addEventListener('load', () => { for (const name of ['user', 'word', 'send', 'show']) place(name); });
+// Nothing of the saved logins is in the page's own world, and events it makes
+// up send nothing.
+say(`world ${typeof __cateLogin} ${typeof __cateLogins}`);
+</script>";
+
+#[test]
+fn a_sign_in_asks_to_save_and_the_saved_login_fills_what_the_person_chooses() {
+    let mut pages = Pages::with_logins("logins-offered", &[("/", FORM)]);
+    pages.hear_exactly("world undefined undefined");
+    let (user, word) = (pages.place("user"), pages.place("word"));
+    let (send, show) = (pages.place("send"), pages.place("show"));
+    let origin = pages.site.url("");
+    let offered = format!("ann  {origin}");
+
+    pages.write(user, "user", "ann");
+    pages.write(word, "word", "horse-staple");
+    pages.app.press_at(crate::driver::MouseButton::Left, send);
+    pages.hear_exactly("sent ann horse-staple");
+    pages.answer("Save the password for 127.0.0.1 (ann)?", "Save");
+
+    // Nothing is filled before the person chooses it.
+    pages.app.press_at(crate::driver::MouseButton::Left, user);
+    pages.hear("in user");
+    pages.app.wait_element("AXButton", &offered);
+    pages.app.press_at(crate::driver::MouseButton::Left, show);
+    pages.hear_exactly("holds [] []");
+    pages.gone("AXGroup", "Saved passwords");
+    pages.app.press_at(crate::driver::MouseButton::Left, user);
+    pages.hear("in user");
+    pages.choose(&offered);
+    pages.app.press_at(crate::driver::MouseButton::Left, show);
+    pages.hear_exactly("holds [ann] [horse-staple]");
+
+    // The same login again asks nothing: the offer below comes after any
+    // question would have.
+    pages.app.press_at(crate::driver::MouseButton::Left, send);
+    pages.hear_exactly("sent ann horse-staple");
+    pages.app.press_at(crate::driver::MouseButton::Left, word);
+    pages.hear("in word");
+    pages.app.wait_element("AXButton", &offered);
+    assert!(
+        pages
+            .app
+            .find("AXStaticText", "Save the password for 127.0.0.1 (ann)?")
+            .is_none()
+    );
+
+    pages.app.key("escape");
+    pages.gone("AXGroup", "Saved passwords");
+
+    pages.write(user, "user", "ann");
+    pages.write(word, "word", "battery-clip");
+    pages.app.key("enter");
+    pages.hear_exactly("sent ann battery-clip");
+    pages.answer("Update the saved password for 127.0.0.1 (ann)?", "Save");
+    pages.app.press_at(crate::driver::MouseButton::Left, user);
+    pages.hear("in user");
+    pages.choose(&offered);
+    pages.app.press_at(crate::driver::MouseButton::Left, show);
+    pages.hear_exactly("holds [ann] [battery-clip]");
+
+    pages.write(user, "user", "bob");
+    pages.write(word, "word", "paper-clip");
+    pages.app.key("enter");
+    pages.hear_exactly("sent bob paper-clip");
+    pages.answer(
+        "Save the password for 127.0.0.1 (bob)?",
+        "Never for this site",
+    );
+    pages.write(user, "user", "cy");
+    pages.write(word, "word", "paper-clip");
+    pages.app.key("enter");
+    pages.hear_exactly("sent cy paper-clip");
+    pages.app.press_at(crate::driver::MouseButton::Left, user);
+    pages.hear("in user");
+    pages.app.wait_element("AXButton", &offered);
+    assert!(
+        pages
+            .app
+            .find("AXStaticText", "Save the password for 127.0.0.1 (cy)?")
+            .is_none()
+    );
+    assert!(pages.app.find(PAGE.0, PAGE.1).is_some());
+}
+
+/// The page holds a sign-in of its own and, below it, the same from another
+/// site.
+const OUTER: &str = "<style>body { margin: 0; font: 16px monospace }
+    input { display: block; width: 240px; height: 30px } iframe { position: absolute; left: 0; top: 200px;
+    width: 400px; height: 140px; border: 0 }</style>
+<input id=own autocomplete=username><input type=password><iframe id=inner></iframe><script>
+own.onfocus = () => say('in own');
+inner.src = `http://localhost:${location.port}/inner`;
+addEventListener('load', () => { place('own'); place('inner'); });
+</script>";
+
+/// Its button, then its two fields, so that the middle of the frame is the
+/// password field.
+const INNER: &str = "<style>body { margin: 0 }
+    input, button { display: block; width: 400px; height: 40px; margin: 0 }</style>
+<form id=form><input id=user autocomplete=username><input id=word type=password>
+<button id=send>Sign in</button></form><script>
+for (const field of [user, word]) {
+    field.addEventListener('focus', () => say('in ' + field.id));
+    field.addEventListener('input', () => say(`${field.id}=${field.value}`));
+}
+word.addEventListener('input', () => say(`has [${user.value}] [${word.value}]`));
+form.onsubmit = event => { event.preventDefault(); say(`sent ${user.value} ${word.value}`); form.reset(); };
+say('ready');
+</script>";
+
+#[test]
+fn a_frame_of_another_site_is_offered_only_its_own_logins() {
+    let mut pages = Pages::with_logins("logins-frames", &[("/", OUTER), ("/inner", INNER)]);
+    pages.hear_exactly("ready");
+    let own = pages.place("own");
+    // The frame is 400 by 140 CSS pixels with rows of 40.
+    let middle = pages.place("inner");
+    let row = |number: f64| (middle.0, middle.1 + number * 40.0 - 50.0);
+    let (user, word, send) = (row(0.0), row(1.0), row(2.0));
+    let other = pages.site.url("").replace("127.0.0.1", "localhost");
+    let offered = format!("ann  {other}");
+
+    pages.write(user, "user", "ann");
+    pages.write(word, "word", "horse-staple");
+    pages.hear("has [ann] [horse-staple]");
+    pages.app.press_at(crate::driver::MouseButton::Left, send);
+    pages.hear_exactly("sent ann horse-staple");
+    pages.answer("Save the password for localhost (ann)?", "Save");
+
+    // The page around it gets nothing of the frame's.
+    pages.app.press_at(crate::driver::MouseButton::Left, own);
+    pages.hear("in own");
+    pages.app.press_at(crate::driver::MouseButton::Left, user);
+    pages.hear("in user");
+    pages.choose(&offered);
+    pages.hear_exactly("has [ann] [horse-staple]");
+    pages.app.press_at(crate::driver::MouseButton::Left, own);
+    pages.hear("in own");
+    pages.gone("AXGroup", "Saved passwords");
+}

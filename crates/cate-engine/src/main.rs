@@ -71,6 +71,10 @@ struct ServeOptions {
     #[cfg(target_os = "macos")]
     #[arg(long)]
     browser_passwords_default_keychain: bool,
+    /// Keep saved Browser passwords only as long as this process runs. For
+    /// tests, which never touch a keychain.
+    #[arg(long, hide = true)]
+    browser_passwords_memory: bool,
     #[cfg(unix)]
     #[command(flatten)]
     direct: direct_host::Options,
@@ -502,6 +506,11 @@ fn serve(
             cate_engine::browser_passwords::KeychainVault::default_keychain(
                 cate_engine::browser_passwords::KEYCHAIN_SERVICE.into(),
             )?,
+        ))?;
+    }
+    if options.browser_passwords_memory {
+        config = config.with_browser_passwords(Box::new(
+            cate_engine::browser_passwords::MemoryVault::default(),
         ))?;
     }
     #[cfg(target_os = "macos")]

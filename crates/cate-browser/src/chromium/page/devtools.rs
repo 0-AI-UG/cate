@@ -46,14 +46,21 @@ impl Page {
         params: Value,
         then: impl FnOnce(Option<Value>) + 'static,
     ) {
+        self.call_in(None, method, params, then);
+    }
+
+    /// As `call`, in the session of a frame of another site.
+    pub(super) fn call_in(
+        &self,
+        session: Option<&str>,
+        method: &str,
+        params: Value,
+        then: impl FnOnce(Option<Value>) + 'static,
+    ) {
         let Some(host) = self.host() else {
             return then(None);
         };
-        if self.devtools.borrow().listening.is_none() {
-            let listening =
-                host.add_dev_tools_message_observer(Some(&mut DevToolsAnswers::new(self.key)));
-            self.devtools.borrow_mut().listening = listening;
-        }
+        self.listen();
         let id = {
             let mut devtools = self.devtools.borrow_mut();
             devtools.last = devtools.last.wrapping_add(1).max(1);
@@ -61,9 +68,47 @@ impl Page {
             devtools.waiting.insert(id, Box::new(then));
             id
         };
-        let message = json!({ "id": id, "method": method, "params": params }).to_string();
+        let mut message = json!({ "id": id, "method": method, "params": params });
+        if let Some(session) = session {
+            message["sessionId"] = session.into();
+        }
+        let message = message.to_string();
         if host.send_dev_tools_message(Some(message.as_bytes())) == 0 {
             self.answered(id, None);
+        }
+    }
+
+    /// Hears what the channel tells from now on.
+    pub(super) fn listen(&self) {
+        if self.devtools.borrow().listening.is_some() {
+            return;
+        }
+        let Some(host) = self.host() else { return };
+        let listening =
+            host.add_dev_tools_message_observer(Some(&mut DevToolsAnswers::new(self.key)));
+        self.devtools.borrow_mut().listening = listening;
+    }
+
+    /// A message of the channel that the answers to `call` do not cover: an
+    /// event, or anything of another session.
+    pub(super) fn heard(&self, message: &[u8]) -> bool {
+        let Ok(mut message) = serde_json::from_slice::<Value>(message) else {
+            return false;
+        };
+        let session = message["sessionId"].as_str().map(str::to_owned);
+        if let Some(method) = message["method"].as_str().map(str::to_owned) {
+            self.frame_news(session.as_deref(), &method, &message["params"]);
+            return true;
+        }
+        match message["id"].as_i64() {
+            Some(id) if session.is_some() => {
+                let then = self.devtools.borrow_mut().waiting.remove(&(id as i32));
+                if let Some(then) = then {
+                    then(message.get_mut("result").map(Value::take));
+                }
+                true
+            }
+            _ => false,
         }
     }
 

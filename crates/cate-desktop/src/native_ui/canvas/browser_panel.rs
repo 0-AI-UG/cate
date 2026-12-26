@@ -13,7 +13,7 @@ use crate::native_ui::{
     window_view::shows,
     worker::{
         AutofillOffer, BrowserCanvasDemand, BrowserFrameImport, BrowserKeyboardFocus,
-        BrowserPageSource, PageStep, PageStroke, Request,
+        BrowserPageSource, PageStep, PageStroke, Request, SaveAnswer,
     },
 };
 use cate_model::{
@@ -57,7 +57,8 @@ fn reconcile_selection(document: &Document, selection: &mut BTreeMap<PanelId, u6
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext, Bounds, Context, DevicePixels, Entity,
     FocusHandle, Focusable, IntoElement, KeyBinding, KeyDownEvent, Keystroke, MouseButton,
-    NoAction, ObjectFit, Pixels, Point, ScrollEvent, Size, Subscription, Window,
+    NoAction, ObjectFit, Pixels, Point, PromptButton, PromptLevel, ScrollEvent, Size, Subscription,
+    Window,
     base::StyledExt,
     canvas,
     component::{
@@ -231,6 +232,8 @@ struct BrowserVisual {
     ime: ime::BrowserIme,
     ime_anchor: Option<Point<Pixels>>,
     autofill_offer: Option<AutofillOffer>,
+    /// The login field of the page that asked last.
+    login_field: Option<cate_protocol::browser_host::PageLogin>,
     page_bounds: Option<Bounds<Pixels>>,
     /// Where the page was drawn last in its window.
     drawn: Rc<Cell<Option<PageGeometry>>>,
@@ -303,6 +306,7 @@ impl BrowserVisual {
         if self.target != target {
             self.target = target;
             self.autofill_offer = None;
+            self.login_field = None;
             self.page_bounds = None;
             self.demand = None;
             self.frame = None;
@@ -1074,10 +1078,50 @@ impl WorkspaceCanvas {
             return;
         };
         let mut visual = surface.visual.borrow_mut();
-        if visual.demand.as_ref() == Some(&demand) && surface.in_viewport {
+        if visual.demand.as_ref() == Some(&demand)
+            && visual.login_field.as_ref() == Some(&offer.page)
+            && surface.in_viewport
+        {
             visual.autofill_offer = Some(offer);
             cx.notify();
         }
+    }
+
+    /// Asks whether to save a login the page sent off.
+    pub fn browser_save_question(
+        &mut self,
+        sequence: u64,
+        question: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let answer = window.prompt(
+            PromptLevel::Info,
+            question,
+            None,
+            &[
+                PromptButton::new("Save"),
+                PromptButton::new("Never for this site"),
+                PromptButton::cancel("Not now"),
+            ],
+            cx,
+        );
+        let (requests, folder) = (self.requests.clone(), self.folder.clone());
+        cx.spawn(async move |_, _| {
+            let answer = match answer.await {
+                Ok(0) => SaveAnswer::Save,
+                Ok(1) => SaveAnswer::Never,
+                _ => SaveAnswer::NotNow,
+            };
+            let _ = requests
+                .send(Request::BrowserSaveAnswer {
+                    folder,
+                    sequence,
+                    answer,
+                })
+                .await;
+        })
+        .detach();
     }
 
     pub fn browser_agent_acted(
@@ -1285,12 +1329,13 @@ impl WorkspaceCanvas {
                     }
                     return;
                 };
-                if key_visual.borrow_mut().autofill_offer.take().is_some() {
+                if stroke.key == "escape"
+                    && !stroke.modifiers.modified()
+                    && key_visual.borrow_mut().autofill_offer.take().is_some()
+                {
                     cx.notify();
-                    if stroke.key == "escape" && !stroke.modifiers.modified() {
-                        cx.stop_propagation();
-                        return;
-                    }
+                    cx.stop_propagation();
+                    return;
                 }
                 key_visual.borrow_mut().act();
                 key_visual.borrow_mut().ime.expect_option(None);
@@ -1609,40 +1654,44 @@ impl WorkspaceCanvas {
         demand: &BrowserCanvasDemand,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let x = f64::from(f32::from(bounds.size.width)) * offer.form.x / offer.form.viewport_width;
-        let y = f64::from(f32::from(bounds.size.height)) * (offer.form.bottom + 6.0)
-            / offer.form.viewport_height;
+        let across =
+            f64::from(f32::from(bounds.size.width)) / f64::from(offer.page.viewport_width.max(1));
+        let down =
+            f64::from(f32::from(bounds.size.height)) / f64::from(offer.page.viewport_height.max(1));
+        let x = f64::from(offer.page.left.max(0)) * across;
+        let y = f64::from(offer.page.bottom.max(0) + 6) * down;
         let candidates = offer.logins.iter().enumerate().map(|(index, login)| {
             let demand = demand.clone();
-            let token = offer.token.clone();
+            let asked = offer.page.asked;
             let login = login.clone();
-            let label = if login.username.is_empty() {
-                "Saved password".to_owned()
+            let name = if login.username.is_empty() {
+                "Saved password"
             } else {
-                login.username.clone()
+                &login.username
             };
+            // The offer says whose password it is.
+            let label = format!("{name}  {}", login.origin);
             bind_button_action(
                 button(("browser-saved-login", index), label),
                 cx,
                 move |view, window, cx| {
                     cx.stop_propagation();
-                    if window.is_window_active()
-                        && view
-                            .visible_browser_demand(&demand.panel, demand.generation, window)
-                            .as_ref()
-                            == Some(&demand)
+                    if view
+                        .visible_browser_demand(&demand.panel, demand.generation, window)
+                        .as_ref()
+                        == Some(&demand)
                         && let Some(surface) = view.browser_surface.in_window(&demand.panel, window)
                         && surface
                             .visual
                             .borrow_mut()
                             .autofill_offer
-                            .take_if(|offer| offer.token == token)
+                            .take_if(|offer| offer.page.asked == asked)
                             .is_some()
                     {
                         let _ = view.requests.try_send(Request::BrowserAutofill {
                             folder: view.folder.clone(),
                             demand: demand.clone(),
-                            token: token.clone(),
+                            asked,
                             login: login.clone(),
                         });
                         cx.notify();
@@ -1651,6 +1700,9 @@ impl WorkspaceCanvas {
             )
         });
         div()
+            .id("browser-saved-logins")
+            .role(gpui_kit::Role::Group)
+            .aria_label("Saved passwords")
             .absolute()
             .left(bounds.origin.x + px(x as f32))
             .top(bounds.origin.y + px(y as f32))

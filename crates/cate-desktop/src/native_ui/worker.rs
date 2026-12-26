@@ -132,7 +132,7 @@ mod worktree_files_test;
 use cate_desktop::DesktopDevice;
 pub(super) use windows::{WindowOpener, WindowPorts};
 
-pub(in crate::native_ui) use browser_page::AutofillOffer;
+pub(in crate::native_ui) use browser_page::{AutofillOffer, SaveAnswer};
 
 const WINDOW: NonZeroU64 = NonZeroU64::MIN;
 const EDITOR_HOLDS_STOP: &str = "Finish the open editor action before stopping the runtime.";
@@ -336,10 +336,29 @@ pub(super) enum Request {
         id: u64,
         picked: PagePicked,
     },
+    /// A login field of the page asks which saved logins it may be offered.
+    BrowserLoginField {
+        folder: DesktopWorkspace,
+        demand: BrowserCanvasDemand,
+        field: cate_protocol::browser_host::PageLogin,
+    },
+    /// The page of `panel` sent off a login.
+    BrowserSubmitted {
+        folder: DesktopWorkspace,
+        panel: PanelId,
+        login: cate_protocol::browser_host::PageSubmitted,
+    },
+    /// The person's answer to the question about that login.
+    BrowserSaveAnswer {
+        folder: DesktopWorkspace,
+        sequence: u64,
+        answer: SaveAnswer,
+    },
+    /// The person chose a saved login for the field `asked`.
     BrowserAutofill {
         folder: DesktopWorkspace,
         demand: BrowserCanvasDemand,
-        token: String,
+        asked: u64,
         login: cate_protocol::browser_password_rpc::SavedLogin,
     },
     BrowserPageKey {
@@ -3886,10 +3905,53 @@ impl Owner {
                 }) if requested == folder => {
                     browser_pages.answer(demand, id, picked);
                 }
+                Some(Request::BrowserSubmitted {
+                    folder: requested,
+                    panel,
+                    login,
+                }) if requested == folder => {
+                    browser_pages
+                        .submitted(connection, panel, login, browser_updates.as_ref())
+                        .await;
+                }
+                Some(Request::BrowserSaveAnswer {
+                    folder: requested,
+                    sequence,
+                    answer,
+                }) if requested == folder => {
+                    browser_pages
+                        .answer_save(connection, sequence, answer)
+                        .await;
+                }
+                Some(Request::BrowserLoginField {
+                    folder: requested,
+                    demand,
+                    field,
+                }) if requested == folder => {
+                    let current = self
+                        .demanded_canvas
+                        .borrow()
+                        .active_browser_input(
+                            &folder,
+                            presence.screen().map(|screen| screen.attachment),
+                            files.pdf(),
+                            &demand,
+                        )
+                        .cloned();
+                    browser_pages
+                        .login_field(
+                            connection,
+                            current.as_ref(),
+                            demand,
+                            field,
+                            browser_updates.as_ref(),
+                        )
+                        .await;
+                }
                 Some(Request::BrowserAutofill {
                     folder: requested,
                     demand,
-                    token,
+                    asked,
                     login,
                 }) if requested == folder => {
                     let current = self
@@ -3903,7 +3965,7 @@ impl Owner {
                         )
                         .cloned();
                     browser_pages
-                        .autofill(connection, current.as_ref(), demand, token, login)
+                        .autofill(connection, current.as_ref(), demand, asked, login)
                         .await;
                 }
                 Some(Request::BrowserPageKey {

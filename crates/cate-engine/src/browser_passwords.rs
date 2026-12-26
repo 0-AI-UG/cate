@@ -10,8 +10,8 @@
 //! needs a pinned public suffix list and is not implemented.
 use cate_foundation::fill_random;
 pub use cate_protocol::browser_password_rpc::{
-    MAX_ELEMENT_NAME_BYTES, MAX_ORIGIN_BYTES, MAX_PASSWORD_BYTES, MAX_USERNAME_BYTES,
-    SaveDisposition, SavedLogin, credential_origin,
+    ImportResult, MAX_ELEMENT_NAME_BYTES, MAX_ORIGIN_BYTES, MAX_PASSWORD_BYTES, MAX_USERNAME_BYTES,
+    SaveDisposition, SaveOffer, SavedLogin, credential_origin,
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io, sync::Mutex};
@@ -31,6 +31,9 @@ pub const MAX_PROFILE_BYTES: usize = 256;
 /// One item's sealed bytes never exceed this.
 pub const MAX_ITEM_BYTES: usize = 64 * 1024;
 const ITEM_VERSION: u32 = 1;
+/// Starts the account of a site the person never wants to be asked about. No
+/// profile starts with a line break.
+const NEVER: &str = "\nnever\n";
 const GENERATED_LENGTH: usize = 20;
 // Without look-alikes (l, I, O, 0, 1) and with symbols most sites accept.
 const PASSWORD_SETS: [&[u8]; 4] = [
@@ -213,6 +216,66 @@ impl PasswordStore {
             Some(item) if item.password == *input.password => SaveDisposition::Unchanged,
             Some(_) => SaveDisposition::Update,
         })
+    }
+
+    /// What to ask about a login a page sent off.
+    pub fn offer(&self, input: &CredentialInput) -> Result<SaveOffer, PasswordError> {
+        let login = validate(input)?;
+        if self.never_list()?.contains(&login.origin) {
+            return Ok(SaveOffer::Nothing);
+        }
+        Ok(match self.save_disposition(input)? {
+            SaveDisposition::Create => SaveOffer::Create,
+            SaveDisposition::Update => SaveOffer::Update,
+            SaveDisposition::Unchanged => SaveOffer::Nothing,
+        })
+    }
+
+    /// Never ask again about a login of the site of `url`.
+    pub fn never(&self, url: &str) -> Result<bool, PasswordError> {
+        let origin = credential_origin(url).ok_or(PasswordError::Invalid)?;
+        let _serial = self.serial.lock().map_err(|_| poisoned())?;
+        if self.never_list()?.len() >= MAX_CREDENTIALS {
+            return Err(PasswordError::Capacity);
+        }
+        self.vault.store(&self.never_account(&origin), b"1")?;
+        Ok(true)
+    }
+
+    /// Ask about the site of `url` again.
+    pub fn allow(&self, url: &str) -> Result<bool, PasswordError> {
+        let origin = credential_origin(url).ok_or(PasswordError::Invalid)?;
+        let _serial = self.serial.lock().map_err(|_| poisoned())?;
+        Ok(self.vault.delete(&self.never_account(&origin))?)
+    }
+
+    pub fn never_list(&self) -> Result<Vec<String>, PasswordError> {
+        let prefix = self.never_account("");
+        let mut origins: Vec<_> = self
+            .vault
+            .accounts()?
+            .iter()
+            .filter_map(|account| account.strip_prefix(&prefix).map(str::to_owned))
+            .collect();
+        origins.sort();
+        Ok(origins)
+    }
+
+    fn never_account(&self, origin: &str) -> String {
+        format!("{NEVER}{}\n{origin}", self.profile)
+    }
+
+    /// Saves every login that can be saved; an equal one is left as it is.
+    pub fn import(&self, inputs: &[CredentialInput]) -> Result<ImportResult, PasswordError> {
+        let mut result = ImportResult::default();
+        for input in inputs {
+            match self.save(input) {
+                Ok(_) => result.imported += 1,
+                Err(PasswordError::Invalid | PasswordError::Capacity) => result.skipped += 1,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(result)
     }
 
     pub fn save(&self, input: &CredentialInput) -> Result<SaveResult, PasswordError> {

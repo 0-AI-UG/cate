@@ -2,7 +2,9 @@
 //! it is refused, so that the next one starts where it should.
 use super::{
     ask, network,
-    page::{self, Evaluated, Frame, Icon, Mode, Page, PdfAnswer, PdfDone, Pressed, Wanted},
+    page::{
+        self, Evaluated, Frame, Icon, LoginAnswer, Mode, Page, PdfAnswer, PdfDone, Pressed, Wanted,
+    },
     pdf, post,
     slots::{FrameLease, PageSlots, SlotError},
 };
@@ -269,6 +271,23 @@ impl crate::Pages for Pages {
                 output.write_all(&height.to_be_bytes())?;
                 output.write_all(&rgba)
             }
+            LOGIN_PAGE => {
+                let navigation = number(input)?;
+                let length = long(input)? as usize;
+                if length > MAX_PAGE_LOGIN_BYTES {
+                    return Err(invalid("page login length"));
+                }
+                let command: LoginCommand = serde_json::from_slice(&payload(input, length)?)
+                    .map_err(|_| invalid("page login"))?;
+                let done: LoginAnswer = self.wait(SCRIPT_DEADLINE, move |page, reply| {
+                    page.login(navigation, command, reply);
+                })?;
+                let json = match done {
+                    Ok(done) => Ok(serde_json::to_vec(&done)?),
+                    Err(refused) => Err(refused),
+                };
+                reply_long(output, json)
+            }
             PAGE_STATE => {
                 let navigation = number(input)?;
                 let state = self.on_page(move |page| page.report(navigation))?;
@@ -409,7 +428,7 @@ impl crate::Pages for Pages {
                 | COPY_PDF_TEXT
                 | CLICK_PDF_LINK
                 | OPEN_PAGE_SLOT..=RELOAD_PAGE
-                | GET_PAGE_FAVICON..=DOWNLOAD_PAGE
+                | GET_PAGE_FAVICON..=LOGIN_PAGE
         )
     }
 }

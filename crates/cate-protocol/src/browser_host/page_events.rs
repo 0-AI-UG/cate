@@ -1,6 +1,7 @@
 //! The mouse in a web page and what the page shows outside its picture.
 
 use super::PageKeyModifiers;
+use crate::browser_password_rpc::Secret;
 use serde::{Deserialize, Serialize};
 
 /// Web navigation, an event count byte (`1..=MAX_PAGE_MOUSE_EVENTS`) and that
@@ -79,6 +80,80 @@ pub const CANCEL_PAGE_DOWNLOAD: u8 = 47;
 
 /// A navigation, a length and an address the page's browser is to download.
 pub const DOWNLOAD_PAGE: u8 = 50;
+/// A navigation, a big-endian u32 length and a `LoginCommand` as JSON. Ok is
+/// followed by a big-endian u32 length and a `LoginReply` as JSON. Part of the
+/// page events level.
+pub const LOGIN_PAGE: u8 = 51;
+pub const MAX_PAGE_LOGIN_BYTES: usize = 64 * 1024;
+
+/// What the desktop does with a login field of a page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum LoginCommand {
+    /// Finds the sign-in field of the page, or the one at `at` in its
+    /// viewport, for a fill that follows.
+    Resolve { at: Option<(u16, u16)> },
+    /// Fills `field` if its document still has `origin`.
+    Fill {
+        field: u64,
+        origin: String,
+        username: String,
+        password: Secret,
+    },
+    /// Fills the empty new password fields of the main document.
+    Signup {
+        at: Option<(u16, u16)>,
+        origin: String,
+        password: Secret,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum LoginReply {
+    Field {
+        field: u64,
+        origin: String,
+    },
+    /// `password` is false on a step that asks for the username alone.
+    Filled {
+        password: bool,
+        fields: u8,
+    },
+    /// One of the `browser-login-` or `browser-signup-` codes.
+    Refused {
+        code: String,
+    },
+}
+
+/// A login field the person or page put the keyboard in, where the page shows
+/// it in CSS pixels of its viewport.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PageLogin {
+    pub field: u64,
+    /// Another one each time the field asks again.
+    pub asked: u64,
+    /// Of the document that holds the field.
+    pub origin: String,
+    pub left: i32,
+    pub bottom: i32,
+    pub viewport_width: u16,
+    pub viewport_height: u16,
+}
+
+/// A login a page sent off.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PageSubmitted {
+    /// Grows with every one of a page.
+    pub sequence: u64,
+    pub origin: String,
+    pub username: String,
+    pub password: Secret,
+    pub username_element: String,
+    pub password_element: String,
+}
 pub const MAX_PAGE_PROXY_BYTES: usize = 16 * 1024;
 /// How many pages of one page may wait for a slot.
 pub const MAX_OPENED_PAGES: usize = 8;
@@ -199,6 +274,9 @@ pub struct PageState {
     pub opened: Vec<OpenedPage>,
     /// It closed itself.
     pub closed: bool,
+    pub login: Option<PageLogin>,
+    /// Told once.
+    pub submitted: Option<PageSubmitted>,
 }
 
 /// A file a page gives to the person.
@@ -375,6 +453,8 @@ mod tests {
                 MAX_OPENED_PAGES
             ],
             closed: false,
+            login: None,
+            submitted: None,
         };
         let json = serde_json::to_string(&state).unwrap();
         assert!(json.len() <= MAX_PAGE_STATE_BYTES);

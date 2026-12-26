@@ -9,12 +9,13 @@ pub use key_press::{
     encode_copied_len,
 };
 pub use page_events::{
-    ANSWER_PAGE_REQUEST, CANCEL_PAGE_DOWNLOAD, DOWNLOAD_PAGE, GIVE_PAGE_FILES, MAX_OPENED_PAGES,
-    MAX_PAGE_ANSWER_BYTES, MAX_PAGE_CHOICE_CHARS, MAX_PAGE_CHOICES, MAX_PAGE_MESSAGE_CHARS,
-    MAX_PAGE_MOUSE_EVENTS, MAX_PAGE_PROXY_BYTES, MAX_PAGE_STATE_BYTES, MOUSE_PAGE, OpenedPage,
-    PAGE_DOWNLOADS, PAGE_MOUSE_BYTES, PAGE_STATE, PAGE_TITLE, PageAnswer, PageArea, PageAsk,
-    PageChoice, PageDownload, PageDownloadState, PageFilesUse, PageLoad, PageMouse,
-    PageMouseAction, PageMouseButton, PageProxy, PageProxyLogin, PageReply, PageRequest, PageState,
+    ANSWER_PAGE_REQUEST, CANCEL_PAGE_DOWNLOAD, DOWNLOAD_PAGE, GIVE_PAGE_FILES, LOGIN_PAGE,
+    LoginCommand, LoginReply, MAX_OPENED_PAGES, MAX_PAGE_ANSWER_BYTES, MAX_PAGE_CHOICE_CHARS,
+    MAX_PAGE_CHOICES, MAX_PAGE_LOGIN_BYTES, MAX_PAGE_MESSAGE_CHARS, MAX_PAGE_MOUSE_EVENTS,
+    MAX_PAGE_PROXY_BYTES, MAX_PAGE_STATE_BYTES, MOUSE_PAGE, OpenedPage, PAGE_DOWNLOADS,
+    PAGE_MOUSE_BYTES, PAGE_STATE, PAGE_TITLE, PageAnswer, PageArea, PageAsk, PageChoice,
+    PageDownload, PageDownloadState, PageFilesUse, PageLoad, PageLogin, PageMouse, PageMouseAction,
+    PageMouseButton, PageProxy, PageProxyLogin, PageReply, PageRequest, PageState, PageSubmitted,
     SAVE_DOWNLOADS_IN, SET_PAGE_PROXY, SHOW_PAGE, STOP_PAGE, TAKE_OPENED_PAGE, page_text,
 };
 pub use pdf_interaction::{

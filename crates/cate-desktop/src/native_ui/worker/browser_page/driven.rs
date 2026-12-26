@@ -170,6 +170,7 @@ impl BrowserPages {
                 }
                 continue;
             }
+            work.agent_input = true;
             let driven = work.driven.as_mut().expect("accepted page operation");
             driven.clipboard = self.agent_clipboard.clone();
             driven.local = matches!(connection, DesktopWorkspaceConnection::Local(_));
