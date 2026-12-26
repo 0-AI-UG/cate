@@ -6,6 +6,7 @@
 mod config;
 mod identity;
 mod limits;
+mod pages;
 mod registry;
 mod relay;
 mod rendezvous;
@@ -69,6 +70,7 @@ impl Stats {
 }
 
 struct Shared {
+    apple_team: Option<String>,
     limits: Limits,
     identity: DirectIdentity,
     registry: Registry,
@@ -126,6 +128,7 @@ impl Service {
             http,
             data_dir,
             limits,
+            apple_team,
         } = config;
         let identity = tokio::task::spawn_blocking(move || identity::load_or_create(&data_dir))
             .await
@@ -144,6 +147,7 @@ impl Service {
         let pending = NonZeroUsize::new(limits.pending_routes)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no relay routes"))?;
         let shared = Arc::new(Shared {
+            apple_team,
             routes: RelayRouteAdmission::new(identity.clone(), pending),
             identity,
             registry: Registry::new(limits.clone()),
@@ -336,21 +340,42 @@ async fn serve_http(shared: Arc<Shared>, tcp: TcpStream) {
         .serve_connection(
             TokioIo::new(tcp),
             service_fn(|request: hyper::Request<hyper::body::Incoming>| {
-                let response = health(&request, !*shared.draining.borrow());
+                let response = answer(
+                    &request,
+                    !*shared.draining.borrow(),
+                    shared.apple_team.as_deref(),
+                );
                 async move { Ok::<_, Infallible>(response) }
             }),
         );
     let _ = timeout(HTTP_REQUEST, connection).await;
 }
 
+/// The health check and what the pairing link needs; nothing else.
+fn answer<B>(
+    request: &hyper::Request<B>,
+    serving: bool,
+    apple_team: Option<&str>,
+) -> Response<Full<Bytes>> {
+    if matches!(*request.method(), Method::GET | Method::HEAD) {
+        match (request.uri().path(), apple_team) {
+            ("/healthz", _) => return health(serving),
+            (pages::PAIR_PATH, _) => return pages::pair(),
+            (pages::ASSOCIATION_PATH, Some(team)) => return pages::association(team),
+            _ => {}
+        }
+    }
+    let mut response = Response::new(Full::default());
+    *response.status_mut() = StatusCode::NOT_FOUND;
+    response
+}
+
 /// The platform's health check. A draining service asks for no new peers.
-fn health<B>(request: &hyper::Request<B>, serving: bool) -> Response<Full<Bytes>> {
-    let known = matches!(*request.method(), Method::GET | Method::HEAD)
-        && request.uri().path() == "/healthz";
-    let (status, body) = match (known, serving) {
-        (false, _) => (StatusCode::NOT_FOUND, ""),
-        (true, true) => (StatusCode::OK, "ok\n"),
-        (true, false) => (StatusCode::SERVICE_UNAVAILABLE, "stopping\n"),
+fn health(serving: bool) -> Response<Full<Bytes>> {
+    let (status, body) = if serving {
+        (StatusCode::OK, "ok\n")
+    } else {
+        (StatusCode::SERVICE_UNAVAILABLE, "stopping\n")
     };
     let mut response = Response::new(Full::new(Bytes::from_static(body.as_bytes())));
     *response.status_mut() = status;

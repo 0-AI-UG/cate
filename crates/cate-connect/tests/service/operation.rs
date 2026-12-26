@@ -92,6 +92,60 @@ async fn a_drain_ends_polls_at_once_and_a_session_at_its_next_pause() {
 }
 
 #[tokio::test]
+async fn the_pairing_link_opens_the_app_or_a_page_that_leads_to_it() {
+    let fixture = Fixture::start(|config| config.apple_team = Some("TEAM012345".into())).await;
+    let http = fixture.service.http;
+
+    let association = get(http, "/.well-known/apple-app-site-association").await;
+    assert!(association.starts_with("HTTP/1.1 200"), "{association}");
+    assert!(association.contains("content-type: application/json"));
+    let body = association.split("\r\n\r\n").nth(1).unwrap();
+    let file: serde_json::Value = serde_json::from_str(body).unwrap();
+    let claim = &file["applinks"]["details"][0];
+    assert_eq!(
+        claim["appIDs"],
+        serde_json::json!(["TEAM012345.com.0ai.cate.beta.ios"])
+    );
+    // The app takes `/pair` with any fragment, where the code is.
+    assert_eq!(claim["components"][0]["/"], "/pair");
+    assert_eq!(claim["components"][0]["#"], "*");
+
+    let page = get(http, "/pair").await;
+    assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+    assert!(page.contains("referrer-policy: no-referrer"));
+    assert!(page.contains("cache-control: no-store"));
+    assert!(page.contains("script-src 'sha256-"));
+    // The script reads the fragment in the browser and hands it to the app;
+    // nothing on the page sends it anywhere.
+    assert!(page.contains("location.hash.slice(1)"));
+    assert!(page.contains("open.href = 'cate-beta://pair?' + code"));
+    assert!(page.contains("default-src 'none'"));
+    for sends in [
+        "fetch(",
+        "XMLHttpRequest",
+        "sendBeacon",
+        "<form",
+        "src=",
+        "location.href =",
+    ] {
+        assert!(!page.contains(sends), "{sends}");
+    }
+    assert!(
+        cate_protocol::pairing::PAIRING_WEB_LINK.ends_with("/pair#"),
+        "the code stays in the fragment"
+    );
+}
+
+#[tokio::test]
+async fn without_a_team_no_app_may_claim_the_link() {
+    let fixture = Fixture::start(|_| {}).await;
+    let http = fixture.service.http;
+    let association = get(http, "/.well-known/apple-app-site-association").await;
+    assert!(association.starts_with("HTTP/1.1 404"), "{association}");
+    assert!(get(http, "/pair").await.starts_with("HTTP/1.1 200"));
+}
+
+#[tokio::test]
 async fn the_health_check_answers_alone_and_a_push_is_not_available() {
     let fixture = Fixture::start(|_| {}).await;
     let http = fixture.service.http;
