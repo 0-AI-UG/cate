@@ -48,6 +48,9 @@ pub(super) struct Logins {
     /// Grows whenever the focus changes, so a late answer is dropped.
     revision: u64,
     focus: Option<PageLogin>,
+    /// The world whose field the offer is for, or is being placed for. The
+    /// frames tell of themselves in no particular order.
+    offering: Option<(Session, i64)>,
     submitted: VecDeque<PageSubmitted>,
     sequence: u64,
 }
@@ -111,8 +114,32 @@ impl Logins {
         self.worlds
             .retain(|world| !gone(&world.session, world.context));
         self.fields.retain(|held| !gone(&held.1, held.2));
+        if let Some((session, context)) = self.offering.clone()
+            && gone(&session, context)
+        {
+            self.withdraw();
+        }
+    }
+
+    /// The field of this world takes the keyboard. Gives the number of the
+    /// offer to place.
+    fn take_over(&mut self, session: Session, context: i64) -> u64 {
+        self.withdraw();
+        self.offering = Some((session, context));
+        self.revision
+    }
+
+    /// The world says its field has let go. Another's offer is none of its
+    /// business. Whether an offer was shown.
+    fn dismiss(&mut self, session: &Session, context: i64) -> bool {
+        let own = matches!(&self.offering, Some((of, at)) if of == session && *at == context);
+        own && self.withdraw()
+    }
+
+    fn withdraw(&mut self) -> bool {
         self.revision += 1;
-        self.focus = None;
+        self.offering = None;
+        self.focus.take().is_some()
     }
 
     pub(super) fn focus(&self) -> Option<PageLogin> {
@@ -238,10 +265,7 @@ impl Page {
         };
         match told {
             Told::Dismiss => {
-                let mut logins = self.logins.borrow_mut();
-                logins.revision += 1;
-                if logins.focus.take().is_some() {
-                    drop(logins);
+                if self.logins.borrow_mut().dismiss(&session, context) {
                     self.changed();
                 }
             }
@@ -253,10 +277,9 @@ impl Page {
             } => {
                 let (revision, field) = {
                     let mut logins = self.logins.borrow_mut();
-                    logins.revision += 1;
-                    logins.focus = None;
+                    let revision = logins.take_over(session.clone(), context);
                     let field = logins.field(session, context, field);
-                    (logins.revision, field)
+                    (revision, field)
                 };
                 let Some(origin) = secure_login_origin(&origin) else {
                     return self.changed();
@@ -612,4 +635,22 @@ fn done(search: &Shared<Search>, found: Option<(usize, u64, String)>) {
         },
     };
     let _ = search.reply.send(Ok(answer));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_frame_that_lets_go_late_takes_nothing_from_the_one_with_the_keyboard() {
+        let (outer, inner): (Session, Session) = (None, Some("frame".into()));
+        let mut logins = Logins::default();
+        logins.take_over(outer.clone(), 1);
+        let asked = logins.take_over(inner.clone(), 2);
+        logins.dismiss(&outer, 1);
+        logins.forget(|of, context| of.is_none() && context == 1);
+        assert_eq!(logins.revision, asked, "the offer is still being placed");
+        logins.dismiss(&inner, 2);
+        assert_ne!(logins.revision, asked);
+    }
 }

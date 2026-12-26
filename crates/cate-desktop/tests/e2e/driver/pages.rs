@@ -30,12 +30,16 @@ impl Drop for Pages {
         if std::thread::panicking() {
             self.heard.extend(self.site.heard());
             eprintln!("the page also said {:?}", self.heard);
-            if let Some(window) = self.app.window()
-                && let Some(page) = self.app.find(PAGE.0, PAGE.1)
-            {
-                let drawn = self.app.driver.page(window.id, page.center());
-                eprintln!("the page is drawn as {drawn:?}");
-            }
+            // An app that no longer answers is why the test fails; asking it
+            // again must not end the whole test program.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if let Some(window) = self.app.window()
+                    && let Some(page) = self.app.find(PAGE.0, PAGE.1)
+                {
+                    let drawn = self.app.driver.page(window.id, page.center());
+                    eprintln!("the page is drawn as {drawn:?}");
+                }
+            }));
         }
     }
 }
