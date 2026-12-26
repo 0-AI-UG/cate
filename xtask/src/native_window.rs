@@ -139,16 +139,18 @@ fn verify_development_browser_panel(bundle: &Path, mode: BrowserPanelMode) -> Re
         .parent()
         .filter(|run| run.parent() == Some(dev.as_path()))
         .ok_or("the development Browser fixture requires target/dev/<run>/Cate Dev.app")?;
-    let id = run
+    let named = run
         .file_name()
         .and_then(|id| id.to_str())
-        .filter(|id| {
+        .is_some_and(|id| {
             id.len() == 8
                 && id
                     .bytes()
                     .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        })
-        .ok_or("expected an eight-digit hexadecimal development run ID")?;
+        });
+    if !named {
+        return Err("expected an eight-digit hexadecimal development run ID".into());
+    }
     if bundle.file_name().and_then(|name| name.to_str()) != Some("Cate Dev.app") {
         return Err("expected the private run's Cate Dev.app directory".into());
     }
@@ -182,9 +184,9 @@ fn verify_development_browser_panel(bundle: &Path, mode: BrowserPanelMode) -> Re
             .args(["--verify", "--strict", "--deep"])
             .arg(&bundle),
     )?;
-    let identifier = format!("dev.cate.development.run-{id}");
+    let identifier = crate::dev::native::TEST_IDENTIFIER;
     for (signed, expected_id) in [
-        (&bundle, Some(identifier.as_str())),
+        (&bundle, Some(identifier)),
         (&broker, Some("com.cate.app.browser-broker")),
         (&host, None),
     ] {
@@ -210,7 +212,7 @@ fn verify_development_browser_panel(bundle: &Path, mode: BrowserPanelMode) -> Re
     }
     let info = bundle.join("Contents/Info.plist");
     for (key, kind, expected) in [
-        ("CFBundleIdentifier", "string", identifier.as_str()),
+        ("CFBundleIdentifier", "string", identifier),
         ("CateAllowAdHocBrowserBroker", "bool", "true"),
     ] {
         let output = Command::new("/usr/bin/plutil")

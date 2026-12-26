@@ -734,13 +734,7 @@ fn page_app(app: &Path) -> Result<PathBuf> {
         return Ok(executable);
     }
     let _ = std::fs::remove_file(&marker);
-    let desktop = native::stage(
-        &directory,
-        &format!("e2e-{}", std::process::id()),
-        app,
-        browser.as_ref(),
-        pdf.as_deref(),
-    )?;
+    let desktop = native::stage(&directory, app, browser.as_ref(), pdf.as_deref())?;
     std::fs::write(marker, parts)?;
     Ok(desktop.executable)
 }

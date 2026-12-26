@@ -10,6 +10,7 @@ use crate::{
 use cate_model::EpochId;
 use cate_protocol::{
     MethodSpec, Reply, RpcError, RpcErrorCode, RpcMethod, api,
+    machine_folders::FolderReply,
     runtime_rpc::{self as runtime, KeepAwake, Readiness, RuntimeStopped, UpdateOutcome},
     workspaces_rpc::{self as rpc, WorkspaceRefusal},
 };
@@ -70,6 +71,18 @@ impl Drop for Client {
         );
         self.control.came_or_went.send_modify(|count| *count += 1);
     }
+}
+
+/// A slow or remote file system holds only the connection that asks.
+async fn folders(directory: Option<String>, create: bool) -> Result<FolderReply, RpcError> {
+    tokio::task::spawn_blocking(move || {
+        super::folders::reply(directory.as_deref().map(std::path::Path::new), create)
+    })
+    .await
+    .map_err(|_| RpcError {
+        code: RpcErrorCode::Internal,
+        message: "listing the folder failed".into(),
+    })
 }
 
 impl Control {
@@ -280,6 +293,12 @@ impl MachineService {
                 let changed = changes.wait_for(|revision| *revision != cursor.revision);
                 let _ = tokio::time::timeout(POLL, changed).await;
                 rpc::Poll::reply(&workspaces.list())
+            }
+            rpc::Call::ListFolders(query) => {
+                rpc::ListFolders::reply(&folders(query.directory, false).await?)
+            }
+            rpc::Call::CreateFolder(folder) => {
+                rpc::CreateFolder::reply(&folders(Some(folder.directory), true).await?)
             }
             rpc::Call::Add(request) => {
                 rpc::Add::reply(&workspaces.add(&request.root).await.map_err(failed)?)

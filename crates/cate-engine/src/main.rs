@@ -1,8 +1,10 @@
 use clap::{Parser, Subcommand};
 #[cfg(unix)]
+mod composition;
+#[cfg(unix)]
 mod direct_host;
 #[cfg(unix)]
-mod machine_folders;
+mod machine;
 #[cfg(unix)]
 mod machine_install;
 #[cfg(unix)]
@@ -120,7 +122,8 @@ enum Command {
     /// Inspect and manage access on an explicitly configured Direct host.
     #[cfg(unix)]
     DirectAccess {
-        root: PathBuf,
+        /// A folder's own runtime; without it, the machine's daemon.
+        root: Option<PathBuf>,
         #[arg(long)]
         data_root: PathBuf,
         #[command(subcommand)]
@@ -174,27 +177,31 @@ enum Command {
         #[arg(long)]
         data_root: PathBuf,
     },
-    /// Serve local documents with the registered stateless panel guards.
+    /// Serve this machine's workspaces, or one folder on its own socket.
     Serve {
-        root: PathBuf,
+        root: Option<PathBuf>,
         #[arg(long)]
         data_root: PathBuf,
+        /// Start a detached daemon unless one answers, and return once it does.
+        #[arg(long, conflicts_with_all = ["root", "new_session", "installed_build_lease"])]
+        detach: bool,
         /// Stop after this many seconds without admitted clients.
-        #[arg(long, value_parser = clap::value_parser!(u64).range(1..=3600))]
+        #[arg(long, requires = "root", value_parser = clap::value_parser!(u64).range(1..=3600))]
         idle_timeout_seconds: Option<u64>,
         #[arg(long, hide = true)]
         new_session: bool,
         #[arg(long, hide = true, requires = "new_session")]
         installed_build_lease: bool,
         /// Start only if this is the epoch deliberately stopped on this machine.
-        #[arg(long)]
+        #[arg(long, requires = "root")]
         resume_stopped: Option<String>,
         #[command(flatten)]
         options: Box<ServeOptions>,
     },
-    /// Carry the workspace protocol over stdin/stdout, starting a local runtime if absent.
+    /// Carry the protocol over stdin/stdout to this machine's daemon, or to a
+    /// folder's own runtime, starting it if absent.
     Bridge {
-        root: PathBuf,
+        root: Option<PathBuf>,
         #[arg(long)]
         data_root: PathBuf,
         /// Private installation root containing the selected engine build.
@@ -210,7 +217,7 @@ enum Command {
         #[arg(long, conflicts_with = "install_root")]
         existing_only: bool,
         /// Start only if this is the epoch deliberately stopped on this machine.
-        #[arg(long, requires = "build", conflicts_with = "existing_only")]
+        #[arg(long, requires_all = ["build", "root"], conflicts_with = "existing_only")]
         resume_stopped: Option<String>,
         #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..=3600))]
         idle_timeout_seconds: u64,
@@ -246,7 +253,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             data_root,
             operation,
         } => {
-            direct_host::run_control(&root, &data_root, operation)?;
+            direct_host::run_control(root.as_deref(), &data_root, operation)?;
         }
         Command::Version { json } => {
             let version = cate_protocol::VersionInfo::default();
@@ -265,7 +272,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             #[cfg(unix)]
             serde_json::to_writer(
                 std::io::stdout().lock(),
-                &machine_folders::reply(directory.as_deref(), create),
+                &cate_engine::folder_reply(directory.as_deref(), create),
             )?;
             #[cfg(not(unix))]
             {
@@ -348,20 +355,54 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Command::Serve {
             root,
             data_root,
+            detach,
             idle_timeout_seconds,
             new_session,
             installed_build_lease,
             resume_stopped,
             options,
-        } => serve(
-            root,
-            data_root,
-            idle_timeout_seconds,
-            new_session,
-            installed_build_lease,
-            resume_stopped,
-            *options,
-        )?,
+        } => {
+            #[cfg(unix)]
+            {
+                if detach {
+                    return machine::detach(&data_root);
+                }
+                if installed_build_lease {
+                    rustix::io::fcntl_setfd(std::io::stdin(), rustix::io::FdFlags::CLOEXEC)?;
+                }
+                if new_session {
+                    cate_foundation::begin_detached_session()?;
+                }
+                let prepared = options.prepare(installed_build_lease)?;
+                match root {
+                    Some(root) => serve(
+                        root,
+                        data_root,
+                        idle_timeout_seconds,
+                        new_session,
+                        resume_stopped,
+                        prepared,
+                    )?,
+                    None => machine::serve(&data_root, new_session, prepared)?,
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = (
+                    root,
+                    data_root,
+                    detach,
+                    idle_timeout_seconds,
+                    new_session,
+                    installed_build_lease,
+                    resume_stopped,
+                    options,
+                );
+                return Err(
+                    "native local runtime serving is not implemented on this platform".into(),
+                );
+            }
+        }
         Command::Bridge {
             root,
             data_root,
@@ -481,84 +522,26 @@ fn serve(
     data_root: PathBuf,
     idle_timeout_seconds: Option<u64>,
     new_session: bool,
-    installed_build_lease: bool,
     resume_stopped: Option<String>,
-    options: ServeOptions,
+    prepared: composition::Prepared,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    use std::io::{Read, Write};
-    if installed_build_lease {
-        rustix::io::fcntl_setfd(std::io::stdin(), rustix::io::FdFlags::CLOEXEC)?;
-    }
-    if new_session {
-        cate_foundation::begin_detached_session()?;
-    }
+    use std::io::Write;
     let mut config = cate_engine::EngineConfig::new(&root, &data_root)?;
-    if let Some(path) = options.github_credential_file.as_ref() {
-        config = config.with_github_credential_file(path)?;
-    }
+    let composition::Prepared {
+        composition,
+        direct,
+        bonjour,
+    } = prepared;
     #[cfg(target_os = "macos")]
-    if options.browser_passwords_default_keychain {
-        config = config.with_browser_passwords(Box::new(
-            cate_engine::browser_passwords::KeychainVault::default_keychain(
-                cate_engine::browser_passwords::KEYCHAIN_SERVICE.into(),
-            )?,
-        ))?;
-    }
-    #[cfg(target_os = "macos")]
-    if let Some(helper) = options.bonjour_helper.as_ref() {
-        config = config.with_bonjour_helper(helper)?;
-    } else if installed_build_lease
-        && let Some(helper) = std::env::var_os(cate_foundation::INSTALLED_BONJOUR_HELPER_ENV)
-    {
+    if let Some((helper, required)) = bonjour {
         // A desktop update can move the helper while this engine is starting.
-        let _ = config.provision_bonjour_helper(std::path::Path::new(&helper));
+        let provisioned = config.provision_bonjour_helper(&helper);
+        if required {
+            provisioned?;
+        }
     }
-    let installed_skills = installed_build_lease
-        .then(|| std::env::var_os(cate_foundation::INSTALLED_SKILL_ROOT_ENV))
-        .flatten()
-        .map(PathBuf::from);
-    if let Some(root) = options
-        .bundled_skills
-        .as_ref()
-        .or(installed_skills.as_ref())
-    {
-        config = config.with_bundled_skill_root(root)?;
-    }
-    let login_program = options.login_environment_program.clone();
-    let agent_profiles = options
-        .agent_profiles
-        .as_ref()
-        .map(|path| {
-            const MAX_BYTES: u64 = 512 * 1024;
-            if !std::fs::metadata(path)?.is_file() {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "agent profile catalog must be a regular file",
-                ));
-            }
-            let mut contents = Vec::new();
-            std::fs::File::open(path)?
-                .take(MAX_BYTES + 1)
-                .read_to_end(&mut contents)?;
-            if contents.len() as u64 > MAX_BYTES {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "agent profile catalog exceeds its byte limit",
-                ));
-            }
-            serde_json::from_slice(&contents).map_err(|_| {
-                std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "invalid agent profile catalog",
-                )
-            })
-        })
-        .transpose()?;
-    let direct = options.direct.prepare()?;
-    let profile = options.profile()?;
-    if let Err(error) = cate_foundation::raise_open_files() {
-        eprintln!("cate-engine: the open file limit stays low: {error}");
-    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = bonjour;
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
@@ -568,31 +551,11 @@ fn serve(
             // during restoration still request an ordered shutdown.
             let mut interrupt = signal(SignalKind::interrupt())?;
             let mut terminate = signal(SignalKind::terminate())?;
-            let mut runtime = match (resume_stopped, profile) {
-                (Some(approved), profile) => {
-                    let epoch = cate_model::EpochId::new(approved).map_err(|_| "invalid stopped epoch")?;
-                    config.start_local_terminals_resuming(profile, epoch).await?
-                }
-                (None, Some(profile)) => config.start_local_terminals_with_shell(profile).await?,
-                (None, None) => config.start_local_terminals().await?,
-            };
-            if let Some(profiles) = agent_profiles {
-                runtime.configure_agent_launches(profiles)?;
-            } else {
-                // The engine archive ships the `cate` hook bridge beside the engine.
-                let bridge = std::env::current_exe()
-                    .ok()
-                    .and_then(|engine| Some(engine.parent()?.join("cate")));
-                runtime.enable_agent_discovery(bridge)?;
-            }
-            runtime.continue_terminals();
-            runtime.enable_model_rates();
-            if let Some(program)=login_program {
-                let sessions=runtime.terminal_sessions().expect("composed terminal owner");
-                sessions.configure_startup_login(program.clone(),std::time::Duration::from_secs(8))?;
-                let request=cate_engine::LoginCaptureRequest{epoch:runtime.endpoint().epoch().clone(),operation:1,environment_program:program,timeout:std::time::Duration::from_secs(8)};
-                sessions.capture_login_environment(request).await?;
-            }
+            let resume = resume_stopped
+                .map(cate_model::EpochId::new)
+                .transpose()
+                .map_err(|_| "invalid stopped epoch")?;
+            let mut runtime = composition.start(config, resume).await?;
             let direct_access = if let Some(host) = &direct {
                 match host.configure(&mut runtime).await {
                     Ok(access) => Some(access),
@@ -722,24 +685,11 @@ fn publish_status(path: &std::path::Path, status: &serde_json::Value) -> std::io
     store.save(status).map_err(std::io::Error::other)
 }
 
-#[cfg(not(unix))]
-fn serve(
-    _: PathBuf,
-    _: PathBuf,
-    _: Option<u64>,
-    _: bool,
-    _: bool,
-    _: Option<String>,
-    _: ServeOptions,
-) -> Result<(), Box<dyn std::error::Error>> {
-    Err("native local runtime serving is not implemented on this platform".into())
-}
-
 #[cfg(unix)]
 mod stdio_bridge;
 #[cfg(unix)]
 fn bridge(
-    root: PathBuf,
+    root: Option<PathBuf>,
     data_root: PathBuf,
     install_root: Option<PathBuf>,
     selection: Option<(String, String)>,
@@ -747,6 +697,14 @@ fn bridge(
     resume: Option<cate_model::EpochId>,
     idle: u64,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let Some(root) = root else {
+        return machine::bridge(
+            &data_root,
+            install_root.as_deref(),
+            selection,
+            existing_only,
+        );
+    };
     let config = cate_engine::EngineConfig::new(&root, &data_root)?;
     if resume.is_some() && config.runtime.workspace() != root {
         return Err("workspace directory changed since explicit Start".into());
@@ -826,7 +784,7 @@ fn bridge(
 }
 #[cfg(not(unix))]
 fn bridge(
-    _: PathBuf,
+    _: Option<PathBuf>,
     _: PathBuf,
     _: Option<PathBuf>,
     _: Option<(String, String)>,

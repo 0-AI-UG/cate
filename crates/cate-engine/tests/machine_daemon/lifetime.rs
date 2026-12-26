@@ -310,6 +310,72 @@ fn an_update_waits_for_other_clients_and_work_and_a_stop_ends_the_machine() {
     });
 }
 
+/// A newer version may only update or repair, and it judges every workspace.
+#[test]
+fn a_newer_version_repairs_only_once_no_workspace_works_or_the_person_says_so() {
+    run(async {
+        use runtime::{Readiness, UpdateOutcome};
+        let mut machine = Machine::new();
+        let (first, second) = (machine.folder("app"), machine.folder("site"));
+        terminals::start_trusting(&mut machine);
+        let mut control = machine.control().await;
+        let idle = control.add(&first).await;
+        let busy = control.add(&second).await;
+        let mut resting = machine.workspace(&idle, 1).await.unwrap();
+        location(&mut resting).await;
+        let mut working = machine.workspace(&busy, 1).await.unwrap();
+        terminals::start_command(&mut working, &second, "server").await;
+        control
+            .watch(&busy, |entry| {
+                entry.work.iter().any(|work| work.label == "sleep")
+            })
+            .await;
+        for mut peer in [resting, working] {
+            peer.call::<runtime::Leave>(&()).await;
+        }
+        control.watch(&idle, |entry| entry.devices.is_empty()).await;
+        control.watch(&busy, |entry| entry.devices.is_empty()).await;
+        control.call::<runtime::Leave>(&()).await;
+        drop(control);
+
+        // Naming a workspace, the newer client still reaches only the machine.
+        let mut newer = Peer::new(
+            NegotiatedConnection::connect_workspace(
+                connect_local(&machine.socket()).await.unwrap(),
+                VersionInfo {
+                    compatibility: cate_protocol::COMPATIBILITY_VERSION + 1,
+                    ..VersionInfo::default()
+                },
+                device(1),
+                busy.clone(),
+                deadline(),
+            )
+            .await
+            .unwrap(),
+        );
+        assert_eq!(
+            newer.error::<rpc::List>(&()).await,
+            RpcErrorCode::Incompatible
+        );
+        let status = newer.call::<runtime::RepairReadiness>(&()).await;
+        assert_eq!(status.readiness, Readiness::Busy);
+        let commit = runtime::UpdateCommit {
+            expected_epoch: status.epoch,
+        };
+        assert_eq!(
+            newer.call::<runtime::CommitIdleRepair>(&commit).await,
+            UpdateOutcome::Busy
+        );
+        assert_eq!(
+            newer.call::<runtime::CommitConfirmedRepair>(&commit).await,
+            UpdateOutcome::Committed
+        );
+        drop(newer);
+        let (_stop, serving) = machine.daemon.take().unwrap();
+        serving.await.unwrap().unwrap();
+    });
+}
+
 #[test]
 fn a_daemon_nothing_holds_stops_by_itself() {
     run(async {

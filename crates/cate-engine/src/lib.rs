@@ -110,7 +110,9 @@ mod machine_runtime;
 #[cfg(unix)]
 mod network_home;
 #[cfg(unix)]
-pub use machine_daemon::{ComposeWorkspace, Composing, MachineDaemon};
+pub use machine_daemon::folders::reply as folder_reply;
+#[cfg(unix)]
+pub use machine_daemon::{ComposeWorkspace, Composing, MachineDaemon, MachineReady};
 #[cfg(unix)]
 mod machine_socket;
 #[cfg(unix)]

@@ -38,12 +38,25 @@ pub(crate) enum Operation {
 }
 
 pub(crate) fn run_control(
-    root: &Path,
+    root: Option<&Path>,
     data_root: &Path,
     operation: Operation,
 ) -> Result<(), Box<dyn Error>> {
-    let config = cate_engine::EngineConfig::new(root, data_root)?;
-    let public_key = cate_engine::read_direct_host_key(config.runtime.directory())?;
+    let (directory, socket) = match root {
+        Some(root) => {
+            let config = cate_engine::EngineConfig::new(root, data_root)?;
+            (
+                config.runtime.directory().to_owned(),
+                config.runtime.socket(),
+            )
+        }
+        None => {
+            let socket = crate::machine::socket(data_root)?;
+            let directory = socket.parent().expect("machine directory").to_owned();
+            (directory, socket)
+        }
+    };
+    let public_key = cate_engine::read_direct_host_key(&directory)?;
     let output = match &operation {
         Operation::Invite { invitation_dir, .. } => Some(output_directory(invitation_dir)?),
         _ => None,
@@ -60,7 +73,7 @@ pub(crate) fn run_control(
                     features: Vec::new(),
                 };
                 let connection = NegotiatedConnection::connect_client(
-                    connect_local(&config.runtime.socket()).await?,
+                    connect_local(&socket).await?,
                     VersionInfo::default(),
                     peer,
                     deadline,
