@@ -706,7 +706,7 @@ impl Skills {
             skills.push(entry.clone());
         }
         let end = start + skills.len();
-        let next = (end < catalog.len()).then(|| rpc::SkillIndexCursor {
+        let next = (end < catalog.len()).then_some(rpc::SkillIndexCursor {
             revision,
             offset: end as u32,
         });

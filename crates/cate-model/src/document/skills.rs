@@ -208,7 +208,7 @@ mod tests {
         let mut lines: Vec<_> = merged
             .relations
             .iter()
-            .map(|(id, relation)| (id.as_str(), &relation.from == &from, relation.to_side))
+            .map(|(id, relation)| (id.as_str(), relation.from == from, relation.to_side))
             .collect();
         lines.sort_unstable_by_key(|line| line.0);
         assert_eq!(
