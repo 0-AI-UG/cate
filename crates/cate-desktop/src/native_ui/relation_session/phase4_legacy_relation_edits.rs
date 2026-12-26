@@ -155,16 +155,18 @@ async fn desktop_relation_edits_refuse_a_canvas_and_an_end_that_receives_nothing
             replacement: Some(replacement),
         };
         let mut writes = RelationWrites::default();
-        for (from, to) in [
-            (&terminal, &owner),
-            (&owner, &terminal),
-            (&terminal, &browser),
+        let receives = "context flows into terminals and areas only";
+        let gives = "this panel has no context to give";
+        for (from, to, reason) in [
+            (&terminal, &owner, receives),
+            (&owner, &terminal, gives),
+            (&terminal, &browser, receives),
         ] {
             let (reply, mut receipt) = oneshot::channel();
             writes.submit(Some(&mut client), change(relation(from, to)), reply);
             assert_eq!(
                 receipt.try_recv().unwrap(),
-                Err("context flows into terminals and areas only"),
+                Err(reason),
                 "{} -> {}",
                 from.as_str(),
                 to.as_str(),

@@ -28,7 +28,6 @@ pub(super) use menu::{
     show_menu, top_layer, update_menu,
 };
 #[cfg(test)]
-#[cfg(test)]
 pub(super) use theme::catalog;
 pub(super) use theme::{
     ActiveCateTheme, CateTheme, Palette, SYSTEM, export_theme, follow_system, import_custom_themes,

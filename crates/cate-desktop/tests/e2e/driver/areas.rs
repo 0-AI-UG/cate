@@ -274,11 +274,7 @@ fn deleting_an_area_asks_what_goes_with_it() {
 fn a_terminal_made_in_a_bound_area_works_there_and_the_area_makes_room() {
     let mut app = App::start("areas-bound", &[("a.txt", "one\n")], None);
     open_worktrees_menu(&mut app);
-    app.click("AXButton", "Create new worktree\u{2026}");
-    app.wait_element("AXTextField", "What are you working on?");
-    app.text("side");
-    app.key("enter");
-    app.wait_element("AXGroup", "side");
+    app.create_worktree("side");
     app.key("escape");
     app.wait_gone("AXMenu", "Worktrees");
     let side = app.wait_for("the record of the worktree", |app| {
@@ -335,11 +331,7 @@ impl App {
 fn binding_an_area_moves_its_panels_and_asks_once() {
     let mut app = App::start("areas-binding", &[("a.txt", "one\n")], None);
     open_worktrees_menu(&mut app);
-    app.click("AXButton", "Create new worktree\u{2026}");
-    app.wait_element("AXTextField", "What are you working on?");
-    app.text("side");
-    app.key("enter");
-    app.wait_element("AXGroup", "side");
+    app.create_worktree("side");
     app.key("escape");
     app.wait_gone("AXMenu", "Worktrees");
     let side = app.wait_for("the record of the worktree", |app| {

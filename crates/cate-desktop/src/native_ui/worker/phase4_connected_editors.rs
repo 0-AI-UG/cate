@@ -165,7 +165,10 @@ async fn connected_editor(opened: Option<&str>) {
             let connected = wait_for_snapshot(&mut snapshots, "confirmed Context relation", |s| {
                 matches!(&s.screen, Screen::Workspace { document: Some(d), .. }
                     if d.layout.as_ref().is_some_and(|layout| !layout.settling)
-                        && d.document.relations.get(&id) == Some(&relation))
+                        && d.document.relations.get(&id) == Some(&relation)
+                        // The runtime gives an untitled editor its draft.
+                        && d.document.panels[&panel].editor_file_path().is_some()
+                        && matches!(files_panel_test::panel_files(&s.screen, &panel), Some(FilesScreen::Editor(..))))
             }).await;
             let Screen::Workspace { document: Some(document), .. } = &connected.screen else {
                 unreachable!()
