@@ -221,7 +221,8 @@ fn canvas_host_stack(
         .iter()
         .find(|(_, record)| record.canvas.is_some() && record.canvas.as_ref() == canvas)?
         .0;
-    let (stack, index) = windows.get(&WindowId::main())?.stack_of(panel)?;
+    // In whichever window holds the canvas panel.
+    let (stack, index) = windows.values().find_map(|dock| dock.stack_of(panel))?;
     Some((stack.clone(), index))
 }
 

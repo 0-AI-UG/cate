@@ -139,15 +139,15 @@ the sync comes with it.
   windows means the state is in the wrong place.
 - **Records are state, never commands.** A document change never starts,
   kills or restarts anything. Work on a resource is an explicit operation.
-- **What is shared is what things are and where they are.** Which window or
-  canvas node holds a panel, and where a node sits, is shared. How a client
-  looks at it is its own, also how it splits a window.
+- **What is shared is what things are and where they are.** The canvas, with
+  the docks in its nodes, is everyone's table; which window holds a panel too.
+  A window is each person's desk: how it is split and looked at is their own.
 - **Derived facts are never stored.**
 - **The runtime is the only writer** and orders every change. Clients apply
   their own operations at once and rebuild from what the runtime confirms. No
   client holds a lock.
 - **Writes say what they are based on.** A stale save fails as a conflict.
-  Edits of one open file merge in its shared buffer.
+  Open files merge; document fields and settings are last write wins.
 - **Nothing is lost silently.** An operation that would discard unsaved work
   or running work fails unless it says so explicitly.
 - **Undo** is per client, covers only its own changes, and is sent as a new
@@ -218,12 +218,12 @@ reports success, and a gate that is not implemented fails.
 |---|---|
 | `document` | The schema, operations, validation, placement, closing history and what an area holds, by position alone |
 | `canvas` | Geometry: placement, drops, docks, the minimap |
-| `panels` | Panel definitions and the hooks generic code asks |
-| `relations` | What context flows where |
+| `panels`, `review`, `browser` | Panel definitions, their hooks, what some show |
+| `relations`, `skills` | What context flows where, and what a skill is |
 | `agents` | The agent registry and what an agent is doing |
 | `interaction` | Canvas actions and their shortcuts |
 | `settings` | Every setting, its scope, default and check |
-| `text` | Text edits, positions and search |
+| `text`, `files`, `file_path` | Text edits, positions, search and file paths |
 
 **Foundation and transport** know no feature.
 
@@ -322,7 +322,6 @@ or option Cate does not need goes, and dead code goes with it.
 | Who is connected to whom, in one direction | `Document::relation_between` (`cate-model/document`) |
 | What an agent gets through relations | `context_flow` (`cate-model/relations`) |
 | How a client splits its windows | `window_layouts` (`cate-client/document`) |
-| What context reaches a panel | `relation_context` (`cate-model/relations`) |
 | Sending an agent a prompt | the prompt queue (`cate-engine/workspace/trust/processes/prompts`) |
 | What an agent is doing | `AgentActivity::status` (`cate-model/agents`) |
 | Whether to notify, and when | `NotificationGate` (`cate-client/notification`) |

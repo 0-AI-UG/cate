@@ -444,6 +444,20 @@ fn window_of(document: &Document, panel: &PanelId) -> Option<WindowId> {
     }
 }
 
+/// Every placed panel in document order: window panel lists, then canvases
+/// (Electron `documentOrder`).
+fn document_order(document: &Document) -> Vec<&PanelId> {
+    let mut windows: Vec<_> = document.windows.iter().collect();
+    windows.sort_by_key(|(id, _)| **id != WindowId::main());
+    let docked = windows.into_iter().flat_map(|(_, window)| &window.panels);
+    let on_canvases = document.canvases.values().flat_map(|canvas| {
+        let mut nodes: Vec<_> = canvas.nodes.values().collect();
+        nodes.sort_by_key(|node| node.creation);
+        nodes.into_iter().flat_map(|node| node.dock.panels())
+    });
+    docked.chain(on_canvases).collect()
+}
+
 fn kind_glyph(kind: PanelKind) -> Glyph {
     match kind {
         PanelKind::Terminal => Glyph::Terminal,
@@ -581,12 +595,12 @@ pub(super) fn sections(
     listed.extend(workspaces.iter().filter(|workspace| *workspace != current));
     let panels: Vec<Entry> = document
         .map(|document| {
-            let mut navigable: Vec<_> = document
-                .panels
-                .iter()
+            let mut navigable: Vec<_> = document_order(document)
+                .into_iter()
+                .filter_map(|id| Some((id, document.panels.get(id)?)))
                 .filter(|(_, panel)| definition(panel.kind).navigable)
                 .collect();
-            // This window's panels first (legacy `panelItems`).
+            // This window's panels first (Electron `panelItems`).
             navigable.sort_by_key(|(id, _)| window_of(document, id) != Some(WindowId::main()));
             navigable
                 .into_iter()

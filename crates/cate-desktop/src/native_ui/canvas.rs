@@ -532,7 +532,7 @@ impl WorkspaceCanvas {
             .as_ref()
             .filter(|id| self.document.canvases.contains_key(*id))
             .cloned()
-            .or_else(|| self.document.canvases.keys().next().cloned());
+            .or_else(|| primary_canvas(&self.document));
         self.select_canvas(next);
         if let Some(canvas) = self
             .canvas
@@ -1933,6 +1933,22 @@ fn panel_of_kind<'a>(document: &Document, dock: &'a Dock, kind: PanelKind) -> Op
 }
 
 /// The rectangle around everything on the canvas.
+/// The first canvas whose canvas panel is in the main window's list, the
+/// same for every client, else any canvas (Electron `primaryCanvasId`).
+fn primary_canvas(document: &Document) -> Option<CanvasId> {
+    let listed = document.windows.get(&cate_model::WindowId::main());
+    let mut listed = listed.into_iter().flat_map(|window| &window.panels);
+    listed
+        .find_map(|id| {
+            let canvas = document.panels.get(id)?.canvas.as_ref()?;
+            document
+                .canvases
+                .contains_key(canvas)
+                .then(|| canvas.clone())
+        })
+        .or_else(|| document.canvases.keys().next().cloned())
+}
+
 fn canvas_bounds(canvas: &Canvas) -> Option<Rect> {
     let nodes = canvas.nodes.values().map(|node| node.rect);
     Rect::around(nodes.chain(canvas.items().map(|item| item.rect())))

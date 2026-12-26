@@ -569,7 +569,7 @@ struct TabContext {
     kind: PanelKind,
     editable: bool,
     on_canvas: bool,
-    /// The main window docks the canvas, so a canvas tab can move beside it.
+    /// A window docks the canvas, so a canvas tab can move beside it.
     dock_beside_canvas: bool,
 }
 

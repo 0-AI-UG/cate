@@ -298,7 +298,7 @@ pub static TERMINAL_DEFINITION: PanelDefinition = PanelDefinition {
         height: 500.0,
     },
     minimum_size: PanelSize {
-        width: 220.0,
+        width: 320.0,
         height: 200.0,
     },
     drop_size: PanelSize {
@@ -429,8 +429,8 @@ pub static REVIEW_DEFINITION: PanelDefinition = PanelDefinition {
         height: 520.0,
     },
     minimum_size: PanelSize {
-        width: 340.0,
-        height: 240.0,
+        width: 320.0,
+        height: 220.0,
     },
     drop_size: PanelSize {
         width: 680.0,
@@ -451,12 +451,29 @@ pub static REVIEW_DEFINITION: PanelDefinition = PanelDefinition {
     claims: &[],
 };
 
-const FALLBACK_MINIMUM: PanelSize = PanelSize {
-    width: 200.0,
-    height: 120.0,
+/// What every pane keeps, whatever it shows.
+const PANE_MINIMUM: PanelSize = PanelSize {
+    width: 320.0,
+    height: 220.0,
 };
+/// A split node's border, both sides together, and the strip it is dragged by.
+const NODE_BORDER: f64 = 2.0;
+const NODE_GRAB_STRIP: f64 = 22.0;
 
+/// The smallest size of a canvas node showing `dock`. A lone stack shrinks
+/// into the frame; split panes keep their minimums inside it.
 pub fn node_minimum(panels_by_id: &BTreeMap<PanelId, Panel>, dock: &Dock) -> PanelSize {
+    let minimum = layout_minimum(panels_by_id, dock);
+    match dock {
+        Dock::Stack { .. } => minimum,
+        Dock::Split { .. } => PanelSize {
+            width: minimum.width + NODE_BORDER,
+            height: minimum.height + NODE_BORDER + NODE_GRAB_STRIP,
+        },
+    }
+}
+
+pub(crate) fn layout_minimum(panels_by_id: &BTreeMap<PanelId, Panel>, dock: &Dock) -> PanelSize {
     match dock {
         Dock::Stack { panels, .. } => panels
             .iter()
@@ -471,9 +488,9 @@ pub fn node_minimum(panels_by_id: &BTreeMap<PanelId, Panel>, dock: &Dock) -> Pan
                 ]
                 .into_iter()
                 .find(|definition| definition.kind == panel.kind)
-                .map_or(FALLBACK_MINIMUM, |definition| definition.minimum_size)
+                .map_or(PANE_MINIMUM, |definition| definition.minimum_size)
             })
-            .fold(FALLBACK_MINIMUM, |a, b| PanelSize {
+            .fold(PANE_MINIMUM, |a, b| PanelSize {
                 width: a.width.max(b.width),
                 height: a.height.max(b.height),
             }),
@@ -491,7 +508,7 @@ pub fn node_minimum(panels_by_id: &BTreeMap<PanelId, Panel>, dock: &Dock) -> Pan
             };
             children
                 .iter()
-                .map(|child| node_minimum(panels_by_id, child))
+                .map(|child| layout_minimum(panels_by_id, child))
                 .fold(separator, |a, b| match axis {
                     Axis::Horizontal => PanelSize {
                         width: a.width + b.width,
@@ -643,5 +660,45 @@ mod definition_metadata_tests {
         };
         assert!(PanelRegistry::new([&HIDDEN_TOOLBAR]).is_err());
         assert!(PanelRegistry::new([&NO_ICON]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod node_minimum_tests {
+    use super::*;
+    use crate::{Axis, DockId};
+
+    /// Electron "a split node keeps room for both panes, its border and its
+    /// grab strip".
+    #[test]
+    fn a_split_node_keeps_room_for_its_panes_border_and_grab_strip() {
+        let id = |id: &str| PanelId::new(id).unwrap();
+        let terminal = |name: &str| {
+            let panel = Panel {
+                kind: PanelKind::Terminal,
+                title: String::new(),
+                fields: Default::default(),
+                canvas: None,
+                worktree: None,
+            };
+            (id(name), panel)
+        };
+        let panels = BTreeMap::from([terminal("a"), terminal("b")]);
+        let stack = |name: &str| Dock::Stack {
+            id: DockId::new(name).unwrap(),
+            panels: vec![id(name)],
+        };
+        let size = |dock: &Dock| {
+            let minimum = node_minimum(&panels, dock);
+            (minimum.width, minimum.height)
+        };
+        assert_eq!(size(&stack("a")), (320.0, 220.0));
+        let split = Dock::Split {
+            id: DockId::new("split").unwrap(),
+            axis: Axis::Horizontal,
+            ratios: vec![0.5, 0.5],
+            children: vec![stack("a"), stack("b")],
+        };
+        assert_eq!(size(&split), (643.0, 244.0));
     }
 }
