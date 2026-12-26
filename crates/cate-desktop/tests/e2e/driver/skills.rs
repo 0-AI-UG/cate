@@ -4,7 +4,8 @@
 use super::{App, DriverRequest, Element, MouseButton, MousePhase, fs, zoom::empty_canvas};
 use cate_foundation::{ENGINE_SKILL_CATALOG, package_engine_skills};
 use cate_model::{
-    Canvas, CanvasItem, CanvasSkill, CanvasSkillId, Operation, PanelKind, RelationEnd,
+    AreaId, AreaPort, Canvas, CanvasArea, CanvasItem, CanvasSkill, CanvasSkillId, Operation,
+    PanelKind, Rect, RelationEnd,
 };
 use cate_test_support::GitHubStandIn;
 use serde_json::json;
@@ -189,6 +190,47 @@ fn a_skill_dropped_on_a_terminal_lands_beside_it_connected() {
     app.drop_at((300.0, 200.0));
     app.wait_gone("AXStaticText", "Dragging release-notes");
     app.wait_items(&[]);
+}
+
+#[test]
+fn a_skill_dropped_on_an_areas_way_in_lands_beside_it_connected() {
+    let Skills {
+        mut app,
+        github: _g,
+    } = start("skills-area", None);
+    let canvas = app.document().canvases.into_keys().next().unwrap();
+    let item = CanvasItem::Area {
+        id: AreaId::new("work").unwrap(),
+        area: CanvasArea {
+            rect: Rect {
+                x: 240.0,
+                y: 120.0,
+                width: 420.0,
+                height: 320.0,
+            },
+            title: "Work".into(),
+            worktree: None,
+            creation: 0,
+        },
+    };
+    app.edit_document(vec![Operation::AddItem { canvas, item }]);
+    let shown = app.wait_element("AXGroup", "Area Work");
+    let way_in = (shown.x, shown.y + shown.height / 2.0);
+    app.skills_menu();
+    let from = app.menu_row("release-notes").center();
+    app.grab(from, way_in);
+    app.wait_element("AXStaticText", "Dragging release-notes");
+    app.drop_at(way_in);
+    app.wait_items(&["release-notes"]);
+    let document = app.document();
+    let relation = document.relations.values().next().expect("a line");
+    assert!(matches!(
+        &relation.to,
+        RelationEnd::Area {
+            port: AreaPort::In,
+            ..
+        }
+    ));
 }
 
 #[test]

@@ -819,3 +819,84 @@ fn reply<M: RpcMethod>(result: Result<M::Output, RpcError>) -> Reply {
         Err(cause) => Reply::Error(cause),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn git(root: &Path, arguments: &[&str]) {
+        let done = std::process::Command::new("git")
+            .current_dir(root)
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+            ])
+            .args(arguments)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{arguments:?}");
+    }
+
+    #[tokio::test]
+    async fn a_skills_path_is_given_from_where_the_agent_works() {
+        let fixture = cate_test_support::TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root().canonicalize().unwrap().join("p");
+        let side = root.parent().unwrap().join("side");
+        std::fs::create_dir(&root).unwrap();
+        git(&root, &["init", "-q"]);
+        git(&root, &["commit", "-q", "--allow-empty", "-m", "start"]);
+        let side_name = side.to_str().unwrap();
+        git(&root, &["worktree", "add", "-q", "-b", "side", side_name]);
+        let folder = root.join(".cate/skills/pdf");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join(SKILL_ENTRY),
+            "---\nname: pdf\ndescription: Reads PDFs\n---\n",
+        )
+        .unwrap();
+
+        let config = crate::EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
+        let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
+        let settings = crate::workspace::WorkspaceSettings::open(endpoint.clone())
+            .await
+            .unwrap();
+        let owner = endpoint.clone().open_trust(settings.view()).await.unwrap();
+        let document = endpoint
+            .start_document(Arc::new(crate::PanelDocumentGuard::stateless().unwrap()))
+            .await
+            .unwrap();
+        let skills = Skills::new(
+            document.endpoint.epoch().clone(),
+            owner.handle(),
+            document.handle.clone(),
+            settings.view(),
+            Arc::default(),
+            Some(1),
+        )
+        .unwrap();
+        let given = |folder: &Path| skills.reference("pdf", Some(folder.to_owned()));
+        assert_eq!(given(&root).await.path, None, "untrusted");
+
+        let trust = owner.handle();
+        trust
+            .change(cate_protocol::trust_rpc::TrustChange {
+                expected: trust.current().cursor,
+                trusted: true,
+            })
+            .await
+            .unwrap();
+        let relative = ".cate/skills/pdf/SKILL.md";
+        let here = given(&root).await;
+        assert_eq!(here.path.as_deref(), Some(relative));
+        assert_eq!(here.description, "Reads PDFs");
+        assert!(!side.join(relative).exists());
+        assert_eq!(given(&side).await.path.as_deref(), Some(relative));
+        assert!(side.join(relative).is_file(), "brought up to date first");
+        let elsewhere = given(fixture.root()).await.path.unwrap();
+        assert_eq!(elsewhere, root.join(relative).to_string_lossy());
+    }
+}
