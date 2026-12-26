@@ -347,6 +347,7 @@ impl DesktopDevice {
         self.workspaces.closed = true;
         self.workspaces.host.begin_exit()?;
         self.workspaces.history.close_navigation()?;
+        self.workspaces.computers.close();
         self.feed = None;
         if let Some(pruning) = self.archive_pruning.take() {
             pruning.stop().await?;
