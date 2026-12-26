@@ -1091,9 +1091,7 @@ async fn a_review_takes_over_an_open_terminal_but_not_a_busy_one() {
             .await;
         let typed = workspace.workspace.join("codex.typed");
         workspace
-            .until("the prompt", |_| {
-                typed_text(&typed) == "Review the edits\r"
-            })
+            .until("the prompt", |_| typed_text(&typed) == "Review the edits\r")
             .await;
         assert_ne!(session(&workspace).id, first.id, "the shell was replaced");
         let projection = workspace.client.session().core().projection().unwrap();

@@ -361,7 +361,7 @@ fn binding_an_area_moves_its_panels_and_asks_once() {
         let mut terminals = panels.filter(|panel| panel.kind == PanelKind::Terminal);
         terminals.next().expect("a terminal").worktree
     };
-    let question = "\u{201c}sleep\u{201d} is still running. Switch the worktree anyway?";
+    let question = "sleep is running in Terminal. Switch the worktree anyway?";
     app.switch_area("Area API", "side");
     app.wait_choices(
         question,
