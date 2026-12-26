@@ -201,12 +201,12 @@ fn settings_without_a_workspace_shows_only_the_pages_of_the_device() {
         "{groups:?}"
     );
     assert!(elements.iter().all(|element| element.role != "AXTabGroup"));
-    // The page of the agents is not found either, nor its hook modes.
+    // The page of the agents is not found either.
     app.click(SEARCH.0, SEARCH.1);
     app.wait_active(SEARCH.0, SEARCH.1);
     app.text("providers");
     app.wait_text_shown("No settings match.");
-    for label in ["Agents", "Agents settings", "Auto", "On", "Off"] {
+    for label in ["Agents", "Agents settings"] {
         assert!(app.find("AXButton", label).is_none(), "{label}");
     }
 }

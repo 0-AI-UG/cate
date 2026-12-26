@@ -25545,7 +25545,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
-          "test": "auto_mode_skips_hook_publication_when_the_provider_config_folder_is_absent",
+          "test": "an_agent_that_is_on_skips_hooks_when_its_config_folder_is_absent",
           "gap": "legacy-auto-hooks-without-folder"
         },
         {
@@ -25554,7 +25554,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
-          "test": "auto_mode_skips_hook_publication_when_the_provider_config_folder_is_absent",
+          "test": "an_agent_that_is_on_skips_hooks_when_its_config_folder_is_absent",
           "gap": "legacy-auto-hooks-without-folder"
         },
         {
@@ -25563,7 +25563,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
-          "test": "an_on_override_is_present_before_launch_and_installs_hooks_in_a_fresh_workspace"
+          "test": "an_agent_that_is_on_installs_hooks_before_launch_in_a_fresh_workspace"
         },
         {
           "source": {
@@ -25604,7 +25604,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
-          "test": "opencode_auto_mode_only_installs_the_plugin_for_a_used_workspace",
+          "test": "opencode_only_installs_the_plugin_for_a_used_workspace",
           "gap": "legacy-auto-hooks-without-folder"
         },
         {
@@ -25621,7 +25621,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
-          "test": "linked_claude_auto_mode_requires_a_provider_folder_in_at_least_one_checkout",
+          "test": "linked_claude_needs_a_provider_folder_in_at_least_one_checkout",
           "gap": "legacy-auto-hooks-without-folder"
         },
         {
@@ -26487,7 +26487,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
-          "test": "auto_mode_skips_hook_publication_when_the_provider_config_folder_is_absent",
+          "test": "an_agent_that_is_on_skips_hooks_when_its_config_folder_is_absent",
           "gap": "legacy-auto-hooks-without-folder"
         },
         {
@@ -26496,7 +26496,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
-          "test": "an_on_override_is_present_before_launch_and_installs_hooks_in_a_fresh_workspace"
+          "test": "an_agent_that_is_on_installs_hooks_before_launch_in_a_fresh_workspace"
         },
         {
           "source": {
@@ -26536,7 +26536,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
-          "test": "a_base_provider_folder_supplies_auto_hooks_to_the_first_linked_claude_terminal"
+          "test": "a_base_provider_folder_supplies_hooks_to_the_first_linked_claude_terminal"
         },
         {
           "source": {
@@ -26544,7 +26544,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
-          "test": "linked_claude_auto_mode_requires_a_provider_folder_in_at_least_one_checkout",
+          "test": "linked_claude_needs_a_provider_folder_in_at_least_one_checkout",
           "gap": "legacy-auto-hooks-without-folder"
         }
       ],
@@ -53127,7 +53127,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
-          "test": "automatic_hooks_report_an_unconfigured_workspace_when_codex_has_no_config",
+          "test": "hooks_that_are_on_report_an_unconfigured_workspace_when_codex_has_no_config",
           "gap": "native-auto-hook-status-without-provider-config"
         },
         {

@@ -1403,12 +1403,6 @@ fn prepare_agent(
             Err(error) => return Err(TrustedProcessError::Io(error)),
         }
     }
-    if mode == AgentHookMode::On && bridge.is_none() {
-        return Err(TrustedProcessError::Io(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "enabled agent hooks require an injected bridge executable",
-        )));
-    }
     spec.environment
         .insert("CATE_AGENT_PROVIDER".into(), provider.as_str().into());
     if provider == AgentProvider::Codex {

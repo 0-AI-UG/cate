@@ -3,17 +3,6 @@
 use super::{App, Element, MouseButton, MousePhase, fs};
 use std::os::unix::fs::PermissionsExt;
 
-/// The elements with this label, from the top and then from the left.
-fn all(elements: &[Element], role: &str, label: &str) -> Vec<Element> {
-    let mut found: Vec<_> = elements
-        .iter()
-        .filter(|element| element.role == role && element.label == label)
-        .cloned()
-        .collect();
-    found.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
-    found
-}
-
 #[test]
 fn without_an_agent_the_launcher_leads_to_a_row_of_modes_for_each_agent() {
     let mut app = App::start("no-agents", &[], None);
@@ -32,7 +21,14 @@ fn without_an_agent_the_launcher_leads_to_a_row_of_modes_for_each_agent() {
     app.wait_text_shown("No agent CLI was found on this workspace's terminal PATH.");
 
     let elements = app.elements();
-    let modes = ["Auto", "On", "Off"].map(|mode| all(&elements, "AXButton", mode));
+    let toggles = agents.map(|agent| {
+        let label = format!("{agent} Cate integration");
+        let mut shown = elements.iter();
+        let toggle = shown.find(|element| element.role == "AXCheckBox" && element.label == label);
+        toggle
+            .unwrap_or_else(|| panic!("no toggle of {agent}"))
+            .clone()
+    });
     let names = agents.map(|agent| {
         let mut shown = elements.iter();
         let name = shown.find(|element| [&element.label, &element.value].contains(&&agent.into()));
@@ -46,19 +42,14 @@ fn without_an_agent_the_launcher_leads_to_a_row_of_modes_for_each_agent() {
         })
         .count();
     assert_eq!(captions, agents.len(), "one caption for each agent");
-    for (mode, buttons) in ["Auto", "On", "Off"].iter().zip(&modes) {
-        assert_eq!(buttons.len(), agents.len(), "{mode}");
-    }
-    for row in 0..agents.len() {
-        let [auto, on, off] = [&modes[0][row], &modes[1][row], &modes[2][row]];
-        assert!(auto.y == on.y && on.y == off.y, "{auto:?} {on:?} {off:?}");
-        assert!(auto.x < on.x && on.x < off.x);
+    for (row, toggle) in toggles.iter().enumerate() {
+        assert_eq!(toggle.value, "1", "{}: on unless turned off", agents[row]);
         assert!(
-            names[row] < auto.y + auto.height,
+            names[row] < toggle.y + toggle.height,
             "{} is above",
             agents[row]
         );
-        assert!(names.get(row + 1).is_none_or(|next| auto.y < *next));
+        assert!(names.get(row + 1).is_none_or(|next| toggle.y < *next));
     }
 }
 

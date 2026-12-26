@@ -508,7 +508,7 @@ mod tests {
         let change = HookModeChange {
             expected: HookPolicyCursor { epoch, revision: 2 },
             provider: AgentProvider::Codex,
-            mode: AgentHookMode::Auto,
+            mode: AgentHookMode::On,
         };
         assert!(lane.hooks(Some(change.clone())));
         let refused = sent_id(lane.take_request());

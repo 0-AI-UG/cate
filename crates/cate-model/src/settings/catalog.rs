@@ -140,10 +140,10 @@ pub static CATALOG: &[SettingDef] = &[
         v,
         &["off", "sameNetwork", "cateConnect"]
     )),
-    // Agents (workspace). A missing agent is `auto`.
+    // Agents (workspace). A missing agent is `on`.
     def!("agentHookInjection", Workspace, {}, |v| every_value(
         v,
-        |_, mode| one_of(mode, &["auto", "on", "off"])
+        |_, mode| one_of(mode, &["on", "off"])
     )),
     // Browser (workspace).
     def!("browserSearchEngine", Workspace, "google", |v| one_of(

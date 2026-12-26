@@ -18,14 +18,8 @@ use cate_protocol::terminal_rpc::{
 };
 use gpui_kit::{
     AnyElement, Context, IntoElement, SharedString, Window, base::Disableable,
-    component::Selectable, div, img, prelude::*,
+    component::switch::Switch, div, img, prelude::*,
 };
-
-const MODES: [(AgentHookMode, &str); 3] = [
-    (AgentHookMode::Auto, "Auto"),
-    (AgentHookMode::On, "On"),
-    (AgentHookMode::Off, "Off"),
-];
 
 /// The hook line of one agent row (legacy `agentHookStatus`, reduced to
 /// what the runtime reports).
@@ -33,9 +27,8 @@ pub(super) fn status(installed: Option<bool>, mode: Option<AgentHookMode>) -> &'
     match (installed, mode) {
         (None, _) | (_, None) => "Checking…",
         (Some(false), _) => "Not found on this workspace's terminal PATH",
-        (Some(true), Some(AgentHookMode::Off)) => "Hooks off for new terminals",
-        (Some(true), Some(AgentHookMode::On)) => "Hooks install when a terminal starts",
-        (Some(true), Some(AgentHookMode::Auto)) => "Hooks install when the agent is set up here",
+        (Some(true), Some(AgentHookMode::Off)) => "Off for new terminals",
+        (Some(true), Some(AgentHookMode::On)) => "Installs when a terminal opens",
     }
 }
 
@@ -293,28 +286,35 @@ pub(super) fn render(
             cx,
             move |_, _, cx| cx.open_url(download_url(provider)),
         ));
-        let choices = div().flex().gap_1().children(MODES.map(|(choice, label)| {
+        let integration = {
             let folder = folder.clone();
-            bind_button_action(
-                design::button(
-                    SharedString::from(format!("agent-hooks-{}-{label}", provider.as_str())),
-                    label,
-                )
-                .selected(mode == Some(choice))
-                .disabled(mode.is_none() || screen.hooks_changing),
-                cx,
-                move |view, _, cx| {
+            let entity = cx.entity().downgrade();
+            Switch::new(SharedString::from(format!(
+                "agent-hooks-{}",
+                provider.as_str()
+            )))
+            .checked(mode == Some(AgentHookMode::On))
+            .disabled(mode.is_none() || screen.hooks_changing)
+            .accessibility_label(format!("{name} Cate integration"))
+            .on_click(move |on, _, cx| {
+                let mode = if *on {
+                    AgentHookMode::On
+                } else {
+                    AgentHookMode::Off
+                };
+                let folder = folder.clone();
+                let _ = entity.update(cx, |view, cx| {
                     view.request(
                         Request::AgentHookMode {
-                            folder: folder.clone(),
+                            folder,
                             provider,
-                            mode: choice,
+                            mode,
                         },
                         cx,
                     );
-                },
-            )
-        }));
+                });
+            })
+        };
         div()
             .min_h(ui_px(56.0))
             .flex()
@@ -384,7 +384,16 @@ pub(super) fn render(
                     }),
             )
             .children(actions)
-            .child(choices)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_size(ui_px(metrics::TEXT_XS))
+                    .text_color(theme.text_muted)
+                    .child("Cate integration")
+                    .child(integration),
+            )
     });
     div()
         .flex()
@@ -396,10 +405,7 @@ pub(super) fn render(
                 .pb_2()
                 .text_size(ui_px(metrics::TEXT_XS))
                 .text_color(theme.text_muted)
-                .child(
-                    "Cate's hooks let an agent report its status, changes and prompts. \
-                     Auto installs them when the agent is set up in this workspace.",
-                ),
+                .child("Cate integration lets an agent report its status, changes and prompts."),
         )
         .when(screen.agents.as_ref().is_some_and(Vec::is_empty), |page| {
             page.child(design::inline_notice(
@@ -556,13 +562,13 @@ mod tests {
 
     #[test]
     fn status_explains_installation_and_hook_mode() {
-        assert_eq!(status(None, Some(AgentHookMode::Auto)), "Checking…");
+        assert_eq!(status(None, Some(AgentHookMode::On)), "Checking…");
         assert!(status(Some(false), Some(AgentHookMode::On)).contains("Not found"));
         assert_eq!(
             status(Some(true), Some(AgentHookMode::On)),
-            "Hooks install when a terminal starts"
+            "Installs when a terminal opens"
         );
-        assert!(status(Some(true), Some(AgentHookMode::Off)).contains("off"));
+        assert!(status(Some(true), Some(AgentHookMode::Off)).contains("Off"));
         let screen = AgentSpawnScreen {
             hooks: Some(cate_protocol::agent_rpc::HookPolicySnapshot {
                 cursor: cate_protocol::agent_rpc::HookPolicyCursor {
@@ -579,7 +585,7 @@ mod tests {
         );
         assert_eq!(
             screen.hook_mode(AgentProvider::Codex),
-            Some(AgentHookMode::Auto)
+            Some(AgentHookMode::On)
         );
     }
 }
