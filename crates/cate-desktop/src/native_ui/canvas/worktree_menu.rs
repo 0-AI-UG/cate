@@ -67,7 +67,7 @@ pub(super) struct WorktreeMenu {
     rename: Option<WorktreeRename>,
     create: Option<create_form::CreateForm>,
     /// The Editor move this window asked for last.
-    pub editor_move: Option<super::worktree_tab_switch::EditorMove>,
+    pub editor_moves: Vec<super::worktree_tab_switch::EditorMove>,
     /// The open card, which keeps Tab and the arrow keys inside.
     pub focus: Option<FocusHandle>,
     /// The window the menu opened in.
@@ -289,7 +289,7 @@ impl WorkspaceCanvas {
             |row| row.label.clone(),
         );
         let notices = self.worktree_lifecycle_notices(cx);
-        let height = ui_px(480.0).to_pixels(window.rem_size());
+        let height = self.popup_height(Flyout::Worktrees, horizontal, window);
         // The toolbar's card frames it.
         let frame = if horizontal {
             div().w_full()
@@ -300,7 +300,7 @@ impl WorkspaceCanvas {
             .id("canvas-worktree-menu")
             .role(Role::Menu)
             .aria_label("Worktrees")
-            .max_h(height.min(window.viewport_size().height * 0.6))
+            .max_h(height)
             .overflow_y_scroll()
             .px_1()
             .py_2()
@@ -463,12 +463,11 @@ impl WorkspaceCanvas {
             let record = row.record.clone().expect("recoloring rows have a record");
             let current = row.color.clone();
             let view = cx.weak_entity();
-            let pick = move |key: Option<&'static str>, window: &mut Window, cx: &mut App| {
+            let pick = move |key: &'static str, window: &mut Window, cx: &mut App| {
                 let _ = view.update(cx, |view, cx| {
                     view.dock_state.worktree_menu.recoloring = None;
                     view.focus_worktree_menu(window, cx);
-                    let operation = key.and_then(|key| recolor(&view.document, &record, key));
-                    if let Some(operation) = operation {
+                    if let Some(operation) = recolor(&view.document, &record, key) {
                         view.send_worktree_edit(operation);
                     }
                     cx.notify();
@@ -481,7 +480,7 @@ impl WorkspaceCanvas {
                 .gap(ui_px(6.0))
                 .pl(ui_px(20.0))
                 .pt_1()
-                .children(design::swatches(&id, Some(&current), None, pick, cx))
+                .children(design::swatches(&id, Some(&current), pick, cx))
         });
         let key = row.key.clone();
         let pointed = row.key.clone();
@@ -520,7 +519,7 @@ impl WorkspaceCanvas {
 
     /// A row's "More actions" (legacy `runWorktreeContextMenu`): Publish
     /// branch and the pull request, then Update from and Merge into the
-    /// primary for a linked worktree, then Rename… and Change color…, then
+    /// base for a linked worktree, then Rename… and Change color…, then
     /// Discard for a linked worktree.
     fn worktree_actions(
         &self,
@@ -556,16 +555,9 @@ impl WorkspaceCanvas {
             ),
         ];
         if let Some(id) = row.key.clone() {
-            git.push(send(
-                "update",
-                format!("Update from {primary}"),
-                WorktreeIntent::Update(id.clone()),
-            ));
-            git.push(send(
-                "merge",
-                format!("Merge into {primary}"),
-                WorktreeIntent::PrepareMerge(id),
-            ));
+            let (update, merge) = self.base_labels(row, primary);
+            git.push(send("update", update, WorktreeIntent::Update(id.clone())));
+            git.push(send("merge", merge, WorktreeIntent::PrepareMerge(id)));
         }
         let mut record_rows = Vec::new();
         if let Some(record) = row.record.clone() {
@@ -591,7 +583,15 @@ impl WorkspaceCanvas {
         let targets = lifecycle::discard_targets(&self.dock_state.worktree_menu, rows, row);
         let discard = (!targets.is_empty()).then(|| {
             let label = lifecycle::discard_label(targets.len());
-            send("discard", label, WorktreeIntent::PrepareDiscard(targets))
+            design::MenuRow::new(
+                "discard",
+                label,
+                cx.listener(move |view, _: &Picked, window, cx| {
+                    view.with_losses(targets.clone(), window, cx, |view, losses, _, _| {
+                        view.send_worktree_intent(WorktreeIntent::PrepareDiscard(losses));
+                    });
+                }),
+            )
         });
         vec![git, record_rows, discard.into_iter().collect()]
     }
@@ -702,6 +702,11 @@ impl WorkspaceCanvas {
     pub(super) fn typing_in_worktrees(&self, window: &Window, cx: &Context<Self>) -> bool {
         let menu = &self.dock_state.worktree_menu;
         (menu.create.is_some() || menu.rename.is_some()) && self.worktrees_have_keyboard(window, cx)
+    }
+
+    /// The form of a new worktree has the menu to itself.
+    pub(super) fn creates_worktree(&self) -> bool {
+        self.dock_state.worktree_menu.create.is_some()
     }
 
     /// A question waits for its answer in the menu.

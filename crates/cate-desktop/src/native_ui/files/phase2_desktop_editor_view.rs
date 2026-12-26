@@ -251,7 +251,7 @@ async fn a_close_while_disconnected_keeps_the_panel_and_asks_again_after_the_rec
     let refused = Closing::prepare(Some(&mut client), &mut panels, &epoch, asked.clone()).await;
     assert_eq!(
         refused.unwrap_err(),
-        "The workspace cannot change its layout right now. Everything stays open."
+        "The workspace cannot change its layout right now."
     );
     let (reply, offline) = tokio::sync::oneshot::channel();
     closing

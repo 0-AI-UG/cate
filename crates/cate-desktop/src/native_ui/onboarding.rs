@@ -516,7 +516,10 @@ impl WorkspacesView {
                 .collect::<Vec<_>>(),
         );
         let skip = bind_button_action(
-            design::icon_button("onboarding-skip", Glyph::Close, SKIP),
+            design::Tone::Muted.of(
+                design::icon_button("onboarding-skip", Glyph::Close, SKIP),
+                cx,
+            ),
             cx,
             |view, window, cx| view.move_tour(Move::Skip, window, cx),
         );

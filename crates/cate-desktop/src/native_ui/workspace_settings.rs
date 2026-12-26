@@ -550,11 +550,7 @@ pub(super) fn render_terminal(
 
 /// Whole lines the catalog accepts for `terminalScrollback`.
 fn entered_scrollback(value: &str) -> Option<u64> {
-    let value = value.trim();
-    if !value.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    let lines = value.parse::<u64>().ok()?;
+    let lines = design::whole_number(value)?;
     SettingsTable::workspace_service()
         .validate("terminalScrollback", &json!(lines))
         .then_some(lines)
@@ -737,10 +733,11 @@ mod tests {
     }
 
     #[test]
-    fn scrollback_input_accepts_only_whole_lines_in_the_catalog_bounds() {
+    fn scrollback_input_rounds_to_whole_lines_in_the_catalog_bounds() {
         assert_eq!(entered_scrollback(" 100 "), Some(100));
         assert_eq!(entered_scrollback("10000"), Some(10_000));
-        for invalid in ["", "0", "99", "10001", "100.5", "-100", "+100", "65536"] {
+        assert_eq!(entered_scrollback("100.5"), Some(101));
+        for invalid in ["", "0", "99", "10001", "99.4", "-100", "many", "65536"] {
             assert_eq!(entered_scrollback(invalid), None, "accepted {invalid}");
         }
     }

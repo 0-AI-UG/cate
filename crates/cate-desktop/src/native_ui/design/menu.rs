@@ -1,32 +1,41 @@
 //! The window's one menu (Electron `ContextMenu` and `Menu`), at the pointer
 //! or beside the button that opened it. Every row has the same keys: Up and
 //! Down move, Home and End jump, Enter picks, 1 to 9 pick a row, Right opens
-//! a submenu, Left leaves it, Escape and Tab close. A row names the action it
+//! a submenu, a group or a view, Left leaves it, Escape and Tab close. The
+//! digits show while the list has the keyboard. A row names the action it
 //! runs to show that action's current key. An open menu takes new content
 //! through `update_menu`. A window root draws `layer`. `select` is the button
 //! of a setting with a list of values (Electron `DropdownSelect`).
+//!
+//! `MenuList` is the list itself. A card or a view that is no window menu
+//! draws one of its own, with `MenuList::embedded`.
 
 use super::{
     ActiveCateTheme, Glyph, button,
-    flyout::{Slide, attached, beside},
-    icon,
+    flyout::{Glide, Slide, attached, beside, popup_height},
+    icon, icon_button, kbd,
     keys::Keys,
-    list_nav::{ListKey, ListNav},
+    list_nav::{ListKey, ListNav, digit_of},
     metrics::ROW_HEIGHT,
     tip::{Tip, Tipped, tip_layer},
     ui_px,
 };
 use crate::native_ui::on_press;
 use gpui_kit::{
-    Action, Anchor, AnyElement, App, Bounds, Context, Entity, EntityId, FocusHandle, Global, Image,
-    KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, NoAction, Pixels, Point, Role,
-    ScrollHandle, SharedString, Subscription, Toggled, Window, WindowId, anchored,
+    Action, Anchor, AnyElement, AnyView, App, Bounds, Context, Entity, EntityId, FocusHandle,
+    Focusable, Global, Image, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, NoAction, Pixels, Point, Role, ScrollHandle, SharedString, Subscription, Task,
+    Toggled, Window, WindowId, anchored,
     base::{Button, Disableable, Selectable},
     canvas,
-    component::{Sizable, button::Button as StyledButton},
+    component::{
+        Sizable,
+        button::Button as StyledButton,
+        input::{Input, InputState, Paste},
+    },
     deferred, div, img, point,
     prelude::*,
-    px, relative,
+    px, radians, relative,
 };
 use std::{cell::Cell, collections::BTreeMap, rc::Rc, sync::Arc};
 
@@ -47,9 +56,22 @@ pub(in crate::native_ui) struct Picked;
 
 type Pick = Rc<dyn Fn(&Picked, &mut Window, &mut App)>;
 
+#[allow(dead_code, reason = "only the sample menus use it so far")]
 enum Does {
     Pick(Pick),
+    /// Turns something on or off, which leaves the menu open.
+    Switch(bool, Pick),
     Open(Vec<Vec<MenuRow>>),
+    /// Shows or hides rows of its own under itself, here while they are
+    /// hidden.
+    Group {
+        open: bool,
+        rows: Vec<MenuRow>,
+    },
+    /// Turns into this, in place.
+    View(View),
+    /// The field that typing on the list goes to.
+    Field(Entity<InputState>),
     /// Text between the rows, which no key or pointer reaches.
     Note,
     /// Content with controls of its own, which keep their keys.
@@ -57,6 +79,25 @@ enum Does {
 }
 
 type Draw = dyn Fn(&mut Window, &mut App) -> AnyElement;
+type Press = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
+
+#[allow(dead_code, reason = "only the sample menus use it so far")]
+/// What a row turns into (Electron `ActionBarView`). It gets the keyboard
+/// where its focus handle is.
+pub(in crate::native_ui) trait MenuView: Render + Focusable {
+    /// Work with several steps has the menu to itself and stays when the
+    /// pointer leaves it.
+    fn pinned(&self) -> bool {
+        false
+    }
+}
+
+#[derive(Clone)]
+struct View {
+    draw: AnyView,
+    focus: Rc<dyn Fn(&App) -> FocusHandle>,
+    pinned: Rc<dyn Fn(&App) -> bool>,
+}
 
 pub(in crate::native_ui) struct MenuRow {
     id: SharedString,
@@ -69,6 +110,16 @@ pub(in crate::native_ui) struct MenuRow {
     icon: Option<RowIcon>,
     keys: Option<Keys>,
     does: Does,
+    /// What a right click offers, and the "…" of a group.
+    menu: Option<Rc<Rows>>,
+    /// A press may drag it out of the menu.
+    drag: Option<Press>,
+    /// Under the rows that scroll.
+    stays: bool,
+    /// The first of its group, with a line above it.
+    line: bool,
+    /// In how many open groups it is.
+    depth: usize,
 }
 
 #[derive(Clone)]
@@ -124,6 +175,11 @@ impl MenuRow {
             icon: None,
             keys: None,
             does,
+            menu: None,
+            drag: None,
+            stays: false,
+            line: false,
+            depth: 0,
         }
     }
 
@@ -165,6 +221,77 @@ impl MenuRow {
     /// Shows `chord`, for a key the view itself handles.
     pub fn chord(mut self, chord: &'static str) -> Self {
         self.keys = Some(Keys::Fixed(chord));
+        self
+    }
+}
+
+#[allow(dead_code, reason = "only the sample menus use it so far")]
+impl MenuRow {
+    /// A row that is a switch. `flip` changes what it stands for; the menu
+    /// stays open and learns of it through `update_menu`.
+    pub fn switch(
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        on: bool,
+        flip: impl Fn(&Picked, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self::of(id.into(), label.into(), Does::Switch(on, Rc::new(flip)))
+    }
+
+    /// A row that opens and closes `rows` under itself. `open` is how it
+    /// starts; after that the list remembers what was opened, by id.
+    pub fn group(
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        open: bool,
+        rows: Vec<MenuRow>,
+    ) -> Self {
+        Self::of(id.into(), label.into(), Does::Group { open, rows })
+    }
+
+    /// A row that turns into `view` in place, on rest or when picked.
+    pub fn view<V: MenuView>(
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        view: &Entity<V>,
+    ) -> Self {
+        let (focus, pinned) = (view.clone(), view.clone());
+        let view = View {
+            draw: view.clone().into(),
+            focus: Rc::new(move |cx| focus.focus_handle(cx)),
+            pinned: Rc::new(move |cx| pinned.read(cx).pinned()),
+        };
+        Self::of(id.into(), label.into(), Does::View(view))
+    }
+
+    /// A text field. The list keeps the keyboard, so its digits work; typing
+    /// and pasting on it go to the field, from which Up and Down come back.
+    pub fn field(label: impl Into<SharedString>, input: &Entity<InputState>) -> Self {
+        let label: SharedString = label.into();
+        Self::of(label.clone(), label, Does::Field(input.clone())).enabled(false)
+    }
+
+    /// Its own menu, on a right click. A group also shows a "…" for it.
+    pub fn menu(
+        mut self,
+        rows: impl Fn(&mut Window, &mut App) -> Vec<Vec<MenuRow>> + 'static,
+    ) -> Self {
+        self.menu = Some(Rc::new(rows));
+        self
+    }
+
+    /// The row can be dragged out of the menu, which `press` prepares for.
+    pub fn drag(
+        mut self,
+        press: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.drag = Some(Rc::new(press));
+        self
+    }
+
+    /// Keeps this one of the last rows in view while the others scroll.
+    pub fn stays(mut self) -> Self {
+        self.stays = true;
         self
     }
 }
@@ -414,7 +541,12 @@ fn open_menu(menu: Menu, hover: Option<Hover>, select: bool, window: &mut Window
     let list = cx.new(|cx| {
         let mut list = MenuList::new(menu.id, menu.label, menu.groups, window, cx);
         list.hover = hover;
-        list.attached = matches!(at, At::Bar(_));
+        list.framed = !matches!(at, At::Bar(_));
+        list.room = match &at {
+            At::Bar(_) => Some(Room::OverBar),
+            At::Left(button, _) => Some(Room::Beside(*button)),
+            _ => None,
+        };
         list.in_row = matches!(&at, At::Bar(bar) if bar.in_row);
         if let At::Left(_, width) = at {
             list.min_width = width;
@@ -454,6 +586,10 @@ pub(in crate::native_ui) fn close_menu(window: &mut Window, cx: &mut App) -> boo
     {
         before.focus(window, cx);
     }
+    // A field in it learns that it lost the keyboard when the next frame is
+    // drawn, and saves what was typed.
+    let list = open.list.clone();
+    window.on_next_frame(move |window, _| window.on_next_frame(move |_, _| drop(list)));
     if matches!(open.at, At::Bar(_)) {
         open.slide = Slide::closing();
         cx.global_mut::<OpenMenus>().leaving.insert(id, open);
@@ -512,7 +648,7 @@ pub(in crate::native_ui) fn update_menu(
     let Some(list) = list.filter(|list| list.read(cx).id == id) else {
         return;
     };
-    list.update(cx, |list, cx| list.replace(groups, cx));
+    list.update(cx, |list, cx| list.replace(groups, window, cx));
 }
 
 /// The open menu and the hover label, drawn by the window's root over
@@ -567,41 +703,113 @@ fn draw(open: &Open, cx: &App) -> AnyElement {
     .into_any_element()
 }
 
-struct MenuList {
+/// Icons and marks before a row's label that say what it does.
+const SMALL_ICON: f32 = 12.0;
+/// The room for a digit at the end of a row.
+const DIGIT: f32 = 18.0;
+/// The key contexts of text fields.
+const FIELD_CONTEXT: &str = "Input";
+
+/// How high a popup of the toolbar may get.
+#[derive(Clone, Copy)]
+enum Room {
+    OverBar,
+    Beside(Bounds<Pixels>),
+}
+
+pub(in crate::native_ui) struct MenuList {
     id: SharedString,
     label: SharedString,
     rows: Vec<MenuRow>,
-    /// Rows that start a group after the first.
-    starts: Vec<usize>,
+    /// The groups that were opened or closed here.
+    toggled: BTreeMap<SharedString, bool>,
     nav: ListNav,
     focus: FocusHandle,
     sub: Option<(usize, Entity<MenuList>)>,
     /// The list this one is a submenu of.
     parent: Option<gpui_kit::WeakEntity<MenuList>>,
+    /// The list its topmost parent is, or itself.
+    root: EntityId,
     /// Where it was drawn.
     bounds: Rc<Cell<Bounds<Pixels>>>,
     hover: Option<Hover>,
-    /// The card of a bar frames it.
-    attached: bool,
+    /// It draws its own card.
+    framed: bool,
     /// Its rows are icons side by side.
     in_row: bool,
     min_width: f32,
     max_height: Option<f32>,
+    room: Option<Room>,
     scroll: ScrollHandle,
+    /// The row that is its view now.
+    view: Option<SharedString>,
+    /// What the pointer came to last: a view or the row of one, or another row.
+    over: Option<Option<SharedString>>,
+    /// Opens or leaves a view once the pointer rested.
+    rest: Option<Task<()>>,
+    /// How far the view has faded in.
+    fade: Slide,
+    glide: Glide,
     _leaves: Subscription,
 }
 
-/// The rows of `groups` in one list, and where each group after the first
-/// starts.
-fn joined(groups: Vec<Vec<MenuRow>>) -> (Vec<MenuRow>, Vec<usize>) {
-    let (mut rows, mut starts) = (Vec::new(), Vec::new());
-    for group in groups.into_iter().filter(|group| !group.is_empty()) {
-        if !rows.is_empty() {
-            starts.push(rows.len());
+/// The rows of `groups` in one list, with those of the groups that are open.
+fn joined(groups: Vec<Vec<MenuRow>>, toggled: &BTreeMap<SharedString, bool>) -> Vec<MenuRow> {
+    fn add(mut row: MenuRow, toggled: &BTreeMap<SharedString, bool>, rows: &mut Vec<MenuRow>) {
+        let mut inside = Vec::new();
+        if let Does::Group { open, rows } = &mut row.does {
+            *open = toggled.get(&row.id).copied().unwrap_or(*open);
+            if *open {
+                inside = std::mem::take(rows);
+            }
         }
-        rows.extend(group);
+        let depth = row.depth + 1;
+        rows.push(row);
+        for mut row in inside {
+            row.depth = depth;
+            add(row, toggled, rows);
+        }
     }
-    (rows, starts)
+    let mut rows = Vec::new();
+    for group in groups {
+        for (index, mut row) in group.into_iter().enumerate() {
+            row.line = index == 0 && !rows.is_empty();
+            add(row, toggled, &mut rows);
+        }
+    }
+    rows
+}
+
+/// The reverse, with the rows of open groups back inside them.
+fn split(rows: Vec<MenuRow>) -> Vec<Vec<MenuRow>> {
+    fn put(row: MenuRow, depth: usize, into: &mut Vec<MenuRow>) {
+        if depth > 0
+            && let Some(MenuRow {
+                does: Does::Group { rows, .. },
+                ..
+            }) = into.last_mut()
+        {
+            return put(row, depth - 1, rows);
+        }
+        into.push(row);
+    }
+    let mut groups = vec![Vec::new()];
+    for mut row in rows {
+        if row.line {
+            groups.push(Vec::new());
+        }
+        let depth = std::mem::take(&mut row.depth);
+        put(row, depth, groups.last_mut().expect("a group"));
+    }
+    groups
+}
+
+/// Whether the keyboard is in a text field.
+pub(in crate::native_ui) fn in_field(window: &Window) -> bool {
+    let contexts = window.context_stack();
+    contexts
+        .iter()
+        .any(|context| context.contains(FIELD_CONTEXT))
 }
 
 impl MenuList {
@@ -615,46 +823,82 @@ impl MenuList {
         let focus = cx.focus_handle();
         // The keyboard went elsewhere, or the window is no longer in front.
         let leaves = cx.on_focus_out(&focus, window, |list, _, window, cx| {
-            if list.parent.is_none()
-                && open_in(window, cx).is_some_and(|open| open.list.entity_id() == cx.entity_id())
-            {
+            if list.parent.is_none() && list.is_menu(window, cx) {
                 close_later(cx.entity_id(), window, cx);
             }
         });
-        let (rows, starts) = joined(groups);
+        let toggled = BTreeMap::new();
         Self {
             id,
             label,
-            rows,
-            starts,
+            rows: joined(groups, &toggled),
+            toggled,
             nav: ListNav::default(),
             focus,
             sub: None,
             parent: None,
+            root: cx.entity_id(),
             bounds: Rc::default(),
             hover: None,
-            attached: false,
+            framed: true,
             in_row: false,
             min_width: MIN_WIDTH,
             max_height: None,
+            room: None,
             scroll: ScrollHandle::new(),
+            view: None,
+            over: None,
+            rest: None,
+            fade: Slide::opening(),
+            glide: Glide::default(),
             _leaves: leaves,
         }
     }
 
-    fn replace(&mut self, groups: Vec<Vec<MenuRow>>, cx: &mut Context<Self>) {
+    #[allow(dead_code, reason = "only the sample menus use it so far")]
+    /// A list that is no menu of the window but part of a card or a view,
+    /// which draws it. A pick leaves closing to its handler, and Escape, Tab
+    /// and Left go on to what is around it.
+    pub fn embedded(
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        groups: Vec<Vec<MenuRow>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut list = Self::new(id.into(), label.into(), groups, window, cx);
+        list.framed = false;
+        list
+    }
+
+    /// Whether it belongs to the window's open menu.
+    fn is_menu(&self, window: &Window, cx: &App) -> bool {
+        open_in(window, cx).is_some_and(|open| open.list.entity_id() == self.root)
+    }
+
+    /// Shows these rows instead; the active row stays the active one.
+    pub fn replace(&mut self, groups: Vec<Vec<MenuRow>>, window: &Window, cx: &mut Context<Self>) {
         let seen = |list: &Self| {
             let rows = list.rows.iter();
-            rows.map(|row| (row.id.clone(), row.label.clone(), row.enabled, row.checked))
-                .collect::<Vec<_>>()
+            rows.map(|row| {
+                let on = match row.does {
+                    Does::Switch(on, _) => Some(on),
+                    _ => row.checked,
+                };
+                (row.id.clone(), row.label.clone(), row.enabled, on)
+            })
+            .collect::<Vec<_>>()
         };
         let before = seen(self);
         let place = self.nav.active;
-        let active = self.nav.active.map(|index| self.rows[index].id.clone());
-        self.close_sub(cx);
-        (self.rows, self.starts) = joined(groups);
-        self.nav.active =
-            active.and_then(|id| self.rows.iter().position(|row| row.enabled && row.id == id));
+        let active = place.and_then(|index| Some(self.rows.get(index)?.id.clone()));
+        let sub = self.sub.take();
+        let sub = sub.map(|(index, sub)| (self.rows[index].id.clone(), sub));
+        self.rows = joined(groups, &self.toggled);
+        let place_of = |rows: &[MenuRow], id: &SharedString| {
+            rows.iter().position(|row| row.enabled && row.id == *id)
+        };
+        self.nav.active = active.and_then(|id| place_of(&self.rows, &id));
         // A row of icons keeps its place instead, so that agents which appear
         // before the active one become active.
         if self.in_row {
@@ -664,9 +908,32 @@ impl MenuList {
                     .map(|(index, _)| index)
             });
         }
+        let changed = seen(self) != before;
+        // What was typed into the field found other rows.
+        if changed && self.field().is_some() && self.nav.active.is_none() {
+            self.nav.active = self
+                .rows
+                .iter()
+                .position(|row| row.enabled && !matches!(row.does, Does::Group { open: true, .. }));
+        }
+        if let Some((id, sub)) = sub {
+            let index = place_of(&self.rows, &id);
+            if let Some(index) = index
+                && let Does::Open(groups) = &mut self.rows[index].does
+            {
+                let groups = std::mem::take(groups);
+                sub.update(cx, |sub, cx| sub.replace(groups, window, cx));
+                self.sub = Some((index, sub));
+            } else if sub.read(cx).has_focus(window, cx) {
+                let (focus, window) = (self.focus.clone(), window.window_handle());
+                cx.defer(move |cx| {
+                    let _ = window.update(cx, |_, window, cx| focus.focus(window, cx));
+                });
+            }
+        }
         // This also runs while the window draws, which must not ask for
         // another frame each time.
-        if seen(self) != before {
+        if changed {
             cx.notify();
         }
     }
@@ -679,13 +946,101 @@ impl MenuList {
                 .is_some_and(|(_, sub)| sub.read(cx).has_focus(window, cx))
     }
 
-    /// Scrolls the active row into view. The list's children are its bounds,
-    /// then the rows with a line before each group.
-    fn show_active(&self) {
-        if let Some(active) = self.nav.active {
-            let lines = self.starts.iter().filter(|start| **start <= active).count();
-            self.scroll.scroll_to_item(1 + active + lines);
+    /// Whether someone types in it, or its view asked to stay: the pointer
+    /// leaving does not close it.
+    pub fn holds(&self, window: &Window, cx: &App) -> bool {
+        self.pinned(cx) || in_field(window) && self.has_focus(window, cx)
+    }
+
+    fn field(&self) -> Option<&Entity<InputState>> {
+        self.rows.iter().find_map(|row| match &row.does {
+            Does::Field(input) => Some(input),
+            _ => None,
+        })
+    }
+
+    fn shown_view(&self) -> Option<(&SharedString, &View)> {
+        let id = self.view.as_ref()?;
+        self.rows.iter().find_map(|row| match &row.does {
+            Does::View(view) if row.id == *id => Some((id, view)),
+            _ => None,
+        })
+    }
+
+    fn pinned(&self, cx: &App) -> bool {
+        self.shown_view().is_some_and(|(_, view)| (view.pinned)(cx))
+    }
+
+    /// Which rows the keys reach: not the one that is its view now.
+    fn reachable(&self) -> Vec<bool> {
+        let view = self.shown_view().map(|(id, _)| id);
+        let rows = self.rows.iter();
+        rows.map(|row| row.enabled && Some(&row.id) != view)
+            .collect()
+    }
+
+    /// Turns row `id` into its view, or the view back into the row.
+    fn show_view(&mut self, id: Option<SharedString>, window: &mut Window, cx: &mut Context<Self>) {
+        self.rest = None;
+        self.leave_sub(window, cx);
+        self.view = id;
+        self.fade = Slide::opening();
+        let focus = match self.shown_view() {
+            Some((_, view)) => (view.focus)(cx),
+            None => self.focus.clone(),
+        };
+        focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// The pointer came to a view or its row, or to another row.
+    fn point_at(
+        &mut self,
+        over: Option<SharedString>,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Something is being dragged out.
+        if event.pressed_button.is_some() || self.over.as_ref() == Some(&over) {
+            return;
         }
+        self.over = Some(over.clone());
+        let wait = match (&over, &self.view) {
+            (Some(over), view) if view.as_ref() != Some(over) => super::hover::OPEN,
+            (None, Some(_)) => super::hover::CLOSE,
+            _ => {
+                self.rest = None;
+                return;
+            }
+        };
+        let timer = cx.background_executor().timer(wait);
+        self.rest = Some(cx.spawn_in(window, async move |list, cx| {
+            timer.await;
+            let _ = list.update_in(cx, |list, window, cx| {
+                if over.is_some() || !list.holds(window, cx) {
+                    list.show_view(over, window, cx);
+                }
+            });
+        }));
+    }
+
+    /// Scrolls the active row into view. A line before a group is a child of
+    /// the list too.
+    fn show_active(&self) {
+        let Some(active) = self.nav.active.filter(|active| !self.rows[*active].stays) else {
+            return;
+        };
+        let above = self.rows[..=active].iter().enumerate();
+        let above = above.filter(|(index, _)| !self.leads(*index));
+        let children: usize = above.map(|(_, row)| 1 + usize::from(row.line)).sum();
+        self.scroll.scroll_to_item(children - 1);
+    }
+
+    /// Whether this row stays above the rows that scroll: the field of a list
+    /// that starts with one.
+    fn leads(&self, index: usize) -> bool {
+        index == 0 && matches!(self.rows[index].does, Does::Field(_))
     }
 
     fn covers(&self, at: Point<Pixels>, cx: &App) -> bool {
@@ -696,39 +1051,43 @@ impl MenuList {
                 .is_some_and(|(_, sub)| sub.read(cx).covers(at, cx))
     }
 
-    /// Opens row `index`'s submenu; with the keyboard, its first row is
-    /// active.
+    /// Opens row `index`'s submenu, which gets the keyboard; when it was
+    /// picked, its first row is active. Hovering takes the keyboard from no
+    /// field.
     fn open_sub(
         &mut self,
         index: usize,
-        keyboard: bool,
+        picked: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let parent = cx.weak_entity();
-        let Some(row) = self.rows.get_mut(index).filter(|row| row.enabled) else {
-            return;
-        };
-        let Does::Open(groups) = &mut row.does else {
-            return;
-        };
+        let (parent, root) = (cx.weak_entity(), self.root);
         if !self.sub.as_ref().is_some_and(|(open, _)| *open == index) {
+            self.leave_sub(window, cx);
+            let Some(row) = self.rows.get_mut(index).filter(|row| row.enabled) else {
+                return;
+            };
+            let Does::Open(groups) = &mut row.does else {
+                return;
+            };
             // The rows move into the submenu, and back when it closes.
             let groups = std::mem::take(groups);
             let (id, label) = (format!("{}-menu", row.id).into(), row.label.clone());
-            self.close_sub(cx);
             let sub = cx.new(|cx| {
                 let mut sub = Self::new(id, label, groups, window, cx);
                 sub.parent = Some(parent);
+                sub.root = root;
                 sub
             });
             self.sub = Some((index, sub));
         }
         if let Some((_, sub)) = &self.sub
-            && keyboard
+            && (picked || !in_field(window))
         {
             sub.update(cx, |sub, cx| {
-                sub.nav.active = sub.rows.iter().position(|row| row.enabled);
+                if picked {
+                    sub.nav.active = sub.rows.iter().position(|row| row.enabled);
+                }
                 sub.focus.focus(window, cx);
                 cx.notify();
             });
@@ -736,20 +1095,17 @@ impl MenuList {
         cx.notify();
     }
 
-    fn close_sub(&mut self, cx: &mut Context<Self>) {
+    /// Closes the open submenu and takes the keyboard back from it.
+    fn leave_sub(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((index, sub)) = self.sub.take() else {
             return;
         };
+        if sub.read(cx).has_focus(window, cx) {
+            self.focus.focus(window, cx);
+        }
         let groups = sub.update(cx, |sub, cx| {
-            sub.close_sub(cx);
-            let mut groups = vec![Vec::new()];
-            for (row, entry) in sub.rows.drain(..).enumerate() {
-                if sub.starts.contains(&row) {
-                    groups.push(Vec::new());
-                }
-                groups.last_mut().expect("a group").push(entry);
-            }
-            groups
+            sub.leave_sub(window, cx);
+            split(std::mem::take(&mut sub.rows))
         });
         if let Some(row) = self.rows.get_mut(index) {
             row.does = Does::Open(groups);
@@ -757,69 +1113,527 @@ impl MenuList {
         cx.notify();
     }
 
+    /// Opens or closes the group at `index`, which stays the active row.
+    fn toggle(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(MenuRow {
+            id,
+            does: Does::Group { open, .. },
+            ..
+        }) = self.rows.get(index)
+        else {
+            return;
+        };
+        self.toggled.insert(id.clone(), !open);
+        self.leave_sub(window, cx);
+        self.rows = joined(split(std::mem::take(&mut self.rows)), &self.toggled);
+        self.nav.active = Some(index);
+        self.show_active();
+        cx.notify();
+    }
+
     fn pick(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        match self.rows.get(index).filter(|row| row.enabled) {
-            Some(MenuRow {
-                does: Does::Pick(pick),
-                ..
-            }) => {
-                let pick = pick.clone();
+        let Some(row) = self.rows.get(index).filter(|row| row.enabled) else {
+            return;
+        };
+        match &row.does {
+            Does::Pick(pick) => {
+                let (pick, menu) = (Rc::clone(pick), self.is_menu(window, cx));
                 // The menu is gone and the keyboard back before the row
                 // acts, which may move the keyboard itself.
                 window.defer(cx, move |window, cx| {
-                    close_menu(window, cx);
+                    if menu {
+                        close_menu(window, cx);
+                    }
                     pick(&Picked, window, cx);
                 });
             }
-            Some(_) => self.open_sub(index, true, window, cx),
-            None => {}
+            Does::Switch(_, flip) => {
+                let flip = Rc::clone(flip);
+                self.nav.active = Some(index);
+                window.defer(cx, move |window, cx| flip(&Picked, window, cx));
+                cx.notify();
+            }
+            Does::Open(_) => self.open_sub(index, true, window, cx),
+            Does::Group { .. } => self.toggle(index, window, cx),
+            Does::View(_) => {
+                self.nav.active = Some(index);
+                self.show_view(Some(row.id.clone()), window, cx);
+            }
+            Does::Field(_) | Does::Note | Does::Control(_) => {}
         }
     }
 
+    /// Opens the menu of row `index` at the pointer.
+    fn open_own(&mut self, index: usize, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+        let row = &self.rows[index];
+        let Some(rows) = row.menu.clone() else {
+            return;
+        };
+        let (id, label) = own_menu(row);
+        window.defer(cx, move |window, cx| {
+            let groups = rows(window, cx);
+            let at = At::Pointer(at);
+            show_menu(
+                Menu {
+                    id,
+                    label,
+                    groups,
+                    at,
+                },
+                window,
+                cx,
+            );
+        });
+    }
+
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let closes = matches!(event.keystroke.key.as_str(), "escape" | "tab");
-        // A field in a row keeps its other keys.
-        if !closes && !self.focus.is_focused(window) {
+        let menu = self.is_menu(window, cx);
+        let key = event.keystroke.key.as_str();
+        let typing = in_field(window);
+        if key == "tab" && typing {
+            cx.stop_propagation();
+            self.next_control(event.keystroke.modifiers.shift, window, cx);
             return;
         }
-        cx.stop_propagation();
-        if closes {
-            let root = open_in(window, cx).map(|open| open.list.entity_id());
-            if let Some(root) = root {
-                close_later(root, window, cx);
+        if matches!(key, "escape" | "tab") {
+            if menu {
+                cx.stop_propagation();
+                close_later(self.root, window, cx);
             }
             return;
         }
-        let enabled: Vec<_> = self.rows.iter().map(|row| row.enabled).collect();
+        if !self.focus.is_focused(window) {
+            let field = self.field().map(|field| field.focus_handle(cx));
+            if field.is_some_and(|field| field.is_focused(window)) {
+                self.key_in_field(event, window, cx);
+            } else if key == "left" && !typing && self.view.is_some() && !self.pinned(cx) {
+                // The view had no use for it.
+                cx.stop_propagation();
+                self.show_view(None, window, cx);
+            }
+            // Any other control in a row keeps its keys.
+            return;
+        }
         let mut keystroke = event.keystroke.clone();
         if self.in_row {
             keystroke.key = match keystroke.key.as_str() {
                 "left" => "up".into(),
                 "right" => "down".into(),
                 "home" | "end" | "enter" => keystroke.key,
-                _ => return,
+                _ => {
+                    cx.stop_propagation();
+                    return;
+                }
             };
         }
-        match self.nav.key(&keystroke, &enabled) {
+        let handled = self.nav.key(&keystroke, &self.reachable());
+        if handled != Some(ListKey::Back) || menu {
+            cx.stop_propagation();
+        }
+        match handled {
             Some(ListKey::Moved) => {
-                self.close_sub(cx);
+                self.leave_sub(window, cx);
                 self.show_active();
                 cx.notify();
             }
             Some(ListKey::Pick(index)) => self.pick(index, window, cx),
-            Some(ListKey::Into(index)) => self.open_sub(index, true, window, cx),
+            Some(ListKey::Into(index)) => match self.rows[index].does {
+                Does::Open(_) | Does::View(_) | Does::Group { open: false, .. } => {
+                    self.pick(index, window, cx);
+                }
+                _ => {}
+            },
             Some(ListKey::Back) => {
-                if let Some(parent) = self.parent.clone() {
+                let active = self.nav.active.map(|index| (index, &self.rows[index].does));
+                if let Some((index, Does::Group { open: true, .. })) = active {
+                    cx.stop_propagation();
+                    self.toggle(index, window, cx);
+                } else if let Some(parent) = self.parent.clone() {
+                    cx.stop_propagation();
                     window.defer(cx, move |window, cx| {
-                        let _ = parent.update(cx, |parent, cx| {
-                            parent.close_sub(cx);
-                            parent.focus.clone().focus(window, cx);
-                        });
+                        let _ = parent.update(cx, |parent, cx| parent.leave_sub(window, cx));
                     });
                 }
             }
-            None => {}
+            None => self.type_into_field(&event.keystroke, window, cx),
         }
+    }
+
+    /// Up and Down in the field move through the rows, which get the keyboard
+    /// back; Enter picks the active one.
+    fn key_in_field(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(event.keystroke.key.as_str(), "up" | "down" | "enter") {
+            return;
+        }
+        match self.nav.key(&event.keystroke, &self.reachable()) {
+            Some(ListKey::Moved) => {
+                self.focus.focus(window, cx);
+                self.show_active();
+                cx.notify();
+            }
+            Some(ListKey::Pick(index)) => self.pick(index, window, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    /// A key of the list that is text, or that edits it, goes to the field.
+    fn type_into_field(
+        &self,
+        keystroke: &gpui_kit::Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(field) = self.field().cloned() else {
+            return;
+        };
+        let held = &keystroke.modifiers;
+        let key = keystroke.key.as_str();
+        let pastes = key == "v" && held.secondary(cx) && !held.alt && !held.shift;
+        let typed = keystroke
+            .key_char
+            .clone()
+            .filter(|text| !text.chars().any(char::is_control));
+        let plain = !held.control && !held.platform && !held.alt;
+        if !pastes && (!plain || typed.is_none() && key != "backspace") {
+            return;
+        }
+        field.update(cx, |field, cx| field.focus(window, cx));
+        if pastes {
+            window.dispatch_action(Box::new(Paste), cx);
+        } else if key == "backspace" {
+            window.dispatch_action(Box::new(gpui_kit::component::input::Backspace), cx);
+        } else if let Some(typed) = typed {
+            field.update(cx, |field, cx| field.replace(typed, window, cx));
+        }
+    }
+
+    /// Tab in a field goes round the controls of this list.
+    fn next_control(&self, back: bool, window: &mut Window, cx: &mut App) {
+        let mut seen = Vec::new();
+        loop {
+            if back {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            let focused = window.focused(cx);
+            if self.focus.contains_focused(window, cx) {
+                return;
+            }
+            if seen.contains(&focused) {
+                self.focus.focus(window, cx);
+                return;
+            }
+            seen.push(focused);
+        }
+    }
+
+    /// One child of the list, without the line above it.
+    fn draw_row(
+        &self,
+        index: usize,
+        digit: Option<Option<usize>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.cate().app.clone();
+        let row = &self.rows[index];
+        match &row.does {
+            Does::Note => {
+                return div()
+                    .id(row.id.clone())
+                    .role(Role::Label)
+                    .aria_label(row.label.clone())
+                    .flex_none()
+                    .px_2()
+                    .py_0p5()
+                    .text_xs()
+                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                    .text_color(theme.text_muted)
+                    .child(row.label.clone())
+                    .into_any_element();
+            }
+            Does::Control(draw) => {
+                let draw = Rc::clone(draw);
+                return div()
+                    .id(row.id.clone())
+                    .flex_none()
+                    .px_2()
+                    .py_1()
+                    .text_xs()
+                    .text_color(theme.text_primary)
+                    .child(draw(window, cx))
+                    .into_any_element();
+            }
+            Does::Field(input) => {
+                return div()
+                    .flex_none()
+                    .p_1()
+                    .child(
+                        Input::new(input)
+                            .small()
+                            .id(row.id.clone())
+                            .aria_label(row.label.clone()),
+                    )
+                    .into_any_element();
+            }
+            _ => {}
+        }
+        let sub = self.sub.as_ref().filter(|(open, _)| *open == index);
+        let sub = sub.map(|(_, sub)| sub.clone());
+        let expanded = match row.does {
+            Does::Open(_) => Some(sub.is_some()),
+            Does::View(_) => Some(false),
+            Does::Group { open, .. } => Some(open),
+            _ => None,
+        };
+        let group = match row.does {
+            Does::Group { open, .. } => Some(open),
+            _ => None,
+        };
+        let switched = match row.does {
+            Does::Switch(on, _) => Some(on),
+            _ => None,
+        };
+        let enabled = row.enabled;
+        let keys = row.keys.as_ref().and_then(|keys| keys.label(cx));
+        let hovered: SharedString = format!("{}-{}", self.id, row.id).into();
+        let opens = matches!(row.does, Does::Open(_) | Does::View(_));
+        let view = matches!(row.does, Does::View(_)).then(|| row.id.clone());
+        let menu = row.menu.is_some();
+        // A button, so that a row that is off says so; the keyboard stays
+        // with the list.
+        let cell = Button::new(row.id.clone())
+            .focusable(false)
+            .disabled(!enabled)
+            .role(match row.checked.or(switched) {
+                Some(_) => Role::MenuItemCheckBox,
+                None => Role::MenuItem,
+            })
+            .accessibility_label(row.name.clone().unwrap_or_else(|| row.label.clone()))
+            .when_some(expanded, |row, open| row.aria_expanded(open))
+            .when_some(row.checked.or(switched), |row, on| {
+                row.aria_toggled(Toggled::from(on))
+            })
+            .when_some(digit.flatten(), |row, digit| {
+                row.aria_keyshortcuts(digit.to_string())
+            })
+            .group(hovered.clone())
+            .relative()
+            .flex_none()
+            .h(ui_px(ROW_HEIGHT))
+            .px_2()
+            .justify_start()
+            .line_height(relative(1.5))
+            .gap_3()
+            .rounded_md()
+            .text_xs()
+            .text_color(if enabled {
+                theme.text_primary
+            } else {
+                theme.text_muted
+            })
+            .when(self.nav.active == Some(index), |row| {
+                row.bg(theme.hover).aria_active_descendant()
+            })
+            .when(row.drag.is_some(), |row| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .mx(ui_px(-4.0))
+                        .text_color(theme.text_muted)
+                        .opacity(0.5)
+                        .group_hover(hovered.clone(), |grip| grip.opacity(1.0))
+                        .child(icon(Glyph::GripVertical).size(ui_px(SMALL_ICON))),
+                )
+            })
+            .children(group.map(|open| {
+                icon(Glyph::ChevronRight)
+                    .size(ui_px(SMALL_ICON))
+                    .text_color(theme.text_muted)
+                    .when(open, |chevron| {
+                        chevron.rotate(radians(std::f32::consts::FRAC_PI_2))
+                    })
+            }))
+            .children(row.icon.as_ref().map(RowIcon::draw))
+            .map(|cell| {
+                if !self.in_row || row.icon.is_none() {
+                    return cell.child(div().flex_1().truncate().child(row.label.clone()));
+                }
+                let name = row.name.clone().unwrap_or_else(|| row.label.clone());
+                cell.w(ui_px(ROW_HEIGHT))
+                    .justify_center()
+                    .tip(Tip::new(name).top())
+            })
+            .when(row.checked == Some(true), |row| {
+                row.child(icon(Glyph::Check).xsmall())
+            })
+            .children(keys.map(|keys| div().flex_none().text_color(theme.text_muted).child(keys)))
+            .when(opens, |row| {
+                row.child(div().flex_none().text_color(theme.text_muted).child("›"))
+            })
+            .children(switched.map(|on| switch_track(on, &theme)))
+            .children(digit.map(|digit| {
+                match digit {
+                    Some(digit) => kbd(digit.to_string(), cx)
+                        .bg(theme.text_primary.opacity(0.07))
+                        .text_color(theme.text_muted),
+                    // Every row keeps the room, so its keys stay in place.
+                    None => div().flex_none().w(ui_px(DIGIT)),
+                }
+            }))
+            .when(enabled, |cell| {
+                cell.map(|cell| match row.drag {
+                    Some(_) => cell.cursor_grab(),
+                    None => cell.cursor_pointer(),
+                })
+                .on_mouse_move(cx.listener(move |list, event, window, cx| {
+                    list.point_at(view.clone(), event, window, cx);
+                    let typing = in_field(window);
+                    let in_sub = list.sub.as_ref();
+                    // Whoever types in a submenu keeps it.
+                    if list.nav.active == Some(index)
+                        || typing
+                            && in_sub.is_some_and(|(_, sub)| sub.read(cx).has_focus(window, cx))
+                    {
+                        return;
+                    }
+                    list.nav.active = Some(index);
+                    list.leave_sub(window, cx);
+                    list.open_sub(index, false, window, cx);
+                    cx.notify();
+                }))
+                .on_click(cx.listener(move |list, _, window, cx| {
+                    cx.stop_propagation();
+                    list.pick(index, window, cx);
+                }))
+            })
+            .when_some(row.drag.clone().filter(|_| enabled), |row, press| {
+                row.on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                    press(event, window, cx);
+                })
+            })
+            .when(menu, |row| {
+                row.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |list, event: &MouseDownEvent, window, cx| {
+                        list.open_own(index, event.position, window, cx);
+                    }),
+                )
+            })
+            .children(sub.map(|sub| self.draw_sub(sub, window)));
+        let more = row.menu.clone().filter(|_| group.is_some());
+        let Some(more) = more else {
+            return cell.into_any_element();
+        };
+        // Beside the row, not in it, so that it keeps its own press.
+        let (id, label) = own_menu(row);
+        let button = icon_button(
+            SharedString::from(format!("{id}-button")),
+            Glyph::Ellipsis,
+            label.clone(),
+        );
+        let button = MenuButton::new(button.xsmall(), id, label, move |window, cx| {
+            more(window, cx)
+        });
+        let around: SharedString = format!("{hovered}-more").into();
+        div()
+            .group(around.clone())
+            .relative()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .child(cell)
+            .child(
+                div()
+                    .absolute()
+                    .right(ui_px(DIGIT + 12.0))
+                    .top_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .opacity(0.0)
+                    .group_hover(around, |more| more.opacity(1.0))
+                    .child(button),
+            )
+            .into_any_element()
+    }
+
+    fn draw_sub(&self, sub: Entity<Self>, window: &Window) -> AnyElement {
+        // A submenu opens to the left when the right has no room.
+        let flips =
+            self.bounds.get().right() + px(MAX_WIDTH + MARGIN) > window.viewport_size().width;
+        let side = div().absolute().top(px(-5.0));
+        let (side, anchor) = if flips {
+            (side.left_0(), Anchor::TopRight)
+        } else {
+            (side.right_0(), Anchor::TopLeft)
+        };
+        side.child(
+            deferred(
+                anchored()
+                    .anchor(anchor)
+                    .snap_to_window_with_margin(px(MARGIN))
+                    .child(sub),
+            )
+            .with_priority(3),
+        )
+        .into_any_element()
+    }
+
+    /// The view over the rows that are left.
+    fn draw_view(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (id, view) = self.shown_view()?;
+        let (id, draw) = (id.clone(), view.draw.clone());
+        let (shown, moves) = self.fade.out(cx);
+        if moves {
+            window.request_animation_frame();
+        }
+        Some(
+            div()
+                .flex_none()
+                .opacity(shown)
+                .on_mouse_move(cx.listener(move |list, event, window, cx| {
+                    list.point_at(Some(id.clone()), event, window, cx);
+                }))
+                .child(draw)
+                .into_any_element(),
+        )
+    }
+}
+
+/// The id and the name of a row's own menu.
+fn own_menu(row: &MenuRow) -> (SharedString, SharedString) {
+    (
+        format!("{}-actions", row.id).into(),
+        format!("{} actions", row.label).into(),
+    )
+}
+
+/// The switch at the end of a row (Electron `SwitchTrack`, small).
+fn switch_track(on: bool, theme: &super::theme::Palette) -> impl IntoElement + use<> {
+    div()
+        .flex_none()
+        .relative()
+        .w(ui_px(28.0))
+        .h(ui_px(16.0))
+        .rounded_full()
+        .bg(if on { theme.accent } else { theme.surface[6] })
+        .child(
+            div()
+                .absolute()
+                .top(ui_px(2.0))
+                .left(ui_px(if on { 14.0 } else { 2.0 }))
+                .size(ui_px(12.0))
+                .rounded_full()
+                .bg(gpui_kit::white()),
+        )
+}
+
+impl Focusable for MenuList {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
     }
 }
 
@@ -827,148 +1641,90 @@ impl Render for MenuList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.cate().app.clone();
         let bounds = self.bounds.clone();
-        // A submenu opens to the left when the right has no room.
-        let flips =
-            self.bounds.get().right() + px(MAX_WIDTH + MARGIN) > window.viewport_size().width;
-        let mut rows: Vec<AnyElement> = Vec::new();
-        for (index, row) in self.rows.iter().enumerate() {
-            if self.starts.contains(&index) && !self.in_row {
-                rows.push(
-                    div()
-                        .flex_none()
-                        .h(px(1.0))
-                        .my_1()
-                        .bg(theme.border_subtle)
-                        .into_any_element(),
-                );
-            }
-            if matches!(row.does, Does::Note) {
-                rows.push(
-                    div()
-                        .id(row.id.clone())
-                        .role(Role::Label)
-                        .aria_label(row.label.clone())
-                        .flex_none()
-                        .px_2()
-                        .py_0p5()
-                        .text_xs()
-                        .font_weight(gpui_kit::FontWeight::MEDIUM)
-                        .text_color(theme.text_muted)
-                        .child(row.label.clone())
-                        .into_any_element(),
-                );
+        let reachable = self.reachable();
+        // Digits show while they work: with the keyboard in the list.
+        let numbered = !self.in_row && reachable.iter().filter(|on| **on).count() > 1;
+        let counts = self.focus.is_focused(window);
+        let view = self.draw_view(window, cx);
+        let alone = self.pinned(cx);
+        let line = || {
+            div()
+                .flex_none()
+                .h(px(1.0))
+                .my_1()
+                .bg(theme.border_subtle)
+                .into_any_element()
+        };
+        let (mut lead, mut rows, mut tail) = (None, Vec::new(), Vec::new());
+        for index in 0..self.rows.len() {
+            let row = &self.rows[index];
+            if alone || self.view.as_ref() == Some(&row.id) && view.is_some() {
                 continue;
             }
-            if let Does::Control(draw) = &row.does {
-                let draw = Rc::clone(draw);
-                rows.push(
-                    div()
-                        .id(row.id.clone())
-                        .flex_none()
-                        .px_2()
-                        .py_1()
-                        .text_xs()
-                        .text_color(theme.text_primary)
-                        .child(draw(window, cx))
-                        .into_any_element(),
-                );
+            let (stays, starts) = (row.stays, row.line && !self.in_row);
+            let digit = numbered.then(|| digit_of(index, &reachable).filter(|_| counts));
+            let drawn = self.draw_row(index, digit, window, cx);
+            if self.leads(index) {
+                lead = Some(drawn);
                 continue;
             }
-            let enabled = row.enabled;
-            let opens = matches!(row.does, Does::Open(_));
-            let sub = self
-                .sub
-                .as_ref()
-                .filter(|(open, _)| *open == index)
-                .map(|(_, sub)| sub.clone());
-            let keys = row.keys.as_ref().and_then(|keys| keys.label(cx));
-            rows.push(
-                // A button, so that a row that is off says so; the keyboard
-                // stays with the list.
-                Button::new(row.id.clone())
-                    .focusable(false)
-                    .disabled(!enabled)
-                    .role(match row.checked {
-                        Some(_) => Role::MenuItemCheckBox,
-                        None => Role::MenuItem,
-                    })
-                    .accessibility_label(row.name.clone().unwrap_or_else(|| row.label.clone()))
-                    .when(opens, |row| row.aria_expanded(sub.is_some()))
-                    .when_some(row.checked, |row, checked| {
-                        row.aria_toggled(Toggled::from(checked))
-                    })
-                    .relative()
-                    .flex_none()
-                    .h(ui_px(ROW_HEIGHT))
-                    .px_2()
-                    .justify_start()
-                    .line_height(relative(1.5))
-                    .gap_3()
-                    .rounded_md()
-                    .text_xs()
-                    .text_color(if enabled {
-                        theme.text_primary
-                    } else {
-                        theme.text_muted
-                    })
-                    .when(self.nav.active == Some(index), |row| {
-                        row.bg(theme.hover).aria_active_descendant()
-                    })
-                    .children(row.icon.as_ref().map(RowIcon::draw))
-                    .map(|cell| {
-                        if !self.in_row || row.icon.is_none() {
-                            return cell.child(div().flex_1().truncate().child(row.label.clone()));
-                        }
-                        let name = row.name.clone().unwrap_or_else(|| row.label.clone());
-                        cell.w(ui_px(ROW_HEIGHT))
-                            .justify_center()
-                            .tip(Tip::new(name).top())
-                    })
-                    .when(row.checked == Some(true), |row| {
-                        row.child(icon(Glyph::Check).xsmall())
-                    })
-                    .children(
-                        keys.map(|keys| div().flex_none().text_color(theme.text_muted).child(keys)),
-                    )
-                    .when(opens, |row| {
-                        row.child(div().flex_none().text_color(theme.text_muted).child("›"))
-                    })
-                    .when(enabled, |row| {
-                        row.cursor_pointer()
-                            .on_mouse_move(cx.listener(move |list, _, window, cx| {
-                                if list.nav.active == Some(index) {
-                                    return;
-                                }
-                                list.nav.active = Some(index);
-                                list.close_sub(cx);
-                                list.open_sub(index, false, window, cx);
-                                cx.notify();
-                            }))
-                            .on_click(cx.listener(move |list, _, window, cx| {
-                                cx.stop_propagation();
-                                list.pick(index, window, cx);
-                            }))
-                    })
-                    .children(sub.map(|sub| {
-                        let side = div().absolute().top(px(-5.0));
-                        let (side, anchor) = if flips {
-                            (side.left_0(), Anchor::TopRight)
-                        } else {
-                            (side.right_0(), Anchor::TopLeft)
-                        };
-                        side.child(
-                            deferred(
-                                anchored()
-                                    .anchor(anchor)
-                                    .snap_to_window_with_margin(px(MARGIN))
-                                    .child(sub),
-                            )
-                            .with_priority(3),
-                        )
-                    }))
-                    .into_any_element(),
-            );
+            let part = if stays { &mut tail } else { &mut rows };
+            if starts {
+                part.push(line());
+            }
+            part.push(drawn);
         }
+        // A popup whose rows turn into views glides from one height to the
+        // next, its last row in place.
+        let morphs = self
+            .rows
+            .iter()
+            .any(|row| matches!(row.does, Does::View(_)));
+        let height = self.glide.height(cx).filter(|_| morphs);
+        if height.is_some_and(|(_, moves)| moves) {
+            window.request_animation_frame();
+        }
+        if !rows.is_empty() && view.is_some() {
+            rows.insert(0, line());
+        }
+        rows.splice(0..0, view);
+        let (glide, scroll, last) = (self.glide.clone(), self.scroll.clone(), rows.len());
+        let rows = div()
+            .id("rows")
+            .w_full()
+            .min_h_0()
+            .flex()
+            .when(!self.in_row, |list| list.flex_col())
+            .when(self.in_row, |list| list.justify_center())
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .when_some(height, |list, (height, moves)| {
+                list.h(height).when(moves, |list| list.justify_end())
+            })
+            .children(rows);
+        let measure = morphs.then(|| {
+            canvas(
+                move |_, window, cx| {
+                    let first = scroll.bounds_for_item(0);
+                    let last = scroll.bounds_for_item(last.saturating_sub(1));
+                    if let (Some(first), Some(last)) = (first, last)
+                        && glide.settle(last.bottom() - first.top(), cx)
+                    {
+                        window.request_animation_frame();
+                    }
+                },
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .size_0()
+        });
+        let hovered = cx.entity();
+        let room = window.viewport_size();
+        let most = match self.room {
+            Some(Room::OverBar) => popup_height(None, window),
+            Some(Room::Beside(button)) => popup_height(Some(button), window),
+            None => room.height - px(2.0 * MARGIN),
+        };
         div()
             .id(self.id.clone())
             .role(Role::Menu)
@@ -976,17 +1732,18 @@ impl Render for MenuList {
             .track_focus(&self.focus)
             .key_context(KEYBOARD_CONTEXT)
             .on_key_down(cx.listener(Self::key))
-            .max_h(window.viewport_size().height - px(2.0 * MARGIN))
+            .min_h_0()
+            .when(self.framed || self.room.is_some(), |list| list.max_h(most))
             .when_some(self.max_height, |list, height| list.max_h(ui_px(height)))
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .occlude()
+            // Part of a card, it leaves the pointer to what is around it too.
+            .when(self.framed || self.room.is_some() || self.in_row, |list| {
+                list.occlude()
+            })
             .flex()
-            .when(!self.in_row, |list| list.flex_col())
-            .when(self.in_row, |list| list.justify_center())
+            .flex_col()
             .p_1()
             .map(|list| {
-                if self.attached {
+                if !self.framed {
                     return list.w_full();
                 }
                 list.min_w(ui_px(self.min_width))
@@ -997,34 +1754,133 @@ impl Render for MenuList {
                     .bg(theme.surface[1])
                     .shadow_lg()
             })
+            .capture_any_mouse_down(cx.listener(|list, _, window, cx| {
+                // A press on a heading, a gap or a button leaves the keys with
+                // the list, or with the view it shows; a field takes them. An
+                // open submenu sees to its own.
+                if list
+                    .sub
+                    .as_ref()
+                    .is_some_and(|(_, sub)| sub.read(cx).has_focus(window, cx))
+                {
+                    return;
+                }
+                let whole = list.focus.clone();
+                let keys = match list.shown_view() {
+                    Some((_, view)) => (view.focus)(cx),
+                    None => whole.clone(),
+                };
+                window.defer(cx, move |window, cx| {
+                    if whole.contains_focused(window, cx)
+                        && !keys.is_focused(window)
+                        && !in_field(window)
+                    {
+                        keys.focus(window, cx);
+                    }
+                });
+            }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .when_some(self.hover.clone(), |list, hover| {
-                list.on_hover(move |over, window, cx| hover(*over, window, cx))
-            })
-            .when(self.parent.is_none(), |list| {
-                list.on_mouse_down_out(cx.listener(|list, event: &MouseDownEvent, window, cx| {
-                    // Its own button closes it with the click.
-                    let on_button = open_in(window, cx)
-                        .and_then(|open| open.at.button())
-                        .is_some_and(|button| button.contains(&event.position));
-                    if !on_button && !list.covers(event.position, cx) {
-                        close_later(cx.entity_id(), window, cx);
+            .on_hover(move |over, window, cx| {
+                let hover = hovered.update(cx, |list, _| {
+                    if !over {
+                        list.over = None;
+                        list.rest = None;
                     }
-                }))
+                    list.hover.clone()
+                });
+                // It asks the open menu, which is this list.
+                if let Some(hover) = hover {
+                    hover(*over, window, cx);
+                }
+            })
+            .when(self.framed || self.room.is_some(), |list| {
+                list.when(self.parent.is_none(), |list| {
+                    list.on_mouse_down_out(cx.listener(
+                        |list, event: &MouseDownEvent, window, cx| {
+                            // Its own button closes it with the click.
+                            let on_button = open_in(window, cx)
+                                .and_then(|open| open.at.button())
+                                .is_some_and(|button| button.contains(&event.position));
+                            if !on_button && !list.covers(event.position, cx) {
+                                close_later(cx.entity_id(), window, cx);
+                            }
+                        },
+                    ))
+                })
             })
             .child(
                 canvas(move |drawn, _, _| bounds.set(drawn), |_, _, _, _| {})
                     .absolute()
                     .size_full(),
             )
-            .children(rows)
+            .children(lead)
+            .child(rows)
+            .children(tail)
+            .children(measure)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::{BTreeMap, Does, MenuRow, joined, split};
     use std::{fs, path::Path};
+
+    fn ids(rows: &[MenuRow]) -> Vec<(&str, usize, bool)> {
+        rows.iter()
+            .map(|row| (row.id.as_ref(), row.depth, row.line))
+            .collect()
+    }
+
+    #[test]
+    fn an_open_group_shows_its_rows_and_takes_them_back() {
+        let row = |id: &'static str| MenuRow::new(id, id, |_, _, _| {});
+        let groups = vec![
+            vec![row("first")],
+            vec![
+                MenuRow::group(
+                    "outer",
+                    "outer",
+                    true,
+                    vec![
+                        MenuRow::group("inner", "inner", false, vec![row("deep")]),
+                        row("beside"),
+                    ],
+                ),
+                row("last"),
+            ],
+        ];
+        let mut toggled = BTreeMap::new();
+        let rows = joined(groups, &toggled);
+        let start = [
+            ("first", 0, false),
+            ("outer", 0, true),
+            ("inner", 1, false),
+            ("beside", 1, false),
+            ("last", 0, false),
+        ];
+        assert_eq!(ids(&rows), start);
+
+        toggled.insert("inner".into(), true);
+        let rows = joined(split(rows), &toggled);
+        assert_eq!(ids(&rows)[3], ("deep", 2, false));
+        assert_eq!(rows.len(), 6);
+
+        toggled.insert("outer".into(), false);
+        let rows = joined(split(rows), &toggled);
+        assert_eq!(
+            ids(&rows),
+            [("first", 0, false), ("outer", 0, true), ("last", 0, false)]
+        );
+        let Does::Group { rows: inside, .. } = &rows[1].does else {
+            panic!("the group is one still");
+        };
+        assert_eq!(inside.len(), 2);
+
+        // Opened again, the inner one is as it was left.
+        toggled.insert("outer".into(), true);
+        assert_eq!(joined(split(rows), &toggled).len(), 6);
+    }
 
     /// Every `parts[0] + parts[1]` in the code of `folder` that `allowed`
     /// does not name. The parts keep this file out of what it finds.

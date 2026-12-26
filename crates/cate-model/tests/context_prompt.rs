@@ -93,7 +93,6 @@ impl Setup {
         let note = CanvasNote {
             rect: NOWHERE,
             text: text.into(),
-            color: None,
             author: author.map(Into::into),
         };
         let canvas = self.document.canvases.values_mut().next().unwrap();
@@ -104,7 +103,6 @@ impl Setup {
         let skill = CanvasSkill {
             rect: NOWHERE,
             names: names.iter().map(|name| (*name).into()).collect(),
-            color: None,
         };
         let canvas = self.document.canvases.values_mut().next().unwrap();
         canvas

@@ -54,7 +54,7 @@ impl AgentStep {
     }
 }
 
-fn one_line(text: &str, max: usize) -> Option<String> {
+pub(super) fn one_line(text: &str, max: usize) -> Option<String> {
     let line = text.trim().lines().next()?.trim();
     let line: String = line.chars().filter(|c| !c.is_control()).collect();
     if line.is_empty() {

@@ -1,11 +1,13 @@
 use super::{
-    GitIdentity, MAX_GIT_METADATA_DEPTH, MAX_GIT_METADATA_ENTRIES, RepositoryRead,
+    GitIdentity, MAX_GIT_METADATA_BYTES, MAX_GIT_METADATA_DEPTH, MAX_GIT_METADATA_ENTRIES,
+    RepositoryRead,
     branch_mutation::{
-        GIT_MUTATION_TIMEOUT, check_ready, run_git_mutation_command, run_git_mutation_status,
-        safe_reference, verify_branch_tip, verify_exact_path, verify_result,
+        GIT_MUTATION_TIMEOUT, check_ready, read_head, run_git_mutation_command,
+        run_git_mutation_status, safe_reference, verify_branch_tip, verify_exact_path,
+        verify_result,
     },
     comparison::commit_id,
-    error, metadata_limit,
+    error, metadata_limit, native,
     pull::{isolated_merge_command, merge_configs, verify_head, verify_merge_metadata},
     real_directory, status, unverifiable,
     user_git::{Failed, HostedGit, Patience, UserGit},
@@ -33,6 +35,7 @@ use std::{
 };
 
 const LOCAL_PREFIX: &[u8] = b"refs/heads/";
+const REMOTE_PREFIX: &[u8] = b"refs/remotes/";
 
 /// How long taking back a stopped merge may last, after the merge itself.
 const ABORT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -64,18 +67,46 @@ pub(super) fn merge_worktree(
     }
     let selected = SelectedIndexCheckout::open(root, storage, &request.source_checkout)?;
     let source_read = selected.repository()?;
-    let primary = RepositoryRead::open_with(root, git.clone())?
-        .ok_or_else(|| error(RpcErrorCode::Gone, "Git repository is unavailable"))?;
-    if primary.layout.admin != primary.layout.common {
+    let workspace = RepositoryRead::open_with(root, git.clone())?.ok_or_else(gone)?;
+    if git.is_none() && workspace.layout.admin != workspace.layout.common {
         return Err(error(
             RpcErrorCode::Conflict,
             "Open the primary checkout before merging a worktree into it",
         ));
     }
+    let to = String::from_utf8_lossy(&destination.as_os_str().as_bytes()[LOCAL_PREFIX.len()..])
+        .into_owned();
+    let place = match git {
+        Some(git) => holder(git, &workspace, &destination, &patience, cancelled)?,
+        None => Some(root.to_owned()),
+    };
+    if place.is_none() && !request.switch {
+        return Err(error(
+            RpcErrorCode::Conflict,
+            &format!("No checkout is on {to} any more. Nothing was merged."),
+        ));
+    }
+    let switches = place.is_none();
+    let place = place.unwrap_or_else(|| root.to_owned());
+    let open = || RepositoryRead::open_with(&place, git.clone())?.ok_or_else(gone);
+    let primary = open()?;
+    if primary.layout.common != workspace.layout.common
+        || primary.layout.common_identity != workspace.layout.common_identity
+    {
+        return Err(unverifiable());
+    }
+    let dirty = if switches {
+        format!("Commit or stash changes in the main checkout before it switches to {to}.")
+    } else {
+        format!("Commit or stash changes in {to} before merging into it.")
+    };
     let expected = commit_id(&primary.repo, &request.destination.commit)?;
     let target = commit_id(&source_read.repo, &request.source.commit)?;
     let destination_short = &destination.as_os_str().as_bytes()[LOCAL_PREFIX.len()..];
-    let verify = |read: &RepositoryRead<'_>, preview_tree: Option<gix::ObjectId>| {
+    let verify = |read: &RepositoryRead<'_>,
+                  preview_tree: Option<gix::ObjectId>,
+                  on_destination: bool|
+     -> Result<(), RpcError> {
         check_ready(deadline, cancelled)?;
         if read.layout != primary.layout {
             return Err(unverifiable());
@@ -89,36 +120,45 @@ pub(super) fn merge_worktree(
             let _ = merge_configs(read, destination_short)?;
         }
         verify_merge_metadata(read, &destination)?;
-        let checkouts = merge_checkout_paths(root, storage, root)?;
-        if let Ok(source_path) = source_read.root.strip_prefix(root)
+        let checkouts = merge_checkout_paths(root, storage, read.root)?;
+        if let Ok(source_path) = source_read.root.strip_prefix(read.root)
             && !checkouts.contains_key(source_path)
         {
             return Err(unverifiable());
         }
-        verify_clean_checkout(
-            read,
-            &checkouts,
-            cancelled,
-            "Commit or stash changes before merging into the primary checkout",
-        )?;
+        // The workspace's own folder is not listed among the linked ones.
+        let inside = root
+            .strip_prefix(read.root)
+            .ok()
+            .filter(|inside| !inside.as_os_str().is_empty());
+        verify_clean_checkout(read, &checkouts, cancelled, &dirty)?;
         verify_checkout_trees(
             read,
             // The merge only adds paths below a folder one of them has.
             std::iter::once(expected).chain(git.is_some().then_some(target)),
             preview_tree,
-            checkouts.keys().map(PathBuf::as_path),
+            checkouts.keys().map(PathBuf::as_path).chain(inside),
         )?;
         verify_attached_tip(&source_read, &request.source, &source, target)?;
-        verify_attached_tip(read, &request.destination, &destination, expected)
+        if on_destination {
+            verify_attached_tip(read, &request.destination, &destination, expected)?;
+        }
+        Ok(())
     };
-    verify(&primary, None)?;
+    if switches && let Some(git) = git {
+        verify(&primary, None, false)?;
+        let short = Path::new(OsStr::from_bytes(destination_short));
+        switch_to(git, &primary, short, expected, &patience, cancelled)?;
+    }
+    let primary = open()?;
+    verify(&primary, None, true)?;
     if let Some(git) = git {
         let merge = Merge { expected, target };
         let Err(ended) = merge.run(git, &primary, &source, patience, cancelled)? else {
             let branch = Some(&request.destination.name);
-            return verify_result(root, storage, None, &primary.layout, branch);
+            return verify_result(&place, storage, None, &primary.layout, branch);
         };
-        return Err(merge.take_back(git, root, &ended)?);
+        return Err(merge.take_back(git, &place, &to, &ended)?);
     }
     let source_commit = format!("{target}^{{commit}}");
     let (preview_tree, conflicts) =
@@ -131,13 +171,83 @@ pub(super) fn merge_worktree(
     }
 
     let fresh = RepositoryRead::open(root)?.ok_or_else(unverifiable)?;
-    verify(&fresh, Some(preview_tree))?;
+    verify(&fresh, Some(preview_tree), true)?;
     run_git_mutation_command(
         merge_commit_command(&fresh, git_identity, &source_commit)?,
         deadline,
         cancelled,
         "Git could not complete the merge. Check the primary checkout and Git state before retrying.",
     )
+}
+
+fn gone() -> RpcError {
+    error(RpcErrorCode::Gone, "Git repository is unavailable")
+}
+
+/// The folder of the checkout that is on `branch`. Git allows a branch in one
+/// checkout only.
+fn holder(
+    git: &UserGit,
+    read: &RepositoryRead<'_>,
+    branch: &Path,
+    patience: &Patience,
+    cancelled: &AtomicBool,
+) -> Result<Option<PathBuf>, RpcError> {
+    let mut command = git.command(read);
+    command
+        .args(["for-each-ref", "--format=%(worktreepath)"])
+        .arg(branch);
+    let listed = UserGit::output(
+        command,
+        MAX_GIT_METADATA_BYTES as usize,
+        patience.clone(),
+        cancelled,
+        "Git could not read its checkouts.",
+    )?;
+    let path = listed.strip_suffix(b"\n").unwrap_or(&listed);
+    if path.is_empty() {
+        return Ok(None);
+    }
+    let path = Path::new(OsStr::from_bytes(path));
+    // One whose folder is gone still holds its branch.
+    path.canonicalize().map(Some).map_err(|_| {
+        error(
+            RpcErrorCode::Conflict,
+            &format!(
+                "The checkout at {} is missing. Clean it up before merging into its branch.",
+                path.display()
+            ),
+        )
+    })
+}
+
+/// Switch the checkout to `branch`, which is at `expected` here or, when only
+/// the remote has it, there.
+fn switch_to(
+    git: &UserGit,
+    read: &RepositoryRead<'_>,
+    branch: &Path,
+    expected: gix::ObjectId,
+    patience: &Patience,
+    cancelled: &AtomicBool,
+) -> Result<(), RpcError> {
+    let local = Path::new("refs/heads").join(branch);
+    let known = read
+        .repo
+        .try_find_reference(local.to_str().ok_or_else(invalid_request)?)
+        .map_err(|_| unverifiable())?;
+    if known.is_some() {
+        verify_branch_tip(read, &local, false, expected)?;
+    }
+    let mut command = git.command(read);
+    command.args(["switch", "--quiet"]).arg(branch);
+    UserGit::mutate(command, patience.clone(), cancelled)?.map_err(|failed| {
+        if read_head(read).is_ok_and(|(_, head)| head == native(local.as_os_str())) {
+            failed.hook("The main checkout switched, nothing was merged")
+        } else {
+            failed.refusal("Git could not switch the main checkout.")
+        }
+    })
 }
 
 pub(super) fn update_worktree(
@@ -160,7 +270,11 @@ pub(super) fn update_worktree(
     let patience = Patience::new(git.as_deref(), GIT_MUTATION_TIMEOUT);
     let deadline = patience.deadline;
     check_ready(deadline, cancelled)?;
-    let source = local_reference(&request.primary.name)?;
+    let source = if request.base.remote {
+        remote_reference(&request.base.name)?
+    } else {
+        local_reference(&request.base.name)?
+    };
     let destination = local_reference(&request.linked.name)?;
     if source == destination {
         return Err(invalid());
@@ -172,23 +286,23 @@ pub(super) fn update_worktree(
     };
     let primary = RepositoryRead::open(root)?
         .ok_or_else(|| error(RpcErrorCode::Gone, "Git repository is unavailable"))?;
-    if primary.layout.admin != primary.layout.common {
+    if git.is_none() && (request.base.remote || primary.layout.admin != primary.layout.common) {
         return Err(error(
             RpcErrorCode::Conflict,
             "Open the primary checkout before updating a worktree from it",
         ));
     }
     let expected = commit_id(&linked.repo, &request.linked.commit)?;
-    let target = commit_id(&primary.repo, &request.primary.commit)?;
+    let target = commit_id(&primary.repo, &request.base.commit)?;
     let destination_short = &destination.as_os_str().as_bytes()[LOCAL_PREFIX.len()..];
     let verify = |read: &RepositoryRead<'_>, preview: Option<(gix::ObjectId, bool)>| {
         check_ready(deadline, cancelled)?;
         selected.verify()?;
         primary.verify()?;
         read.verify()?;
-        verify_no_operation(&primary)?;
         verify_no_operation(read)?;
         if git.is_none() {
+            verify_no_operation(&primary)?;
             let _ = merge_configs(read, destination_short)?;
         }
         verify_merge_metadata(read, &destination)?;
@@ -211,7 +325,7 @@ pub(super) fn update_worktree(
             preview.map(|(tree, _)| tree),
             checkouts.keys().map(PathBuf::as_path).chain(primary_path),
         )?;
-        verify_attached_tip(&primary, &request.primary, &source, target)?;
+        verify_branch_tip(&primary, &source, request.base.remote, target)?;
         verify_attached_tip(read, &request.linked, &destination, expected)
     };
     verify(&linked, None)?;
@@ -337,7 +451,10 @@ impl Merge {
         cancelled: &AtomicBool,
     ) -> Result<Result<(), Ended>, RpcError> {
         let full = branch.as_os_str();
-        let short = OsStr::from_bytes(&full.as_bytes()[LOCAL_PREFIX.len()..]);
+        let raw = full.as_bytes();
+        let short = raw.strip_prefix(LOCAL_PREFIX);
+        let short = short.or_else(|| raw.strip_prefix(REMOTE_PREFIX));
+        let short = OsStr::from_bytes(short.unwrap_or(raw));
         // Git names the branch in its message and conflict markers as given
         // here. A tag of the same name would win, so the full name must do then.
         let found = std::str::from_utf8(short.as_bytes())
@@ -413,16 +530,22 @@ impl Merge {
         Ok(staged.is_ok().then_some(Left::Staged))
     }
 
-    /// Abort what is left of this merge in the primary checkout, and say why
-    /// it ended.
-    fn take_back(&self, git: &UserGit, root: &Path, ended: &Ended) -> Result<RpcError, RpcError> {
+    /// Abort what is left of this merge in the checkout at `root`, which is on
+    /// the branch `to`, and say why it ended.
+    fn take_back(
+        &self,
+        git: &UserGit,
+        root: &Path,
+        to: &str,
+        ended: &Ended,
+    ) -> Result<RpcError, RpcError> {
         let read = RepositoryRead::open(root)?.ok_or_else(unverifiable)?;
         let Some(left) = self.left(git, &read)? else {
             return Ok(match ended {
                 Ended::Refused(failed) => failed.refusal("Git could not complete the merge."),
-                Ended::Stopped(_) => ended.because(
-                    "The merge was not completed. Check the primary checkout in a terminal.",
-                ),
+                Ended::Stopped(_) => ended.because(&format!(
+                    "The merge was not completed. Check {to} in a terminal."
+                )),
             });
         };
         let arguments = match left {
@@ -451,12 +574,14 @@ impl Merge {
             ),
             (Left::Conflicts { .. }, Ended::Refused(_), false) => error(
                 RpcErrorCode::Conflict,
-                "The branches have conflicting changes. Open a terminal in the primary checkout to resolve or abort the merge.",
+                &format!(
+                    "The branches have conflicting changes. Open a terminal in {to} to resolve or abort the merge."
+                ),
             ),
             (_, _, true) => ended.because("The merge could not be committed and was aborted."),
-            (_, _, false) => ended.because(
-                "The merge could not be committed. Open a terminal in the primary checkout to finish or abort it.",
-            ),
+            (_, _, false) => ended.because(&format!(
+                "The merge could not be committed. Open a terminal in {to} to finish or abort it."
+            )),
         })
     }
 }
@@ -495,7 +620,7 @@ fn verify_clean_checkout(
     read: &RepositoryRead<'_>,
     checkouts: &BTreeMap<PathBuf, bool>,
     cancelled: &AtomicBool,
-    refusal: &'static str,
+    refusal: &str,
 ) -> Result<(), RpcError> {
     if status::read_opened(read, cancelled)?
         .changes
@@ -706,6 +831,15 @@ fn local_reference(path: &FilePath) -> Result<PathBuf, RpcError> {
     let path = crate::workspace::native_path(path.clone()).map_err(|_| invalid_request())?;
     let raw = path.as_os_str().as_bytes();
     if !raw.starts_with(LOCAL_PREFIX) || !safe_reference(raw) {
+        return Err(invalid_request());
+    }
+    Ok(path)
+}
+
+fn remote_reference(path: &FilePath) -> Result<PathBuf, RpcError> {
+    let path = crate::workspace::native_path(path.clone()).map_err(|_| invalid_request())?;
+    let raw = path.as_os_str().as_bytes();
+    if !raw.starts_with(REMOTE_PREFIX) || !safe_reference(raw) {
         return Err(invalid_request());
     }
     Ok(path)

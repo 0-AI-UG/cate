@@ -366,14 +366,14 @@ impl WorkspaceCanvas {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some((_, record)) = self.document.find_area(area) else {
+        let Some((canvas, record)) = self.document.find_area(area) else {
             return false;
         };
         let title = match record.title.as_str() {
             "" => "Area changes".to_owned(),
             title => format!("{title} changes"),
         };
-        let worktree = self.document.area_worktree(record).cloned();
+        let worktree = self.document.area_checkout(canvas, area).cloned();
         // Beside the one it was put in last.
         let from = RelationEnd::Area {
             id: area.clone(),

@@ -46,6 +46,7 @@ mod canvas_close;
 mod closing;
 pub(super) use browser_panel::{KEYBOARD_CONTEXT, bind_browser_keys, key_code, page_key};
 mod detached;
+pub(super) use closing::Losses;
 pub(super) use detached::{Covered, DetachedWindow};
 mod dropped_files;
 mod editor_close;
@@ -345,6 +346,44 @@ impl WorkspaceCanvas {
         view
     }
 
+    /// The dock of a closed node, drawn from what it showed.
+    fn render_leaving(
+        &mut self,
+        exit: &node_motion::Exit,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let Some(held) = &exit.held else {
+            return Vec::new();
+        };
+        let document = std::mem::replace(&mut self.document, Arc::clone(&held.document));
+        let terminals = std::mem::replace(&mut self.terminals, Arc::clone(&held.terminals));
+        let review = std::mem::replace(&mut self.review, Arc::clone(&held.review));
+        let views = std::mem::replace(&mut self.files_views, held.files_views.clone());
+        let sidebars = std::mem::replace(&mut self.files_sidebars, held.files_sidebars.clone());
+        let mut shown = Vec::new();
+        self.active_panels(&exit.node.dock, &mut shown);
+        let terminal = |panel: &&PanelId| {
+            let record = self.document.panels.get(*panel);
+            record.is_some_and(|record| record.kind == PanelKind::Terminal)
+        };
+        let shown_terminals: BTreeSet<PanelId> =
+            shown.into_iter().filter(terminal).cloned().collect();
+        let browsers = BTreeSet::new();
+        let bodies = node_dock::NodeBodies {
+            terminals: &shown_terminals,
+            browsers: &browsers,
+            window,
+        };
+        let drawn = self.render_node_dock(&exit.id, &exit.node, exit.node.rect, &bodies, cx);
+        self.document = document;
+        self.terminals = terminals;
+        self.review = review;
+        self.files_views = views;
+        self.files_sidebars = sidebars;
+        drawn
+    }
+
     pub fn update_workspace(
         &mut self,
         document: &CanvasDocument,
@@ -386,6 +425,22 @@ impl WorkspaceCanvas {
         }
         self.windows = Arc::clone(&document.windows);
         if document_changed {
+            let closed = self.document.panels.keys();
+            if closed
+                .into_iter()
+                .any(|panel| !document.document.panels.contains_key(panel))
+            {
+                // Closing nodes keep their content while they fade.
+                let (shown, terminals, review) = (&self.document, &self.terminals, &self.review);
+                let (views, sidebars) = (&self.files_views, &self.files_sidebars);
+                self.dock_state.node_motion.hold(|| node_motion::Held {
+                    document: Arc::clone(shown),
+                    terminals: Arc::clone(terminals),
+                    review: Arc::clone(review),
+                    files_views: views.clone(),
+                    files_sidebars: sidebars.clone(),
+                });
+            }
             self.document = Arc::clone(&document.document);
             self.browser_open_focus
                 .retain(|panel, _| self.document.panels.contains_key(panel));
@@ -454,7 +509,7 @@ impl WorkspaceCanvas {
         }
         self.terminal_keys
             .observe(self.terminal_focus.as_ref().and_then(|panel| {
-                let (frame, target) = terminal_input_view(self.terminals.get(panel)?)?;
+                let (frame, target) = terminal_key_view(self.terminals.get(panel)?)?;
                 Some((target, frame.metadata.modes))
             }));
         self.reconcile_selection();
@@ -603,8 +658,13 @@ impl WorkspaceCanvas {
         }
     }
 
-    pub fn update_placement_spots(&mut self, spots: u8) {
-        self.placement_spots = spots.into();
+    /// Without the picker the best spot is taken.
+    pub fn update_placement_picker(&mut self, enabled: bool) {
+        self.placement_spots = if enabled {
+            cate_model::canvas::MAX_PLACEMENTS
+        } else {
+            1
+        };
     }
 
     pub(super) fn update_grid_style(
@@ -761,10 +821,13 @@ impl WorkspaceCanvas {
         }
         self.report_terminal_focus(self.focus.is_focused(window) && window.is_window_active());
         if let Some(panel) = self.terminal_focus.as_ref()
-            && let Some(pane) = self.terminals.get(panel).filter(|pane| pane.writable)
+            && let Some(pane) = self
+                .terminals
+                .get(panel)
+                .filter(|pane| pane.writable || pane.scrolling)
             && pane.frame.is_some()
         {
-            let Some((frame, target)) = terminal_input_view(pane)
+            let Some((frame, target)) = terminal_key_view(pane)
                 .filter(|_| self.focus.is_focused(window) && window.is_window_active())
             else {
                 self.terminal_keys.observe(None);
@@ -820,7 +883,7 @@ impl WorkspaceCanvas {
             self.terminal_keys.observe(None);
             return;
         };
-        let Some((frame, target)) = self.terminals.get(panel).and_then(terminal_input_view) else {
+        let Some((frame, target)) = self.terminals.get(panel).and_then(terminal_key_view) else {
             self.terminal_keys.observe(None);
             return;
         };
@@ -1369,12 +1432,18 @@ impl WorkspaceCanvas {
 }
 
 fn terminal_input_view(pane: &TerminalPane) -> Option<(&Frame, TerminalResource)> {
+    // A settled history viewport can still send keys to the same PTY.
+    terminal_key_view(pane).filter(|_| !pane.scrolling)
+}
+
+/// The terminal that takes keys. Also while it moves through its history,
+/// as on the way back to the live screen that the first typed key starts:
+/// the worker keeps keys until the screen is there.
+fn terminal_key_view(pane: &TerminalPane) -> Option<(&Frame, TerminalResource)> {
     let frame = pane.frame.as_deref()?;
     let target = pane.resource()?;
-    // A settled history viewport can still send keys to the same PTY.
-    (pane.writable
+    ((pane.writable || pane.scrolling)
         && !pane.failed
-        && !pane.scrolling
         && frame.cursor.epoch == target.session.epoch
         && frame.cursor.terminal == target.terminal)
         .then_some((frame, target))
@@ -1754,31 +1823,40 @@ impl WorkspaceCanvas {
                         .into_any_element(),
                 )
             }));
-            // Closed nodes' frames, leaving.
-            world.extend(
-                self.dock_state
-                    .node_motion
-                    .exits(now)
-                    .into_iter()
-                    .filter_map(|exit| {
-                        scene_rect(viewport, exit.rect, width, height)?;
-                        let rect = exit.rect;
-                        Some(
+            // Closed nodes, leaving with what they showed.
+            for exit in self.dock_state.node_motion.exits(now) {
+                if scene_rect(viewport, exit.rect, width, height).is_none() {
+                    continue;
+                }
+                let (rect, inner) = (exit.rect, exit.node.rect);
+                let content = self.render_leaving(&exit, window, cx);
+                world.push(
+                    div()
+                        .absolute()
+                        .left(px(rect.x as f32))
+                        .top(px(rect.y as f32))
+                        .w(px(rect.width as f32))
+                        .h(px(rect.height as f32))
+                        .overflow_hidden()
+                        .rounded(px(node_dock::NODE_RADIUS))
+                        .border_1()
+                        .border_color(border)
+                        .bg(background)
+                        .opacity(exit.opacity)
+                        .child(
                             div()
                                 .absolute()
-                                .left(px(rect.x as f32))
-                                .top(px(rect.y as f32))
-                                .w(px(rect.width as f32))
-                                .h(px(rect.height as f32))
-                                .rounded(px(node_dock::NODE_RADIUS))
-                                .border_1()
-                                .border_color(border)
-                                .bg(background)
-                                .opacity(exit.opacity)
-                                .into_any_element(),
+                                .left(px(((rect.width - inner.width) / 2.0) as f32))
+                                .top(px(((rect.height - inner.height) / 2.0) as f32))
+                                .w(px(inner.width as f32))
+                                .h(px(inner.height as f32))
+                                .children(content),
                         )
-                    }),
-            );
+                        // It takes no keys or clicks.
+                        .child(div().absolute().size_full().occlude())
+                        .into_any_element(),
+                );
+            }
             world.extend(self.render_notes(cx));
             world.extend(self.render_relation_port(window, cx));
             scene = scene.child(self.in_world(world));

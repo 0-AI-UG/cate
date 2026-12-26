@@ -1,7 +1,8 @@
 //! Areas and notes on the canvas.
 
 use super::{
-    App, Element, MouseButton, MousePhase, artifact, open_worktrees_menu, zoom::empty_canvas,
+    App, Element, MouseButton, MousePhase, artifact, open_worktrees_menu, questions::runs,
+    zoom::empty_canvas,
 };
 use cate_model::{
     AreaId, Canvas, CanvasArea, CanvasId, CanvasItem, CanvasNote, NodeId, NoteId, Operation,
@@ -21,13 +22,12 @@ pub(super) fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
     }
 }
 
-pub(super) fn area(id: &str, title: &str, rect: Rect, color: Option<&str>) -> CanvasItem {
+pub(super) fn area(id: &str, title: &str, rect: Rect) -> CanvasItem {
     CanvasItem::Area {
         id: AreaId::new(id).unwrap(),
         area: CanvasArea {
             rect,
             title: title.into(),
-            color: color.map(Into::into),
             worktree: None,
             creation: 0,
         },
@@ -40,7 +40,6 @@ pub(super) fn note(id: &str, text: &str, rect: Rect, author: Option<&str>) -> Ca
         note: CanvasNote {
             rect,
             text: text.into(),
-            color: Some("yellow".into()),
             author: author.map(Into::into),
         },
     }
@@ -98,8 +97,8 @@ fn areas_and_notes_scale_as_a_whole_with_the_canvas() {
     let mut app = App::start("areas-zoom", &[], None);
     let chrome = empty_canvas(&mut app);
     app.put_on_canvas(vec![
-        area("api", "API", rect(40.0, 60.0, 460.0, 380.0), Some("blue")),
-        area("nested", "Tests", rect(60.0, 240.0, 300.0, 180.0), None),
+        area("api", "API", rect(40.0, 60.0, 460.0, 380.0)),
+        area("nested", "Tests", rect(60.0, 240.0, 300.0, 180.0)),
         note(
             "todo",
             "- use pnpm\n- a line that is too long for the note, so it goes on below",
@@ -118,12 +117,7 @@ fn zoom_to_fit_and_the_minimap_include_areas_and_notes() {
     let mut app = App::start("areas-fit", &[], None);
     empty_canvas(&mut app);
     app.put_on_canvas(vec![
-        area(
-            "far",
-            "Far",
-            rect(-1600.0, -1000.0, 800.0, 600.0),
-            Some("red"),
-        ),
+        area("far", "Far", rect(-1600.0, -1000.0, 800.0, 600.0)),
         note("near", "Near", rect(0.0, 0.0, 240.0, 160.0), None),
     ]);
     app.wait_for("the canvas to hold both", |app| {
@@ -144,7 +138,7 @@ fn zoom_to_fit_and_the_minimap_include_areas_and_notes() {
 }
 
 #[test]
-fn a_note_is_made_written_colored_and_taken_back() {
+fn a_note_is_made_written_and_taken_back() {
     let mut app = App::start("notes-write", &[], None);
     empty_canvas(&mut app);
     for zoom in [50, 100, 200] {
@@ -166,24 +160,6 @@ fn a_note_is_made_written_colored_and_taken_back() {
                 .values()
                 .all(|note| note.text == "- first\n- second")
         });
-        let at = app.wait_element("AXGroup", "Note").center();
-        app.press_at(MouseButton::Right, at);
-        let green = app.wait_for("green in the menu", |app| {
-            app.find_in("Note menu", "AXButton", "green")
-        });
-        app.press_at(MouseButton::Left, green.center());
-        let green = |canvas: &Canvas| {
-            canvas
-                .notes
-                .values()
-                .all(|note| note.color.as_deref() == Some("green"))
-        };
-        app.wait_canvas("a green note", green);
-        app.key("cmd-z");
-        app.wait_canvas("no color", |canvas| {
-            canvas.notes.values().all(|note| note.color.is_none())
-        });
-        app.wait_element("AXToolbar", "Note");
         app.picture(&format!("note-{zoom}.png"));
         app.key("backspace");
         app.wait_canvas("no note", |canvas| canvas.notes.is_empty());
@@ -200,8 +176,8 @@ fn an_area_goes_around_the_selection_and_moves_with_all_it_holds() {
     let mut app = App::start("areas-move", &[], None);
     empty_canvas(&mut app);
     app.put_on_canvas(vec![
-        note("a", "In it", rect(400.0, 240.0, 240.0, 120.0), None),
-        note("b", "In it too", rect(400.0, 400.0, 240.0, 120.0), None),
+        note("a", "In it", rect(400.0, 240.0, 120.0, 60.0), None),
+        note("b", "In it too", rect(400.0, 320.0, 120.0, 60.0), None),
     ]);
     app.wait_for("both notes to show", |app| {
         let elements = app.elements();
@@ -241,9 +217,13 @@ fn an_area_goes_around_the_selection_and_moves_with_all_it_holds() {
             let was = before.notes[id].rect;
             assert_eq!(by(note.rect, was), (100.0, 60.0));
         }
+        app.standing_still("AXGroup", "Area Work");
         let shown = app.wait_element("AXGroup", "Area Work");
-        let corner = (shown.x + shown.width - 1.0, shown.y + shown.height - 1.0);
-        app.carry(corner, (40.0 * scale, 40.0 * scale));
+        // The left edge: dragging the far corner would leave the window at 200%.
+        // Inside the left edge and its border, which scale with the canvas.
+        // Dragging the far corner would leave the window at 200%.
+        let edge = (shown.x + 3.0 * scale, shown.center().1);
+        app.carry(edge, (-40.0 * scale, 0.0));
         let grown = app.wait_canvas("the area to grow", |canvas| canvas.areas != moved.areas);
         assert_eq!(
             grown.areas.values().next().unwrap().rect.width.round(),
@@ -263,12 +243,11 @@ fn deleting_an_area_asks_what_goes_with_it() {
     let mut app = App::start("areas-delete", &[], None);
     empty_canvas(&mut app);
     app.put_on_canvas(vec![
-        area("work", "Work", rect(96.0, 96.0, 480.0, 360.0), Some("blue")),
+        area("work", "Work", rect(96.0, 96.0, 480.0, 360.0)),
         note("in", "In it", rect(144.0, 192.0, 240.0, 120.0), None),
     ]);
     let shown = app.wait_element("AXGroup", "Area Work");
     app.press_at(MouseButton::Left, header(&shown, 1.0));
-    app.wait_element("AXToolbar", "Area");
     app.key("backspace");
     app.click("AXButton", "Cancel");
     app.wait_gone("AXButton", "Cancel");
@@ -306,14 +285,13 @@ fn a_terminal_made_in_a_bound_area_works_there_and_the_area_makes_room() {
         app.document().worktrees.into_keys().next()
     });
     app.zoom_to(100);
-    let mut api = area("api", "API", rect(20.0, 40.0, 760.0, 560.0), None);
+    let mut api = area("api", "API", rect(20.0, 40.0, 760.0, 560.0));
     if let CanvasItem::Area { area, .. } = &mut api {
         area.worktree = Some(side.clone());
     }
     app.put_on_canvas(vec![api]);
     let shown = app.wait_element("AXGroup", "Area API");
     app.press_at(MouseButton::Left, header(&shown, 1.0));
-    app.wait_element("AXToolbar", "Area");
     for (made, zoom) in [50, 100, 200].into_iter().enumerate() {
         app.zoom_to(zoom);
         app.click("AXButton", "Add Terminal");
@@ -336,6 +314,104 @@ fn a_terminal_made_in_a_bound_area_works_there_and_the_area_makes_room() {
     }
 }
 
+impl App {
+    /// Picks `row` in the worktree switch of the header of the one area.
+    fn switch_area(&mut self, name: &str, row: &str) {
+        let shown = self.wait_element("AXGroup", name);
+        let switch = self.wait_for("the switch of the area", |app| {
+            let buttons = app.named("AXButton", "Worktree").into_iter();
+            let mut buttons =
+                buttons.filter(|button| button.y >= shown.y && button.center().1 < shown.y + 36.0);
+            buttons.next()
+        });
+        self.press_at(MouseButton::Left, switch.center());
+        self.click("AXMenuItem", row);
+    }
+}
+
+/// Binding an area moves its panels into the worktree and asks once about
+/// those that would lose work. Unbinding leaves them there.
+#[test]
+fn binding_an_area_moves_its_panels_and_asks_once() {
+    let mut app = App::start("areas-binding", &[("a.txt", "one\n")], None);
+    open_worktrees_menu(&mut app);
+    app.click("AXButton", "Create new worktree\u{2026}");
+    app.wait_element("AXTextField", "What are you working on?");
+    app.text("side");
+    app.key("enter");
+    app.wait_element("AXGroup", "side");
+    app.key("escape");
+    app.wait_gone("AXMenu", "Worktrees");
+    let side = app.wait_for("the record of the worktree", |app| {
+        app.document().worktrees.into_keys().next()
+    });
+    app.zoom_to(100);
+    app.click("AXButton", "Add Terminal");
+    let canvas = app.wait_canvas("a terminal", |canvas| canvas.nodes.len() == 1);
+    app.wait_element("AXButton", "Focus terminal");
+    let pid = app.run_program();
+    let node = canvas.nodes.values().next().unwrap().rect;
+    app.put_on_canvas(vec![area(
+        "api",
+        "API",
+        rect(
+            node.x - 40.0,
+            node.y - 80.0,
+            node.width + 80.0,
+            node.height + 120.0,
+        ),
+    )]);
+    let terminal_in = |app: &mut App| {
+        let panels = app.document().panels.into_values();
+        let mut terminals = panels.filter(|panel| panel.kind == PanelKind::Terminal);
+        terminals.next().expect("a terminal").worktree
+    };
+    let question = "\u{201c}sleep\u{201d} is still running. Switch the worktree anyway?";
+    app.switch_area("Area API", "side");
+    app.wait_choices(
+        question,
+        Some("Open work: 1 running program."),
+        &["Switch", "Cancel"],
+    );
+    app.click("AXButton", "Cancel");
+    app.wait_canvas("a bound area", |canvas| {
+        canvas.areas.values().all(|area| area.worktree.is_some())
+    });
+    assert!(runs(&pid));
+    assert_eq!(terminal_in(&mut app), None);
+    // Unbinding leaves the panels; binding again asks again.
+    app.switch_area("Area API", "No worktree");
+    app.wait_canvas("a free area", |canvas| {
+        canvas.areas.values().all(|area| area.worktree.is_none())
+    });
+    assert!(runs(&pid));
+    app.switch_area("Area API", "side");
+    app.wait_choices(
+        question,
+        Some("Open work: 1 running program."),
+        &["Switch", "Cancel"],
+    );
+    app.click("AXButton", "Switch");
+    app.wait_for("the terminal in the worktree", |app| {
+        (terminal_in(app).as_ref() == Some(&side)).then_some(())
+    });
+    app.wait_for("the program to end", |_| (!runs(&pid)).then_some(()));
+    // What the canvas menu makes inside the area starts there too.
+    let shown = app.wait_element("AXGroup", "Area API");
+    let floor = (shown.x + 25.0, shown.y + shown.height - 25.0);
+    app.pick_at(floor, "New Terminal");
+    app.wait_for("a second terminal in the worktree", |app| {
+        let panels = app.document().panels.into_values();
+        let terminals: Vec<_> = panels
+            .filter(|panel| panel.kind == PanelKind::Terminal)
+            .collect();
+        let all_there = terminals
+            .iter()
+            .all(|panel| panel.worktree.as_ref() == Some(&side));
+        (terminals.len() == 2 && all_there).then_some(())
+    });
+}
+
 /// P1-C24 on: the picker offers an area around new work that belongs together.
 #[test]
 fn an_area_around_new_work_is_suggested_and_made_with_it() {
@@ -348,12 +424,7 @@ fn an_area_around_new_work_is_suggested_and_made_with_it() {
     let note_at = rect(at.x - 280.0, at.y, 240.0, 160.0);
     app.put_on_canvas(vec![
         note("plan", "Fix the login", note_at, None),
-        area(
-            "other",
-            "Other",
-            rect(at.x, at.y + 3000.0, 800.0, 600.0),
-            None,
-        ),
+        area("other", "Other", rect(at.x, at.y + 3000.0, 800.0, 600.0)),
         note(
             "n",
             "Else",
@@ -416,7 +487,6 @@ fn an_area_shows_its_agents_reviews_their_changes_and_its_notes_reach_them() {
                 inside.width + 40.0,
                 inside.height + 260.0,
             ),
-            Some("blue"),
         ),
         note(
             "todo",
@@ -472,7 +542,6 @@ fn a_terminal_writes_and_lists_the_notes_of_its_canvas() {
         "api",
         "API",
         rect(-600.0, -600.0, 3000.0, 2400.0),
-        None,
     )]);
     app.click("AXButton", "Add Terminal");
     let picked = "Create new terminal at position 1";

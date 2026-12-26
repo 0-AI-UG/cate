@@ -247,8 +247,12 @@ impl WorkspaceCanvas {
         let Some(suffix) = nonce() else {
             return;
         };
-        let worktree = drag.source.panel();
-        let worktree = worktree.and_then(|panel| self.ready_worktree(panel));
+        // Like any new panel: a bound area's worktree before the source's.
+        let rect = node_at_connection_end(end, SURFACE_DEFINITION.default_size, to_side);
+        let source = drag.source.panel();
+        let worktree = self
+            .ready_area_worktree(&drag.canvas, rect)
+            .or_else(|| source.and_then(|panel| self.ready_worktree(panel)));
         let (Ok(surface), Ok(node), Ok(stack), Some(relation), Some(record)) = (
             PanelId::new(format!("surface-{suffix:032x}")),
             NodeId::new(format!("surface-node-{suffix:032x}")),
@@ -265,7 +269,7 @@ impl WorkspaceCanvas {
                 canvas: drag.canvas,
                 node: node.clone(),
                 stack,
-                rect: node_at_connection_end(end, SURFACE_DEFINITION.default_size, to_side),
+                rect,
             },
         };
         // Which way context flows past a port depends on where the surface is.

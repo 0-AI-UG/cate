@@ -147,6 +147,13 @@ fn answer(request: DriverRequest) -> Answer {
             window.setContentSize(CGSize::new(width, height));
             DriverReply::Done
         }),
+        DriverRequest::MenuSample { window, name, x, y } => find(window)
+            .and_then(|window| {
+                colors::update(&window, |window, cx| {
+                    crate::native_ui::menu_sample::open(&name, (x, y), window, cx);
+                })
+            })
+            .map(|()| DriverReply::Done),
         DriverRequest::Clipboard => Ok(DriverReply::Clipboard(emulation::clipboard())),
         DriverRequest::SetClipboard(text) => {
             emulation::set_clipboard(&text).map(|()| DriverReply::Done)

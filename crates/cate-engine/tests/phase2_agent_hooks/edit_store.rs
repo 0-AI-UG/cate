@@ -4,7 +4,6 @@ use serde_json::{Value, json};
 
 const TITLE: &str = "Fix checkout races";
 const FILES: [&str; 2] = ["one file.txt", "two.txt"];
-const PATCH: &str = "*** Begin Patch\n*** Add File: one file.txt\n+first addition\n*** Add File: two.txt\n+second addition\n*** End Patch\n";
 
 fn git(workspace: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("/usr/bin/git")
@@ -109,17 +108,18 @@ async fn exercise(case: EditStoreCase) {
         git(&workspace, &["commit", "-m", "Baseline", "--", "baseline.txt"]);
         let start = json!({"hook_event_name":"UserPromptSubmit", "session_id":"fixture-edit",
             "turn_id":"fixture-turn", "cwd":workspace});
-        let edit = json!({"hook_event_name":"PostToolUse", "session_id":"fixture-edit",
-            "turn_id":"fixture-turn", "cwd":workspace, "tool_name":"apply_patch", "tool_use_id":"fixture-patch",
-            "tool_input":{"command":PATCH}, "tool_response":"Exit code: 0\nOutput:\nSuccess. Updated the following files:\n"});
+        let call = |event: &str| json!({"hook_event_name":event, "session_id":"fixture-edit",
+            "turn_id":"fixture-turn", "cwd":workspace, "tool_name":"apply_patch", "tool_use_id":"fixture-patch"});
         fs::write(root.join("start.json"), serde_json::to_vec(&start).unwrap()).unwrap();
-        fs::write(root.join("edit.json"), serde_json::to_vec(&edit).unwrap()).unwrap();
+        fs::write(root.join("call.json"), serde_json::to_vec(&call("PreToolUse")).unwrap()).unwrap();
+        fs::write(root.join("edit.json"), serde_json::to_vec(&call("PostToolUse")).unwrap()).unwrap();
         let executable = root.join("codex");
         script(&executable, r#"
 set -eu
 test -t 0 && test -t 1 && test -t 2
 while [ ! -f "$CATE_FIXTURE_ROOT/start-edit" ]; do /bin/sleep 0.01; done
 CATE_HOOK_PROVIDER=codex "$CATE_FIXTURE_CLI" agent-hook < "$CATE_FIXTURE_ROOT/start.json"
+CATE_HOOK_PROVIDER=codex "$CATE_FIXTURE_CLI" agent-hook < "$CATE_FIXTURE_ROOT/call.json"
 printf 'first addition\n' > 'one file.txt'
 printf 'second addition\n' > two.txt
 for attempt in 1 2; do
@@ -157,6 +157,7 @@ while [ ! -f "$CATE_FIXTURE_ROOT/retire-editor" ]; do /bin/sleep 0.01; done
         fs::write(root.join("start-edit"), b"").unwrap();
         let captured = peer.request::<agent::PollEditHistory>(&agent::EditHistoryPoll { page: request.clone(), after: before.cursor }).await;
         let [record] = captured.records.as_slice() else { panic!("expected one owned tool call: {:?}", captured.records); };
+        assert_eq!(record.tool.as_deref(), Some("apply_patch"));
         let read_diff = |name: &str| agent::EditDiffRequest { record: record.id, path: FilePath::Utf8(name.into()), page: 0 };
         let mut diffs = Vec::new();
         for (name, text) in FILES.into_iter().zip(["first addition\n", "second addition\n"]) {

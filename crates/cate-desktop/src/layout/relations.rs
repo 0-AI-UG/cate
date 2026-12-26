@@ -480,13 +480,11 @@ mod tests {
         let note = CanvasNote {
             rect: rect(0.0, 0.0, 40.0, 40.0),
             text: "Use pnpm".into(),
-            color: None,
             author: None,
         };
         let area = CanvasArea {
             rect: rect(200.0, 0.0, 400.0, 200.0),
             title: String::new(),
-            color: None,
             worktree: None,
             creation: 0,
         };

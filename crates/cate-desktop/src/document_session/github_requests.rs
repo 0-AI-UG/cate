@@ -9,8 +9,8 @@ use cate_protocol::{
     },
     repository_rpc::{
         ReadWorktreeBases, Remotes, RepositoryRemote, WorktreeBases, WorktreeBasesRequest,
-        WorktreePullRequest, WorktreePullRequests, WorktreePullRequestsRequest, WorktreeReports,
-        WorktreeSummaries,
+        WorktreePullRequestReport, WorktreePullRequests, WorktreePullRequestsRequest,
+        WorktreeReports, WorktreeSummaries,
     },
 };
 
@@ -28,7 +28,7 @@ pub(super) struct GitHubRequests {
     summaries: Option<u64>,
     summaries_result: Option<WorktreeReports>,
     worktree_pulls: Option<u64>,
-    worktree_pulls_result: Option<Vec<WorktreePullRequest>>,
+    worktree_pulls_result: Option<WorktreePullRequestReport>,
     connection: Option<u64>,
     connection_result: Option<Result<GitHubConnection, RpcErrorCode>>,
     login: Option<u64>,
@@ -104,7 +104,7 @@ impl GitHubRequests {
         self.summaries_result.take()
     }
 
-    pub(super) fn take_worktree_pulls(&mut self) -> Option<Vec<WorktreePullRequest>> {
+    pub(super) fn take_worktree_pulls(&mut self) -> Option<WorktreePullRequestReport> {
         self.worktree_pulls_result.take()
     }
 
@@ -302,7 +302,10 @@ mod tests {
         assert_eq!(requests.take_worktree_pulls(), None);
         assert!(requests.reports(&ask));
         assert_eq!(requests.take_request(), Some(Message::Cancel { id: pulls }));
-        requests.receive(pulls, WorktreePullRequests::reply(&Vec::new()).unwrap());
+        requests.receive(
+            pulls,
+            WorktreePullRequests::reply(&WorktreePullRequestReport::default()).unwrap(),
+        );
         assert_eq!(requests.take_worktree_pulls(), None);
         requests.cancel();
         assert!(requests.summaries.is_none() && requests.worktree_pulls.is_none());

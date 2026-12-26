@@ -282,6 +282,19 @@ impl WorkspaceCanvas {
             .find_map(|panel| self.ready_worktree(panel))
     }
 
+    /// The ready worktree of the bound area the node of `panel` lies in.
+    pub(super) fn area_worktree_of(&self, panel: &PanelId) -> Option<WorktreeId> {
+        let (canvas, _, node) = self.document.canvas_node_of(panel)?;
+        self.ready_area_worktree(canvas, node.rect)
+    }
+
+    /// The ready worktree of the bound area a node at `rect` lands in.
+    pub(super) fn ready_area_worktree(&self, canvas: &CanvasId, rect: Rect) -> Option<WorktreeId> {
+        let id = self.document.area_worktree_at(canvas, rect)?;
+        let ready = self.document.worktrees.get(id)?.status == WorktreeStatus::Ready;
+        ready.then(|| id.clone())
+    }
+
     /// The checkout `panel` works in, while that checkout is ready.
     pub(super) fn ready_worktree(&self, panel: &PanelId) -> Option<WorktreeId> {
         let id = self.document.panels.get(panel)?.worktree.as_ref()?;
@@ -380,7 +393,6 @@ mod tests {
                 area: CanvasArea {
                     rect: rect(0.0, 1000.0),
                     title: "API".into(),
-                    color: None,
                     worktree: Some(id("bound")),
                     creation: 1,
                 },

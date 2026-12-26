@@ -580,7 +580,25 @@ impl EditorPane {
     pub(super) fn save_before_close(&mut self) -> bool {
         let can_save = self.can_save() && self.input.is_some();
         self.save();
-        can_save
+        can_save || self.snapshot.text.is_some() && !self.unsaved()
+    }
+
+    /// Why no save can write this text in place now.
+    pub(super) fn save_obstacle(&self) -> Option<&'static str> {
+        let state = &self.snapshot;
+        if state.conflict {
+            return Some("The file or its draft also changed elsewhere.");
+        }
+        match state.disk {
+            Some(DiskObservation::Missing) => Some("The file is no longer on disk."),
+            Some(DiskObservation::Unavailable) => Some("The file cannot be read."),
+            _ => self.too_large().then_some("The text is too large."),
+        }
+    }
+
+    /// Why the last save did not write the text.
+    pub(super) fn save_failure(&self) -> Option<&str> {
+        self.save_obstacle().or(self.snapshot.error.as_deref())
     }
 
     fn can_restore(&self) -> bool {

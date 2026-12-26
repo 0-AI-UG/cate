@@ -160,12 +160,12 @@ fn hand_edited_values_keep_valid_keys_beside_unknown_and_invalid_ones() {
     assert_eq!(preferences["editorFontSize"], json!(12));
 
     let canvas = device.normalize_slice(
-        &["snapToGrid", "placementSpots"],
-        &json!({"snapToGrid": true, "placementSpots": 7, "uiScale": 1.2}),
+        &["snapToGrid", "placementPicker"],
+        &json!({"snapToGrid": true, "placementPicker": "yes", "uiScale": 1.2}),
     );
     assert_eq!(
         Value::Object(canvas),
-        json!({"snapToGrid": true, "placementSpots": 6})
+        json!({"snapToGrid": true, "placementPicker": true})
     );
 }
 

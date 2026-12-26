@@ -85,7 +85,6 @@ mod tests {
                     height,
                 },
                 title: id.into(),
-                color: None,
                 worktree: None,
                 creation: 0,
             };

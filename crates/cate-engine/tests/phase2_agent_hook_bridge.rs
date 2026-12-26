@@ -25,7 +25,7 @@ use cate_protocol::{
     VersionInfo, agent_rpc as agent, external_api as api, terminal_rpc as terminal,
     terminal_screen::Size, trust_rpc::TrustChange,
 };
-use cate_test_support::TestRun;
+use cate_test_support::{TestRun, commit_all};
 use cate_transport::{Frame, FrameReader, FrameWriter, NegotiatedConnection, connect_local};
 use serde_json::{Value, json};
 use std::{

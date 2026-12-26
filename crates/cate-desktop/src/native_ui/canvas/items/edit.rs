@@ -181,7 +181,6 @@ impl WorkspaceCanvas {
                         height,
                         ..note.rect
                     }),
-                    ..Default::default()
                 };
                 (patch != NotePatch::default()).then_some(CanvasItemPatch::Note { id, patch })
             }

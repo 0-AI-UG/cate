@@ -404,7 +404,6 @@ async fn areas_notes_skills_and_their_lines_are_shared_kept_and_come_back_with_t
                 area: CanvasArea {
                     rect: rect(80.0, 60.0),
                     title: "Review".into(),
-                    color: Some("1".into()),
                     worktree: None,
                     creation: 0,
                 },
@@ -414,7 +413,6 @@ async fn areas_notes_skills_and_their_lines_are_shared_kept_and_come_back_with_t
                 note: CanvasNote {
                     rect: rect(900.0, 60.0),
                     text: "Keep the old names".into(),
-                    color: None,
                     author: None,
                 },
             }),
@@ -423,7 +421,6 @@ async fn areas_notes_skills_and_their_lines_are_shared_kept_and_come_back_with_t
                 skill: CanvasSkill {
                     rect: rect(900.0, 600.0),
                     names: vec!["tidy".into()],
-                    color: None,
                 },
             }),
             relate("inside", panel_id("page").into(), port(AreaPort::Out)),

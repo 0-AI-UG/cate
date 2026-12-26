@@ -357,6 +357,19 @@ fn step_time() -> String {
 }
 
 impl AgentEntry {
+    fn reporter<'a>(
+        &'a self,
+        provider: AgentProvider,
+        root: &'a Path,
+    ) -> super::agent_edits::Reporter<'a> {
+        super::agent_edits::Reporter {
+            source: &self.session,
+            root,
+            provider,
+            activity: &self.activity,
+        }
+    }
+
     fn can_receive_prompt(&self) -> bool {
         self.boot.can_receive_prompt(&self.activity, Instant::now())
     }
@@ -1012,6 +1025,12 @@ impl Inner {
         Ok(())
     }
     pub(super) fn process_activity_changed(&self, state: &State) {
+        self.edit_captures.end(|source| {
+            !state.processes.entries.values().any(|entry| {
+                !entry.finished
+                    && (entry.agent.as_ref()).is_some_and(|agent| agent.session == *source)
+            })
+        });
         let active = state.processes.active();
         let processes_changed = self
             .process_activity
@@ -1666,16 +1685,18 @@ impl TrustHandle {
         } else {
             cate_model::AgentApprovalMode::Unknown
         };
-        let review_document = if super::agent_edits::reports_edit(&payload) {
+        let opens_span = super::agent_edits::opens_span(&payload);
+        let panels = if opens_span {
             document.snapshot().await.ok()
         } else {
             None
         };
         // An agent reports a moment once, so it waits for a busy worker.
-        let (mut reply, relation_panel) = self
+        let (mut reply, relation_panel, root) = self
             .process_work_with_capacity(true, move |inner, state| {
                 let mut relation_panel = None;
                 let entry = agent_entry(inner, state, digest, peer)?;
+                let root = entry.launch_root.clone();
                 let ProcessKind::Agent(provider) = entry.kind else {
                     unreachable!()
                 };
@@ -1697,21 +1718,21 @@ impl TrustHandle {
                         }
                         inner.process_activity_changed(state);
                     }
-                    return Ok::<_, TrustedProcessError>((reply, relation_panel));
+                    return Ok::<_, TrustedProcessError>((reply, relation_panel, root));
                 }
                 if let Some(event) = cate_model::normalize_agent_hook(provider, &payload) {
                     let agent = entry.agent.as_mut().expect("agent launch owns activity");
                     let projected_opencode = provider == AgentProvider::OpenCode
                         && payload["type"] == "session.v2.activity";
                     if projected_opencode && agent.activity.session_id() != event.session_id {
-                        return Ok((reply, relation_panel));
+                        return Ok((reply, relation_panel, root));
                     }
                     // The first hook of a CLI that reports none until its
                     // first prompt may be that prompt's turn start.
                     let was_idle = agent.activity.can_receive_prompt()
                         || agent.activity.status() == cate_model::AgentStatus::Unknown;
                     let Some(reset) = agent.activity.observe_hook(event, approvals) else {
-                        return Ok((reply, relation_panel));
+                        return Ok((reply, relation_panel, root));
                     };
                     if event.kind == cate_model::AgentHookKind::SessionStart
                         && !agent.activity.in_turn()
@@ -1778,21 +1799,14 @@ impl TrustHandle {
                     {
                         relation_panel = context::Request::of(inner, agent);
                     }
-                    // Hooks without a turn ID (Claude) name the turn by its
-                    // ordinal, so a tool ID reused by a later turn stays distinct.
-                    let implicit_turn = format!("turn-{}", agent.activity.turn_ordinal());
-                    let recorded = super::agent_edits::record(
-                        inner,
-                        &agent.session,
-                        cate_model::AgentHookEvent {
-                            turn_id: event.turn_id.or(Some(&implicit_turn)),
-                            ..event
-                        },
+                    let agent = entry.agent.as_ref().expect("agent launch owns activity");
+                    inner.edit_captures.observe(
+                        &agent.reporter(provider, &entry.launch_root),
+                        Some(&event),
                         &payload,
-                        review_document.as_deref(),
+                        panels.as_deref(),
                     );
                     inner.process_activity_changed(state);
-                    recorded?;
                 } else if provider == AgentProvider::OpenCode
                     && payload["type"] == "message.part.updated"
                     && let Some(session) = payload["sessionID"].as_str()
@@ -1800,56 +1814,48 @@ impl TrustHandle {
                     && let Some(active) = agent.activity.session_id()
                     && (active == session || payload["parentSessionID"] == active)
                 {
-                    // A completed tool part is a chat step and may record an
-                    // edit, without changing activity or allowing the tool event
-                    // to select a session. A sub-agent has its own session.
-                    if agent.record_step(provider, &payload, inner._endpoint.paths().workspace()) {
+                    // A completed tool part is a chat step and asks for a look
+                    // at the checkout, without changing activity or allowing
+                    // the tool event to select a session. A sub-agent has its
+                    // own session and works in its parent's turn; what it
+                    // failed to do is no step of the chat.
+                    let failed_child =
+                        active != session && payload["part"]["state"]["status"] == "error";
+                    if !failed_child
+                        && agent.record_step(
+                            provider,
+                            &payload,
+                            inner._endpoint.paths().workspace(),
+                        )
+                    {
                         inner.agent_changes.send_replace(());
                     }
-                    super::agent_edits::record(
-                        inner,
-                        &agent.session,
-                        cate_model::AgentHookEvent {
-                            provider,
-                            kind: cate_model::AgentHookKind::TurnResume,
-                            session_id: Some(session),
-                            turn_id: None,
-                            conversation_reset: false,
-                            reopens_cleared_session: false,
-                            interrupted: false,
-                            permission: None,
-                        },
+                    inner.edit_captures.observe(
+                        &agent.reporter(provider, &entry.launch_root),
+                        None,
                         &payload,
-                        review_document.as_deref(),
-                    )?;
-                } else if super::agent_edits::reports_edit(&payload)
-                    && let Some(session) = child_agent_session(provider, &payload)
+                        panels.as_deref(),
+                    );
+                } else if let Some(session) = child_agent_session(provider, &payload)
                     && let Some(agent) = &entry.agent
                     && agent.activity.session_id() == Some(session)
                 {
                     // A sub-agent's hooks never change the parent's activity,
-                    // but its edits are real workspace edits of that conversation.
-                    super::agent_edits::record(
-                        inner,
-                        &agent.session,
-                        cate_model::AgentHookEvent {
-                            provider,
-                            kind: cate_model::AgentHookKind::TurnResume,
-                            session_id: Some(session),
-                            turn_id: payload["turn_id"].as_str(),
-                            conversation_reset: false,
-                            reopens_cleared_session: false,
-                            interrupted: false,
-                            permission: None,
-                        },
+                    // but its tool calls are that conversation's.
+                    inner.edit_captures.observe(
+                        &agent.reporter(provider, &entry.launch_root),
+                        None,
                         &payload,
-                        review_document.as_deref(),
-                    )?;
+                        panels.as_deref(),
+                    );
                 }
-                Ok((reply, relation_panel))
+                Ok((reply, relation_panel, root))
             })
             .await
             .map_err(TrustedProcessError::Trust)??;
+        if opens_span {
+            self.inner.edit_captures.watched(&root).await;
+        }
         if let Some(panel) = relation_panel {
             // Compiled at the last moment, so relation edits made right
             // before the submit are honored (legacy `promptContext.consume`).
@@ -2856,6 +2862,10 @@ impl TrustHandle {
                     },
                 );
                 state.processes.next = id.0;
+                if matches!(kind, ProcessKind::Agent(_)) {
+                    let root = &state.processes.entries[&id].launch_root;
+                    inner.edit_captures.agent_started(root);
+                }
                 inner.process_activity_changed(state);
                 if !inner.accepting.load(Ordering::Acquire) {
                     leased.store(false, Ordering::Release);
@@ -3193,6 +3203,11 @@ impl TrustHandle {
                 {
                     for entry in state.processes.entries.values_mut() {
                         if entry.drive_transcript() {
+                            if let Some(agent) = &entry.agent
+                                && !agent.activity.in_turn()
+                            {
+                                inner.edit_captures.end(|source| *source == agent.session);
+                            }
                             inner.agent_changes.send_replace(());
                         }
                         entry.drive_interrupt();

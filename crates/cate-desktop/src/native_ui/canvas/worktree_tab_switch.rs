@@ -305,9 +305,33 @@ impl WorkspaceCanvas {
     }
 
     fn move_editor(&mut self, request: MoveEditorRequest, window: &Window) {
-        self.dock_state.worktree_menu.editor_move = Some(EditorMove {
+        let window = window.window_handle();
+        self.asked_editor_move(request, window);
+    }
+
+    /// Moves an Editor along with others: the window that shows the canvas
+    /// says why it stayed.
+    pub(super) fn move_editor_to(
+        &mut self,
+        panel: PanelId,
+        worktree: Option<WorktreeId>,
+        discard: bool,
+        window: AnyWindowHandle,
+    ) {
+        let request = MoveEditorRequest {
+            panel,
+            worktree,
+            discard,
+        };
+        self.asked_editor_move(request, window);
+    }
+
+    fn asked_editor_move(&mut self, request: MoveEditorRequest, window: AnyWindowHandle) {
+        let moves = &mut self.dock_state.worktree_menu.editor_moves;
+        moves.retain(|asked| asked.request.panel != request.panel);
+        moves.push(EditorMove {
             request: request.clone(),
-            window: window.window_handle(),
+            window,
         });
         self.send_worktree_intent(WorktreeIntent::MoveEditor(request));
     }
@@ -344,13 +368,14 @@ impl WorkspaceCanvas {
     /// move says why, or asks about the unsaved edits.
     pub(super) fn editor_kept(&mut self, kept: KeptEditor, cx: &mut Context<Self>) {
         let menu = &mut self.dock_state.worktree_menu;
-        let asked = menu.editor_move.as_ref();
-        if asked.is_none_or(|asked| asked.request != kept.request) {
-            return;
-        }
-        let Some(EditorMove { window, .. }) = menu.editor_move.take() else {
+        let asked = menu
+            .editor_moves
+            .iter()
+            .position(|asked| asked.request == kept.request);
+        let Some(asked) = asked else {
             return;
         };
+        let EditorMove { window, .. } = menu.editor_moves.remove(asked);
         cx.spawn(async move |view, cx| {
             let _ = window.update(cx, |_, window, cx| {
                 let _ = view.update(cx, |view, cx| match &kept.error {

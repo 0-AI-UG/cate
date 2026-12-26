@@ -96,7 +96,6 @@ fn world() -> Document {
         let area = CanvasArea {
             rect: at,
             title: id.into(),
-            color: None,
             worktree: None,
             creation: 0,
         };
@@ -106,7 +105,6 @@ fn world() -> Document {
         let note = CanvasNote {
             rect: rect(x, y, 100.0, 100.0),
             text: id.into(),
-            color: None,
             author: None,
         };
         world.notes.insert(NoteId::new(id).unwrap(), note);
@@ -120,7 +118,6 @@ fn skill(document: &mut Document, id: &str, names: &[&str]) {
     let skill = CanvasSkill {
         rect: rect(100.0, 600.0, 100.0, 40.0),
         names: names.iter().map(|name| (*name).into()).collect(),
-        color: None,
     };
     let id = CanvasSkillId::new(id).unwrap();
     canvas(document).skills.insert(id, skill);

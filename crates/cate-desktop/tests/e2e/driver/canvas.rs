@@ -274,6 +274,7 @@ fn choosing_another_start_page_tab_focuses_the_address() {
     let mut app = App::start("browser-tab-choice", &[], None);
     app.click("AXButton", "Browser");
     address_focused(&mut app, true, "opening it");
+    app.text("first");
     app.click("AXButton", "Open New Tab");
     let tab = app.wait_for("two tabs", |app| {
         let strip = app.find("AXGroup", "Browser tabs")?;
@@ -284,13 +285,17 @@ fn choosing_another_start_page_tab_focuses_the_address() {
         let first = tabs.next()?.center();
         tabs.next().map(|_| first)
     });
-    address_focused(&mut app, true, "opening a tab");
+    // The new tab shows in the strip a moment before it is selected.
+    let empty = |app: &mut App, tab: &str| {
+        app.wait_for(&format!("the empty address of {tab}"), |app| {
+            app.find("AXTextField", "Web address")
+                .filter(|field| field.focused && field.value.is_empty())
+        });
+    };
+    empty(&mut app, "the new tab");
     app.text("draft");
     app.press_at(MouseButton::Left, tab);
-    app.wait_for("the address of the other tab", |app| {
-        app.find("AXTextField", "Web address")
-            .filter(|field| field.focused && field.value.is_empty())
-    });
+    empty(&mut app, "the other tab");
 }
 
 /// Electron focuses the address as the press activates the node.

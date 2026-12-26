@@ -85,7 +85,7 @@ impl App {
         });
     }
 
-    fn release(&mut self, at: At) {
+    fn let_go(&mut self, at: At) {
         self.mouse(MousePhase::Up, MouseButton::Left, at, 1);
     }
 
@@ -109,7 +109,7 @@ fn lines_to_notes_and_area_ports_scale_as_a_whole_with_the_canvas() {
     let mut app = App::start("context-zoom", &[], None);
     let chrome = empty_canvas(&mut app);
     app.put_items(vec![
-        area("api", "API", rect(260.0, 60.0, 240.0, 380.0), Some("blue")),
+        area("api", "API", rect(260.0, 60.0, 240.0, 380.0)),
         note("rule", "Use pnpm", rect(20.0, 110.0, 160.0, 110.0), None),
         note("inner", "Inside", rect(290.0, 120.0, 130.0, 80.0), None),
     ]);
@@ -133,7 +133,7 @@ fn notes_ports_and_terminals_are_connected_by_dragging() {
     let mut app = App::start("context-drag", &[], None);
     empty_canvas(&mut app);
     app.put_items(vec![
-        area("api", "API", rect(20.0, 60.0, 300.0, 360.0), Some("blue")),
+        area("api", "API", rect(20.0, 60.0, 300.0, 360.0)),
         note("rule", "Use pnpm", rect(60.0, 140.0, 160.0, 110.0), None),
     ]);
     app.put_terminal("worker", rect(460.0, 60.0, 300.0, 260.0));
@@ -155,7 +155,7 @@ fn notes_ports_and_terminals_are_connected_by_dragging() {
         app.outlined().is_empty(),
         "only the port stands out, not its area"
     );
-    app.release(at);
+    app.let_go(at);
     app.wait_line_between(&rule, &out);
 
     let tab = app.wait_element("AXRadioButton", "Worker").center();
@@ -164,13 +164,13 @@ fn notes_ports_and_terminals_are_connected_by_dragging() {
     app.wait_for("one outlined panel", |app| {
         (app.outlined().len() == 1).then_some(())
     });
-    app.release(over);
+    app.let_go(over);
     app.wait_line_between(&out, &worker);
 
     // Into the area flows what is dropped on or dragged from its other port.
     let port = app.wait_element("AXButton", IN).center();
     app.drag_and_hold(port, over);
-    app.release(over);
+    app.let_go(over);
     app.wait_line_between(&worker, &into);
     assert_eq!(app.lines().len(), 3);
 
@@ -187,7 +187,7 @@ fn notes_ports_and_terminals_are_connected_by_dragging() {
     // Dropped on empty canvas it opens a surface that gives into the area.
     let empty = (port.0 + 200.0, port.1 + 260.0);
     app.drag_and_hold(port, empty);
-    app.release(empty);
+    app.let_go(empty);
     app.wait_element("AXGroup", "Open a surface");
     app.wait_for("the surface's line into the area", |app| {
         let mut lines = app.lines().into_iter();
@@ -204,7 +204,7 @@ fn a_line_is_removed_where_it_is_clicked_and_bends_where_it_is_dragged() {
     let mut app = App::start("context-line", &[], None);
     empty_canvas(&mut app);
     app.put_items(vec![
-        area("api", "API", rect(360.0, 60.0, 120.0, 200.0), Some("blue")),
+        area("api", "API", rect(360.0, 60.0, 120.0, 200.0)),
         note("rule", "Use pnpm", rect(80.0, 110.0, 120.0, 100.0), None),
     ]);
     let ends = (note_end("rule"), port_end("api", AreaPort::In));
@@ -242,7 +242,7 @@ fn a_line_is_removed_where_it_is_clicked_and_bends_where_it_is_dragged() {
         let to = (quarter.0, quarter.1 + 50.0 * zoom);
         app.drag_and_hold(quarter, to);
         assert!(app.mark(zoom).is_none(), "no mark while it bends");
-        app.release(to);
+        app.let_go(to);
         let bent = app.wait_for("the bent line", |app| waypoint(app));
         // Its middle went as far as the pointer: 50 down on the canvas.
         assert!((bent.x - 280.0).abs() < 2.0, "{bent:?}");

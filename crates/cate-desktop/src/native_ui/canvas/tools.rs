@@ -6,12 +6,18 @@
 //! another corner. Ported from the legacy useCanvasInteraction marquee and
 //! hand-tool pan, CanvasToolbar's SpawnButton and the minimap handle.
 
-use super::{WorkspaceCanvas, worktree_menu::RowKey};
+use super::{WorkspaceCanvas, camera::center_of, node_dock::NODE_RADIUS, worktree_menu::RowKey};
+use crate::native_ui::design::{
+    ActiveCateTheme,
+    metrics::{TEXT_MD, TEXT_XS},
+    ui_px,
+};
+use cate_desktop::snap_node_origin;
 use cate_model::{Canvas, CanvasItem, CanvasThings, Point, Rect};
 use gpui_kit::{
-    AnyElement, Context, CursorStyle, DispatchPhase, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Window, canvas, component::ActiveTheme, div, prelude::*,
-    px,
+    AnyElement, App, Context, CursorStyle, DispatchPhase, FontWeight, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role, Subscription, Window, canvas,
+    component::ActiveTheme, div, prelude::*, px,
 };
 
 const DRAG_THRESHOLD: f64 = 4.0;
@@ -88,14 +94,17 @@ pub(super) enum BackgroundDrag {
         press: gpui_kit::Point<Pixels>,
         moved: bool,
     },
-    /// A new-panel button on its way to the canvas; `at` is the pointer in
-    /// scene coordinates once it moved.
+    /// A new-panel button on its way to the canvas.
     Spawn {
         kind: SpawnKind,
         /// The checkout it works in, when the button names one.
         worktree: Option<RowKey>,
         press: gpui_kit::Point<Pixels>,
-        at: Option<Point>,
+        /// Set once the pointer moved.
+        ghost: Option<Ghost>,
+        /// Escape took it back; the button is still down.
+        ended: bool,
+        _escape: Subscription,
     },
     /// A Hand-tool left drag, or a right or middle drag anywhere on the
     /// canvas (legacy). A right press that never moves opens the canvas menu
@@ -116,6 +125,18 @@ pub(super) enum BackgroundDrag {
         base: CanvasThings,
     },
 }
+
+/// What is being dragged onto the canvas, held by its middle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Ghost {
+    /// Where it is drawn, in canvas coordinates.
+    rect: Rect,
+    /// A release leaves it there.
+    lands: bool,
+}
+
+/// Up to this height a ghost is all title.
+const GHOST_LABEL: f64 = 48.0;
 
 /// The rectangle two corners span.
 fn span(a: Point, b: Point) -> Rect {
@@ -279,6 +300,10 @@ impl WorkspaceCanvas {
         let canvas_at = self
             .viewport(window)
             .and_then(|viewport| viewport.screen_to_canvas(at));
+        // A new thing lands on the canvas, not on the toolbar over it.
+        let on_toolbar = self.dock_state.flyouts.on_toolbar(event.position);
+        let lands = !on_toolbar && self.in_scene(event.position);
+        let snap = self.snap_to_grid && !event.modifiers.alt;
         match &mut self.dock_state.background {
             Some(BackgroundDrag::Pan {
                 start,
@@ -314,12 +339,29 @@ impl WorkspaceCanvas {
                 self.dock_state.minimap_corner = corner;
             }
             Some(BackgroundDrag::Spawn {
-                press, at: spot, ..
+                kind,
+                press,
+                ghost,
+                ended,
+                ..
             }) => {
-                if spot.is_none() && distance(event.position, *press) < SPAWN_THRESHOLD {
+                if *ended || ghost.is_none() && distance(event.position, *press) < SPAWN_THRESHOLD {
                     return;
                 }
-                *spot = Some(at);
+                let size = kind.definition().default_size;
+                *ghost = canvas_at.map(|at| {
+                    let rect = Rect {
+                        x: at.x - size.width / 2.0,
+                        y: at.y - size.height / 2.0,
+                        width: size.width,
+                        height: size.height,
+                    };
+                    let snapped = snap.then(|| snap_node_origin(rect)).flatten();
+                    Ghost {
+                        rect: snapped.filter(|_| lands).unwrap_or(rect),
+                        lands,
+                    }
+                });
             }
             Some(BackgroundDrag::Marquee { current, press, .. }) => {
                 if current.is_none() && distance(event.position, *press) < DRAG_THRESHOLD {
@@ -350,7 +392,9 @@ impl WorkspaceCanvas {
                 kind,
                 worktree,
                 press: event.position,
-                at: None,
+                ghost: None,
+                ended: false,
+                _escape: Self::escape_ends_spawn(cx),
             },
             None => BackgroundDrag::Corner {
                 press: event.position,
@@ -358,6 +402,30 @@ impl WorkspaceCanvas {
             },
         });
         cx.notify();
+    }
+
+    /// Whatever has the keyboard, Escape takes a new panel back.
+    fn escape_ends_spawn(cx: &mut Context<Self>) -> Subscription {
+        let view = cx.weak_entity();
+        cx.intercept_keystrokes(move |event, _, cx| {
+            if event.keystroke.key != "escape" {
+                return;
+            }
+            let taken_back = view.update(cx, |view, cx| {
+                let Some(BackgroundDrag::Spawn { ghost, ended, .. }) =
+                    &mut view.dock_state.background
+                else {
+                    return false;
+                };
+                // Before it moved, it is only a press.
+                *ended |= ghost.take().is_some();
+                cx.notify();
+                *ended
+            });
+            if taken_back.unwrap_or(false) {
+                cx.stop_propagation();
+            }
+        })
     }
 
     fn finish_background_drag(
@@ -393,33 +461,34 @@ impl WorkspaceCanvas {
             self.open_canvas_menu(at, window, cx);
             return;
         }
+        if let BackgroundDrag::Spawn { ghost, ended, .. } = &drag
+            && (*ended || ghost.is_some())
+        {
+            // The click that ends the drag does nothing.
+            self.dock_state.suppress_spawn_click = true;
+            cx.defer_in(window, |view, _, _| {
+                view.dock_state.suppress_spawn_click = false;
+            });
+        }
         match &drag {
             BackgroundDrag::Corner { moved: true, .. } => self.dock_state.corner_dragged = true,
             BackgroundDrag::Spawn {
                 kind,
                 worktree,
-                at: Some(at),
+                ghost: Some(ghost),
                 ..
-            } => {
-                let at = *at;
-                self.dock_state.suppress_spawn_click = true;
-                let (width, height) = self.scene_dimensions(window);
-                let inside = at.x >= 0.0 && at.y >= 0.0 && at.x <= width && at.y <= height;
-                if let Some(center) = self
-                    .viewport(window)
-                    .and_then(|viewport| viewport.screen_to_canvas(at))
-                    .filter(|_| inside)
-                {
-                    self.dock_state.place_at = Some(center);
-                    match worktree.clone() {
-                        Some(worktree) => {
-                            self.close_flyout(window, cx);
-                            self.in_checkout(Some(worktree), |view| view.spawn(*kind, window, cx));
-                        }
-                        None => self.spawn(*kind, window, cx),
+            } if ghost.lands => {
+                // Also the first panel stays there, with no fitted view.
+                self.fitted = true;
+                self.dock_state.place_at = Some(center_of(ghost.rect));
+                match worktree.clone() {
+                    Some(worktree) => {
+                        self.close_flyout(window, cx);
+                        self.in_checkout(Some(worktree), |view| view.spawn(*kind, window, cx));
                     }
-                    self.dock_state.place_at = None;
+                    None => self.spawn(*kind, window, cx),
                 }
+                self.dock_state.place_at = None;
             }
             _ => {}
         }
@@ -444,6 +513,63 @@ impl WorkspaceCanvas {
             self.terminal_focus = None;
         }
         cx.notify();
+    }
+
+    /// The frame of something that lands on the canvas, in canvas points: a panel
+    /// has a title bar and a body, something no taller than a label is all title.
+    pub(super) fn ghost(&self, title: impl IntoElement, rect: Rect, cx: &App) -> AnyElement {
+        let theme = cx.theme();
+        let label = rect.height <= GHOST_LABEL;
+        let title = div()
+            .flex()
+            .items_center()
+            .overflow_hidden()
+            .text_color(theme.foreground)
+            .bg(cx.cate().app.surface[2])
+            .font_weight(FontWeight::MEDIUM)
+            .map(|bar| {
+                if label {
+                    return bar.flex_1().px(ui_px(13.0)).text_size(ui_px(TEXT_MD));
+                }
+                bar.flex_none()
+                    .h(px(self.dock_state.bars.node_tabs as f32))
+                    .px(ui_px(10.0))
+                    .text_size(ui_px(TEXT_XS))
+                    .border_b_1()
+                    .border_color(cx.cate().app.border_subtle)
+            })
+            .child(title);
+        div()
+            .id("canvas-ghost")
+            .role(Role::Image)
+            .aria_label("Drop to place")
+            .absolute()
+            .left(px(rect.x as f32))
+            .top(px(rect.y as f32))
+            .w(px(rect.width as f32))
+            .h(px(rect.height as f32))
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .rounded(px(NODE_RADIUS))
+            .border_1()
+            .border_color(theme.drag_border)
+            .bg(theme.drop_target)
+            .shadow_lg()
+            .child(title)
+            .when(!label, |ghost| {
+                ghost.child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(ui_px(TEXT_XS))
+                        .text_color(theme.drag_border)
+                        .child("Drop to place"),
+                )
+            })
+            .into_any_element()
     }
 
     /// The marquee, the hand tool's pointer shield and the pointer capture of
@@ -502,42 +628,12 @@ impl WorkspaceCanvas {
             );
         }
         if let Some(BackgroundDrag::Spawn {
-            kind, at: Some(at), ..
+            kind,
+            ghost: Some(Ghost { rect, .. }),
+            ..
         }) = &self.dock_state.background
         {
-            let definition = kind.definition();
-            let (width, height) = (
-                definition.default_size.width * self.zoom,
-                definition.default_size.height * self.zoom,
-            );
-            let theme = cx.theme();
-            out.push(
-                div()
-                    .id("canvas-spawn-ghost")
-                    .absolute()
-                    .left(px((at.x - width / 2.0) as f32))
-                    .top(px((at.y - height / 2.0) as f32))
-                    .w(px(width as f32))
-                    .h(px(height as f32))
-                    .overflow_hidden()
-                    .rounded(px(8.0))
-                    .border_1()
-                    .border_color(theme.drag_border)
-                    .bg(theme.drop_target)
-                    .shadow_lg()
-                    .child(
-                        div()
-                            .h(px(22.0))
-                            .px_2()
-                            .flex()
-                            .items_center()
-                            .text_xs()
-                            .text_color(theme.foreground)
-                            .bg(theme.drag_border.opacity(0.3))
-                            .child(definition.label),
-                    )
-                    .into_any_element(),
-            );
+            out.push(self.in_world([self.ghost(kind.definition().label, *rect, cx)]));
         }
         if self.dock_state.background.is_some() {
             let move_pointer = cx.listener(Self::move_background_drag);
@@ -612,7 +708,6 @@ mod tests {
             let area = CanvasArea {
                 rect,
                 title: id.into(),
-                color: None,
                 worktree: None,
                 creation: 0,
             };

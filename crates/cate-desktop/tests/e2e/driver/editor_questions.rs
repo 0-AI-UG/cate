@@ -102,9 +102,9 @@ fn save_as_onto_a_taken_name_asks_before_it_replaces() {
 }
 
 #[test]
-fn closing_a_canvas_asks_for_each_unsaved_file_and_undo_restores_them() {
-    const CANVAS: &str = "Close this canvas?";
-    const FILES: [&str; 2] = ["one.txt", "two.txt"];
+fn closing_a_canvas_without_saving_drops_every_draft_and_undo_restores_the_files() {
+    const CANVAS: &str = "Close this canvas and its 2 panels?";
+    const WORK: &str = "Open work: 2 editors with unsaved edits.";
     let files = [("one.txt", "one\n"), ("two.txt", "two\n")];
     let mut app = App::start("canvas-unsaved", &files, None);
     let project = app.project();
@@ -128,13 +128,13 @@ fn closing_a_canvas_asks_for_each_unsaved_file_and_undo_restores_them() {
     app.click("AXButton", "Add Files Panel");
     app.wait_element("AXButton", "Create new files at position 1");
     app.key("enter");
-    // The camera moves to the new panel, whose list is then the upper one.
+    // The camera moves to the new panel, whose list is then the right one.
     let mut last = None;
     let row = app.wait_for("the list of the second panel", |app| {
         std::thread::sleep(std::time::Duration::from_millis(150));
         let rows = app.named("AXButton", "two.txt");
         let row = rows.iter().map(Element::center);
-        let row = row.min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let row = row.max_by(|a, b| a.0.total_cmp(&b.0))?;
         (last.replace(row) == Some(row) && rows.len() == 2).then_some(row)
     });
     app.press_at(MouseButton::Left, row);
@@ -148,28 +148,18 @@ fn closing_a_canvas_asks_for_each_unsaved_file_and_undo_restores_them() {
     let drafts = ["draft one\n", "draft two\n"];
     app.wait_for("both drafts", |app| (texts(app) == drafts).then_some(()));
 
-    // The last answer decides: Cancel keeps both, Don't Save closes both.
-    for last in ["Cancel", "Don't Save"] {
+    for answer in ["Cancel", "Close Without Saving"] {
         let tab = app.wait_element("AXRadioButton", "Canvas").center();
         app.press_at(MouseButton::Right, tab);
         app.click("AXMenuItem", "Close Panel");
-        app.wait_element("AXWindow", CANVAS);
-        app.click("AXButton", "Close");
-        let mut asked = Vec::new();
-        for answer in ["Don't Save", last] {
-            let question = app.wait_for("the question about a file", |app| {
-                FILES
-                    .map(|file| format!("Save changes to {file}?"))
-                    .into_iter()
-                    .find(|question| {
-                        !asked.contains(question) && app.find("AXWindow", question).is_some()
-                    })
-            });
-            app.click("AXButton", answer);
-            app.wait_gone("AXWindow", &question);
-            asked.push(question);
-        }
-        if last == "Cancel" {
+        app.wait_choices(
+            CANVAS,
+            Some(WORK),
+            &["Save and Close", "Close Without Saving", "Cancel"],
+        );
+        app.click("AXButton", answer);
+        app.wait_gone("AXWindow", CANVAS);
+        if answer == "Cancel" {
             app.wait_for("both drafts", |app| (texts(app) == drafts).then_some(()));
         }
     }

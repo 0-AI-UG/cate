@@ -83,7 +83,7 @@ async fn save(texts: &TextBuffers, head: &Head) -> Result<(), TextBufferError> {
         buffer: head.buffer,
         operation,
         expected: head.version.clone(),
-        baseline: head.baseline.clone(),
+        baseline: head.baseline,
         recreate: false,
         create_parents: false,
         destination: None,

@@ -54,7 +54,7 @@ browsers and reviews on a shared canvas. Three ideas shape everything:
 | **Browser host** | The process that runs web pages and web based previews for a client |
 | **Device** | The machine a client runs on, known by its key |
 | **Document** | The shared structure of a workspace; changed only through **operations** |
-| **Panel** | A record in the document, drawn by each shell's own view |
+| **Panel** | A record in the document, drawn by each shell's own view; an area or note lies on a canvas beside panels |
 | **Session** | The live state and behaviour behind a panel, in the runtime |
 | **Relation** | A line a person drew, along which context flows between panels, notes and areas |
 | **RPC method** | A typed runtime call or stream, declared once in the protocol |
@@ -216,7 +216,7 @@ reports success, and a gate that is not implemented fails.
 
 | Module | Owns |
 |---|---|
-| `document` | The schema, operations, validation, placement and closing history |
+| `document` | The schema, operations, validation, placement, closing history and what an area holds, by position alone |
 | `canvas` | Geometry: placement, drops, docks, the minimap |
 | `panels` | Panel definitions and the hooks generic code asks |
 | `relations` | What context flows where |
@@ -263,8 +263,8 @@ reports success, and a gate that is not implemented fails.
 - A panel's context is compiled when its prompt goes, from what relations lead
   to it. Position connects nothing, and no agent passes context on by itself.
 - The canvas world is laid out as at 100% and scaled as a whole (`in_world`).
-- What an agent edited comes from what its tools reported. What Cate cannot
-  know is marked as such, never guessed.
+- What an agent edited comes from snapshots of its checkout during its tool
+  calls. What Cate cannot know is marked as such, never guessed.
 
 **Client core** (`cate-client`) is everything a client needs that is not
 drawing: the document projection and undo, reconnecting, one connection type
@@ -280,8 +280,7 @@ turns the client core into snapshots that the app in `ios/` draws.
 profile. It draws pages, PDFs and diagrams, and routes loopback addresses to
 the runtime's machine.
 
-**Panels.** The types are terminal, editor, browser, review, canvas and
-surface. Each has:
+**Panels.** Terminal, editor, browser, review, canvas, surface. Each has:
 
 - a definition in `cate-model/src/panels.rs`: what the type is, and the hooks
   generic code asks instead of naming it;
@@ -327,6 +326,7 @@ or option Cate does not need goes, and dead code goes with it.
 | Sending an agent a prompt | the prompt queue (`cate-engine/workspace/trust/processes/prompts`) |
 | What an agent is doing | `AgentActivity::status` (`cate-model/agents`) |
 | Whether to notify, and when | `NotificationGate` (`cate-client/notification`) |
+| Where a branch starts and is pushed, and what its worktree's state is | `default_base`, `Upstream` (`cate-engine/repository/upstream`), `CheckoutSummary` (`cate-protocol/repository_rpc`) |
 | Which worktrees a panel can use | `worktree_choices` (desktop `canvas/worktree_tint`) |
 | Where a drag lands | `resolve_dock_drop`, `drop_placement` (`cate-model/canvas/drop`) |
 | Moving the canvas camera | `canvas/camera` (desktop) |
