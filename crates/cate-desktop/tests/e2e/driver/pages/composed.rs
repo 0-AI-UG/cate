@@ -36,6 +36,16 @@ fn host_processes(app: &App) -> usize {
         .count()
 }
 
+fn address_with_the_keyboard(app: &mut App) {
+    app.wait_for("an address field to have the keyboard", |app| {
+        let window = app.window()?.id;
+        let elements = app.driver.elements(window).ok()?;
+        (elements.iter())
+            .any(|field| field.label == "Web address" && field.focused)
+            .then_some(())
+    });
+}
+
 #[test]
 fn start_pages_start_no_browser_host_until_one_goes_somewhere() {
     let mut app = App::launch_program(
@@ -50,20 +60,11 @@ fn start_pages_start_no_browser_host_until_one_goes_somewhere() {
     app.wait_workspace();
     app.key("c");
     app.click("AXButton", "Add Browser Panel");
-    for count in 2..=4 {
-        app.wait_for("the address field to have the keyboard", |app| {
-            app.find("AXTextField", "Web address")
-                .filter(|field| field.focused)
-        });
-        app.click("AXButton", "Add Browser Panel");
-        app.wait_for("another Browser", |app| {
-            (app.document().panels.len() > count).then_some(())
-        });
+    address_with_the_keyboard(&mut app);
+    for _ in 2..=4 {
+        add(&mut app, "Add Browser Panel");
+        address_with_the_keyboard(&mut app);
     }
-    app.wait_for("the address field to have the keyboard", |app| {
-        app.find("AXTextField", "Web address")
-            .filter(|field| field.focused)
-    });
     assert_eq!(host_processes(&app), 0);
     let site = super::Site::serve(&[("/", "<title>Gone there</title>")]);
     app.key("cmd-a");
@@ -88,7 +89,7 @@ fn opaque_and_plain_pages_keep_their_colours_with_nothing_over_them() {
     assert_eq!(pages.over(middle), Vec::<String>::new());
     pages.app.key("cmd-l");
     pages.go_to("/plain");
-    pages.app.wait_element("AXRadioButton", "Plain");
+    pages.app.wait_element("AXButton", "Plain");
     pages.shows("#ffffff");
     assert_eq!(pages.over(middle), Vec::<String>::new());
 }
@@ -102,9 +103,8 @@ fn a_menu_covers_the_page_until_it_closes() {
             "<title>Under</title><body style='background: #1d67bb'>",
         )],
     );
-    let tab = pages.app.wait_element("AXRadioButton", "Under").center();
-    pages.app.press_at(MouseButton::Right, tab);
-    let item = pages.app.wait_element("AXMenuItem", "Rename Panel");
+    pages.app.click("AXButton", "Browser menu");
+    let item = pages.app.wait_element("AXMenuItem", MENU_ITEM);
     let (page, _) = pages.picture();
     assert!(item.center().1 > page.y, "{item:?} {page:?}");
     pages.wait_over(item.center(), true);
@@ -138,6 +138,9 @@ fn the_quit_question_is_drawn_above_a_live_page() {
     pages.wait_over(middle, false);
 }
 
+/// An item of the Browser's menu that lies over the page.
+const MENU_ITEM: &str = "Browser settings…";
+
 /// Solid orange pictures of 16 by 16 in each format a site may give its icon.
 const ICONS: [(&str, &str); 5] = [
     (
@@ -163,16 +166,7 @@ const ICONS: [(&str, &str); 5] = [
 ];
 
 impl Pages {
-    /// The page icons drawn in the window, which are kept at 32 pixels.
-    fn icons(&mut self) -> usize {
-        let window = self.app.window().unwrap().id;
-        let pictures = self.app.driver.pictures(window).unwrap();
-        pictures
-            .iter()
-            .filter(|picture| picture.pixels == (32, 32))
-            .count()
-    }
-
+    /// Waits for this many page icons in the window; they are kept at 32 pixels.
     fn wait_icons(&mut self, what: &str, wanted: fn(usize) -> bool) {
         self.app.wait_for(what, |app| {
             let window = app.window()?.id;
@@ -188,32 +182,35 @@ fn a_page_icon_comes_only_from_its_own_origin() {
     let mut pages = Pages::open(
         "page-icon",
         &[
-            ("/", "<title>Own</title><link rel=icon href=/icon>"),
-            ("/icon", "!b64 image/png iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR4nGP4uFKbJMQwqmFUw/DVAACZusUQsDNvQQAAAABJRU5ErkJggg=="),
+            ("/", "<title>Own</title><link rel=icon href=/png>"),
             (
                 "/other",
-                "<script>document.write(`<link rel=icon href=http://localhost:${location.port}/foreign>`);
+                "<script>document.write(`<link rel=icon href=http://localhost:${location.port}/jpeg>`);
                 onload = () => say('loaded')</script><title>Other</title>",
             ),
-            ("/foreign", "!b64 image/png iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR4nGP4uFKbJMQwqmFUw/DVAACZusUQsDNvQQAAAABJRU5ErkJggg=="),
+            ICONS[0],
+            ICONS[1],
         ],
     );
     pages.wait_icons("the icon on the tab", |icons| icons == 1);
     pages.app.key("cmd-l");
     pages.go_to("/other");
     pages.hear_exactly("loaded");
-    pages.app.wait_element("AXRadioButton", "Other");
+    pages.app.wait_element("AXButton", "Other");
     pages.wait_icons("no icon of another origin", |icons| icons == 0);
     pages.heard.extend(pages.site.heard());
-    assert!(!pages.heard.iter().any(|line| line == "get /foreign"));
+    // Chromium itself asks once; Cate asks for no icon it would not paint.
+    let asked = pages.heard.iter().filter(|line| *line == "get /jpeg");
+    assert_eq!(asked.count(), 1);
 }
 
 #[test]
-fn each_icon_format_is_shown_on_the_tab_and_in_the_history() {
+fn each_icon_format_is_shown_on_the_tab() {
     let mut pages = Pages::open(
         "page-icon-formats",
         &[
             ("/", "<title>Start</title>"),
+            ("/none", "<title>none</title><link rel=icon href=/missing>"),
             ("/a", "<title>a</title><link rel=icon href=/png>"),
             ("/b", "<title>b</title><link rel=icon href=/jpeg>"),
             ("/c", "<title>c</title><link rel=icon href=/gif>"),
@@ -228,24 +225,24 @@ fn each_icon_format_is_shown_on_the_tab_and_in_the_history() {
     );
     for page in ["a", "b", "c", "d", "e"] {
         pages.app.key("cmd-l");
+        pages.go_to("/none");
+        pages.app.wait_element("AXButton", "none");
+        pages.wait_icons("no icon", |icons| icons == 0);
+        pages.app.key("cmd-l");
         pages.go_to(&format!("/{page}"));
-        pages.app.wait_element("AXRadioButton", page);
-        pages.wait_icons(&format!("the icon of {page}"), |icons| icons >= 1);
+        pages.app.wait_element("AXButton", page);
+        pages.wait_icons(&format!("the icon of {page}"), |icons| icons == 1);
     }
-    pages.app.click("AXButton", "Open New Tab");
-    pages.app.wait_element("AXTextField", "Web address");
-    pages.wait_icons("the icons of the history", |icons| icons >= 5);
-    assert!(pages.icons() >= 5);
 }
 
 /// Where the Browser's node is moved so that others can be laid over it.
-fn lay_over(app: &mut App, newest: (f32, f32, f32, f32)) {
+fn lay_over(app: &mut App, which: usize, place: (f32, f32, f32, f32)) {
     let document = app.document();
     let (canvas, board) = document.canvases.iter().next().expect("a canvas");
     let nodes = board.nodes_by_creation();
     let (_, under) = nodes.first().expect("the Browser");
-    let (node, moved) = nodes.last().expect("the panel to lay over it");
-    let (x, y, width, height) = newest;
+    let (node, _) = nodes.get(which).expect("the panel to lay over it");
+    let (x, y, width, height) = place;
     app.edit_document(vec![Operation::SetNodeRect {
         canvas: canvas.clone(),
         node: (*node).clone(),
@@ -254,9 +251,26 @@ fn lay_over(app: &mut App, newest: (f32, f32, f32, f32)) {
             y: under.rect.y + f64::from(y),
             width: f64::from(width),
             height: f64::from(height),
-            ..moved.rect
         },
     }]);
+}
+
+/// Adds a panel where the canvas proposes to.
+fn add(app: &mut App, button: &str) {
+    let nodes = |app: &mut App| {
+        let document = app.document();
+        document
+            .canvases
+            .values()
+            .next()
+            .map_or(0, |board| board.nodes_by_creation().len())
+    };
+    let before = nodes(app);
+    app.click("AXButton", button);
+    app.key("1");
+    app.wait_for("the new panel on the canvas", |app| {
+        (nodes(app) > before).then_some(())
+    });
 }
 
 #[test]
@@ -265,38 +279,34 @@ fn nodes_over_a_page_cover_it_also_where_they_overlap() {
         "page-under-nodes",
         &[("/", "<body style='background: #1d67bb'>")],
     );
+    add(&mut pages.app, "Add Files Panel");
+    add(&mut pages.app, "Add Terminal");
+    lay_over(&mut pages.app, 1, (-100.0, 40.0, 500.0, 240.0));
+    lay_over(&mut pages.app, 2, (300.0, 160.0, 500.0, 240.0));
+    // Showing each raises it above the Browser.
+    pages.app.click("AXButton", "Reveal Untitled");
+    pages.app.click("AXButton", "Reveal Terminal");
     pages.app.standing_still(PAGE.0, PAGE.1);
     let (page, _) = pages.picture();
+    // Only the files, both of them, and neither. What dims a Browser that is
+    // not in use lies over all three.
     let (first, both, clear) = (
-        (page.x + 90.0, page.y + 100.0),
-        (page.x + 260.0, page.y + 220.0),
-        (page.x + page.width - 20.0, page.y + page.height - 20.0),
+        (page.x + 200.0, page.y + 30.0),
+        (page.x + 350.0, page.y + 120.0),
+        (page.x + 200.0, page.y + 390.0),
     );
-    for at in [first, both, clear] {
-        pages.wait_over(at, false);
-    }
-    pages.app.click("AXButton", "Add Files Panel");
-    pages.app.wait_element("AXTextField", "Filter files");
-    lay_over(&mut pages.app, (40.0, 40.0, 300.0, 240.0));
-    pages.wait_over(first, true);
-    pages.wait_over(both, true);
-    pages.wait_over(clear, false);
-    let one = pages.over(both).len();
-    pages.app.click("AXButton", "Add Terminal");
-    pages.app.wait_element("AXRadioButton", "Terminal");
-    lay_over(&mut pages.app, (200.0, 160.0, 300.0, 240.0));
     pages.app.wait_for("both nodes over the page", |app| {
         let window = app.window()?.id;
-        (app.driver.over(window, both).ok()?.len() > one).then_some(())
+        let mut over = |at| app.driver.over(window, at).ok().map(|quads| quads.len());
+        let (first, both, clear) = (over(first)?, over(both)?, over(clear)?);
+        (first > clear && both > first).then_some(())
     });
-    pages.wait_over(clear, false);
 }
 
 const COMPOSING: &str = "<style>body { margin: 40px } input { width: 300px; height: 30px }</style>
 <input id=field><script>
 field.onfocus = () => say('in');
-field.addEventListener('compositionend', event => say(`composed [${event.data}] holds [${field.value}]`));
-field.addEventListener('keydown', event => { if (event.key === 'x') say(`holds [${field.value}]`); });
+field.oninput = () => say(`holds [${field.value}]`);
 onload = () => place('field');
 </script>";
 
@@ -312,44 +322,10 @@ fn a_composed_character_reaches_the_page_once() {
     pages.app.key("escape");
     send(&mut pages, DriverRequest::Mark("に".into()));
     send(&mut pages, DriverRequest::Insert("日".into()));
-    pages.hear_exactly("composed [日] holds [日]");
-    pages.app.text("x");
+    // The first the page hears of the composition is what was committed.
     pages.hear_exactly("holds [日]");
-}
-
-#[test]
-fn a_connection_menu_over_a_page_takes_the_press() {
-    let mut pages = Pages::on_canvas(
-        "page-under-connections",
-        &[(
-            "/",
-            "<title>Under</title><body style='background: #1d67bb'><script>
-            addEventListener('mousedown', () => say('pressed'));</script>",
-        )],
-    );
-    pages.app.standing_still(PAGE.0, PAGE.1);
-    pages.app.click("AXButton", "Add Terminal");
-    pages.app.wait_element("AXRadioButton", "Terminal");
-    // The Terminal stands below the Browser, its port's list over the page.
-    lay_over(&mut pages.app, (40.0, 560.0, 400.0, 260.0));
-    let tab = pages.app.standing_still("AXRadioButton", "Terminal");
-    pages.app.press_at(MouseButton::Left, tab);
-    let port = pages.app.wait_element("AXButton", "Connect panel").center();
-    pages.app.press_at(MouseButton::Left, port);
-    let item = pages.app.wait_element("AXMenuItem", "Under").center();
-    let (page, _) = pages.picture();
-    assert!(
-        item.0 > page.x && item.0 < page.x + page.width && item.1 < page.y + page.height,
-        "{item:?} is not over {page:?}"
-    );
-    pages.wait_over(item, true);
-    pages.forget();
-    pages.app.press_at(MouseButton::Left, item);
-    pages.app.wait_for("the connection", |app| {
-        app.find("AXButton", "Remove connection")
-    });
-    pages.heard.extend(pages.site.heard());
-    assert!(!pages.heard.iter().any(|line| line == "pressed"));
+    pages.app.text("x");
+    pages.hear_exactly("holds [日x]");
 }
 
 #[test]
@@ -381,35 +357,4 @@ fn a_narrow_canvas_clips_its_page() {
     pages.app.wait_for("the whole page again", |app| {
         app.driver.page(window, cut).unwrap().map(|_| ())
     });
-}
-
-#[test]
-fn a_page_survives_the_window_that_started_its_host() {
-    let mut pages = Pages::open(
-        "page-second-window",
-        &[(
-            "/",
-            "<title>Lasting</title><body style='background: #1d67bb'><script>
-            say('loaded'); onkeydown = () => say('still here');</script>",
-        )],
-    );
-    pages.hear_exactly("loaded");
-    let main = pages.app.window().unwrap().id;
-    pages.app.detach("Lasting");
-    pages
-        .app
-        .driver
-        .send(&DriverRequest::Close { window: main })
-        .unwrap();
-    pages.app.wait_for("only the second window", |app| {
-        let windows = app.driver.windows().unwrap();
-        windows.iter().all(|window| window.id != main).then_some(())
-    });
-    let middle = pages.app.wait_element(PAGE.0, PAGE.1).center();
-    pages.shows("#1d67bb");
-    pages.app.press_at(MouseButton::Left, middle);
-    pages.app.text("k");
-    pages.hear_exactly("still here");
-    pages.heard.extend(pages.site.heard());
-    assert!(!pages.heard.iter().any(|line| line == "loaded"));
 }

@@ -248,7 +248,7 @@ impl Public {
 const TARGETS: &str = r##"<title>Targets</title><style>
 body { margin: 8px; font: 16px monospace } button, input { height: 30px; margin: 10px }
 #moving { position: relative; animation: move 0.4s linear infinite alternate }
-@keyframes move { to { left: 300px } }
+@keyframes move { from { left: 0 } to { left: 300px } }
 .box { position: relative; display: inline-block } .box > div { position: absolute; inset: 0; background: #ccc }
 #narrow { width: 90px }</style>
 <button id=moving onclick="say('moved one pressed')">Moving control</button><br>
@@ -391,7 +391,7 @@ fn an_element_id_of_an_earlier_snapshot_still_works_and_an_unknown_one_is_refuse
     assert_ne!(public.id("--role button --name 'New sibling'"), original);
     public.does(&format!("click {original}"), "accepted");
     public.does("wait --text 'Durable original'", "accepted");
-    public.app.wait_element("AXRadioButton", "Pressed original");
+    public.app.wait_element("AXButton", "Pressed original");
     public.refused(
         "click 999",
         "element 999 is not in the page; take a new snapshot",

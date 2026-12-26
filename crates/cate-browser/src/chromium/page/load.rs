@@ -277,7 +277,12 @@ impl Page {
 
     pub(super) fn icons(&self, urls: Vec<String>) {
         let page = self.state().address.clone();
-        let icon = urls.into_iter().find(|url| url.starts_with("http"));
+        // The tab paints only an icon of the page's origin, so no other
+        // origin is asked for one.
+        let origin = url::Url::parse(&page).map(|page| page.origin()).ok();
+        let icon = urls.into_iter().find(|url| {
+            url.starts_with("http") && url::Url::parse(url).ok().map(|url| url.origin()) == origin
+        });
         let (Some(url), Some(host)) = (icon, self.host()) else {
             return;
         };
