@@ -455,3 +455,16 @@ fn the_mode_decides_what_is_pending() {
     setup.mode("always");
     assert!(!setup.pending());
 }
+
+#[test]
+fn a_long_title_and_path_are_cut_in_a_heading() {
+    let mut setup = Setup::new();
+    let long = "t".repeat(300);
+    setup.panel("file").title = long.clone();
+    setup.file(&format!("{}.ts", "p".repeat(300)));
+    setup.connect(id("file"), id("me"));
+    let text = setup.preview().unwrap();
+    let title = format!("\"{}\u{2026}\"", &long[..200]);
+    let path = format!("\"/repo/{}\u{2026}\"", "p".repeat(194));
+    assert!(text.contains(&title) && text.contains(&path), "{text}");
+}

@@ -7,8 +7,8 @@ use super::{
     zoom::empty_canvas,
 };
 use cate_model::{
-    AreaId, AreaPort, CanvasItem, DockId, NodeId, NoteId, Operation, Panel, PanelId, PanelKind,
-    PlacementTarget, Rect, Relation, RelationEnd, RelationId,
+    AreaId, AreaPort, CanvasItem, CanvasSkill, CanvasSkillId, DockId, NodeId, NoteId, Operation,
+    Panel, PanelId, PanelKind, PlacementTarget, Rect, Relation, RelationEnd, RelationId,
 };
 use serde_json::json;
 
@@ -332,6 +332,26 @@ fn an_agents_footer_shows_what_flows_in_what_was_sent_and_where_it_goes() {
     app.click("AXMenuItem", "Disconnect");
     app.wait_gone("AXButton", "Insert note Use pnpm");
     assert_eq!(app.lines().len(), 1);
+    // A skill list shows each of its skills, and one line brings them all.
+    let below = rect(beside.x - 260.0, beside.y + 200.0, 200.0, 120.0);
+    let id = CanvasSkillId::new("docs").unwrap();
+    app.put_items(vec![CanvasItem::Skill {
+        id: id.clone(),
+        skill: CanvasSkill {
+            rect: below,
+            names: vec!["docx".into(), "xlsx".into()],
+        },
+    }]);
+    let agent_end = RelationEnd::from(panel.clone());
+    app.edit_document(vec![line("list", RelationEnd::Skill { id }, agent_end)]);
+    app.wait_element("AXButton", "Insert reference to skill xlsx");
+    let chip = app.standing_still("AXButton", "Insert reference to skill docx");
+    app.press_at(MouseButton::Right, chip);
+    app.click("AXMenuItem", "Disconnect the Whole List");
+    app.wait_gone("AXButton", "Insert reference to skill docx");
+    app.wait_gone("AXButton", "Insert reference to skill xlsx");
+    assert_eq!(app.lines().len(), 1);
+
     // What only receives from this panel has no line to take away here.
     let chip = app.standing_still("AXButton", "Insert reference to Worker");
     app.press_at(MouseButton::Right, chip);
