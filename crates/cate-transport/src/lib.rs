@@ -16,9 +16,15 @@ pub use direct::{
     DirectBulkStream, DirectConnection, DirectDialer, DirectIdentity, DirectListener,
     DirectPairingAttempt, DirectPairingListener, DirectStream, same_network_bind,
 };
+mod network;
 mod relay;
 pub mod rendezvous;
 mod tls;
+pub use network::{
+    MACHINE_OFFLINE, NO_WAY_THROUGH, NetworkReader, NetworkResources, NetworkSession,
+    NetworkWorkspaceEndpoint, NetworkWriter, PendingAddress, SERVICE_FAILED, SERVICE_UNREACHABLE,
+    WorkspaceRelay, WorkspaceRendezvous, bulk_channel, no_way, service_failure, tunnel_channel,
+};
 pub use relay::admission::{RelayLeg, RelayRouteAdmission, open_relay_route};
 pub use relay::mux as relay_mux;
 pub use relay::pairing::{RelayPairingAttempt, accept_relay_pairing, pair_relay};

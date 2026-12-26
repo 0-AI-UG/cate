@@ -1,8 +1,8 @@
 use super::{DirectRoute, NetworkRoute};
-use cate_protocol::{ClientDeclaration, VersionInfo};
-use cate_transport::{
+use crate::{
     DirectConnection, DirectDialer, DirectStream, NegotiatedConnection, local_discovery::Candidate,
 };
+use cate_protocol::{ClientDeclaration, VersionInfo};
 use std::{
     collections::{BTreeSet, VecDeque},
     io,
