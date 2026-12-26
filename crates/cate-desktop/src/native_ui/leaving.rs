@@ -70,7 +70,7 @@ pub(super) fn stop_warning(
         " Only its own computer can start it again."
     };
     (
-        format!("Stop {name}?"),
+        format!("Close {name}?"),
         format!("{running}{ends} for everyone in the workspace.{again}"),
     )
 }
@@ -264,7 +264,7 @@ mod tests {
         assert_eq!(
             stop_warning("api", &work(&["npm"]), true),
             (
-                "Stop api?".into(),
+                "Close api?".into(),
                 "Still running: npm. It ends for everyone in the workspace.".into()
             )
         );

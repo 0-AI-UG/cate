@@ -205,11 +205,11 @@ impl fmt::Display for WorkspaceRefusal {
                 root, inside: true, ..
             } => write!(
                 f,
-                "This folder is inside the workspace {root}, which is already open. Use that workspace instead, or stop it and try again."
+                "This folder is inside the workspace {root}, which is already open. Only one of them can be open at a time."
             ),
             Self::Nested { root, .. } => write!(
                 f,
-                "This folder contains the workspace {root}, which is already open. Stop it, then try again."
+                "This folder contains the workspace {root}, which is already open. Only one of them can be open at a time."
             ),
             Self::MissingFolder { root } => write!(f, "The folder {root} does not exist."),
             Self::NotListed => f.write_str("This workspace is not on this machine."),

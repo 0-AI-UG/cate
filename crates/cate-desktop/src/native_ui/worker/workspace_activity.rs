@@ -120,7 +120,7 @@ impl Owner {
                         }
                         Err(error) => updates.send_modify(|snapshot| {
                             let name = snapshot.history.name(&workspace);
-                            snapshot.notice = Some(format!("Could not stop {name}. {error}"));
+                            snapshot.notice = Some(format!("Could not close {name}. {error}"));
                         }),
                     }
                 }

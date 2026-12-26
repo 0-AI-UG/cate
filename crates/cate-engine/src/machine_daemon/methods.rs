@@ -137,7 +137,7 @@ impl Control {
         id: Option<&str>,
     ) -> Result<runtime::LeaveOutcome, Failure> {
         let open = self.workspaces.activities(id).await?;
-        let held = self.server || self.kept_awake();
+        let kept_awake = self.kept_awake();
         let mut outcome = runtime::LeaveOutcome {
             stops: false,
             other_devices: Vec::new(),
@@ -153,6 +153,7 @@ impl Control {
                 .iter()
                 .filter(|one| one.id != device)
                 .collect();
+            let held = kept_awake || (self.server && activity.programs);
             let stops = others.is_empty() && !held;
             outcome.stops |= stops;
             for other in others {

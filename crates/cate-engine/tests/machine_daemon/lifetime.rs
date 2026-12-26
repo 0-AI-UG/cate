@@ -65,24 +65,36 @@ fn a_dropped_workspace_closes_after_the_grace_and_one_left_on_purpose_after_a_be
 }
 
 #[test]
-fn a_server_keeps_its_workspaces_until_someone_closes_them() {
+fn a_server_closes_a_workspace_nobody_is_in_unless_a_program_runs_in_it() {
     run(async {
         let mut machine = Machine::new();
-        let folder = machine.folder("app");
+        let idle = machine.folder("idle");
+        let busy = machine.folder("busy");
         machine.server = true;
         machine.grace = SHORT;
-        machine.start();
+        terminals::start_trusting(&mut machine);
         let mut control = machine.control().await;
-        let id = control.add(&folder).await;
-        let mut peer = machine.workspace(&id, 2).await.unwrap();
+        let first = control.add(&idle).await;
+        let second = control.add(&busy).await;
+        let mut peer = machine.workspace(&first, 1).await.unwrap();
+        location(&mut peer).await;
+        assert!(when_left(&mut control, Some(&first)).await.stops);
+        peer.call::<runtime::Leave>(&()).await;
+        drop(peer);
+        closed(&mut control, &first).await;
+
+        let mut peer = machine.workspace(&second, 1).await.unwrap();
+        terminals::start_command(&mut peer, &busy, "server").await;
+        control
+            .watch(&second, |entry| {
+                entry.work.iter().any(|work| work.label == "sleep")
+            })
+            .await;
+        assert!(!when_left(&mut control, Some(&second)).await.stops);
         peer.call::<runtime::Leave>(&()).await;
         drop(peer);
         sleep(PAST).await;
-        assert!(control.entry(&id).await.open);
-        control
-            .call::<rpc::Close>(&rpc::CloseWorkspace { id: id.clone() })
-            .await;
-        closed(&mut control, &id).await;
+        assert!(control.entry(&second).await.open);
         machine.stop().await;
     });
 }

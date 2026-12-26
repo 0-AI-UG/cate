@@ -275,7 +275,11 @@ pub(super) enum Request {
     /// Reconnect the shown workspace now, even while connected (legacy
     /// `reconnectWorkspace`): the document and sessions load again.
     ReconnectWorkspace(DesktopWorkspace),
+    // Nothing on screen asks to stop a workspace; the two requests go with the
+    // stop of a workspace connection.
+    #[cfg_attr(not(test), expect(dead_code, reason = "only tests stop by request"))]
     AskRuntimeStop(DesktopWorkspace),
+    #[cfg_attr(not(test), expect(dead_code, reason = "only tests stop by request"))]
     AnswerRuntimeStop {
         folder: DesktopWorkspace,
         request: u64,

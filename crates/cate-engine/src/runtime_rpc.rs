@@ -146,6 +146,8 @@ pub(crate) struct LeavingService {
     pub(crate) client: Option<crate::workspace::ClientConnection>,
     /// Whether this runtime ever stops by itself.
     pub(crate) stops_when_idle: bool,
+    /// The machine never sleeps: a program in a terminal keeps the workspace.
+    pub(crate) server: bool,
     pub(crate) trust: TrustHandle,
     pub(crate) document: DocumentHandle,
     pub(crate) lifetime: watch::Receiver<rpc::LifetimeSnapshot>,
@@ -192,7 +194,10 @@ impl LeavingService {
             .map_err(unavailable)?;
         let held = {
             let policy = self.lifetime.borrow();
-            policy.always_available || self.processes.borrow().retains(policy.activity)
+            let processes = self.processes.borrow();
+            policy.always_available
+                || processes.retains(policy.activity)
+                || (self.server && processes.program_active)
         };
         Ok(rpc::LeaveOutcome {
             stops: self.stops_when_idle

@@ -281,7 +281,7 @@ impl WorkspacesView {
                 let (stopping, waiting) = (running.clone(), folder.clone());
                 let stop = StatusAction::new(
                     "stop-running-workspace",
-                    format!("Stop {name}"),
+                    format!("Close {name} and open this"),
                     move |view, window, cx| {
                         view.stop_running(stopping.clone(), Some(waiting.clone()), window, cx)
                     },

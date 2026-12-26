@@ -763,6 +763,8 @@ pub(crate) struct ActiveWork {
 pub(crate) struct ProcessLifetime {
     pub(crate) command_active: bool,
     pub(crate) agent_active: bool,
+    /// A program runs in a terminal; an agent waiting at its prompt is one.
+    pub(crate) program_active: bool,
     other_active: bool,
 }
 
@@ -829,6 +831,16 @@ impl Entry {
         }
     }
 
+    /// Whether a terminal runs a program: anything but a shell at its prompt.
+    fn program(&self) -> bool {
+        self.child.is_some()
+            && match self.kind {
+                ProcessKind::Other => false,
+                ProcessKind::Command | ProcessKind::Agent(_) => true,
+                ProcessKind::Shell => self.foreground_group().is_some(),
+            }
+    }
+
     /// The shell process whose working directory a restart reopens.
     fn shell_process(&self) -> Option<u32> {
         (self.screen.is_some() && self.child.is_some() && !self.finished && self.status.pid != 0)
@@ -844,6 +856,7 @@ impl Processes {
     fn lifetime(&self) -> ProcessLifetime {
         let mut lifetime = ProcessLifetime::default();
         for entry in self.entries.values() {
+            lifetime.program_active |= entry.program();
             match entry.work() {
                 Some(WorkKind::Agents) => lifetime.agent_active = true,
                 Some(WorkKind::Commands) => lifetime.command_active = true,

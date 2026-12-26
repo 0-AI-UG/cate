@@ -139,7 +139,7 @@ fn a_launch_connects_again_to_a_listed_workspace_that_runs() {
     app.wait_for("the workspace to be in use again", |app| {
         in_section(app, "Workspaces")
     });
-    assert!(in_section(&mut app, "Not open").is_none());
+    assert!(in_section(&mut app, "Not connected").is_none());
     runtime.kill().unwrap();
 }
 
@@ -321,7 +321,7 @@ fn refused_inner_folder(name: &'static str) -> App {
         fs::set_permissions(&list, fs::Permissions::from_mode(0o600)).unwrap();
     });
     open_inner(&mut app);
-    app.wait_element("AXGroup", "project is still running");
+    app.wait_element("AXGroup", "project is open");
     app.wait_element(
         "AXStaticText",
         "This folder is inside project. It opens when project stops.",
@@ -346,7 +346,7 @@ fn a_folder_inside_a_running_workspace_opens_that_one_or_stops_it() {
     app.wait_workspace();
 
     open_inner(&mut app);
-    app.wait_element("AXButton", "Stop project");
+    app.wait_element("AXButton", "Close project and open this");
     // The first answer; nothing works there, so nothing is asked.
     app.key("enter");
     app.click("AXButton", "Trust and open");
@@ -360,12 +360,12 @@ fn a_folder_inside_a_running_workspace_opens_that_one_or_stops_it() {
     });
     app.press_at(MouseButton::Left, row.center());
     app.click("AXButton", "Open Workspace");
-    app.wait_element("AXGroup", "bakery is still running");
+    app.wait_element("AXGroup", "bakery is open");
     app.wait_element(
         "AXStaticText",
         "This folder contains bakery. It opens when bakery stops.",
     );
-    app.wait_element("AXButton", "Stop bakery");
+    app.wait_element("AXButton", "Close bakery and open this");
     assert!(app.find("AXButton", "Open bakery").is_none());
 }
 

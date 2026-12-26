@@ -1,6 +1,6 @@
 use super::{
-    WorkspacesView, bind_button_action, design, leaving,
-    worker::{PresenceScreen, Request, RuntimeStopControl},
+    WorkspacesView, design,
+    worker::{PresenceScreen, Request},
 };
 use cate_client::ReconnectState;
 use cate_desktop::LocalReconnectSession;
@@ -8,16 +8,7 @@ use cate_protocol::{
     RpcErrorCode,
     runtime_rpc::{KeepAwake, PowerChange, PowerSnapshot, RuntimeMachine},
 };
-use gpui_kit::{
-    AnyElement, Context, InteractiveElement, IntoElement, Role,
-    base::Disableable,
-    component::{
-        ActiveTheme,
-        button::{Button, ButtonVariants},
-    },
-    div,
-    prelude::*,
-};
+use gpui_kit::{AnyElement, Context, IntoElement, component::ActiveTheme, div, prelude::*};
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
 
@@ -402,14 +393,13 @@ impl PowerScreen {
 }
 
 /// The Availability page (Electron `AvailabilitySettings`): After closing,
-/// Include terminal commands for Finish, and Stop Workspace… with its
-/// confirmation.
+/// Include terminal commands for Finish, and the Running row. Nobody stops a
+/// workspace by hand: it closes by itself.
 pub(super) fn render(
     screen: &PowerScreen,
     folder: &cate_desktop::DesktopWorkspace,
-    name: &str,
     presence: Option<&PresenceScreen>,
-    runtime_stop: Option<&RuntimeStopControl>,
+    running: bool,
     cx: &Context<WorkspacesView>,
 ) -> AnyElement {
     let theme = cx.theme();
@@ -426,13 +416,11 @@ pub(super) fn render(
             folder,
             cx,
         ))
-        .when_some(runtime_stop, |page, control| {
-            page.child(stop_row(
-                folder,
-                name,
+        .when(running, |page| {
+            page.child(design::setting_row(
                 running_label(screen.machine.as_ref()),
-                running_line(screen, presence),
-                control,
+                Some(running_line(screen, presence).into()),
+                div(),
                 cx,
             ))
         })
@@ -472,97 +460,6 @@ fn running_line(screen: &PowerScreen, presence: Option<&PresenceScreen>) -> Stri
         line.push_str(&format!(" · Cate {version}"));
     }
     line
-}
-
-/// The Running row's Stop Workspace…, then Electron's `RunningWorkConfirm`.
-fn stop_row(
-    folder: &cate_desktop::DesktopWorkspace,
-    name: &str,
-    running: String,
-    connected: String,
-    control: &RuntimeStopControl,
-    cx: &Context<WorkspacesView>,
-) -> AnyElement {
-    let folder = folder.to_owned();
-    let confirming = matches!(control, RuntimeStopControl::Confirm { .. });
-    let stop = {
-        let folder = folder.clone();
-        bind_button_action(
-            Button::new("workspace-stop-runtime")
-                .label("Stop Workspace…")
-                .disabled(confirming),
-            cx,
-            move |view, _, cx| view.request(Request::AskRuntimeStop(folder.clone()), cx),
-        )
-    };
-    let row = design::setting_row(running, Some(connected.into()), stop, cx);
-    let RuntimeStopControl::Confirm { request, work } = control else {
-        return row.into_any_element();
-    };
-    let request = *request;
-    let theme = cx.theme();
-    // A paired device cannot start the workspace again.
-    let starts_again = !matches!(folder, cate_desktop::DesktopWorkspace::Direct { .. });
-    let (question, detail) = leaving::stop_warning(name, work, starts_again);
-    let answer = |label: &'static str, name: &'static str, approved: bool| {
-        let folder = folder.clone();
-        let button = Button::new(name).label(label).accessibility_label(name);
-        bind_button_action(
-            if approved {
-                button.danger()
-            } else {
-                button.ghost()
-            },
-            cx,
-            move |view, _, cx| {
-                view.request(
-                    Request::AnswerRuntimeStop {
-                        folder: folder.clone(),
-                        request,
-                        approved,
-                    },
-                    cx,
-                );
-            },
-        )
-    };
-    div()
-        .flex()
-        .flex_col()
-        .child(row)
-        .child(
-            div()
-                .id("workspace-runtime-stop-confirm")
-                .role(Role::Group)
-                .aria_label("Stop workspace")
-                .my_2()
-                .p_3()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .rounded_lg()
-                .border_1()
-                .border_color(theme.border)
-                .text_sm()
-                .child(question)
-                .child(
-                    div()
-                        .id("workspace-runtime-stop-summary")
-                        .role(Role::Label)
-                        .aria_value(detail.clone())
-                        .text_color(theme.muted_foreground)
-                        .child(detail),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .gap_2()
-                        .child(answer("Cancel", "Cancel", false))
-                        .child(answer("Stop", "Stop workspace", true)),
-                ),
-        )
-        .into_any_element()
 }
 
 /// The keep-awake button's time left (legacy `remainingLabel`): `∞` until

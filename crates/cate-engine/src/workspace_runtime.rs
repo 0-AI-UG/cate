@@ -34,6 +34,7 @@ pub(crate) struct Hosting {
     pub(crate) leaving_lifetime:
         tokio::sync::watch::Receiver<cate_protocol::runtime_rpc::LifetimeSnapshot>,
     pub(crate) stops_when_idle: bool,
+    pub(crate) server: bool,
     /// The machine serves it: stopping and updating are asked of the machine.
     pub(crate) machine_hosted: bool,
     pub(crate) github_credential: Option<Arc<crate::repository::pull_request::GitHubCredential>>,
@@ -218,6 +219,7 @@ impl Workspace {
             departures,
             leaving_lifetime,
             stops_when_idle,
+            server,
             machine_hosted,
             github_credential,
             git_identity,
@@ -270,6 +272,7 @@ impl Workspace {
                 leaving: crate::runtime_rpc::LeavingService {
                     client: client.as_ref().map(|client| departures.connected(client)),
                     stops_when_idle,
+                    server,
                     trust: service_trust.clone(),
                     document: service_document.clone(),
                     lifetime: leaving_lifetime.clone(),

@@ -49,6 +49,8 @@ pub(crate) struct Activity {
     pub(crate) work: Vec<RunningWork>,
     /// Files with changes nobody saved yet.
     pub(crate) unsaved: bool,
+    /// A program runs in one of its terminals.
+    pub(crate) programs: bool,
     pub(crate) devices: Vec<DeviceInWorkspace>,
     /// It is kept going, so the machine stays awake.
     pub(crate) kept: bool,
@@ -72,6 +74,7 @@ async fn report(
     document: crate::DocumentHandle,
     mut kept: watch::Receiver<bool>,
     mut buffers: watch::Receiver<usize>,
+    mut processes: watch::Receiver<crate::workspace::ProcessLifetime>,
 ) {
     let Some(Listing { activity, mut asks }) = listing else {
         return std::future::pending().await;
@@ -87,10 +90,12 @@ async fn report(
         let work = running_work(&trust, &document).await.ok();
         let held = *kept.borrow_and_update();
         let unsaved = *buffers.borrow_and_update() != 0;
+        let programs = processes.borrow_and_update().program_active;
         activity.send_if_modified(|last| {
             let next = Activity {
                 work: work.unwrap_or_else(|| last.work.clone()),
                 unsaved,
+                programs,
                 devices,
                 kept: held,
             };
@@ -208,13 +213,14 @@ impl Machine {
             shutdown: update_shutdown,
         };
         // A workspace of the machine has no policy of its own: its agents'
-        // turns and a client in use keep it, and a server keeps all.
+        // turns and a client in use keep it, and on a server any program in
+        // a terminal does too.
         let server = link.as_ref().is_some_and(|link| link.server);
         let fixed = |agents: bool| {
             watch::channel(LifetimeSnapshot {
                 epoch: endpoint.epoch().clone(),
                 revision: 0,
-                always_available: server,
+                always_available: false,
                 activity: LifetimeActivity {
                     agents,
                     commands: false,
@@ -238,6 +244,7 @@ impl Machine {
             presence,
             lifetime_state.clone(),
             demand,
+            server,
         );
         let (power, service_power, kept) = match &link {
             Some(link) => (None, link.power.clone(), demanded),
@@ -258,6 +265,7 @@ impl Machine {
             workspace.document.handle.clone(),
             kept,
             workspace.files.text_buffers().activity(),
+            process_lifetime.clone(),
         );
         let mut left_on_purpose = departures.left_on_purpose();
         let idle = async move {
@@ -275,7 +283,10 @@ impl Machine {
                     let policy = lifetime_state.borrow_and_update();
                     (policy.always_available, policy.activity)
                 };
-                let retaining_processes = process_lifetime.borrow_and_update().retains(retained);
+                let retaining_processes = {
+                    let processes = process_lifetime.borrow_and_update();
+                    processes.retains(retained) || (server && processes.program_active)
+                };
                 let keep_awake = power_state.borrow_and_update().mode
                     != cate_protocol::runtime_rpc::KeepAwake::Off;
                 tokio::select! {
@@ -322,6 +333,7 @@ impl Machine {
                 power: service_power,
                 departures,
                 leaving_lifetime,
+                server,
                 stops_when_idle: idle_grace.is_some(),
                 machine_hosted: hosted,
                 github_credential,
