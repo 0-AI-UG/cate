@@ -6435,8 +6435,8 @@
           "test": "leaving_names_the_command_it_would_end_and_then_ends_it"
         },
         {
-          "path": "crates/cate-desktop/tests/e2e/driver/questions.rs",
-          "test": "stopping_the_workspace_names_the_running_program_first"
+          "path": "crates/cate-desktop/tests/local_workspace/open_workspaces.rs",
+          "test": "a_workspace_running_in_the_background_stops_when_asked"
         }
       ]
     },
@@ -7821,7 +7821,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/legacy_serve.rs",
-          "test": "legacy_serve_uses_its_current_directory_when_the_path_is_omitted"
+          "test": "legacy_serve_shares_the_machine_with_no_folder_or_several_in_any_option_order"
         },
         {
           "source": {
@@ -7829,7 +7829,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/legacy_serve.rs",
-          "test": "legacy_serve_accepts_relative_paths_and_connect_options_in_either_order"
+          "test": "legacy_serve_shares_the_machine_with_no_folder_or_several_in_any_option_order"
         },
         {
           "source": {
@@ -7845,7 +7845,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/legacy_serve.rs",
-          "test": "native_serve_reaches_the_runtime_installed_beside_it"
+          "test": "legacy_serve_shares_the_machine_with_no_folder_or_several_in_any_option_order"
         },
         {
           "source": {
@@ -17691,7 +17691,7 @@
             "line": 132,
             "column": 3
           },
-          "path": "crates/cate-engine/src/machine_folders.rs",
+          "path": "crates/cate-engine/src/machine_daemon/folders.rs",
           "test": "remote_folder_paths_use_the_machine_home_when_relative"
         },
         {
@@ -27158,8 +27158,8 @@
             "line": 59,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge.rs",
-          "test": "refreshing_native_agent_activity_reports_when_context_was_delivered"
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "typed_claude_prompt_receives_connected_browser_context_once"
         }
       ],
       "targets": [
@@ -27528,7 +27528,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
-          "test": "generated_native_prompt_only_says_where_the_context_of_a_giving_terminal_goes"
+          "test": "a_terminal_that_only_gives_context_is_told_nothing"
         }
       ],
       "targets": [
@@ -27665,8 +27665,8 @@
       ],
       "foundation_tests": [
         {
-          "path": "crates/cate-model/src/relations.rs",
-          "test": "a_prompt_names_the_panels_connected_to_its_terminal"
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "generated_native_prompt_renders_the_exact_connected_panel_reference"
         }
       ]
     },
@@ -51084,8 +51084,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/e2e/driver/editor_questions.rs",
-          "test": "escape_from_open_in_browser_keeps_the_editor",
-          "gap": "editor-html-browser-handoff"
+          "test": "escape_from_open_in_browser_keeps_the_editor"
         }
       ],
       "targets": [
