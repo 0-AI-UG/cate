@@ -90,7 +90,8 @@ impl WorkspaceCanvas {
             let record = self.document.panels.get(panel);
             // A draft stands alone, without the tree it is not listed in.
             let file = record.and_then(|panel| panel.editor_file_path());
-            (!file.is_some_and(|file| is_draft(&file))).then_some(FilesView::Explorer)
+            let hidden = record.is_some_and(|panel| panel.fields.contains_key("hideTree"));
+            (!hidden && !file.is_some_and(|file| is_draft(&file))).then_some(FilesView::Explorer)
         })
     }
 

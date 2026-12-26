@@ -25,6 +25,7 @@ use gpui_kit::{
     component::{
         Sizable,
         button::{Button, ButtonVariants},
+        spinner::Spinner,
     },
     div, img,
     prelude::*,
@@ -624,7 +625,9 @@ pub(super) fn render(
             .child(status(&screen.state))
             .into_any_element(),
         _ if limits_shown => limits::render(&screen.limits, cx),
-        State::Scanning(data) if data.summary.agents.is_empty() => skeleton(cx),
+        State::Scanning(data) if data.summary.agents.is_empty() => {
+            loading("usage-loading", "Loading usage", cx)
+        }
         State::Scanning(data) | State::Complete(data) => {
             overview(data, metric, breakdown, hover, on_hover, breakdown_pick, cx)
         }
@@ -1071,61 +1074,20 @@ fn overview(
         .into_any_element()
 }
 
-/// A stand-in with the loaded page's shape.
-fn skeleton(cx: &App) -> AnyElement {
-    let theme = &cx.cate().app;
-    let block = |width: f32, height: f32| {
-        div()
-            .w(ui_px(width))
-            .h(ui_px(height))
-            .rounded(ui_px(6.0))
-            .bg(theme.surface[3])
-    };
+/// A spinner and what it waits for (Electron `LoadingState`).
+pub(super) fn loading(id: &'static str, label: &'static str, cx: &App) -> AnyElement {
     div()
-        .id("usage-loading")
-        .aria_label("Reading usage")
+        .id(id)
+        .aria_label(label)
         .flex()
-        .flex_col()
-        .gap_8()
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_6()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_5()
-                        .w(ui_px(288.0))
-                        .child(block(144.0, 40.0))
-                        .child(block(128.0, 16.0))
-                        .child(block(220.0, 16.0))
-                        .child(block(220.0, 16.0)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_3()
-                        .flex_1()
-                        .min_w(ui_px(320.0))
-                        .child(block(96.0, 20.0))
-                        .child(
-                            div()
-                                .h(ui_px(224.0))
-                                .ml(ui_px(64.0))
-                                .rounded(ui_px(6.0))
-                                .bg(theme.surface[3]),
-                        ),
-                ),
-        )
-        .child(
-            div()
-                .h(ui_px(176.0))
-                .rounded(ui_px(6.0))
-                .bg(theme.surface[3]),
-        )
+        .justify_center()
+        .items_center()
+        .gap_2()
+        .py_12()
+        .text_size(ui_px(TEXT_MD))
+        .text_color(cx.cate().app.text_muted)
+        .child(Spinner::new().with_size(px(14.0)))
+        .child(label)
         .into_any_element()
 }
 
