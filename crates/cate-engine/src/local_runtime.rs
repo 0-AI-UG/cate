@@ -294,16 +294,24 @@ impl LocalRuntime {
             None
         };
         machine
-            .serve(workspace, Arrivals::Socket, None, shutdown, idle_grace)
+            .serve(
+                workspace,
+                Arrivals::Socket,
+                None,
+                shutdown,
+                idle_grace,
+                None,
+            )
             .await
     }
 
     /// Serve the connections the machine hands over, until it closes this
-    /// workspace. It has no idle stop of its own.
+    /// workspace or nothing keeps it.
     pub(crate) async fn serve_machine(
         self,
         handed: tokio::sync::mpsc::Receiver<crate::server::Answered>,
-        activity: tokio::sync::watch::Sender<crate::machine_runtime::Activity>,
+        listing: crate::machine_runtime::Listing,
+        link: crate::machine_runtime::MachineLink,
         shutdown: impl Future<Output = Option<cate_protocol::runtime_rpc::RuntimeStopped>>,
     ) -> io::Result<LocalServeReport> {
         if let Some(terminals) = &self.workspace.terminals {
@@ -314,13 +322,15 @@ impl LocalRuntime {
             workspace,
             resume_stop: _,
         } = self;
+        let idle_grace = (!link.server).then_some(link.grace);
         machine
             .serve(
                 workspace,
                 Arrivals::Machine(handed),
-                Some(activity),
+                Some(listing),
                 shutdown,
-                None,
+                idle_grace,
+                Some(link),
             )
             .await
     }

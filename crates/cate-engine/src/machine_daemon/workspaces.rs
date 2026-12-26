@@ -1,7 +1,10 @@
 //! The machine's workspaces: the list people added to, and those open now.
 use super::ComposeWorkspace;
 use crate::{
-    EngineConfig, machine_runtime::Activity, server::Answered, workspace_thread::run_on_own_thread,
+    EngineConfig,
+    machine_runtime::{Activity, Listing, MachineLink},
+    server::Answered,
+    workspace_thread::run_on_own_thread,
 };
 use cate_foundation::{
     JsonStore, WorkspaceOverlap, inspect_workspace_overlap,
@@ -22,7 +25,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 
 /// How long whoever closes a workspace waits for it. It stays open, and its
 /// folder taken, until it did close.
@@ -68,6 +71,8 @@ struct Slot {
     /// Ends, with its sender dropped, once everything of it ended.
     ended: watch::Receiver<()>,
     activity: watch::Receiver<Activity>,
+    /// Asks it for what holds now.
+    asks: mpsc::Sender<oneshot::Sender<Activity>>,
 }
 impl Slot {
     fn closing(&self) -> bool {
@@ -95,6 +100,9 @@ struct State {
 struct Inner {
     data: DataPaths,
     compose: ComposeWorkspace,
+    link: MachineLink,
+    /// Some open workspace is kept going, so the machine stays awake.
+    kept: watch::Sender<bool>,
     state: Mutex<State>,
     store: Arc<Mutex<JsonStore<Stored>>>,
     revision: watch::Sender<u64>,
@@ -121,7 +129,12 @@ fn now_ms() -> u64 {
 }
 
 impl Workspaces {
-    pub(super) async fn open(data: DataPaths, compose: ComposeWorkspace) -> io::Result<Self> {
+    pub(super) async fn open(
+        data: DataPaths,
+        compose: ComposeWorkspace,
+        link: MachineLink,
+        kept: watch::Sender<bool>,
+    ) -> io::Result<Self> {
         let file = data.machine.join("workspaces.json");
         let (store, listed) = tokio::task::spawn_blocking(move || {
             let mut store =
@@ -134,6 +147,8 @@ impl Workspaces {
         Ok(Self(Arc::new(Inner {
             data,
             compose,
+            link,
+            kept,
             state: Mutex::new(State {
                 listed: listed.unwrap_or(Stored {
                     format: 1,
@@ -453,8 +468,14 @@ impl Workspaces {
         let (report, activity) = watch::channel(Activity::default());
         let close = Arc::new(close);
         let outcome = report_opened.clone();
+        let (asks, asked) = mpsc::channel(8);
+        let listing = Listing {
+            activity: report,
+            asks: asked,
+        };
         let data = self.0.data.clone();
         let compose = self.0.compose.clone();
+        let link = self.0.link.clone();
         let workspaces = self.clone();
         let workspace = id.to_owned();
         let thread = run_on_own_thread(move || async move {
@@ -464,7 +485,7 @@ impl Workspaces {
                 if config.runtime.runtime_id() != workspace {
                     return Err(io::Error::other("the workspace folder moved"));
                 }
-                config.machine_socket = Some(data.machine_socket());
+                config.machine = Some(link.clone());
                 compose(config).await
             };
             let runtime = match composed.await {
@@ -484,7 +505,8 @@ impl Workspaces {
                     _ => None,
                 }
             };
-            if let Err(error) = runtime.serve_machine(connections, report, shutdown).await {
+            let served = runtime.serve_machine(connections, listing, link, shutdown);
+            if let Err(error) = served.await {
                 eprintln!("cate-engine: the workspace {workspace} failed: {error}");
             }
         })
@@ -497,6 +519,7 @@ impl Workspaces {
             close,
             ended,
             activity: activity.clone(),
+            asks,
         };
         state.open.insert(id.to_owned(), slot.clone());
         self.changed();
@@ -528,7 +551,10 @@ impl Workspaces {
                 tokio::select! {
                     biased;
                     outcome = &mut thread => break outcome,
-                    Ok(()) = activity.changed() => workspaces.changed(),
+                    Ok(()) = activity.changed() => {
+                        workspaces.follow_kept();
+                        workspaces.changed();
+                    }
                 }
             };
             if let Ok(Err(error)) = &outcome {
@@ -553,9 +579,21 @@ impl Workspaces {
                     state.open.remove(&id);
                 }
             }
+            workspaces.follow_kept();
             workspaces.changed();
             drop(end);
         });
+    }
+
+    fn follow_kept(&self) {
+        let kept = self
+            .state()
+            .open
+            .values()
+            .any(|slot| slot.activity.borrow().kept);
+        self.0
+            .kept
+            .send_if_modified(|last| std::mem::replace(last, kept) != kept);
     }
 
     async fn opened_now(&self, id: &str) {

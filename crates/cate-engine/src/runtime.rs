@@ -80,7 +80,7 @@ impl EngineConfig {
         match (
             // A stop marker belongs to the folder's own socket; the machine
             // opens a workspace whenever a client asks for it.
-            match self.machine_socket {
+            match self.machine {
                 Some(_) => None,
                 None => {
                     cate_foundation::read_workspace_stop(&self.runtime).map_err(io::Error::other)?
@@ -98,9 +98,9 @@ impl EngineConfig {
                 ));
             }
         }
-        if let Some(machine) = &self.machine_socket {
+        if let Some(machine) = &self.machine {
             let activity = registry.lease(&self.runtime)?;
-            return Ok(self.endpoint(None, machine.clone(), epoch, activity));
+            return Ok(self.endpoint(None, machine.socket.clone(), epoch, activity));
         }
         let listener = match LocalListener::bind(&self.runtime.socket()) {
             Ok(listener) => listener,

@@ -2,13 +2,22 @@
 //! open ones. A workspace opens when a connection names it and runs on its own
 //! thread, so one that fails to open, serve or close never reaches another.
 use crate::{
-    EngineConfig, LocalRuntime,
+    EngineConfig, EpochSource, LocalRuntime, OsEpochSource,
+    machine_runtime::MachineLink,
     machine_socket::MachineSocket,
     server::{Answered, hook_peer},
+    workspace::PowerOwner,
 };
 use cate_protocol::{Compatibility, VersionInfo, workspaces_rpc::WorkspaceRefusal};
 use cate_transport::{Admission, Greeting, RpcSession};
-use std::{future::Future, io, path::Path, pin::Pin, sync::Arc, time::Duration};
+use std::{
+    future::Future,
+    io,
+    path::{Path, PathBuf},
+    pin::Pin,
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{net::UnixStream, sync::watch, task::JoinSet, time::Instant};
 
 mod methods;
@@ -26,10 +35,16 @@ pub type ComposeWorkspace = Arc<dyn Fn(EngineConfig) -> Composing + Send + Sync>
 /// those on the machine itself.
 const MAX_CONNECTIONS: usize = 128;
 const HELLO: Duration = Duration::from_secs(5);
+/// How long a workspace and the daemon stay once a connection dropped: it may
+/// come back after sleep, a network change or a restarting app.
+const GRACE: Duration = Duration::from_secs(5 * 60);
 
 /// The bound daemon. Binding is being this machine's only one.
 pub struct MachineDaemon {
     socket: MachineSocket,
+    server: bool,
+    grace: Duration,
+    keep_awake: Option<PathBuf>,
 }
 
 impl MachineDaemon {
@@ -38,7 +53,28 @@ impl MachineDaemon {
     pub fn bind(data_root: &Path) -> io::Result<Self> {
         Ok(Self {
             socket: MachineSocket::bind(data_root)?,
+            server: !crate::workspace::this_machine().sleeps,
+            grace: GRACE,
+            keep_awake: None,
         })
+    }
+
+    /// Whether this machine never sleeps, instead of what it says itself.
+    pub fn with_server(mut self, server: bool) -> Self {
+        self.server = server;
+        self
+    }
+
+    /// Stay this long, instead of five minutes, once a connection dropped.
+    pub fn with_idle_grace(mut self, grace: Duration) -> Self {
+        self.grace = grace;
+        self
+    }
+
+    /// Hold the machine awake with `program` instead of `caffeinate`.
+    pub fn with_keep_awake_program(mut self, program: PathBuf) -> Self {
+        self.keep_awake = Some(program);
+        self
     }
 
     /// Serve until `shutdown`, then close every open workspace.
@@ -47,7 +83,15 @@ impl MachineDaemon {
         compose: ComposeWorkspace,
         shutdown: impl Future<Output = ()>,
     ) -> io::Result<()> {
-        let workspaces = Workspaces::open(self.socket.data.clone(), compose).await?;
+        let (kept, demanded) = watch::channel(false);
+        let power = PowerOwner::start(OsEpochSource.fresh_epoch()?, demanded, self.keep_awake);
+        let link = MachineLink {
+            socket: self.socket.data.machine_socket(),
+            power: power.handle(),
+            server: self.server,
+            grace: self.grace,
+        };
+        let workspaces = Workspaces::open(self.socket.data.clone(), compose, link, kept).await?;
         let (stopping, stopped) = watch::channel(false);
         let mut connections = JoinSet::new();
         tokio::pin!(shutdown);
@@ -74,7 +118,8 @@ impl MachineDaemon {
         stopping.send_replace(true);
         workspaces.close_all().await;
         while connections.join_next().await.is_some() {}
-        result
+        let released = power.shutdown().await;
+        result.and(released)
     }
 }
 

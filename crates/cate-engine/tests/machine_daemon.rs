@@ -26,6 +26,8 @@ use tokio::{
     time::{Instant, sleep, timeout},
 };
 
+#[path = "machine_daemon/lifetime.rs"]
+mod lifetime;
 #[path = "machine_daemon/terminals.rs"]
 mod terminals;
 
@@ -46,6 +48,9 @@ struct Machine {
     fixture: TestRun,
     /// Compositions so far.
     composed: Arc<AtomicUsize>,
+    /// The machine never sleeps.
+    server: bool,
+    grace: Duration,
     daemon: Option<(oneshot::Sender<()>, JoinHandle<io::Result<()>>)>,
 }
 
@@ -54,8 +59,32 @@ impl Machine {
         Self {
             fixture: TestRun::new_in(Path::new("/tmp")).unwrap(),
             composed: Arc::default(),
+            server: false,
+            grace: Duration::from_secs(300),
             daemon: None,
         }
+    }
+
+    /// Stands for `caffeinate`: no test holds the person's machine awake. It
+    /// notes each start and stays until it is stopped.
+    fn keep_awake_program(&self) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let program = self.fixture.root().join("keep-awake");
+        if !program.exists() {
+            std::fs::write(
+                &program,
+                "#!/bin/sh\necho \"$*\" >> \"$0.calls\"\nexec /bin/sleep 600\n",
+            )
+            .unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        program
+    }
+
+    /// How often the machine was told to stay awake.
+    fn kept_awake(&self) -> usize {
+        std::fs::read_to_string(self.fixture.root().join("keep-awake.calls"))
+            .map_or(0, |calls| calls.lines().count())
     }
 
     fn data(&self) -> PathBuf {
@@ -84,7 +113,11 @@ impl Machine {
     }
 
     fn start_with(&mut self, compose: ComposeWorkspace) {
-        let daemon = MachineDaemon::bind(&self.data()).unwrap();
+        let daemon = MachineDaemon::bind(&self.data())
+            .unwrap()
+            .with_server(self.server)
+            .with_idle_grace(self.grace)
+            .with_keep_awake_program(self.keep_awake_program());
         let (stop, stopped) = oneshot::channel();
         let serving = tokio::spawn(daemon.serve(compose, async {
             let _ = stopped.await;

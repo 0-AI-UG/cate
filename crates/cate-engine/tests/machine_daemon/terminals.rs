@@ -10,13 +10,13 @@ use cate_protocol::{
 };
 
 /// What a program in the terminal got to call Cate with.
-struct Given {
+pub(super) struct Given {
     socket: PathBuf,
     token: CallerToken,
 }
 
 /// Run a command in a new terminal panel `name` of the workspace.
-async fn start_command(peer: &mut Peer, root: &str, name: &str) -> Given {
+pub(super) async fn start_command(peer: &mut Peer, root: &str, name: &str) -> Given {
     let cate_protocol::DocumentRpcResult::Value(snapshot) =
         peer.call::<document_rpc::Snapshot>(&()).await
     else {
@@ -95,7 +95,7 @@ async fn start_command(peer: &mut Peer, root: &str, name: &str) -> Given {
 }
 
 /// A daemon whose workspaces run programs without being asked.
-fn start_trusting(machine: &mut Machine) {
+pub(super) fn start_trusting(machine: &mut Machine) {
     machine.start_with(Arc::new(|config: EngineConfig| {
         Box::pin(async move {
             let runtime = config.start_local_terminals().await?;

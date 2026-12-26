@@ -8,21 +8,51 @@ use crate::{
     workspace_runtime::{Driven, Hosting, Workspace},
 };
 use cate_protocol::{
-    runtime_rpc::{RunningWork, RuntimeStopped},
+    runtime_rpc::{LifetimeActivity, LifetimeSnapshot, RunningWork, RuntimeStopped},
     workspaces_rpc::DeviceInWorkspace,
 };
-use std::{future::Future, io, sync::Arc, time::Duration};
-use tokio::sync::watch;
+use std::{future::Future, io, path::PathBuf, sync::Arc, time::Duration};
+use tokio::sync::{mpsc, oneshot, watch};
 
 /// How long the runtime waits once its last client left on purpose: a beat
 /// that lets a window closing with others settle.
 const LEFT_GRACE: Duration = Duration::from_secs(2);
 
+/// What the machine's daemon lends a workspace it opens.
+#[derive(Clone)]
+pub(crate) struct MachineLink {
+    /// The daemon's socket, which `cate` in the workspace's terminals dials.
+    pub(crate) socket: PathBuf,
+    /// The machine's one keep-awake owner.
+    pub(crate) power: crate::workspace::PowerHandle,
+    /// The machine never sleeps: its workspaces run until someone stops them.
+    pub(crate) server: bool,
+    /// How long a workspace stays once its last client's connection dropped.
+    pub(crate) grace: Duration,
+}
+
+impl std::fmt::Debug for MachineLink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MachineLink")
+            .field("socket", &self.socket)
+            .finish_non_exhaustive()
+    }
+}
+
 /// What an open workspace tells the machine's list.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct Activity {
     pub(crate) work: Vec<RunningWork>,
     pub(crate) devices: Vec<DeviceInWorkspace>,
+    /// It is kept going, so the machine stays awake.
+    pub(crate) kept: bool,
+}
+
+/// How an open workspace tells the machine about itself.
+pub(crate) struct Listing {
+    pub(crate) activity: watch::Sender<Activity>,
+    /// Asked for what holds now, rather than what was last said.
+    pub(crate) asks: mpsc::Receiver<oneshot::Sender<Activity>>,
 }
 
 /// Running work has no change event, so it is read again while the workspace
@@ -30,14 +60,16 @@ pub(crate) struct Activity {
 const ACTIVITY_POLL: Duration = Duration::from_millis(500);
 
 async fn report(
-    activity: Option<watch::Sender<Activity>>,
+    listing: Option<Listing>,
     departures: crate::workspace::Departures,
     trust: crate::TrustHandle,
     document: crate::DocumentHandle,
+    mut kept: watch::Receiver<bool>,
 ) {
-    let Some(activity) = activity else {
+    let Some(Listing { activity, mut asks }) = listing else {
         return std::future::pending().await;
     };
+    let mut asked: Option<oneshot::Sender<Activity>> = None;
     loop {
         let devices = departures
             .devices()
@@ -46,16 +78,25 @@ async fn report(
             .collect();
         // A workspace too busy to say keeps what it said last.
         let work = running_work(&trust, &document).await.ok();
+        let held = *kept.borrow_and_update();
         activity.send_if_modified(|last| {
             let next = Activity {
                 work: work.unwrap_or_else(|| last.work.clone()),
                 devices,
+                kept: held,
             };
             let changed = *last != next;
             *last = next;
             changed
         });
-        tokio::time::sleep(ACTIVITY_POLL).await;
+        if let Some(asked) = asked.take() {
+            let _ = asked.send(activity.borrow().clone());
+        }
+        tokio::select! {
+            () = tokio::time::sleep(ACTIVITY_POLL) => {}
+            Ok(()) = kept.changed() => {}
+            Some(next) = asks.recv() => asked = Some(next),
+        }
     }
 }
 
@@ -108,9 +149,10 @@ impl Machine {
         self,
         mut workspace: Workspace,
         arrivals: Arrivals,
-        listing: Option<watch::Sender<Activity>>,
+        listing: Option<Listing>,
         shutdown: impl Future<Output = Option<RuntimeStopped>>,
         idle_grace: Option<Duration>,
+        link: Option<MachineLink>,
     ) -> io::Result<LocalServeReport> {
         let Self {
             direct,
@@ -148,14 +190,48 @@ impl Machine {
             document: workspace.document.handle.clone(),
             shutdown: update_shutdown,
         };
-        let mut lifetime_state = lifetime.subscribe();
-        let power = crate::workspace::PowerOwner::start(
-            endpoint.epoch().clone(),
+        // A workspace of the machine has no policy of its own: its agents'
+        // turns and a client in use keep it, and a server keeps all.
+        let server = link.as_ref().is_some_and(|link| link.server);
+        let fixed = |agents: bool| {
+            watch::channel(LifetimeSnapshot {
+                epoch: endpoint.epoch().clone(),
+                revision: 0,
+                always_available: server,
+                activity: LifetimeActivity {
+                    agents,
+                    commands: false,
+                    clients: true,
+                },
+            })
+        };
+        let (_kept_rule, kept_rule) = fixed(true);
+        // Leaving a workspace of the machine stops it once its agents are
+        // done, so a turn under way does not say it stays.
+        let (_leaving_rule, leaving_rule) = fixed(false);
+        let hosted = link.is_some();
+        let (mut lifetime_state, leaving_lifetime) = if hosted {
+            (kept_rule, leaving_rule)
+        } else {
+            (lifetime.subscribe(), lifetime.subscribe())
+        };
+        let (demand, demanded) = watch::channel(false);
+        let follow = crate::workspace::follow_demand(
             process_lifetime.clone(),
             presence,
             lifetime_state.clone(),
+            demand,
         );
-        let service_power = power.handle();
+        let (power, service_power, kept) = match &link {
+            Some(link) => (None, link.power.clone(), demanded),
+            None => {
+                let (_, unused) = watch::channel(false);
+                let power =
+                    crate::workspace::PowerOwner::start(endpoint.epoch().clone(), demanded, None);
+                let handle = power.handle();
+                (Some(power), handle, unused)
+            }
+        };
         let mut power_state = service_power.subscribe();
         let departures = crate::workspace::Departures::new();
         let report = report(
@@ -163,6 +239,7 @@ impl Machine {
             departures.clone(),
             workspace.trust.handle(),
             workspace.document.handle.clone(),
+            kept,
         );
         let mut left_on_purpose = departures.left_on_purpose();
         let idle = async move {
@@ -192,16 +269,21 @@ impl Machine {
                     result = lifetime_state.changed() => { if result.is_err() { return Err(io::Error::other("workspace settings owner stopped")); } },
                         result = power_state.changed() => { if result.is_err() { return Err(io::Error::other("workspace power owner stopped")); } },
                         () = tokio::time::sleep(grace), if count == 0 && !retaining_processes && !buffers && !always_available && !keep_awake => {
-                            if lifetime.refresh_external().await?
+                            let freeze = |activity| if left {
+                                admission.freeze_after_leaving(activity)
+                            } else {
+                                admission.freeze_after_idle_grace(activity)
+                            };
+                            if (hosted || lifetime.refresh_external().await?)
                                 && crate::runtime_rpc::freeze_past_locks(|| {
                                     if power_state.borrow().mode != cate_protocol::runtime_rpc::KeepAwake::Off {
                                         return Ok(crate::runtime_rpc::Freeze::Refused);
                                     }
-                                    lifetime.freeze_idle(|activity| if left {
-                                        admission.freeze_after_leaving(activity)
+                                    if hosted {
+                                        freeze(retained)
                                     } else {
-                                        admission.freeze_after_idle_grace(activity)
-                                    })
+                                        lifetime.freeze_idle(freeze)
+                                    }
                                 }).await? {
                             return Ok(());
                         }
@@ -221,6 +303,7 @@ impl Machine {
                 },
                 power: service_power,
                 departures,
+                leaving_lifetime,
                 stops_when_idle: idle_grace.is_some(),
                 github_credential,
                 git_identity,
@@ -250,12 +333,20 @@ impl Machine {
                         result = idle => { idle_failure = result.err(); },
                         ended = drivers.run(task) => { driven = ended; },
                         () = report => {},
+                        // It ends only with the rule, and then nobody asks.
+                        () = async {
+                            follow.await;
+                            std::future::pending().await
+                        } => {},
                     }
                     None
                 },
             )
             .await;
-        let power_stopped = power.shutdown().await;
+        let power_stopped = match power {
+            Some(power) => power.shutdown().await,
+            None => Ok(()),
+        };
         let closed = workspace.close(driven.document).await;
         // All shutdown work has finished even when one result is an error.
         closed.owners?;

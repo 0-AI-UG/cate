@@ -29,6 +29,9 @@ pub(crate) struct Hosting {
     pub(crate) direct: crate::direct_access_rpc::DirectAccessService,
     pub(crate) power: crate::workspace::PowerHandle,
     pub(crate) departures: crate::workspace::Departures,
+    /// What `runtime.whenLeft` judges by.
+    pub(crate) leaving_lifetime:
+        tokio::sync::watch::Receiver<cate_protocol::runtime_rpc::LifetimeSnapshot>,
     pub(crate) stops_when_idle: bool,
     pub(crate) github_credential: Option<Arc<crate::repository::pull_request::GitHubCredential>>,
     pub(crate) git_identity: Arc<crate::repository::GitIdentity>,
@@ -197,6 +200,7 @@ impl Workspace {
             direct: service_direct,
             power: service_power,
             departures,
+            leaving_lifetime,
             stops_when_idle,
             github_credential,
             git_identity,
@@ -206,7 +210,6 @@ impl Workspace {
         let service_document = self.document.handle.clone();
         let notifications = self.document.notifications.clone();
         let service_lifetime = self.lifetime.clone();
-        let leaving_lifetime = self.lifetime.subscribe();
         let leaving_processes = self.trust.handle().process_lifetime();
         let settings = self.settings.clone();
         let screens = self.screens.clone();
