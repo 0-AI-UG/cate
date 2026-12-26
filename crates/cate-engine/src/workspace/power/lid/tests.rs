@@ -255,6 +255,19 @@ async fn keeping_the_screen_on_is_kept_and_followed_by_a_request() {
     owner.shutdown().await.unwrap();
 }
 
+#[test]
+fn only_the_engine_of_the_accounts_own_data_gets_the_real_tools() {
+    let run = TestRun::new().unwrap();
+    let home = run.root().join("home");
+    let own = home.join(".cate/native");
+    let other = run.root().join("fixture");
+    assert!(!super::serves_the_account(&own, &home), "nothing is there");
+    fs::create_dir_all(&own).unwrap();
+    fs::create_dir(&other).unwrap();
+    assert!(super::serves_the_account(&own, &home));
+    assert!(!super::serves_the_account(&other, &home));
+}
+
 /// The real keeper script, over a `pmset` that writes to a file, run by a
 /// plain shell of this user.
 mod keeper {

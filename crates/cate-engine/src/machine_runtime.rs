@@ -238,7 +238,7 @@ impl Machine {
             None => {
                 let (_, unused) = watch::channel(false);
                 let computer = crate::workspace::Computer {
-                    lid: crate::workspace::LidTools::system(),
+                    lid: crate::workspace::LidTools::system(endpoint.paths().data_root()),
                     ..Default::default()
                 };
                 let power = crate::workspace::PowerOwner::start(

@@ -145,7 +145,7 @@ impl MachineDaemon {
         let computer = Computer {
             program: self.keep_awake,
             file: Some(directory.join("power.json")),
-            lid: LidTools::system(),
+            lid: LidTools::system(&self.socket.data.root),
         };
         let power = PowerOwner::start(epoch.clone(), demanded, computer);
         let (loading, bonjour) = (directory.clone(), self.bonjour_helper);

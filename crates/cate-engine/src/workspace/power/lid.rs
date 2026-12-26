@@ -11,7 +11,7 @@
 
 use std::{
     io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Output, Stdio},
     time::Duration,
 };
@@ -75,10 +75,24 @@ pub(crate) struct LidTools {
     pub markers: PathBuf,
 }
 
+/// Whether `data_root` is the data of the account whose home is `home`.
+fn serves_the_account(data_root: &Path, home: &Path) -> bool {
+    let own = home.join(".cate/native").canonicalize();
+    own.is_ok_and(|own| data_root.canonicalize().is_ok_and(|root| root == own))
+}
+
 impl LidTools {
-    /// The Mac's own. Nothing under test gets these.
-    pub(crate) fn system() -> Option<Self> {
-        (cfg!(target_os = "macos") && !cfg!(test)).then(|| Self {
+    /// The Mac's own, for the engine that serves the account's own data: the
+    /// one the person's app starts. Every app and engine under test has a
+    /// data root of its own, so none can show the password prompt or change
+    /// `pmset`. The system is asked for the account's home, as a test may
+    /// set `HOME`.
+    pub(crate) fn system(data_root: &Path) -> Option<Self> {
+        if !cfg!(target_os = "macos") || cfg!(test) {
+            return None;
+        }
+        let account = nix::unistd::User::from_uid(nix::unistd::Uid::current()).ok()??;
+        serves_the_account(data_root, &account.dir).then(|| Self {
             ioreg: "/usr/sbin/ioreg".into(),
             pmset: "/usr/bin/pmset".into(),
             ps: "/bin/ps".into(),

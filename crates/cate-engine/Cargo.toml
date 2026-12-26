@@ -27,7 +27,7 @@ alacritty_terminal.workspace = true
 gix.workspace = true
 gix-discover.workspace = true
 jiff.workspace = true
-nix.workspace = true
+nix = { workspace = true, features = ["user"] }
 notify.workspace = true
 reqwest.workspace = true
 rusqlite.workspace = true
