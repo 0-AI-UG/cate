@@ -24,6 +24,16 @@ use tokio::time::Instant;
 
 mod save_as;
 
+/// Whether a Browser renders the file as a page.
+fn is_web_page(path: &FilePath) -> bool {
+    let label = file_path_label(path);
+    label.rsplit_once('.').is_some_and(|(_, extension)| {
+        ["html", "htm"]
+            .iter()
+            .any(|web| extension.eq_ignore_ascii_case(web))
+    })
+}
+
 pub(super) struct EditorSession {
     path: FilePath,
     scoped_open: Option<ScopedOpen>,
@@ -154,12 +164,14 @@ impl EditorSession {
     pub fn open_worktree(request: wire::OpenWorktree) -> Self {
         let mut session = Self::new(request.path.clone(), None);
         session.scoped_open = Some(ScopedOpen::Worktree(request));
+        Arc::make_mut(&mut session.snapshot).web_page = false;
         session
     }
 
     pub fn open_handoff(proof: FileHandoff) -> Self {
         let mut session = Self::new(proof.path.clone(), None);
         session.scoped_open = Some(ScopedOpen::Handoff(proof));
+        Arc::make_mut(&mut session.snapshot).web_page = false;
         session
     }
 
@@ -168,6 +180,7 @@ impl EditorSession {
             snapshot: Arc::new(EditorSnapshot {
                 title: file_path_label(&path),
                 path: Some(path.clone()),
+                web_page: is_web_page(&path),
                 clipboard_root: None,
                 text: None,
                 draft_basis: None,

@@ -76,6 +76,9 @@ pub const PAGE_DOWNLOADS: u8 = 46;
 /// frame status byte; `Stale` when it is not on its way. Part of the page
 /// events level.
 pub const CANCEL_PAGE_DOWNLOAD: u8 = 47;
+
+/// A navigation, a length and an address the page's browser is to download.
+pub const DOWNLOAD_PAGE: u8 = 50;
 pub const MAX_PAGE_PROXY_BYTES: usize = 16 * 1024;
 /// How many pages of one page may wait for a slot.
 pub const MAX_OPENED_PAGES: usize = 8;

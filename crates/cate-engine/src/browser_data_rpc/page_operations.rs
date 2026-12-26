@@ -16,7 +16,7 @@ use cate_protocol::{
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex, Weak},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::{Notify, oneshot};
 
@@ -39,6 +39,8 @@ struct Router {
     next: u64,
     drivers: Vec<Driver>,
     pending: BTreeMap<u64, Pending>,
+    /// When a client that goes on last stopped showing a panel.
+    left: BTreeMap<cate_model::PanelId, Instant>,
 }
 
 struct Driver {
@@ -105,6 +107,14 @@ impl Router {
 }
 
 impl PageOperationRouter {
+    /// Whether a client that goes on stopped showing `panel` within `within`.
+    pub(crate) fn just_left(&self, panel: &cate_model::PanelId, within: Duration) -> bool {
+        self.0.lock().is_ok_and(|router| {
+            let left = router.left.get(panel);
+            left.is_some_and(|left| left.elapsed() < within)
+        })
+    }
+
     /// Route `action` to the connection that renders `page` and wait for its
     /// report. `page` is the tab and navigation the caller resolved.
     pub(crate) async fn dispatch(
@@ -216,6 +226,15 @@ impl PageOperationRouter {
                     });
                 }
             }
+            let before = router.drivers.iter().find(|d| d.owner.ptr_eq(&weak));
+            let now = Instant::now();
+            let left: Vec<_> = before
+                .into_iter()
+                .flat_map(|driver| &driver.pages)
+                .filter(|page| !declared.pages.iter().any(|new| new.panel == page.panel))
+                .map(|page| (page.panel.clone(), now))
+                .collect();
+            router.left.extend(left);
             let wake = match router.drivers.iter_mut().find(|d| d.owner.ptr_eq(&weak)) {
                 Some(driver) => {
                     driver.pages = declared.pages;

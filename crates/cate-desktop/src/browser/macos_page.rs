@@ -400,6 +400,8 @@ pub(crate) enum PageInput {
     /// Reload after dropping the host's HTTP cache.
     ForceReload,
     Traverse(PageHistoryDirection),
+    /// Save what this address holds.
+    Download(String),
     /// Move, press or release the primary pointer.
     Pointer {
         x: u16,
@@ -1068,6 +1070,9 @@ impl BrowserHost {
             PageInput::Reload if renderer.supports_page_reload() => {
                 control.reload_page(navigation).await
             }
+            PageInput::Download(url) if renderer.supports_page_events() => {
+                control.download_page(navigation, &url).await
+            }
             PageInput::Stop if renderer.supports_page_events() => {
                 control.stop_page(navigation).await
             }
@@ -1227,12 +1232,14 @@ impl BrowserHosts {
         })
     }
 
-    /// The files pages of this host save, after `cancel` ended these.
+    /// The files pages of this host save, after `cancel` ended these. With
+    /// `hand_on`, the caller takes over those that are now complete.
     pub(crate) async fn page_downloads(
         &self,
         directory: &Path,
         launch: &PageLaunch,
         cancel: &[u64],
+        hand_on: bool,
     ) -> io::Result<Vec<SavedByPage>> {
         let Some(slot) = self.hosts.lock().await.get(directory).cloned() else {
             return Ok(Vec::new());
@@ -1266,7 +1273,8 @@ impl BrowserHosts {
                     .iter()
                     .find(|page| page.id.get() == download.slot)
                     .map(|page| page.panel.clone()),
-                ends_here: download.state == PageDownloadState::Completed
+                ends_here: hand_on
+                    && download.state == PageDownloadState::Completed
                     && process.taken_downloads.insert(download.id),
                 download,
             })

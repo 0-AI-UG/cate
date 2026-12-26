@@ -1,6 +1,6 @@
 use crate::{
-    DirectRuntimeAccess, LocalDeviceRegistry, LocalServeReport, PushService, RuntimeEndpoint,
-    server::DirectEndpoint,
+    DirectRuntimeAccess, LocalDeviceRegistry, LocalServeReport, PushService,
+    network_home::NetworkHome, server::DirectEndpoint,
 };
 use cate_foundation::{JsonStore, StoreError};
 use cate_protocol::{
@@ -12,6 +12,7 @@ use cate_protocol::{
 use cate_transport::{DirectIdentity, rendezvous::configured_service};
 use serde::{Deserialize, Serialize};
 use std::{
+    future::Future,
     io,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::{Arc, atomic::AtomicU64},
@@ -112,6 +113,17 @@ impl DirectNetwork {
         self.state.borrow().access.clone()
     }
 
+    /// Notified as the policy or its listener changes.
+    pub(crate) fn changes(&self) -> impl Future<Output = ()> + use<> {
+        let mut state = self.state.clone();
+        state.mark_unchanged();
+        async move {
+            if state.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
+    }
+
     /// Device push registrations; none when their store cannot be read.
     pub(crate) fn push(&self) -> Option<&PushService> {
         self.push.as_ref()
@@ -149,7 +161,7 @@ impl DirectNetwork {
 }
 
 pub(crate) struct DirectNetworkOwner {
-    endpoint: Arc<RuntimeEndpoint>,
+    home: Arc<NetworkHome>,
     invitation_ids: Arc<AtomicU64>,
     push: Option<PushService>,
     devices: LocalDeviceRegistry,
@@ -179,17 +191,13 @@ impl Listener {
 
 impl DirectNetworkOwner {
     pub(crate) async fn open(
-        endpoint: Arc<RuntimeEndpoint>,
+        home: Arc<NetworkHome>,
         devices: LocalDeviceRegistry,
     ) -> (Self, DirectNetwork) {
-        let loading = endpoint.clone();
+        let loading = home.clone();
         let (store, stored) = tokio::task::spawn_blocking(move || {
-            // The machine's workspaces have no listener of their own.
-            if loading.machine_hosted() {
-                return Err(StoreError::Io(io::ErrorKind::Unsupported.into()));
-            }
             let mut store = JsonStore::new(
-                &loading.paths().directory().join("direct-network.json"),
+                &loading.directory.join("direct-network.json"),
                 4096,
                 |value: &Stored| value.mode().is_some(),
             )?;
@@ -205,11 +213,11 @@ impl DirectNetworkOwner {
             .and_then(|stored| stored.mode())
             .unwrap_or(DirectNetworkMode::Off);
 
-        let push = open_push(&endpoint).await;
+        let push = open_push(&home).await;
         let invitation_ids = Arc::new(AtomicU64::new(0));
         let mut unavailable = store.is_none();
         let binding = Binding {
-            endpoint: endpoint.clone(),
+            home: home.clone(),
             invitation_ids: invitation_ids.clone(),
             push: push.clone(),
             devices: devices.clone(),
@@ -224,7 +232,7 @@ impl DirectNetworkOwner {
         let access = initial.as_ref().map(DirectEndpoint::access);
         let (state, observed) = watch::channel(State {
             snapshot: DirectNetworkSnapshot {
-                epoch: endpoint.epoch().clone(),
+                epoch: home.epoch.clone(),
                 revision: 0,
                 mode,
                 bound: access.as_ref().map(DirectRuntimeAccess::local_addr),
@@ -237,7 +245,7 @@ impl DirectNetworkOwner {
         let (send, changes) = mpsc::channel(1);
         (
             Self {
-                endpoint,
+                home,
                 invitation_ids,
                 push: push.clone(),
                 devices: devices.clone(),
@@ -267,17 +275,17 @@ impl DirectNetworkOwner {
                 "Direct workspace listener is already configured",
             ));
         }
-        let endpoint = self.endpoint.clone();
+        let home = self.home.clone();
         let ids = self.invitation_ids.clone();
         let push = self.push.clone();
         let devices = self.devices.clone();
         let listener = match identity {
             Some(identity) => {
-                DirectEndpoint::bind(endpoint, bind, identity, ids, push, devices, false)
+                DirectEndpoint::bind(home, bind, identity, ids, push, devices, false)
                     .await?
                     .0
             }
-            None => bind_stored(endpoint, bind, ids, push, devices, false).await?,
+            None => bind_stored(home, bind, ids, push, devices, false).await?,
         };
         let access = listener.access();
         let bound = access.local_addr();
@@ -421,9 +429,9 @@ impl DirectNetworkOwner {
             .map(|listener| listener.access().local_addr());
         let mut store = self.store.take().expect("available Direct network store");
         let mode = request.mode;
-        let endpoint = self.endpoint.clone();
+        let home = self.home.clone();
         let saved = tokio::task::spawn_blocking(move || {
-            let _lease = endpoint;
+            let _lease = home;
             let result = store.save(&Stored::new(mode, bound));
             (result, store)
         })
@@ -482,7 +490,7 @@ impl DirectNetworkOwner {
 
     fn binding(&self) -> Binding {
         Binding {
-            endpoint: self.endpoint.clone(),
+            home: self.home.clone(),
             invitation_ids: self.invitation_ids.clone(),
             push: self.push.clone(),
             devices: self.devices.clone(),
@@ -494,10 +502,10 @@ impl DirectNetworkOwner {
         if let Some(access) = access {
             return access.revoke(&key).await;
         }
-        let (endpoint, push) = (self.endpoint.clone(), self.push.clone());
+        let (home, push) = (self.home.clone(), self.push.clone());
         let devices = self.devices.clone();
         tokio::task::spawn_blocking(move || {
-            let revoked = crate::server::revoke_stored_grant(endpoint.paths(), &key)?;
+            let revoked = crate::server::revoke_stored_grant(&home, &key)?;
             if let Some(push) = push {
                 push.forget_device(&cate_foundation::device_id(&key))
                     .map_err(io::Error::other)?;
@@ -521,7 +529,7 @@ impl DirectNetworkOwner {
 
 /// What every listener of this workspace is bound with.
 struct Binding {
-    endpoint: Arc<RuntimeEndpoint>,
+    home: Arc<NetworkHome>,
     invitation_ids: Arc<AtomicU64>,
     push: Option<PushService>,
     devices: LocalDeviceRegistry,
@@ -537,7 +545,7 @@ impl Binding {
     ) -> io::Result<Option<DirectEndpoint>> {
         let bind = |address, managed| {
             bind_stored(
-                self.endpoint.clone(),
+                self.home.clone(),
                 address,
                 self.invitation_ids.clone(),
                 self.push.clone(),
@@ -591,21 +599,21 @@ fn unused_connect() -> ConnectState {
 }
 
 async fn bind_stored(
-    endpoint: Arc<RuntimeEndpoint>,
+    home: Arc<NetworkHome>,
     bind: SocketAddr,
     invitation_ids: Arc<AtomicU64>,
     push: Option<PushService>,
     devices: LocalDeviceRegistry,
     managed: bool,
 ) -> io::Result<DirectEndpoint> {
-    let loading = endpoint.clone();
+    let loading = home.clone();
     let identity = tokio::task::spawn_blocking(move || {
-        crate::direct_identity::load_or_create(loading.paths().directory())
+        crate::direct_identity::load_or_create(&loading.directory)
     })
     .await
     .map_err(io::Error::other)??;
     DirectEndpoint::bind(
-        endpoint,
+        home,
         bind,
         &identity,
         invitation_ids,
@@ -619,19 +627,12 @@ async fn bind_stored(
 
 /// Opens the device push registrations beside the Direct grants. A damaged
 /// store leaves pushes unavailable rather than replacing it.
-async fn open_push(endpoint: &Arc<RuntimeEndpoint>) -> Option<PushService> {
-    let loading = endpoint.clone();
+async fn open_push(home: &Arc<NetworkHome>) -> Option<PushService> {
+    let loading = home.clone();
     tokio::task::spawn_blocking(move || {
-        let paths = loading.paths();
-        let workspace = paths
-            .workspace()
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
         PushService::open(
-            &paths.directory().join("push.json"),
-            paths.runtime_id().to_owned(),
-            workspace,
+            &loading.directory.join("push.json"),
+            loading.id.clone(),
             notice_clock,
         )
     })

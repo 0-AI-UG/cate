@@ -6,6 +6,7 @@ use super::{
     pdf, post,
     slots::{FrameLease, PageSlots, SlotError},
 };
+use cate_protocol::browser_data_rpc::MAX_DOWNLOAD_URL_BYTES;
 use cate_protocol::browser_host::{self as wire, *};
 use serde_json::json;
 use std::{
@@ -167,6 +168,15 @@ impl crate::Pages for Pages {
             STOP_PAGE => {
                 let navigation = number(input)?;
                 self.reply(output, move |page| page.stop(navigation))
+            }
+            DOWNLOAD_PAGE => {
+                let navigation = number(input)?;
+                let length = long(input)? as usize;
+                if length > MAX_DOWNLOAD_URL_BYTES {
+                    return Err(invalid("download address length"));
+                }
+                let url = text(payload(input, length)?)?;
+                self.reply(output, move |page| page.download(navigation, &url))
             }
             RELOAD_PAGE | FORCE_RELOAD_PAGE => {
                 let navigation = number(input)?;
@@ -399,7 +409,7 @@ impl crate::Pages for Pages {
                 | COPY_PDF_TEXT
                 | CLICK_PDF_LINK
                 | OPEN_PAGE_SLOT..=RELOAD_PAGE
-                | GET_PAGE_FAVICON..=PAGE_TITLE
+                | GET_PAGE_FAVICON..=DOWNLOAD_PAGE
         )
     }
 }

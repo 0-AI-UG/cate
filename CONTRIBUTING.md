@@ -99,6 +99,8 @@ PDFs need the viewer in `target/pdf-dev-stage`, or at the absolute path in
 3. `cargo xtask package --output-root <private dir under target/>
    --derive-build-id` builds a macOS candidate from a clean commit. It is
    signed for testing only.
+   With `--local` it stops at `Cate Dev.app`, which includes the Browser and
+   opens on this Mac only.
 4. Sign the engine archive and its feed offline: sign the exact
    `*.signing-input` bytes and put the raw 64-byte signature next to them as
    `archive.sig` and `feed.sig`. The production key never enters the checkout

@@ -5,6 +5,7 @@ use cate_transport::RpcRequest;
 use std::{
     future::pending,
     io,
+    path::{Path, PathBuf},
     process::Stdio,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -39,11 +40,12 @@ pub(crate) struct PowerOwner {
 }
 
 impl PowerOwner {
+    /// Keep the machine awake while `demand` says so, or a person asks.
+    /// `program` replaces `caffeinate`.
     pub(crate) fn start(
         epoch: EpochId,
-        process_lifetime: watch::Receiver<ProcessLifetime>,
-        presence: PresenceOwner,
-        lifetime: watch::Receiver<rpc::LifetimeSnapshot>,
+        demand: watch::Receiver<bool>,
+        program: Option<PathBuf>,
     ) -> Self {
         let (requests, receiver) = mpsc::channel(8);
         let (publication, state) = watch::channel(rpc::PowerSnapshot {
@@ -55,14 +57,9 @@ impl PowerOwner {
             automatic: false,
         });
         let (stop, stopped) = oneshot::channel();
-        let worker = tokio::spawn(run(
-            publication,
-            receiver,
-            stopped,
-            process_lifetime,
-            presence,
-            lifetime,
-        ));
+        #[cfg(all(test, target_os = "macos"))]
+        let program = program.or_else(|| TEST_ASSERTION_EXECUTABLE.with_borrow(Clone::clone));
+        let worker = tokio::spawn(run(publication, receiver, stopped, demand, program));
         Self {
             handle: PowerHandle { requests, state },
             stop,
@@ -163,14 +160,8 @@ struct Expiry {
 }
 
 impl Assertion {
-    fn start(mode: rpc::KeepAwake) -> io::Result<Self> {
-        let mut command = Command::new("/usr/bin/caffeinate");
-        #[cfg(all(test, target_os = "macos"))]
-        if let Some(substitute) =
-            TEST_ASSERTION_EXECUTABLE.with_borrow(|path| path.as_ref().map(Command::new))
-        {
-            command = substitute;
-        }
+    fn start(mode: rpc::KeepAwake, program: Option<&Path>) -> io::Result<Self> {
+        let mut command = Command::new(program.unwrap_or(Path::new("/usr/bin/caffeinate")));
         command
             .arg("-i")
             .arg("-w")
@@ -222,20 +213,16 @@ async fn wait_until(deadline: Option<Instant>) {
     }
 }
 
-async fn run(
-    state: watch::Sender<rpc::PowerSnapshot>,
-    mut requests: mpsc::Receiver<Request>,
-    mut stop: oneshot::Receiver<()>,
+/// Whether a workspace under `lifetime`'s rule is kept going: a turn or a
+/// command it counts, a client in use, or always. Runs until the rule ends.
+pub(crate) async fn follow_demand(
     mut process_lifetime: watch::Receiver<ProcessLifetime>,
     presence: PresenceOwner,
     mut lifetime: watch::Receiver<rpc::LifetimeSnapshot>,
-) -> io::Result<()> {
-    let mut assertion = None;
-    let mut automatic = None;
-    let mut last = None;
+    demand: watch::Sender<bool>,
+) {
     let mut activity_open = true;
     let mut presence_changes = presence.changes();
-    let mut automatic_requested = false;
     loop {
         let (always_available, activity) = {
             let policy = lifetime.borrow_and_update();
@@ -257,25 +244,47 @@ async fn run(
             || (activity.agents && agent_active)
             || (activity.commands && command_active)
             || attentive_until.is_some();
-        if requested != automatic_requested {
-            reconcile_automatic(&state, &mut automatic, requested).await?;
-            automatic_requested = requested;
-        }
+        demand.send_if_modified(|last| std::mem::replace(last, requested) != requested);
         tokio::select! {
-            biased;
-            _ = &mut stop => break,
             changed = process_lifetime.changed(), if activity_open => {
                 activity_open = changed.is_ok();
             }
             _ = presence_changes.changed() => {}
             () = wait_until(attentive_until) => {}
             changed = lifetime.changed() => {
+                if changed.is_err() { return; }
+            }
+        }
+    }
+}
+
+async fn run(
+    state: watch::Sender<rpc::PowerSnapshot>,
+    mut requests: mpsc::Receiver<Request>,
+    mut stop: oneshot::Receiver<()>,
+    mut demand: watch::Receiver<bool>,
+    program: Option<PathBuf>,
+) -> io::Result<()> {
+    let mut assertion = None;
+    let mut automatic = None;
+    let mut last = None;
+    let mut automatic_requested = false;
+    loop {
+        let requested = *demand.borrow_and_update();
+        if requested != automatic_requested {
+            reconcile_automatic(&state, &mut automatic, requested, program.as_deref()).await?;
+            automatic_requested = requested;
+        }
+        tokio::select! {
+            biased;
+            _ = &mut stop => break,
+            changed = demand.changed() => {
                 if changed.is_err() { break; }
             }
             ended = ending(automatic.as_mut()) => {
                 ended?;
                 // Retry a helper that exits early when automatic power is next requested.
-                reconcile_automatic(&state, &mut automatic, false).await?;
+                reconcile_automatic(&state, &mut automatic, false, program.as_deref()).await?;
             }
             ended = ending(assertion.as_mut()) => {
                 ended?;
@@ -290,7 +299,7 @@ async fn run(
             request = requests.recv() => {
                 let Some((change, reply)) = request else { break };
                 let previous = state.borrow().clone();
-                let result = apply(change, previous.clone(), &mut last, &mut assertion).await;
+                let result = apply(change, previous.clone(), &mut last, &mut assertion, program.as_deref()).await;
                 if let Ok(snapshot) = &result && *snapshot != previous {
                     state.send_replace(snapshot.clone());
                 }
@@ -301,7 +310,7 @@ async fn run(
     if let Some(mut assertion) = assertion {
         assertion.stop().await?;
     }
-    reconcile_automatic(&state, &mut automatic, false).await?;
+    reconcile_automatic(&state, &mut automatic, false, program.as_deref()).await?;
     Ok(())
 }
 
@@ -309,10 +318,11 @@ async fn reconcile_automatic(
     state: &watch::Sender<rpc::PowerSnapshot>,
     automatic: &mut Option<Assertion>,
     requested: bool,
+    program: Option<&Path>,
 ) -> io::Result<()> {
     if requested && SUPPORTED {
         if automatic.is_none() {
-            *automatic = Assertion::start(rpc::KeepAwake::UntilStopped).ok();
+            *automatic = Assertion::start(rpc::KeepAwake::UntilStopped, program).ok();
         }
     } else if let Some(mut assertion) = automatic.take() {
         assertion.stop().await?;
@@ -329,6 +339,7 @@ async fn apply(
     mut current: rpc::PowerSnapshot,
     last: &mut Option<rpc::PowerChange>,
     assertion: &mut Option<Assertion>,
+    program: Option<&Path>,
 ) -> PowerReply {
     if last.as_ref() == Some(&change) {
         return Ok(current);
@@ -359,7 +370,7 @@ async fn apply(
     let next = if change.mode == rpc::KeepAwake::Off {
         None
     } else {
-        Some(Assertion::start(change.mode).map_err(|_| {
+        Some(Assertion::start(change.mode, program).map_err(|_| {
             error(
                 RpcErrorCode::Internal,
                 "could not start the system sleep assertion",
@@ -461,7 +472,7 @@ mod tests {
 
     #[tokio::test]
     async fn native_sleep_assertion_is_observed_and_released_when_reaped() {
-        let mut assertion = Assertion::start(rpc::KeepAwake::UntilStopped).unwrap();
+        let mut assertion = Assertion::start(rpc::KeepAwake::UntilStopped, None).unwrap();
         let pid = assertion.child.id().unwrap();
         wait_for_assertion(pid, true).await;
         assertion.stop().await.unwrap();
@@ -471,7 +482,7 @@ mod tests {
 
     #[tokio::test]
     async fn native_timeout_releases_the_sleep_assertion_without_a_runtime_timer() {
-        let mut assertion = Assertion::start(rpc::KeepAwake::Timed { seconds: 2 }).unwrap();
+        let mut assertion = Assertion::start(rpc::KeepAwake::Timed { seconds: 2 }, None).unwrap();
         let pid = assertion.child.id().unwrap();
         wait_for_assertion(pid, true).await;
         wait_for_assertion(pid, false).await;
@@ -481,7 +492,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "subprocess entry point for the native parent-exit test"]
     async fn power_parent_fixture() {
-        let assertion = Assertion::start(rpc::KeepAwake::Timed { seconds: 10 }).unwrap();
+        let assertion = Assertion::start(rpc::KeepAwake::Timed { seconds: 10 }, None).unwrap();
         println!("CATE_POWER_FIXTURE {}", assertion.child.id().unwrap());
         pending::<()>().await;
         drop(assertion);
@@ -566,7 +577,9 @@ exec /bin/sleep 30
                     ..Default::default()
                 },
             });
-            let owner = PowerOwner::start(epoch.clone(), process_lifetime, presence, lifetime);
+            let (demand, demanded) = watch::channel(false);
+            tokio::spawn(follow_demand(process_lifetime, presence, lifetime, demand));
+            let owner = PowerOwner::start(epoch.clone(), demanded, None);
             let handle = owner.handle();
             let mut status = handle.subscribe();
             status

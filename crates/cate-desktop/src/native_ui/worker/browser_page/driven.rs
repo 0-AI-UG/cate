@@ -7,25 +7,92 @@ use cate_desktop::{
     DesktopBrowserPageSource, DesktopWorkspaceConnection, FrameDemand, PageLaunch,
     PageScrollOutcome,
 };
+use cate_model::PanelId;
 use cate_protocol::{
     browser_data_rpc::{
         DrivenPage, DrivenPages, MAX_DRIVEN_PAGES, PageAction, PageOperationOutcome,
+        PageOperationResult, PageResult,
     },
-    browser_host::{MAX_PAGE_KEY_TEXT_BYTES, PageHistoryDirection, PageKey},
+    browser_host::{
+        MAX_PAGE_KEY_TEXT_BYTES, PageDownload, PageDownloadState, PageHistoryDirection, PageKey,
+    },
 };
-use std::{io, sync::Arc, time::Duration};
+use std::{
+    io,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 use tokio::time::{Instant, timeout, timeout_at};
 
+/// How long an operation waits for its page to be drawn.
+const DRAWN_WAIT: Duration = Duration::from_secs(3);
 const UPLOAD_PREPARE_TIMEOUT: Duration = Duration::from_secs(6);
 const UPLOAD_ACTION_TIMEOUT: Duration = Duration::from_secs(9);
 
+/// What the window and a running operation know of each other.
+#[derive(Default)]
+pub(super) struct Watched {
+    /// The person clicked or typed in the page since the operation was given.
+    taken: AtomicBool,
+    /// Where the agent's pointer went last.
+    at: Mutex<Option<(u16, u16)>>,
+    /// The operation does something, rather than read the page.
+    pub acts: bool,
+}
+
+impl Watched {
+    fn new(action: &PageAction) -> Self {
+        Self {
+            acts: matches!(
+                action,
+                PageAction::Click { .. }
+                    | PageAction::ClickElement { .. }
+                    | PageAction::Type { .. }
+                    | PageAction::Press { .. }
+                    | PageAction::Fill { .. }
+                    | PageAction::Hover { .. }
+                    | PageAction::Check { .. }
+                    | PageAction::Select { .. }
+                    | PageAction::Drag { .. }
+                    | PageAction::Scroll { .. }
+                    | PageAction::SelectText { .. }
+                    | PageAction::Upload { .. }
+            ),
+            ..Self::default()
+        }
+    }
+
+    pub fn taken(&self) -> bool {
+        self.taken.load(Ordering::Relaxed)
+    }
+
+    pub fn point(&self, at: (u16, u16)) {
+        *self.at.lock().unwrap_or_else(PoisonError::into_inner) = Some(at);
+    }
+
+    pub fn pointed(&self) -> Option<(u16, u16)> {
+        *self.at.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// What an operation answers once the person used its page.
+pub(super) fn preempted() -> PageOperationResult {
+    super::semantic::failed("browser-action-preempted-by-user: the person is using the page")
+}
+
 pub(super) struct DrivenInput {
+    watched: Arc<Watched>,
     pub id: u64,
     pub demand: BrowserCanvasDemand,
     pub url: String,
     pub action: PageAction,
     upload: Option<PreparedUpload>,
     clipboard: AgentClipboard,
+    /// The workspace is on this computer, so paths here mean something to it.
+    local: bool,
 }
 
 struct PreparedUpload {
@@ -34,6 +101,25 @@ struct PreparedUpload {
 }
 
 impl BrowserPages {
+    /// The person clicked or typed in the page of `panel`: what an agent is
+    /// doing there stops, and what waits for it is not started.
+    pub(super) fn taken_over(&mut self, panel: &PanelId) {
+        if let Some(work) = self.pages.get_mut(panel) {
+            if let Some(watched) = &work.watched {
+                watched.taken.store(true, Ordering::Relaxed);
+            }
+            if let Some(driven) = work.driven.take() {
+                self.answers.push((driven.id, preempted()));
+            }
+        }
+        for (operation, _) in self
+            .held
+            .extract_if(.., |(held, _)| &held.page.panel == panel)
+        {
+            self.answers.push((operation.id, preempted()));
+        }
+    }
+
     /// Declare the shown web pages and take the operations routed to them.
     /// While a PDF preview is open there are none.
     pub(super) async fn route_operations(
@@ -53,10 +139,13 @@ impl BrowserPages {
                 .map(|(demand, _)| driven_page(demand))
                 .collect(),
         });
-        while let Some(operation) = connection
-            .client_mut()
-            .and_then(|client| client.take_browser_page_operation())
-        {
+        let now = Instant::now();
+        let mut queued = std::mem::take(&mut self.held);
+        queued.extend(std::iter::from_fn(|| {
+            let operation = connection.client_mut()?.take_browser_page_operation()?;
+            Some((operation, now + DRAWN_WAIT))
+        }));
+        for (operation, drawn_by) in queued {
             let id = operation.id;
             let Some((demand, url)) = shown
                 .iter()
@@ -73,12 +162,17 @@ impl BrowserPages {
                 self.reports.push((id, PageOperationOutcome::NoRenderer));
                 continue;
             };
-            if let Some(outcome) = work.drive(id, demand, url, operation.action) {
-                self.reports.push((id, outcome));
+            if let Some(outcome) = work.drive(id, demand, url, operation.action.clone()) {
+                // A page that just got another size or address is drawn soon.
+                match outcome == PageOperationOutcome::NoRenderer && now < drawn_by {
+                    true => self.held.push((operation, drawn_by)),
+                    false => self.reports.push((id, outcome)),
+                }
                 continue;
             }
             let driven = work.driven.as_mut().expect("accepted page operation");
             driven.clipboard = self.agent_clipboard.clone();
+            driven.local = matches!(connection, DesktopWorkspaceConnection::Local(_));
             self.automated.insert(
                 (demand.panel.clone(), demand.tab),
                 Instant::now() + super::AUTOMATION_DRAW_GRACE,
@@ -141,6 +235,44 @@ impl BrowserPages {
     }
 }
 
+/// `url` as the page at `page` means it, if a page may download it.
+fn download_address(page: &str, url: Option<&str>) -> Option<String> {
+    let page = url::Url::parse(page).ok()?;
+    let wanted = match url {
+        Some(url) => page.join(url).ok()?,
+        None => page,
+    };
+    matches!(wanted.scheme(), "http" | "https").then(|| wanted.into())
+}
+
+/// The newest first, as the Electron app prints them. File names are a site's.
+fn download_list<'a>(
+    downloads: impl DoubleEndedIterator<Item = &'a PageDownload>,
+    local: bool,
+) -> String {
+    let rows: Vec<_> = downloads
+        .rev()
+        .map(|download| {
+            let state = match download.state {
+                PageDownloadState::Progressing => "progressing",
+                PageDownloadState::Completed => "completed",
+                PageDownloadState::Cancelled => "cancelled",
+                PageDownloadState::Interrupted => "interrupted",
+            };
+            let clean = |text: &str| text.replace(char::is_control, " ");
+            let path = match local {
+                true => clean(&download.path),
+                false => "-".into(),
+            };
+            format!("{state}\t{}\t{path}", clean(&download.filename))
+        })
+        .collect();
+    if rows.is_empty() {
+        return "(no downloads)".into();
+    }
+    format!("STATE\tFILE\tPATH\n{}", rows.join("\n"))
+}
+
 pub(super) fn driven_page(demand: &BrowserCanvasDemand) -> DrivenPage {
     DrivenPage {
         panel: demand.panel.clone(),
@@ -175,10 +307,14 @@ impl PageWork {
         }
         let inside = |x, y| demand.contains(x, y);
         match &action {
-            PageAction::Click { at } if !inside(at.x, at.y) => {
+            PageAction::Click { at, .. } if !inside(at.x, at.y) => {
                 return Some(PageOperationOutcome::Refused);
             }
             _ => {}
+        }
+        let watched = Arc::new(Watched::new(&action));
+        if let PageAction::Click { at, .. } = &action {
+            watched.point((at.x, at.y));
         }
         self.driven = Some(DrivenInput {
             id,
@@ -187,7 +323,10 @@ impl PageWork {
             action,
             upload: None,
             clipboard: AgentClipboard::default(),
+            local: false,
+            watched: Arc::clone(&watched),
         });
+        self.watched = Some(watched);
         None
     }
 
@@ -199,8 +338,59 @@ impl PageWork {
         launch: PageLaunch,
         generation: u64,
     ) -> Option<(BrowserCanvasDemand, u64, ScheduledInput)> {
+        let watched = Arc::clone(&self.driven.as_ref()?.watched);
+        let (demand, id, task) = self.operation_job(source, launch, generation)?;
+        let task = async move {
+            let outcome = task.await?;
+            Ok(match watched.taken() {
+                true => JobOutcome::Answered(id, preempted()),
+                false => outcome,
+            })
+        };
+        Some((demand, id, Box::pin(task)))
+    }
+
+    fn operation_job(
+        &mut self,
+        source: Arc<DesktopBrowserPageSource>,
+        launch: PageLaunch,
+        generation: u64,
+    ) -> Option<(BrowserCanvasDemand, u64, ScheduledInput)> {
         let driven = self.driven.take()?;
+        let watched = Arc::clone(&driven.watched);
         let frame = driven.demand.frame(generation);
+        if let PageAction::Download { url } = &driven.action {
+            let (id, wanted) = (driven.id, download_address(&driven.url, url.as_deref()));
+            let task = async move {
+                let Some(wanted) = wanted else {
+                    return Ok(JobOutcome::Answered(
+                        id,
+                        super::semantic::failed("only http and https addresses can be downloaded"),
+                    ));
+                };
+                Ok(match source.download(&launch, &frame, wanted).await? {
+                    PageScrollOutcome::Applied => {
+                        JobOutcome::Answered(id, PageOperationResult::Done { result: None })
+                    }
+                    outcome => JobOutcome::Driven(id, outcome, false),
+                })
+            };
+            return Some((driven.demand, id, Box::pin(task)));
+        }
+        if driven.action == PageAction::Downloads {
+            let (id, local, panel) = (driven.id, driven.local, driven.demand.panel.clone());
+            let task = async move {
+                let downloads = source.downloads_of(&launch, &panel).await?;
+                let text = download_list(downloads.iter().map(|one| &one.download), local);
+                Ok(JobOutcome::Answered(
+                    id,
+                    PageOperationResult::Done {
+                        result: Some(PageResult::Text { text }),
+                    },
+                ))
+            };
+            return Some((driven.demand, id, Box::pin(task)));
+        }
         if super::semantic::is_semantic(&driven.action) {
             let (id, action) = (driven.id, driven.action);
             let (width, height) = (driven.demand.width, driven.demand.height);
@@ -215,8 +405,8 @@ impl PageWork {
                             &frame,
                             action,
                             upload.files,
-                            width,
-                            height,
+                            (width, height),
+                            &watched,
                         ),
                     )
                     .await
@@ -225,8 +415,10 @@ impl PageWork {
                         Err(_) => Ok(super::semantic::failed("the file chooser timed out")),
                     },
                     None => {
-                        super::semantic::run(&source, &launch, &frame, action, width, height)
-                            .await?
+                        super::semantic::run(
+                            &source, &launch, &frame, action, width, height, &watched,
+                        )
+                        .await?
                     }
                 };
                 Ok(match answer {
@@ -257,7 +449,7 @@ impl PageWork {
         let navigates = step.is_some();
         let (action, clipboard) = (driven.action, driven.clipboard);
         let task = async move {
-            let outcome = run(&source, &launch, &frame, action, &clipboard).await?;
+            let outcome = run(&source, &launch, &frame, action, &clipboard, &watched).await?;
             Ok(JobOutcome::Driven(driven.id, outcome, navigates))
         };
         Some((driven.demand, driven.id, Box::pin(task)))
@@ -273,6 +465,7 @@ async fn run(
     frame: &FrameDemand,
     action: PageAction,
     clipboard: &AgentClipboard,
+    watched: &Watched,
 ) -> io::Result<PageScrollOutcome> {
     match action {
         PageAction::Back => {
@@ -286,10 +479,15 @@ async fn run(
                 .await
         }
         PageAction::Reload => source.reload(launch, frame).await,
-        PageAction::Click { at } => source.click(launch, frame, at.x, at.y).await,
+        PageAction::Click { at, options } => {
+            super::semantic::click(source, launch, frame, (at.x, at.y), options, watched).await
+        }
         PageAction::Press { press: key } => press(source, launch, frame, key, clipboard).await,
         PageAction::Type { text } => {
             for chunk in chunks(&text) {
+                if watched.taken() {
+                    return Ok(PageScrollOutcome::Busy);
+                }
                 let outcome = source
                     .key(launch, frame, PageKey::Text(chunk.to_owned()))
                     .await?;
@@ -316,7 +514,9 @@ async fn run(
         | PageAction::Upload { .. }
         | PageAction::Dialog { .. }
         | PageAction::Console { .. }
-        | PageAction::Network { .. } => Ok(PageScrollOutcome::Busy),
+        | PageAction::Network { .. }
+        | PageAction::Download { .. }
+        | PageAction::Downloads => Ok(PageScrollOutcome::Busy),
     }
 }
 
@@ -340,7 +540,6 @@ pub(super) fn chunks(text: &str) -> Vec<&str> {
 mod tests {
     use super::super::PullOutcome;
     use super::*;
-    use cate_model::PanelId;
     use cate_protocol::browser_data_rpc::PagePoint;
     use tokio::time::Instant;
 
@@ -382,6 +581,7 @@ mod tests {
         work.refresh.changed_only = true;
         let outside = PageAction::Click {
             at: PagePoint { x: 100, y: 0 },
+            options: Default::default(),
         };
         assert_eq!(
             work.drive(2, &demand, "http://localhost/", outside),
@@ -407,6 +607,7 @@ mod tests {
         let url = "http://localhost/";
         let click = PageAction::Click {
             at: PagePoint { x: 20, y: 20 },
+            options: Default::default(),
         };
         assert_eq!(work.drive(1, &demand, url, click.clone()), None);
         assert_eq!(
@@ -445,6 +646,7 @@ mod tests {
 
         let click = PageAction::Click {
             at: PagePoint { x: 570, y: 430 },
+            options: Default::default(),
         };
         assert_eq!(
             work.drive(1, &returned, url, click.clone()),
@@ -474,6 +676,7 @@ mod tests {
         work.refresh.finish(&current, PullOutcome::Frame, now);
         let click = PageAction::Click {
             at: PagePoint { x: 20, y: 20 },
+            options: Default::default(),
         };
         assert_eq!(work.drive(17, &current, url, click.clone()), None);
 

@@ -31,12 +31,15 @@ const APP: &str = "app/Cate.app";
 struct Options {
     output_root: PathBuf,
     build: Option<String>,
+    /// Only the app, with the Browser, for this Mac.
+    local: bool,
 }
 
 fn options(args: &[String]) -> Result<Options> {
     let mut output_root = None;
     let mut build = None;
     let mut derive = false;
+    let mut local = false;
     let mut args = args.iter();
     while let Some(flag) = args.next() {
         match flag.as_str() {
@@ -49,6 +52,7 @@ fn options(args: &[String]) -> Result<Options> {
                 build = Some(args.next().ok_or("--build-id requires a value")?.clone());
             }
             "--derive-build-id" if build.is_none() && !derive => derive = true,
+            "--local" if !local => local = true,
             _ => return Err(format!("unknown or repeated package argument: {flag}").into()),
         }
     }
@@ -58,6 +62,7 @@ fn options(args: &[String]) -> Result<Options> {
     Ok(Options {
         output_root: output_root.ok_or("package requires --output-root <private directory>")?,
         build,
+        local,
     })
 }
 
@@ -253,7 +258,7 @@ pub(crate) fn package(args: &[String]) -> Result {
     write_new(&desktop_notices, notices.as_bytes(), 0o644)?;
     let desktop = retain(&built, "cate-desktop", &binaries, &pin)?;
     let app = candidate.join(APP);
-    crate::desktop_bundle::assemble(&os(&[
+    let mut assembly = os(&[
         &"--binary",
         &desktop,
         &"--notices",
@@ -266,7 +271,17 @@ pub(crate) fn package(args: &[String]) -> Result {
         &archive,
         &"--engine-public-key",
         &key,
-    ]))?;
+    ]);
+    if options.local {
+        if let Some(stage) = crate::dev::native::pdf_stage()? {
+            assembly.extend(os(&[&"--pdf-stage", &stage]));
+        }
+        crate::desktop_bundle::assemble(&assembly)?;
+        let app = crate::dev::native::for_this_mac(&app, &target)?;
+        eprintln!("{} is ready to open on this Mac", app.display());
+        return Ok(());
+    }
+    crate::desktop_bundle::assemble(&assembly)?;
     let desktop_entitlements = entitlements::path("desktop")?;
     let desktop_entitlements = desktop_entitlements
         .to_str()

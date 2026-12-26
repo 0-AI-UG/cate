@@ -71,12 +71,7 @@ pub(crate) fn stage(
         if let Some(pdf_stage) = pdf_stage {
             copy_pdf(pdf_stage, &resources.join("pdf"))?;
         }
-        browser_broker::stage(&contents, &crate::host()?)?;
-        browser_host::stage(&contents, browser)?;
-        for part in browser_host::signed_parts(&contents) {
-            sign(&part)?;
-        }
-        sign(&contents.join("XPCServices/CateBrowserBroker.xpc"))?;
+        stage_browser(&contents, &crate::host()?, browser)?;
         browser_marker = "    <key>CateAllowAdHocBrowserBroker</key><true/>";
     }
     let bonjour = bonjour::PLIST_KEYS;
@@ -135,6 +130,47 @@ pub(crate) fn with_program(directory: &Path, binary: &Path) -> Result<Option<Pat
     // Signing changes the program, so what it was made from is kept beside it.
     fs::copy(binary, source)?;
     Ok(Some(executable))
+}
+
+fn stage_browser(contents: &Path, target: &str, browser: &browser_host::Built) -> Result {
+    browser_broker::stage(contents, target)?;
+    browser_host::stage(contents, browser)?;
+    for part in browser_host::signed_parts(contents) {
+        sign(&part)?;
+    }
+    sign(&contents.join("XPCServices/CateBrowserBroker.xpc"))
+}
+
+/// Turns an assembled release app into one with the Browser that opens from
+/// the Finder on this Mac. Without a signing team the broker trusts only a
+/// private `Cate Dev.app`, and it leaves links to the installed Cate.
+pub(crate) fn for_this_mac(app: &Path, target: &str) -> Result<PathBuf> {
+    let contents = app.join("Contents");
+    let browser = browser_host::build(true)?;
+    stage_browser(&contents, target, &browser)?;
+    let plist = contents.join("Info.plist");
+    for edit in [
+        &[
+            "-replace",
+            "CFBundleIdentifier",
+            "-string",
+            "dev.cate.development.run-local",
+        ][..],
+        &["-replace", "CFBundleName", "-string", "Cate Dev"],
+        &["-insert", "CateAllowAdHocBrowserBroker", "-bool", "true"],
+        &["-remove", "CFBundleURLTypes"],
+    ] {
+        run(Command::new("/usr/bin/plutil").args(edit).arg(&plist))?;
+    }
+    sign(&contents.join(bonjour::HELPER_RELATIVE_PATH))?;
+    let bundle = app.with_file_name("Cate Dev.app");
+    fs::rename(app, &bundle)?;
+    fs::set_permissions(&bundle, fs::Permissions::from_mode(0o700))?;
+    sign(&bundle)?;
+    run(Command::new("/usr/bin/codesign")
+        .args(["--verify", "--strict", "--deep"])
+        .arg(&bundle))?;
+    Ok(bundle)
 }
 
 fn sign(path: &Path) -> Result {

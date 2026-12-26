@@ -395,6 +395,12 @@ const A =
         return ok({ text: found });
       },
       check({ condition }) {
+        if (condition.kind === "url") {
+          const parts = condition.pattern.split(/\*+/).map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"));
+          return new RegExp("^" + parts.join(".*") + "$").test(location.href)
+            ? ok({})
+            : fail("the address is " + quote(location.href));
+        }
         if (condition.kind === "text") {
           const body = document.body;
           const shown = (body ? body.innerText ?? body.textContent : "").includes(condition.text);

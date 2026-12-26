@@ -30,7 +30,7 @@ use gpui_kit::{
     px,
 };
 use indentation::Indentation;
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 mod comments;
 #[cfg(test)]
@@ -113,6 +113,8 @@ pub(super) struct EditorSnapshot {
     pub title: String,
     /// The open file's runtime path (Save As starts from it).
     pub path: Option<FilePath>,
+    /// An HTML file of the workspace, which a Browser can show.
+    pub web_page: bool,
     pub clipboard_root: Option<String>,
     pub text: Option<Arc<str>>,
     pub draft_basis: Option<DraftBasis>,
@@ -368,7 +370,12 @@ pub(super) struct OverwriteConfirmation {
     pub preimage: DiskVersion,
 }
 
+/// Opens a served address in a Browser.
+type OpenPage = Rc<dyn Fn(String, &Window, &mut App)>;
+
 pub(super) enum EditorAction {
+    /// Show the file as a web page: the runtime answers with its address.
+    ServePage(tokio::sync::oneshot::Sender<String>),
     SetPreview(bool),
     OpenMarkdownLink {
         scope: Arc<PreviewScope>,
@@ -433,6 +440,7 @@ pub(super) struct EditorPane {
     /// Dismiss on the deleted-file banner hides it until the file returns.
     missing_dismissed: bool,
     /// Diagram blocks of the shown preview already sent for rendering.
+    open_page: Option<OpenPage>,
     requested_diagrams: Vec<Arc<MarkdownDiagramBlock>>,
 }
 
@@ -456,6 +464,7 @@ impl EditorPane {
             snapshot,
             on_action: Box::new(on_action),
             open_web_link: Box::new(open_web_link),
+            open_page: None,
             input: None,
             last_save: None,
             revealed_generation: None,
@@ -467,6 +476,26 @@ impl EditorPane {
             missing_dismissed: false,
             requested_diagrams: Vec::new(),
         }
+    }
+
+    /// How the pane opens a served file in a Browser.
+    pub fn opening_pages(mut self, open: impl Fn(String, &Window, &mut App) + 'static) -> Self {
+        self.open_page = Some(Rc::new(open));
+        self
+    }
+
+    fn open_in_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = self.open_page.clone() else {
+            return;
+        };
+        let (reply, served) = tokio::sync::oneshot::channel();
+        (self.on_action)(EditorAction::ServePage(reply));
+        cx.spawn_in(window, async move |view, cx| {
+            if let Ok(url) = served.await {
+                let _ = view.update_in(cx, |_, window, cx| open(url, window, cx));
+            }
+        })
+        .detach();
     }
 
     pub fn update_snapshot(&mut self, snapshot: Arc<EditorSnapshot>, cx: &mut Context<Self>) {
@@ -1422,6 +1451,16 @@ impl Render for EditorPane {
                                     (view.on_action)(EditorAction::ReconcileSave(observed.clone()));
                                 }
                             },
+                        ))
+                    })
+                    .when(self.snapshot.web_page, |bar| {
+                        bar.child(bind_button_action(
+                            Button::new("editor-open-in-browser")
+                                .ghost()
+                                .small()
+                                .label("Open in browser"),
+                            cx,
+                            Self::open_in_browser,
                         ))
                     })
                     .when(supports_preview, |bar| {

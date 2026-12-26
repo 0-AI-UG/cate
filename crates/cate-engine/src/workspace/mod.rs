@@ -19,7 +19,7 @@ mod settings;
 pub use settings::{SettingsView, WorkspaceSettings};
 mod power;
 pub(crate) mod tunnel;
-pub(crate) use power::{PowerHandle, PowerOwner};
+pub(crate) use power::{PowerHandle, PowerOwner, follow_demand};
 mod trust;
 pub(crate) use trust::CallerScope;
 pub(crate) use trust::CallerTargetError;

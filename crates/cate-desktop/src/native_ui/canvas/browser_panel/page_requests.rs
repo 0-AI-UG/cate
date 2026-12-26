@@ -55,6 +55,8 @@ impl BrowserVisual {
     /// The person did something in this page.
     pub(super) fn act(&mut self) {
         self.acted = Some(Instant::now());
+        // The person took the page back.
+        self.agent = None;
     }
 }
 

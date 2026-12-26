@@ -3,15 +3,18 @@
 //! arguments, the page actions they send and how their results print.
 use cate_protocol::{
     browser_data_rpc::{
-        MAX_PAGE_LOG_ENTRIES, MAX_PAGE_WAIT_MS, MAX_SCROLL_MILLIPAGES, PageAction,
-        PageConsoleLevel, PageElementState, PageImageFormat, PageLocator, PagePoint, PagePress,
-        PageResult, PageTarget, PageWait, ScrollDirection,
+        MAX_PAGE_LOG_ENTRIES, MAX_PAGE_WAIT_MS, MAX_SCROLL_MILLIPAGES, PageAction, PageClick,
+        PageClickButton, PageConsoleLevel, PageElementState, PageImageFormat, PageLocator,
+        PagePoint, PagePress, PageResult, PageTarget, PageWait, ScrollDirection,
     },
     external_api::{self as api, ApiArguments},
 };
 use clap::{Arg, ArgAction, ArgMatches, Command};
 
 const DIRECTION: &str = "direction";
+const BUTTON: &str = "button";
+const COUNT: &str = "count";
+const URL: &str = "url";
 const KEY: &str = "key";
 const PAGES: &str = "pages";
 const SCROLLED: &str = "target";
@@ -38,6 +41,7 @@ const FILTER: &str = "filter";
 const WIDTH: &str = "width";
 const HEIGHT: &str = "height";
 const DEFAULT_WAIT_MS: u32 = 5000;
+const WAIT_FOR: &str = "give one of --text, --url, --element or --role/--name";
 const DEFAULT_LOG_LIMIT: u16 = 100;
 /// Longer text goes to a file and the output keeps its head (legacy
 /// `SPILL_CHARS` and `SPILL_HEAD_CHARS`).
@@ -91,12 +95,53 @@ pub fn arguments(command: Command, arguments: ApiArguments) -> Command {
             .help("Browser panel ID or unique prefix"),
     );
     match arguments {
-        ApiArguments::BrowserClick => locator_args(command).arg(
-            Arg::new(VALUES)
-                .num_args(1..=2)
-                .value_name("ID_OR_POINT")
-                .help("Element id, [X,Y], or X Y in viewport pixels"),
+        ApiArguments::BrowserClick => locator_args(command)
+            .arg(
+                Arg::new(VALUES)
+                    .num_args(1..=2)
+                    .value_name("ID_OR_POINT")
+                    .help("Element id, [X,Y], or X Y in viewport pixels"),
+            )
+            .arg(
+                Arg::new(BUTTON)
+                    .long(BUTTON)
+                    .value_parser(["left", "right", "middle"])
+                    .help("Mouse button (default left)"),
+            )
+            .arg(
+                Arg::new(COUNT)
+                    .long(COUNT)
+                    .value_name("N")
+                    .value_parser(clap::value_parser!(u8).range(1..=3))
+                    .help("2 for a double click"),
+            )
+            .arg(
+                Arg::new(TIMEOUT)
+                    .long(TIMEOUT)
+                    .value_name("MS")
+                    .value_parser(clap::value_parser!(u32).range(..=i64::from(MAX_PAGE_WAIT_MS)))
+                    .help("How long to wait for the element (default 5000)"),
+            ),
+        ApiArguments::BrowserDownload => command.arg(
+            Arg::new(URL)
+                .value_name("URL")
+                .help("URL to download, relative to the page (default: the page itself)"),
         ),
+        ApiArguments::BrowserResize => command
+            .arg(
+                Arg::new(WIDTH)
+                    .required(true)
+                    .value_name("WIDTH")
+                    .value_parser(clap::value_parser!(u32))
+                    .help("Panel width"),
+            )
+            .arg(
+                Arg::new(HEIGHT)
+                    .required(true)
+                    .value_name("HEIGHT")
+                    .value_parser(clap::value_parser!(u32))
+                    .help("Panel height"),
+            ),
         ApiArguments::BrowserSnapshot => command
             .arg(
                 Arg::new(ELEMENT)
@@ -132,6 +177,12 @@ pub fn arguments(command: Command, arguments: ApiArguments) -> Command {
                 .help("Element id and attribute name (href, src, value)"),
         ),
         ApiArguments::BrowserWait => locator_args(command)
+            .arg(
+                Arg::new(URL)
+                    .long(URL)
+                    .value_name("GLOB")
+                    .help("Wait until the URL matches this glob (**/done)"),
+            )
             .arg(
                 Arg::new(TEXT)
                     .long(TEXT)
@@ -318,6 +369,28 @@ pub fn arguments(command: Command, arguments: ApiArguments) -> Command {
     }
 }
 
+fn click(args: &ArgMatches) -> PageClick {
+    let default = PageClick::default();
+    PageClick {
+        button: match args.get_one::<String>(BUTTON).map(String::as_str) {
+            Some("right") => PageClickButton::Right,
+            Some("middle") => PageClickButton::Middle,
+            _ => default.button,
+        },
+        count: args.get_one::<u8>(COUNT).copied().unwrap_or(default.count),
+        timeout_ms: args.get_one::<u32>(TIMEOUT).copied(),
+    }
+}
+
+/// `cate browser resize`: the document edit it sends.
+pub fn resize(args: &ArgMatches) -> Result<api::BrowserEditAction, String> {
+    let side = |name| *args.get_one::<u32>(name).expect("required side");
+    Ok(api::BrowserEditAction::Resize {
+        width: side(WIDTH),
+        height: side(HEIGHT),
+    })
+}
+
 /// `cate browser viewport`: the document edit it sends.
 pub fn viewport(args: &ArgMatches) -> Result<api::BrowserEditAction, String> {
     use cate_model::BrowserViewport;
@@ -431,22 +504,32 @@ pub fn actions(args: &ArgMatches, arguments: ApiArguments) -> Result<Vec<PageAct
         .map(|values| values.cloned().collect())
         .unwrap_or_default();
     let action = match arguments {
+        ApiArguments::BrowserDownload => PageAction::Download {
+            url: args.get_one::<String>(URL).cloned(),
+        },
+        ApiArguments::BrowserDownloads => PageAction::Downloads,
         ApiArguments::BrowserClick => match (values.as_slice(), locator(args)) {
             ([], Some(locator)) => PageAction::ClickElement {
                 target: PageTarget::Locator { locator },
+                options: click(args),
             },
             ([x, y], None) => PageAction::Click {
                 at: PagePoint {
                     x: x.parse().map_err(|_| format!("invalid viewport X {x}"))?,
                     y: y.parse().map_err(|_| format!("invalid viewport Y {y}"))?,
                 },
+                options: click(args),
             },
             ([value], None) => match point(value) {
-                Some(at) => PageAction::Click { at },
+                Some(at) => PageAction::Click {
+                    at,
+                    options: click(args),
+                },
                 None => PageAction::ClickElement {
                     target: PageTarget::Element {
                         id: element(value)?,
                     },
+                    options: click(args),
                 },
             },
             _ => return Err("give an element id, [X,Y], X Y, or --role/--name".into()),
@@ -512,7 +595,12 @@ pub fn actions(args: &ArgMatches, arguments: ApiArguments) -> Result<Vec<PageAct
                 _ => PageElementState::Unchecked,
             };
             let element = args.get_one::<u32>(ELEMENT).copied();
+            let url = args.get_one::<String>(URL);
             let condition = match (args.get_one::<String>(TEXT), element, locator(args)) {
+                (None, None, None) if url.is_some() => PageWait::Url {
+                    pattern: url.expect("given").clone(),
+                },
+                _ if url.is_some() => return Err(WAIT_FOR.into()),
                 (Some(text), None, None) => PageWait::Text { text: text.clone() },
                 (None, Some(id), None) => PageWait::Element {
                     target: PageTarget::Element { id },
@@ -522,7 +610,7 @@ pub fn actions(args: &ArgMatches, arguments: ApiArguments) -> Result<Vec<PageAct
                     target: PageTarget::Locator { locator },
                     state,
                 },
-                _ => return Err("give one of --text, --element or --role/--name".into()),
+                _ => return Err(WAIT_FOR.into()),
             };
             PageAction::Wait {
                 condition,

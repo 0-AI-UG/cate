@@ -118,7 +118,7 @@ fn native_browser_tab_group_rejects_bare_numeric_handles() {
 
 #[test]
 fn native_browser_exposes_snapshot_output_in_command_help() {
-    let controls = cate(&["browser", "tabs", "--help"]);
+    let controls = cate(&["browser", "tab", "list", "--help"]);
     assert!(controls.status.success(), "{}", stderr(&controls));
     let snapshot = cate(&["browser", "snapshot", "--help"]);
     assert!(snapshot.status.success(), "{}", stderr(&snapshot));
@@ -996,6 +996,7 @@ mod caller {
                 target: None,
                 action: PageAction::Click {
                     at: PagePoint { x: 40, y: 80 },
+                    options: Default::default(),
                 },
             },
             BrowserDrive::reply(&reply).unwrap(),
@@ -1102,7 +1103,7 @@ mod caller {
         };
         for arguments in [
             &["browser", "tab", "select", "t2"][..],
-            &["browser", "select-tab", "2"],
+            &["browser", "tab", "select", "2"],
         ] {
             let output =
                 exchange::<BrowserEdit>(arguments, &request, BrowserEdit::reply(&reply).unwrap());
@@ -1279,6 +1280,7 @@ mod caller {
             target: Some("browser-panel".into()),
             action: PageAction::Click {
                 at: PagePoint { x: 1200, y: 80 },
+                options: Default::default(),
             },
         };
         let reply = BrowserDriveReply {

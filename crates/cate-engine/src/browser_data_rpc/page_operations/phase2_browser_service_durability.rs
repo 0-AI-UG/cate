@@ -26,6 +26,7 @@ async fn unanswered_click(router: &PageOperationRouter, driver: &Arc<()>) -> u64
     );
     let click = PageAction::Click {
         at: PagePoint { x: 5, y: 7 },
+        options: Default::default(),
     };
     let caller = tokio::spawn({
         let router = router.clone();

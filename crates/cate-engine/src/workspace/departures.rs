@@ -52,7 +52,7 @@ impl Departures {
         self.connect(client.device_id(), client.name())
     }
 
-    fn connect(&self, device: &str, name: &str) -> ClientConnection {
+    pub(crate) fn connect(&self, device: &str, name: &str) -> ClientConnection {
         let mut clients = self.clients();
         let id = clients.next;
         clients.next += 1;
@@ -78,6 +78,10 @@ impl Departures {
 }
 
 impl ClientConnection {
+    pub(crate) fn leaving(&self) -> bool {
+        self.leaving.load(Ordering::Acquire)
+    }
+
     pub(crate) fn leave(&self) {
         self.leaving.store(true, Ordering::Release);
     }

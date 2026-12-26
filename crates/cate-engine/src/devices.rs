@@ -143,7 +143,8 @@ struct State {
     listed: watch::Sender<Arc<Vec<WorkspaceDevice>>>,
     /// How often each device was removed; a change ends its connections.
     removals: watch::Sender<BTreeMap<String, u64>>,
-    _lease: Lease,
+    /// Keeps the single writer's claim while any view of it lives.
+    _lease: Box<dyn std::any::Any + Send>,
 }
 impl State {
     /// Saves what `edit` makes of the records, if anything changed.
@@ -239,7 +240,8 @@ impl State {
 #[derive(Clone)]
 pub struct LocalDeviceRegistry {
     state: Arc<Mutex<State>>,
-    endpoint: Arc<RuntimeEndpoint>,
+    /// The workspace whose local clients it admits; none for the machine's.
+    endpoint: Option<Arc<RuntimeEndpoint>>,
     workers: Arc<tokio::sync::Semaphore>,
     accepting: Arc<AtomicBool>,
     listed: watch::Receiver<Arc<Vec<WorkspaceDevice>>>,
@@ -258,14 +260,22 @@ impl RuntimeEndpoint {
                 )
             })?;
         let lease = Lease(self.clone());
+        let directory = self.paths().directory().to_owned();
+        let mut registry = LocalDeviceRegistry::open(directory, Box::new(lease)).await?;
+        registry.endpoint = Some(self);
+        Ok(registry)
+    }
+}
+impl LocalDeviceRegistry {
+    pub(crate) async fn open(
+        directory: std::path::PathBuf,
+        lease: Box<dyn std::any::Any + Send>,
+    ) -> Result<Self, StoreError> {
         let state = tokio::task::spawn_blocking(move || {
-            let mut store = JsonStore::new(
-                &lease.0.paths().directory().join("devices.json"),
-                MAX_BYTES,
-                Stored::valid,
-            )?;
+            let mut store =
+                JsonStore::new(&directory.join("devices.json"), MAX_BYTES, Stored::valid)?;
             let stored = store.load_strict()?;
-            let host_key = crate::read_direct_host_key(lease.0.paths().directory()).ok();
+            let host_key = crate::read_direct_host_key(&directory).ok();
             let state = State {
                 store,
                 stored,
@@ -284,13 +294,23 @@ impl RuntimeEndpoint {
             listed: state.listed.subscribe(),
             removals: state.removals.subscribe(),
             state: Arc::new(Mutex::new(state)),
-            endpoint: self,
+            endpoint: None,
             workers: Arc::new(tokio::sync::Semaphore::new(MAX_WORKERS)),
             accepting: Arc::new(AtomicBool::new(true)),
         })
     }
-}
-impl LocalDeviceRegistry {
+
+    /// The same records, admitting the local clients of one workspace. It
+    /// stops on its own.
+    pub(crate) fn for_workspace(&self, endpoint: Arc<RuntimeEndpoint>) -> Self {
+        Self {
+            endpoint: Some(endpoint),
+            workers: Arc::new(tokio::sync::Semaphore::new(MAX_WORKERS)),
+            accepting: Arc::new(AtomicBool::new(true)),
+            ..self.clone()
+        }
+    }
+
     /// Stop submitting admissions and wait for every submitted native job,
     /// including work whose asynchronous waiter was cancelled. Existing handles
     /// remain stopped; drop them before claiming a new owner.
@@ -306,7 +326,9 @@ impl LocalDeviceRegistry {
     }
 
     pub(crate) fn belongs_to(&self, endpoint: &Arc<RuntimeEndpoint>) -> bool {
-        Arc::ptr_eq(&self.endpoint, endpoint)
+        self.endpoint
+            .as_ref()
+            .is_some_and(|owned| Arc::ptr_eq(owned, endpoint))
     }
     /// Every device that has opened this workspace, or paired to.
     pub(crate) fn list(&self) -> Arc<Vec<WorkspaceDevice>> {
@@ -329,9 +351,10 @@ impl LocalDeviceRegistry {
         &self,
         declaration: ClientDeclaration,
     ) -> Result<LocalClient, StoreError> {
-        self.submit(declaration, |state, declaration| {
+        let endpoint = self.endpoint.clone().ok_or(StoreError::InvalidValue)?;
+        self.submit(declaration, move |state, declaration| {
             state.connected(&declaration)?;
-            let client = LocalClient::from_admitted_declaration(&state._lease.0, &declaration);
+            let client = LocalClient::from_admitted_declaration(&endpoint, &declaration);
             let removals = state.removals.borrow().get(&client.device_id).copied();
             Ok(LocalClient {
                 host_local: true,
