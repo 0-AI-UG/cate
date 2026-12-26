@@ -35,7 +35,7 @@ use std::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 fn reconcile_selection(document: &Document, selection: &mut BTreeMap<PanelId, u64>) {
@@ -239,7 +239,45 @@ struct BrowserVisual {
     answered: Option<u64>,
     /// When the person last clicked or typed in the page.
     acted: Option<Instant>,
+    /// The pointer of an agent that works on the page.
+    agent: Option<AgentPointer>,
 }
+
+#[derive(Clone, Copy)]
+struct AgentPointer {
+    /// Its place in page pixels, once an operation had one.
+    at: Option<(u16, u16)>,
+    since: Instant,
+}
+
+/// A dot over the page where the agent's pointer is. It takes no input.
+fn agent_pointer(
+    (x, y): (u16, u16),
+    page: Bounds<Pixels>,
+    demand: &BrowserCanvasDemand,
+    cx: &App,
+) -> AnyElement {
+    const SIZE: f32 = 14.0;
+    let along = |at: u16, side: u16, extent: Pixels| {
+        px(f32::from(extent) * f32::from(at) / f32::from(side) - SIZE / 2.0)
+    };
+    div()
+        .id("browser-agent-pointer")
+        .role(gpui_kit::Role::Image)
+        .aria_label("Agent pointer")
+        .absolute()
+        .left(page.origin.x + along(x, demand.width, page.size.width))
+        .top(page.origin.y + along(y, demand.height, page.size.height))
+        .size(px(SIZE))
+        .rounded_full()
+        .bg(cx.theme().primary.opacity(0.6))
+        .border_2()
+        .border_color(cx.theme().primary_foreground)
+        .into_any_element()
+}
+
+/// How long the agent's pointer stays after its last operation.
+const AGENT_POINTER_IDLE: Duration = Duration::from_secs(10);
 
 struct BrowserFrame {
     demand: BrowserCanvasDemand,
@@ -277,6 +315,7 @@ impl BrowserVisual {
             self.drawn.set(None);
             self.asked = None;
             self.acted = None;
+            self.agent = None;
             self.retire_keyboard_focus();
         }
     }
@@ -1041,6 +1080,39 @@ impl WorkspaceCanvas {
         }
     }
 
+    pub fn browser_agent_acted(
+        &mut self,
+        demand: BrowserCanvasDemand,
+        at: Option<(u16, u16)>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(surface) = self.browser_surface.0.get(&demand.panel) else {
+            return;
+        };
+        let mut visual = surface.visual.borrow_mut();
+        if visual.target != self.browser_target(&demand.panel) {
+            return;
+        }
+        let at = at.or_else(|| visual.agent.and_then(|agent| agent.at));
+        let since = Instant::now();
+        visual.agent = Some(AgentPointer { at, since });
+        cx.notify();
+        let visual = Rc::downgrade(&surface.visual);
+        cx.spawn(async move |view, cx| {
+            cx.background_executor().timer(AGENT_POINTER_IDLE).await;
+            let _ = view.update(cx, |_, cx| {
+                if let Some(visual) = visual.upgrade() {
+                    let mut visual = visual.borrow_mut();
+                    if visual.agent.is_some_and(|agent| agent.since == since) {
+                        visual.agent = None;
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
     pub fn browser_history_state(
         &mut self,
         demand: BrowserCanvasDemand,
@@ -1146,7 +1218,7 @@ impl WorkspaceCanvas {
         let scrolled = Rc::clone(&painted);
         let keyed = Rc::clone(&painted);
         let edited = Rc::clone(&painted);
-        let (has_frame, keyboard_input, failed, autofill) = {
+        let (has_frame, keyboard_input, failed, autofill, pointer) = {
             let visual = measuring.borrow();
             let current = visual.target.as_ref() == Some(&target);
             let frame = visual.frame.as_ref().filter(|_| current);
@@ -1169,6 +1241,13 @@ impl WorkspaceCanvas {
                     .map(|((offer, bounds), demand)| {
                         self.render_autofill(offer, bounds, demand, cx)
                     }),
+                visual
+                    .agent
+                    .and_then(|agent| agent.at)
+                    .zip(visual.page_bounds)
+                    .zip(visual.demand.as_ref())
+                    .filter(|_| frame.is_some())
+                    .map(|((at, bounds), demand)| agent_pointer(at, bounds, demand, cx)),
             )
         };
         let had_failure = measuring.borrow().unavailable;
@@ -1517,6 +1596,7 @@ impl WorkspaceCanvas {
                 .absolute()
                 .inset_0(),
             )
+            .children(pointer)
             .children(autofill)
             .children(asked)
             .into_any_element()

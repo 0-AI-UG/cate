@@ -16,6 +16,7 @@ use cate_model::{
 };
 use cate_protocol::{
     browser_data_rpc::PageOperationOutcome,
+    browser_data_rpc::PageOperationResult,
     browser_host::{
         MAX_PAGE_FILES, MAX_PAGE_FILES_BYTES, MAX_PAGE_MOUSE_EVENTS, MAX_PAGE_SCALE_MILLIS,
         MAX_PAGE_SCROLL_DELTA, MAX_RETAINED_PAGE_SLOTS, MIN_PAGE_SCALE_MILLIS, OpenedPage,
@@ -140,6 +141,11 @@ pub(in crate::native_ui) enum BrowserUpdate {
         demand: BrowserCanvasDemand,
         outcome: PdfInteractionOutcome,
     },
+    /// An agent acted on the page, with its pointer there if it has a place.
+    Agent {
+        demand: BrowserCanvasDemand,
+        at: Option<(u16, u16)>,
+    },
     Autofill {
         demand: BrowserCanvasDemand,
         offer: AutofillOffer,
@@ -242,7 +248,7 @@ pub(super) struct BrowserPages {
     /// Settled page operations waiting to be reported.
     reports: Vec<(u64, PageOperationOutcome)>,
     /// Results of reading page operations waiting to be reported.
-    answers: Vec<(u64, cate_protocol::browser_data_rpc::PageOperationResult)>,
+    answers: Vec<(u64, PageOperationResult)>,
 }
 
 /// A page that another one opened, for the tab that will show it.
@@ -285,6 +291,8 @@ struct PageWork {
     navigation: Option<Navigation>,
     title: Option<(PagePull, String)>,
     driven: Option<driven::DrivenInput>,
+    /// The operation given to the page, until its job ends.
+    watched: Option<Arc<driven::Watched>>,
     automation_draw_until: Option<Instant>,
     /// The page went elsewhere, so it loads even if nobody sees it.
     arriving: bool,
@@ -318,7 +326,7 @@ pub(super) enum JobOutcome {
     /// history step or reload.
     Driven(u64, PageScrollOutcome, bool),
     /// A semantic page operation's result (snapshot, find, click by id...).
-    Answered(u64, cate_protocol::browser_data_rpc::PageOperationResult),
+    Answered(u64, PageOperationResult),
     /// What the pages of this host save, with its news they belong to.
     Downloads(
         (u64, u64),
@@ -1310,6 +1318,9 @@ impl BrowserPages {
         let Some(url) = self.input_url(connection, current, &demand) else {
             return;
         };
+        if matches!(event.action, PageMouseAction::Down(_)) {
+            self.taken_over(&demand.panel);
+        }
         if let Some(work) = self.pages.get_mut(&demand.panel) {
             if matches!(event.action, PageMouseAction::Down(_)) {
                 work.autofill_offer = None;
@@ -1424,6 +1435,7 @@ impl BrowserPages {
         let Some(url) = self.input_url(connection, current, &demand) else {
             return;
         };
+        self.taken_over(&demand.panel);
         if let Some(work) = self.pages.get_mut(&demand.panel) {
             work.inputs += 1;
             QueuedKey {
@@ -2031,6 +2043,9 @@ impl BrowserPages {
                         self.retire(connection);
                     }
                     Ok(JobOutcome::Driven(id, outcome, navigates)) => {
+                        if outcome == PageScrollOutcome::Applied && !navigates {
+                            self.show_agent(demand, updates).await;
+                        }
                         self.reports.push((id, driven::report(outcome)));
                         if let Some(demand) = demand
                             && let Some(work) = self.pages.get_mut(&demand.panel)
@@ -2050,6 +2065,9 @@ impl BrowserPages {
                         }
                     }
                     Ok(JobOutcome::Answered(id, result)) => {
+                        if matches!(result, PageOperationResult::Done { .. }) {
+                            self.show_agent(demand, updates).await;
+                        }
                         self.answers.push((id, result));
                         // A click, fill or selection may change the page.
                         if let Some(demand) = demand
@@ -2333,6 +2351,27 @@ impl BrowserPages {
                 .send(BrowserUpdate::Autofill {
                     demand: demand.clone(),
                     offer,
+                })
+                .await;
+        }
+    }
+
+    /// Tells the window where the agent's operation on this page went.
+    async fn show_agent(
+        &mut self,
+        demand: Option<&BrowserCanvasDemand>,
+        updates: Option<&mpsc::Sender<BrowserUpdate>>,
+    ) {
+        let watched = demand
+            .and_then(|demand| self.pages.get_mut(&demand.panel))
+            .and_then(|work| work.watched.take());
+        if let (Some(demand), Some(watched), Some(updates)) = (demand, watched, updates)
+            && watched.acts
+        {
+            let _ = updates
+                .send(BrowserUpdate::Agent {
+                    demand: demand.clone(),
+                    at: watched.pointed(),
                 })
                 .await;
         }

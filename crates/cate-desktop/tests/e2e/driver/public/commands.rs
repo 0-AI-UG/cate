@@ -1,7 +1,7 @@
 //! Every `cate browser` command once, typed in a terminal, on a real page.
 
 use super::{Answer, Public};
-use std::fs;
+use std::{fs, time::Instant};
 
 const PAGE: &str = r#"<title>Commands</title>
 <style>body{margin:0;height:4000px}#pad{height:60px;background:#ccc}</style>
@@ -171,4 +171,48 @@ fn each_command_of_an_agent_works_on_a_real_page() {
     public.does("tab close t2", "closed");
     let left = public.does("tab list", "*t1");
     assert!(!left.contains("t2"), "{left}");
+}
+
+#[test]
+fn an_agent_shows_its_pointer_and_stops_when_the_person_uses_the_page() {
+    let mut public = Public::open("public-takeover", &["agent.example"], |_| {
+        Answer::Page(PAGE.into())
+    });
+    public.open_reader();
+    public.app.click("AXTextField", "Web address");
+    public
+        .app
+        .wait_for("the address to take the keyboard", |app| {
+            app.find("AXTextField", "Web address")
+                .filter(|address| address.focused)
+        });
+    public.go_to("http://agent.example/");
+    public.read("Press me");
+    assert!(public.app.find("AXImage", "Agent pointer").is_none());
+    // Reading the page moves no pointer.
+    public.does("click --role button --name 'Press me'", "accepted");
+    public.app.wait_element("AXImage", "Agent pointer");
+
+    public.run(
+        "(\"$CATE\" browser wait --text never-there --timeout 8000; echo \"exit $?\") \
+         > \"$HOME/waited\" 2>&1 &\n",
+    );
+    let waited = public.app.fixture.root().join("home/waited");
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert_eq!(fs::read_to_string(&waited).unwrap_or_default(), "");
+    let clicked = Instant::now();
+    public.app.click("AXGroup", "Browser page");
+    let said = public.app.wait_for("the agent's wait to end", |_| {
+        fs::read_to_string(&waited)
+            .ok()
+            .filter(|said| said.contains("exit "))
+    });
+    assert!(said.contains("preempted-by-user"), "{said}");
+    assert!(clicked.elapsed().as_secs() < 5, "{said}");
+    public.app.wait_for("the pointer to leave", |app| {
+        app.find("AXImage", "Agent pointer").is_none().then_some(())
+    });
+    // What the agent does next works again.
+    public.does("click --role button --name 'Press me'", "accepted");
+    public.app.wait_element("AXImage", "Agent pointer");
 }

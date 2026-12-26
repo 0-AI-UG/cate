@@ -7,6 +7,7 @@ use cate_desktop::{
     DesktopBrowserPageSource, DesktopWorkspaceConnection, FrameDemand, PageLaunch,
     PageScrollOutcome,
 };
+use cate_model::PanelId;
 use cate_protocol::{
     browser_data_rpc::{
         DrivenPage, DrivenPages, MAX_DRIVEN_PAGES, PageAction, PageOperationOutcome,
@@ -16,7 +17,14 @@ use cate_protocol::{
         MAX_PAGE_KEY_TEXT_BYTES, PageDownload, PageDownloadState, PageHistoryDirection, PageKey,
     },
 };
-use std::{io, sync::Arc, time::Duration};
+use std::{
+    io,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 use tokio::time::{Instant, timeout, timeout_at};
 
 /// How long an operation waits for its page to be drawn.
@@ -24,7 +32,59 @@ const DRAWN_WAIT: Duration = Duration::from_secs(3);
 const UPLOAD_PREPARE_TIMEOUT: Duration = Duration::from_secs(6);
 const UPLOAD_ACTION_TIMEOUT: Duration = Duration::from_secs(9);
 
+/// What the window and a running operation know of each other.
+#[derive(Default)]
+pub(super) struct Watched {
+    /// The person clicked or typed in the page since the operation was given.
+    taken: AtomicBool,
+    /// Where the agent's pointer went last.
+    at: Mutex<Option<(u16, u16)>>,
+    /// The operation does something, rather than read the page.
+    pub acts: bool,
+}
+
+impl Watched {
+    fn new(action: &PageAction) -> Self {
+        Self {
+            acts: matches!(
+                action,
+                PageAction::Click { .. }
+                    | PageAction::ClickElement { .. }
+                    | PageAction::Type { .. }
+                    | PageAction::Press { .. }
+                    | PageAction::Fill { .. }
+                    | PageAction::Hover { .. }
+                    | PageAction::Check { .. }
+                    | PageAction::Select { .. }
+                    | PageAction::Drag { .. }
+                    | PageAction::Scroll { .. }
+                    | PageAction::SelectText { .. }
+                    | PageAction::Upload { .. }
+            ),
+            ..Self::default()
+        }
+    }
+
+    pub fn taken(&self) -> bool {
+        self.taken.load(Ordering::Relaxed)
+    }
+
+    pub fn point(&self, at: (u16, u16)) {
+        *self.at.lock().unwrap_or_else(PoisonError::into_inner) = Some(at);
+    }
+
+    pub fn pointed(&self) -> Option<(u16, u16)> {
+        *self.at.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// What an operation answers once the person used its page.
+pub(super) fn preempted() -> PageOperationResult {
+    super::semantic::failed("browser-action-preempted-by-user: the person is using the page")
+}
+
 pub(super) struct DrivenInput {
+    watched: Arc<Watched>,
     pub id: u64,
     pub demand: BrowserCanvasDemand,
     pub url: String,
@@ -41,6 +101,25 @@ struct PreparedUpload {
 }
 
 impl BrowserPages {
+    /// The person clicked or typed in the page of `panel`: what an agent is
+    /// doing there stops, and what waits for it is not started.
+    pub(super) fn taken_over(&mut self, panel: &PanelId) {
+        if let Some(work) = self.pages.get_mut(panel) {
+            if let Some(watched) = &work.watched {
+                watched.taken.store(true, Ordering::Relaxed);
+            }
+            if let Some(driven) = work.driven.take() {
+                self.answers.push((driven.id, preempted()));
+            }
+        }
+        for (operation, _) in self
+            .held
+            .extract_if(.., |(held, _)| &held.page.panel == panel)
+        {
+            self.answers.push((operation.id, preempted()));
+        }
+    }
+
     /// Declare the shown web pages and take the operations routed to them.
     /// While a PDF preview is open there are none.
     pub(super) async fn route_operations(
@@ -233,6 +312,10 @@ impl PageWork {
             }
             _ => {}
         }
+        let watched = Arc::new(Watched::new(&action));
+        if let PageAction::Click { at, .. } = &action {
+            watched.point((at.x, at.y));
+        }
         self.driven = Some(DrivenInput {
             id,
             demand: demand.clone(),
@@ -241,7 +324,9 @@ impl PageWork {
             upload: None,
             clipboard: AgentClipboard::default(),
             local: false,
+            watched: Arc::clone(&watched),
         });
+        self.watched = Some(watched);
         None
     }
 
@@ -253,7 +338,26 @@ impl PageWork {
         launch: PageLaunch,
         generation: u64,
     ) -> Option<(BrowserCanvasDemand, u64, ScheduledInput)> {
+        let watched = Arc::clone(&self.driven.as_ref()?.watched);
+        let (demand, id, task) = self.operation_job(source, launch, generation)?;
+        let task = async move {
+            let outcome = task.await?;
+            Ok(match watched.taken() {
+                true => JobOutcome::Answered(id, preempted()),
+                false => outcome,
+            })
+        };
+        Some((demand, id, Box::pin(task)))
+    }
+
+    fn operation_job(
+        &mut self,
+        source: Arc<DesktopBrowserPageSource>,
+        launch: PageLaunch,
+        generation: u64,
+    ) -> Option<(BrowserCanvasDemand, u64, ScheduledInput)> {
         let driven = self.driven.take()?;
+        let watched = Arc::clone(&driven.watched);
         let frame = driven.demand.frame(generation);
         if let PageAction::Download { url } = &driven.action {
             let (id, wanted) = (driven.id, download_address(&driven.url, url.as_deref()));
@@ -301,8 +405,8 @@ impl PageWork {
                             &frame,
                             action,
                             upload.files,
-                            width,
-                            height,
+                            (width, height),
+                            &watched,
                         ),
                     )
                     .await
@@ -311,8 +415,10 @@ impl PageWork {
                         Err(_) => Ok(super::semantic::failed("the file chooser timed out")),
                     },
                     None => {
-                        super::semantic::run(&source, &launch, &frame, action, width, height)
-                            .await?
+                        super::semantic::run(
+                            &source, &launch, &frame, action, width, height, &watched,
+                        )
+                        .await?
                     }
                 };
                 Ok(match answer {
@@ -343,7 +449,7 @@ impl PageWork {
         let navigates = step.is_some();
         let (action, clipboard) = (driven.action, driven.clipboard);
         let task = async move {
-            let outcome = run(&source, &launch, &frame, action, &clipboard).await?;
+            let outcome = run(&source, &launch, &frame, action, &clipboard, &watched).await?;
             Ok(JobOutcome::Driven(driven.id, outcome, navigates))
         };
         Some((driven.demand, driven.id, Box::pin(task)))
@@ -359,6 +465,7 @@ async fn run(
     frame: &FrameDemand,
     action: PageAction,
     clipboard: &AgentClipboard,
+    watched: &Watched,
 ) -> io::Result<PageScrollOutcome> {
     match action {
         PageAction::Back => {
@@ -373,11 +480,14 @@ async fn run(
         }
         PageAction::Reload => source.reload(launch, frame).await,
         PageAction::Click { at, options } => {
-            super::semantic::click(source, launch, frame, (at.x, at.y), options).await
+            super::semantic::click(source, launch, frame, (at.x, at.y), options, watched).await
         }
         PageAction::Press { press: key } => press(source, launch, frame, key, clipboard).await,
         PageAction::Type { text } => {
             for chunk in chunks(&text) {
+                if watched.taken() {
+                    return Ok(PageScrollOutcome::Busy);
+                }
                 let outcome = source
                     .key(launch, frame, PageKey::Text(chunk.to_owned()))
                     .await?;
@@ -430,7 +540,6 @@ pub(super) fn chunks(text: &str) -> Vec<&str> {
 mod tests {
     use super::super::PullOutcome;
     use super::*;
-    use cate_model::PanelId;
     use cate_protocol::browser_data_rpc::PagePoint;
     use tokio::time::Instant;
 
