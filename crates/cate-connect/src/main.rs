@@ -39,7 +39,9 @@
 //! - Everything else is in memory. After a restart workspaces register again within seconds and open relayed connections
 //!   are made again.
 //! - One instance only: registrations are not shared between instances.
-//! - `GET /healthz` on port 8080 answers 200, and 503 while the service stops. Keep the port inside the platform.
+//! - `GET /healthz` on port 8080 answers 200, and 503 while the service stops.
+//! - The pairing link is `https://<host>/pair#<code>`. For it to work, an HTTPS proxy for the host forwards `/pair` and
+//!   `/.well-known/apple-app-site-association` to port 8080. The code is in the fragment and never reaches the service.
 //! - SIGTERM stops it: no new connections, open ones end at their next pause, the rest after the drain time.
 //!
 //! # Beside the service of the Electron app
@@ -52,7 +54,8 @@
 //! - The two services do not understand each other, and neither do their apps: a device with the Electron app cannot join
 //!   through this service, nor the other way round.
 //! - Never give it the other service's volume, domain or environment. Both read variables that start with `CATE_CONNECT_`,
-//!   with different meanings, and both answer HTTP on port 8080 inside their container, so do not publish that port here.
+//!   with different meanings, and both answer HTTP on port 8080 inside their container, so do not publish that port
+//!   directly; only the pairing link's two paths go to it.
 //!
 //! # Settings
 //!
@@ -62,7 +65,8 @@
 //! | `CATE_CONNECT_HOST` | `0.0.0.0` | address to listen on |
 //! | `CATE_CONNECT_RENDEZVOUS_PORT` | 7443 | |
 //! | `CATE_CONNECT_RELAY_PORT` | 7444 | |
-//! | `CATE_CONNECT_HTTP_PORT` | 8080 | health check |
+//! | `CATE_CONNECT_HTTP_PORT` | 8080 | health check and the pairing link |
+//! | `CATE_CONNECT_APPLE_TEAM_ID` | none | team that signs the phone app, for the association file |
 //! | `CATE_CONNECT_MAX_CONNECTIONS` | 8192 | open rendezvous connections |
 //! | `CATE_CONNECT_MAX_REGISTRATIONS` | 8192 | shared workspaces |
 //! | `CATE_CONNECT_MAX_SESSIONS` | 512 | relayed connections |

@@ -459,12 +459,7 @@ fn open_detached(
     cx.open_window(options, |window, cx| {
         cx.new(|cx| {
             // Moves redraw the window, which records where it now is.
-            let mut subscriptions = vec![
-                cx.observe_window_bounds(window, |_, _, cx| cx.notify()),
-                cx.observe_window_activation(window, |_, _, cx| {
-                    crate::native_ui::app_attention::update(cx)
-                }),
-            ];
+            let mut subscriptions = vec![cx.observe_window_bounds(window, |_, _, cx| cx.notify())];
             if let Some(entity) = canvas.upgrade() {
                 subscriptions.push(cx.observe(&entity, |_, _, cx| cx.notify()));
                 subscriptions.push(cx.observe_release_in(&entity, window, |_, _, window, _| {

@@ -808,7 +808,12 @@ mod tests {
             .unwrap();
         drop(lease);
         let pin = DirectPairingPin::capture(&directory).unwrap();
-        assert!(history.remember_direct(scope, None, pin, true).await.unwrap());
+        assert!(
+            history
+                .remember_direct(scope, None, pin, true)
+                .await
+                .unwrap()
+        );
         DesktopWorkspace::Direct {
             scope,
             workspace: None,
@@ -1197,7 +1202,10 @@ mod tests {
         // A peer's text is not kept when it cannot be shown, nor for a
         // workspace this device does not list or names itself.
         assert!(history.remember_computer(&shared, "a\nb").await.is_err());
-        let unlisted = DesktopWorkspace::Direct { scope: [9; 32], workspace: None };
+        let unlisted = DesktopWorkspace::Direct {
+            scope: [9; 32],
+            workspace: None,
+        };
         assert!(!history.remember_computer(&unlisted, "x").await.unwrap());
         let local = DesktopWorkspace::Local(fixture.root().join("a"));
         assert!(history.remember_computer(&local, "x").await.is_err());

@@ -64,6 +64,7 @@ targets:
           # Cargo builds its own host tools: Xcode's SDK settings must not leak in.
           cd "$SRCROOT/.." && env -i HOME="$HOME" PATH="$HOME/.cargo/bin:/usr/bin:/bin" \
             CARGO_TARGET_DIR="$out" IPHONEOS_DEPLOYMENT_TARGET="$IPHONEOS_DEPLOYMENT_TARGET" \
+            CATE_CONNECT_SERVICE="${CATE_CONNECT_SERVICE:-}" \
             cargo build --locked -p cate-mobile --lib --target "$target" $flag
           mkdir -p "$BUILT_PRODUCTS_DIR"
           cp "$out/$target/$profile/libcate_mobile.a" "$BUILT_PRODUCTS_DIR/"
@@ -101,10 +102,10 @@ targets:
           - CFBundleURLName: com.cate.beta.pair
             CFBundleURLSchemes:
               - cate-beta
-        # Same network: the LAN WebSocket and mDNS `_cate._tcp`.
+        # Same network: the direct connection and mDNS `_cate-direct._udp`.
         NSLocalNetworkUsageDescription: Cate connects to your computers on this network.
         NSBonjourServices:
-          - _cate._tcp
+          - _cate-direct._udp
         # Runtimes are reached over TLS between pinned keys.
         # Browser panels load any page the session names, http:// included.
         NSAppTransportSecurity:

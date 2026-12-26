@@ -227,7 +227,10 @@ async fn browser_surfaces_share_one_workspace_and_retire_only_the_replaced_deman
 #[test]
 fn identical_browser_panel_ids_keep_their_own_workspace_and_attachment_scope() {
     let local = DesktopWorkspace::Local("/private/local-browser-fixture".into());
-    let paired = DesktopWorkspace::Direct { scope: [42; 32], workspace: None };
+    let paired = DesktopWorkspace::Direct {
+        scope: [42; 32],
+        workspace: None,
+    };
     let panel = PanelId::new("same-browser-panel").unwrap();
     let local_surface = BrowserCanvasDemand {
         attachment: 7,

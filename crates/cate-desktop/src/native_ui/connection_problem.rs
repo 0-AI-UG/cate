@@ -220,7 +220,10 @@ mod tests {
     }
 
     fn paired() -> DesktopWorkspace {
-        DesktopWorkspace::Direct { scope: [7; 32], workspace: None }
+        DesktopWorkspace::Direct {
+            scope: [7; 32],
+            workspace: None,
+        }
     }
 
     #[test]

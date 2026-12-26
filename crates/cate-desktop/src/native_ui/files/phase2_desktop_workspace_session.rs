@@ -176,7 +176,10 @@ fn file(path: &str) -> FilePath {
 async fn paired_files_use_the_admitted_runtime_path_for_copy_and_drops() {
     let workspace = Workspace::start(&[("notes.txt", b"base\n")]).await;
     let (mut client, mut files) = workspace.open(true).await;
-    let paired = DesktopWorkspace::Direct { scope: [12; 32], workspace: None };
+    let paired = DesktopWorkspace::Direct {
+        scope: [12; 32],
+        workspace: None,
+    };
     files.show_root(&paired);
     let FilesScreen::Browse(before) = files.screen() else {
         unreachable!()

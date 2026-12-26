@@ -4,13 +4,13 @@ use super::saved_passwords::{SavedPasswordsIntent, SavedPasswordsOwner, SavedPas
 use super::settings;
 use super::skills::{SkillsIntent, SkillsOwner, SkillsScreen};
 use super::ssh_prompt;
+use super::workspace_list::{self, WorkspaceHistory};
 use super::workspace_power::{PowerIntent, PowerScreen, WorkspacePower};
 use super::workspace_settings::{
     WorkspaceSettingsIntent, WorkspaceSettingsOwner, WorkspaceSettingsScreen,
 };
 use super::workspace_share::{ShareIntent, ShareScreen, WorkspaceShare};
 use super::workspace_usage::{UsageIntent, UsageScreen, WorkspaceUsage};
-use super::workspace_list::{self, WorkspaceHistory};
 use super::{
     browser_downloads::DownloadAction,
     browser_session::{AddressSuggestion, BrowserBookmarkTarget, BrowserData, BrowserSession},
@@ -222,8 +222,7 @@ pub(super) enum Request {
         workspaces: Option<Vec<DesktopWorkspace>>,
         answer: tokio::sync::oneshot::Sender<Vec<super::leaving::StoppingWorkspace>>,
     },
-    /// A running workspace that no window need show: one on this machine the
-    /// sidebar does not list, or the one a refused folder overlaps.
+    /// The running workspace a refused folder overlaps, to close it.
     Running {
         workspace: DesktopWorkspace,
         intent: RunningIntent,
@@ -718,8 +717,6 @@ pub(super) const STOPPED_STATUS: &str = "Workspace stopped";
 #[derive(Clone)]
 pub(super) struct Snapshot {
     pub history: WorkspaceHistory,
-    /// The folders of the workspaces running on this machine.
-    pub running: Vec<PathBuf>,
     /// Concrete aliases discovered from the device's SSH config.
     pub ssh_config_hosts: Arc<[SshTarget]>,
     pub screen: Screen,
@@ -771,7 +768,6 @@ impl Snapshot {
         Self {
             history: WorkspaceHistory::default(),
             ssh_config_hosts: Arc::default(),
-            running: Vec::new(),
             screen: Screen::Starting,
             notice: None,
             ssh_prompt: None,
@@ -1083,7 +1079,6 @@ pub(super) struct Worker {
     pub shutdown: watch::Sender<bool>,
     pub finished: watch::Receiver<bool>,
     pub terminal_palette: watch::Sender<LaunchPalette>,
-    pub attention: super::app_attention::AppAttention,
     /// Client-local work every window holds while quitting would cut it off.
     pub quit_blockers: super::quit_blockers::QuitBlockers,
     pub thread: JoinHandle<io::Result<()>>,
@@ -1093,13 +1088,11 @@ impl Worker {
     pub fn start() -> io::Result<Self> {
         let (shutdown, closing) = watch::channel(false);
         let quit_blockers = super::quit_blockers::QuitBlockers::default();
-        let attention = super::app_attention::AppAttention::default();
         let shared = windows::DriverShared {
             ssh_launcher: settings::ssh_launcher()?,
             ssh_helper: std::env::current_exe()?,
             ssh_prompt_root: settings::ssh_prompt_root()?,
             closing,
-            in_front: attention.in_front(),
             quit_blockers: quit_blockers.clone(),
         };
         let (opener, mut opened) = mpsc::unbounded_channel();
@@ -1135,7 +1128,6 @@ impl Worker {
             shutdown,
             finished,
             terminal_palette,
-            attention,
             quit_blockers,
             thread,
         })
@@ -1286,7 +1278,7 @@ struct Owner {
 impl Owner {
     #[cfg(test)]
     async fn drive(&mut self, workspaces: &DesktopWorkspaces) -> io::Result<()> {
-        self.drive_with_browser_updates(workspaces, None, None, watch::channel(true).1)
+        self.drive_with_browser_updates(workspaces, None, None)
             .await
     }
 
@@ -1295,23 +1287,16 @@ impl Owner {
         workspaces: &DesktopWorkspaces,
         browser_updates: Option<mpsc::Sender<BrowserUpdate>>,
         terminal_palette: Option<watch::Receiver<LaunchPalette>>,
-        in_front: watch::Receiver<bool>,
     ) -> io::Result<()> {
         let observe = observe_device_settings(workspaces, self.updates.clone());
         let mut open = KeptWorkspaces::new(workspaces.connection_hints().clone());
         let kept = kept::observe(open.subscribe(), self.updates.clone());
-        let running = workspace_activity::observe_running(
-            workspaces.running_here(),
-            self.updates.clone(),
-            in_front,
-        );
         let reconnect =
             kept::reconnect_running(open.connections(), workspaces, self.updates.subscribe());
         let result = tokio::select! {
             result = self.drive_screens(workspaces, browser_updates, terminal_palette, &mut open) => result,
             never = observe => match never {},
             never = kept => match never {},
-            never = running => match never {},
             never = reconnect => match never {},
         };
         result.and(open.finish(self.quit_blockers.restarting()).await)
@@ -4549,7 +4534,7 @@ impl Owner {
         order: &[DesktopWorkspace],
     ) -> io::Result<()> {
         // The computers' lists keep the order of their rows.
-        let ids: std::collections::HashMap<_, _> = workspaces
+        let ids: Vec<_> = workspaces
             .computers()
             .sidebar("")
             .into_iter()
@@ -4558,7 +4543,8 @@ impl Owner {
             .collect();
         let listed: Vec<String> = order
             .iter()
-            .filter_map(|workspace| ids.get(workspace).cloned())
+            .filter_map(|workspace| ids.iter().find(|(listed, _)| listed == workspace))
+            .map(|(_, id)| id.clone())
             .collect();
         if !listed.is_empty() {
             workspaces

@@ -18,6 +18,9 @@ pub struct ServiceConfig {
     /// Absolute. Holds the service key and nothing else.
     pub data_dir: PathBuf,
     pub limits: Limits,
+    /// The Apple team that signs the phone app. Without it the service
+    /// serves no association file, and the app claims no links.
+    pub apple_team: Option<String>,
 }
 
 const DEFAULT_GRACE_SECONDS: u16 = 20;
@@ -32,6 +35,7 @@ impl ServiceConfig {
             http: free,
             data_dir,
             limits: Limits::default(),
+            apple_team: None,
         }
     }
 
@@ -74,12 +78,26 @@ impl ServiceConfig {
             * 1024.0;
         limits.bytes_per_key = Rate::new(kib * 4.0, kib);
         limits.bytes_per_address = Rate::new(kib * 8.0, kib * 2.0);
+        let apple_team = match get("CATE_CONNECT_APPLE_TEAM_ID") {
+            Some(team) => Some(
+                Some(team.trim().to_owned())
+                    .filter(|team| {
+                        team.len() == 10
+                            && team
+                                .bytes()
+                                .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+                    })
+                    .ok_or_else(|| invalid("CATE_CONNECT_APPLE_TEAM_ID"))?,
+            ),
+            None => None,
+        };
         let config = Self {
             rendezvous: port("CATE_CONNECT_RENDEZVOUS_PORT", 7443)?,
             relay: port("CATE_CONNECT_RELAY_PORT", 7444)?,
             http: port("CATE_CONNECT_HTTP_PORT", 8080)?,
             data_dir,
             limits,
+            apple_team,
         };
         let grace = number("CATE_CONNECT_DRAIN_SECONDS", DEFAULT_GRACE_SECONDS)?;
         Ok((config, Duration::from_secs(grace.into())))
@@ -133,6 +151,7 @@ mod tests {
             ("CATE_CONNECT_RELAY_PORT", "70000"),
             ("CATE_CONNECT_HOST", "nowhere"),
             ("CATE_CONNECT_MAX_SESSIONS", "0"),
+            ("CATE_CONNECT_APPLE_TEAM_ID", "a team"),
         ] {
             let error = load(&[data, (name, value)]).unwrap_err();
             assert_eq!(error.to_string(), format!("invalid {name}"));

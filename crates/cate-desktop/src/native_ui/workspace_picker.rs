@@ -690,11 +690,14 @@ impl WorkspacesView {
                     let next = self
                         .shown_workspace()
                         .and_then(|shown| next_after_close(listed, shown, &closing));
-                    self.request(Request::CloseWorkspaces {
-                        closing,
-                        next,
-                        remove: false,
-                    }, cx);
+                    self.request(
+                        Request::CloseWorkspaces {
+                            closing,
+                            next,
+                            remove: false,
+                        },
+                        cx,
+                    );
                 }
                 let forget = SavedWorkspaceAction::Forget;
                 self.request(Request::SavedWorkspace(workspace, forget), cx);

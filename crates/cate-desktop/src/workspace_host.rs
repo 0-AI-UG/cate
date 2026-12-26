@@ -15,12 +15,10 @@ use cate_foundation::{
     paths::{DataPaths, WorkspacePaths},
 };
 use cate_model::EpochId;
-use cate_protocol::{
-    ClientDeclaration, Message, Reply, RpcErrorCode, RpcMethod, VersionInfo, runtime_rpc as rpc,
-};
+use cate_protocol::{ClientDeclaration, VersionInfo, runtime_rpc as rpc};
 use cate_transport::{
-    Frame, FrameReader, FrameWriter, LocalAddress, LocalLaunchSlot, NegotiatedConnection,
-    connect_local, connect_or_launch_local, probe_local_runtime,
+    LocalAddress, LocalLaunchSlot, NegotiatedConnection, connect_local, connect_or_launch_local,
+    probe_local_runtime,
 };
 use std::{
     collections::BTreeMap,
@@ -32,11 +30,7 @@ use std::{
     sync::{Arc, Mutex, Weak},
     time::Duration,
 };
-use tokio::{
-    io::{AsyncRead, AsyncWrite},
-    sync::Mutex as AsyncMutex,
-    time::Instant,
-};
+use tokio::{sync::Mutex as AsyncMutex, time::Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IdleUpdateProgress {
@@ -756,47 +750,7 @@ fn socket_identity(endpoint: &Path) -> io::Result<Option<SocketIdentity>> {
     }
 }
 
-pub(crate) async fn repair_call<M: RpcMethod>(
-    read: &mut FrameReader<impl AsyncRead + Unpin>,
-    write: &mut FrameWriter<impl AsyncWrite + Unpin>,
-    id: u64,
-    params: &M::Params,
-) -> io::Result<Option<M::Output>> {
-    let request = Frame::Control(M::request(id, params).map_err(io::Error::other)?);
-    tokio::time::timeout(
-        Duration::from_millis(u64::from(M::SPEC.timeout_ms)),
-        async {
-            write.enqueue(&request)?;
-            write.flush().await?;
-            let Some(Frame::Control(Message::Response {
-                id: response,
-                reply,
-            })) = read.next_frame().await?
-            else {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "runtime repair reply missing",
-                ));
-            };
-            if response != id {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "unexpected runtime repair reply ID",
-                ));
-            }
-            match reply {
-                Reply::Ok(value) => M::decode_output(value).map(Some).map_err(io::Error::other),
-                Reply::Error(error) if error.code == RpcErrorCode::MethodNotFound => Ok(None),
-                Reply::Error(error) => Err(io::Error::other(format!(
-                    "runtime repair refused: {:?}",
-                    error.code
-                ))),
-            }
-        },
-    )
-    .await
-    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "runtime repair reply deadline"))?
-}
+pub(crate) use cate_transport::call_method as repair_call;
 
 #[cfg(test)]
 mod tests {

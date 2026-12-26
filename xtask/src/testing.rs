@@ -542,9 +542,17 @@ pub(crate) fn native_fixtures(
     let mut executables = binaries(
         command,
         Some("cate-test-fixture"),
-        &["cate-engine", "cate-cli"],
-        &["cate-engine", "cate"],
+        &["cate-engine", "cate-cli", "cate-connect"],
+        &["cate-engine", "cate", "cate-connect"],
     )?;
+    fixture_env.insert(
+        "CATE_TEST_CONNECT",
+        preserve_fixture(
+            executables
+                .remove("cate-connect")
+                .ok_or("Cargo did not report a Cate Connect executable")?,
+        )?,
+    );
     fixture_env.insert(
         "CATE_TEST_ENGINE",
         preserve_fixture(

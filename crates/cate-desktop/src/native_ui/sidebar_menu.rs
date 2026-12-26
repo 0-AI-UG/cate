@@ -105,9 +105,15 @@ impl WorkspaceCommand {
         panels: bool,
         changeable: bool,
     ) -> bool {
-        workspace_items(true, true, working_directory(workspace).is_some(), panels, changeable)
-            .concat()
-            .contains(&(self.item(), true))
+        workspace_items(
+            true,
+            true,
+            working_directory(workspace).is_some(),
+            panels,
+            changeable,
+        )
+        .concat()
+        .contains(&(self.item(), true))
     }
 }
 

@@ -709,7 +709,7 @@ impl WorkspacesView {
                     }),
             )
             .children(self.row_status(workspace, cx))
-                        .children(self.presence_spot(index, workspace, cx))
+            .children(self.presence_spot(index, workspace, cx))
             .child(more_button(index, workspace, cx))
             .into_any_element()
     }

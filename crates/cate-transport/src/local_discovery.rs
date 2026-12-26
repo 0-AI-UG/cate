@@ -1,6 +1,6 @@
 //! Native Bonjour publication and untrusted Direct address discovery.
 
-use sha2::{Digest, Sha256};
+use crate::discovery_hint;
 use std::{
     io,
     net::{IpAddr, SocketAddr, SocketAddrV6},
@@ -220,15 +220,6 @@ fn endpoint(address: &str, port: NonZeroU16) -> io::Result<SocketAddr> {
 
 fn invalid_event() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "invalid Bonjour helper event")
-}
-
-fn discovery_hint(runtime_pin: &[u8; 44]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    Sha256::digest(runtime_pin)
-        .iter()
-        .flat_map(|byte| [HEX[usize::from(byte >> 4)], HEX[usize::from(byte & 15)]])
-        .map(char::from)
-        .collect()
 }
 
 #[cfg(test)]

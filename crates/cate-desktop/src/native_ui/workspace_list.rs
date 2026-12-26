@@ -49,7 +49,11 @@ impl WorkspaceHistory {
         };
         for one in &self.sidebar {
             if one.computer.live || !one.workspaces.is_empty() {
-                listed.extend(one.workspaces.iter().map(|(workspace, _)| workspace.clone()));
+                listed.extend(
+                    one.workspaces
+                        .iter()
+                        .map(|(workspace, _)| workspace.clone()),
+                );
             } else {
                 listed.extend(stored(&one.computer.key));
             }

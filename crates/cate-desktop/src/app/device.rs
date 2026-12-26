@@ -910,7 +910,12 @@ impl DesktopWorkspaces {
         )
         .await?;
         self.history
-            .remember_direct(scope, endpoint.named().map(str::to_owned), pin.clone(), false)
+            .remember_direct(
+                scope,
+                endpoint.named().map(str::to_owned),
+                pin.clone(),
+                false,
+            )
             .await?;
         let key = self
             .computers

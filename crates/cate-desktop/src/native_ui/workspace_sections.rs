@@ -9,8 +9,8 @@ use super::{
     design::{self, ActiveCateTheme, At, Glyph, Tipped, metrics::TEXT_XS, ui_px},
     sidebar_menu::MenuTarget,
     worker::{BLOCKED_STATUS, Request, RunningIntent, STOPPED_STATUS, Screen},
-    workspace_list::{WorkspaceHistory, dropped_at},
     workspace_label,
+    workspace_list::{WorkspaceHistory, dropped_at},
 };
 use cate_client::{ComputerKind, ComputerState, ListedComputer, reachable, reconnecting};
 use cate_desktop::{DesktopWorkspace, OpenConnection, OpenWorkspace};
@@ -244,9 +244,7 @@ pub(super) fn groups(
             .is_some_and(|listed| listed.row.open);
         let held = connection(workspace);
         let computer = computers.first();
-        if computer
-            .is_none_or(|computer| reachable(open, held.as_ref(), computer, now))
-        {
+        if computer.is_none_or(|computer| reachable(open, held.as_ref(), computer, now)) {
             reached.push(index);
         } else {
             away.push(index);
@@ -491,11 +489,11 @@ impl WorkspacesView {
                 .text_size(ui_px(TEXT_XS))
                 .text_color(theme.text_muted)
                 .when_some(state.detail, |state, detail| state.tip(detail))
-                .children(state.busy.then(|| {
-                    Spinner::new()
-                        .with_size(px(11.0))
-                        .color(theme.text_muted)
-                }))
+                .children(
+                    state
+                        .busy
+                        .then(|| Spinner::new().with_size(px(11.0)).color(theme.text_muted)),
+                )
                 .child(label)
         });
         let menu = (!computer_actions(computer).is_empty()).then(|| {
@@ -514,14 +512,16 @@ impl WorkspacesView {
                 .group_hover(row.clone(), |button| button.opacity(1.0))
                 .cursor_pointer()
                 .child(design::icon(Glyph::Ellipsis).size(ui_px(13.0)))
-                .on_click(cx.listener(move |view, event: &gpui_kit::ClickEvent, window, cx| {
-                    view.open_sidebar_menu(
-                        target.clone(),
-                        At::Pointer(event.position()),
-                        window,
-                        cx,
-                    )
-                }))
+                .on_click(
+                    cx.listener(move |view, event: &gpui_kit::ClickEvent, window, cx| {
+                        view.open_sidebar_menu(
+                            target.clone(),
+                            At::Pointer(event.position()),
+                            window,
+                            cx,
+                        )
+                    }),
+                )
         });
         let target = MenuTarget::Computer(key);
         div()
@@ -560,16 +560,22 @@ impl WorkspacesView {
                 .strip_prefix("ssh:")
                 .and_then(|command| command.parse().ok())
                 .map(MachineTarget::Ssh),
-            ComputerKind::Wsl => computer.key.strip_prefix("wsl:").map(|distribution| {
-                MachineTarget::Wsl {
-                    distribution: distribution.to_owned(),
-                }
-            }),
+            ComputerKind::Wsl => {
+                computer
+                    .key
+                    .strip_prefix("wsl:")
+                    .map(|distribution| MachineTarget::Wsl {
+                        distribution: distribution.to_owned(),
+                    })
+            }
             ComputerKind::This | ComputerKind::Paired => None,
         };
         let name = SharedString::from(format!("Open a folder on {}", computer.name));
         div()
-            .id(SharedString::from(format!("computer-open-{}", computer.key)))
+            .id(SharedString::from(format!(
+                "computer-open-{}",
+                computer.key
+            )))
             .role(Role::Button)
             .aria_label(name)
             .mx_2()
@@ -742,10 +748,7 @@ mod tests {
         }
     }
 
-    fn history(
-        computers: Vec<ListedComputer>,
-        listed: Vec<DesktopWorkspace>,
-    ) -> WorkspaceHistory {
+    fn history(computers: Vec<ListedComputer>, listed: Vec<DesktopWorkspace>) -> WorkspaceHistory {
         WorkspaceHistory {
             sidebar: computers
                 .into_iter()
@@ -857,13 +860,19 @@ mod tests {
         };
         assert_eq!(said(Some(ComputerState::Connected)), None);
         assert_eq!(said(None), Some(("Not connected", false)));
-        assert_eq!(said(Some(ComputerState::Connecting)), Some(("Connecting", true)));
+        assert_eq!(
+            said(Some(ComputerState::Connecting)),
+            Some(("Connecting", true))
+        );
         assert_eq!(said(offline(Some(now))), Some(("Connecting", true)));
         assert_eq!(said(offline(None)), Some(("Offline", false)));
         assert_eq!(said(Some(ComputerState::Stopped)), Some(("Stopped", false)));
         assert_eq!(said(refused(true)), Some(("Not paired", false)));
         assert_eq!(said(refused(false)), Some(("Refused", false)));
-        assert_eq!(said(incompatible("0.0.1")), Some(("Needs an update", false)));
+        assert_eq!(
+            said(incompatible("0.0.1")),
+            Some(("Needs an update", false))
+        );
         assert_eq!(said(incompatible("999.0.0")), Some(("Update Cate", false)));
         let actions = |state| computer_actions(&computer("c", ComputerKind::Paired, state));
         assert_eq!(

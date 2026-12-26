@@ -239,7 +239,13 @@ fn a_dial_explanation_is_the_main_network_unreachable_message() {
     ));
     let problem = ConnectionProblem::from_open_error(&error).unwrap();
     assert!(matches!(problem, ConnectionProblem::Unreachable { .. }));
-    let view = describe(&problem, &DesktopWorkspace::Direct { scope: [7; 32], workspace: None });
+    let view = describe(
+        &problem,
+        &DesktopWorkspace::Direct {
+            scope: [7; 32],
+            workspace: None,
+        },
+    );
     assert_eq!(view.title, "Not reachable");
     assert_eq!(
         view.message, explanation,

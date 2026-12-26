@@ -287,8 +287,14 @@ fn the_sidebar_labels_ssh_and_wsl_workspaces_with_their_exact_machine() {
     assert_eq!(workspace_label(&ssh), "dev@buildbox: /srv/cate");
     assert_eq!(workspace_label(&wsl), "Ubuntu Dev: /srv/cate");
 
-    let first = DesktopWorkspace::Direct { scope: [0x12; 32], workspace: None };
-    let second = DesktopWorkspace::Direct { scope: [0x34; 32], workspace: None };
+    let first = DesktopWorkspace::Direct {
+        scope: [0x12; 32],
+        workspace: None,
+    };
+    let second = DesktopWorkspace::Direct {
+        scope: [0x34; 32],
+        workspace: None,
+    };
     assert_eq!(workspace_name(&first), "Direct workspace 12121212");
     assert_eq!(workspace_name(&second), "Direct workspace 34343434");
 }
@@ -300,7 +306,10 @@ fn a_sidebar_drag_stays_within_the_computer_of_its_row() {
 
     let cate = DesktopWorkspace::Local("/p/cate".into());
     let site = DesktopWorkspace::Local("/p/site".into());
-    let paired = DesktopWorkspace::Direct { scope: [0x42; 32], workspace: None };
+    let paired = DesktopWorkspace::Direct {
+        scope: [0x42; 32],
+        workspace: None,
+    };
     let listed = [cate.clone(), site.clone(), paired.clone()];
 
     assert_eq!(
@@ -319,7 +328,10 @@ fn sidebar_workspace_modifiers_build_the_same_selection_without_opening_a_row() 
 
     let cate = DesktopWorkspace::Local("/p/cate".into());
     let site = DesktopWorkspace::Local("/p/site".into());
-    let paired = DesktopWorkspace::Direct { scope: [0x42; 32], workspace: None };
+    let paired = DesktopWorkspace::Direct {
+        scope: [0x42; 32],
+        workspace: None,
+    };
     let listed = [cate.clone(), site.clone(), paired.clone()];
 
     for modifier in [

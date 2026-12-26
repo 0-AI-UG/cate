@@ -14,7 +14,10 @@ fn workspace() -> DesktopWorkspace {
 #[test]
 fn the_palette_marks_the_current_paired_workspace_and_indexes_the_local_root() {
     let local = workspace();
-    let paired = DesktopWorkspace::Direct { scope: [0x9a; 32], workspace: None };
+    let paired = DesktopWorkspace::Direct {
+        scope: [0x9a; 32],
+        workspace: None,
+    };
     let sections = sections(
         Views::default(),
         &paired,

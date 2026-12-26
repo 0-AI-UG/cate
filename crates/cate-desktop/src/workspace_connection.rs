@@ -28,9 +28,7 @@ const OPENING: Duration = Duration::from_secs(60);
 const TUNNEL_OPEN: Duration = Duration::from_secs(10);
 type Reader = NetworkReader;
 type Writer = NetworkWriter;
-pub(crate) use cate_transport::{
-    NO_WAY_THROUGH, NetworkWorkspaceEndpoint, SERVICE_FAILED, no_way, service_failure,
-};
+pub(crate) use cate_transport::NetworkWorkspaceEndpoint;
 
 /// A connection to the computer itself, which names no workspace.
 pub(crate) async fn computer_control(

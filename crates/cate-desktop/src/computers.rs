@@ -60,10 +60,9 @@ impl DesktopWorkspace {
     pub fn computer_key(&self) -> String {
         match self {
             Self::Local(_) => THIS_COMPUTER.to_owned(),
-            Self::Remote { target, .. } => machine_computer(target).map_or_else(
-                |_| String::new(),
-                |computer| computer.key(),
-            ),
+            Self::Remote { target, .. } => {
+                machine_computer(target).map_or_else(|_| String::new(), |computer| computer.key())
+            }
             Self::Direct { scope, .. } => paired_key(scope),
         }
     }

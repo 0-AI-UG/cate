@@ -2,11 +2,7 @@
 //! runtime decides for itself whether it stops once this window leaves it;
 //! the window asks before work ends.
 
-use super::{
-    Screen, WorkspacesView,
-    worker::Request,
-    workspace_list::WorkspaceHistory,
-};
+use super::{Screen, WorkspacesView, worker::Request, workspace_list::WorkspaceHistory};
 use cate_client::{LeaveVerb, remove_warning, stopping_warning};
 use cate_desktop::DesktopWorkspace;
 use cate_protocol::runtime_rpc::RunningWork;
