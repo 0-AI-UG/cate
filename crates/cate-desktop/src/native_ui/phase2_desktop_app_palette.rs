@@ -246,7 +246,6 @@ fn palette_window_lookup_follows_a_canvas_child_to_its_detached_owner() {
 }
 
 #[test]
-#[ignore = "gap: workspace-document-palette-dock-order"]
 fn palette_lists_window_dock_panels_before_canvas_node_panels_in_that_window() {
     let document = document_with_detached_canvas();
     let groups = sections(

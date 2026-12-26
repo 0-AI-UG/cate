@@ -19,7 +19,10 @@ use crate::native_ui::{
     worktree_lifecycle::{KeptEditor, WorktreeIntent},
 };
 use cate_model::{Document, Operation, PanelId, PanelKind, WorktreeId, WorktreeStatus};
-use cate_protocol::repository_rpc::{Checkouts, MoveEditorRequest};
+use cate_protocol::{
+    ClosingAgent,
+    repository_rpc::{Checkouts, MoveEditorRequest},
+};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, Div, Hsla, MouseButton, PromptLevel, Role,
     Stateful, Window, canvas,
@@ -72,14 +75,23 @@ fn focus_label(checkout: &str, focused: bool) -> String {
     format!("Focus \u{201c}{checkout}\u{201d} on canvas")
 }
 
-/// Legacy asks with the session's `dirty` refusal and "Switch the
-/// worktree anyway?".
-pub(super) fn switch_question(program: Option<&str>) -> String {
-    match program {
-        Some(name) => {
-            format!("\u{201c}{name}\u{201d} is still running. Switch the worktree anyway?")
-        }
-        None => "This terminal is still running. Switch the worktree anyway?".to_owned(),
+/// The session's `dirty` refusal and what switching does about it (Electron
+/// `switchQuestion`). An agent whose conversation goes along says so.
+pub(super) fn switch_question(
+    program: Option<&str>,
+    agent: Option<&ClosingAgent>,
+    title: &str,
+) -> String {
+    match agent.filter(|agent| agent.resumes) {
+        Some(agent) => format!(
+            "{} is working in {title}. Interrupt it and continue its session in the other \
+             worktree?",
+            agent.name
+        ),
+        None => format!(
+            "{} is running in {title}. Switch the worktree anyway?",
+            program.unwrap_or("A process")
+        ),
     }
 }
 

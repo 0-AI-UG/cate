@@ -4,7 +4,6 @@ use cate_desktop::CanvasViewport;
 use cate_model::{Axis, Point};
 
 #[test]
-#[ignore = "gap: workspace-document-detached-canvas-dock-target"]
 fn canvas_dock_destination_follows_an_owner_tab_into_a_detached_window() {
     use super::canvas_host_stack;
     use cate_model::{

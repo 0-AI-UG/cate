@@ -339,15 +339,12 @@ pub(super) fn render<T: 'static>(
             }))
             .child(bind(selection, BrowserTabsAction::Select(tab_id)));
         chip.when(!tab.pinned, |chip| {
-            let close = icon_button(
-                ("browser-tab-close", tab_id),
-                Glyph::Close,
-                format!("Close {label}"),
-            )
-            .icon(icon(Glyph::Close).size(ui_px(11.0)))
-            .w(ui_px(16.0))
-            .h(ui_px(16.0))
-            .disabled(!writable);
+            let close = icon_button(("browser-tab-close", tab_id), Glyph::Close, "Close tab")
+                .accessibility_label(format!("Close {label}"))
+                .icon(icon(Glyph::Close).size(ui_px(11.0)))
+                .w(ui_px(16.0))
+                .h(ui_px(16.0))
+                .disabled(!writable);
             chip.min_w(ui_px(104.0)).max_w(ui_px(200.0)).pr_1().child(
                 div()
                     .flex_none()

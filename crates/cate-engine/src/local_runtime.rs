@@ -76,6 +76,7 @@ impl EngineConfig {
             runtime.endpoint().paths().workspace().to_owned(),
         );
         sessions.bind_document_handle(runtime.workspace.document.handle.clone());
+        sessions.report_to(runtime.workspace.document.notifications.clone());
         runtime.workspace.terminals = Some(crate::terminal_sessions::TerminalOwner(sessions));
         runtime.workspace.panel_registry = Some(registry);
         Ok(runtime)

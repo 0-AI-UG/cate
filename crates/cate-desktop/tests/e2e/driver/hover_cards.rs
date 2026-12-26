@@ -140,7 +140,7 @@ fn the_compact_toolbar_shows_its_cards_and_labels_beside_it() {
     for (button, name, width) in [
         ("Add Terminal", "Start an agent", 176.0),
         (WORKTREES, "Worktrees", 236.0),
-        ("Keep awake: off", "Keep awake duration", 148.0),
+        ("Keep awake: off", "Keep awake duration", 159.0),
     ] {
         let (trigger, card) = app.wait_card(button, name);
         assert_eq!(card.width, width, "{name}");
@@ -211,6 +211,23 @@ fn recent_screenshots_slide_out_and_open_or_go() {
     app.click("AXButton", "Open screenshot preview");
     app.wait_element("AXButton", "Close screenshot preview");
     app.wait_gone("AXGroup", SHELF);
+    // It zooms up to 400% and fits the window again.
+    let full = |app: &mut App| {
+        app.find("AXButton", "Zoom in")
+            .is_some_and(|zoom| !zoom.enabled)
+    };
+    app.wait_element("AXButton", "Zoom in");
+    for _ in 0..12 {
+        if full(&mut app) {
+            break;
+        }
+        // The press that reaches the end leaves the button without use.
+        let zoom = app.standing_still("AXButton", "Zoom in");
+        app.press_at(MouseButton::Left, zoom);
+    }
+    assert!(full(&mut app), "the zoom has no end");
+    app.click("AXButton", "Fit to window");
+    app.wait_for("the fitted picture", |app| (!full(app)).then_some(()));
     app.key("escape");
     app.wait_gone("AXButton", "Close screenshot preview");
 }

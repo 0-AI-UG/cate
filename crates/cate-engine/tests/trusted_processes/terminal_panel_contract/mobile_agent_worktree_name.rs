@@ -18,6 +18,7 @@ fn native_agents_run_in_managed_checkouts_with_the_exact_supplied_prompt_names()
                 r#"
 test -t 0 && test -t 1 && test -t 2
 IFS= read -r prompt
+prompt=$(pasted "$prompt")
 printf '%s\n' "$(pwd -P)" "$prompt" > agent-receipt-tmp
 /bin/mv agent-receipt-tmp agent-receipt
 "#

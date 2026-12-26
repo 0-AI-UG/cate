@@ -150,7 +150,11 @@ impl WorkspaceCanvas {
         let title = file_title(&path);
         self.create_panel(
             definition,
-            [("filePath".to_owned(), value)].into(),
+            [
+                ("filePath".to_owned(), value),
+                ("hideTree".to_owned(), true.into()),
+            ]
+            .into(),
             move |view, mut operation| {
                 if let cate_model::Operation::CreatePanel { panel, .. } = &mut operation {
                     panel.worktree = worktree;

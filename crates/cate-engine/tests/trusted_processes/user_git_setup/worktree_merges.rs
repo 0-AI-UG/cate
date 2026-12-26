@@ -71,7 +71,7 @@ impl Topic {
 
     pub(super) fn update(&self, workspace: &Workspace) -> UpdateWorktreeRequest {
         UpdateWorktreeRequest {
-            checkout: self.selection.clone(),
+            checkout: Some(self.selection.clone()),
             base: branch(workspace, "main"),
             linked: branch(workspace, TOPIC),
         }
@@ -298,6 +298,36 @@ fn an_update_takes_the_base_of_origin_whatever_the_primary_shows() {
             "Merge remote-tracking branch 'origin/main' into topic\n"
         );
         assert_eq!(primary_state(&workspace), before);
+        workspace.stop().await;
+    });
+}
+
+#[test]
+fn an_update_without_a_worktree_brings_the_base_into_the_main_checkout() {
+    run(async {
+        let mut workspace = Workspace::start("", true).await;
+        let topic = Topic::start(&mut workspace).await;
+        workspace.git(&["checkout", "--quiet", "-b", "rootwork"]);
+        commit(&workspace, "rootwork.txt", "mine\n");
+        let newer = workspace.git(&["commit-tree", "-p", "main", "-m", "Newer", "main^{tree}"]);
+        workspace.git(&["update-ref", "refs/remotes/origin/main", newer.trim()]);
+        let linked = topic.git(&workspace, &["rev-parse", "HEAD"]);
+        let request = UpdateWorktreeRequest {
+            checkout: None,
+            base: Branch {
+                name: FilePath::Utf8("refs/remotes/origin/main".into()),
+                commit: newer.trim().into(),
+                remote: true,
+            },
+            linked: branch(&workspace, "rootwork"),
+        };
+        assert_eq!(
+            call::<UpdateWorktree>(&mut workspace.peer, &request).await,
+            UpdateWorktreeOutcome::Updated
+        );
+        let parents = workspace.git(&["rev-parse", "rootwork^1", "rootwork^2"]);
+        assert_eq!(parents, format!("{}\n{newer}", request.linked.commit));
+        assert_eq!(topic.git(&workspace, &["rev-parse", "HEAD"]), linked);
         workspace.stop().await;
     });
 }

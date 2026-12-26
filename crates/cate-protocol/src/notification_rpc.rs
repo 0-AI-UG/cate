@@ -39,6 +39,11 @@ pub enum WorkspaceWarning {
     /// The workspace settings file was corrupt or unreadable and moved aside;
     /// Cate API access stays refused until the file is valid again.
     SettingsQuarantined,
+    /// An agent whose conversation could not move to the other checkout of
+    /// its terminal. The conversation is kept where it was.
+    AgentNotMoved {
+        provider: cate_model::AgentProvider,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,4 +52,16 @@ pub struct NotificationSnapshot {
     pub cursor: NotificationCursor,
     /// Oldest first. Warnings remain available to subsequent connections.
     pub warnings: Vec<WorkspaceWarning>,
+    /// The unreadable files this runtime reset, and where the old ones went.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reset: Vec<ResetFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ResetFile {
+    /// The warning that tells of it.
+    pub warning: WorkspaceWarning,
+    pub file: String,
+    pub kept: String,
 }

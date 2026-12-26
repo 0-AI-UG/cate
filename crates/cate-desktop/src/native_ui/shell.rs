@@ -494,6 +494,7 @@ impl WorkspacesView {
                 repository: !matches!(repository, RepositoryScreen::Unavailable),
                 panel,
                 claims,
+                canvas_shown: self.canvas_on_screen(cx),
             },
             folder,
             &self.snapshot.history.listed,

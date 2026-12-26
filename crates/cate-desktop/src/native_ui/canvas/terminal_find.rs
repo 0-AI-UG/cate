@@ -1,7 +1,7 @@
 use super::WorkspaceCanvas;
 use crate::native_ui::{
     bind_button_action,
-    design::{Tip, Tipped},
+    design::{Glyph, Tip, Tipped, icon},
     terminal_session::{TerminalFind, TerminalFindState, TerminalPane, TerminalSearchAction},
     worker::Request,
 };
@@ -189,10 +189,10 @@ impl WorkspaceCanvas {
         let query = open.query.read(cx).value();
         let ready = search_ready(pane, query.as_ref());
         // One row under the panel's caption, as in the legacy terminal:
-        // the query, then previous / next / close as small glyph buttons.
-        let glyph = |id: &'static str, glyph: &'static str, label: &'static str, tip: Tip| {
+        // the query, then previous / next / close as small icon buttons.
+        let glyph = |id: &'static str, glyph: Glyph, label: &'static str, tip: Tip| {
             Button::new(id)
-                .label(glyph)
+                .icon(icon(glyph))
                 .accessibility_label(label)
                 .tip(tip)
                 .ghost()
@@ -234,23 +234,23 @@ impl WorkspaceCanvas {
                 )
                 .child(navigation(
                     "terminal-find-previous",
-                    "↑",
-                    "Previous Match",
+                    Glyph::ArrowUp,
+                    "Previous match",
                     Tip::new("Previous match").chord("shift-enter"),
                     TerminalSearchDirection::Previous,
                 ))
                 .child(navigation(
                     "terminal-find-next",
-                    "↓",
-                    "Next Match",
+                    Glyph::ArrowDown,
+                    "Next match",
                     Tip::new("Next match").chord("enter"),
                     TerminalSearchDirection::Next,
                 ))
                 .child(bind_button_action(
                     glyph(
                         "close-terminal-find",
-                        "✕",
-                        "Close Terminal Search",
+                        Glyph::Close,
+                        "Close search",
                         Tip::new("Close").chord("escape"),
                     ),
                     cx,

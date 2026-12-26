@@ -1100,7 +1100,12 @@ exec /bin/cat
                 assert!(!linked_path.join(unrelated).exists());
             }
         }
-        assert!(!base_hook.exists());
+        // Codex reads the main checkout's hooks in a linked worktree, so it
+        // gets them there too.
+        assert_eq!(
+            base_hook.exists(),
+            provider == AgentProvider::Codex && installed.is_some()
+        );
 
         // An unbound terminal falls back to the workspace root; an existing
         // linked agent in the same workspace must not change that selection.

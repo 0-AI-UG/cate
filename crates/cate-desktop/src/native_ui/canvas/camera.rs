@@ -36,7 +36,7 @@ const KEPT_SAMPLES: usize = 5;
 const AVERAGED_SAMPLES: usize = 3;
 /// A step never covers more than this: after a stall a move goes on instead
 /// of jumping to its end.
-const MAX_STEP_MS: f64 = 64.0;
+const MAX_STEP_MS: f64 = 34.0;
 
 /// The canvas camera: the canvas point at the scene's top-left and the zoom.
 #[derive(Clone, Copy, Debug, PartialEq)]

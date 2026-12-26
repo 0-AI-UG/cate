@@ -281,7 +281,7 @@ impl CallerService {
                     .get(&blocker.panel)
                     .map_or("a panel", |panel| panel.title.as_str());
                 let work = match &blocker.work {
-                    ClosingWork::Program { name } => {
+                    ClosingWork::Program { name, .. } => {
                         let name = name.as_deref().unwrap_or("A process");
                         format!("{name} is running in {title}")
                     }

@@ -2,8 +2,8 @@
 //! `status.ts`). Claude Code and Pi report as they open and are waited for:
 //! until then they may show a dialog. Codex and OpenCode send no hook until
 //! their first prompt, so they count as at their prompt once they have been up
-//! for [`BOOT`] with hooks that will report the prompt, and showed the cursor:
-//! a TUI still starting, or in a menu, hides it and loses what is typed.
+//! for [`BOOT`] with hooks that will report the prompt, and read input: a TUI
+//! still starting, or in a menu, hides the cursor and loses what is typed.
 use crate::terminal_sessions::{AgentHookTrust, CodexHookProbe, codex_hook_trust};
 use cate_model::{AgentActivity, AgentProvider, AgentStatus};
 use cate_protocol::agent_rpc::AgentHooksIssue;
@@ -26,7 +26,7 @@ pub(super) struct Boot {
     /// The CLI sends no hook until its first prompt.
     silent: bool,
     hooks: Hooks,
-    /// Its cursor was shown once it had been up for [`BOOT`]. Kept: a TUI hides
+    /// It read input once it had been up for [`BOOT`]. Kept: a TUI hides
     /// the cursor for a moment whenever it draws.
     input_shown: bool,
     /// When a silent CLI reported its session: the prompt's turn start follows.
@@ -83,7 +83,7 @@ impl Boot {
         }
     }
 
-    pub(super) fn observe_cursor(&mut self, shown: bool, now: Instant) {
+    pub(super) fn observe_input(&mut self, shown: bool, now: Instant) {
         self.input_shown |= shown && now.duration_since(self.started) >= BOOT;
     }
 
@@ -125,7 +125,10 @@ impl Boot {
         match &self.hooks {
             Hooks::Off => Some(AgentHooksIssue::Off),
             Hooks::Outside => Some(AgentHooksIssue::Outside),
-            Hooks::Trusted => None,
+            // One that reports as it opens and has not is held by something,
+            // such as its folder trust dialog.
+            Hooks::Trusted => (!self.silent && self.started.elapsed() >= RECHECK)
+                .then_some(AgentHooksIssue::Unconfirmed),
             Hooks::Asked {
                 trust: Some(AgentHookTrust::ApprovalRequired),
                 ..
@@ -271,7 +274,7 @@ mod tests {
     }
 
     #[test]
-    fn a_silent_agent_takes_a_prompt_once_up_trusted_and_showing_its_cursor() {
+    fn a_silent_agent_takes_a_prompt_once_up_trusted_and_reading_input() {
         let activity = AgentActivity::new(AgentProvider::Codex);
         let mut boot = codex();
         let start = boot.started;
@@ -280,13 +283,13 @@ mod tests {
         assert!(ask(&mut boot, &activity, true, start));
         boot.answered(AgentHookTrust::Trusted, start);
         // A cursor shown while it still starts says nothing.
-        boot.observe_cursor(true, start + BOOT - Duration::from_millis(1));
+        boot.observe_input(true, start + BOOT - Duration::from_millis(1));
         assert!(!boot.can_receive_prompt(&activity, start + BOOT));
-        boot.observe_cursor(false, start + BOOT);
+        boot.observe_input(false, start + BOOT);
         assert!(!boot.can_receive_prompt(&activity, start + BOOT));
-        boot.observe_cursor(true, start + BOOT);
+        boot.observe_input(true, start + BOOT);
         // It hides the cursor for a moment whenever it draws.
-        boot.observe_cursor(false, start + BOOT);
+        boot.observe_input(false, start + BOOT);
         assert!(boot.can_receive_prompt(&activity, start + BOOT));
         assert_eq!(boot.shown_status(&activity, false), AgentStatus::Idle);
     }
@@ -297,7 +300,7 @@ mod tests {
             let mut activity = AgentActivity::new(provider);
             let mut boot = Boot::new(provider, true, None);
             let later = boot.started + BOOT * 10;
-            boot.observe_cursor(true, later);
+            boot.observe_input(true, later);
             assert!(!boot.can_receive_prompt(&activity, later));
             assert_eq!(boot.issue(&activity), None);
             observe(&mut activity, provider, AgentHookKind::SessionStart);
@@ -364,8 +367,17 @@ mod tests {
         let activity = AgentActivity::new(AgentProvider::Codex);
         let mut boot = Boot::new(AgentProvider::Codex, false, None);
         let later = boot.started + BOOT;
-        boot.observe_cursor(true, later);
+        boot.observe_input(true, later);
         assert_eq!(boot.issue(&activity), Some(AgentHooksIssue::Off));
         assert!(!boot.can_receive_prompt(&activity, later));
+    }
+
+    #[test]
+    fn a_cli_that_reports_as_it_opens_and_has_not_is_unconfirmed() {
+        let activity = AgentActivity::new(AgentProvider::ClaudeCode);
+        let mut boot = Boot::new(AgentProvider::ClaudeCode, true, None);
+        assert_eq!(boot.issue(&activity), None);
+        boot.started -= RECHECK;
+        assert_eq!(boot.issue(&activity), Some(AgentHooksIssue::Unconfirmed));
     }
 }

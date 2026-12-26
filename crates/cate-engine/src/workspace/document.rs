@@ -592,8 +592,11 @@ impl RuntimeEndpoint {
             );
         }
         if has_quarantine {
-            notifications
-                .publish(cate_protocol::notification_rpc::WorkspaceWarning::DocumentQuarantined);
+            let warning = cate_protocol::notification_rpc::WorkspaceWarning::DocumentQuarantined;
+            match &quarantine {
+                Some(kept) => notifications.publish_reset(warning, "document.json", kept),
+                None => notifications.publish(warning),
+            }
         }
         let (commands, receiver) = mpsc::channel(COMMANDS);
         let (events, _) = broadcast::channel(EVENTS);
@@ -1878,12 +1881,15 @@ impl Owner {
             return;
         }
         self.republish = true;
-        if matches!(external, External::Quarantined(_))
-            && !self.warnings.contains(&DocumentWarning::QuarantinedState)
-        {
-            self.warnings.push(DocumentWarning::QuarantinedState);
-            self.notifications
-                .publish(cate_protocol::notification_rpc::WorkspaceWarning::DocumentQuarantined);
+        if let External::Quarantined(kept) = external {
+            if !self.warnings.contains(&DocumentWarning::QuarantinedState) {
+                self.warnings.push(DocumentWarning::QuarantinedState);
+            }
+            self.notifications.publish_reset(
+                cate_protocol::notification_rpc::WorkspaceWarning::DocumentQuarantined,
+                "document.json",
+                kept,
+            );
         }
     }
     /// The runtime stays the document's single writer while it runs. An edit

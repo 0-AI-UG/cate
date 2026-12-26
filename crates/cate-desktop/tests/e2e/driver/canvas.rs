@@ -1,6 +1,7 @@
 //! The canvas's own keys and controls.
 
 use super::{App, DriverRequest, MouseButton, MousePhase};
+use cate_model::PanelKind;
 use std::time::Duration;
 
 /// The canvas follows a press on it from the next frame on.
@@ -183,6 +184,7 @@ fn a_press_on_the_start_page_of_a_split_node_focuses_its_address() {
     app.key("c");
     app.click("AXButton", "Add Files Panel");
     app.wait_element("AXTextField", "Filter files");
+    app.widen(PanelKind::Editor);
     split_right(&mut app, "Untitled");
     app.wait_element("AXGroup", "Open a surface");
     app.key("b");

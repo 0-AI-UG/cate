@@ -142,7 +142,11 @@ pub(super) fn editor_panel(path: &FilePath) -> Panel {
         title: title.to_owned(),
         canvas: None,
         worktree: None,
-        fields: [("filePath".to_owned(), serde_json::json!(path))].into(),
+        fields: [
+            ("filePath".to_owned(), serde_json::json!(path)),
+            ("hideTree".to_owned(), true.into()),
+        ]
+        .into(),
     }
 }
 

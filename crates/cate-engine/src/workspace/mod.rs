@@ -36,5 +36,5 @@ pub use trust::{
     TrustedHistoricalCodexUsage, TrustedProcess, TrustedProcessError, TrustedProcessId,
     TrustedProcessSpec, TrustedProcessStatus,
 };
-pub(crate) use trust::{ProcessLifetime, TerminalProcessLaunch, TerminalWork};
+pub(crate) use trust::{MovingAgent, ProcessLifetime, TerminalProcessLaunch, TerminalWork};
 pub(crate) use trust::{PromptSkills, SkillRead};

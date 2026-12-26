@@ -192,7 +192,7 @@ fn history_keys_and_find_move_through_a_terminal_and_escape_returns_the_keys() {
         ("shift-enter", 2, 1),
         ("enter", 1, 2),
     ] {
-        app.wait_element("AXButton", "Next Match");
+        app.wait_element("AXButton", "Next match");
         app.key(key);
         app.wait_drawn(shown);
         assert!(!app.draws(hidden));

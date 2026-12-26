@@ -25,7 +25,7 @@ pub use processes::{
     MAX_PTY_IO_BYTES, MAX_TRUSTED_PROCESSES, TrustedProcess, TrustedProcessError, TrustedProcessId,
     TrustedProcessSpec, TrustedProcessStatus,
 };
-pub(crate) use processes::{ProcessLifetime, TerminalProcessLaunch};
+pub(crate) use processes::{MovingAgent, ProcessLifetime, TerminalProcessLaunch};
 use serde::{Deserialize, Serialize};
 use std::{
     error::Error,

@@ -109,8 +109,7 @@ pub(super) struct DockState {
     pub corner_dragged: bool,
     /// Whether the compact toolbar is held open.
     pub toolbar_pinned: bool,
-    /// Where the toolbar or the empty window's chooser painted, for the
-    /// first-run tour.
+    /// Where the toolbar painted, for the first-run tour.
     pub tour_toolbar: crate::native_ui::onboarding::Anchor,
     /// The click ending a marquee keeps its selection.
     pub suppress_click: bool,
@@ -222,7 +221,8 @@ fn canvas_host_stack(
         .iter()
         .find(|(_, record)| record.canvas.is_some() && record.canvas.as_ref() == canvas)?
         .0;
-    let (stack, index) = windows.get(&WindowId::main())?.stack_of(panel)?;
+    // In whichever window holds the canvas panel.
+    let (stack, index) = windows.values().find_map(|dock| dock.stack_of(panel))?;
     Some((stack.clone(), index))
 }
 
@@ -260,7 +260,6 @@ impl WorkspaceCanvas {
 
     /// The main window's stacks in dock-local coordinates.
     pub(super) fn window_frames(&self, window: &Window) -> Option<DockFrames<'_>> {
-        let dock = self.main_dock()?;
         let (width, height) = self.root_size(window);
         let full = Rect {
             x: 0.0,
@@ -268,16 +267,21 @@ impl WorkspaceCanvas {
             width,
             height,
         };
+        Some(self.frames_of(self.main_dock()?, full, self.dock_state.maximized.as_ref()))
+    }
+
+    /// A window's stacks and dividers, with a divider drag as it is now.
+    pub(super) fn frames_of<'a>(
+        &'a self,
+        dock: &'a Dock,
+        full: Rect,
+        maximized: Option<&DockId>,
+    ) -> DockFrames<'a> {
         let preview = self
             .split_drag
             .as_ref()
             .map(|drag| (&drag.split, drag.live.as_slice()));
-        Some(window_stack_frames(
-            dock,
-            full,
-            preview,
-            self.dock_state.maximized.as_ref(),
-        ))
+        window_stack_frames(dock, full, preview, maximized)
     }
 
     /// The panel shows the canvas this client draws.

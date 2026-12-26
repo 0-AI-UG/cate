@@ -252,6 +252,8 @@ pub(super) struct Views {
     pub panel: [bool; PANEL_ACTION_COUNT],
     /// What the focused panel claims.
     pub claims: &'static [PanelClaim],
+    /// The window shows a canvas, which the tour points at.
+    pub canvas_shown: bool,
 }
 
 /// One palette row and what confirming it does.
@@ -442,6 +444,20 @@ fn window_of(document: &Document, panel: &PanelId) -> Option<WindowId> {
     }
 }
 
+/// Every placed panel in document order: window panel lists, then canvases
+/// (Electron `documentOrder`).
+fn document_order(document: &Document) -> Vec<&PanelId> {
+    let mut windows: Vec<_> = document.windows.iter().collect();
+    windows.sort_by_key(|(id, _)| **id != WindowId::main());
+    let docked = windows.into_iter().flat_map(|(_, window)| &window.panels);
+    let on_canvases = document.canvases.values().flat_map(|canvas| {
+        let mut nodes: Vec<_> = canvas.nodes.values().collect();
+        nodes.sort_by_key(|node| node.creation);
+        nodes.into_iter().flat_map(|node| node.dock.panels())
+    });
+    docked.chain(on_canvases).collect()
+}
+
 fn kind_glyph(kind: PanelKind) -> Glyph {
     match kind {
         PanelKind::Terminal => Glyph::Terminal,
@@ -473,6 +489,7 @@ fn available(command: ShellCommand, views: Views, canvas: bool) -> bool {
     match command {
         ShellCommand::OpenRepository | ShellCommand::OpenPullRequests => views.repository,
         ShellCommand::JoinWorkspace => false,
+        ShellCommand::ShowTutorial => views.canvas_shown,
         // Arrow navigation, panning and the selection keys stay keyboard-only
         // (legacy `palette: false`).
         ShellCommand::Canvas(CanvasCommand::Action(
@@ -578,12 +595,12 @@ pub(super) fn sections(
     listed.extend(workspaces.iter().filter(|workspace| *workspace != current));
     let panels: Vec<Entry> = document
         .map(|document| {
-            let mut navigable: Vec<_> = document
-                .panels
-                .iter()
+            let mut navigable: Vec<_> = document_order(document)
+                .into_iter()
+                .filter_map(|id| Some((id, document.panels.get(id)?)))
                 .filter(|(_, panel)| definition(panel.kind).navigable)
                 .collect();
-            // This window's panels first (legacy `panelItems`).
+            // This window's panels first (Electron `panelItems`).
             navigable.sort_by_key(|(id, _)| window_of(document, id) != Some(WindowId::main()));
             navigable
                 .into_iter()
@@ -1385,6 +1402,7 @@ mod tests {
             repository: true,
             panel: [true; PANEL_ACTION_COUNT],
             claims: cate_model::EDITOR_DEFINITION.claims,
+            canvas_shown: true,
         };
         let commands = |document: &Document| -> Vec<ShellCommand> {
             sections(
@@ -1477,11 +1495,20 @@ mod tests {
     }
 
     #[test]
-    fn the_workspace_palette_offers_show_tutorial() {
+    fn the_workspace_palette_offers_show_tutorial_over_a_canvas() {
         let current = local("/w/a");
-        let sections = sections(Views::default(), &current, &[], None, &Checkouts::default());
-        let command = Entry::Command(ShellCommand::ShowTutorial);
-        assert!(sections[0].1.contains(&command));
+        let offered = |canvas_shown| {
+            let views = Views {
+                canvas_shown,
+                ..Views::default()
+            };
+            let sections = sections(views, &current, &[], None, &Checkouts::default());
+            let command = Entry::Command(ShellCommand::ShowTutorial);
+            sections[0].1.contains(&command)
+        };
+        // It points at a canvas.
+        assert!(offered(true));
+        assert!(!offered(false));
         assert_eq!(ShellCommand::ShowTutorial.title(), "Show Tutorial");
         assert!(command_action(ShellCommand::ShowTutorial).partial_eq(
             &super::super::app_menu::RunCommand(ShellCommand::ShowTutorial)

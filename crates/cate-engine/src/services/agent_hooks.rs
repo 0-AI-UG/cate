@@ -69,6 +69,18 @@ fn invalid() -> io::Error {
     )
 }
 
+/// The main checkout of the linked Git worktree whose top folder is `folder`:
+/// its `.git` file points at `.git/worktrees/<name>`, whose `commondir` leads
+/// to the main checkout's `.git`. Codex reads the hooks there.
+pub(crate) fn main_checkout(folder: &Path) -> Option<std::path::PathBuf> {
+    let pointer = std::fs::read_to_string(folder.join(".git")).ok()?;
+    let git = folder.join(pointer.lines().next()?.strip_prefix("gitdir:")?.trim());
+    let common = std::fs::read_to_string(git.join("commondir")).ok()?;
+    let common = git.join(common.trim()).canonicalize().ok()?;
+    let main = (common.file_name()? == ".git").then(|| common.parent())??;
+    Some(main.to_path_buf())
+}
+
 pub(crate) fn configure(
     root: &Path,
     provider: AgentProvider,

@@ -116,6 +116,9 @@ fn tab_stays_in_the_palette_and_in_save_as() {
 #[test]
 fn the_tutorial_keeps_the_keyboard_and_return_presses_its_button() {
     let mut app = App::start("tutorial-tab", &[("notes.txt", "")], None);
+    // The tour points at a canvas.
+    app.key("c");
+    app.wait_element("AXRadioButton", "Canvas");
     app.key("cmd-k");
     app.held_by("Command palette", "opening");
     app.text("Show Tutorial");

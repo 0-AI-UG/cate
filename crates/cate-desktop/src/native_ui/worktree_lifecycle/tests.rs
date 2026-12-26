@@ -465,7 +465,7 @@ fn requests_wait_for_the_running_operation_and_the_open_confirmation() {
     session.job = None;
     let shown = confirmation();
     session.screen.confirmation = Some(Arc::clone(&shown));
-    session.act(WorktreeIntent::Update(id.clone()));
+    session.act(WorktreeIntent::Update(Some(id.clone())));
     assert!(!session.working());
 
     let stale = confirmation();

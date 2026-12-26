@@ -1561,6 +1561,12 @@ fn workspace_notifications_retain_quarantine_for_later_admitted_clients() {
         let warning = snapshot(first.call::<notices::Poll>(&request).await);
         assert_eq!(warning.cursor.revision, 1);
         assert_eq!(warning.warnings, [WorkspaceWarning::DocumentQuarantined]);
+        // Which file was reset, and where the old one is.
+        let [reset] = warning.reset.as_slice() else {
+            panic!("one reset file: {:?}", warning.reset);
+        };
+        assert!(reset.file.ends_with("document.json"), "{reset:?}");
+        assert_eq!(std::fs::read(&reset.kept).unwrap(), b"{broken document");
         drop(first);
 
         let mut desktop = LocalReconnectSession::new(
@@ -5997,10 +6003,10 @@ fn admitted_worktree_update_keeps_native_conflicts_in_the_linked_checkout() {
                 panic!("expected one linked checkout");
             };
             let mut request = repo::UpdateWorktreeRequest {
-                checkout: repo::WorktreeRepositorySelection {
+                checkout: Some(repo::WorktreeRepositorySelection {
                     registration: entry.registration.clone(),
                     observation: entry.observation.clone().unwrap(),
-                },
+                }),
                 base: repo::Branch {
                     name: FilePath::Utf8("refs/heads/main".into()),
                     commit: oid(primary, "HEAD"),
@@ -6019,8 +6025,8 @@ fn admitted_worktree_update_keeps_native_conflicts_in_the_linked_checkout() {
             ok::<repo::AdoptWorktree>(
                 &mut peer,
                 &repo::AdoptWorktreeRequest {
-                    registration: request.checkout.registration.clone(),
-                    observation: request.checkout.observation.clone(),
+                    registration: request.checkout.as_ref().unwrap().registration.clone(),
+                    observation: request.checkout.as_ref().unwrap().observation.clone(),
                 },
             )
             .await;

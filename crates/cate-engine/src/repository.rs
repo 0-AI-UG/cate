@@ -109,6 +109,21 @@ pub(crate) async fn call(
         identity: git_identity,
         sessions,
     } = host;
+    // Nothing of a repository runs before trust, whatever was asked; each
+    // operation checks again while it holds the lease. Watching the checkouts
+    // answers an untrusted workspace with none.
+    let allowed = trust.current();
+    let watching = request.method == <rpc::WatchCheckouts as RpcMethod>::SPEC.name;
+    if !watching
+        && !(allowed.trusted
+            && allowed.decided
+            && allowed.health == cate_protocol::trust_rpc::TrustHealth::Ready)
+    {
+        return Reply::Error(error(
+            RpcErrorCode::Unauthorized,
+            "the workspace is not trusted",
+        ));
+    }
     match rpc::Call::decode(request.method, request.params) {
         Ok(rpc::Call::Worktrees(())) => {
             bounded_reply::<rpc::Worktrees>(trust.repository_worktrees().await)

@@ -240,6 +240,11 @@ pub(super) struct CanvasPorts {
 
 impl WorkspaceCanvas {
     /// Where the toolbar or the empty window's chooser painted last.
+    /// Whether the main window shows a canvas.
+    pub(super) fn canvas_on_screen(&self) -> bool {
+        self.dock_state.canvas_visible
+    }
+
     pub(super) fn tour_toolbar(&self) -> super::onboarding::Anchor {
         self.dock_state.tour_toolbar.clone()
     }
@@ -527,7 +532,7 @@ impl WorkspaceCanvas {
             .as_ref()
             .filter(|id| self.document.canvases.contains_key(*id))
             .cloned()
-            .or_else(|| self.document.canvases.keys().next().cloned());
+            .or_else(|| primary_canvas(&self.document));
         self.select_canvas(next);
         if let Some(canvas) = self
             .canvas
@@ -1889,7 +1894,7 @@ impl WorkspaceCanvas {
         scene = scene.children(self.render_tool_layer(cx));
         scene = scene.children(self.render_placement(window, cx));
         scene = scene.children(self.render_canvas_chrome(window, cx));
-        scene = scene.children(self.screenshot_preview(cx));
+        scene = scene.children(self.screenshot_preview(window, cx));
         scene = scene.children(self.render_relation_drag(window, cx));
         scene = scene.children(self.render_skill_drag(cx));
         self.publish_canvas_demand(demanded, demanded_review, preferred_browser.as_ref());
@@ -1928,6 +1933,22 @@ fn panel_of_kind<'a>(document: &Document, dock: &'a Dock, kind: PanelKind) -> Op
 }
 
 /// The rectangle around everything on the canvas.
+/// The first canvas whose canvas panel is in the main window's list, the
+/// same for every client, else any canvas (Electron `primaryCanvasId`).
+fn primary_canvas(document: &Document) -> Option<CanvasId> {
+    let listed = document.windows.get(&cate_model::WindowId::main());
+    let mut listed = listed.into_iter().flat_map(|window| &window.panels);
+    listed
+        .find_map(|id| {
+            let canvas = document.panels.get(id)?.canvas.as_ref()?;
+            document
+                .canvases
+                .contains_key(canvas)
+                .then(|| canvas.clone())
+        })
+        .or_else(|| document.canvases.keys().next().cloned())
+}
+
 fn canvas_bounds(canvas: &Canvas) -> Option<Rect> {
     let nodes = canvas.nodes.values().map(|node| node.rect);
     Rect::around(nodes.chain(canvas.items().map(|item| item.rect())))

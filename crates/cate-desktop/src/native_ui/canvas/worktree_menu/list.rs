@@ -109,7 +109,7 @@ impl WorkspaceCanvas {
         if let Some(form) = self.render_worktree_create(height, cx) {
             return card.child(form);
         }
-        let card = card.overflow_y_scroll().children(self.worktree_error(cx));
+        let card = card.overflow_y_scroll();
         if lifecycle.loading && lifecycle.checkouts.primary.is_none() {
             card.child(
                 div()

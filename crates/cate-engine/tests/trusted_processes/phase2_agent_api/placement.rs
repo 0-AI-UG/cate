@@ -45,8 +45,7 @@ async fn start_with_placement(case: PlacementRequest) {
     }
     let executable = bin.join("codex");
     let opens = crate::agent_start::CODEX_OPENS;
-    let reads =
-        r#"while IFS= read -r line; do printf '%s\n%s\n' "$#" "$line" >> "$PLACEMENT_LOG"; done"#;
+    let reads = r#"while IFS= read -r line; do line=$(pasted "$line"); printf '%s\n%s\n' "$#" "$line" >> "$PLACEMENT_LOG"; done"#;
     fs::write(
         &executable,
         format!("#!/bin/sh\nset -eu\n{opens}\n{reads}\n"),

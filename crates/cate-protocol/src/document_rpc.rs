@@ -81,9 +81,25 @@ pub struct CloseBlocker {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum ClosingWork {
     /// A terminal runs this program, unnamed when its name cannot be read.
-    Program { name: Option<String> },
+    /// `agent` is set for an agent Cate started there, which goes along when
+    /// the terminal changes checkout.
+    Program {
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<ClosingAgent>,
+    },
     /// No Editor outside the close shows this panel's unsaved file.
     UnsavedFile,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClosingAgent {
+    pub name: String,
+    /// At its prompt, so that moving it interrupts nothing.
+    pub ready: bool,
+    /// Its conversation continues where it moves to.
+    pub resumes: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

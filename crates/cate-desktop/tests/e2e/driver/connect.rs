@@ -159,8 +159,7 @@ fn another_computer_joins_works_and_is_removed_through_the_service() {
     let remove = host.wait_for("the paired device", |app| {
         let elements = app.elements();
         let device = elements.windows(2).find(|pair| {
-            pair[1].label == "Remove Cate Desktop"
-                && !pair[0].help.starts_with("Joined as this computer's user")
+            pair[1].label == "Remove Cate Desktop" && pair[0].help.starts_with("Paired")
         })?;
         Some(device[1].clone())
     });
