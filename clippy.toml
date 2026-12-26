@@ -1,0 +1,2 @@
+# A guard held over an await keeps the sender, often the window, waiting.
+await-holding-invalid-types = ["tokio::sync::watch::Ref"]

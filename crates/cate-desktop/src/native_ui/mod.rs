@@ -82,6 +82,8 @@ mod unresponsive;
 mod whats_new;
 mod window_geometry;
 mod window_view;
+// Tests may look at a snapshot while they wait; the app may not.
+#[cfg_attr(test, allow(clippy::await_holding_invalid_type))]
 mod worker;
 mod workspace_opening;
 mod workspace_picker;

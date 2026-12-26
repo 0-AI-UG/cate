@@ -32,6 +32,7 @@ fn cancelling_placement_restores_the_original_camera_only_for_its_canvas() {
         free: None,
         camera: saved,
         wants_keys: true,
+        _keys: None,
     };
 
     assert_eq!(picker().cancelled_camera(Some(&original)), Some(saved));
