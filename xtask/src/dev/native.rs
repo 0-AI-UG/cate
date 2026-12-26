@@ -23,6 +23,10 @@ const READY: &[u8; 15] = b"CATE-DEV-READY\n";
 const RESTART_NOTICE_AFTER: Duration = Duration::from_secs(5);
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Every development app has this one identifier. macOS remembers each
+/// identifier it ever saw for its network permissions, and slows down with them.
+pub(crate) const TEST_IDENTIFIER: &str = "dev.cate.development.run-test";
+
 pub(crate) fn pdf_stage() -> Result<Option<PathBuf>> {
     let override_path = std::env::var_os("CATE_DEV_PDF_STAGE").map(PathBuf::from);
     let path = match &override_path {
@@ -44,7 +48,6 @@ pub(crate) fn pdf_stage() -> Result<Option<PathBuf>> {
 
 pub(crate) fn stage(
     directory: &Path,
-    id: &str,
     binary: &Path,
     browser: Option<&browser_host::Built>,
     pdf_stage: Option<&Path>,
@@ -82,7 +85,7 @@ pub(crate) fn stage(
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key><string>cate-desktop</string>
-    <key>CFBundleIdentifier</key><string>dev.cate.development.run-{id}</string>
+    <key>CFBundleIdentifier</key><string>{TEST_IDENTIFIER}</string>
     <key>CFBundleName</key><string>Cate Dev</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleVersion</key><string>1</string>
@@ -312,14 +315,7 @@ mod tests {
         assert!(output.file_name().is_some_and(|name| name != ".."));
         assert!(stage_id.len() == 8 && stage_id.bytes().all(|byte| byte.is_ascii_hexdigit()));
         fs::create_dir(&output).unwrap();
-        stage(
-            &output,
-            &stage_id,
-            &desktop,
-            None,
-            pdf_stage().unwrap().as_deref(),
-        )
-        .unwrap();
+        stage(&output, &desktop, None, pdf_stage().unwrap().as_deref()).unwrap();
     }
 
     #[test]
@@ -328,7 +324,7 @@ mod tests {
         fs::create_dir_all(&target).unwrap();
         let fixture = cate_test_support::TestRun::new_in(&target).unwrap();
         let binary = std::env::current_exe().unwrap();
-        let desktop = stage(fixture.root(), "bonjour-fixture", &binary, None, None).unwrap();
+        let desktop = stage(fixture.root(), &binary, None, None).unwrap();
         let bundle = fixture.root().join("Cate Dev.app");
         let contents = bundle.join("Contents");
         let helper = contents.join(bonjour::HELPER_RELATIVE_PATH);
