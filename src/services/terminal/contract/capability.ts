@@ -68,9 +68,10 @@ export interface AttachParams {
 }
 
 /** An attach starts with `size` (a live PTY only) and the serialized screen;
- *  live output follows as binary chunks (UTF-8) with nothing lost or repeated
- *  between. `size` comes again on every change of the PTY's grid (the output
- *  after it is at that grid): the grid the last `fit` asked for. */
+ *  output follows as binary chunks (UTF-8). `size` names the grid the output
+ *  after it is for: the viewer's own once it fitted one, else the PTY's. A
+ *  viewer with the PTY's grid gets its output as it comes, with nothing lost
+ *  or repeated; one with another grid gets the program as it looks there. */
 export type AttachEvent =
   | { kind: 'screen'; viewer: string; data: string; cols: number; rows: number }
   | { kind: 'size'; cols: number; rows: number }
@@ -83,11 +84,15 @@ export interface AttachEnd {
   exitCode?: number
 }
 
-/** Sizes the PTY to a viewer's grid, so that viewer shows it whole. */
+/** A viewer's grid. The PTY takes the grid of its owner: the first viewer to
+ *  fit, then whoever last typed or asked (`take`). */
 export interface FitParams {
   id: string
+  viewer: string
   cols: number
   rows: number
+  /** The person asked for this viewer's grid. */
+  take?: boolean
 }
 
 export interface ReadResult {

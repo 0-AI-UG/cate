@@ -1,7 +1,9 @@
 // The terminal service: PTYs in the runtime, each with a headless screen that
 // any number of viewers attach to. Output fans out to every viewer as a flow
-// controlled byte stream; input from any viewer goes to the same PTY; the PTY
-// takes the grid the last `fit` asked for, and every viewer is told its size. Activity
+// controlled byte stream; input from any viewer goes to the same PTY. The PTY
+// has the grid of one viewer, its owner: the one that last typed or asked. A
+// viewer with a grid of its own is shown the program at that grid instead
+// (`./viewSizes`); one that never fitted has the PTY's. Activity
 // and cwd are scanned here and published as statuses. Everything that
 // runs a process asks `trust.requireTrusted()` first.
 
@@ -40,6 +42,7 @@ import type {
   SpawnInfo,
 } from './extensions'
 import type { HeadlessScreen } from './headlessScreen'
+import { createViewSizes, VIEW_TIMING, type Grid, type ViewSizes, type ViewTiming, type ViewViewer } from './viewSizes'
 import { activityForPid, atPrompt, countingScanner, systemScanner, type ProcessScanner } from './procScan'
 import { resolveShell as resolveHostShell } from './shellResolver'
 import { sanitizeEnv } from './loginEnv'
@@ -112,6 +115,8 @@ export interface TerminalServiceDeps {
   countPerf?: (name: string) => void
   /** Signals a PTY's process group (POSIX). */
   signalGroup?: (pid: number, signal: NodeJS.Signals) => void
+  /** How viewers of another size are kept up to date. */
+  viewTiming?: ViewTiming
   /** A path in the output names a file: only then is it a link. */
   isFile?: (path: string) => Promise<boolean>
 }
@@ -129,6 +134,7 @@ export interface ViewerSink {
 export interface TerminalService {
   spawn(params: SpawnParams): Promise<SpawnResult>
   write(id: string, data: string): void
+  /** A viewer's grid; the PTY takes it when the viewer owns it. */
   fit(params: FitParams): void
   /** A viewer went off screen or came back; only one on screen counts as watching. */
   show(id: string, viewer: string, shown: boolean): void
@@ -180,6 +186,13 @@ interface Viewer {
   sink: ViewerSink
   /** The last `size` event sent, so each change is sent once. */
   told: string
+  /** The grid it fitted; null while it has the PTY's. */
+  size: Grid | null
+  /** When it last fitted. */
+  fitted: number
+  /** It is shown a view of its own grid, not the PTY's output. */
+  view: boolean
+  scrollback: number
   /** On screen at its client, not kept ready behind another workspace or tab. */
   shown: boolean
   decoder: TextDecoder
@@ -197,6 +210,11 @@ interface Term {
   screen: HeadlessScreen
   log: TerminalLog | null
   viewers: Map<string, Viewer>
+  /** The viewer whose grid the PTY has. */
+  owner: Viewer | null
+  /** Runs a command, not a shell. */
+  command: boolean
+  views: ViewSizes
   activity: TerminalActivity
   cwd: string | null
   pauses: Set<string>
@@ -267,6 +285,7 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
   const activityObservers = new Set<ActivityObserver>()
   const statusListeners = new Set<(change: TerminalStatusChange) => void>()
   let viewerSeq = 0
+  let fitSeq = 0
   let stopped = false
 
   let settings = deps.settings.getAll()
@@ -319,21 +338,92 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
     } catch { /* pty gone */ }
   }
 
-  /** Tells every viewer the PTY's size, each change once. */
-  const tellSize = (term: Term): void => {
-    const told = `${term.screen.cols}x${term.screen.rows}`
-    for (const v of term.viewers.values()) {
-      if (v.told === told) continue
-      v.told = told
-      v.sink.emit({ kind: 'size', cols: term.screen.cols, rows: term.screen.rows })
-    }
+  const gridOf = (term: Term, viewer: Viewer): Grid => viewer.size ?? { cols: term.screen.cols, rows: term.screen.rows }
+
+  const tell = (term: Term, viewer: Viewer): void => {
+    const { cols, rows } = gridOf(term, viewer)
+    const told = `${cols}x${rows}`
+    if (viewer.told === told) return
+    viewer.told = told
+    viewer.sink.emit({ kind: 'size', cols, rows })
   }
+
+  /** Brings every viewer to what it is shown now: the PTY's output, or a view
+   *  of its own grid. */
+  const sync = (term: Term): void => {
+    for (const viewer of term.viewers.values()) {
+      const view = !!viewer.size && (viewer.size.cols !== term.screen.cols || viewer.size.rows !== term.screen.rows)
+      tell(term, viewer)
+      if (viewer.view && !view) {
+        // Back to the PTY's output: its screen as it is now, then what follows.
+        const capture = term.screen.capture(viewer.scrollback)
+        sendTo(term, viewer, encoder.encode(`\x1bc${capture.screen}${capture.pending.join('')}`))
+      }
+      viewer.view = view
+    }
+    term.views.changed()
+  }
+
+  const resize = (term: Term, { cols, rows }: Grid): void => {
+    if (cols === term.screen.cols && rows === term.screen.rows) return
+    term.views.abort()
+    term.screen.resize(cols, rows)
+    try { term.pty.resize(cols, rows) } catch { /* pty gone */ }
+  }
+
+  /** The PTY takes this viewer's grid and keeps it until another owns it. */
+  const own = (term: Term, viewer: Viewer): void => {
+    term.owner = viewer
+    resize(term, viewer.size!)
+    sync(term)
+  }
+
+  /** The owner left or went off screen: the one that fitted last takes over,
+   *  if any is on screen. */
+  const succeed = (term: Term): void => {
+    let next: Viewer | null = null
+    for (const v of term.viewers.values()) {
+      if (v !== term.owner && v.size && v.shown && (!next || v.fitted > next.fitted)) next = v
+    }
+    if (next) own(term, next)
+    else if (term.owner && !term.viewers.has(term.owner.id)) term.owner = null
+  }
+
+  const viewOf = (v: Viewer): ViewViewer => ({
+    id: v.id,
+    size: v.size!,
+    shown: v.shown,
+    scrollback: v.scrollback,
+    send: (data: string) => v.sink.bytes(encoder.encode(data)),
+    drain: () => v.sink.drain(),
+  })
+
+  const viewHost = (term: () => Term) => ({
+    get screen() { return term().screen },
+    viewers: () => [...term().viewers.values()].filter((v) => v.view).map(viewOf),
+    program: () => {
+      const { pty, shell, command } = term()
+      let name: string
+      try { name = pty.process } catch { return null }
+      const base = (path: string) => path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1).replace(/^-/, '')
+      return !command && base(name) === base(shell) ? null : base(name)
+    },
+    resizePty: (cols: number, rows: number) => {
+      try { term().pty.resize(cols, rows) } catch { /* pty gone */ }
+    },
+    reply: (data: string) => {
+      try { term().pty.write(data) } catch { /* pty gone */ }
+    },
+    deliver: (data: string) => deliver(term(), data),
+  })
 
   const dropViewer = (term: Term, viewer: Viewer): void => {
     if (term.viewers.get(viewer.id) !== viewer) return
     term.viewers.delete(viewer.id)
     if (viewer.lagTimer) clearTimeout(viewer.lagTimer)
     setPaused(term, `viewer:${viewer.id}`, false)
+    if (term.owner === viewer) succeed(term)
+    term.views.changed()
     syncTimers()
     touch(term)
   }
@@ -355,20 +445,41 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
     })
   }
 
-  /** Output from the PTY, or text the service shows (a notice, a restore). */
-  const output = (term: Term, data: string, fromPty: boolean): void => {
-    if (fromPty) io++
+  /** Output as the PTY's screen, its log and its viewers take it. */
+  const deliver = (term: Term, data: string): void => {
     term.screen.write(data)
     term.log?.append(data)
     if (term.viewers.size > 0) {
       const chunk = encoder.encode(data)
-      for (const viewer of [...term.viewers.values()]) sendTo(term, viewer, chunk)
+      for (const viewer of [...term.viewers.values()]) if (!viewer.view) sendTo(term, viewer, chunk)
     }
     if (term.screen.backlog > SCREEN_BACKLOG_HIGH && !term.pauses.has('screen')) {
       setPaused(term, 'screen', true)
       void term.screen.settled().then(() => setPaused(term, 'screen', false))
     }
+  }
+
+  /** Output from the PTY, or text the service shows (a notice, a restore). */
+  const output = (term: Term, data: string, fromPty: boolean): void => {
+    if (fromPty) io++
+    if (!fromPty || !term.views.output(data)) deliver(term, data)
     if (fromPty) notify(outputObservers, term.id, data)
+  }
+
+  /** What a terminal sends by itself (focus and mouse movement reports,
+   *  answers to queries) is not someone typing. */
+  const REPORT = /^\x1b(?:\[[IO]$|\[\??\d+;\d+R$|\[[?>][\d;]*c$|\[\?[\d;]+\$y$|\[<(?:3[2-9]|[4-5]\d);\d+;\d+[Mm]$|\]|P)/
+
+  /** Input from a viewer or the API, on its way to the PTY. */
+  const input = (term: Term, data: string, viewer?: Viewer): boolean => {
+    if (!REPORT.test(data)) {
+      term.views.input()
+      if (viewer?.size && term.owner !== viewer) own(term, viewer)
+    }
+    try { term.pty.write(data) } catch { return false /* closed between exit and write */ }
+    io++
+    notify(inputObservers, term.id, data)
+    return true
   }
 
   // ---- Scans ------------------------------------------------------------------------
@@ -473,12 +584,25 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
     term.exitCode = exitCode
     term.activity = { type: 'idle' }
     term.pauses.clear()
+    term.views.flush()
     for (const viewer of [...term.viewers.values()]) {
       if (viewer.lagTimer) clearTimeout(viewer.lagTimer)
-      viewer.sink.emit({ kind: 'exit', code: exitCode })
-      viewer.sink.end({ reason: 'exit', exitCode })
+      const finish = () => {
+        viewer.sink.emit({ kind: 'exit', code: exitCode })
+        viewer.sink.end({ reason: 'exit', exitCode })
+      }
+      // A view of another width gets what the program left first.
+      if (viewer.view) {
+        const last = viewOf(viewer)
+        void term.screen.settled().then(() => {
+          term.views.finish(last)
+          finish()
+        })
+      } else finish()
     }
     term.viewers.clear()
+    term.owner = null
+    term.views.dispose()
     saveScreen(term)
     term.log?.dispose()
     term.log = null
@@ -578,6 +702,9 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
       if (params.continueFrom) service.close(params.continueFrom)
       const logKey = panelId ?? id
       const term: Term = {
+        owner: null,
+        command: !!plan.command,
+        views: createViewSizes(viewHost(() => term), deps.viewTiming ?? VIEW_TIMING),
         id,
         panelId,
         pid: pty.pid,
@@ -627,25 +754,28 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
       deps.trust.requireTrusted()
       const term = get(id)
       if (!term.alive || typeof data !== 'string' || !data) return
-      try { term.pty.write(data) } catch { return /* closed between exit and write */ }
-      io++
-      notify(inputObservers, id, data)
+      input(term, data)
     },
 
     fit(params) {
       const term = get(params.id)
       if (!validSize(params.cols) || !validSize(params.rows)) throw new RpcError('rejected', 'Invalid terminal size')
-      if (!term.alive) return
-      if (params.cols !== term.screen.cols || params.rows !== term.screen.rows) {
-        term.screen.resize(params.cols, params.rows)
-        try { term.pty.resize(params.cols, params.rows) } catch { /* pty gone */ }
-      }
-      tellSize(term)
+      const viewer = term.viewers.get(params.viewer)
+      if (!term.alive || !viewer) return
+      viewer.size = { cols: params.cols, rows: params.rows }
+      viewer.fitted = ++fitSeq
+      const owner = term.owner
+      if (params.take || !owner || owner === viewer || !owner.shown) own(term, viewer)
+      else sync(term)
     },
 
     show(id, viewerId, shown) {
-      const viewer = terms.get(id)?.viewers.get(viewerId)
-      if (viewer) viewer.shown = shown === true
+      const term = terms.get(id)
+      const viewer = term?.viewers.get(viewerId)
+      if (!term || !viewer) return
+      viewer.shown = shown === true
+      if (!viewer.shown && term.owner === viewer) succeed(term)
+      term.views.changed()
     },
 
     attach(params, sink) {
@@ -654,6 +784,10 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
         id: `v${++viewerSeq}`,
         sink,
         told: '',
+        size: null,
+        fitted: 0,
+        view: false,
+        scrollback: Number.isInteger(params.scrollback) && params.scrollback! >= 0 ? params.scrollback! : TERMINAL_SCROLLBACK,
         shown: true,
         decoder: new TextDecoder(),
         lagTimer: null,
@@ -662,7 +796,7 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
       // screen comes.
       if (term.alive) {
         term.viewers.set(viewer.id, viewer)
-        tellSize(term)
+        tell(term, viewer)
       }
       // Screen, then what is written but not yet in it, then live output:
       // all synchronous, so nothing falls between.
@@ -678,10 +812,7 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
       sink.onInput((bytes) => {
         if (!term.alive || !deps.trust.isTrusted()) return
         const data = viewer.decoder.decode(bytes, { stream: true })
-        if (!data) return
-        try { term.pty.write(data) } catch { return }
-        io++
-        notify(inputObservers, term.id, data)
+        if (data) input(term, data, viewer)
       })
       syncTimers()
       touch(term)
@@ -696,6 +827,7 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
       const term = terms.get(id)
       if (!term) return
       killPty(term)
+      term.views.dispose()
       for (const viewer of [...term.viewers.values()]) {
         dropViewer(term, viewer)
         viewer.sink.end({ reason: 'closed' })
@@ -796,6 +928,8 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
       // Hang up like a closing window: the shell passes SIGHUP to its jobs,
       // background ones included (they have process groups of their own).
       for (const term of live) {
+        term.views.flush()
+        term.views.dispose()
         saveScreen(term)
         try { term.pty.kill() } catch { /* already dead */ }
       }

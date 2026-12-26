@@ -31,13 +31,23 @@ class FakePty implements PtyProcess {
   sizes: Array<[number, number]> = []
   paused = false
   killed = false
+  /** The program in the foreground, as node-pty names it. */
+  private program = 'zsh'
+  looks = 0
+  get process() { this.looks++; return this.program }
+  set process(name: string) { this.program = name }
+  /** What the program does about a new size, a moment after it. */
+  onResize: ((cols: number, rows: number) => void) | null = null
   private dataListeners: Array<(d: string) => void> = []
   private exitListeners: Array<(e: { exitCode: number }) => void> = []
   constructor(readonly file: string, readonly args: string[], readonly options: Parameters<PtySpawner>[2]) {}
   onData(l: (d: string) => void) { this.dataListeners.push(l) }
   onExit(l: (e: { exitCode: number }) => void) { this.exitListeners.push(l) }
   write(data: string) { this.written.push(data) }
-  resize(cols: number, rows: number) { this.sizes.push([cols, rows]) }
+  resize(cols: number, rows: number) {
+    this.sizes.push([cols, rows])
+    setTimeout(() => this.onResize?.(cols, rows), 1)
+  }
   kill() { this.killed = true; this.exit(0) }
   pause() { this.paused = true }
   resume() { this.paused = false }
@@ -84,6 +94,7 @@ function setup(overrides: Partial<TerminalServiceDeps> = {}) {
       return pty
     },
     resolveShell: () => ({ path: '/bin/zsh', args: ['-l'] }),
+    viewTiming: { settleMs: 20, quietMs: 10, maxMs: 200, intervalMs: 40, typingMs: 150, restMs: 80 },
     ...overrides,
   })
   services.push(service)
@@ -125,7 +136,8 @@ describe('terminal service', () => {
     const { service, ptys } = setup()
     const first = await service.spawn({ cols: 80, rows: 24, panelId: 'p1', launch: { kind: 'command', params: { executable: 'agent', args: ['task'] } } })
     expect(first.command).toBe(true)
-    service.fit({ id: first.id, cols: 100, rows: 30 })
+    const unbind = service.attach({ id: first.id }, { emit: (event) => { if (event.kind === 'screen') service.fit({ id: first.id, viewer: event.viewer, cols: 100, rows: 30 }) }, bytes: () => true, drain: async () => {}, onInput: () => {}, end: () => {} })
+    unbind()
     ptys[0].emit('agent failed\r\n\x1b[?1049h\x1b[?1000h\x1b[?2004hTUI')
     ptys[0].exit(1)
     const second = await service.spawn({ cols: 80, rows: 24, panelId: 'p1', continueFrom: first.id })
@@ -236,7 +248,7 @@ describe('terminal service', () => {
     vb.binding.dispose()
   })
 
-  it('sizes the PTY only on a fit, and tells every viewer', async () => {
+  it('sizes the PTY only on a fit, and tells a viewer that never fitted', async () => {
     const { ptys, connect } = setup()
     const a = await connect()
     const b = await connect()
@@ -249,22 +261,13 @@ describe('terminal service', () => {
     await until(() => size.cols === 80)
     expect(size).toEqual({ cols: 80, rows: 24 })
     expect(ptys[0].sizes).toEqual([])
-    // A fit from any viewer gives the PTY its grid, whole.
     va.binding.fit({ cols: 100, rows: 30 })
     await until(() => size.cols === 100)
-    expect(ptys[0].sizes.at(-1)).toEqual([100, 30])
+    expect(ptys[0].sizes).toEqual([[100, 30]])
     expect(size).toEqual({ cols: 100, rows: 30 })
-    vb.fit({ cols: 60, rows: 20 })
-    await until(() => ptys[0].sizes.at(-1)?.[0] === 60)
-    expect(ptys[0].sizes.at(-1)).toEqual([60, 20])
-    // Leaving resizes nothing.
-    const fits = ptys[0].sizes.length
-    vb.dispose()
-    va.binding.fit({ cols: 90, rows: 25 })
-    await until(() => ptys[0].sizes.at(-1)?.[0] === 90)
-    expect(ptys[0].sizes.length).toBe(fits + 1)
-    await expect(a.fit({ id, cols: 0, rows: 25 })).rejects.toThrow()
+    await expect(a.fit({ id, viewer: va.binding.viewer!, cols: 0, rows: 25 })).rejects.toThrow()
     va.binding.dispose()
+    vb.dispose()
   })
 
   it('applies env contributors at spawn, including the cate CLI', async () => {
@@ -672,3 +675,291 @@ describe('terminal service with node-pty', () => {
 
 // Keeps the binding type in the public surface under test.
 export type { TerminalBinding }
+
+/** A program that paints its whole screen for the size it has, as agent CLIs do. */
+function painter(pty: FakePty, history = 0): { paint(cols: number, rows: number): void; extra: string[] } {
+  const extra: string[] = []
+  let grid = { cols: 80, rows: 24 }
+  const paint = (cols: number, rows: number) => {
+    grid = { cols, rows }
+    const lines = Array.from({ length: history }, (_, i) => `old ${i} at ${cols}`)
+    const shown = [...lines, `painted for ${cols}x${rows}`, ...extra]
+    // What fits below the home position scrolls the rest into scrollback.
+    pty.emit(`\x1b[H\x1b[2J${shown.join('\r\n')}`)
+  }
+  pty.process = 'agent'
+  pty.onResize = paint
+  return { paint: (cols, rows) => paint(cols, rows), extra }
+}
+
+/** A viewer with a grid of its own, typed at as its xterm would be. */
+async function sized(proc: Awaited<ReturnType<ReturnType<typeof setup>['connect']>>, id: string, cols: number, rows: number) {
+  const term = new Terminal({ cols, rows, allowProposedApi: true })
+  let size = { cols: 0, rows: 0 }
+  const binding = bindTerminal({ terminal: term, process: proc, id, onSize: (next) => { size = next; term.resize(next.cols, next.rows) } })
+  await until(() => binding.viewer !== null)
+  binding.fit({ cols, rows })
+  return { term, binding, size: () => size }
+}
+
+const settle = () => new Promise<void>((r) => setTimeout(r, 250))
+
+async function two(cols = 80) {
+  const context = setup()
+  const a = await context.connect()
+  const b = await context.connect()
+  const { id } = await a.spawn({ cols: 80, rows: 24 })
+  const desk = await sized(a, id, cols, 24)
+  await until(() => desk.size().cols === cols)
+  return { ...context, id, a, b, desk, pty: context.ptys[0] }
+}
+
+describe('terminal service: a size for every viewer', () => {
+  it('leaves the PTY to the first viewer and tells a second one its own grid', async () => {
+    const { pty, b, id, desk } = await two()
+    const phone = await sized(b, id, 46, 20)
+    await until(() => phone.size().cols === 46)
+    expect(phone.size()).toEqual({ cols: 46, rows: 20 })
+    expect(desk.size()).toEqual({ cols: 80, rows: 24 })
+    expect(pty.sizes).toEqual([])
+  })
+
+  it('gives the PTY to whoever types, and the others their own grid', async () => {
+    const { pty, b, id, desk } = await two()
+    const phone = await sized(b, id, 46, 20)
+    await until(() => phone.size().cols === 46)
+    phone.term.input('ls')
+    await until(() => pty.written.join('') === 'ls')
+    expect(pty.sizes).toEqual([[46, 20]])
+    expect(desk.size()).toEqual({ cols: 80, rows: 24 })
+    desk.term.input('x')
+    await until(() => pty.sizes.at(-1)?.[0] === 80)
+  })
+
+  it('gives the PTY to a viewer that asks for it', async () => {
+    const { pty, b, id } = await two()
+    const phone = await sized(b, id, 46, 20)
+    await until(() => phone.size().cols === 46)
+    phone.binding.fit({ cols: 46, rows: 20 }, true)
+    await until(() => pty.sizes.at(-1)?.[0] === 46)
+  })
+
+  it('does not take focus, mouse movement or a query answer for typing', async () => {
+    const { pty, b, id } = await two()
+    const phone = await sized(b, id, 46, 20)
+    await until(() => phone.size().cols === 46)
+    for (const report of ['\x1b[I', '\x1b[O', '\x1b[<35;4;2M', '\x1b[12;3R', '\x1b[?62c']) phone.term.input(report)
+    await until(() => pty.written.length === 5)
+    expect(pty.sizes).toEqual([])
+  })
+
+  it('passes the PTY on when its owner leaves or goes off screen', async () => {
+    const { pty, b, id, desk } = await two()
+    const phone = await sized(b, id, 46, 20)
+    await until(() => phone.size().cols === 46)
+    desk.binding.show(false)
+    await until(() => pty.sizes.at(-1)?.[0] === 46)
+    desk.binding.show(true)
+    desk.term.input('x')
+    await until(() => pty.sizes.at(-1)?.[0] === 80)
+    desk.binding.dispose()
+    await until(() => pty.sizes.at(-1)?.[0] === 46)
+  })
+
+  it('wraps a shell at each width without touching the PTY, styles and cursor with it', async () => {
+    const { pty, b, id, desk } = await two()
+    const phone = await sized(b, id, 20, 10)
+    await until(() => phone.size().cols === 20)
+    pty.emit('$ \x1b[31mabcdefghij klmnopqrst uvwxyz\x1b[0m\r\n$ 界界界界界界界界界界界')
+    await until(() => screenText(phone.term).includes('界'))
+    await flushed(phone.term)
+    const real = new Terminal({ cols: 20, rows: 10, allowProposedApi: true })
+    await new Promise<void>((r) => real.write('$ \x1b[31mabcdefghij klmnopqrst uvwxyz\x1b[0m\r\n$ 界界界界界界界界界界界', r))
+    expect(screenText(phone.term)).toBe(screenText(real))
+    expect([phone.term.buffer.active.cursorX, phone.term.buffer.active.cursorY]).toEqual([real.buffer.active.cursorX, real.buffer.active.cursorY])
+    expect(phone.term.buffer.active.getLine(0)!.getCell(2)!.getFgColor()).toBe(1)
+    // Later output joins what is there.
+    for (let i = 0; i < 20; i++) pty.emit(`\r\nline ${i} of the output here`)
+    await until(() => screenText(phone.term).includes('line 19'))
+    await flushed(phone.term)
+    await new Promise<void>((r) => real.write(Array.from({ length: 20 }, (_, i) => `\r\nline ${i} of the output here`).join(''), r))
+    expect(screenText(phone.term)).toBe(screenText(real))
+    expect(screenText(desk.term)).toContain('line 19 of the output here')
+    expect(pty.sizes).toEqual([])
+  })
+
+  it('shows a viewer of another width the last output of a program that exits', async () => {
+    const { pty, b, id } = await two()
+    const phone = await sized(b, id, 20, 10)
+    await until(() => phone.size().cols === 20)
+    pty.emit('the last words of this program')
+    pty.exit(0)
+    await until(() => screenText(phone.term).includes('program'))
+    expect(screenText(phone.term)).toBe('the last words of th\nis program')
+  })
+
+  it('rests after output that stops inside a sequence', async () => {
+    const { pty, b, id } = await two()
+    const phone = await sized(b, id, 20, 10)
+    await until(() => phone.size().cols === 20)
+    pty.emit('prompt \x1b[?')
+    await settle()
+    const looks = pty.looks
+    await settle()
+    expect(pty.looks).toBe(looks)
+  })
+
+  it('switches a program that paints to a viewer\'s size for one repaint and back', async () => {
+    const { pty, b, id, desk, service } = await two()
+    const program = painter(pty)
+    program.paint(80, 24)
+    const phone = await sized(b, id, 46, 20)
+    await until(() => screenText(phone.term).includes('painted for 46x20'))
+    await until(() => screenText(desk.term).includes('painted for 80x24') && pty.sizes.at(-1)?.[0] === 80)
+    expect(screenText(desk.term)).not.toContain('46')
+    expect((await service.read(id)).text).toBe('painted for 80x24')
+    // At rest nothing is switched.
+    await settle()
+    const switches = pty.sizes.length
+    await settle()
+    expect(pty.sizes.length).toBe(switches)
+    // New output is followed.
+    program.extra.push('more')
+    program.paint(80, 24)
+    await until(() => screenText(phone.term).includes('more'))
+    expect(screenText(desk.term)).toContain('more')
+  })
+
+  it('leaves the owner\'s screen and history alone when a repaint shows nothing new', async () => {
+    const { pty, b, id, desk, service } = await two()
+    // A program that loses count of its scrollback: every repaint at the
+    // PTY's own size adds its last line to it once more.
+    pty.process = 'agent'
+    let changed = 'one'
+    pty.onResize = (cols, rows) => pty.emit(cols === 80
+      ? `\x1b[${rows};1H${changed}\r\n\x1b[H\x1b[2J${changed}`
+      : `\x1b[H\x1b[2J${changed} narrow`)
+    pty.emit(`\x1b[H\x1b[2J${changed}`)
+    await until(() => screenText(desk.term) === 'one')
+    const phone = await sized(b, id, 46, 20)
+    await until(() => screenText(phone.term).includes('one narrow') && pty.sizes.at(-1)?.[0] === 80)
+    await settle()
+    expect(screenText(desk.term)).toBe('one')
+    expect((await service.read(id)).text).toBe('one')
+    // What did change does arrive.
+    changed = 'two'
+    pty.emit(`\x1b[H\x1b[2Jthree`)
+    await until(() => screenText(desk.term).includes('two') && screenText(phone.term).includes('two narrow'))
+  })
+
+  it('keeps what a program printed during a repaint when it exits there', async () => {
+    const { pty, b, id, service } = await two()
+    pty.process = 'agent'
+    pty.onResize = (cols) => {
+      if (cols !== 46) return
+      pty.emit('\x1b[H\x1b[2Jgoodbye')
+      pty.exit(0)
+    }
+    pty.emit('\x1b[Hstart')
+    await sized(b, id, 46, 20)
+    await until(() => !service.statuses()[id].alive)
+    expect((await service.read(id)).text).toContain('goodbye')
+  })
+
+  it('does not switch sizes while someone types, and goes back the moment they do', async () => {
+    const { pty, b, id, desk } = await two()
+    const program = painter(pty)
+    program.paint(80, 24)
+    const phone = await sized(b, id, 46, 20)
+    await until(() => screenText(phone.term).includes('painted for 46x20'))
+    await settle()
+    desk.term.input('a')
+    await until(() => pty.written.includes('a'))
+    const switches = pty.sizes.length
+    program.extra.push('typed')
+    program.paint(80, 24)
+    await new Promise((r) => setTimeout(r, 60))
+    expect(pty.sizes.length).toBe(switches)
+    // The repaint comes once typing stops; input during it ends it at once.
+    pty.onResize = null
+    await until(() => pty.sizes.at(-1)?.[0] === 46)
+    desk.term.input('b')
+    await until(() => pty.written.includes('b'))
+    expect(pty.sizes.at(-1)).toEqual([80, 24])
+  })
+
+  it('keeps the output of a program that does not paint on a resize, and wraps it instead', async () => {
+    const { pty, b, id, desk } = await two()
+    pty.process = 'python3'
+    pty.onResize = (cols) => { if (cols === 46) pty.emit('\r\nprinted meanwhile') }
+    pty.emit('>>> a long line of input that is wider than the forty six columns of the phone')
+    const phone = await sized(b, id, 46, 20)
+    await until(() => screenText(desk.term).includes('printed meanwhile'))
+    await until(() => screenText(phone.term).includes('printed meanwhile'))
+    await settle()
+    const switches = pty.sizes.length
+    pty.emit('\r\nand later')
+    await until(() => screenText(phone.term).includes('and later'))
+    await settle()
+    expect(pty.sizes.length).toBe(switches)
+    expect(switches).toBe(2)
+  })
+
+  it('switches for a program whose repaint was missed, once it places the cursor', async () => {
+    const { pty, b, id } = await two()
+    pty.process = 'agent'
+    pty.emit('loading')
+    const phone = await sized(b, id, 46, 20)
+    await until(() => pty.sizes.length === 2)
+    await settle()
+    painter(pty)
+    pty.emit('\x1b[Hloaded')
+    await until(() => screenText(phone.term).includes('painted for 46x20'))
+  })
+
+  it('switches a full-screen program even if it did not answer the first resize', async () => {
+    const { pty, b, id } = await two()
+    pty.process = 'agent'
+    pty.emit('\x1b[?1049hloading')
+    const phone = await sized(b, id, 46, 20)
+    await until(() => pty.sizes.length === 2)
+    // Not asked again while its screen stays as it is.
+    await settle()
+    expect(pty.sizes).toHaveLength(2)
+    pty.onResize = (cols, rows) => pty.emit(`\x1b[Hpainted for ${cols}x${rows}`)
+    pty.emit(' still')
+    await until(() => screenText(phone.term).includes('painted for 46x20'))
+  })
+
+  it('brings a viewer the program\'s whole history at its width once output rests', async () => {
+    const { pty, b, id } = await two()
+    const program = painter(pty, 60)
+    program.paint(80, 24)
+    const phone = await sized(b, id, 46, 20)
+    await until(() => screenText(phone.term).includes('old 0 at 46'))
+    const lines = screenText(phone.term).split('\n')
+    expect(lines.filter((line) => line.startsWith('old '))).toEqual(Array.from({ length: 60 }, (_, i) => `old ${i} at 46`))
+  })
+
+  it('still answers a query of a repaint that typing cut short', async () => {
+    const { pty, b, id, desk } = await two()
+    pty.process = 'agent'
+    pty.onResize = (cols) => {
+      if (cols !== 46) return
+      pty.emit('\x1b[H\x1b[6n')
+      desk.term.input('k')
+    }
+    pty.emit('\x1b[Hstart')
+    await sized(b, id, 46, 20)
+    await until(() => pty.written.some((data) => /^\x1b\[\d+;\d+R$/.test(data)))
+  })
+
+  it('answers a program\'s query while its repaint goes to no viewer', async () => {
+    const { pty, b, id } = await two()
+    pty.process = 'agent'
+    pty.onResize = (cols) => pty.emit(`\x1b[1;1Hat ${cols}\x1b[6n`)
+    pty.emit('\x1b[Hstart')
+    await sized(b, id, 46, 20)
+    await until(() => pty.written.some((data) => /^\x1b\[\d+;\d+R$/.test(data)))
+  })
+})

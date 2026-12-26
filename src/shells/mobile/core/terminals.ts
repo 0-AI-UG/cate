@@ -2,8 +2,9 @@
 // panel's session for the live PTY and binds to it with `bindTerminal`, the
 // binding the desktop view uses, behind an `XtermLike` whose screen is the
 // app's native terminal: output goes over the bridge as `terminal.event`s,
-// acknowledged once the app has drawn it. Like every view, it draws the PTY's
-// grid, and fits the PTY to the grid it holds when the person asks.
+// acknowledged once the app has drawn it. Like every view, it draws the grid
+// it is told: the PTY's, or its own once the person asked to fit (which takes
+// the PTY to that grid).
 
 import type { SessionHandle } from '@client/connections'
 import { followSession, openClickedLink } from '@client/host'
@@ -21,7 +22,7 @@ type Event = MobileTerminalEvent extends infer E ? E extends unknown ? Omit<E, '
 
 interface OpenTerminal {
   input(data: string): void
-  /** Sizes the PTY to the grid the view holds. */
+  /** Takes the PTY to the grid the view holds. */
   fit(cols: number, rows: number): void
   openLink(uri: string): void
   close(): void
@@ -63,7 +64,7 @@ export function createMobileTerminals(bridge: MobileBridge): MobileTerminals {
         return { dispose: () => { dataListeners.delete(listener) } }
       },
     }
-    // The app's terminal always has the PTY's grid.
+    // The app's terminal always has the grid it is told.
     let told = ''
     const tell = (size: { cols: number; rows: number }) => {
       const event = { kind: 'size' as const, cols: size.cols, rows: size.rows }
@@ -120,7 +121,7 @@ export function createMobileTerminals(bridge: MobileBridge): MobileTerminals {
     return {
       input(data) { for (const listener of [...dataListeners]) listener(data) },
       fit(cols, rows) {
-        binding?.fit({ cols, rows })
+        binding?.fit({ cols, rows }, true)
       },
       openLink(uri) {
         const target = osc8Target(uri)

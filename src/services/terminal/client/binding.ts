@@ -43,7 +43,8 @@ export interface BindTerminalOptions {
   /** The most scrollback lines this view keeps; the attach's screen carries
    *  no more. Default: all of it. */
   scrollback?: number
-  /** The PTY's grid: before the screen is written, and on every change. */
+  /** The grid the output is for (this view's once it fitted one, else the
+   *  PTY's): before the screen is written, and on every change. */
   onSize?: (size: { cols: number; rows: number }) => void
   /** The PTY exited; the screen stays. */
   onExit?: (code: number) => void
@@ -57,9 +58,9 @@ export interface BindTerminalOptions {
 export interface TerminalBinding {
   /** This viewer's id once attached. */
   readonly viewer: string | null
-  /** Sizes the PTY to the grid this view holds, so it shows it whole. The
-   *  PTY's size changes only through a fit. */
-  fit(size: { cols: number; rows: number }): void
+  /** Tells the grid this view holds: it is shown the program at that grid.
+   *  The PTY takes it while this view owns it, which `take` asks for. */
+  fit(size: { cols: number; rows: number }, take?: boolean): void
   /** Whether the xterm is on screen. Off screen it stays current. */
   show(shown: boolean): void
   dispose(): void
@@ -72,6 +73,14 @@ export function bindTerminal(options: BindTerminalOptions): TerminalBinding {
   let sub: Subscription<AttachEvent, AttachEnd> | null = null
   let disposed = false
   let shown = true
+  /** The grid to tell each new attach. */
+  let wanted: { cols: number; rows: number } | null = null
+
+  const tellFit = (take: boolean): void => {
+    if (viewer && wanted) proc.fit({ id, viewer, cols: wanted.cols, rows: wanted.rows, ...(take ? { take } : {}) }).catch(() => {})
+  }
+  /** A take asked for before the attach answered. */
+  let taking = false
 
   const tellShown = (): void => { if (viewer) proc.show({ id, viewer, shown }).catch(() => {}) }
 
@@ -86,6 +95,8 @@ export function bindTerminal(options: BindTerminalOptions): TerminalBinding {
         viewer = event.viewer
         // A new attach counts as on screen.
         if (!shown) tellShown()
+        tellFit(taking)
+        taking = false
         options.onSize?.({ cols: event.cols, rows: event.rows })
         terminal.reset()
         if (event.data) writeTerminal(terminal, event.data)
@@ -120,9 +131,11 @@ export function bindTerminal(options: BindTerminalOptions): TerminalBinding {
 
   return {
     get viewer() { return viewer },
-    fit(size) {
+    fit(size, take = false) {
       if (disposed) return
-      proc.fit({ id, cols: size.cols, rows: size.rows }).catch(() => {})
+      wanted = { cols: size.cols, rows: size.rows }
+      if (!viewer) taking ||= take
+      tellFit(take)
     },
     show(next) {
       if (disposed || shown === next) return

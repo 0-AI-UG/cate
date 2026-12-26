@@ -130,7 +130,7 @@ describe('mobile terminals', () => {
     t.attaches[0].emit({ kind: 'screen', viewer: 'v1', data: '', cols: 120, rows: 40 })
     expect(t.fits).toEqual([])
     t.terminals.get('v')!.fit(45, 70)
-    expect(t.fits).toEqual([{ id: 'pty-1', cols: 45, rows: 70 }])
+    expect(t.fits).toEqual([{ id: 'pty-1', viewer: 'v1', cols: 45, rows: 70, take: true }])
   })
 
   it('follows the panel to a new PTY and reports its state', async () => {
