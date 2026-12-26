@@ -2996,7 +2996,16 @@ impl Owner {
                         Self::check_connection(connection)?;
                         continue;
                     }
-                    _ = self.demanded_canvas.changed() => continue,
+                    changed = self.demanded_canvas.changed() => {
+                        // The window is gone with its canvas, while the app
+                        // still holds a sender of the first window's requests.
+                        // Left open, this would be ready without end and no
+                        // other window would be served.
+                        if changed.is_err() {
+                            self.incoming.close();
+                        }
+                        continue;
+                    }
                     event = browser_pages.wait() => {
                         let (current, current_pdf) = {
                             let demand = self.demanded_canvas.borrow();
@@ -3008,7 +3017,7 @@ impl Owner {
                         continue;
                     }
                     Ok(()) = self.presence_input.changed() => continue,
-                    _ = self.drafts.changed() => continue,
+                    Ok(()) = self.drafts.changed() => continue,
                     (workspace, result) = Self::wait_for_export(&mut self.exports) => {
                         if workspace == folder
                             && let Err(error) = result

@@ -358,3 +358,45 @@ fn a_narrow_canvas_clips_its_page() {
         app.driver.page(window, cut).unwrap().map(|_| ())
     });
 }
+
+#[test]
+fn a_page_survives_the_window_that_started_its_host() {
+    let mut pages = Pages::open(
+        "page-second-window",
+        &[
+            ("/", "<title>First</title>"),
+            (
+                "/second",
+                "<title>Lasting</title><body style='background: #1d67bb'><script>
+                say('loaded'); onmousedown = () => say('still here');</script>",
+            ),
+        ],
+    );
+    let main = pages.app.window().unwrap().id;
+    pages.app.open_second_window();
+    let beside = pages.app.serve_beside("other");
+    pages.app.trust_folder(&beside.folder);
+    pages.app.click("AXButton", "Browser");
+    address_with_the_keyboard(&mut pages.app);
+    pages.go_to("/second");
+    pages.hear_exactly("loaded");
+    pages.shows("#1d67bb");
+    let middle = pages.app.wait_element(PAGE.0, PAGE.1).center();
+    pages.app.press_at(MouseButton::Left, middle);
+    pages.hear_exactly("still here");
+    pages
+        .app
+        .driver
+        .send(&DriverRequest::Close { window: main })
+        .unwrap();
+    pages.app.wait_for("only the second window", |app| {
+        let windows = app.driver.windows().unwrap();
+        windows.iter().all(|window| window.id != main).then_some(())
+    });
+    pages.shows("#1d67bb");
+    let middle = pages.app.wait_element(PAGE.0, PAGE.1).center();
+    pages.app.press_at(MouseButton::Left, middle);
+    pages.hear_exactly("still here");
+    pages.heard.extend(pages.site.heard());
+    assert!(!pages.heard.iter().any(|line| line == "loaded"));
+}
