@@ -1,6 +1,6 @@
 //! The Settings dialog and its device pages.
 
-use super::{App, Element, MouseButton, unique};
+use super::{App, DriverRequest, Element, MouseButton, unique};
 
 const SEARCH: (&str, &str) = ("AXTextField", "Search settings");
 
@@ -38,6 +38,31 @@ impl App {
             unique(&elements[dialog + 1..], "AXButton", page)
         });
         self.press_at(MouseButton::Left, page.center());
+    }
+
+    /// Scrolls the open Settings until this element is inside the dialog.
+    pub(super) fn reach_in_settings(&mut self, role: &str, label: &str) {
+        self.wait_for(&format!("{role} {label} inside Settings"), |app| {
+            let dialog = app.find("AXWindow", "Settings")?;
+            let (_, y) = app.find(role, label)?.center();
+            let below = y - (dialog.y + dialog.height - 40.0);
+            if below <= 0.0 {
+                return Some(());
+            }
+            let window = app.window()?.id;
+            let (x, y) = dialog.center();
+            let dy = -(below.ceil() as i32);
+            let scroll = DriverRequest::Scroll {
+                window,
+                x,
+                y,
+                dx: 0,
+                dy,
+            };
+            app.driver.send(&scroll).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            None
+        });
     }
 
     /// The labels and values of all elements that contain `text`.
@@ -217,6 +242,7 @@ fn turning_the_cate_cli_off_disables_what_needs_it() {
     let mut app = App::start("cli-switches", &[], None);
     app.open_settings("Agents");
     app.wait_switches(&[(CLI, true, true)]);
+    app.reach_in_settings("AXCheckBox", CLI);
     app.click("AXCheckBox", CLI);
     app.wait_switches(&[(CLI, false, true)]);
     app.click("AXCheckBox", CLI);

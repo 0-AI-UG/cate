@@ -37,8 +37,6 @@ pub(super) struct Step {
     pub body: &'static str,
     /// `None` shows a centered card.
     pub target: Option<Target>,
-    /// Keycap chips under the body.
-    pub keys: &'static [&'static str],
     /// Hug large containers exactly instead of padding around them.
     pub tight: bool,
     /// Holds the command palette open while the step shows.
@@ -47,14 +45,30 @@ pub(super) struct Step {
     pub hero: bool,
 }
 
-/// The tour's steps (legacy `ONBOARDING_STEPS`).
+/// Keys as this platform writes them.
+const CANVAS_BODY: &str = if cfg!(target_os = "macos") {
+    "Drag panels to arrange them. Pan with two fingers and zoom with ⌘ + scroll."
+} else {
+    "Drag panels to arrange them. Pan with two fingers and zoom with Ctrl + scroll."
+};
+const PALETTE_BODY: &str = if cfg!(target_os = "macos") {
+    "Press ⌘K to find files, panels, and commands."
+} else {
+    "Press Ctrl+K to find files, panels, and commands."
+};
+const DONE_BODY: &str = if cfg!(target_os = "macos") {
+    "Replay this tour with **⌘K → “Show Tutorial”**."
+} else {
+    "Replay this tour with **Ctrl+K → “Show Tutorial”**."
+};
+
+/// The tour's steps (Electron `ONBOARDING_STEPS`).
 pub(super) const STEPS: [Step; 5] = [
     Step {
         id: "canvas",
         title: "Your infinite canvas",
-        body: "Everything lives here. Drag panels anywhere, two-finger drag to pan, and ⌘ + scroll to zoom in and out.",
+        body: CANVAS_BODY,
         target: Some(Target::Canvas),
-        keys: &[],
         tight: true,
         opens_palette: false,
         hero: false,
@@ -62,19 +76,17 @@ pub(super) const STEPS: [Step; 5] = [
     Step {
         id: "toolbar",
         title: "Add anything",
-        body: "Spin up a terminal, editor, browser, or Agent from here or the bottom toolbar. Drag one straight onto the canvas to place it exactly where you want.",
+        body: "Open panels from the toolbar, or drag them onto the canvas.",
         target: Some(Target::Toolbar),
-        keys: &[],
         tight: false,
         opens_palette: false,
         hero: false,
     },
     Step {
         id: "sidebar",
-        title: "Your projects",
+        title: "Your workspaces",
         body: "Open and switch workspaces from the sidebar.",
         target: Some(Target::Sidebar),
-        keys: &[],
         tight: true,
         opens_palette: false,
         hero: false,
@@ -82,9 +94,8 @@ pub(super) const STEPS: [Step; 5] = [
     Step {
         id: "palette",
         title: "One shortcut for everything",
-        body: "Press ⌘K to search files, jump between panels, and run any command. The fastest way to get around Cate.",
+        body: PALETTE_BODY,
         target: Some(Target::Palette),
-        keys: &["⌘", "K"],
         tight: false,
         opens_palette: true,
         hero: false,
@@ -92,9 +103,8 @@ pub(super) const STEPS: [Step; 5] = [
     Step {
         id: "done",
         title: "You’re all set",
-        body: "Make the canvas your own: drag panels around to arrange your workspace. Replay this tour anytime from **⌘K → “Show Tutorial”**.",
+        body: DONE_BODY,
         target: None,
-        keys: &[],
         tight: false,
         opens_palette: false,
         hero: true,
@@ -592,15 +602,6 @@ impl WorkspacesView {
                             .child(body),
                     ),
             )
-            .when(!step.keys.is_empty(), |card| {
-                card.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1p5()
-                        .children(step.keys.iter().map(|key| design::kbd(*key, cx))),
-                )
-            })
             .child(
                 div()
                     .mt_1()
@@ -635,14 +636,14 @@ mod tests {
             [
                 "Your infinite canvas",
                 "Add anything",
-                "Your projects",
+                "Your workspaces",
                 "One shortcut for everything",
                 "You’re all set",
             ]
         );
         assert_eq!(
             STEPS[1].body,
-            "Spin up a terminal, editor, browser, or Agent from here or the bottom toolbar. Drag one straight onto the canvas to place it exactly where you want."
+            "Open panels from the toolbar, or drag them onto the canvas."
         );
         let targets: Vec<_> = STEPS.iter().map(|step| step.target).collect();
         assert_eq!(
@@ -655,14 +656,13 @@ mod tests {
                 None,
             ]
         );
-        // Only the palette step opens the palette and shows keys; only the
-        // finale is the hero card.
+        // Only the palette step opens the palette; only the finale is the
+        // hero card.
         assert!(
             STEPS
                 .iter()
                 .all(|step| step.opens_palette == (step.id == "palette"))
         );
-        assert_eq!(STEPS[3].keys, ["⌘", "K"]);
         assert!(STEPS.iter().all(|step| step.hero == (step.id == "done")));
     }
 
@@ -746,12 +746,17 @@ mod tests {
     #[test]
     fn the_finale_body_bolds_its_replay_hint() {
         let (plain, spans) = bold_spans(STEPS[4].body);
+        let key = if cfg!(target_os = "macos") {
+            "⌘K"
+        } else {
+            "Ctrl+K"
+        };
         assert_eq!(
             plain,
-            "Make the canvas your own: drag panels around to arrange your workspace. Replay this tour anytime from ⌘K → “Show Tutorial”."
+            format!("Replay this tour with {key} → “Show Tutorial”.")
         );
         assert_eq!(spans.len(), 1);
-        assert_eq!(&plain[spans[0].clone()], "⌘K → “Show Tutorial”");
+        assert_eq!(plain[spans[0].clone()], format!("{key} → “Show Tutorial”"));
     }
 }
 

@@ -17,11 +17,12 @@ use crate::native_ui::{
     skills::SkillsIntent,
 };
 use cate_model::{
-    CanvasItem, CanvasItemId, CanvasSkill, CanvasSkillId, SKILL_HEADER, SKILL_ROW,
+    CanvasItem, CanvasItemId, CanvasSkill, CanvasSkillId, Point, RelationEnd, SKILL_HEADER,
+    SKILL_ROW,
     skills::{SkillState, WorkspaceSkill},
 };
 use gpui_kit::{
-    AnyElement, Context, IntoElement, MouseButton, MouseDownEvent, Role, Window,
+    AnyElement, Context, IntoElement, MouseButton, MouseDownEvent, Role, SharedString, Window,
     component::{Sizable, spinner::Spinner},
     div,
     prelude::*,
@@ -87,8 +88,27 @@ impl WorkspaceCanvas {
             format!("Skill {}", skill.names.first().map_or("", String::as_str))
         };
         let (pressed, only) = (key, (!list).then(|| skill.names[0].clone()));
+        let group = SharedString::from(format!("canvas-skill-{}", id.as_str()));
+        let port = self.item_port(
+            RelationEnd::Skill { id: id.clone() },
+            match list {
+                true => "Drag to a terminal or an area to give it these skills",
+                false => "Drag to a terminal or an area to give it this skill",
+            },
+            Point {
+                x: rect.width,
+                y: rect.height / 2.0,
+            },
+            Point {
+                x: rect.x + rect.width,
+                y: rect.y + rect.height / 2.0,
+            },
+            Some(group.clone()),
+            cx,
+        );
         div()
-            .id(format!("canvas-skill-{}", id.as_str()))
+            .id(group.clone())
+            .group(group)
             .role(Role::Group)
             .aria_label(label)
             .aria_value(skill.names.join(", "))
@@ -127,6 +147,7 @@ impl WorkspaceCanvas {
             .text_color(text)
             .children(header)
             .children(rows)
+            .children(port)
             .into_any_element()
     }
 

@@ -240,6 +240,32 @@ fn a_skill_dropped_on_an_areas_way_in_lands_beside_it_connected() {
 }
 
 #[test]
+fn a_skill_on_the_canvas_is_connected_from_its_port() {
+    const PORT: &str = "Drag to a terminal or an area to give it this skill";
+    let Skills {
+        mut app,
+        github: _g,
+    } = start("skills-port", None);
+    app.click("AXButton", "Add Terminal");
+    app.wait_element("AXButton", "Focus terminal");
+    app.zoom_to(100);
+    app.key("cmd-1");
+    app.put_skill("notes", &["release-notes"], (40.0, 40.0));
+    let item = app.standing_still("AXGroup", "Skill release-notes");
+    app.point_at(item);
+    let port = app.standing_still("AXButton", PORT);
+    let terminal = app.standing_still("AXButton", "Focus terminal");
+    app.grab(port, terminal);
+    app.drop_at(terminal);
+    let relation = app.wait_for("the line", |app| {
+        app.document().relations.values().next().cloned()
+    });
+    let id = CanvasSkillId::new("notes").unwrap();
+    assert_eq!(relation.from, RelationEnd::Skill { id });
+    assert!(matches!(relation.to, RelationEnd::Panel { .. }));
+}
+
+#[test]
 fn a_skill_is_added_from_the_catalog_and_goes_in_and_out_of_a_list() {
     let Skills {
         mut app,

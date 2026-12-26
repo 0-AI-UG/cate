@@ -414,7 +414,12 @@ impl WorkspacesView {
     /// The General page: notifications as one choice, and Warn before quit.
     pub(super) fn general_page(&self, cx: &Context<Self>) -> AnyElement {
         let entity = cx.entity().downgrade();
-        let quit = gpui_kit::Keystroke::parse("secondary-q").expect("the key of Quit");
+        let quit = gpui_kit::Keystroke::parse(if cfg!(target_os = "macos") {
+            "cmd-q"
+        } else {
+            "ctrl-q"
+        })
+        .expect("the key of Quit");
         div()
             .flex()
             .flex_col()

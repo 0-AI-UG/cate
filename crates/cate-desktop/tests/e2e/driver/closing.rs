@@ -381,11 +381,11 @@ fn a_canvas_made_in_a_new_tab_is_drawn_at_once() {
     let mut app = App::start("canvas-new-tab", &[], None);
     app.key("c");
     app.click("AXButton", "Add Terminal");
-    app.wait_element("AXGroup", "Terminal output");
+    app.wait_element("AXButton", "Focus terminal");
     app.new_window_tab();
     app.key("c");
     app.wait_for("the new canvas, empty", |app| {
-        let gone = app.find("AXGroup", "Terminal output").is_none();
+        let gone = app.find("AXButton", "Focus terminal").is_none();
         app.find("AXButton", "Add Terminal").filter(|_| gone)
     });
 }
