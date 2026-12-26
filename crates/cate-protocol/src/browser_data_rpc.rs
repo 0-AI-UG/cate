@@ -10,7 +10,7 @@ pub use press_key::PagePress;
 const MAX_URL_BYTES: usize = 8192;
 const MAX_TITLE_BYTES: usize = 1024;
 const MAX_DOWNLOAD_URL_BYTES: usize = 4096;
-pub const MAX_DOWNLOAD_BYTES: u64 = 16 * 1024 * 1024;
+pub const MAX_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
 pub const MAX_BUFFERED_DOWNLOAD_BYTES: u64 = 2 * 1024 * 1024;
 pub const MAX_DOWNLOADS: usize = 64;
 
@@ -20,9 +20,9 @@ crate::rpc::methods! {
     AddBookmark, ADD_BOOKMARK, "browserData.addBookmark", BookmarkDraft => (), Workspace, 5000;
     RemoveBookmark, REMOVE_BOOKMARK, "browserData.removeBookmark", BookmarkUrl => (), Workspace, 5000;
     PrepareDownload, PREPARE_DOWNLOAD, "browserData.prepareDownload", DownloadUpload => BulkHandle, Workspace, 5000;
-    CommitDownload, COMMIT_DOWNLOAD, "browserData.commitDownload", BulkHandle => BrowserDownload, Workspace, 5000;
+    CommitDownload, COMMIT_DOWNLOAD, "browserData.commitDownload", BulkHandle => BrowserDownload, Workspace, 60000;
     Downloads, DOWNLOADS, "browserData.downloads", () => Vec<BrowserDownload>, Workspace, 5000;
-    OpenDownload, OPEN_DOWNLOAD, "browserData.openDownload", DownloadId => BulkHandle, Workspace, 5000;
+    OpenDownload, OPEN_DOWNLOAD, "browserData.openDownload", DownloadId => BulkHandle, Workspace, 60000;
     RemoveDownload, REMOVE_DOWNLOAD, "browserData.removeDownload", DownloadId => (), Workspace, 5000;
     PollDownloads, POLL_DOWNLOADS, "browserData.pollDownloads", DownloadPoll => Option<DownloadSnapshot>, Workspace, 30000;
     PollBookmarks, POLL_BOOKMARKS, "browserData.pollBookmarks", BookmarkPoll => Option<BookmarkSnapshot>, Workspace, 30000;

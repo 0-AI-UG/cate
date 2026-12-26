@@ -1951,12 +1951,14 @@ fn native_workspace_sessions_publish_and_read_completed_browser_downloads() {
         );
         rejected(&mut client, RpcErrorCode::Unauthorized).await;
 
-        use cate_protocol::{BULK_CHUNK_BYTES, browser_data_rpc::MAX_DOWNLOAD_BYTES};
+        use cate_protocol::BULK_CHUNK_BYTES;
+        // Larger than any other payload may be, as downloads reach 512 MB.
+        const LARGE: u64 = 40 * 1024 * 1024;
         use std::io::Write;
         let large_path = fixture.root().join("large-source.bin");
         let mut large = std::fs::File::create(&large_path).unwrap();
         let chunk = vec![0xD3; BULK_CHUNK_BYTES];
-        for _ in 0..MAX_DOWNLOAD_BYTES / BULK_CHUNK_BYTES as u64 {
+        for _ in 0..LARGE / BULK_CHUNK_BYTES as u64 {
             large.write_all(&chunk).unwrap();
         }
         drop(large);
@@ -1991,12 +1993,12 @@ fn native_workspace_sessions_publish_and_read_completed_browser_downloads() {
         let large_record = transfer_with_progress(
             &mut source,
             cate_desktop::BrowserDownloadTransferKind::Upload,
-            MAX_DOWNLOAD_BYTES,
+            LARGE,
             LocalDocumentSession::take_browser_download_publication,
         )
         .await
         .unwrap();
-        assert_eq!(large_record.length, MAX_DOWNLOAD_BYTES);
+        assert_eq!(large_record.length, LARGE);
         assert_eq!(large_record.origin, Some(origin));
         assert_eq!(watched(&mut client, 1).await, vec![large_record.clone()]);
         assert!(!client.open_browser_download(&large_record.id));
@@ -2005,7 +2007,7 @@ fn native_workspace_sessions_publish_and_read_completed_browser_downloads() {
         transfer_with_progress(
             &mut client,
             cate_desktop::BrowserDownloadTransferKind::Save,
-            MAX_DOWNLOAD_BYTES,
+            LARGE,
             LocalDocumentSession::take_browser_download_save,
         )
         .await

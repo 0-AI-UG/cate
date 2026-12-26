@@ -936,7 +936,7 @@ async fn browser_download_feed_publishes_prepared_completed_and_deleted_transiti
 
 #[tokio::test]
 async fn a_new_download_upload_replaces_the_previous_reservation() {
-    timeout(Duration::from_secs(10), async {
+    timeout(Duration::from_secs(60), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let workspace = fixture.root().join("p");
         fs::create_dir(&workspace).unwrap();
@@ -944,7 +944,8 @@ async fn a_new_download_upload_replaces_the_previous_reservation() {
         let (stop, task) = start(&config).await;
         let mut peer = Peer::connect(&config, Some(1)).await;
         let pattern = 0xa7;
-        let length = rpc::MAX_DOWNLOAD_BYTES;
+        // Larger than any other payload may be.
+        let length = 40 * 1024 * 1024;
         let (_, sha256) =
             cate_foundation::sha256_reader(std::io::Read::take(std::io::repeat(pattern), length))
                 .unwrap();
@@ -972,7 +973,7 @@ async fn a_new_download_upload_replaces_the_previous_reservation() {
         draft.upload = 2;
         let newer = output::<rpc::PrepareDownload>(peer.call::<rpc::PrepareDownload>(&draft).await);
         assert_ne!(first, newer);
-        assert_eq!(newer.descriptor.length, rpc::MAX_DOWNLOAD_BYTES);
+        assert_eq!(newer.descriptor.length, length);
         assert_eq!(
             output::<rpc::PrepareDownload>(peer.call::<rpc::PrepareDownload>(&draft).await),
             newer
