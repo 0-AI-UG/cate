@@ -697,6 +697,7 @@ dependencies = [
  "cate-foundation",
  "cate-model",
  "cate-protocol",
+ "cate-test-support",
  "cate-transport",
  "clap",
  "qrcodegen",

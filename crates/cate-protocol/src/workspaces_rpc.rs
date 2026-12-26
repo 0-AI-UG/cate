@@ -1,6 +1,7 @@
 //! The workspaces of a machine, on the daemon's one socket.
 use crate::{
     MethodSpec, RpcMethod,
+    machine_folders::FolderReply,
     runtime_rpc::{self as runtime, LeaveOutcome, RunningWork},
 };
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,8 @@ crate::rpc::methods! {
     Remove, REMOVE, "workspaces.remove", RemoveWorkspace => (), Workspace, 30000;
     Close, CLOSE, "workspaces.close", CloseWorkspace => (), Workspace, 30000;
     WhenLeft, WHEN_LEFT, "workspaces.whenLeft", LeaveQuery => LeaveOutcome, Workspace, 5000;
+    ListFolders, LIST_FOLDERS, "workspaces.listFolders", FolderQuery => FolderReply, Workspace, 10000;
+    CreateFolder, CREATE_FOLDER, "workspaces.createFolder", NewFolder => FolderReply, Workspace, 10000;
 }
 
 /// Everything a connection on the machine itself may call: the workspaces,
@@ -137,6 +140,21 @@ pub struct RemoveWorkspace {
 #[serde(deny_unknown_fields)]
 pub struct CloseWorkspace {
     pub id: String,
+}
+
+/// The folders in `directory` of this computer; a relative path or `~` is
+/// under its home, and without one the home itself.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FolderQuery {
+    pub directory: Option<String>,
+}
+
+/// A folder to make, with the parents it misses.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewFolder {
+    pub directory: String,
 }
 
 /// What leaving `id` would do for the calling device, or without it leaving

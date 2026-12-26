@@ -32,8 +32,13 @@ fn engine_cli_has_distinct_serve_and_bridge_modes_and_rejects_bad_argv() {
         assert!(!help.contains(other_switch));
     }
     let malformed: &[(&[&str], &str)] = &[
-        (&["serve"], "<ROOT>"),
-        (&["bridge"], "<ROOT>"),
+        // Without a folder they are the machine's daemon and its bridge.
+        (&["serve"], "--data-root"),
+        (&["bridge"], "--data-root"),
+        (
+            &["serve", "project", "--detach", "--data-root", "private"],
+            "--detach",
+        ),
         (&["serve", "project"], "--data-root"),
         (
             &["serve", "project", "extra", "--data-root", "private"],

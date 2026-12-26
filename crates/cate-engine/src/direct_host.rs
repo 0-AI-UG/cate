@@ -77,6 +77,10 @@ fn output_directory(directory: &Path) -> Result<File, Box<dyn Error>> {
 }
 
 impl DirectHost {
+    pub(crate) fn address(&self) -> SocketAddr {
+        self.bind
+    }
+
     pub(crate) async fn configure(
         &self,
         runtime: &mut cate_engine::LocalRuntime,
